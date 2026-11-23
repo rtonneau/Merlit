@@ -3,46 +3,85 @@
 Scientific papers converted from PDF to Markdown (Mistral OCR), used to answer
 questions, write text, extract simulation inputs, and compare studies. Two topics:
 
-- `UHDR/` — ultra-high dose rate radiotherapy, the **FLASH** effect.
-- `PFAS/` — UHDR / electron-beam degradation of per- and polyfluoroalkyl substances.
+- `UHDR` — ultra-high dose rate radiotherapy, the **FLASH** effect.
+- `PFAS` — UHDR / electron-beam degradation of per- and polyfluoroalkyl substances.
 
-Each paper sits in exactly one topic folder (its primary topic). A paper relevant
-to both is tagged with the other topic and cross-listed in that topic's `INDEX.md`.
+The layout is flat: every paper has one folder, `papers/<folder>/`, whatever its
+topic. The topic is the `topic:` field of its `card.md` (the primary topic), not a
+folder. A paper relevant to both topics carries the other topic's tag (`flash` or
+`pfas`) in its card's `tags:`; there is no cross-listing.
 
 ## Layout
 
 ```
-<TOPIC>/
-  INDEX.md                    one row per paper; start every search here
+INDEX.md                      one row per paper; start every search here
+papers/
   <Year>_<Author>_<keywords>/   one folder per paper
-    card.md                   summary card (frontmatter + findings, methods, numbers)
+    card.md                   summary card (frontmatter incl. `topic:`, findings, methods, numbers, known issues)
     <stem>.lite.md            the paper's body text: the file to read
+    corrections.yaml          optional: confirmed OCR errors, re-applied on every rebuild
     assets/                   figures (img-*.jpeg), references.md, references.bib, ocr.json
     not_to_use/               full .md: open only to verify (the PDF is in the PDF store)
 notes/                        syntheses, comparisons, drafts written by agents
 library.bib                   BibTeX of the papers in this base, one entry per paper
 ```
 
+`python tools/base/check.py` validates this layout and every card. A git
+pre-commit hook runs it before each commit; install it once per clone with
+`python tools/base/install-hooks.py`. The check reads only the repository, never
+the PDF store.
+
+## Page markers
+
+Every `.lite.md` opens each page's text with a marker line:
+
+```
+<!-- page 7 -->
+```
+
+`N` is the **PDF page index**: the page's 1-based position in the PDF file, as
+opposed to the page number printed in the journal (so `<!-- page 1 -->` is the
+PDF's first page, whatever its printed number). Markers are HTML comments, so
+they stay invisible when the Markdown is rendered, and grep finds one with
+`grep -n '^<!-- page' <file>`. They strictly increase down a file; a gap means
+the page held only furniture or was cut as back matter. A page's text runs from
+its marker to the next one; a marker with no text after it (followed directly
+by the next marker, or at the end of the file) is a page whose text was all cut
+as back matter. Cite a page as
+"PDF p. N". `tools/base/check.py` fails when a `.lite.md` has no marker, a
+malformed one, or markers that do not strictly increase.
+
+Markers are part of the generated text: rebuild them with
+`python tools/base/build.py lite <folder>` (or `--all`), which re-runs the
+converter's own pipeline on `assets/ocr.json` (the local copy, else the PDF
+store's), then applies the paper's `corrections.yaml`. It writes a paper only when
+the rebuilt text equals the current one apart from the markers and the
+corrections, and reports the difference otherwise.
+
 ## PDF store
 
 PDFs live only in the PDF store, a OneDrive folder outside this repository. Its
 path is the user environment variable `LITERARTHUR_PDF_ROOT` (PowerShell
 `$env:LITERARTHUR_PDF_ROOT`, Git Bash `$LITERARTHUR_PDF_ROOT`); never write the
-path itself in a file here. The store mirrors this repository's folders and also
-holds a backup copy of each `assets/ocr.json`. If the variable is unset, stop and
-ask the user. After a conversion, move the PDF from the paper folder to the same
-relative path in the store.
+path itself in a file here. The store mirrors this repository's `papers/` folder
+(`$LITERARTHUR_PDF_ROOT/papers/<folder>/`) and also holds a backup copy of each
+`assets/ocr.json`. If the variable is unset, stop and ask the user. After a
+conversion, move the PDF from the paper folder to the same relative path in the
+store.
 
 ## Reading a question
 
 Read in this order, stopping when the question is answered:
 
-1. `<TOPIC>/INDEX.md` of each relevant topic: pick candidate papers by title and tags.
+1. `INDEX.md`: pick candidate papers by title, topic and tags.
 2. Their `card.md`: confirm relevance, locate the section that holds the answer.
-3. The `.lite.md`, at that section. Grep across `*/*/*.lite.md` for terms the
+3. The `.lite.md`, at that section. Grep across `papers/*/*.lite.md` for terms the
    cards do not cover (a species, a rate constant, a dose-per-pulse value).
 4. The PDF, only to verify an OCR-garbled equation, table or figure value. It is in
-   the PDF store, at the same relative path: `$LITERARTHUR_PDF_ROOT/<TOPIC>/<folder>/not_to_use/<stem>.pdf`.
+   the PDF store, at the same relative path: `$LITERARTHUR_PDF_ROOT/papers/<folder>/not_to_use/<stem>.pdf`.
+   `python tools/base/page.py <Key> <page> [--png]` prints that path and the PDF page
+   index (1-based, as in the page markers); `--png` also renders the page to a PNG in the
+   OS temp directory and prints its path (needs `pip install -r tools/requirements.txt`).
 
 `assets/references.md` / `references.bib` hold a paper's *cited* works (its
 bibliography), not the paper itself; use them to follow a citation trail.
@@ -50,7 +89,7 @@ bibliography), not the paper itself; use them to follow a citation trail.
 ## Citing
 
 - Cite every claim as `[@Key]` with the file and section, e.g.
-  `[@Chappuis_2024] (UHDR/2024_Chappuis_…/…lite.md, §Results)`.
+  `[@Chappuis_2024] (papers/2024_Chappuis_…/…lite.md, §Results)`.
 - `Key` is `FirstAuthorFamilyName_Year` (suffix `a`, `b` on collision), the same
   shape Crossref gives in `references.bib`, so keys line up across papers. The
   key lives in the paper's `card.md` frontmatter and in `library.bib`.
@@ -62,27 +101,66 @@ bibliography), not the paper itself; use them to follow a citation trail.
 
 ## Writing into the base
 
-Agents write only these: `card.md`, `INDEX.md`, `notes/`, `library.bib`.
-Converted text (`*.md`, `*.lite.md`) and `assets/` stay exactly as the OCR
-produced them; report an OCR defect to the user instead of fixing it.
+Agents write only these: `card.md` (including its `## Known issues` section),
+a paper's `corrections.yaml`, and `notes/`.
+`INDEX.md` and `library.bib` are generated from the cards: never edit them by
+hand. After changing a card, run `python tools/base/build.py index` and
+`python tools/base/build.py bib`; `tools/base/check.py` fails when either
+file differs from a fresh build. `build.py bib` keeps the fields already in
+`library.bib` that cards lack (full author names, volume, pages, url, ...). A
+new paper's entry comes from its card alone, so put `volume`, `number`, `pages`,
+`publisher` and `url` in the card's frontmatter when they are known.
+
+Converted text (`*.md`, `*.lite.md`) and `assets/` (including `ocr.json`) are never
+edited by hand. A `.lite.md` changes only through `python tools/base/build.py lite`,
+which re-applies the paper's `corrections.yaml`.
+
+- **OCR error** (the PDF says one thing, the text another): once confirmed against
+  the PDF, record it in the paper's `corrections.yaml` as `wrong`, `right` and the
+  PDF `page`, then rebuild. Format, matching rules and what the check reports:
+  `python tools/base/build.py` docstring. A `wrong` text not found on its page,
+  or found more than once there, makes `build.py lite` fail; `check.py` reports
+  the same only on a machine that has the paper's local `assets/ocr.json` (it is
+  not tracked by git). Elsewhere it runs a heuristic on the committed text that
+  cannot see ambiguity.
+  Write the text in single quotes when it holds a backslash or LaTeX
+  (`'\alpha'`): in double quotes `"\t"` becomes a TAB and `"\n"` a line break. A
+  literal tab is an error, and `right` may not contain a `<!-- page N -->` line.
+  New entries may go anywhere in the list; an entry applies to the text the
+  entries before it produced.
+- **Retracting or editing a correction** (remove an entry, fix a typo in `right`):
+  change `corrections.yaml`, then run `python tools/base/build.py lite --force
+  <folder>`. Without `--force` the rebuild refuses, because the text no longer
+  matches the corrections it was built with. `--force` prints the diff first;
+  read it, it must show only that correction.
+- **Error in the paper itself** (the authors printed it): never fix it, in the text
+  or in `corrections.yaml`. Flag it in the card's `## Known issues` section: the
+  quoted text, the PDF page, and why it is wrong. Cite it with that caveat.
 
 `notes/` file names: `YYYY-MM-DD_<topic>_<subject>.md`, each citing with `[@Key]`.
 
 ## Adding papers
 
-New PDFs are dropped loose in `UHDR/` or `PFAS/`. To convert and index them,
-follow `.claude/skills/ingest-papers/SKILL.md` (Claude: `/ingest-papers [folder]`).
+New PDFs are dropped loose directly in `papers/` (there are no topic folders).
+To convert and index them, follow `.claude/skills/ingest-papers/SKILL.md`
+(Claude: `/ingest-papers [path/to/file.pdf ...]`; default: every loose
+`papers/*.pdf`). The skill converts each PDF to `papers/<folder>/`, moves the
+PDF and a copy of `assets/ocr.json` to the PDF store, writes the `card.md`
+(`topic:` decided from the title and abstract), runs `build.py index` and
+`build.py bib`, and ends with `tools/base/check.py`.
 Conversion costs Mistral credits, so run it only when the user asks for ingestion.
 
 Conversion scripts, in `tools/ocr/` (this repository's own copy; see `tools/ocr/README.md`):
 
 - `mistral-ocr.py` (run as `python tools/ocr/mistral-ocr.py`):
-  PDF → paper folder (`.lite.md`, `assets/`, `not_to_use/`), renamed
-  `<Year>_<Author>_<keywords>`. Run `--dry-run` first. `--from-json --force
+  PDF → paper folder (`.lite.md` with page markers, `assets/`, `not_to_use/`),
+  renamed `<Year>_<Author>_<keywords>`. Run `--dry-run` first. `--from-json --force
   --no-rename` rebuilds a folder from its `assets/ocr.json` with no new OCR.
-- `mistral-trim-md.py`: makes the lite text from an existing `.md` (logic in
-  `mdtrim.py`, shared with `mistral-ocr`). It writes `<name>_lite.md`; rename
-  the result to `<stem>.lite.md` to match this layout.
+- `python tools/base/build.py lite <folder>` is how a `.lite.md` is rebuilt in this
+  base (from `assets/ocr.json`, with page markers and the paper's `corrections.yaml`).
+- `mistral-trim-md.py` is a standalone helper, not part of the ingest: it trims an
+  existing `.md` (logic in `mdtrim.py`, shared with `mistral-ocr`) and writes
+  `<name>_lite.md` without page markers; do not use its output as a paper's `.lite.md`.
 
 ## Searching many papers
 

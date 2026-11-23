@@ -2,8 +2,9 @@
 
 Usage: python scan.py [TARGET ...] [--rate USD_PER_1000_PAGES] [--root DIR]
 
-TARGET is a topic folder (UHDR, PFAS) or a PDF inside one; default: every
-topic folder. A loose PDF sits directly in a topic folder, not in a paper folder.
+TARGET is a PDF path (relative to the root or absolute); default: every loose
+PDF, that is every *.pdf sitting directly in papers/, not in a paper folder.
+Also lists the paper folders that need backfill (a .lite.md but no card.md).
 Mistral bills OCR per processed page; the rate is a parameter because the
 price of mistral-ocr-latest changes (check https://mistral.ai/pricing/api/).
 Standard library only; nothing is uploaded or written.
@@ -16,7 +17,7 @@ import sys
 import zlib
 from pathlib import Path
 
-TOPICS = ("UHDR", "PFAS")
+PAPERS = "papers"
 DEFAULT_RATE = 4.0  # USD per 1000 pages, Mistral pricing page, 2026-11
 MAX_BYTES = 50 * 1024 * 1024  # Mistral OCR upload limit
 
@@ -68,22 +69,33 @@ def win_long(p):
 
 
 def loose_pdfs(root, targets):
+    """The PDFs to ingest: the given paths, else every *.pdf directly in papers/."""
     found = []
-    for t in targets or TOPICS:
+    for t in targets or [PAPERS]:
         p = win_long((root / t).resolve())
         if p.is_file() and p.suffix.lower() == ".pdf":
             found.append(p)
-        elif p.is_dir():
+        elif p.is_dir() and p.name == PAPERS:
             found.extend(sorted(x for x in map(win_long, p.iterdir())
                                 if x.suffix.lower() == ".pdf" and x.is_file()))
         else:
-            print(f"warning: not a folder or PDF: {t}", file=sys.stderr)
+            print(f"warning: not a PDF: {t}", file=sys.stderr)
     seen, out = set(), []
     for p in found:
         if p not in seen:
             seen.add(p)
             out.append(p)
     return out
+
+
+def needs_backfill(root):
+    """Paper folders with a .lite.md (or .md) but no card.md."""
+    papers = root.resolve() / PAPERS
+    if not papers.is_dir():
+        return []
+    return sorted(d for d in papers.iterdir()
+                  if d.is_dir() and not (d / "card.md").is_file()
+                  and (any(d.glob("*.lite.md")) or any(d.glob("*.md"))))
 
 
 def main(argv=None):
@@ -96,6 +108,9 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     pdfs = loose_pdfs(args.root.resolve(), args.targets)
+    backfill = needs_backfill(args.root)
+    if backfill:
+        print("Needs backfill (no card.md): " + ", ".join(d.name for d in backfill) + "\n")
     if not pdfs:
         print("No loose PDFs found.")
         return 0
@@ -117,7 +132,7 @@ def main(argv=None):
             cost = f"{pages * args.rate / 1000:.3f}"
         rows.append((str(i), pdf.parent.name, pdf.name, "?" if pages is None else str(pages),
                      f"{size / 1048576:.1f}", cost, note))
-    head = ("#", "Topic", "PDF", "Pages", "MiB", "USD", "Note")
+    head = ("#", "Folder", "PDF", "Pages", "MiB", "USD", "Note")
     print("| " + " | ".join(head) + " |")
     print("|" + "|".join("---" for _ in head) + "|")
     for r in rows:

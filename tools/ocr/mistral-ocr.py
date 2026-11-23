@@ -12,6 +12,9 @@ goes on, and a final table lists converted, already done and failed PDFs (exit 1
 when any failed; Ctrl-C stops the batch). The API key is checked once.
 --from-json PATH needs a single PDF; a bare --from-json works for each.
 
+In the LiterArthur base, PDFs are dropped loose in papers/ and each output is
+papers/<stem>/ (flat; the topic is set in card.md, not by a folder).
+
 Writes DIR for each PDF: <pdf-stem>/ next to the PDF, or PARENT/<pdf-stem>/ with
 -o PARENT (created when missing):
   <stem>.lite.md         the text to read: the main text without page
@@ -362,9 +365,9 @@ def assemble_pages(doc, conv, ui):
         raise ValueError("OCR response has no pages; nothing was written.")
     seen = set()
     parts = []
-    for page in pages:
+    for position, page in enumerate(pages):
         text = page.get("markdown") or ""
-        index = page.get("index", len(parts))
+        index = page.get("index", position)  # 0-based page index in the PDF
         for image in page.get("images") or []:
             image_id = str(image.get("id") or "")
             if not image_id:
@@ -384,9 +387,11 @@ def assemble_pages(doc, conv, ui):
             if table_id and isinstance(content, str):
                 text = re.sub(r"\[[^\]]*\]\(\s*" + re.escape(table_id) + r"\s*\)",
                               lambda _m: content.strip(), text)
-        parts.append(text.strip())
+        # Each page opens with its marker (1-based PDF page index), see mdtrim.py.
+        text = text.strip()
+        parts.append(mdtrim.page_marker(index + 1) + ("\n\n" + text if text else ""))
     conv.pages = len(pages)
-    return "\n\n".join(part for part in parts if part)
+    return "\n\n".join(parts)
 
 
 def parse_references(lines):
@@ -426,13 +431,17 @@ def split_references(markdown, doc, conv):
         start = heads[-1]
         end = next((i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith("#")),
                    len(lines))
-        entries, numbered = parse_references(lines[start + 1:end])
+        body = [ln for ln in lines[start + 1:end] if not mdtrim.is_marker(ln)]
+        entries, numbered = parse_references(body)
         if entries:
             conv.references, conv.numbered = entries, numbered
             hashes = re.match(r"\s*(#+)", lines[start])
             level = hashes.group(1) if hashes else "##"
             pointer = [f"{level} References", "",
                        f"{len(entries)} entries, see [{REFS_LINK}]({REFS_LINK}).", ""]
+            runs_into = [ln.strip() for ln in lines[start + 1:end] if mdtrim.is_marker(ln)][-1:]
+            if runs_into and end < len(lines):  # the text after the references continues on that page
+                pointer += runs_into + [""]
             return "\n".join(lines[:start] + pointer + lines[end:])
     # Fallback: the OCR's own reference blocks, when no heading was found.
     blocks = [b.get("content", "") for p in doc.get("pages") or []
@@ -789,7 +798,7 @@ def planned_files(stem, conv, raw, lite, bib):
 
 def from_originals(markdown):
     """The markdown with its assets/ links made relative to DIR/not_to_use/."""
-    return markdown.replace("](assets/", "](../assets/")
+    return mdtrim.strip_markers(markdown).replace("](assets/", "](../assets/")
 
 
 def markdown_paths(stem, lite):

@@ -2,6 +2,8 @@
 *.pdf
 ocr.json
 *.ocr-*.json
+# Exception: the synthetic test fixture's ocr.json is not a real OCR dump.
+!tests/fixture/papers/*/assets/ocr.json
 
 # Local agent settings
 .claude/settings.local.json

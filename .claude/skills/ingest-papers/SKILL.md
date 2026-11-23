@@ -1,38 +1,38 @@
 ---
 name: ingest-papers
-description: Convert and index new papers in this knowledge base. Use when PDFs were dropped in UHDR/ or PFAS/, when asked to ingest, convert, or index papers, or to backfill a missing card.md or INDEX.md row.
-argument-hint: "[UHDR|PFAS|path/to/file.pdf ...]"
+description: Convert and index new papers in this knowledge base. Use when PDFs were dropped loose in papers/, when asked to ingest, convert, or index papers, or to backfill a missing card.md.
+argument-hint: "[path/to/file.pdf ...]"
 ---
 
 # Ingest papers
 
-Turns each loose PDF in a topic folder into a paper folder with a `card.md`, an
-`INDEX.md` row and a `library.bib` entry. Layout, citekeys and tags are defined
-in `AGENTS.md`; follow them exactly.
+Turns each loose PDF into a paper folder `papers/<folder>/` with a `card.md`,
+and rebuilds `INDEX.md` and `library.bib` from the cards. Layout, citekeys and
+tags are defined in `AGENTS.md`; follow them exactly.
 
-Topic folders: `UHDR/`, `PFAS/`. A *loose PDF* is a `*.pdf` sitting directly in
-a topic folder (not inside a paper folder). A paper folder *needs backfill* when
-it has a `.lite.md` (or `.md`) but no `card.md`.
+A *loose PDF* is a `*.pdf` sitting directly in `papers/` (not inside a paper
+folder). A paper folder *needs backfill* when it has a `.lite.md` (or `.md`) but
+no `card.md`. The layout is flat: the topic (`UHDR` or `PFAS`) is the card's
+`topic:` field, not a folder.
 
-**Targets** come from the argument (Claude: `$ARGUMENTS`): one or more topic
-folders (`UHDR`, `PFAS`) or PDFs inside one. No argument → both topic folders.
-Every later step works only on the targets. A target outside `UHDR/` or `PFAS/`
-→ stop and ask which topic it belongs to.
+**Targets** come from the argument (Claude: `$ARGUMENTS`): one or more PDF
+paths. No argument → every loose `papers/*.pdf`. Every later step works only on
+the targets.
 
 ## 1. Analyse the job
 
 Run from the knowledge-base root:
 
 ```
-python -I .claude/skills/ingest-papers/scan.py <targets> [--rate USD_PER_1000_PAGES]
+python -I .claude/skills/ingest-papers/scan.py [<pdf> ...] [--rate USD_PER_1000_PAGES]
 ```
 
-It prints a numbered table (topic, PDF, pages, size, estimated USD, note) and
+It prints the backfill list, then a numbered table (folder, PDF, pages, size, estimated USD, note) and
 the total. Mistral bills OCR per processed page; the default rate is the
 `DEFAULT_RATE` in `scan.py` (taken from https://mistral.ai/pricing/api/). Pass
 `--rate` when the user gives another price, and state the rate used.
 
-Also list paper folders in the targets that need backfill (no OCR cost; steps 5–7 only).
+The backfill list needs no OCR (steps 4, 6 and 7 only).
 
 Show the user the table as printed, the backfill list, and any notes
 (path too long, over 50 MiB, unknown page count). Nothing found → say so and stop.
@@ -68,41 +68,64 @@ Convert only the selected rows, passing each PDF by its path:
    file in place to its first ~60 characters (keep `.pdf`); `mistral-ocr`
    renames it to `<Year>_<Author>_<keywords>` afterwards anyway.
 2. `mistral-ocr "<pdf>" ["<pdf>" ...] --dry-run`: check the proposed names.
-3. `mistral-ocr "<pdf>" ["<pdf>" ...]`: converts, renames, writes `<stem>/`
-   with `.lite.md`, `assets/` and `not_to_use/`.
+3. `mistral-ocr "<pdf>" ["<pdf>" ...]`: converts, renames, writes
+   `papers/<stem>/` with `<stem>.lite.md` (page markers `<!-- page N -->`),
+   `assets/` (incl. `ocr.json`) and `not_to_use/` (the PDF and full `.md`).
 4. Read the final table. Note every failed PDF and its error for the report;
    carry on with the rest.
 
 Done when every selected PDF is either converted or listed as failed.
 
-## 4. Tidy
-
-For each new paper folder: the PDF and the full `<stem>.md` belong in
-`<stem>/not_to_use/`. Recent `mistral-ocr` versions put them there; when the
-renamed PDF or the full `.md` is still loose, move it there. Leave `.lite.md`
-and `assets/` where they are. The only loose PDFs left are the failed ones and
-those the user left out of the selection.
-
-## 5. Identify and deduplicate
+## 4. Identify and deduplicate
 
 For each new or backfilled paper, find its DOI: first in `assets/ocr.json` /
 the first page of the `.lite.md`, else from Crossref by title
 (`https://api.crossref.org/works?query.bibliographic=<title>&rows=3`, accept only
 an exact title match). Fetch its BibTeX with
-`curl -sL -H "Accept: application/x-bibtex" https://doi.org/<DOI>`.
+`curl -sL -H "Accept: application/x-bibtex" https://doi.org/<DOI>`; it is only a
+source for the card's frontmatter (step 6), never pasted into `library.bib`.
 
-Search both `INDEX.md` files and `library.bib` for the DOI. Already present →
-the PDF is a duplicate: do not write a card, and list both folders in the report
-for the user to decide.
+Search the `doi:` lines of `papers/*/card.md` and `library.bib` for the DOI.
+Already present → the PDF is a duplicate: move its new folder out of the base,
+to `.scratch/duplicates/<folder>/` (gitignored, outside the check), with its PDF
+still inside; put nothing in the PDF store and write no card. List both folders
+in the report for the user to decide; delete nothing.
 
 Set the citekey to `FirstAuthorFamilyName_Year` (ASCII, accents folded; add `a`,
-`b`… when `library.bib` already holds that key). No DOI found → build the
-BibTeX entry by hand from the paper's first page and mark `doi: none` in the card.
+`b`… when `library.bib` already holds that key). No DOI found → take title,
+authors, journal and year from the paper's first page and mark `doi: none` in
+the card.
+
+## 5. Tidy and store the PDF
+
+Skip duplicates (step 4). For each new paper folder: the full `<stem>.md`
+belongs in `not_to_use/` (recent `mistral-ocr` versions put it there; move it
+when it is still loose). Leave `.lite.md` and `assets/` where they are. The only
+loose PDFs left in `papers/` are the failed ones and those the user left out of
+the selection.
+
+PDFs live only in the PDF store (`AGENTS.md`, "PDF store"; user environment
+variable `LITERARTHUR_PDF_ROOT`; never write its path in a file; unset → stop
+and ask). Per new folder, with the same relative path in the store:
+
+1. Move `papers/<folder>/not_to_use/<stem>.pdf` to
+   `$LITERARTHUR_PDF_ROOT/papers/<folder>/not_to_use/<stem>.pdf`.
+2. Copy `papers/<folder>/assets/ocr.json` to
+   `$LITERARTHUR_PDF_ROOT/papers/<folder>/assets/ocr.json` (the local copy stays).
+
+Create the store folders as needed. Never overwrite: test each destination
+first (PowerShell `Test-Path`, Git Bash `[ -e ]`, or `mv -n` / `cp -n`). When it
+exists, leave the repository file where it is, unless it is an `ocr.json`
+byte-identical to the store copy, and list it in the report as a store conflict.
+After the move, the PDF must be gone from the repository folder and present in
+the store.
 
 ## 6. Write card.md
 
-Read the whole `.lite.md` (the full `.md` for folders without one). Write
-`<paper folder>/card.md`:
+Read the whole `.lite.md` (the full `.md` for folders without one). Decide the
+primary `topic:` from the title and abstract: `UHDR` for FLASH / ultra-high
+dose-rate radiotherapy, `PFAS` for PFAS degradation. When it is genuinely
+ambiguous, ask the user. Write `papers/<folder>/card.md`:
 
 ```markdown
 ---
@@ -112,9 +135,11 @@ authors: [Chappuis F., Tran H. N., …]   # all authors, family name + initials
 year: 2024
 journal: "<journal or 'arXiv' / 'thesis'>"
 doi: 10.1038/s41598-024-76769-0
-topic: UHDR                              # primary topic = folder
+topic: UHDR                              # primary topic: UHDR or PFAS
 tags: [flash, radiolysis, geant4-dna]    # from AGENTS.md list only
 type: article | review | thesis | preprint | report
+volume: 14                               # optional: volume, number, pages,
+pages: "1--12"                          #   publisher, url (from the fetched BibTeX)
 ---
 
 ## One-line summary
@@ -135,6 +160,11 @@ type: article | review | thesis | preprint | report
 
 ## OCR caveats
 <garbled equations/tables spotted, or "none spotted">
+
+## Known issues
+<errors in the paper itself, as the authors printed it, one per line:
+- "<quoted text>" (p. <PDF page>): <why it is wrong>
+or "none spotted". Never fix them in the text; OCR errors go in corrections.yaml>
 ```
 
 Every number in the card is copied from the text with its units and section.
@@ -144,23 +174,27 @@ the other topic gets that topic's tag (`flash` or `pfas`).
 Done when every section is filled from the paper itself (write "not reported"
 where the paper is silent) and every finding carries a section reference.
 
-## 7. Update INDEX.md and library.bib
+## 7. Rebuild INDEX.md and library.bib, then check
 
-Append one row to `<TOPIC>/INDEX.md`, keeping rows sorted by year, then key:
+`INDEX.md` and `library.bib` are generated from the cards; never edit or append
+to them by hand. From the knowledge-base root:
 
 ```
-| [@Key] | Year | Title | tags | [folder](<folder>/card.md) |
+python tools/base/build.py index
+python tools/base/build.py bib
+python tools/base/check.py
 ```
 
-When the card carries the other topic's tag, also add the row to the other
-topic's `INDEX.md` with the folder link pointing across (`../UHDR/<folder>/card.md`)
-and `(→ UHDR)` / `(→ PFAS)` after the title.
-
-Append the BibTeX entry to `library.bib` with its key set to the citekey.
+`build.py bib` writes a new paper's entry from its card (title, authors,
+journal, year, doi and the optional volume, number, pages, publisher, url) and
+keeps the fields already in `library.bib` that cards lack. Fix every error the check reports (a card
+missing a section, a tag not in the `AGENTS.md` list, a `.lite.md` without page
+markers) and re-run until it prints `OK`.
 
 ## 8. Report
 
 Print a table: PDF → folder, key, topic, tags, status (converted / backfilled /
-duplicate / failed + error / not selected). Add the pages billed: the sum of
+duplicate / store conflict / failed + error / not selected). Add the pages billed: the sum of
 `usage_info.pages_processed` in the new `assets/ocr.json` files, next to the
-estimate from step 1. Then list OCR caveats found and any new tags added.
+estimate from step 1. Then list OCR caveats found, any new tags added and the
+check result.

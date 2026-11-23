@@ -1,0 +1,40 @@
+# LiterArthur glossary
+
+A research knowledge base of scientific papers (UHDR/FLASH and PFAS) converted from PDF to Markdown, read by agents to answer questions and extract simulation inputs.
+
+<!-- Format adapted from mattpocock-skills' domain-modeling (GLOSSARY-FORMAT.md): https://github.com/mattpocock/skills.git -->
+
+<!--
+How to add a term (the moment it is resolved, not in a batch at the end):
+
+**Term**:
+One or two sentences: what it IS, not what it does.
+_Avoid_: the other words people use for it
+
+- Be opinionated: one word per concept; list the others under _Avoid_.
+- Only terms specific to this project. General programming concepts and
+  implementation details don't belong here: this is a glossary, not a spec.
+- Group terms under "### <area>" subheadings once natural clusters emerge.
+-->
+
+## Language
+
+**PDF store**:
+The OneDrive folder outside git, located by `$LITERARTHUR_PDF_ROOT`, holding each paper's PDF and raw `ocr.json` at the same relative path as in the repo.
+_Avoid_: OneDrive copy, PDF folder
+
+**Correction**:
+A confirmed OCR conversion error recorded in a paper's `corrections.yaml` as wrong text, right text and PDF page, re-applied to the `.lite.md` on every rebuild.
+_Avoid_: fix, patch, erratum
+
+**Known issue**:
+An error in the paper itself (as the authors printed it), flagged in the card's `Known issues` section and never changed in the text.
+_Avoid_: correction, erratum
+
+**Fixture paper**:
+A small synthetic paper with planted defects that the consistency check and rebuild scripts are tested against.
+_Avoid_: sample paper, test paper
+
+**Page index**:
+A page's 1-based position in the PDF file, as opposed to the page number printed in the journal.
+_Avoid_: page number
