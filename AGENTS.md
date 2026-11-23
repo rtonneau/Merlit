@@ -1,4 +1,4 @@
-# Literature_V2 — research knowledge base
+# LiterArthur — research knowledge base
 
 Scientific papers converted from PDF to Markdown (Mistral OCR), used to answer
 questions, write text, extract simulation inputs, and compare studies. Two topics:
