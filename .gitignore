@@ -5,3 +5,4 @@ ocr.json
 
 # Local agent settings
 .claude/settings.local.json
+.scratch/
