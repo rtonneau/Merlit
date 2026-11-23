@@ -18,10 +18,20 @@ to both is tagged with the other topic and cross-listed in that topic's `INDEX.m
     card.md                   summary card (frontmatter + findings, methods, numbers)
     <stem>.lite.md            the paper's body text: the file to read
     assets/                   figures (img-*.jpeg), references.md, references.bib, ocr.json
-    not_to_use/               PDF and full .md: open only to verify (see below)
+    not_to_use/               full .md: open only to verify (the PDF is in the PDF store)
 notes/                        syntheses, comparisons, drafts written by agents
 library.bib                   BibTeX of the papers in this base, one entry per paper
 ```
+
+## PDF store
+
+PDFs live only in the PDF store, a OneDrive folder outside this repository. Its
+path is the user environment variable `LITERARTHUR_PDF_ROOT` (PowerShell
+`$env:LITERARTHUR_PDF_ROOT`, Git Bash `$LITERARTHUR_PDF_ROOT`); never write the
+path itself in a file here. The store mirrors this repository's folders and also
+holds a backup copy of each `assets/ocr.json`. If the variable is unset, stop and
+ask the user. After a conversion, move the PDF from the paper folder to the same
+relative path in the store.
 
 ## Reading a question
 
@@ -31,7 +41,8 @@ Read in this order, stopping when the question is answered:
 2. Their `card.md`: confirm relevance, locate the section that holds the answer.
 3. The `.lite.md`, at that section. Grep across `*/*/*.lite.md` for terms the
    cards do not cover (a species, a rate constant, a dose-per-pulse value).
-4. `not_to_use/<stem>.pdf` only to verify an OCR-garbled equation, table or figure value.
+4. The PDF, only to verify an OCR-garbled equation, table or figure value. It is in
+   the PDF store, at the same relative path: `$LITERARTHUR_PDF_ROOT/<TOPIC>/<folder>/not_to_use/<stem>.pdf`.
 
 `assets/references.md` / `references.bib` hold a paper's *cited* works (its
 bibliography), not the paper itself; use them to follow a citation trail.
