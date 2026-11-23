@@ -1,0 +1,131 @@
+"""List loose PDFs to ingest, with page counts and an OCR cost estimate.
+
+Usage: python scan.py [TARGET ...] [--rate USD_PER_1000_PAGES] [--root DIR]
+
+TARGET is a topic folder (UHDR, PFAS) or a PDF inside one; default: every
+topic folder. A loose PDF sits directly in a topic folder, not in a paper folder.
+Mistral bills OCR per processed page; the rate is a parameter because the
+price of mistral-ocr-latest changes (check https://mistral.ai/pricing/api/).
+Standard library only; nothing is uploaded or written.
+"""
+
+import argparse
+import os
+import re
+import sys
+import zlib
+from pathlib import Path
+
+TOPICS = ("UHDR", "PFAS")
+DEFAULT_RATE = 4.0  # USD per 1000 pages, Mistral pricing page, 2026-11
+MAX_BYTES = 50 * 1024 * 1024  # Mistral OCR upload limit
+
+STREAM = re.compile(rb"<<(.{0,400}?)>>\s*stream\r?\n", re.S)
+PAGES_COUNT = re.compile(rb"/Type\s*/Pages\b[^>]*?/Count\s+(\d+)|/Count\s+(\d+)[^>]*?/Type\s*/Pages\b", re.S)
+PAGE = re.compile(rb"/Type\s*/Page(?!s)\b")
+
+
+def object_streams(data):
+    """Decompressed bodies of compressed object streams (/ObjStm), where page objects often hide."""
+    for m in STREAM.finditer(data):
+        head = m.group(1)
+        if b"/ObjStm" not in head or b"/FlateDecode" not in head:
+            continue
+        start = m.end()
+        end = data.find(b"endstream", start)
+        try:
+            yield zlib.decompressobj().decompress(data[start:end])
+        except zlib.error:
+            continue
+
+
+def page_count(pdf):
+    """(pages, method) or (None, reason)."""
+    try:
+        import pypdf  # exact when available
+        return len(pypdf.PdfReader(str(pdf)).pages), "pypdf"
+    except ImportError:
+        pass
+    except Exception as e:
+        return None, f"unreadable ({type(e).__name__})"
+    data = pdf.read_bytes()
+    if not data.startswith(b"%PDF"):
+        return None, "not a PDF"
+    texts = [data, *object_streams(data)]
+    counts = [int(a or b) for t in texts for a, b in PAGES_COUNT.findall(t)]
+    if counts:
+        return max(counts), "page tree"
+    pages = sum(len(PAGE.findall(t)) for t in texts)
+    return (pages, "page objects") if pages else (None, "page count not found")
+
+
+def win_long(p):
+    """p with the \\\\?\\ prefix on Windows, so paths over 260 characters (OneDrive + long titles) still open."""
+    s = str(p)
+    if os.name == "nt" and not s.startswith("\\\\?\\") and len(s) >= 240:
+        return Path("\\\\?\\" + s)
+    return p
+
+
+def loose_pdfs(root, targets):
+    found = []
+    for t in targets or TOPICS:
+        p = win_long((root / t).resolve())
+        if p.is_file() and p.suffix.lower() == ".pdf":
+            found.append(p)
+        elif p.is_dir():
+            found.extend(sorted(x for x in map(win_long, p.iterdir())
+                                if x.suffix.lower() == ".pdf" and x.is_file()))
+        else:
+            print(f"warning: not a folder or PDF: {t}", file=sys.stderr)
+    seen, out = set(), []
+    for p in found:
+        if p not in seen:
+            seen.add(p)
+            out.append(p)
+    return out
+
+
+def main(argv=None):
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("targets", nargs="*", metavar="TARGET")
+    ap.add_argument("--rate", type=float, default=DEFAULT_RATE, help=f"USD per 1000 pages (default {DEFAULT_RATE})")
+    ap.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[3], help="knowledge-base root")
+    args = ap.parse_args(argv)
+
+    pdfs = loose_pdfs(args.root.resolve(), args.targets)
+    if not pdfs:
+        print("No loose PDFs found.")
+        return 0
+    rows, total_pages, unknown = [], 0, 0
+    for i, pdf in enumerate(pdfs, 1):
+        pages, how = page_count(pdf)
+        size = pdf.stat().st_size
+        note = ""
+        if len(str(pdf).removeprefix("\\\\?\\")) >= 260:
+            note = "path over 260 chars: shorten the file name before mistral-ocr"
+        if size > MAX_BYTES:
+            note = "over 50 MiB: Mistral will refuse it"
+        if pages is None:
+            unknown += 1
+            cost = "?"
+            note = note or how
+        else:
+            total_pages += pages
+            cost = f"{pages * args.rate / 1000:.3f}"
+        rows.append((str(i), pdf.parent.name, pdf.name, "?" if pages is None else str(pages),
+                     f"{size / 1048576:.1f}", cost, note))
+    head = ("#", "Topic", "PDF", "Pages", "MiB", "USD", "Note")
+    print("| " + " | ".join(head) + " |")
+    print("|" + "|".join("---" for _ in head) + "|")
+    for r in rows:
+        print("| " + " | ".join(r) + " |")
+    print(f"\nTotal: {len(rows)} PDFs, {total_pages} pages, about USD {total_pages * args.rate / 1000:.2f} "
+          f"at USD {args.rate:g} / 1000 pages" + (f"; {unknown} PDF(s) with unknown page count" if unknown else ""))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
