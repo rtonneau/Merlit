@@ -51,9 +51,10 @@ the chosen rows, pages and USD in one line before running step 3.
 
 ## 3. Convert
 
-The converter is `mistral-ocr` (dotfiles `scripts/windows/mistral-ocr.ps1`,
-wrapping `scripts/shared/mistral-ocr.py`). If `mistral-ocr` is not on PATH, run
-`python "$HOME/dotfiles/scripts/shared/mistral-ocr.py"`.
+The converter is this repository's own copy, `tools/ocr/mistral-ocr.py`. Below,
+`mistral-ocr` means `python tools/ocr/mistral-ocr.py`, run from the
+knowledge-base root; do not use a `mistral-ocr` command found on PATH, which is
+the user's general-purpose version and may differ.
 
 The API key stays out of the agent's hands: the script reads it itself
 (`mistralkey.py`: `MISTRAL_API_KEY` if set, else the OS keyring entry

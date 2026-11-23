@@ -74,9 +74,9 @@ New PDFs are dropped loose in `UHDR/` or `PFAS/`. To convert and index them,
 follow `.claude/skills/ingest-papers/SKILL.md` (Claude: `/ingest-papers [folder]`).
 Conversion costs Mistral credits, so run it only when the user asks for ingestion.
 
-Conversion scripts, in the user's dotfiles (`$HOME/dotfiles/scripts/shared/`):
+Conversion scripts, in `tools/ocr/` (this repository's own copy; see `tools/ocr/README.md`):
 
-- `mistral-ocr.py` (command `mistral-ocr`, wrapper `scripts/windows/mistral-ocr.ps1`):
+- `mistral-ocr.py` (run as `python tools/ocr/mistral-ocr.py`):
   PDF → paper folder (`.lite.md`, `assets/`, `not_to_use/`), renamed
   `<Year>_<Author>_<keywords>`. Run `--dry-run` first. `--from-json --force
   --no-rename` rebuilds a folder from its `assets/ocr.json` with no new OCR.
