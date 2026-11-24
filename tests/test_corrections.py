@@ -157,7 +157,7 @@ def test_corrections_apply_in_file_order():
 
 def test_fixture_carries_a_correction_and_a_known_issue():
     entries, errors = build.load_corrections(FIXTURE / PAPER)
-    assert errors == [] and len(entries) == 1
+    assert errors == [] and len(build.of_source(entries)) == 1  # plus one `source: si` entry
     assert "## Known issues" in read(FIXTURE / PAPER / "card.md")
     assert check.check(FIXTURE)[0] == []
 
@@ -272,6 +272,7 @@ def test_check_without_ocr_json_reads_the_committed_text(root):
 
 def test_check_without_ocr_json_accepts_chained_corrections_on_one_page(root):
     (folder(root) / "assets" / "ocr.json").unlink()
+    si_path(root).unlink()  # this test is about the main text; its SI carries a correction of its own
     set_yaml(root, '- wrong: "one"\n  right: "two"\n  page: 2\n- wrong: "two"\n  right: "three"\n  page: 2\n')
     page = "<!-- page 1 -->\n\n# T\n\n<!-- page 2 -->\n\n{}\n"
     lite_path(root).write_bytes(page.format("three").encode("utf-8"))
@@ -388,3 +389,74 @@ def test_right_may_not_contain_a_page_marker():
     assert len(errors) == 1 and "page marker" in errors[0]
     # a comment that only looks similar is fine
     assert build.parse_corrections('- wrong: "a"\n  right: "<!-- page 3 --> b"\n  page: 1\n')[1] == []
+
+
+# ---- corrections of the supplement text (source: si) ----------------------
+
+SI_RAW = ("<!-- page 1 -->\n\n# Supplementary information\n\n<!-- page 2 -->\n\n"
+          "Supplementary tcxt of the synthetic fixture paper.\n")
+SI_CORRECTED = SI_RAW.replace("tcxt", "text")
+SI_ENTRY = '- wrong: "Supplementary tcxt of"\n  right: "Supplementary text of"\n  page: 2\n  source: si\n'
+
+
+def si_path(root):
+    return folder(root) / f"{FOLDER}.si.lite.md"
+
+
+def test_source_defaults_to_main_and_accepts_si():
+    entries, errors = build.parse_corrections(YAML + SI_ENTRY)
+    assert errors == [] and [e["source"] for e in entries] == ["main", "si"]
+    assert build.of_source(entries) == entries[:1] and build.of_source(entries, si=True) == entries[1:]
+    assert build.parse_corrections('- wrong: "a"\n  right: "b"\n  page: 1\n  source: main\n')[1] == []
+    errors = build.parse_corrections('- wrong: "a"\n  right: "b"\n  page: 1\n  source: appendix\n')[1]
+    assert any("source must be one of main, si" in e for e in errors)
+
+
+def test_the_same_page_number_means_the_main_or_the_si_page_by_source(root):
+    # both fixture entries are on page 2: each applies to its own text only
+    assert build.corrected_lite(root, FOLDER)[0][-1] == CORRECTED
+    assert build.corrected_lite(root, FOLDER, si=True)[0][-1] == SI_CORRECTED
+    set_yaml(root, YAML)  # no SI entry: the SI rebuild is the raw text
+    assert build.corrected_lite(root, FOLDER, si=True)[0][-1] == SI_RAW
+
+
+def test_an_si_correction_is_applied_on_rebuild(root):
+    si_path(root).write_bytes(SI_RAW.encode("utf-8"))
+    assert any("differs from a rebuild" in e and ".si.lite.md" in e for e in check.check(root)[0])
+    assert build.rebuild_lite(root, FOLDER, si=True)[0] == "written"
+    assert read(si_path(root)) == SI_CORRECTED
+    assert build.rebuild_lite(root, FOLDER, si=True)[0] == "unchanged"
+    assert check.check(root)[0] == []
+    assert "Supplementary tcxt" in read(folder(root) / "assets" / "ocr.si.json")  # raw OCR untouched
+
+
+def test_an_unmatched_si_correction_blocks_the_si_rebuild_only(root):
+    set_yaml(root, YAML + SI_ENTRY.replace("Supplementary tcxt of", "Supplementary zzzz of"))
+    status, details = build.rebuild_lite(root, FOLDER, si=True)
+    assert status == "corrections" and "SI page 2" in details[0] and "not found on the page" in details[0]
+    assert build.rebuild_lite(root, FOLDER)[0] == "unchanged"
+    assert any("not found on the page" in e for e in check.check(root)[0])
+
+
+def test_retracting_an_si_correction_needs_force(root):
+    set_yaml(root, YAML)
+    status, details = build.rebuild_lite(root, FOLDER, si=True)
+    assert status == "differs" and "--force" in details[-1]
+    assert build.rebuild_lite(root, FOLDER, si=True, force=True)[0] == "forced"
+    assert read(si_path(root)) == SI_RAW
+    assert check.check(root)[0] == []
+
+
+def test_an_si_correction_without_an_si_text_is_an_error(root):
+    si_path(root).unlink()
+    errors = [e for e in check.check(root)[0] if e.kind == "correction"]
+    assert len(errors) == 1 and "source: si" in errors[0] and f"no {FOLDER}.si.lite.md" in errors[0]
+
+
+def test_the_si_heuristic_runs_without_ocr_si_json(root):
+    (folder(root) / "assets" / "ocr.si.json").unlink()
+    assert check.check(root)[0] == []  # the committed SI text carries the correction
+    si_path(root).write_bytes(SI_RAW.encode("utf-8"))
+    errors = check.check(root)[0]
+    assert len(errors) == 1 and "SI page 2" in errors[0] and "not applied" in errors[0]
+    assert errors[0].kind == check.KIND_CORRECTION_STALE

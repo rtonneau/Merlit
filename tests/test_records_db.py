@@ -29,7 +29,7 @@ FOLDER = "2099_Testauthor_synthetic_paper"
 PAPER = f"papers/{FOLDER}"
 
 TEXT = """\
-schema_version: 1
+schema_version: 2
 records:
   - id: Testauthor_2099#rate-1
     type: rate
@@ -125,7 +125,25 @@ def test_rows_columns_and_child_tables(root):
                         ).fetchall() == [("energy", 6.0, "MeV")]
     assert conn.execute("SELECT name, value, unit FROM conditions WHERE record_id = 'Testauthor_2099#finding-1'"
                         ).fetchall() == [("time", 0.0, "")]
-    assert conn.execute("PRAGMA user_version").fetchone() == (1,)
+    assert conn.execute("PRAGMA user_version").fetchone() == (2,)
+
+
+def test_source_and_figure_columns(root):
+    text = TEXT + ('  - id: Testauthor_2099#gvalue-2\n    type: gvalue\n    page: 7\n    source: si\n'
+                   '    figure: {name: "Fig. 35", file: "fig-35.json"}\n    species: "H2O2"\n'
+                   '    g: {value: 0.7, unit: molecules/100 eV}\n    dose: {value: 10, unit: kGy}\n')
+    put(root, text)
+    sql, data, errors = build.records_db(root)
+    assert errors == []
+    conn = connect(sql)
+    rows = conn.execute("SELECT id, source, figure_name, figure_file FROM records ORDER BY id").fetchall()
+    by_id = {r[0]: r[1:] for r in rows}
+    assert by_id["Testauthor_2099#gvalue-2"] == ("si", "Fig. 35", "fig-35.json")
+    assert by_id["Testauthor_2099#rate-1"] == ("main", None, None)
+    assert records.sqlite_dump(data) == (sql, None)
+    assert "source TEXT NOT NULL" in sql and "figure_name TEXT" in sql and "figure_file TEXT" in sql
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("UPDATE records SET source = 'appendix'")
 
 
 def test_the_sqlite_file_holds_what_the_sql_says(root):
@@ -186,7 +204,7 @@ def test_a_base_without_records_gives_an_empty_database(root):
 
 
 def test_invalid_records_write_nothing(root, capsys):
-    put(root, "schema_version: 1\nrecords:\n  - id: x\n    k: {value 1}\n")
+    put(root, "schema_version: 2\nrecords:\n  - id: x\n    k: {value 1}\n")
     assert build.db_main(root) == 1
     assert "records.yaml: line 4" in capsys.readouterr().out
     assert not (root / "records.sql").exists() and not (root / "records.sqlite").exists()
@@ -269,7 +287,7 @@ def test_the_sqlite_header_is_not_compared(root):
 
 def test_invalid_records_are_reported_once_not_as_a_stale_db(root):
     fresh(root)
-    put(root, "schema_version: 1\nrecords:\n  - id: x\n    k: {value 1}\n")
+    put(root, "schema_version: 2\nrecords:\n  - id: x\n    k: {value 1}\n")
     assert db_errors(root) == []
     assert any(e.kind == "records" for e in check.check(root)[0])
 

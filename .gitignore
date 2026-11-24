@@ -1,9 +1,11 @@
 # Source PDFs and raw OCR output stay in the OneDrive store, outside git.
 *.pdf
 ocr.json
+ocr.si.json
 *.ocr-*.json
 # Exception: the synthetic test fixture's ocr.json is not a real OCR dump.
 !tests/fixture/papers/*/assets/ocr.json
+!tests/fixture/papers/*/assets/ocr.si.json
 
 # Local agent settings
 .claude/settings.local.json

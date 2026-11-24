@@ -88,3 +88,41 @@ def test_png_is_rendered_to_temp_dir(env, capsys, tmp_path):
     assert png.is_file() and png.parent == tmp_path / "tmp"
     assert KEY in png.name and "p3" in png.name
     assert png.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def add_si_pdf(store, pages=2):
+    doc = pdfium.PdfDocument.new()
+    for _ in range(pages):
+        doc.new_page(200, 300)
+    doc.save(str(store / "papers" / FOLDER / "not_to_use" / "synthetic.si.pdf"))
+    doc.close()
+
+
+def test_si_flag_resolves_the_supplement_pdf(env, capsys):
+    repo, store = env
+    add_si_pdf(store)
+    assert page.main(["page.py", KEY, "2", "--si", str(repo)]) == 0
+    out = capsys.readouterr().out
+    assert str(store / "papers" / FOLDER / "not_to_use" / "synthetic.si.pdf") in out
+    assert "SI p. 2 of 2" in out
+    # without --si the main PDF is still found, although a supplement sits next to it
+    assert page.main(["page.py", KEY, "3", str(repo)]) == 0
+    out = capsys.readouterr().out
+    assert "synthetic.pdf" in out and "synthetic.si.pdf" not in out and "PDF p. 3 of 3" in out
+
+
+def test_si_page_out_of_range_and_missing_supplement_are_refused(env, capsys):
+    repo, store = env
+    assert page.main(["page.py", KEY, "1", "--si", str(repo)]) == 1
+    assert "no supplement PDF" in capsys.readouterr().err
+    add_si_pdf(store)
+    assert page.main(["page.py", KEY, "3", "--si", str(repo)]) == 1
+    assert "out of range" in capsys.readouterr().err
+
+
+def test_si_png_name_differs_from_the_main_one(env, capsys, tmp_path):
+    repo, store = env
+    add_si_pdf(store)
+    assert page.main(["page.py", KEY, "2", "--si", "--png", str(repo)]) == 0
+    line = next(ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("PNG: "))
+    assert "_si_p2" in Path(line[5:]).name and Path(line[5:]).is_file()

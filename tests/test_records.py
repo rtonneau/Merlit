@@ -26,7 +26,7 @@ KEY = "Testauthor_2099"
 
 VALID = """\
 # a comment
-schema_version: 1
+schema_version: 2
 records:
   - id: Testauthor_2099#rate-1
     type: rate
@@ -81,7 +81,7 @@ def one(**fields):
             base.pop(k, None)
         else:
             base[k] = v
-    out = f"schema_version: 1\nrecords:\n  - id: {base.pop('id')}"
+    out = f"schema_version: 2\nrecords:\n  - id: {base.pop('id')}"
     for k, v in base.items():
         out += f"\n    {k}: {v}"
     return out + "\n"
@@ -100,7 +100,7 @@ def assert_error(errors, *needles):
 def test_valid_file_parses_and_validates():
     doc, errors = parse(VALID)
     assert errors == []
-    assert doc["schema_version"] == 1
+    assert doc["schema_version"] == 2
     assert [r["id"] for r in doc["records"]] == [
         "Testauthor_2099#rate-1", "Testauthor_2099#gvalue-1", "Testauthor_2099#beam-1", "Testauthor_2099#finding-1"]
     first = doc["records"][0]
@@ -114,8 +114,8 @@ def test_valid_file_parses_and_validates():
 
 
 def test_empty_record_list_is_valid():
-    assert problems("schema_version: 1\nrecords: []\n") == []
-    assert problems("schema_version: 1\nrecords:\n") == []
+    assert problems("schema_version: 2\nrecords: []\n") == []
+    assert problems("schema_version: 2\nrecords:\n") == []
 
 
 def test_unindented_list_and_crlf_are_valid():
@@ -136,25 +136,25 @@ def test_load_records_none_when_absent(tmp_path):
 # ---- parse errors -----------------------------------------------------------
 
 @pytest.mark.parametrize("text,needle", [
-    ("schema_version: 1\nrecords:\n  - id: x\n    k: {value: 1, unit: s\n", "line 4: k: flow map not closed"),
-    ("schema_version: 1\nrecords:\n  - id: x\n    k: {value 1}\n", "line 4: k: expected ':'"),
-    ("schema_version: 1\nrecords:\n  - id: x\n    k: {a: {b: 1}}\n", "line 4: k:"),
-    ("schema_version: 1\nrecords:\n  - id: x\n    k:\n      value: 1\n", "line 4: k: missing value"),
-    ("schema_version: 1\nrecords:\n  - id: x\n    note: \"open\n", "line 4: note: unterminated"),
-    ("schema_version: 1\nrecords:\n  - id: x\n    note: 'a' b\n", "line 4: note: trailing text"),
-    ("schema_version: 1\nrecords:\n  - id: x\n    note: a: b\n", "line 4: note: ': ' inside"),
-    ("schema_version: 1\nrecords:\n  - id: x\n    note: [a, b]\n", "line 4: note: unsupported YAML"),
-    ("schema_version: 1\nrecords:\n  - id: x\n    note: \"\\q\"\n", "line 4: note: bad escape"),
-    ("schema_version: 1\nrecords:\n  - id: x\n    note: 'a\tb'\n", "line 4: note: literal tab"),
-    ("schema_version: 1\nrecords:\n  - id: x\n  \tpage: 1\n", "line 4: tab in the indentation"),
-    ("schema_version: 1\nrecords:\n  - id: x\n    id: y\n", "line 4: 'id' given twice"),
-    ("schema_version: 1\nrecords:\n  - id: x\n    this is not yaml\n", "line 4: expected '<key>: <value>'"),
-    ("schema_version: 1\nrecords: oops\n", "line 2: 'records' must be a list"),
-    ("schema_version: 1\nschema_version: 1\nrecords: []\n", "line 2: 'schema_version' given twice"),
+    ("schema_version: 2\nrecords:\n  - id: x\n    k: {value: 1, unit: s\n", "line 4: k: flow map not closed"),
+    ("schema_version: 2\nrecords:\n  - id: x\n    k: {value 1}\n", "line 4: k: expected ':'"),
+    ("schema_version: 2\nrecords:\n  - id: x\n    k: {a: {b: 1}}\n", "line 4: k:"),
+    ("schema_version: 2\nrecords:\n  - id: x\n    k:\n      value: 1\n", "line 4: k: missing value"),
+    ("schema_version: 2\nrecords:\n  - id: x\n    note: \"open\n", "line 4: note: unterminated"),
+    ("schema_version: 2\nrecords:\n  - id: x\n    note: 'a' b\n", "line 4: note: trailing text"),
+    ("schema_version: 2\nrecords:\n  - id: x\n    note: a: b\n", "line 4: note: ': ' inside"),
+    ("schema_version: 2\nrecords:\n  - id: x\n    note: [a, b]\n", "line 4: note: unsupported YAML"),
+    ("schema_version: 2\nrecords:\n  - id: x\n    note: \"\\q\"\n", "line 4: note: bad escape"),
+    ("schema_version: 2\nrecords:\n  - id: x\n    note: 'a\tb'\n", "line 4: note: literal tab"),
+    ("schema_version: 2\nrecords:\n  - id: x\n  \tpage: 1\n", "line 4: tab in the indentation"),
+    ("schema_version: 2\nrecords:\n  - id: x\n    id: y\n", "line 4: 'id' given twice"),
+    ("schema_version: 2\nrecords:\n  - id: x\n    this is not yaml\n", "line 4: expected '<key>: <value>'"),
+    ("schema_version: 2\nrecords: oops\n", "line 2: 'records' must be a list"),
+    ("schema_version: 2\nschema_version: 2\nrecords: []\n", "line 2: 'schema_version' given twice"),
     ("schema_version: one\nrecords: []\n", "line 1: schema_version must be an integer"),
-    ("schema_version: 1\nextra: 1\nrecords: []\n", "line 2: unknown top-level key 'extra'"),
-    ("schema_version: 1\n- id: x\nrecords: []\n", "line 2: record outside 'records:'"),
-    ("schema_version: 1\nrecords:\n    page: 1\n", "line 3: 'page' outside a '- ' record"),
+    ("schema_version: 2\nextra: 1\nrecords: []\n", "line 2: unknown top-level key 'extra'"),
+    ("schema_version: 2\n- id: x\nrecords: []\n", "line 2: record outside 'records:'"),
+    ("schema_version: 2\nrecords:\n    page: 1\n", "line 3: 'page' outside a '- ' record"),
 ])
 def test_parse_errors_carry_line_numbers(text, needle):
     _, errors = parse(text)
@@ -165,8 +165,9 @@ def test_parse_errors_carry_line_numbers(text, needle):
 
 def test_missing_or_wrong_schema_version():
     assert_error(problems("records: []\n"), "missing 'schema_version'")
-    assert_error(problems("schema_version: 2\nrecords: []\n"), "line 1: unsupported schema_version 2")
-    assert_error(problems("schema_version: 1\n"), "missing 'records:'")
+    assert_error(problems("schema_version: 1\nrecords: []\n"), "line 1: unsupported schema_version 1", "build.py migrate")
+    assert_error(problems("schema_version: 3\nrecords: []\n"), "line 1: unsupported schema_version 3", "update the tools")
+    assert_error(problems("schema_version: 2\n"), "missing 'records:'")
 
 
 def test_one_valid_record_baseline():
@@ -193,6 +194,56 @@ def test_page_required_integer_and_in_markers():
     assert_error(problems(one(page="two")), "page must be a PDF page index")
     assert_error(problems(one(page="1.5")), "page must be a PDF page index")
     assert_error(problems(one(page="3")), "line 5: page 3 has no '<!-- page 3 -->' marker")
+
+
+def test_source_main_si_and_default():
+    assert problems(one(source="main")) == []
+    assert problems(one()) == problems(one(source="main"))
+    assert_error(problems(one(source="supplement")), "line 8: unknown source 'supplement' (want main, si)")
+    assert_error(problems(one(source='""')), "unknown source")
+
+
+def test_si_records_are_checked_against_the_si_markers():
+    doc, errors = parse(one(source="si", page="4", verified="{date: 2026-11-24, page: 4}"))
+    assert errors == []
+    assert records.validate_records(doc, KEY, {1, 2}) == records.validate_records(doc, KEY, {1, 2}, None)
+    assert records.validate_records(doc, KEY, {1, 2}, {4}) == []
+    assert_error(records.validate_records(doc, KEY, {1, 2}, {1, 2}), "page 4 has no '<!-- page 4 -->' marker in the SI text",
+                 "verified page 4 has no")
+    main, _ = parse(one(page="4"))
+    assert_error(records.validate_records(main, KEY, {1, 2}, {4}), "page 4 has no '<!-- page 4 -->' marker in the .lite.md")
+
+
+def test_figure_shape():
+    ok = '{name: "Fig. 35", file: "fig-35.json"}'
+    assert problems(one(figure=ok)) == []
+    assert problems(one(figure="{file: fig-35.json, name: 'Fig. 35'}")) == []
+    for bad, needle in [
+        ('{name: "Fig. 35"}', "figure must be"),
+        ('{file: "fig-35.json"}', "figure must be"),
+        ('{name: "Fig. 35", file: "fig-35.json", dpi: 3}', "figure must be"),
+        ('"Fig. 35"', "figure must be"),
+        ('{name: "", file: "fig-35.json"}', "figure name must be non-empty text"),
+        ('{name: 35, file: "fig-35.json"}', "figure name must be non-empty text"),
+        ('{name: "Fig. 35", file: "fig-35.txt"}', "figure file must be the name of a .json or .csv file"),
+        ('{name: "Fig. 35", file: "digitised/fig-35.json"}', "figure file must be the name of a .json or .csv file"),
+        ('{name: "Fig. 35", file: "..\\fig-35.json"}', "figure file must be the name of a .json or .csv file"),
+        ('{name: "Fig. 35", file: ".json"}', "figure file must be the name of a .json or .csv file"),
+        ('{name: "Fig. 35", file: 35}', "figure file must be the name of a .json or .csv file"),
+    ]:
+        assert_error(problems(one(figure=bad)), "line 8:", needle)
+
+
+def test_v2_fields_round_trip_through_the_writer():
+    text = one(source="si", page="1", figure="{file: fig-35.json, name: 'Fig. 35'}")
+    doc, errors = parse(text)
+    assert errors == []
+    out = records.dump_records(doc)
+    assert out == ('schema_version: 2\nrecords:\n  - id: "Testauthor_2099#rate-1"\n    type: "rate"\n    page: 1\n'
+                   '    source: "si"\n    figure: {name: "Fig. 35", file: "fig-35.json"}\n'
+                   '    reaction: "A + B -> C"\n    k: {value: 1, unit: "s-1"}\n')
+    again, errors = parse(out)
+    assert errors == [] and records.dump_records(again) == out
 
 
 def test_verified():
@@ -283,7 +334,7 @@ def test_check_accepts_valid_records(root):
 
 
 def test_check_reports_parse_error_with_path_and_line(root):
-    put(root, "schema_version: 1\nrecords:\n  - id: x\n    k: {value 1}\n")
+    put(root, "schema_version: 2\nrecords:\n  - id: x\n    k: {value 1}\n")
     errors = record_errors(root)
     assert len(errors) == 1
     assert errors[0].paper == FOLDER
@@ -291,8 +342,8 @@ def test_check_reports_parse_error_with_path_and_line(root):
 
 
 def test_check_reports_wrong_version(root):
-    put(root, "schema_version: 2\nrecords: []\n")
-    assert any("unsupported schema_version 2" in e for e in record_errors(root))
+    put(root, "schema_version: 1\nrecords: []\n")
+    assert any("unsupported schema_version 1" in e and "build.py migrate" in e for e in record_errors(root))
 
 
 def test_check_matches_ids_against_the_card_key(root):
@@ -320,3 +371,10 @@ def test_check_paper_filter_keeps_record_errors(root):
     put(root, "records: []\n")
     errors = [e for e in check.check(root)[0] if e.paper == FOLDER]
     assert any("missing 'schema_version'" in e for e in errors)
+
+
+def test_amount_type_needs_species_and_amount():
+    amount = dict(id="Testauthor_2099#amount-1", type="amount", reaction=None, k=None)
+    assert problems(one(**amount, species='"PFOS"', amount="{value: 3853.4, unit: ng}", dose="{value: 0, unit: kGy}")) == []
+    assert_error(problems(one(**amount, species='"PFOS"')), "amount")
+    assert_error(problems(one(**amount, amount="{value: 1, unit: ng}")), "species")

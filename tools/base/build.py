@@ -29,7 +29,13 @@ migrate every papers/*/records.yaml older than the current schema is upgraded th
 lite   rebuild papers/<folder>/<folder>.lite.md from assets/ocr.json (the local
        file, else the PDF store copy) through the converter's own pipeline
        (mistral-ocr.py, mdtrim.py), with page markers, then apply the paper's
-       corrections.yaml (see below). A paper is written only when the new text
+       corrections.yaml (see below). When the paper has a supplement (SI), the
+       same is done for <folder>.si.lite.md from assets/ocr.si.json (the SI
+       PDF's own OCR response, local else PDF store copy; its page markers are
+       the SI PDF's page index) with the corrections marked `source: si`. A
+       paper with neither an SI text nor an ocr.si.json is built exactly as
+       before; the SI is reported on its own line ("<folder> (SI)").
+       A text (main or SI) is written only when the new text
        equals the current one apart from page markers, or equals the raw
        rebuild with only some of the corrections applied (entries just added,
        anywhere in the list); otherwise the difference is reported and the file
@@ -46,8 +52,11 @@ list of entries with three keys; ocr.json is never touched:
     - wrong: "Body tcxt of"     # text as the .lite.md has it, found on the page
       right: "Body text of"
       page: 2                   # PDF page index, as in <!-- page N -->
+      source: si                # optional: main (default) or si
 
-Text is plain, 'single-quoted' or "double-quoted"; only this subset of YAML is
+`source: si` makes the entry apply to the SI text (<folder>.si.lite.md), and its
+`page` is then a page of the SI PDF; without `source` the entry applies to the
+main text. Text is plain, 'single-quoted' or "double-quoted"; only this subset of YAML is
 read. In double quotes a backslash starts an escape ("\\n" is a line break,
 "\\t" a TAB), so write backslashes and LaTeX ('\\alpha', '$x_{\\rm aq}$') in
 single quotes, where a quote is doubled (''). A literal tab in the text is an
@@ -55,7 +64,8 @@ error, and `right` may not hold a `<!-- page N -->` line. Entries apply in file
 order to the text of page N (its marker to the next). A `wrong` text not found
 on its page, or found more than once there, is reported and not applied: the
 rebuild writes nothing for that paper and exits 1, and check.py fails. For the
-ambiguous case, lengthen `wrong` with context until it matches once.
+ambiguous case, lengthen `wrong` with context until it matches once. An entry
+marked `source: si` in a paper without an SI text is reported by check.py.
 """
 import difflib
 import functools
@@ -367,28 +377,43 @@ def _load_converter():
     return module, mdtrim
 
 
-def lite_text(doc):
-    """The .lite.md text of an OCR response (with page markers) and the converter's warnings."""
+def lite_text(doc, si=False):
+    """The .lite.md text of an OCR response (with page markers) and the converter's warnings.
+
+    With si, the response is a supplement's: its figures get the converter's si- prefix, as in
+    `mistral-ocr --si`, so they never share a name with the main text's."""
     converter, mdtrim = _load_converter()
     ui = _Quiet()
-    conv = converter.convert(doc, ui)
+    conv = converter.convert(converter.prefix_si_images(doc) if si else doc, ui)
     return mdtrim.trim(conv.markdown)[0], ui.warnings
 
 
-def ocr_json_path(root, folder, local_only=False):
-    """The folder's assets/ocr.json, else its copy in the PDF store; None when neither exists."""
-    local = Path(root) / PAPERS_DIR / folder / "assets" / "ocr.json"
+def lite_name(folder, si=False):
+    """File name of a paper's text: <folder>.lite.md, or <folder>.si.lite.md for its supplement."""
+    return f"{folder}.si.lite.md" if si else f"{folder}.lite.md"
+
+
+def ocr_name(si=False):
+    """File name of a paper's raw OCR response: ocr.json, or ocr.si.json for its supplement."""
+    return "ocr.si.json" if si else "ocr.json"
+
+
+def ocr_json_path(root, folder, local_only=False, si=False):
+    """The folder's assets/ocr.json (assets/ocr.si.json for the SI), else its copy in the PDF store;
+    None when neither exists."""
+    local = Path(root) / PAPERS_DIR / folder / "assets" / ocr_name(si)
     if local.is_file():
         return local
     store = None if local_only else os.environ.get(STORE_VAR)
     if store:
-        copy = Path(store) / PAPERS_DIR / folder / "assets" / "ocr.json"
+        copy = Path(store) / PAPERS_DIR / folder / "assets" / ocr_name(si)
         if copy.is_file():
             return copy
     return None
 
 
 CORRECTIONS_NAME = "corrections.yaml"
+SOURCES = ("main", "si")
 _PAGE_MARKER = re.compile(r"^<!-- page (\d+) -->$", re.M)
 _DOUBLE = re.compile(r'"((?:[^"\\]|\\.)*)"\s*(?:#.*)?$')
 _SINGLE = re.compile(r"'((?:[^']|'')*)'\s*(?:#.*)?$")
@@ -422,7 +447,8 @@ def _scalar(key, value):
 
 
 def parse_corrections(text):
-    """([{wrong, right, page, line}], [error]) of a corrections.yaml text (a small YAML subset)."""
+    """([{wrong, right, page, source, line}], [error]) of a corrections.yaml text (a small YAML subset);
+    source is "main" unless the entry says `source: si`."""
     entries, errors, current = [], [], None
     for number, raw in enumerate(text.splitlines(), 1):
         line = raw.rstrip()
@@ -439,8 +465,8 @@ def parse_corrections(text):
         elif current is None:
             errors.append(f"line {number}: '{key}' outside a '- ' entry")
             continue
-        if key not in ("wrong", "right", "page"):
-            errors.append(f"line {number}: unknown key '{key}' (want wrong, right, page)")
+        if key not in ("wrong", "right", "page", "source"):
+            errors.append(f"line {number}: unknown key '{key}' (want wrong, right, page, source)")
             continue
         if key in current:
             errors.append(f"line {number}: '{key}' given twice in the entry of line {current['line']}")
@@ -453,9 +479,15 @@ def parse_corrections(text):
                 errors.append(f"line {number}: page must be a PDF page index, an integer >= 1")
             else:
                 current[key] = int(parsed)
+        elif key == "source":
+            if parsed not in SOURCES:
+                errors.append(f"line {number}: source must be one of {', '.join(SOURCES)}")
+            else:
+                current[key] = parsed
         else:
             current[key] = parsed
     for entry in entries:
+        entry.setdefault("source", "main")
         missing = [k for k in ("wrong", "right", "page") if k not in entry]
         if missing:
             errors.append(f"entry of line {entry['line']}: missing {', '.join(missing)}")
@@ -477,6 +509,11 @@ def load_corrections(folder_dir):
     return entries, [f"{path}: {e}" for e in errors]
 
 
+def of_source(corrections, si=False):
+    """The corrections that apply to the main text (si False) or to the SI text (si True)."""
+    return [c for c in corrections if (c.get("source", "main") == "si") == si]
+
+
 def page_span(text, page):
     """(start, end) of the text of PDF page `page` (marker line excluded), or None."""
     marks = list(_PAGE_MARKER.finditer(text))
@@ -496,7 +533,7 @@ def apply_corrections(text, corrections):
     """
     states, problems = [text], []
     for c in corrections:
-        label = f"corrections.yaml line {c['line']} (page {c['page']})"
+        label = f"corrections.yaml line {c['line']} ({'SI ' if c.get('source') == 'si' else ''}page {c['page']})"
         shown = repr(c["wrong"] if len(c["wrong"]) <= 60 else c["wrong"][:57] + "...")
         span = page_span(text, c["page"])
         if span is None:
@@ -516,21 +553,21 @@ def apply_corrections(text, corrections):
     return states, problems
 
 
-def corrected_lite(root, folder, local_only=False):
-    """Rebuild a folder's lite text and apply its corrections.
+def corrected_lite(root, folder, local_only=False, si=False):
+    """Rebuild a folder's lite text (its SI text when si) and apply its corrections (those of that text).
 
     Returns (states, problems, warnings): the states and problems of
     apply_corrections (or the corrections.yaml parse errors), and the converter's
     warnings. None when no ocr.json is available.
     """
-    source = ocr_json_path(root, folder, local_only)
+    source = ocr_json_path(root, folder, local_only, si)
     if source is None:
         return None
-    raw, warnings = lite_text(json.loads(source.read_text(encoding="utf-8")))
+    raw, warnings = lite_text(json.loads(source.read_text(encoding="utf-8")), si)
     corrections, errors = load_corrections(Path(root) / PAPERS_DIR / folder)
     if errors:
         return [raw], errors, warnings
-    states, problems = apply_corrections(raw, corrections)
+    states, problems = apply_corrections(raw, of_source(corrections, si))
     return states, problems, warnings
 
 
@@ -559,8 +596,8 @@ def applied_in(old, corrections):
     return done
 
 
-def rebuild_lite(root, folder, force=False):
-    """Rebuild one paper's .lite.md.
+def rebuild_lite(root, folder, force=False, si=False):
+    """Rebuild one paper's .lite.md (its .si.lite.md when si).
 
     Returns (status, details): written, unchanged, differs, corrections (a
     correction is unparsable, unmatched or ambiguous), skipped. With force, a
@@ -568,19 +605,23 @@ def rebuild_lite(root, folder, force=False):
     marker-insensitive diff).
     """
     _, mdtrim = _load_converter()
-    lite = Path(root) / PAPERS_DIR / folder / f"{folder}.lite.md"
-    rebuilt = corrected_lite(root, folder)
+    lite = Path(root) / PAPERS_DIR / folder / lite_name(folder, si)
+    rebuilt = corrected_lite(root, folder, si=si)
     if rebuilt is None:
-        return "skipped", [f"no assets/ocr.json, locally or in the PDF store (${STORE_VAR})"]
+        return "skipped", [f"no assets/{ocr_name(si)}, locally or in the PDF store (${STORE_VAR})"]
     states, problems, warnings = rebuilt
     if problems:
         return "corrections", problems + warnings
     new = states[-1]
+    if si and not lite.is_file():  # a supplement OCR response with no text yet: the first build
+        write(lite, new)
+        return "written", warnings
     old = lite.read_bytes().decode("utf-8") if lite.is_file() else ""
     # The current text may predate some corrections (entries added to the list,
     # anywhere in it): accept it when it is the raw text with the entries that
     # look applied, applied, and nothing else.
     corrections, _ = load_corrections(Path(root) / PAPERS_DIR / folder)
+    corrections = of_source(corrections, si)
     partial = apply_corrections(states[0], applied_in(old, corrections))[0][-1]
     if mdtrim.strip_markers(old) not in (mdtrim.strip_markers(new), mdtrim.strip_markers(partial)):
         count, head = diff_summary(mdtrim.strip_markers(old), mdtrim.strip_markers(new), 40 if force else 8)
@@ -593,6 +634,12 @@ def rebuild_lite(root, folder, force=False):
         return "unchanged", warnings
     write(lite, new)
     return "written", warnings
+
+
+def has_si(root, folder):
+    """True when the paper has a supplement: an SI text, or an SI OCR response (local or in the store)."""
+    return ((Path(root) / PAPERS_DIR / folder / lite_name(folder, True)).is_file()
+            or ocr_json_path(root, folder, si=True) is not None)
 
 
 def lite_main(args):
@@ -618,11 +665,14 @@ def lite_main(args):
         return 2
     counts = {}
     for folder in folders:
-        status, details = rebuild_lite(root, folder, force)
-        counts[status] = counts.get(status, 0) + 1
-        print(f"{status:9} {folder}")
-        for line in details:
-            print(f"          {line}")
+        for si in (False, True):
+            if si and not has_si(root, folder):
+                continue
+            status, details = rebuild_lite(root, folder, force, si)
+            counts[status] = counts.get(status, 0) + 1
+            print(f"{status:9} {folder}{' (SI)' if si else ''}")
+            for line in details:
+                print(f"          {line}")
     print(", ".join(f"{n} {s}" for s, n in sorted(counts.items())) + f" ({len(folders)} papers)")
     return 1 if counts.get("differs") or counts.get("skipped") or counts.get("corrections") else 0
 

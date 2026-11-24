@@ -50,3 +50,11 @@ _Avoid_: ticket, bug
 **Page index**:
 A page's 1-based position in the PDF file, as opposed to the page number printed in the journal.
 _Avoid_: page number
+
+**Supplement**:
+A paper's supplementary-information PDF, converted into the paper's own folder as `<stem>.si.lite.md`, with page markers that give the supplement PDF's own page index.
+_Avoid_: SI file, appendix (an appendix is part of the main PDF)
+
+**Digitised record**:
+A record whose value was read off a figure curve with WebPlotDigitizer. Its `figure` field names the figure and the tracked WPD project under `papers/<folder>/digitised/`.
+_Avoid_: estimated value, curve record

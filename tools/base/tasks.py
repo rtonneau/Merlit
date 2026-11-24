@@ -960,8 +960,8 @@ def issue_task(root, existing, titles, path):
             return Generated(name, f"skipped: {PAPERS_DIR}/{target} exists already")
         allowed = [f"{base}/**", f"{PAPERS_DIR}/{target}/**"]
         todo = (f"Rename the folder `{base}` to `{PAPERS_DIR}/{target}`: the paper's files keep their relative "
-                f"paths, and `{folder}.lite.md` becomes `{target}.lite.md` (check.py wants the .lite.md named "
-                "after its folder). Leave the card's `key:` as it is. You have no tool to delete or move a file: "
+                f"paths, and `{folder}.lite.md` becomes `{target}.lite.md`, and a supplement's `{folder}.si.lite.md` "
+                f"becomes `{target}.si.lite.md` (check.py wants both named after their folder). Leave the card's `key:` as it is. You have no tool to delete or move a file: "
                 "if you cannot finish the rename, stop and file an issue instead of leaving two folders.")
     body = (f"Carry out the ruling the user wrote in `{ISSUES_DIR}/{path.name}` for the paper `{paper}`.\n\n"
             f"{todo}\n\nWrite only the allowed paths; do not edit the issue (the user marks it `done` after "
@@ -1045,7 +1045,7 @@ FIX_STEPS = {
     KIND_CORRECTION_STALE: (
         "The paper's `corrections.yaml` is valid but its `.lite.md` does not carry the corrections. Run "
         "`python tools/base/build.py lite {folder}` (from this worktree's root); it rewrites "
-        "`{lite}`. When it reports a difference and writes nothing, the text was edited by hand or the correction "
+        "`{lite}` (and the supplement's `.si.lite.md`, when the paper has one). When it reports a difference and writes nothing, the text was edited by hand or the correction "
         "no longer matches: stop and file an issue; never edit the `.lite.md` or `corrections.yaml` yourself."),
 }
 FIX_ORDER = (KIND_CARD_FIELD, KIND_STALE_TAG, KIND_CORRECTION_STALE)
@@ -1061,7 +1061,7 @@ def fix_task(root, existing, paper, kinds):
     lite = f"{folder}/{paper}.lite.md"
     card = f"{folder}/card.md"
     allowed = ([card] if KIND_CARD_FIELD in kinds or KIND_STALE_TAG in kinds else []) \
-        + ([lite] if KIND_CORRECTION_STALE in kinds else [])
+        + ([lite, f"{folder}/{paper}.si.lite.md"] if KIND_CORRECTION_STALE in kinds else [])  # build.py lite rewrites both
     tags = ", ".join(sorted(load_tags(Path(root))))
     steps = "\n".join(f"{i}. " + FIX_STEPS[k].format(card=card, lite=lite, folder=paper, tags=tags)
                       for i, k in enumerate((k for k in FIX_ORDER if k in kinds), 1))
@@ -1210,7 +1210,7 @@ def records_body(folder, key, question, page):
             f"- Write only `{PAPERS_DIR}/{folder}/records.yaml`. The launcher rebuilds `records.sql` and "
             "`records.sqlite`; do not run `build.py db`.\n"
             f"- Run `python tools/base/records.py {PAPERS_DIR}/{folder}/records.yaml` and `{done}` until both are "
-            "clean. When the paper holds nothing for the question, write `schema_version: 1` and `records: []`.\n")
+            "clean. When the paper holds nothing for the question, write `schema_version: 2` and `records: []`.\n")
 
 
 def records_task(root, existing, titles, folder, key, question, page):

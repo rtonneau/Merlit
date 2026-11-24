@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Parse and validate the records.yaml files of the LiterArthur base (schema v1).
+"""Parse and validate the records.yaml files of the LiterArthur base (schema v2).
 
 Usage: python tools/base/records.py FILE...   (parse and validate; check.py does the same for the base)
 
@@ -10,11 +10,12 @@ PyYAML): records.yaml is a strict YAML subset, read by `parse_records`, checked 
 
 Layout of a file (comments with `#`, blank lines are free):
 
-    schema_version: 1
+    schema_version: 2
     records:
       - id: Chappuis_2024#rate-1
         type: rate
         page: 5                                  # PDF page index, as in <!-- page N -->
+        source: main                             # optional: main (default) | si
         reaction: "e-aq + O2 -> O2.-"
         k: {value: 1.9e10, unit: "M-1 s-1"}
         o2: {value: 21, unit: "%"}               # optional condition
@@ -30,20 +31,28 @@ starts with one of `|>[{&*!%@` or a backtick, holds `: ` or ` #`, or would read 
 unit "1"). Anything else (block maps, anchors, multi-line strings, tabs) is an error with its
 line number.
 
-Schema v1
+Schema v2 (v1 files are refused: run `python tools/base/build.py migrate`)
 ---------
-Top level: `schema_version: 1` (required, an integer) and `records:` (required, a list).
+Top level: `schema_version: 2` (required, an integer) and `records:` (required, a list).
 
 Common fields of a record:
     id        required. `<Key>#<type>-<N>`: Key is the card key of the paper, type one of the
-              four types, N a positive integer without leading zeros ("Chappuis_2024#rate-3").
+              five types, N a positive integer without leading zeros ("Chappuis_2024#rate-3").
               N counts per paper and per type. An ID is never reused: a retired record keeps
               its number and a new record takes the next one, because syntheses and other
               papers cite IDs. (check.py sees only the current file, so it cannot enforce
               this; it only rejects a duplicate ID inside one file.)
-    type      required. rate | gvalue | beam | finding. Must match the type inside the id.
+    type      required. rate | gvalue | beam | amount | finding. Must match the type inside the id.
     page      required. PDF page index (integer >= 1, as in the page markers) that holds the
-              value; check.py requires a `<!-- page N -->` marker with that N in the .lite.md.
+              value; check.py requires a `<!-- page N -->` marker with that N in the .lite.md
+              (in the SI text when `source` is si).
+    source    optional. `main` (default: the paper's main PDF) or `si` (the paper's supplement,
+              whose page markers `page` and `verified.page` then refer to).
+    figure    optional. `{name: "Fig. 35", file: "fig-35.json"}`: the record is one point read
+              off a curve of that figure (digitised). `name` is non-empty text, `file` the name
+              of a .json or .csv file (no directory part) in the paper's `digitised/` folder. This module validates
+              only the shape; check.py also reads the file (see digitise.py). Put the x value of the point
+              in a condition (`dose`, `time`, `dpp`, ...) and the read-off uncertainty in `note`.
     verified  optional. `{date: YYYY-MM-DD, page: N}`: checked against the PDF on that date,
               on PDF page N (also a marker page). Absent = unverified OCR extraction.
     note      optional. Free text (a string), e.g. what a qualifier or range in the paper was.
@@ -61,6 +70,9 @@ Fields per type (X = required, o = optional; all quantities are `{value, unit}`)
              X g         quantity: the G-value, e.g. {value: 2.7, unit: "molecules/100 eV"}
     beam     X particle  string, e.g. electron, proton
              o energy    quantity
+    amount   X species   string: the compound or species measured
+             X amount    quantity: how much of it, a mass, concentration or fraction in the
+                         paper's unit ("ng", "mg/L", "M", "%"), e.g. a point of a decay curve
     finding  X statement string: the paper's claim, one sentence
 Conditions, optional on every type, each a quantity (no other key is accepted):
     dose  dose_rate  dpp  pulse_length  frequency  o2  ph  temperature  time
@@ -82,20 +94,23 @@ import sqlite3
 import sys
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 RECORDS_NAME = "records.yaml"
-TYPES = ("rate", "gvalue", "beam", "finding")
+TYPES = ("rate", "gvalue", "beam", "amount", "finding")
 CONDITIONS = ("dose", "dose_rate", "dpp", "pulse_length", "frequency", "o2", "ph", "temperature", "time")
-COMMON_KEYS = ("id", "type", "page", "verified", "note")
+SOURCES = ("main", "si")
+FIGURE_KEYS = ("name", "file")
+COMMON_KEYS = ("id", "type", "page", "source", "figure", "verified", "note")
 # type -> (required keys, optional keys besides the conditions and the common keys)
 FIELDS = {
     "rate": (("reaction", "k"), ()),
     "gvalue": (("species", "g"), ()),
     "beam": (("particle",), ("energy",)),
+    "amount": (("species", "amount"), ()),
     "finding": (("statement",), ()),
 }
 STRING_KEYS = ("reaction", "species", "particle", "statement", "note")
-QUANTITY_KEYS = ("k", "g", "energy") + CONDITIONS
+QUANTITY_KEYS = ("k", "g", "energy", "amount") + CONDITIONS
 ID_RE = re.compile(r"^([^#\s]+)#([a-z]+)-([1-9]\d*)$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -327,36 +342,50 @@ def _reaction_error(s):
     return None
 
 
-def validate_records(doc, key=None, pages=None):
+def validate_records(doc, key=None, pages=None, si_pages=None):
     """[error] for a parsed records.yaml (see parse_records). `key` is the paper's card key (record
     IDs must start with it; None skips that check); `pages` the set of page-marker numbers of its
-    .lite.md (None skips the page check). Every error starts with "line N: "."""
+    .lite.md and `si_pages` those of its SI text, used for `source: si` records (None skips the
+    page check). Every error starts with "line N: "."""
     errors = []
     lines = doc["lines"]
     version = doc["schema_version"]
     if "schema_version" not in lines:
-        errors.append("line 1: missing 'schema_version' (want schema_version: 1)")
+        errors.append(f"line 1: missing 'schema_version' (want schema_version: {SCHEMA_VERSION})")
     elif version is not None and version != SCHEMA_VERSION:
+        hint = "run `python tools/base/build.py migrate`" if version < SCHEMA_VERSION else "update the tools"
         errors.append(f"line {lines['schema_version']}: unsupported schema_version {version} "
-                      f"(this tool reads {SCHEMA_VERSION}; migrate the file or update the tools)")
+                      f"(this tool reads only {SCHEMA_VERSION}; {hint})")
     if doc["records"] is None:
         errors.append("line 1: missing 'records:' list (write 'records: []' for none)")
         return errors
     seen = {}
     for rec in doc["records"]:
-        errors.extend(_record_errors(rec, key, pages, seen))
+        errors.extend(_record_errors(rec, key, pages, si_pages, seen))
     return errors
 
 
-def _page_error(value, what, pages):
+def _page_error(value, what, pages, text=None):
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         return f"{what} must be a PDF page index, an integer >= 1"
     if pages is not None and value not in pages:
-        return f"{what} {value} has no '<!-- page {value} -->' marker in the .lite.md"
+        return f"{what} {value} has no '<!-- page {value} -->' marker in the {text or '.lite.md'}"
     return None
 
 
-def _record_errors(rec, key, pages, seen):
+def _figure_error(v):
+    if not isinstance(v, dict) or set(v) != set(FIGURE_KEYS):
+        return 'figure must be {name: "Fig. 35", file: "fig-35.json"}'
+    if not isinstance(v["name"], str) or not v["name"].strip():
+        return "figure name must be non-empty text"
+    f = v["file"]
+    if (not isinstance(f, str) or not f.endswith((".json", ".csv")) or f.startswith(".")
+            or "/" in f or "\\" in f):
+        return "figure file must be the name of a .json or .csv file in digitised/ (no directory part)"
+    return None
+
+
+def _record_errors(rec, key, pages, si_pages, seen):
     keys = rec["_keys"]
     at = rec["_line"]
     out = []
@@ -385,10 +414,20 @@ def _record_errors(rec, key, pages, seen):
             err("id", f"duplicate id '{ident}' (first on line {seen[ident]})")
         else:
             seen[ident] = keys["id"]
+    source = rec.get("source", "main")
+    if "source" in keys and source not in SOURCES:
+        err("source", f"unknown source '{source}' (want {', '.join(SOURCES)})")
+        source = "main"
+    if "figure" in keys:
+        message = _figure_error(rec["figure"])
+        if message:
+            err("figure", message)
+    marker_pages = si_pages if source == "si" else pages
+    marker_text = "SI text" if source == "si" else None
     if "page" not in keys:
         err("page", "missing 'page' (the PDF page index of the value)")
     else:
-        message = _page_error(rec["page"], "page", pages)
+        message = _page_error(rec["page"], "page", marker_pages, marker_text)
         if message:
             err("page", message)
     if "verified" in keys:
@@ -404,7 +443,7 @@ def _record_errors(rec, key, pages, seen):
                     date_ok = False
             if not date_ok:
                 err("verified", "verified date must be a real date written YYYY-MM-DD")
-            message = _page_error(v["page"], "verified page", pages)
+            message = _page_error(v["page"], "verified page", marker_pages, marker_text)
             if message:
                 err("verified", message)
     required, optional = FIELDS[kind] if kind else ((), ())
@@ -459,7 +498,7 @@ def _value_text(v, key=None):
 
 
 def _record_key_order(rec):
-    known = ["id", "type", "page"]
+    known = ["id", "type", "page", "source", "figure"]
     kind = rec.get("type")
     if kind in FIELDS:
         required, optional = FIELDS[kind]
@@ -477,8 +516,8 @@ def plain_doc(doc):
 
 def dump_records(doc):
     """The canonical text of a records.yaml: `schema_version`, `records:`, each record's keys in
-    the fixed order (id, type, page, the type's fields, conditions, verified, note; any other key
-    last, sorted), strings double-quoted, no comments and no blank lines. Records keep their order.
+    the fixed order (id, type, page, source, figure, the type's fields, conditions, verified, note;
+    any other key last, sorted), strings double-quoted, no comments and no blank lines. Records keep their order.
     parse_records(dump_records(d)) holds the same data, and dumping that again gives the same text.
     A migration rewrites files through this function, so the comments of a file are lost."""
     out = [f"schema_version: {doc['schema_version']}\n"]
@@ -490,13 +529,22 @@ def dump_records(doc):
         if not _record_key_order(rec):
             raise ValueError("an empty record has no records.yaml form")
         for i, k in enumerate(_record_key_order(rec)):
-            out.append(f"{'  - ' if i == 0 else '    '}{k}: {_value_text(rec[k])}\n")
+            value = rec[k]
+            if k == "figure" and isinstance(value, dict):
+                value = {x: value[x] for x in FIGURE_KEYS if x in value} | {x: y for x, y in value.items() if x not in FIGURE_KEYS}
+            out.append(f"{'  - ' if i == 0 else '    '}{k}: {_value_text(value)}\n")
     return "".join(out)
 
 
+def _migrate_1_to_2(doc):
+    """v1 -> v2: v2 only adds the optional `source` and `figure` fields, so the records are unchanged
+    (a record without `source` is a main-PDF record); the file is rewritten canonically."""
+    return doc
+
+
 # version -> step turning a plain doc of that version into one of the next (it returns the doc; the
-# runner sets schema_version). Empty while v1 is the only schema; tests pass their own registry.
-MIGRATIONS = {}
+# runner sets schema_version). Tests pass their own registry.
+MIGRATIONS = {1: _migrate_1_to_2}
 
 
 def migrate_doc(doc, target=SCHEMA_VERSION, registry=None):
@@ -527,6 +575,7 @@ DB_HEADER = (
     "-- Rows are sorted by paper, type, number; no timestamps. Values are in the paper's own units.\n"
 )
 _TYPE_LIST = ", ".join(repr(t) for t in TYPES)
+_SOURCE_LIST = ", ".join(repr(t) for t in SOURCES)
 DB_SCHEMA = f"""\
 PRAGMA user_version = {SCHEMA_VERSION};
 CREATE TABLE records (
@@ -535,6 +584,9 @@ CREATE TABLE records (
   type TEXT NOT NULL CHECK (type IN ({_TYPE_LIST})),
   num INTEGER NOT NULL,
   page INTEGER NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ({_SOURCE_LIST})),
+  figure_name TEXT,
+  figure_file TEXT,
   reaction TEXT,
   species TEXT,
   particle TEXT,
@@ -558,10 +610,10 @@ CREATE TABLE conditions (
   PRIMARY KEY (record_id, name)
 );
 """
-RECORD_COLUMNS = ("id", "paper", "type", "num", "page", "reaction", "species", "particle", "statement",
+RECORD_COLUMNS = ("id", "paper", "type", "num", "page", "source", "figure_name", "figure_file", "reaction", "species", "particle", "statement",
                   "verified_date", "verified_page", "note")
 CHILD_COLUMNS = ("record_id", "name", "value", "unit")
-CHILD_TABLES = (("quantities", ("k", "g", "energy")), ("conditions", CONDITIONS))
+CHILD_TABLES = (("quantities", ("k", "g", "energy", "amount")), ("conditions", CONDITIONS))
 _ORDER = "r.paper, r.type, r.num"
 
 
@@ -573,7 +625,9 @@ def _record_rows(docs):
         for rec in doc["records"]:
             _, kind, num = ID_RE.match(rec["id"]).groups()
             verified = rec.get("verified") or {}
-            row = (rec["id"], paper, kind, int(num), rec["page"], rec.get("reaction"), rec.get("species"),
+            figure = rec.get("figure") or {}
+            row = (rec["id"], paper, kind, int(num), rec["page"], rec.get("source", "main"), figure.get("name"),
+                   figure.get("file"), rec.get("reaction"), rec.get("species"),
                    rec.get("particle"), rec.get("statement"), verified.get("date"), verified.get("page"),
                    rec.get("note"))
             children = {table: [(rec["id"], k, float(rec[k]["value"]), rec[k]["unit"]) for k in sorted(names) if k in rec]

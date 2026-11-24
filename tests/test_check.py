@@ -247,3 +247,61 @@ def test_paper_option_accepts_card_key(root, capsys):
     assert check.main(["check.py", str(root), "--paper", "Testauthor_2099"]) == 0
     assert check.main(["check.py", str(root), "--paper", "Nobody_1900"]) == 2
     assert "no paper folder or key" in capsys.readouterr().out
+
+
+V2_RECORD = ("schema_version: 2\nrecords:\n  - id: Testauthor_2099#finding-1\n    type: finding\n    page: 2\n"
+             "    statement: \"A claim.\"\n")
+
+
+def put_records(root, text):
+    (paper(root) / "records.yaml").write_bytes(text.encode("utf-8"))
+
+
+def record_errors(root):
+    return [str(e) for e in check.records_errors(paper(root), "Testauthor_2099")]
+
+
+def test_v1_records_are_refused_with_the_migrate_hint(root):
+    put_records(root, V2_RECORD.replace("schema_version: 2", "schema_version: 1"))
+    errors = record_errors(root)
+    assert len(errors) == 1 and "unsupported schema_version 1" in errors[0] and "build.py migrate" in errors[0]
+
+
+def test_v2_source_and_figure_fields_are_validated(root):
+    put_records(root, V2_RECORD)
+    assert record_errors(root) == []
+    put_records(root, V2_RECORD + "    source: main\n    figure: {name: \"Fig. 1\", file: \"fig-1.json\"}\n")
+    # the shape is fine; reading the file is test_digitise.py's business
+    assert [e for e in record_errors(root) if "missing file digitised/fig-1.json" not in e] == []
+    put_records(root, V2_RECORD + "    source: appendix\n")
+    assert any("unknown source 'appendix'" in e for e in record_errors(root))
+    put_records(root, V2_RECORD + "    figure: {name: \"Fig. 1\", file: \"a/fig-1.json\"}\n")
+    assert any("figure file must be" in e for e in record_errors(root))
+
+
+SI_RECORD = V2_RECORD + "    source: si\n"
+
+
+def test_si_records_are_checked_against_the_si_markers(root):
+    put_records(root, SI_RECORD)  # the fixture SI has markers 1 and 2: page 2 is fine
+    assert record_errors(root) == []
+    put_records(root, SI_RECORD.replace("page: 2", "page: 9"))
+    errors = record_errors(root)
+    assert len(errors) == 1 and "page 9 has no '<!-- page 9 -->' marker in the SI text" in errors[0]
+    # a main record is judged against the main text, not the SI
+    put_records(root, V2_RECORD.replace("page: 2", "page: 9"))
+    assert "marker in the .lite.md" in record_errors(root)[0]
+
+
+def test_si_record_verified_page_is_checked_against_the_si_markers(root):
+    put_records(root, SI_RECORD + "    verified: {date: 2026-11-24, page: 9}\n")
+    errors = record_errors(root)
+    assert len(errors) == 1 and "SI text" in errors[0] and "verified" in errors[0]
+
+
+def test_si_record_in_a_paper_without_si_text(root):
+    (paper(root) / "2099_Testauthor_synthetic_paper.si.lite.md").unlink()
+    put_records(root, SI_RECORD)
+    assert any("SI text" in e for e in record_errors(root))
+    put_records(root, V2_RECORD)  # main records are unaffected
+    assert record_errors(root) == []

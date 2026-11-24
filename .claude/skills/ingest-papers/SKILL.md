@@ -19,6 +19,13 @@ no `card.md`. The layout is flat: the topic (`UHDR` or `PFAS`) is the card's
 paths. No argument → every loose `papers/*.pdf`. Every later step works only on
 the targets.
 
+A *supplement* (SI) is a PDF sitting directly in an existing paper folder
+(`papers/<folder>/x.pdf`). It is converted into that folder (ADR 0001: the SI
+shares the paper's folder and key) as `<folder>.si.lite.md` plus
+`assets/ocr.si.json`; section "Supplements" below. Only PDFs are converted: for a
+supplement in any other format (Excel, Word, ZIP, video, ...) nothing is
+converted, and the card says so (section 10).
+
 ## 1. Analyse the job
 
 Run from the knowledge-base root:
@@ -28,7 +35,9 @@ python -I .claude/skills/ingest-papers/scan.py [<pdf> ...] [--rate USD_PER_1000_
 ```
 
 It prints the backfill list, then a numbered table (folder, PDF, pages, size, estimated USD, note) and
-the total. Mistral bills OCR per processed page; the default rate is the
+the total for the loose papers, then a second table, "Supplements (SI target)", for the PDFs
+found inside paper folders, with its own pages, cost and total. The two lists are separate:
+a supplement row is never converted as a paper. Mistral bills OCR per processed page; the default rate is the
 `DEFAULT_RATE` in `scan.py` (taken from https://mistral.ai/pricing/api/). Pass
 `--rate` when the user gives another price, and state the rate used.
 
@@ -177,7 +186,7 @@ where the paper is silent) and every finding carries a section reference.
 ## 7. Extract records (unverified)
 
 For each new or backfilled paper, write `papers/<folder>/records.yaml`: the numbers the paper
-reports as structured records (schema v1: `AGENTS.md`, section Records, and the docstring of
+reports as structured records (schema v2: `AGENTS.md`, section Records, and the docstring of
 `tools/base/records.py`). Read the `.lite.md` and the card's "Numbers worth reusing" and
 "Key findings", then record:
 
@@ -191,7 +200,7 @@ Each record carries the `id` `<Key>#<type>-<N>` (the card's key), the PDF `page`
 **Never write `verified`**: an extraction from the OCR text is unverified until someone checks it
 against the PDF (then `verified: {date, page}` is added by that check, not here). When the OCR of
 a value is garbled, leave the record out and list it under the card's `## OCR caveats`. A paper
-that reports no extractable numbers gets `schema_version: 1` and `records: []`.
+that reports no extractable numbers gets `schema_version: 2` and `records: []`.
 
 Then, from the knowledge-base root, rebuild the database (`records.sql` and `records.sqlite`) so
 `check.py` finds it current:
@@ -221,9 +230,35 @@ keeps the fields already in `library.bib` that cards lack. Fix every error the c
 missing a section, a tag not in the `AGENTS.md` list, a `.lite.md` without page
 markers) and re-run until it prints `OK`.
 
-## 9. Report
+## 9. Supplements (SI)
 
-Print a table: PDF → folder, key, topic, tags, records (count), status (converted / backfilled /
+For each selected supplement row (PDF at `papers/<folder>/<x>.pdf`; the folder already has its
+card and `<folder>.lite.md`):
+
+1. `python tools/ocr/mistral-ocr.py --si "<pdf>" --dry-run`, then without `--dry-run` to
+   convert. It writes `<folder>.si.lite.md` (page markers = the SI PDF's page index) and
+   `assets/ocr.si.json` in that folder; it never renames the folder or touches the main text,
+   and moves the PDF to `papers/<folder>/not_to_use/<folder>.si.pdf`. Rebuild for free with
+   `--from-json --force`. The text is what `python tools/base/build.py lite <folder>` rebuilds.
+2. Move `papers/<folder>/not_to_use/<folder>.si.pdf` to
+   `$LITERARTHUR_PDF_ROOT/papers/<folder>/not_to_use/<folder>.si.pdf`, and copy
+   `assets/ocr.si.json` to `$LITERARTHUR_PDF_ROOT/papers/<folder>/assets/ocr.si.json`
+   (same never-overwrite rules as step 5).
+3. Add one line to the card's `## OCR caveats` section: `SI in base: <folder>.si.lite.md
+   (page markers are SI PDF pages; cite as SI p. N).`
+4. Records drawn from the SI carry `source: si` (`AGENTS.md`, Records).
+5. Run step 8 (index, bib, check).
+
+## 10. Supplements that are not PDFs
+
+A non-PDF supplement is never converted (no OCR, nothing stored). Add one line to the card's
+`## OCR caveats` section: `SI not in base (<format>).` with the file's format, for example
+`SI not in base (xlsx).` Do this for each such file the user names or the paper mentions as
+supplementary data held only in that format.
+
+## 11. Report
+
+Print a table (add a Supplements table: SI PDF → folder, pages, status): PDF → folder, key, topic, tags, records (count), status (converted / backfilled /
 duplicate / store conflict / failed + error / not selected). Add the pages billed: the sum of
 `usage_info.pages_processed` in the new `assets/ocr.json` files, next to the
 estimate from step 1. Then list OCR caveats found, any new tags added and the
