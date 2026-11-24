@@ -238,6 +238,60 @@ def test_issue_task_optional(root):
     assert errors == []
 
 
+DECISION = "\n## Decision\n\n**Ruling (user, 2026-11-24):** Checked against the PDF.\n"
+
+
+def decide_issue(root, extra=DECISION, status="decided"):
+    f = root / ISSUE
+    text = f.read_text(encoding="utf-8").replace("status: open", f"status: {status}")
+    f.write_text(text.rstrip("\n") + "\n" + extra, encoding="utf-8")
+
+
+@pytest.mark.parametrize("status", ["decided", "done"])
+def test_issue_decision_section_is_valid(root, status):
+    decide_issue(root, status=status)
+    errors, _ = check.check(root)
+    assert errors == []
+
+
+def test_issue_decision_is_what_the_dashboard_writes(root):
+    # status flipped in place, section appended, everything else untouched
+    decide_issue(root)
+    text = (root / ISSUE).read_text(encoding="utf-8")
+    assert text.startswith("---\nstatus: decided\npaper:")
+    assert text.endswith("\n\n## Decision\n\n**Ruling (user, 2026-11-24):** Checked against the PDF.\n")
+    assert check.check(root)[0] == []
+
+
+def test_issue_decision_on_open_issue(root):
+    decide_issue(root, status="open")
+    errors, _ = check.check(root)
+    assert any("example_issue.md" in e and "on an open issue" in e for e in errors), errors
+
+
+@pytest.mark.parametrize("extra,msg", [
+    ("\n## Decision\n", "empty '## Decision' section"),
+    ("\n## Decision\n\n   \n", "empty '## Decision' section"),
+    (DECISION + DECISION, "more than one '## Decision' section"),
+])
+def test_issue_decision_malformed(root, extra, msg):
+    decide_issue(root, extra)
+    errors, _ = check.check(root)
+    assert any("example_issue.md" in e and msg in e for e in errors), errors
+
+
+def test_issue_decision_in_code_fence_is_not_a_section(root):
+    decide_issue(root, "\n```\n## Decision\n```\n")
+    errors, _ = check.check(root)
+    assert errors == []
+
+
+def test_issue_decided_without_decision_section_is_valid(root):
+    edit_issue(root, "status: open", "status: decided")
+    errors, _ = check.check(root)
+    assert errors == []
+
+
 def test_list_items_keep_inner_quotes():
     fm = check.parse_frontmatter('---\ndone: [python -c "raise SystemExit(3)", "quoted", \'single\']\n---\n')
     assert fm["done"] == ['python -c "raise SystemExit(3)"', "quoted", "single"]

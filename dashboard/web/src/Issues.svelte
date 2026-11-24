@@ -1,0 +1,196 @@
+<script>
+  import PdfPage from './PdfPage.svelte';
+
+  let issues = $state([]);
+  let errors = $state([]);
+  let loading = $state(true);
+  let failure = $state('');
+  let status = $state('open');
+  let selected = $state(null); // issue id
+  let detail = $state(null); // { issue, context }
+  let detailFailure = $state('');
+  let ruling = $state('');
+  let saving = $state(false);
+  let saveError = $state('');
+
+  async function api(url, opts) {
+    const r = await fetch(url, opts);
+    let data = null;
+    try {
+      data = await r.json();
+    } catch {}
+    if (!r.ok) throw new Error((data && data.error) || 'HTTP ' + r.status);
+    return data;
+  }
+
+  async function loadList() {
+    try {
+      const d = await api('/api/issues');
+      issues = d.issues;
+      errors = d.errors;
+    } catch (e) {
+      failure = String(e.message || e);
+    } finally {
+      loading = false;
+    }
+  }
+
+  $effect(() => {
+    loadList();
+  });
+
+  $effect(() => {
+    const id = selected;
+    detail = null;
+    detailFailure = '';
+    ruling = '';
+    saveError = '';
+    if (!id) return;
+    api('/api/issues/' + encodeURIComponent(id))
+      .then((d) => {
+        if (selected === id) detail = d;
+      })
+      .catch((e) => {
+        if (selected === id) detailFailure = String(e.message || e);
+      });
+  });
+
+  let shown = $derived(issues.filter((i) => !status || i.status === status));
+  let counts = $derived(
+    Object.fromEntries(['open', 'decided', 'done'].map((s) => [s, issues.filter((i) => i.status === s).length]))
+  );
+
+  async function save() {
+    saving = true;
+    saveError = '';
+    try {
+      const d = await api('/api/issues/' + encodeURIComponent(selected) + '/ruling', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ text: ruling }),
+      });
+      detail = { ...detail, issue: d.issue };
+      issues = issues.map((i) => (i.id === d.issue.id ? d.issue : i));
+      ruling = '';
+    } catch (e) {
+      saveError = String(e.message || e);
+    } finally {
+      saving = false;
+    }
+  }
+</script>
+
+{#if loading}
+  <p>Loading...</p>
+{:else if failure}
+  <p class="err">Cannot load issues: {failure}</p>
+{:else}
+  <div class="layout">
+    <aside>
+      <div class="filters">
+        <label>Status
+          <select bind:value={status}>
+            <option value="">all</option>
+            {#each ['open', 'decided', 'done'] as s}<option value={s}>{s} ({counts[s]})</option>{/each}
+          </select>
+        </label>
+      </div>
+      {#if errors.length}
+        <div class="err">
+          <strong>{errors.length} issue file(s) could not be read:</strong>
+          <ul>{#each errors as e}<li><code>{e.id}</code>: {e.error}</li>{/each}</ul>
+        </div>
+      {/if}
+      <ul class="queue">
+        {#each shown as i (i.id)}
+          <li>
+            <button class:sel={selected === i.id} onclick={() => (selected = i.id)}>
+              <span class="badge {i.status}">{i.status}</span>
+              {i.title}
+              <small>{i.paper}</small>
+            </button>
+          </li>
+        {:else}
+          <li><small>No {status || ''} issue.</small></li>
+        {/each}
+      </ul>
+    </aside>
+
+    <section>
+      {#if !selected}
+        <p>Select an issue.</p>
+      {:else if detailFailure}
+        <p class="err">Cannot load the issue: {detailFailure}</p>
+      {:else if !detail}
+        <p>Loading...</p>
+      {:else}
+        {@const issue = detail.issue}
+        {@const ctx = detail.context}
+        <h2>{issue.title}</h2>
+        <p>
+          <span class="badge {issue.status}">{issue.status}</span>
+          paper <code>{issue.paper}</code>
+          {#if issue.task}task <code>{issue.task}</code>{/if}
+        </p>
+        <pre class="text">{issue.body}</pre>
+
+        {#if issue.decision}
+          <h3>Decision</h3>
+          <pre class="text decision">{issue.decision}</pre>
+        {:else if issue.status === 'open'}
+          <h3>Ruling</h3>
+          <textarea rows="4" bind:value={ruling} placeholder="Your ruling on this issue"></textarea>
+          <div>
+            <button disabled={saving || !ruling.trim()} onclick={save}>Save ruling</button>
+            <small>Sets the issue to decided and appends a Decision section. Nothing is committed.</small>
+          </div>
+          {#if saveError}<p class="err">{saveError}</p>{/if}
+        {/if}
+
+        <div class="split">
+          <div>
+            <h3>Text, PDF p. {ctx.page}</h3>
+            {#if ctx.page_cited && !ctx.passage_found}
+              <p class="warn">The issue cites PDF p. {ctx.page_cited}, which has no marker in the text. Showing the start of the text.</p>
+            {:else if !ctx.page_cited}
+              <p class="warn">The issue cites no page. Showing the start of the text.</p>
+            {/if}
+            {#if ctx.folder}
+              <small>{ctx.lite_file ?? 'no .lite.md in this paper'}</small>
+              <pre class="text">{ctx.passage}</pre>
+            {:else}
+              <p class="err">The paper <code>{issue.paper}</code> is not in papers/.</p>
+            {/if}
+          </div>
+          <div>
+            <h3>PDF</h3>
+            {#if ctx.folder}
+              <PdfPage folder={ctx.folder} page={ctx.page} />
+            {:else}
+              <p>No PDF: the paper is unknown.</p>
+            {/if}
+          </div>
+        </div>
+      {/if}
+    </section>
+  </div>
+{/if}
+
+<style>
+  .layout { display: grid; grid-template-columns: 22rem 1fr; gap: 1.5rem; align-items: start; }
+  .filters { margin-bottom: 0.5rem; }
+  .err { color: #a00; }
+  .warn { color: #865; font-size: 0.9em; }
+  ul.queue { list-style: none; padding: 0; margin: 0; }
+  ul.queue button { width: 100%; text-align: left; padding: 0.4rem; border: 1px solid #ddd; background: #fff; cursor: pointer; margin-bottom: 0.3rem; }
+  ul.queue button.sel { border-color: #36c; background: #eef3ff; }
+  ul.queue small { display: block; color: #666; overflow-wrap: anywhere; }
+  .badge { font-size: 0.75em; padding: 0 0.4em; border-radius: 0.6em; background: #ddd; }
+  .badge.open { background: #fd8; }
+  .badge.decided { background: #bdf; }
+  .badge.done { background: #bda; }
+  pre.text { white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; background: #fafafa; border: 1px solid #eee; padding: 0.6rem; max-height: 60vh; overflow: auto; }
+  pre.decision { background: #f3f8ff; }
+  textarea { width: 100%; box-sizing: border-box; }
+  .split { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; align-items: start; }
+</style>
