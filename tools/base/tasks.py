@@ -1,0 +1,1090 @@
+#!/usr/bin/env python3
+"""List and run the tasks in ROOT/tasks/ (format: tasks/README.md).
+
+Usage:
+    python tools/base/tasks.py [--root ROOT] list
+    python tools/base/tasks.py [--root ROOT] run [--ocr-cap N] [--date YYYY-MM-DD]
+                                                 [--timeout S] [--max-budget-usd D]
+    python tools/base/tasks.py [--root ROOT] accept DATE [TASK ...]
+    python tools/base/tasks.py [--root ROOT] reject DATE [TASK ...]
+    python tools/base/tasks.py [--root ROOT] generate
+
+`list` prints every task: name, status, OCR pages, paper.
+
+`run` makes a batch. It reads the tasks committed at HEAD (none queued: it stops
+there), creates branch `batch/<date>` (date defaults to today)
+in its own git worktree, ROOT/.scratch/worktrees/batch-<date> (`.scratch/` is
+gitignored), so the user's checkout is untouched. It reads the tasks committed
+at HEAD and runs the `queued` ones in file-name order, each as a separate
+`claude -p` process whose prompt is the task body (command line:
+tasks/README.md). Per task: status `running` then `done` (written in the
+worktree's task file), INDEX.md and library.bib regenerated, and one commit
+that carries a `Task: tasks/<name>.md` trailer. A task whose `ocr_pages` would
+take the running total past `--ocr-cap` (default 0: no OCR credits) is skipped
+and stays `queued`. An agent that exits non-zero, times out or cannot start
+leaves its edits out and the task `failed`.
+
+Guardrail, after each task's commit: every changed path must match the task's
+`allowed` globs (or be the task file, INDEX.md, library.bib or a new issues/*.md);
+then each `done` command must exit 0 in the worktree and leave it clean, and check.py must pass.
+Any failure resets the commit, marks the task `failed` with the reason in the
+report, and files an issue (issues.file_issue). An agent that files an issue and
+changes no content is recorded `failed` (stopped by agent), its issue kept.
+
+The batch ends with
+tasks/reports/<date>.md, committed on the branch. The worktree is left in
+place for review; `run` refuses a date whose branch already exists.
+
+`accept DATE` merges branch batch/<date> into the current branch; `accept DATE TASK...`
+cherry-picks only those tasks' commits (found by their `Task:` trailer). A conflict limited to
+INDEX.md and library.bib is resolved by regenerating both from the cards; any other conflict
+aborts and leaves the checkout as it was. The accepted tasks are then marked `accepted` in a
+commit of their own. `reject DATE [TASK ...]` marks the named tasks (default: every task of the
+batch that finished `done` and is not yet accepted or rejected) `rejected`, in a commit. Both
+refuse to run when the index has staged changes or a file they would touch has uncommitted ones.
+
+`generate` fills tasks/ (and issues/) from the base itself, in ROOT's checkout, without running
+anything: a queued task for each `decided` issue with a `move:` or `rename:` ruling line, one ingestion
+task for each loose papers/*.pdf (`ocr_pages` = its page count), one fix task for each mechanical
+single-paper check.py failure (missing card field, stale tag, correction to re-apply); every other
+check.py failure becomes an `open` issue. Task names are deterministic and a source whose task already
+exists (any status), or whose issue was already filed, is skipped, so a rerun creates nothing new.
+Commit the new tasks before `run`. Details: tasks/README.md.
+
+The agent call (run_agent) and the git calls (git) are small functions so tests
+can replace them.
+"""
+import argparse
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from collections import namedtuple
+from datetime import date as _date
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check as check_mod  # noqa: E402
+from check import (ISSUES_DIR, KIND_CARD_FIELD, KIND_CORRECTION_STALE, KIND_STALE_TAG, PAPERS_DIR, REPO_ROOT,  # noqa: E402
+                   TASKS_DIR, TOPICS, load_tags, parse_frontmatter, task_errors)
+from issues import file_issue, slugify  # noqa: E402
+
+REPORTS_DIR = "reports"
+WORKTREES_DIR = ".scratch/worktrees"
+BATCH_PREFIX = "batch/"
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+DEFAULT_TIMEOUT = 3600  # seconds per task
+DONE_TIMEOUT = 600  # seconds per `done` command
+DEFAULT_BUDGET = 2.0  # US dollars of API spend per task (claude --max-budget-usd)
+IS_WINDOWS = os.name == "nt"
+# Tools every task gets; edit rights come from the task's `allowed` globs, plus
+# the issues folder, where an agent files what it must not settle itself.
+ISSUE_GLOB = "issues/*.md"
+READ_TOOLS = ("Read", "Glob", "Grep")
+# Explicit Bash rules, never a wildcard over tools/base/: flatten.py writes to the PDF store,
+# install-hooks.py rewrites the shared git hook, tasks.py would launch a batch, `build.py lite`
+# rewrites papers, and a bare `*` would let `..` leave the folder. build.py gets no argument:
+# its ROOT argument could write INDEX.md elsewhere.
+BASH_RULES = (
+    "Bash(python tools/base/check.py)", "Bash(python tools/base/check.py *)",
+    "Bash(python tools/base/build.py index)", "Bash(python tools/base/build.py bib)",
+    "Bash(python tools/base/page.py *)",
+)
+OCR_RULE = "Bash(python tools/ocr/mistral-ocr.py *)"  # only for tasks with ocr_pages > 0
+FOLDER_RE = re.compile(r"[A-Za-z0-9_.\-]+")
+
+
+class Task:
+    """A parsed tasks/<name>.md."""
+
+    def __init__(self, root, path):
+        text = Path(path).read_text(encoding="utf-8")
+        self.root = Path(root)
+        self.path = Path(path)
+        self.name = self.path.stem
+        self.rel = f"{TASKS_DIR}/{self.path.name}"
+        self.fm = parse_frontmatter(text) or {}
+        self.body = re.sub(r"\A---\r?\n.*?\r?\n---\s*(?:\r?\n|\Z)", "", text, count=1, flags=re.S).strip()
+        self.status = self.fm.get("status", "")
+        self.paper = self.fm.get("paper", "")
+        self.allowed = self.fm.get("allowed", [])
+        self.done = self.fm.get("done", [])
+        self.web = self.fm.get("web", [])
+        pages = self.fm.get("ocr_pages", "")
+        self.ocr_pages = int(pages) if isinstance(pages, str) and pages.isdigit() else 0
+
+
+def load_tasks(root):
+    """Every tasks/*.md of ROOT (README.md excluded) in file-name order."""
+    folder = Path(root) / TASKS_DIR
+    if not folder.is_dir():
+        return []
+    return [Task(root, f) for f in sorted(folder.glob("*.md")) if f.name.lower() != "readme.md"]
+
+
+def set_status(path, status):
+    """Rewrite the `status:` line of a task file in place (LF kept, rest untouched)."""
+    path = Path(path)
+    with open(path, encoding="utf-8", newline="") as fh:
+        text = fh.read()
+    m = re.match(r"\A---\r?\n(.*?)\r?\n---", text, re.S)
+    if not m:
+        raise ValueError(f"{path}: no frontmatter")
+    head, n = re.subn(r"(?m)^status:.*$", f"status: {status}", m.group(1), count=1)
+    if n != 1:
+        raise ValueError(f"{path}: no status field")
+    with open(path, "w", encoding="utf-8", newline="") as fh:
+        fh.write(text[:m.start(1)] + head + text[m.end(1):])
+
+
+# ---- git (small and replaceable) ---------------------------------------------
+
+def git(cwd, *args, check=True):
+    """Run `git <args>` in `cwd`; return the CompletedProcess (text output)."""
+    r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
+    if check and r.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)} failed in {cwd}: {(r.stderr or r.stdout).strip()}")
+    return r
+
+
+Committed = namedtuple("Committed", "name status")
+
+
+def committed_tasks(root):
+    """The tasks as committed at HEAD (name, status), read through git, not the working tree."""
+    out = git(root, "ls-tree", "-r", "--name-only", "HEAD", "--", f"{TASKS_DIR}/", check=False).stdout
+    found = []
+    for rel in sorted(out.splitlines()):
+        name = rel.split("/")[-1]
+        if rel.count("/") != 1 or not name.endswith(".md") or name.lower() == "readme.md":
+            continue
+        fm = parse_frontmatter(git(root, "show", f"HEAD:{rel}").stdout) or {}
+        found.append(Committed(name[:-3], fm.get("status", "")))
+    return found
+
+
+def branch_exists(root, branch):
+    return git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False).returncode == 0
+
+
+def is_ignored(root, rel):
+    return git(root, "check-ignore", "-q", rel, check=False).returncode == 0
+
+
+def add_worktree(root, path, branch):
+    """New worktree at `path` on new branch `branch`, started from HEAD."""
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    git(root, "worktree", "add", "-q", "-b", branch, str(path), "HEAD")
+
+
+def commit_all(wt, message, verify=True):
+    """Stage everything in the worktree, commit it, return the short hash. `verify=False` skips the
+    pre-commit hook (the launcher's guardrail runs check.py itself, so a rejection is handled there)."""
+    git(wt, "add", "-A")
+    git(wt, "commit", "-q", *([] if verify else ["--no-verify"]), "-m", message)
+    return git(wt, "rev-parse", "--short", "HEAD").stdout.strip()
+
+
+def discard_changes(wt):
+    """Drop every uncommitted change in the worktree (tracked and untracked)."""
+    git(wt, "reset", "-q", "--hard", "HEAD")
+    git(wt, "clean", "-q", "-fd")
+
+
+def regenerate(wt):
+    """Rewrite INDEX.md and library.bib of the worktree from its cards."""
+    import build
+    build.write(Path(wt) / build.INDEX_NAME, build.index_text(Path(wt)))
+    build.write(Path(wt) / build.BIB_NAME, build.bib_text(Path(wt)))
+
+
+# ---- agent (small and replaceable) -------------------------------------------
+
+def allowed_tools(task):
+    """Permission rules for one task: reads, scoped edits, scoped web, repo scripts."""
+    rules = list(READ_TOOLS) + list(BASH_RULES) + ([OCR_RULE] if task.ocr_pages > 0 else [])
+    if FOLDER_RE.fullmatch(task.paper) and f"{PAPERS_DIR}/{task.paper}/{task.paper}.lite.md" in task.allowed:
+        rules.append(f"Bash(python tools/base/build.py lite {task.paper})")  # that one paper's text, no `--all`
+    for glob in list(task.allowed) + [ISSUE_GLOB]:
+        rules += [f"Edit({glob})", f"Write({glob})"]
+    rules += [f"WebFetch(domain:{d})" for d in task.web]
+    return rules
+
+
+def agent_command(task, claude="claude", budget=DEFAULT_BUDGET):
+    """The `claude -p` command line for a task; the prompt goes in on stdin."""
+    tools = ["Read", "Glob", "Grep", "Edit", "Write", "Bash"] + (["WebFetch"] if task.web else [])
+    notes = (f"You run unattended as the batch task {task.name} in this git worktree. Follow AGENTS.md. "
+             f"Write only files matching: {', '.join(list(task.allowed) + [ISSUE_GLOB])}. "
+             "Do not run git; the launcher commits. If you cannot finish, stop and file an issue "
+             "in issues/ (format: issues/README.md) instead of guessing.")
+    notes = re.sub(r'["%\r\n]+', " ", notes)  # one plain line: safe through a Windows .cmd shim
+    return [claude, "-p",
+            "--restricted",  # ignores user/project/local settings files; file tools stay in the cwd
+            "--permission-mode", "dontAsk",
+            "--tools", ",".join(tools),
+            "--allowedTools", ",".join(allowed_tools(task)),
+            "--disallowedTools", "Bash(git *)",
+            "--max-budget-usd", f"{budget:g}",
+            "--strict-mcp-config",
+            "--no-session-persistence",
+            "--append-system-prompt", notes]
+
+
+def kill_tree(pid):
+    """Kill a process and its children. On Windows `claude` is a .cmd shim, so killing the
+    shim alone would leave node (and whatever it started) running."""
+    if IS_WINDOWS:
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True)
+    else:
+        import signal
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def run_agent(task, cwd, timeout=DEFAULT_TIMEOUT, log=None, budget=DEFAULT_BUDGET):
+    """Run one task's agent in `cwd`; return (exit code, tail of its output).
+
+    stdout and stderr go straight to the file `log` (a pipe could block on a surviving
+    grandchild after a kill); the process tree is killed when `timeout` seconds pass, and
+    on KeyboardInterrupt or any other exception from the wait (which is then re-raised).
+    A missing claude or a start failure is returned as an exit code, not raised."""
+    claude = shutil.which("claude")
+    if not claude:
+        return 127, "claude CLI not found on PATH"
+    log = Path(log) if log else Path(cwd).parent / f"{task.name}.agent.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    flags = subprocess.CREATE_NEW_PROCESS_GROUP if IS_WINDOWS else 0
+    try:
+        with open(log, "wb") as out:
+            proc = subprocess.Popen(agent_command(task, claude, budget), stdin=subprocess.PIPE, stdout=out,
+                                    stderr=subprocess.STDOUT, cwd=str(cwd), creationflags=flags,
+                                    start_new_session=not IS_WINDOWS,
+                                    env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))  # no .pyc in the worktree
+            try:
+                proc.communicate(input=task.body.encode("utf-8"), timeout=timeout)
+                rc = proc.returncode
+            except subprocess.TimeoutExpired:
+                kill_tree(proc.pid)
+                try:
+                    proc.wait(timeout=30)
+                except subprocess.TimeoutExpired:
+                    pass
+                rc = 124
+                out.write(f"\ntimed out after {timeout} s\n".encode())
+            except BaseException:  # Ctrl-C or any other error: the agent runs detached, do not leave it behind
+                kill_tree(proc.pid)
+                raise
+    except OSError as e:
+        return 126, f"could not start claude: {e}"
+    return rc, log.read_text(encoding="utf-8", errors="replace")[-4000:]
+
+
+# ---- commands ----------------------------------------------------------------
+
+def list_tasks(root):
+    tasks = load_tasks(root)
+    if not tasks:
+        print("no tasks")
+        return 0
+    rows = [(t.name, t.status or "?", str(t.ocr_pages), t.paper or "?") for t in tasks]
+    head = ("task", "status", "ocr_pages", "paper")
+    widths = [max(len(r[i]) for r in rows + [head]) for i in range(3)]
+    for r in [head] + rows:
+        print("  ".join(r[i].ljust(widths[i]) for i in range(3)) + "  " + r[3])
+    return 0
+
+
+def commit_message(task, summary):
+    return f"task: {task.name} ({summary})\n\nTask: {task.rel}\n"
+
+
+def glob_match(pattern, path):
+    """Does the POSIX-style `path` match the glob `pattern`? `*` and `?` stay inside one
+    folder, `**` crosses folders (the rules of the `Edit(<glob>)` permissions)."""
+    pattern = pattern[2:] if pattern.startswith("./") else pattern
+    rx, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            rx, i = rx + "(?:.*/)?", i + 3
+        elif pattern.startswith("**", i):
+            rx, i = rx + ".*", i + 2
+        elif pattern[i] == "*":
+            rx, i = rx + "[^/]*", i + 1
+        elif pattern[i] == "?":
+            rx, i = rx + "[^/]", i + 1
+        else:
+            rx, i = rx + re.escape(pattern[i]), i + 1
+    return re.fullmatch(rx, path) is not None
+
+
+def changed_status(wt, *rev):
+    """(status, path) of what `git diff <rev>` changes: status A, M or D, POSIX-style path,
+    renames counted as a delete plus an add."""
+    out = git(wt, "diff", "-z", "--no-renames", "--name-status", *rev).stdout.split("\0")
+    return [(out[i], out[i + 1]) for i in range(0, len(out) - 1, 2)]
+
+
+def launcher_paths(task):
+    """Paths the launcher itself rewrites for a task."""
+    return [task.rel, "INDEX.md", "library.bib"]
+
+
+def stray_paths(task, entries):
+    """The paths of `entries` (status, path) that match neither the task's `allowed` globs nor a
+    launcher path. issues/*.md is open to new files only: an edit or a deletion there is a stray."""
+    ok = list(task.allowed) + launcher_paths(task)
+    return [p for s, p in entries
+            if not any(glob_match(g, p) for g in ok) and not (s == "A" and glob_match(ISSUE_GLOB, p))]
+
+
+def stopped_by_agent(task, entries):
+    """The new issues the agent filed, when that is all it did: only new issues/*.md files besides the
+    task file, INDEX.md and library.bib. Empty when it changed any other path, touched an existing
+    issue (README included), or filed nothing."""
+    issues = [(s, p) for s, p in entries if glob_match(ISSUE_GLOB, p)]
+    others = [p for s, p in entries if p not in launcher_paths(task) and (s, p) not in issues]
+    return [] if others or any(s != "A" for s, p in issues) else [p for s, p in issues]
+
+
+def run_shell(command, cwd, timeout=DONE_TIMEOUT):
+    """Run a shell command in `cwd`; return (exit code, tail of its output). Kills the tree on timeout."""
+    flags = subprocess.CREATE_NEW_PROCESS_GROUP if IS_WINDOWS else 0
+    with tempfile.TemporaryFile() as out:
+        try:
+            proc = subprocess.Popen(command, shell=True, cwd=str(cwd), stdin=subprocess.DEVNULL, stdout=out,
+                                    stderr=subprocess.STDOUT, creationflags=flags, start_new_session=not IS_WINDOWS,
+                                    env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))  # no .pyc in the worktree
+        except OSError as e:
+            return 126, f"could not start: {e}"
+        try:
+            proc.wait(timeout=timeout)
+            rc, note = proc.returncode, ""
+        except subprocess.TimeoutExpired:
+            kill_tree(proc.pid)
+            rc, note = 124, f"timed out after {timeout} s\n"
+        except BaseException:
+            kill_tree(proc.pid)
+            raise
+        out.seek(0)
+        return rc, out.read().decode("utf-8", errors="replace")[-2000:] + note
+
+
+def check_errors(wt):
+    """check.py's errors for the worktree (in process: the code the pre-commit hook runs)."""
+    return check_mod.check(Path(wt))[0]
+
+
+def one_line(text, limit=200):
+    return " ".join(str(text).split())[:limit]
+
+
+def check_failure(wt, baseline=None):
+    """A reason when check.py finds errors in the worktree, else "". With a `baseline` (the messages check.py
+    reported before the agent ran), only the errors that are not in it count: a failure that was already there
+    is not the task's doing."""
+    known = set(baseline or ())
+    errors = [e for e in check_errors(wt) if str(e) not in known]
+    if not errors:
+        return ""
+    first = "; ".join(one_line(e.replace(str(wt), "."), 120) for e in errors[:3])
+    return f"check.py failed ({len(errors)} new errors): {first}" if baseline is not None         else f"check.py failed ({len(errors)} errors): {first}"
+
+
+def untracked_or_modified(wt):
+    """Paths git sees as changed in the worktree (ignored files and __pycache__ left aside)."""
+    out = git(wt, "status", "--porcelain", "-uall").stdout.splitlines()
+    return [line[3:] for line in out if "__pycache__" not in line]
+
+
+def guardrail_failure(task, wt, timeout=DONE_TIMEOUT, baseline=None):
+    """Run the guardrail on the commit just made at HEAD of the worktree. Returns a reason, or "" if it holds.
+    `baseline`: the check.py errors found before the agent ran; the check step then fails only on new ones."""
+    strays = stray_paths(task, changed_status(wt, "HEAD~1", "HEAD"))
+    if strays:
+        return f"paths outside allowed: {', '.join(strays[:5])}" + (f" (+{len(strays) - 5} more)" if len(strays) > 5 else "")
+    for command in task.done:
+        rc, output = run_shell(command, wt, timeout)
+        if rc != 0:
+            return f"done command failed (exit {rc}): {command}: {one_line(output[-300:])}"
+    left = untracked_or_modified(wt)  # a `done` command must not write files: they would leak into the next commit
+    if left:
+        return f"done commands left uncommitted changes: {', '.join(left[:5])}" + (f" (+{len(left) - 5} more)" if len(left) > 5 else "")
+    return check_failure(wt, baseline)
+
+
+def fail_task(task, wt, note, date=None, issue_title=None):
+    """Mark the task failed in a commit of its own, on a worktree already clean of its edits. With
+    `issue_title`, first file an issue that carries `note`. Returns (status, commit, note)."""
+    if issue_title:
+        try:
+            body = f"The launcher rejected the work of task `{task.name}`: {note}.\n\nThe commit was reset."
+            file_issue(wt, task.paper, task.name, issue_title, body, today=date)
+        except Exception as e:  # e.g. a paper value file_issue refuses: the report still has the reason
+            note = f"{note}; issue not filed: {one_line(e, 80)}"
+    set_status(task.path, "failed")
+    try:
+        return "failed", commit_all(wt, commit_message(task, "failed")), note
+    except Exception as e:
+        discard_changes(wt)
+        return "failed", "-", f"{note}; failure not committed: {str(e)[:120]}"
+
+
+def run_task(task, wt, logs, timeout, budget=DEFAULT_BUDGET, date=None):
+    """Run one task in the worktree and commit it. Returns (status, commit, note)."""
+    original = task.path.read_bytes()
+    try:  # what is wrong before the agent starts is not its doing
+        baseline = [str(e) for e in check_errors(wt)]
+    except Exception:  # the guardrail meets the same error and fails the task cleanly
+        baseline = None
+    set_status(task.path, "running")
+    rc, output = run_agent(task, wt, timeout, logs / f"{task.name}.log", budget)
+    if rc != 0:
+        last = output.strip().splitlines()[-1][:120] if output.strip() else "no output"
+        discard_changes(wt)
+        return fail_task(task, wt, f"agent exited {rc}: {last}")
+    # The candidate commits skip the pre-commit hook (it would run check.py too, but a rejection there
+    # would raise before the guardrail could reset, mark and file): the guardrail's check.py is the gate.
+    committed = False
+    reason = note = ""
+    try:
+        task.path.write_bytes(original)  # the agent may not edit its own task: only the status changes
+        git(wt, "checkout", "HEAD", "--", "INDEX.md", "library.bib", check=False)  # regenerate keeps hand-added bib fields
+        regenerate(wt)
+        git(wt, "add", "-A")
+        issues = stopped_by_agent(task, changed_status(wt, "--cached"))
+        if issues:  # it filed issues and did nothing else: keep them, record the stop
+            set_status(task.path, "failed")
+            reason = check_failure(wt, baseline)
+            if not reason:
+                return "failed", commit_all(wt, commit_message(task, "failed"), verify=False), \
+                    f"stopped by agent: {', '.join(issues)}"
+        else:
+            set_status(task.path, "done")
+            commit = commit_all(wt, commit_message(task, "done"), verify=False)
+            committed = True
+            reason = guardrail_failure(task, wt, baseline=baseline)
+            if not reason:
+                return "done", commit, ""
+    except Exception as e:  # regenerate, git or the guardrail itself failed
+        note = f"{type(e).__name__}: {str(e)[:200]}"
+    except BaseException:  # Ctrl-C: never leave a candidate commit nobody checked
+        if committed:
+            git(wt, "reset", "-q", "--hard", "HEAD~1", check=False)
+        raise
+    if committed:
+        git(wt, "reset", "-q", "--hard", "HEAD~1")
+    discard_changes(wt)
+    return fail_task(task, wt, reason or note, date, f"Task {task.name} rejected by the guardrail" if reason or committed else None)
+
+
+def report_text(date, ocr_cap, spent, rows):
+    lines = [f"# Batch {date}", "", f"- Branch: `{BATCH_PREFIX}{date}`",
+             f"- OCR pages: {spent} spent, cap {ocr_cap} (declared `ocr_pages`, not measured)", "",
+             "| Task | Paper | Status | OCR pages (declared) | Commit | Note |", "|---|---|---|---|---|---|"]
+    for r in rows:
+        note = r["note"].replace("|", "/").replace("\n", " ")
+        lines.append(f"| {r['name']} | {r['paper']} | {r['status']} | {r['ocr_pages']} | "
+                     f"{r['commit'] or '-'} | {note} |")
+    return "\n".join(lines) + "\n"
+
+
+def run(root, ocr_cap=0, date=None, timeout=DEFAULT_TIMEOUT, budget=DEFAULT_BUDGET):
+    root = Path(root)
+    date = date or _date.today().isoformat()
+    if not DATE_RE.match(date):
+        print(f"error: --date must be YYYY-MM-DD, got {date!r}")
+        return 2
+    if ocr_cap < 0:
+        print("error: --ocr-cap must be >= 0")
+        return 2
+    if budget <= 0:
+        print("error: --max-budget-usd must be > 0")
+        return 2
+    if not any(t.status == "queued" for t in committed_tasks(root)):
+        print("no queued tasks (committed at HEAD)")
+        return 0
+    branch = f"{BATCH_PREFIX}{date}"
+    rel = f"{WORKTREES_DIR}/batch-{date}"
+    wt = root / rel
+    if branch_exists(root, branch) or wt.exists():
+        print(f"error: {branch} or {rel} already exists; pick another --date or remove them")
+        return 1
+    if not is_ignored(root, rel):
+        print(f"error: {rel} is not gitignored; add `.scratch/` to .gitignore first")
+        return 1
+    add_worktree(root, wt, branch)
+    logs = wt.parent / f"batch-{date}-logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    errors = task_errors(wt)
+
+    rows, spent = [], 0
+    for task in load_tasks(wt):
+        if task.status != "queued":
+            continue
+        row = {"name": task.name, "paper": task.paper, "ocr_pages": task.ocr_pages, "commit": "", "note": ""}
+        rows.append(row)
+        bad = [e for e in errors if e.startswith(str(task.path) + ":")]
+        if bad:
+            row.update(status="queued", note="skipped: invalid task file (run check.py)")
+        elif spent + task.ocr_pages > ocr_cap:
+            row.update(status="queued", note=f"skipped: {spent} + {task.ocr_pages} OCR pages would pass the cap of {ocr_cap}")
+        else:
+            spent += task.ocr_pages
+            status, commit, note = run_task(task, wt, logs, timeout, budget, date)
+            row.update(status=status, commit=commit, note=note)
+        print(f"{row['status']:7} {task.name} {row['commit']} {row['note']}".rstrip())
+
+    report = wt / TASKS_DIR / REPORTS_DIR / f"{date}.md"
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text(report_text(date, ocr_cap, spent, rows), encoding="utf-8", newline="\n")
+    commit_all(wt, f"report: batch {date}\n")
+    print(f"batch {branch} in {wt}; report {TASKS_DIR}/{REPORTS_DIR}/{date}.md")
+    return 0
+
+
+# ---- accept / reject -----------------------------------------------------------
+
+GENERATED = ["INDEX.md", "library.bib"]
+TRAILER_RE = re.compile(r"^Task: " + re.escape(TASKS_DIR) + r"/([^/\s]+)\.md\s*$", re.M)
+SUBJECT_RE = re.compile(r"^task: .+ \((done|failed)\)$")
+SETTLED = ("accepted", "rejected")
+BatchTask = namedtuple("BatchTask", "name status commit")
+
+
+class UserError(Exception):
+    """A refusal to report to the user (exit code 1), not a bug."""
+
+
+def report_rows(root, sha, date):
+    """The task names listed in the report committed at `sha`, or None when it cannot be read."""
+    r = git(root, "show", f"{sha}:{TASKS_DIR}/{REPORTS_DIR}/{date}.md", check=False)
+    return set(re.findall(r"^\| ([\w.\-]+) \|", r.stdout, re.M)) if r.returncode == 0 else None
+
+
+def load_batch(root, date):
+    """(branch, [sha of each commit of the batch, oldest first], {task name: BatchTask}) of batch/<date>.
+
+    The batch is anchored on its report: the newest first-parent commit of the branch whose subject is
+    `report: batch <date>`. The task commits are the contiguous run of `Task:`-trailer commits just below
+    it (a run stops at a commit without a trailer, or whose task the report does not list, so the commits
+    the branch was forked from are never taken, whatever branch is checked out). Commits above the report
+    (a fix-up of the user's) are part of the batch, merged by `accept <date>`, but are not tasks. A branch
+    without a report (a batch cut short) is read from its tip. Raises UserError when the date or the branch
+    is wrong, or when no task commit is found."""
+    if not DATE_RE.match(date):
+        raise UserError(f"date must be YYYY-MM-DD, got {date!r}")
+    branch = f"{BATCH_PREFIX}{date}"
+    if not branch_exists(root, branch):
+        raise UserError(f"branch {branch} does not exist")
+    log = [line.split("\x1f", 1) for line in git(root, "log", "--first-parent", "--format=%H%x1f%s", branch).stdout.splitlines()]
+    top = next((i for i, (sha, subject) in enumerate(log) if subject == f"report: batch {date}"), None)
+    listed = report_rows(root, log[top][0], date) if top is not None else None
+    start = 0 if top is None else top + 1
+    run = []  # newest first
+    for sha, subject in log[start:]:
+        body = git(root, "show", "-s", "--format=%B", sha).stdout
+        trailer = TRAILER_RE.search(body)
+        if not trailer or (listed is not None and trailer.group(1) not in listed):
+            break
+        run.append((sha, subject, trailer.group(1)))
+    found = {}
+    for sha, subject, name in reversed(run):  # oldest first, so a later commit of a task wins
+        kind = SUBJECT_RE.match(subject)
+        if kind:
+            found[name] = BatchTask(name, kind.group(1), sha)
+    if not found:
+        raise UserError(f"no task commit found on {branch} (a `Task:` trailer is what marks one)")
+    shas = [sha for sha, subject in reversed(log[:start + len(run)])]
+    return branch, shas, found
+
+
+def commit_paths(root, sha):
+    """The paths one commit changes."""
+    out = git(root, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", "--root", sha).stdout
+    return [p for p in out.split("\0") if p]
+
+
+def dirty_paths(root):
+    """Every path `git status` lists as changed or untracked."""
+    entries, paths, i = git(root, "status", "--porcelain", "-z", "-uall").stdout.split("\0"), [], 0
+    while i < len(entries):
+        entry, i = entries[i], i + 1
+        if len(entry) > 3:
+            paths.append(entry[3:])
+            if entry[0] in "RC":  # a rename lists the old path as a second field
+                i += 1
+    return paths
+
+
+def require_clean(root, affected):
+    """UserError when the index holds staged changes or a file of `affected` has uncommitted changes."""
+    if git(root, "diff", "--cached", "--quiet", check=False).returncode != 0:
+        raise UserError("the index has staged changes; commit or unstage them first")
+    clash = sorted(set(dirty_paths(root)) & set(affected))
+    if clash:
+        raise UserError(f"uncommitted changes in files this would touch: {', '.join(clash[:5])}"
+                        + (f" (+{len(clash) - 5} more)" if len(clash) > 5 else ""))
+
+
+def current_status(root, name):
+    """The status of tasks/<name>.md in the checkout, or None when the file is missing."""
+    path = Path(root) / TASKS_DIR / f"{name}.md"
+    return (parse_frontmatter(path.read_text(encoding="utf-8")) or {}).get("status", "") if path.is_file() else None
+
+
+def git_operation(root, args, cont, abort):
+    """Run a git command that may stop on conflicts. A conflict limited to INDEX.md and library.bib is
+    resolved by taking our side and regenerating both from the cards; then `cont` carries on. Any other
+    conflict or failure runs `abort` (which restores the checkout) and raises UserError."""
+    r = git(root, *args, check=False)
+    while r.returncode != 0:
+        conflicted = git(root, "diff", "--name-only", "-z", "--diff-filter=U", check=False).stdout.split("\0")
+        conflicted = [p for p in conflicted if p]
+        other = [p for p in conflicted if p not in GENERATED]
+        if not conflicted or other:
+            git(root, *abort, check=False)
+            raise UserError(f"git {args[0]} aborted, the checkout is as it was: "
+                            + (f"conflicts in {', '.join(other[:5])}" if other else one_line(r.stderr or r.stdout)))
+        git(root, "checkout", "--ours", "--", *conflicted)
+        regenerate(root)
+        git(root, "add", "--", *GENERATED)
+        r = git(root, "-c", "core.editor=true", *cont, check=False)
+
+
+def commit_status(root, names, status, message, regen=False):
+    """Set `status` in the task files of `names` (with `regen`, also regenerate INDEX.md and library.bib,
+    in case the merge left them stale) and commit. When the commit fails (the pre-commit hook), the files
+    go back to HEAD and UserError is raised."""
+    for name in names:
+        set_status(Path(root) / TASKS_DIR / f"{name}.md", status)
+    paths = [f"{TASKS_DIR}/{n}.md" for n in names]
+    if regen:
+        regenerate(root)
+        paths += GENERATED
+    try:
+        git(root, "add", "--", *paths)
+        git(root, "commit", "-q", "-m", message)
+    except RuntimeError as e:
+        git(root, "reset", "-q", "HEAD", "--", *paths, check=False)
+        git(root, "checkout", "--", *paths, check=False)
+        raise UserError(f"could not commit the {status} status, files restored: {one_line(e, 200)}") from None
+
+
+def accept(root, date, names=()):
+    """Merge batch/<date> (no names) or cherry-pick the named tasks' commits, then mark them `accepted`."""
+    root, names = Path(root), list(dict.fromkeys(names))
+    branch, shas, batch = load_batch(root, date)
+    for n in names:
+        if n not in batch:
+            raise UserError(f"{n} is not a task of {branch}")
+        if batch[n].status != "done":
+            raise UserError(f"task {n} is {batch[n].status} in {branch}: only a done task can be accepted")
+        if current_status(root, n) != "queued":
+            raise UserError(f"task {n} is {current_status(root, n) or 'missing'} in this checkout: "
+                            "only a queued task can be cherry-picked")
+    picked = sorted((batch[n].commit for n in names), key=shas.index)
+    touched = {p for sha in (picked or shas) for p in commit_paths(root, sha)}
+    require_clean(root, touched | set(GENERATED))
+    cards = [p for p in dirty_paths(root) if p.startswith("papers/")]
+    if cards:  # INDEX.md and library.bib are rebuilt from the working tree: a card in progress would leak in
+        raise UserError(f"uncommitted changes under papers/ would leak into INDEX.md and library.bib: {', '.join(cards[:5])}"
+                        + (f" (+{len(cards) - 5} more)" if len(cards) > 5 else ""))
+    if names:
+        git_operation(root, ["cherry-pick", *picked], ["cherry-pick", "--continue"], ["cherry-pick", "--abort"])
+        marked, how = names, "cherry-picked"
+    else:
+        git_operation(root, ["merge", "--no-ff", "-m", f"accept: merge {branch}", branch],
+                      ["commit", "--no-edit"], ["merge", "--abort"])
+        marked = [n for n, t in batch.items() if t.status == "done" and current_status(root, n) == "done"]
+        how = "merged"
+    if marked:
+        commit_status(root, marked, "accepted", f"accept: {', '.join(marked)} (batch {date})\n", regen=True)
+    print(f"{how} {branch}; accepted: {', '.join(marked) or 'none'}")
+    return 0
+
+
+def reject(root, date, names=()):
+    """Mark the named tasks of batch/<date> (default: every `done` one not yet accepted or rejected) `rejected`."""
+    root, names = Path(root), list(dict.fromkeys(names))
+    branch, shas, batch = load_batch(root, date)
+    for n in names:
+        if n not in batch:
+            raise UserError(f"{n} is not a task of {branch}")
+        if batch[n].status not in ("done", "failed"):
+            raise UserError(f"task {n} is {batch[n].status} in {branch}")
+        if current_status(root, n) in SETTLED:
+            raise UserError(f"task {n} is already {current_status(root, n)}")
+    todo = names or [n for n, t in batch.items() if t.status == "done"]
+    todo = [n for n in todo if current_status(root, n) not in SETTLED]
+    missing = [n for n in todo if current_status(root, n) is None]
+    if missing:
+        raise UserError(f"no task file in this checkout for: {', '.join(missing)}")
+    if not todo:
+        print(f"nothing to reject in {branch}")
+        return 0
+    require_clean(root, {f"{TASKS_DIR}/{n}.md" for n in todo})
+    commit_status(root, todo, "rejected", f"reject: {', '.join(todo)} (batch {date})\n")
+    print(f"rejected: {', '.join(todo)}")
+    return 0
+
+
+# ---- generate ------------------------------------------------------------------
+
+NEW_DONE = "python tools/base/check.py --new=HEAD~1"  # run on the candidate commit: the papers absent from its parent
+
+
+def check_paper_done(folder):
+    """The `done` command of a task about one paper: check.py limited to that folder, so an unrelated
+    failure elsewhere in the base does not hide the fix. The command goes through the shell, so a folder
+    name is accepted only when it is plain (FOLDER_RE); ValueError otherwise."""
+    if not FOLDER_RE.fullmatch(folder):
+        raise ValueError(f"the folder name {folder!r} is not plain (only letters, digits, `_`, `.`, `-`)")
+    return f"python tools/base/check.py --paper {folder}"
+
+INGEST_SKILL = ".claude/skills/ingest-papers/SKILL.md"
+MECHANICAL = (KIND_CARD_FIELD, KIND_STALE_TAG, KIND_CORRECTION_STALE)  # fixable by an agent from the base itself
+SKIPPED_KINDS = ("generated",)  # INDEX.md / library.bib out of date: every task and `accept` regenerates them
+RULING_RE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(move|rename)[ \t]*:[ \t]*([\w.\-]+)[ \t]*$", re.I | re.M)
+PDF_PAGE_RE = re.compile(rb"/Type\s*/Page(?!s)\b")
+# A value of a task's frontmatter: the flat parser splits lists on commas and reads nothing else.
+FRONTMATTER_VALUE_RE = re.compile(r"[^,\[\]\r\n#]+")
+Generated = namedtuple("Generated", "name outcome")  # outcome: "created", "exists" or "skipped: <reason>"
+
+
+def short_hash(*parts):
+    return hashlib.sha1("\0".join(parts).encode("utf-8")).hexdigest()[:6]
+
+
+def pdf_page_count(pdf):
+    """The number of pages of a PDF: pypdfium2 when it is installed, else a count of `/Type /Page`
+    objects in the file. 0 when neither tells (compressed object streams hide the page objects)."""
+    try:
+        import pypdfium2
+        doc = pypdfium2.PdfDocument(str(pdf))
+        try:
+            pages = len(doc)
+        finally:
+            doc.close()
+        if pages:
+            return pages
+    except Exception:  # not installed, or a PDF it cannot read
+        pass
+    return len(PDF_PAGE_RE.findall(Path(pdf).read_bytes()))
+
+
+def write_task(root, name, paper, allowed, done, ocr_pages, body, web=()):
+    """Create tasks/<name>.md with status `queued`. False when a file of that name exists already."""
+    for value in [paper, *allowed, *done, *web]:
+        if not FRONTMATTER_VALUE_RE.fullmatch(value):
+            raise ValueError(f"not a plain frontmatter value: {value!r}")
+    lines = ["---", "status: queued", f"paper: {paper}", f"allowed: [{', '.join(allowed)}]",
+             f"done: [{', '.join(done)}]", f"ocr_pages: {ocr_pages}"]
+    if web:
+        lines.append(f"web: [{', '.join(web)}]")
+    folder = Path(root) / TASKS_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        with open(folder / f"{name}.md", "x", encoding="utf-8", newline="\n") as fh:  # never overwrite
+            fh.write("\n".join(lines + ["---", body.strip(), ""]))
+    except FileExistsError:
+        return False
+    return True
+
+
+def make_task(root, existing, name, *fields, **options):
+    """write_task unless a task of that name exists (any status); a Generated outcome either way."""
+    if name in existing:
+        return Generated(name, "exists")
+    try:
+        created = write_task(root, name, *fields, **options)
+    except ValueError as e:
+        return Generated(name, f"skipped: {e}")
+    existing.add(name)
+    return Generated(name, "created" if created else "exists")
+
+
+def paper_folder(root, paper):
+    """The folder name of papers/ that a `paper:` value (folder or key) designates, or None."""
+    if (Path(root) / PAPERS_DIR / paper).is_dir():
+        return paper
+    import build
+    return next((folder for fm, folder in build.load_cards(root) if fm["key"] == paper), None)
+
+
+def issue_files(root):
+    folder = Path(root) / ISSUES_DIR
+    return [f for f in sorted(folder.glob("*.md")) if f.name.lower() != "readme.md"] if folder.is_dir() else []
+
+
+def issue_task(root, existing, titles, path):
+    """The task for one `decided` issue, or None when the issue is not decided."""
+    text = path.read_text(encoding="utf-8")
+    fm = parse_frontmatter(text) or {}
+    if fm.get("status") != "decided":
+        return None
+    name = f"issue-{slugify(path.stem)}-{short_hash(path.name)}"  # the hash keeps long or look-alike stems apart
+    if name in existing:
+        return Generated(name, "exists")
+    ruling = RULING_RE.search(text)
+    if not ruling:
+        return Generated(name, f"skipped: no `move: <topic>` or `rename: <folder>` line in {ISSUES_DIR}/{path.name}")
+    verb, target = ruling.group(1).lower(), ruling.group(2)
+    paper = fm.get("paper")
+    folder = paper_folder(root, paper) if isinstance(paper, str) and paper else None
+    if not folder:
+        return Generated(name, f"skipped: no paper {paper!r} in {PAPERS_DIR}/")
+    base = f"{PAPERS_DIR}/{folder}"
+    done_folder = target if verb == "rename" else folder
+    try:
+        check_paper_done(folder)
+        done = check_paper_done(done_folder)
+    except ValueError as e:
+        return unsafe_folder_issue(root, titles, f"{ISSUES_DIR}/{path.name}", str(e))
+    if verb == "move":
+        if target not in TOPICS:
+            return Generated(name, f"skipped: `move: {target}` (want one of {', '.join(TOPICS)})")
+        allowed = [f"{base}/card.md"]
+        todo = (f"Set `topic: {target}` in `{base}/card.md`. The paper keeps its folder. AGENTS.md says a paper "
+                "that touches the other topic carries that topic's tag (`flash` or `pfas`): adjust `tags:` to match.")
+    else:
+        if (Path(root) / PAPERS_DIR / target).exists():
+            return Generated(name, f"skipped: {PAPERS_DIR}/{target} exists already")
+        allowed = [f"{base}/**", f"{PAPERS_DIR}/{target}/**"]
+        todo = (f"Rename the folder `{base}` to `{PAPERS_DIR}/{target}`: the paper's files keep their relative "
+                f"paths, and `{folder}.lite.md` becomes `{target}.lite.md` (check.py wants the .lite.md named "
+                "after its folder). Leave the card's `key:` as it is. You have no tool to delete or move a file: "
+                "if you cannot finish the rename, stop and file an issue instead of leaving two folders.")
+    body = (f"Carry out the ruling the user wrote in `{ISSUES_DIR}/{path.name}` for the paper `{paper}`.\n\n"
+            f"{todo}\n\nWrite only the allowed paths; do not edit the issue (the user marks it `done` after "
+            f"reviewing your work). Run `{done}` when done: it must "
+            f"print OK.\n\n"
+            f"The issue, as the user left it:\n\n{text.strip()}\n")
+    return make_task(root, existing, name, folder, allowed, [done], 0, body)
+
+
+def generate_from_issues(root, existing, titles):
+    return [r for r in (issue_task(root, existing, titles, f) for f in issue_files(root)) if r]
+
+
+def ingestion_body(pdf_name, relpath):
+    return f"""Ingest one new paper into this knowledge base: the PDF `{pdf_name}`, dropped loose in the user's `papers/`.
+Follow `{INGEST_SKILL}` (and AGENTS.md), with these changes because you run unattended in a batch worktree:
+
+- The PDF is not in this worktree (PDFs are gitignored). It is in the user's checkout, three folders up from
+  here: `{relpath}`. Step 1 (the scan) and step 2 (go / no-go) are done: the user queued this task and set the
+  OCR page budget. Convert only this PDF.
+- Step 3: run `python tools/ocr/mistral-ocr.py "{relpath}" -o papers --dry-run` first, then the same command
+  without `--dry-run`. `-o papers` writes `papers/<Year>_<Author>_<keywords>/` here, in the worktree; the script
+  also moves the PDF into that folder's `not_to_use/`. Never pass `--force`. Never read or print the API key.
+- Step 4 (DOI, duplicates): look the DOI up with WebFetch (`https://api.crossref.org/works/<DOI>`, which also gives
+  volume, number, pages, publisher and url); curl is not available. If the DOI is already in `library.bib` or in
+  another card, this PDF is a duplicate: write no card, and file an issue (`issues/README.md`) naming both
+  folders; the launcher will then reject the task, which is what is wanted.
+- Step 5 (the PDF store) is not yours: the store is outside this worktree. Leave the PDF in `not_to_use/` and
+  `assets/ocr.json` where they are (both gitignored); the user moves them to the store after accepting the batch.
+- Step 6: write `card.md`. Use only the tags of the AGENTS.md list and never edit AGENTS.md: when the paper needs a
+  tag the list lacks, file an issue. When the topic is genuinely ambiguous, file an issue instead of asking.
+- Step 7: run `python tools/base/build.py index` and `python tools/base/build.py bib`, then `python tools/base/check.py --new`
+  until it prints OK. It checks only the paper folder you added, so a failure elsewhere in the base is not yours to fix.
+- Step 8 (the report): skip it. Say nothing but what the launcher needs: the folder you wrote and any issue filed.
+"""
+
+
+def pdf_task(root, existing, pdf):
+    name = f"ingest-{slugify(pdf.stem)[:40]}-{short_hash(pdf.name)}"
+    if name in existing:
+        return Generated(name, "exists")
+    if re.search(r'["%\r\n]', pdf.name):
+        return Generated(name, f"skipped: {pdf.name} has a quote, % or line break in its name; rename it")
+    pages = pdf_page_count(pdf)
+    if pages < 1:
+        return Generated(name, f"skipped: cannot count the pages of {pdf.name}")
+    relpath = "/".join([".."] * (len(WORKTREES_DIR.split("/")) + 1) + [PAPERS_DIR, pdf.name])
+    paper = re.sub(r"[^\w.\-]+", "_", pdf.stem).strip("_")[:80] or "new_paper"
+    allowed = [f"{PAPERS_DIR}/**"]  # the new folder's name is known only after the OCR
+    return make_task(root, existing, name, paper, allowed, [NEW_DONE], pages, ingestion_body(pdf.name, relpath),
+                     web=["api.crossref.org", "doi.org"])
+
+
+def generate_from_pdfs(root, existing):
+    folder = Path(root) / PAPERS_DIR
+    pdfs = sorted(f for f in folder.iterdir() if f.is_file() and f.suffix.lower() == ".pdf") if folder.is_dir() else []
+    return [pdf_task(root, existing, pdf) for pdf in pdfs]
+
+
+def relative_message(root, message):
+    """A check.py message with the checkout's path taken off, so it reads the same on every machine."""
+    root = str(Path(root).resolve())
+    for prefix in (root + os.sep, root + "/"):
+        message = message.replace(prefix, "")
+    return message.replace("\\", "/")
+
+
+FIX_STEPS = {
+    KIND_CARD_FIELD: (
+        "Fill every missing field in `{card}`. Take each value from the paper itself (the first "
+        "page of its `.lite.md`, `assets/references.md`) or, for a DOI, from a Crossref WebFetch when the task has "
+        "web access; never guess. `doi: none` when the paper prints no DOI. The card format is step 6 of "
+        f"`{INGEST_SKILL}`. When a value cannot be found, stop and file an issue."),
+    KIND_STALE_TAG: (
+        "Fix the tags of `{card}`. A tag the list lacks is replaced by the list tag that means the "
+        "same, or dropped when another tag already says it; the list is the `## Tags` section of AGENTS.md, which "
+        "you must not edit. The tags in the list: {tags}. When the paper truly needs a tag that is not in the "
+        "list, stop and file an issue."),
+    KIND_CORRECTION_STALE: (
+        "The paper's `corrections.yaml` is valid but its `.lite.md` does not carry the corrections. Run "
+        "`python tools/base/build.py lite {folder}` (from this worktree's root); it rewrites "
+        "`{lite}`. When it reports a difference and writes nothing, the text was edited by hand or the correction "
+        "no longer matches: stop and file an issue; never edit the `.lite.md` or `corrections.yaml` yourself."),
+}
+FIX_ORDER = (KIND_CARD_FIELD, KIND_STALE_TAG, KIND_CORRECTION_STALE)
+
+
+def fix_task(root, existing, paper, kinds):
+    """One task for all the mechanical failures of one paper (`kinds`: kind -> messages). Its `done` command
+    checks that paper alone, so two tasks about one paper could not both pass: hence one task per paper."""
+    messages = sorted(m for found in kinds.values() for m in found)
+    name = f"fix-{slugify(paper)[:40]}-{short_hash(paper, *messages)}"
+    done = check_paper_done(paper)
+    folder = f"{PAPERS_DIR}/{paper}"
+    lite = f"{folder}/{paper}.lite.md"
+    card = f"{folder}/card.md"
+    allowed = ([card] if KIND_CARD_FIELD in kinds or KIND_STALE_TAG in kinds else []) \
+        + ([lite] if KIND_CORRECTION_STALE in kinds else [])
+    tags = ", ".join(sorted(load_tags(Path(root))))
+    steps = "\n".join(f"{i}. " + FIX_STEPS[k].format(card=card, lite=lite, folder=paper, tags=tags)
+                      for i, k in enumerate((k for k in FIX_ORDER if k in kinds), 1))
+    listing = "\n".join(f"- {m}" for m in messages)
+    body = (f"`python tools/base/check.py` reports {'a problem' if len(messages) == 1 else 'problems'} with the paper "
+            f"`{paper}` that can be fixed from the base itself:\n\n{listing}\n\n{steps}\n\n"
+            f"Write only the allowed paths. Run `{done}` when done: it must print OK.\n")
+    return make_task(root, existing, name, paper, allowed, [done], 0, body)
+
+
+def file_generate_issue(root, titles, paper, title, body):
+    """File an open issue unless one with this title is still open or decided. A `Generated` either way."""
+    key = " ".join(title.split())
+    if key in titles:
+        return Generated(title, "exists")
+    try:
+        file_issue(root, paper, None, title, body)
+    except ValueError as e:
+        return Generated(title, f"skipped: {e}")
+    titles.add(key)
+    return Generated(title, "issue filed")
+
+
+def check_issue(root, titles, paper, kind, messages, note=""):
+    """File an open issue for a failure that needs the user's judgement, unless one with this title exists."""
+    title = f"Check failure: {kind}" + (f" in {paper}" if paper else "") + f" ({short_hash(kind, *messages)})"
+    body = (f"`python tools/base/check.py` reports a failure ({kind}) that no agent can repair from the base "
+            "alone:\n\n" + "\n".join(f"- {m}" for m in messages) + (f"\n\n{note}" if note else "")
+            + "\n\nThe user rules on it.")
+    return file_generate_issue(root, titles, paper or "base", title, body)
+
+
+def unsafe_folder_issue(root, titles, source, reason):
+    """No task can be made because a folder name is not safe in a shell command: say so in an issue."""
+    title = f"Cannot generate a task for {source} ({short_hash(source, reason)})"
+    body = (f"`tasks.py generate` made no task for {source}: {reason}. A task's `done` command runs through the "
+            "shell, so it is built only for folder names of letters, digits, `_`, `.` and `-`. Rename the folder "
+            "(it needs a task or your own hands), then run `generate` again.")
+    return file_generate_issue(root, titles, "base", title, body)
+
+
+def issue_titles(root):
+    """The titles (first heading) of the issues still being handled (`open` or `decided`). A `done` issue
+    does not block: when its failure comes back, it is filed again."""
+    titles = set()
+    for f in issue_files(root):
+        text = f.read_text(encoding="utf-8")
+        m = re.search(r"^# (.+)$", text, re.M)
+        if m and (parse_frontmatter(text) or {}).get("status") in ("open", "decided"):
+            titles.add(" ".join(m.group(1).split()))
+    return titles
+
+
+def generate_from_check(root, existing, titles):
+    """A paper whose failures are all mechanical gets one fix task. A paper with any other failure gets
+    issues instead, for all its failures: a fix task could not make its own `done` check pass."""
+    papers = {}
+    for e in check_errors(root):
+        kind = getattr(e, "kind", "other")
+        if kind not in SKIPPED_KINDS:
+            papers.setdefault(getattr(e, "paper", None), {}).setdefault(kind, []).append(relative_message(root, str(e)))
+    results = []
+    for paper, kinds in sorted(papers.items(), key=lambda kv: kv[0] or ""):
+        note = ""
+        if paper and all(k in MECHANICAL for k in kinds):
+            try:
+                check_paper_done(paper)
+            except ValueError as e:
+                note = f"No fix task was made: {e}."
+            else:
+                results.append(fix_task(root, existing, paper, kinds))
+                continue
+        elif paper and any(k in MECHANICAL for k in kinds):
+            note = ("No fix task was made for this paper: it also has failures that need your judgement, and a "
+                    "fix task could not make its own check pass while they stand.")
+        for kind, messages in sorted(kinds.items()):
+            results.append(check_issue(root, titles, paper, kind, messages, note))
+    return results
+
+
+def generate(root):
+    """Create the queued tasks (and open issues) that the base calls for, in ROOT's checkout. Skips what
+    exists, so it can be run again and again."""
+    root = Path(root)
+    existing = {t.name for t in load_tasks(root)}
+    titles = issue_titles(root)
+    results = generate_from_issues(root, existing, titles) + generate_from_pdfs(root, existing) \
+        + generate_from_check(root, existing, titles)
+    for r in results:
+        print(f"{r.outcome} {r.name}" if r.outcome in ("created", "exists", "issue filed") else f"skipped {r.name}: {r.outcome[9:]}")
+    made = sum(r.outcome == "created" for r in results)
+    filed = sum(r.outcome == "issue filed" for r in results)
+    print(f"generated {made} task(s), filed {filed} issue(s)" + ("; commit the new tasks before `run`" if made else ""))
+    return 0
+
+
+def main(argv):
+    p = argparse.ArgumentParser(prog="tasks.py", description=__doc__.split("\n")[0])
+    p.add_argument("--root", default=str(REPO_ROOT), help="repository root (default: this repository)")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("list", help="list tasks")
+    sub.add_parser("generate", help="create queued tasks (and open issues) from decided issues, loose PDFs and check.py failures")
+    for verb, text in (("accept", "merge batch/<date>, or cherry-pick the named tasks, and mark them accepted"),
+                       ("reject", "mark the named tasks (default: every done one) of batch/<date> rejected")):
+        a = sub.add_parser(verb, help=text)
+        a.add_argument("date", help="batch date, YYYY-MM-DD")
+        a.add_argument("tasks", nargs="*", help="task names (default: the whole batch)")
+    r = sub.add_parser("run", help="run the queued tasks in a batch worktree")
+    r.add_argument("--ocr-cap", type=int, default=0, help="most OCR pages this batch may spend (default 0)")
+    r.add_argument("--date", help="batch date, YYYY-MM-DD (default today)")
+    r.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, help="seconds allowed per task")
+    r.add_argument("--max-budget-usd", type=float, default=DEFAULT_BUDGET, dest="budget",
+                   help=f"most API dollars one task may spend (default {DEFAULT_BUDGET:g})")
+    args = p.parse_args(argv[1:])
+    root = Path(args.root)
+    if args.cmd == "list":
+        return list_tasks(root)
+    if args.cmd == "generate":
+        return generate(root)
+    if args.cmd in ("accept", "reject"):
+        try:
+            return (accept if args.cmd == "accept" else reject)(root, args.date, args.tasks)
+        except UserError as e:
+            print(f"error: {e}")
+            return 1
+    return run(root, args.ocr_cap, args.date, args.timeout, args.budget)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Validate the paper folders of the LiterArthur base.
 
-Usage: python tools/base/check.py [ROOT]
+Usage: python tools/base/check.py [ROOT] [--paper FOLDER | --new[=REV]]
 
 ROOT defaults to the repository root. The layout is flat: every sub-folder of
 ROOT/papers/ is one paper folder, and the card's `topic:` field (one of TOPICS)
@@ -16,7 +16,22 @@ on its page, so no ambiguous or unmatched entry; .lite.md equal to the rebuild
 with the corrections) need the paper's local assets/ocr.json, which is not
 tracked by git, so they run on a machine that has it. Without it the check falls
 back to a heuristic on the committed text (right text on the page, wrong text
-gone) that cannot see ambiguity. Exit 0 when clean, 1 otherwise.
+gone) that cannot see ambiguity. Every ROOT/tasks/*.md except README.md is a
+task and must follow the format in tasks/README.md; likewise ROOT/issues/*.md
+(issues/README.md). Exit 0 when clean, 1 otherwise.
+
+With --paper FOLDER only the errors of that one paper folder are reported and decide the exit status
+(2 when ROOT/papers/FOLDER does not exist); the output of a run without it is unchanged. The generated
+fix tasks use it as their `done` command, so an unrelated failure elsewhere does not hide a fix.
+With --new[=REV] only the errors of the paper folders that are absent from git revision REV (default
+HEAD) are reported and decide the exit status; with no such folder it fails (1). An ingestion task uses
+--new=HEAD~1 as its `done` command: the guardrail runs it on the candidate commit, whose parent does
+not hold the new paper. The output of a run with neither option is unchanged.
+
+check() returns its errors as Failure objects: strings (the message printed above)
+that also carry `.paper` (the paper folder, None when the error is not about one
+paper) and `.kind` (what failed, see the KIND_* names). `tasks.py generate` reads
+them to tell the mechanical failures from the judgement ones.
 """
 import re
 import subprocess
@@ -29,8 +44,32 @@ KEY_RE = re.compile(r"^[A-Za-z][A-Za-z\-]*_\d{4}[a-z]?$")
 # same names were the pre-flatten topic folders, which must no longer exist.
 TOPICS = ("UHDR", "PFAS")
 PAPERS_DIR = "papers"
+TASKS_DIR = "tasks"
+ISSUES_DIR = "issues"
+ISSUE_STATUSES = ("open", "decided", "done")
+TASK_STATUSES = ("queued", "running", "done", "failed", "accepted", "rejected")
+TASK_LISTS = ("allowed", "done")  # required, non-empty lists; `web` is an optional list
 MARKER_RE = re.compile(r"^<!-- page (\d+) -->$")
 REPO_ROOT = Path(__file__).resolve().parents[2]
+
+# What a failure is about (Failure.kind). The first three are the mechanical ones: an
+# agent can repair them from the base itself.
+KIND_CARD_FIELD = "card-field"  # a required card field is missing
+KIND_STALE_TAG = "stale-tag"  # a card tag is not in the AGENTS.md list
+KIND_CORRECTION_STALE = "correction-stale"  # corrections.yaml is valid but not applied to the .lite.md
+
+
+class Failure(str):
+    """An error message that also says which paper it concerns and what kind of failure it is."""
+
+    def __new__(cls, message, paper=None, kind="other"):
+        obj = super().__new__(cls, message)
+        obj.paper, obj.kind = paper, kind
+        return obj
+
+
+def tagged(errors, paper, kind):
+    return [Failure(e, paper, kind) for e in errors]
 
 
 def parse_frontmatter(text):
@@ -92,16 +131,16 @@ def layout_errors(root):
     errors = []
     papers = root / PAPERS_DIR
     if not papers.is_dir():
-        errors.append(f"{papers}: missing papers/ directory")
+        errors.append(Failure(f"{papers}: missing papers/ directory", None, "layout"))
     for d in sorted(root.iterdir()):
         if not d.is_dir() or d.name.startswith(".") or d.name == PAPERS_DIR:
             continue
         if d.name in TOPICS:
-            errors.append(f"{d}: legacy topic folder; papers live flat in {PAPERS_DIR}/<folder>/")
+            errors.append(Failure(f"{d}: legacy topic folder; papers live flat in {PAPERS_DIR}/<folder>/", None, "layout"))
             continue
         inner = [c.name for c in d.iterdir() if c.is_dir() and (c / "card.md").is_file()]
         if inner:
-            errors.append(f"{d}: holds paper folders ({inner[0]}, ...) outside {PAPERS_DIR}/")
+            errors.append(Failure(f"{d}: holds paper folders ({inner[0]}, ...) outside {PAPERS_DIR}/", None, "layout"))
     return errors
 
 
@@ -130,23 +169,32 @@ def marker_errors(lite):
 
 
 def correction_errors(root, folder):
-    """Errors for a paper's corrections.yaml: unparsable, unmatched, ambiguous or not applied."""
+    """Errors for a paper's corrections.yaml: unparsable, unmatched, ambiguous or not applied. Each is a
+    Failure whose kind says what to do: KIND_CORRECTION_STALE (valid, only to re-apply with `build.py
+    lite`) or "correction" (a human has to look)."""
+    name = folder.name
+
+    def judgement(messages):
+        return [Failure(m, name, "correction") for m in messages]
+
+
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import build
     corrections, errors = build.load_corrections(folder)
     lite = folder / f"{folder.name}.lite.md"
     path = folder / build.CORRECTIONS_NAME
     if errors or not path.is_file() or not lite.is_file():
-        return errors
+        return judgement(errors)
     text = lite.read_bytes().decode("utf-8")
     rebuilt = build.corrected_lite(root, folder.name, local_only=True)
     if rebuilt is not None:  # the raw text is at hand: the real test
         states, problems, _ = rebuilt
         if problems:
-            return problems
+            return judgement(problems)
         if states[-1] != text:
-            return [f"{lite}: differs from a rebuild with {path.name}; run `python tools/base/build.py lite {folder.name}` "
-                    "(add --force when it reports a difference, e.g. after retracting a correction)"]
+            return [Failure(f"{lite}: differs from a rebuild with {path.name}; run `python tools/base/build.py lite "
+                            f"{folder.name}` (add --force when it reports a difference, e.g. after retracting a "
+                            "correction)", name, KIND_CORRECTION_STALE)]
         return []
     # No ocr.json here (it is not tracked): a heuristic on the committed text.
     # It cannot see ambiguity, and cannot tell "unmatched" from "applied" when a
@@ -156,15 +204,86 @@ def correction_errors(root, folder):
         span = build.page_span(text, c["page"])
         body = text[span[0]:span[1]] if span else None
         if body is None:
-            errors.append(f"{label}: page {c['page']} has no text in the .lite.md")
+            errors.append(Failure(f"{label}: page {c['page']} has no text in the .lite.md", name, "correction"))
             continue
         chained = any(d["page"] == c["page"] and (c["right"] in d["wrong"] or d["wrong"] in c["right"])
                       for d in corrections[i + 1:])
         pending = c["wrong"] in body and c["wrong"] not in c["right"]
         if pending or (c["right"] not in body and not chained):
-            state = "not applied" if c["wrong"] in body else "unmatched: neither wrong nor right text found"
-            errors.append(f"{label}: correction {state}; run `python tools/base/build.py lite {folder.name}`")
+            stale = c["wrong"] in body
+            state = "not applied" if stale else "unmatched: neither wrong nor right text found"
+            errors.append(Failure(f"{label}: correction {state}; run `python tools/base/build.py lite {folder.name}`",
+                                  name, KIND_CORRECTION_STALE if stale else "correction"))
     return errors
+
+
+def task_errors(root):
+    """Errors for tasks/*.md (README.md excluded); a missing tasks/ folder is valid."""
+    tasks = root / TASKS_DIR
+    if not tasks.is_dir():
+        return []
+    errors = []
+    for f in sorted(tasks.glob("*.md")):
+        if f.name.lower() == "readme.md":
+            continue
+        text = f.read_text(encoding="utf-8")
+        fm = parse_frontmatter(text)
+        if fm is None:
+            errors.append(f"{f}: no frontmatter")
+            continue
+        status = fm.get("status")
+        if not status:
+            errors.append(f"{f}: missing field 'status'")
+        elif status not in TASK_STATUSES:
+            errors.append(f"{f}: bad status '{status}' (want one of {', '.join(TASK_STATUSES)})")
+        if not fm.get("paper") or isinstance(fm.get("paper"), list):
+            errors.append(f"{f}: missing field 'paper'" if not fm.get("paper") else f"{f}: 'paper' must be a single value")
+        for name in TASK_LISTS:
+            v = fm.get(name)
+            if v is None or v == "" or v == []:
+                errors.append(f"{f}: missing field '{name}'")
+            elif not isinstance(v, list):
+                errors.append(f"{f}: '{name}' must be a list like [a, b]")
+        if "web" in fm and not isinstance(fm["web"], list):
+            errors.append(f"{f}: 'web' must be a list like [a, b]")
+        pages = fm.get("ocr_pages")
+        if pages is None or pages == "":
+            errors.append(f"{f}: missing field 'ocr_pages'")
+        elif not isinstance(pages, str) or not re.fullmatch(r"\d+", pages):
+            errors.append(f"{f}: bad ocr_pages '{pages}' (want an integer >= 0)")
+        body = re.sub(r"\A---\r?\n.*?\r?\n---\s*(?:\r?\n|\Z)", "", text, count=1, flags=re.S)
+        if not body.strip():
+            errors.append(f"{f}: empty body (the body is the agent's prompt)")
+    return tagged(errors, None, "task")
+
+
+def issue_errors(root):
+    """Errors for issues/*.md (README.md excluded); a missing issues/ folder is valid."""
+    issues = root / ISSUES_DIR
+    if not issues.is_dir():
+        return []
+    errors = []
+    for f in sorted(issues.glob("*.md")):
+        if f.name.lower() == "readme.md":
+            continue
+        text = f.read_text(encoding="utf-8")
+        fm = parse_frontmatter(text)
+        if fm is None:
+            errors.append(f"{f}: no frontmatter")
+            continue
+        status = fm.get("status")
+        if not status:
+            errors.append(f"{f}: missing field 'status'")
+        elif status not in ISSUE_STATUSES:
+            errors.append(f"{f}: bad status '{status}' (want one of {', '.join(ISSUE_STATUSES)})")
+        if not fm.get("paper") or isinstance(fm.get("paper"), list):
+            errors.append(f"{f}: missing field 'paper'" if not fm.get("paper") else f"{f}: 'paper' must be a single value")
+        if "task" in fm and (not fm["task"] or isinstance(fm["task"], list)):
+            errors.append(f"{f}: 'task' must be a single value (omit it when there is no source task)")
+        body = re.sub(r"\A---\r?\n.*?\r?\n---\s*(?:\r?\n|\Z)", "", text, count=1, flags=re.S)
+        if not body.strip():
+            errors.append(f"{f}: empty body")
+    return tagged(errors, None, "issue")
 
 
 def generated_errors(root):
@@ -179,7 +298,7 @@ def generated_errors(root):
             errors.append(f"{f}: missing; run `python tools/base/build.py {kind}`")
         elif f.read_bytes().decode("utf-8") != make(root):
             errors.append(f"{f}: differs from a fresh build; run `python tools/base/build.py {kind}`")
-    return errors
+    return tagged(errors, None, "generated")
 
 
 def check(root):
@@ -188,7 +307,7 @@ def check(root):
     errors = []
     tags_ok = load_tags(root)
     if not tags_ok:
-        errors.append(f"{root / 'AGENTS.md'}: no tag list found")
+        errors.append(Failure(f"{root / 'AGENTS.md'}: no tag list found", None, "tags-list"))
     papers = root / PAPERS_DIR
     errors.extend(layout_errors(root))
     folders = sorted(d for d in papers.iterdir() if d.is_dir()) if papers.is_dir() else []
@@ -199,59 +318,116 @@ def check(root):
         card = folder / "card.md"
         fm = None
         if not card.is_file():
-            errors.append(f"{card}: missing card.md" + nested_hint(folder))
+            errors.append(Failure(f"{card}: missing card.md" + nested_hint(folder), folder.name, "card"))
         else:
             fm = parse_frontmatter(card.read_text(encoding="utf-8"))
             if fm is None:
-                errors.append(f"{card}: no frontmatter")
+                errors.append(Failure(f"{card}: no frontmatter", folder.name, "card"))
         if fm is not None:
             for f in REQUIRED:
                 v = fm.get(f)
                 if v is None or v == "" or v == []:
-                    errors.append(f"{card}: missing field '{f}'")
+                    errors.append(Failure(f"{card}: missing field '{f}'", folder.name, KIND_CARD_FIELD))
             key = fm.get("key")
             if key:
                 if not KEY_RE.match(key):
-                    errors.append(f"{card}: bad key shape '{key}' (want FirstAuthor_Year[a-z])")
+                    errors.append(Failure(f"{card}: bad key shape '{key}' (want FirstAuthor_Year[a-z])", folder.name, "card"))
                 if key in keys:
-                    errors.append(f"{card}: duplicate key '{key}' (also in {keys[key]})")
+                    errors.append(Failure(f"{card}: duplicate key '{key}' (also in {keys[key]})", folder.name, "card"))
                 else:
                     keys[key] = card
             year = fm.get("year")
             if year and not re.fullmatch(r"\d{4}", str(year)):
-                errors.append(f"{card}: bad year '{year}'")
+                errors.append(Failure(f"{card}: bad year '{year}'", folder.name, "card"))
             if fm.get("topic") and fm["topic"] not in TOPICS:
-                errors.append(f"{card}: unknown topic '{fm['topic']}' (want one of {', '.join(TOPICS)})")
+                errors.append(Failure(f"{card}: unknown topic '{fm['topic']}' (want one of {', '.join(TOPICS)})", folder.name, "card"))
             tags = fm.get("tags")
             if isinstance(tags, list):
                 for t in tags:
                     if t not in tags_ok:
-                        errors.append(f"{card}: tag '{t}' not in AGENTS.md tag list")
+                        errors.append(Failure(f"{card}: tag '{t}' not in AGENTS.md tag list", folder.name, KIND_STALE_TAG))
             elif tags:
-                errors.append(f"{card}: tags must be a list")
+                errors.append(Failure(f"{card}: tags must be a list", folder.name, "card"))
         lite = folder / f"{folder.name}.lite.md"
         if not lite.is_file():
             found = sorted(p.name for p in folder.glob("*.lite.md"))
             extra = f" (found {', '.join(found)})" if found else ""
-            errors.append(f"{lite}: missing .lite.md named after the folder{extra}")
+            errors.append(Failure(f"{lite}: missing .lite.md named after the folder{extra}", folder.name, "lite"))
         else:
-            errors.extend(marker_errors(lite))
+            errors.extend(tagged(marker_errors(lite), folder.name, "markers"))
         errors.extend(correction_errors(root, folder))
         if not (folder / "assets").is_dir():
-            errors.append(f"{folder / 'assets'}: missing assets/ directory")
+            errors.append(Failure(f"{folder / 'assets'}: missing assets/ directory", folder.name, "assets"))
+    errors.extend(task_errors(root))
+    errors.extend(issue_errors(root))
     errors.extend(generated_errors(root))
     for rel in tracked_files(root):
         low = rel.lower()
         if low.startswith("tests/fixture/") and low.endswith("ocr.json"):
             continue
         if low.endswith(".pdf") or Path(low).name == "ocr.json" or re.search(r"\.ocr-.*\.json$", low):
-            errors.append(f"{rel}: PDF or ocr.json tracked by git")
+            errors.append(Failure(f"{rel}: PDF or ocr.json tracked by git", None, "tracked"))
     return errors, n
 
 
+def tracked_papers(root, rev):
+    """The folder names under papers/ at git revision `rev`, or None when git cannot tell."""
+    run = subprocess.run(["git", "-C", str(root), "ls-tree", "-d", "--name-only", "-z", rev, f"{PAPERS_DIR}/"],
+                         capture_output=True)
+    if run.returncode != 0:
+        return None
+    return {Path(n).name for n in run.stdout.decode("utf-8").split("\0") if n}
+
+
+def present_papers(root):
+    """Paper folders holding at least one tracked or non-ignored file (a folder left with only
+    gitignored files, e.g. after a rejected ingestion, does not count). Falls back to the
+    directories on disk when git is unavailable."""
+    r = subprocess.run(["git", "-C", str(root), "ls-files", "-co", "--exclude-standard", "-z", PAPERS_DIR + "/"],
+                       capture_output=True)
+    if r.returncode != 0:
+        return {d.name for d in (root / PAPERS_DIR).iterdir() if d.is_dir()}
+    names = set()
+    for path in r.stdout.decode("utf-8", "replace").split("\0"):
+        parts = path.split("/")
+        if len(parts) >= 3 and parts[0] == PAPERS_DIR:
+            names.add(parts[1])
+    return names
+
+
 def main(argv):
-    root = Path(argv[1]) if len(argv) > 1 else REPO_ROOT
+    args = argv[1:]
+    paper = rev = None
+    for a in [a for a in args if a == "--new" or a.startswith("--new=")]:
+        rev = a.partition("=")[2] or "HEAD"
+        args.remove(a)
+    if rev is not None and "--paper" in args:
+        print("error: --new and --paper cannot be combined")
+        return 2
+    if "--paper" in args:
+        i = args.index("--paper")
+        if i + 1 >= len(args):
+            print("error: --paper needs a folder name")
+            return 2
+        paper = args[i + 1]
+        del args[i:i + 2]
+    root = Path(args[0]) if args else REPO_ROOT
     errors, n = check(root)
+    if paper is not None:
+        if not (root / PAPERS_DIR / paper).is_dir():
+            print(f"error: no paper folder {PAPERS_DIR}/{paper}")
+            return 2
+        errors, n = [e for e in errors if getattr(e, "paper", None) == paper], 1
+    if rev is not None:
+        known = tracked_papers(root, rev)
+        if known is None:
+            print(f"error: cannot list {PAPERS_DIR}/ at git revision {rev}")
+            return 2
+        new = sorted(d for d in present_papers(root) if d not in known)
+        if not new:
+            print(f"FAILED: no paper folder is new since {rev}")
+            return 1
+        errors, n = [e for e in errors if getattr(e, "paper", None) in new], len(new)
     for e in errors:
         print(f"ERROR {e}")
     if errors:

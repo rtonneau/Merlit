@@ -113,3 +113,126 @@ def test_main_exit_codes(root, capsys):
     edit_card(root, "[flash, radiolysis, review]", "[bogus]")
     assert check.main(["check.py", str(root)]) == 1
     assert "card.md" in capsys.readouterr().out
+
+
+TASK = "tasks/example_task.md"
+
+
+def edit_task(root, old, new):
+    f = root / TASK
+    text = f.read_text(encoding="utf-8")
+    assert old in text
+    f.write_text(text.replace(old, new), encoding="utf-8")
+    return f
+
+
+def test_fixture_task_exists():
+    assert (FIXTURE / TASK).is_file()
+
+
+def test_no_tasks_dir_is_valid(root):
+    shutil.rmtree(root / "tasks")
+    errors, _ = check.check(root)
+    assert errors == []
+
+
+def test_tasks_readme_ignored(root):
+    (root / "tasks" / "README.md").write_text("# Tasks\n", encoding="utf-8")
+    errors, _ = check.check(root)
+    assert errors == []
+
+
+def test_task_no_frontmatter(root):
+    (root / TASK).write_text("just text\n", encoding="utf-8")
+    errors, _ = check.check(root)
+    assert any("example_task.md" in e and "no frontmatter" in e for e in errors)
+
+
+ALLOWED = "allowed: [papers/2099_Testauthor_synthetic_paper/card.md, notes/*.md]"
+
+
+@pytest.mark.parametrize("old,new,msg", [
+    ("status: queued\n", "", "missing field 'status'"),
+    ("status: queued", "status: waiting", "bad status 'waiting'"),
+    ("paper: 2099_Testauthor_synthetic_paper\n", "", "missing field 'paper'"),
+    (ALLOWED + "\n", "", "missing field 'allowed'"),
+    (ALLOWED, "allowed: []", "missing field 'allowed'"),
+    (ALLOWED, "allowed: notes/*.md", "'allowed' must be a list"),
+    ("done: [python tools/base/check.py]\n", "", "missing field 'done'"),
+    ("done: [python tools/base/check.py]", "done: pytest", "'done' must be a list"),
+    ("ocr_pages: 0\n", "", "missing field 'ocr_pages'"),
+    ("ocr_pages: 0", "ocr_pages: -1", "bad ocr_pages '-1'"),
+    ("ocr_pages: 0", "ocr_pages: many", "bad ocr_pages 'many'"),
+    ("web: [doi.org]", "web: doi.org", "'web' must be a list"),
+    ("Read the card and write a short note about the paper.\n", "", "empty body"),
+])
+def test_invalid_task_field(root, old, new, msg):
+    edit_task(root, old, new)
+    errors, _ = check.check(root)
+    assert any("example_task.md" in e and msg in e for e in errors), errors
+
+
+def test_task_web_optional(root):
+    edit_task(root, "web: [doi.org]\n", "")
+    errors, _ = check.check(root)
+    assert errors == []
+
+
+ISSUE = "issues/example_issue.md"
+
+
+def edit_issue(root, old, new):
+    f = root / ISSUE
+    text = f.read_text(encoding="utf-8")
+    assert old in text
+    f.write_text(text.replace(old, new), encoding="utf-8")
+    return f
+
+
+def test_fixture_issue_exists():
+    assert (FIXTURE / ISSUE).is_file()
+
+
+def test_no_issues_dir_is_valid(root):
+    shutil.rmtree(root / "issues")
+    errors, _ = check.check(root)
+    assert errors == []
+
+
+def test_issues_readme_ignored(root):
+    (root / "issues" / "README.md").write_text("# Issues\n", encoding="utf-8")
+    errors, _ = check.check(root)
+    assert errors == []
+
+
+def test_issue_no_frontmatter(root):
+    (root / ISSUE).write_text("just text\n", encoding="utf-8")
+    errors, _ = check.check(root)
+    assert any("example_issue.md" in e and "no frontmatter" in e for e in errors)
+
+
+@pytest.mark.parametrize("old,new,msg", [
+    ("status: open\n", "", "missing field 'status'"),
+    ("status: open", "status: waiting", "bad status 'waiting'"),
+    ("paper: 2099_Testauthor_synthetic_paper\n", "", "missing field 'paper'"),
+    ("task: example_task", "task: [a, b]", "'task' must be a single value"),
+    ("task: example_task", "task:", "'task' must be a single value"),
+    ("# Example issue\n\nA value in the synthetic paper looks wrong.\n", "", "empty body"),
+])
+def test_invalid_issue_field(root, old, new, msg):
+    edit_issue(root, old, new)
+    errors, _ = check.check(root)
+    assert any("example_issue.md" in e and msg in e for e in errors), errors
+
+
+@pytest.mark.parametrize("status", ["open", "decided", "done"])
+def test_issue_statuses(root, status):
+    edit_issue(root, "status: open", f"status: {status}")
+    errors, _ = check.check(root)
+    assert errors == []
+
+
+def test_issue_task_optional(root):
+    edit_issue(root, "task: example_task\n", "")
+    errors, _ = check.check(root)
+    assert errors == []

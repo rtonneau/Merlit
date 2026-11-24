@@ -23,6 +23,8 @@ papers/
     assets/                   figures (img-*.jpeg), references.md, references.bib, ocr.json
     not_to_use/               full .md: open only to verify (the PDF is in the PDF store)
 notes/                        syntheses, comparisons, drafts written by agents
+tasks/                        agent task files (frontmatter + prompt); format in tasks/README.md
+issues/                       problems agents file for the user to rule on; format in issues/README.md
 library.bib                   BibTeX of the papers in this base, one entry per paper
 ```
 
@@ -161,6 +163,13 @@ Conversion scripts, in `tools/ocr/` (this repository's own copy; see `tools/ocr/
 - `mistral-trim-md.py` is a standalone helper, not part of the ingest: it trims an
   existing `.md` (logic in `mdtrim.py`, shared with `mistral-ocr`) and writes
   `<name>_lite.md` without page markers; do not use its output as a paper's `.lite.md`.
+
+## Issues
+
+When an agent finds a problem it must not settle itself (an error in the paper,
+a doubtful correction), it files an issue in `issues/` with `file_issue` from
+`tools/base/issues.py`, always with status `open`. Only the user sets
+`decided`; an agent never does. Format: `issues/README.md`.
 
 ## Searching many papers
 

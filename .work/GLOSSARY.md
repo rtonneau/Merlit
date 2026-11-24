@@ -35,6 +35,18 @@ _Avoid_: correction, erratum
 A small synthetic paper with planted defects that the consistency check and rebuild scripts are tested against.
 _Avoid_: sample paper, test paper
 
+**Task**:
+One small, self-contained piece of content work on one paper, stored as a Markdown file in `tasks/`, run by a fresh subagent and producing one commit.
+_Avoid_: job, ticket (a ticket belongs to a gps plan)
+
+**Batch**:
+One launcher run: a `batch/<date>` branch holding one commit per task that ran, plus a morning report, held for the user to accept or reject.
+_Avoid_: run, queue
+
+**Issue**:
+A Markdown file in `issues/` describing a problem or decision about the base; only an issue the user marked `decided` can generate a task.
+_Avoid_: ticket, bug
+
 **Page index**:
 A page's 1-based position in the PDF file, as opposed to the page number printed in the journal.
 _Avoid_: page number

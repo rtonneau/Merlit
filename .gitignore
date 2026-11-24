@@ -8,3 +8,6 @@ ocr.json
 # Local agent settings
 .claude/settings.local.json
 .scratch/
+
+# Python bytecode
+__pycache__/
