@@ -13,7 +13,6 @@ pub type Frontmatter = BTreeMap<String, Value>;
 
 /// Split `---` delimited frontmatter from a document. Returns the parsed
 /// fields and the remaining body; no frontmatter gives an empty map.
-#[allow(dead_code)]
 pub fn parse(doc: &str) -> (Frontmatter, &str) {
     let mut map = Frontmatter::new();
     let text = doc.strip_prefix('\u{feff}').unwrap_or(doc);
@@ -51,7 +50,27 @@ fn unquote(s: &str) -> String {
     s.to_string()
 }
 
+/// Drop a trailing ` # comment` (outside quotes).
+fn strip_comment(v: &str) -> &str {
+    let v = v.trim();
+    for q in ['"', '\''] {
+        if let Some(rest) = v.strip_prefix(q) {
+            if let Some(end) = rest.find(q) {
+                let after = &rest[end + 1..];
+                if after.trim().is_empty() || after.trim_start().starts_with('#') {
+                    return &v[..end + 2];
+                }
+            }
+        }
+    }
+    match v.find(" #") {
+        Some(i) => v[..i].trim_end(),
+        None => v,
+    }
+}
+
 fn parse_value(v: &str) -> Value {
+    let v = strip_comment(v);
     if v.starts_with('[') && v.ends_with(']') {
         let inner = &v[1..v.len() - 1];
         let items = inner
@@ -77,6 +96,15 @@ mod tests {
         assert_eq!(fm["tags"], Value::List(vec!["flash".into(), "pfas".into()]));
         assert_eq!(fm["empty"], Value::List(vec![]));
         assert_eq!(body, "body\n");
+    }
+
+    #[test]
+    fn strips_inline_comments() {
+        let doc = "---\nyear: 2020   # December\njournal: \"ES&T\"   # 54(7)\ntags: [a, b] # x\n---\n";
+        let (fm, _) = parse(doc);
+        assert_eq!(fm["year"], Value::Text("2020".into()));
+        assert_eq!(fm["journal"], Value::Text("ES&T".into()));
+        assert_eq!(fm["tags"], Value::List(vec!["a".into(), "b".into()]));
     }
 
     #[test]
