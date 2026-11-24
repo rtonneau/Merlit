@@ -185,3 +185,98 @@ def test_check_allows_gaps_and_rejects_malformed_markers(root):
     assert check_with(root, "<!-- page 1 -->\n\na\n\n<!-- page 9 -->\n\nb\n") == []
     assert any("malformed" in e for e in check_with(root, "<!-- page one -->\n\na\n"))
     assert any("PDF page indexes start at 1" in e for e in check_with(root, "<!-- page 0 -->\n\na\n"))
+
+
+# ---- supplement (SI) text -------------------------------------------------
+
+FIXTURE_SI_LITE = (
+    "<!-- page 1 -->\n\n# Supplementary information\n\n<!-- page 2 -->\n\n"
+    "Supplementary text of the synthetic fixture paper.\n"
+)
+
+
+def si_path(root):
+    return root / PAPER / f"{FOLDER}.si.lite.md"
+
+
+def test_fixture_si_lite_equals_a_rebuild_from_its_ocr_si_json():
+    doc = json.loads((FIXTURE / PAPER / "assets" / "ocr.si.json").read_text(encoding="utf-8"))
+    raw = build.lite_text(doc)[0]
+    assert raw == FIXTURE_SI_LITE.replace("Supplementary text", "Supplementary tcxt")  # planted OCR error
+    assert build.corrected_lite(FIXTURE, FOLDER, si=True)[0][-1] == FIXTURE_SI_LITE  # fixed by `source: si`
+    assert read(si_path(FIXTURE)) == FIXTURE_SI_LITE
+
+
+def test_si_rebuild_inserts_markers_and_applies_its_correction(root):
+    si_path(root).write_bytes(mdtrim.strip_markers(FIXTURE_SI_LITE).encode("utf-8"))
+    assert build.rebuild_lite(root, FOLDER, si=True)[0] == "written"
+    assert read(si_path(root)) == FIXTURE_SI_LITE
+    assert build.rebuild_lite(root, FOLDER, si=True)[0] == "unchanged"
+    # the main text is a separate target: its corrections do not touch the SI and vice versa
+    assert build.rebuild_lite(root, FOLDER)[0] == "unchanged"
+    assert "Body text" in read(lite_path(root)) and "Supplementary" not in read(lite_path(root))
+
+
+def test_si_rebuild_refuses_to_change_other_text(root):
+    changed = FIXTURE_SI_LITE.replace("synthetic", "edited")
+    si_path(root).write_bytes(changed.encode("utf-8"))
+    status, details = build.rebuild_lite(root, FOLDER, si=True)
+    assert status == "differs" and "differs apart from page markers" in details[0]
+    assert read(si_path(root)) == changed
+
+
+def test_si_text_is_created_from_the_ocr_response(root):
+    si_path(root).unlink()
+    assert build.rebuild_lite(root, FOLDER, si=True)[0] == "written"
+    assert read(si_path(root)) == FIXTURE_SI_LITE
+
+
+def test_si_falls_back_to_the_store_copy(root, tmp_path, monkeypatch):
+    store = tmp_path / "store" / PAPER / "assets"
+    store.mkdir(parents=True)
+    shutil.move(str(root / PAPER / "assets" / "ocr.si.json"), str(store / "ocr.si.json"))
+    si_path(root).write_bytes(mdtrim.strip_markers(FIXTURE_SI_LITE).encode("utf-8"))
+    monkeypatch.setenv(build.STORE_VAR, str(tmp_path / "store"))
+    assert build.rebuild_lite(root, FOLDER, si=True)[0] == "written"
+    monkeypatch.delenv(build.STORE_VAR)
+    (store / "ocr.si.json").unlink()
+    status, details = build.rebuild_lite(root, FOLDER, si=True)
+    assert status == "skipped" and "ocr.si.json" in details[0]
+
+
+def test_lite_command_rebuilds_the_si_on_its_own_line(root, capsys):
+    si_path(root).write_bytes(mdtrim.strip_markers(FIXTURE_SI_LITE).encode("utf-8"))
+    assert build.main(["build.py", "lite", "--all", str(root)]) == 0
+    out = capsys.readouterr().out
+    assert f"written   {FOLDER} (SI)" in out and f"unchanged {FOLDER}\n" in out
+    assert read(si_path(root)) == FIXTURE_SI_LITE
+
+
+def test_a_paper_without_si_is_built_as_before(root, capsys):
+    si_path(root).unlink()
+    (root / PAPER / "assets" / "ocr.si.json").unlink()
+    (root / PAPER / "corrections.yaml").write_bytes(
+        b'- wrong: "Body tcxt of"\n  right: "Body text of"\n  page: 2\n')
+    assert build.main(["build.py", "lite", "--all", str(root)]) == 0
+    out = capsys.readouterr().out
+    assert "(SI)" not in out and "1 unchanged (1 papers)" in out
+    assert check.check(root)[0] == []
+
+
+def test_check_validates_the_si_markers(root):
+    assert check.check(root)[0] == []
+    si_path(root).write_bytes(b"# Supplementary\n\nno markers\n")
+    errors = check.check(root)[0]
+    assert any("no page markers" in e and ".si.lite.md" in e for e in errors)
+    si_path(root).write_bytes(b"<!-- page 2 -->\n\na\n\n<!-- page 2 -->\n\nb\n")
+    assert any("strictly increasing" in e and ".si.lite.md" in e for e in check.check(root)[0])
+
+
+def test_check_wants_the_si_named_after_the_folder(root):
+    si_path(root).rename(root / PAPER / "other.si.lite.md")
+    assert any("must be named" in e and "other.si.lite.md" in e for e in check.check(root)[0])
+
+
+def test_ocr_si_json_is_never_tracked_by_git():
+    ignore = (TESTS.parent / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert "ocr.si.json" in ignore and "!tests/fixture/papers/*/assets/ocr.si.json" in ignore

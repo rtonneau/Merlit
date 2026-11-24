@@ -19,10 +19,11 @@ papers/
   <Year>_<Author>_<keywords>/   one folder per paper
     card.md                   summary card (frontmatter incl. `topic:`, findings, methods, numbers, known issues)
     <stem>.lite.md            the paper's body text: the file to read
-    corrections.yaml          optional: confirmed OCR errors, re-applied on every rebuild
+    <folder>.si.lite.md       optional: the paper's supplement (SI) text, with its own page markers
+    corrections.yaml          optional: confirmed OCR errors (main text and SI), re-applied on every rebuild
     records.yaml              optional: the paper's numbers as page-anchored records (see Records)
-    assets/                   figures (img-*.jpeg), references.md, references.bib, ocr.json
-    not_to_use/               full .md: open only to verify (the PDF is in the PDF store)
+    assets/                   figures (img-*.jpeg), references.md, references.bib, ocr.json (ocr.si.json for the SI)
+    not_to_use/               full .md: open only to verify (the PDFs, main and SI, are in the PDF store)
 notes/                        dated drafts and comparisons written by agents
 synthesis/                    living pages, one per research question (see Synthesis pages)
 tasks/                        agent task files (frontmatter + prompt); format in tasks/README.md
@@ -57,12 +58,19 @@ as back matter. Cite a page as
 "PDF p. N". `tools/base/check.py` fails when a `.lite.md` has no marker, a
 malformed one, or markers that do not strictly increase.
 
+A paper's supplement (SI) is a second text in the same folder, `<folder>.si.lite.md`,
+with its own markers: `N` is then the page index in the **SI PDF**, not the main PDF
+(ADR 0001: the SI shares the paper's folder and key). The same rules and the same
+check apply to it. Cite an SI page as "SI p. N". A paper with no SI has no such file.
+
 Markers are part of the generated text: rebuild them with
 `python tools/base/build.py lite <folder>` (or `--all`), which re-runs the
 converter's own pipeline on `assets/ocr.json` (the local copy, else the PDF
 store's), then applies the paper's `corrections.yaml`. It writes a paper only when
 the rebuilt text equals the current one apart from the markers and the
-corrections, and reports the difference otherwise.
+corrections, and reports the difference otherwise. When the paper has a supplement,
+the same run rebuilds `<folder>.si.lite.md` from `assets/ocr.si.json` with the
+corrections marked `source: si`, and reports it on its own line (`<folder> (SI)`).
 
 ## PDF store
 
@@ -71,7 +79,8 @@ path is the user environment variable `LITERARTHUR_PDF_ROOT` (PowerShell
 `$env:LITERARTHUR_PDF_ROOT`, Git Bash `$LITERARTHUR_PDF_ROOT`); never write the
 path itself in a file here. The store mirrors this repository's `papers/` folder
 (`$LITERARTHUR_PDF_ROOT/papers/<folder>/`) and also holds a backup copy of each
-`assets/ocr.json`. If the variable is unset, stop and ask the user. After a
+`assets/ocr.json` (and of `assets/ocr.si.json`). A supplement PDF is kept there as
+`not_to_use/<stem>.si.pdf`. If the variable is unset, stop and ask the user. After a
 conversion, move the PDF from the paper folder to the same relative path in the
 store.
 
@@ -88,6 +97,9 @@ Read in this order, stopping when the question is answered:
    `python tools/base/page.py <Key> <page> [--png]` prints that path and the PDF page
    index (1-based, as in the page markers); `--png` also renders the page to a PNG in the
    OS temp directory and prints its path (needs `pip install -r tools/requirements.txt`).
+   For the supplement, the file is `not_to_use/<stem>.si.pdf` and the command takes
+   `--si` (`page.py <Key> <page> --si`): the page is then an SI PDF page index, as in
+   the markers of `<folder>.si.lite.md`.
 
 `assets/references.md` / `references.bib` hold a paper's *cited* works (its
 bibliography), not the paper itself; use them to follow a citation trail.
@@ -95,7 +107,9 @@ bibliography), not the paper itself; use them to follow a citation trail.
 ## Citing
 
 - Cite every claim as `[@Key]` with the file and section, e.g.
-  `[@Chappuis_2024] (papers/2024_Chappuis_…/…lite.md, §Results)`.
+  `[@Chappuis_2024] (papers/2024_Chappuis_…/…lite.md, §Results)`. A value from the
+  supplement names `<folder>.si.lite.md` and is cited as "SI p. N" (in a synthesis page:
+  `[@Key, SI p. N]`), never as "PDF p. N".
 - `Key` is `FirstAuthorFamilyName_Year` (suffix `a`, `b` on collision), the same
   shape Crossref gives in `references.bib`, so keys line up across papers. The
   key lives in the paper's `card.md` frontmatter and in `library.bib`.
@@ -117,17 +131,19 @@ file differs from a fresh build. `build.py bib` keeps the fields already in
 new paper's entry comes from its card alone, so put `volume`, `number`, `pages`,
 `publisher` and `url` in the card's frontmatter when they are known.
 
-Converted text (`*.md`, `*.lite.md`) and `assets/` (including `ocr.json`) are never
-edited by hand. A `.lite.md` changes only through `python tools/base/build.py lite`,
-which re-applies the paper's `corrections.yaml`.
+Converted text (`*.md`, `*.lite.md`) and `assets/` (including `ocr.json` and `ocr.si.json`) are never
+edited by hand. A `.lite.md` (and the `.si.lite.md`) changes only through
+`python tools/base/build.py lite`, which re-applies the paper's `corrections.yaml`.
 
 - **OCR error** (the PDF says one thing, the text another): once confirmed against
   the PDF, record it in the paper's `corrections.yaml` as `wrong`, `right` and the
-  PDF `page`, then rebuild. Format, matching rules and what the check reports:
+  PDF `page`, then rebuild. An error in the supplement text goes in the same file with
+  `source: si` (its `page` is an SI PDF page index); without `source` an entry is for the
+  main text. Format, matching rules and what the check reports:
   `python tools/base/build.py` docstring. A `wrong` text not found on its page,
   or found more than once there, makes `build.py lite` fail; `check.py` reports
-  the same only on a machine that has the paper's local `assets/ocr.json` (it is
-  not tracked by git). Elsewhere it runs a heuristic on the committed text that
+  the same only on a machine that has the paper's local `assets/ocr.json`
+  (`ocr.si.json` for an SI entry; neither is tracked by git). Elsewhere it runs a heuristic on the committed text that
   cannot see ambiguity.
   Write the text in single quotes when it holds a backslash or LaTeX
   (`'\alpha'`): in double quotes `"\t"` becomes a TAB and `"\n"` a line break. A

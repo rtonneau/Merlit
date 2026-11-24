@@ -47,6 +47,7 @@ def make_paper(folder, key, year, topic):
     src = FIXTURE / "papers" / PAPER_A
     shutil.copytree(src, folder)
     (folder / f"{PAPER_A}.lite.md").rename(folder / f"{folder.name}.lite.md")
+    (folder / f"{PAPER_A}.si.lite.md").rename(folder / f"{folder.name}.si.lite.md")
     card = folder / "card.md"
     text = card.read_text(encoding="utf-8")
     text = text.replace("key: Testauthor_2099", f"key: {key}").replace("year: 2099", f"year: {year}")
@@ -309,7 +310,7 @@ def test_install_hook_refuses_a_foreign_hook_without_force(tmp_path):
 @pytest.mark.skipif(GIT is None or shutil.which("python") is None, reason="git or python not on PATH")
 def test_hook_blocks_a_commit_that_breaks_the_base(tmp_path):
     repo = tmp_path / "repo"
-    shutil.copytree(FIXTURE, repo, ignore=shutil.ignore_patterns("ocr.json"))
+    shutil.copytree(FIXTURE, repo, ignore=shutil.ignore_patterns("ocr.json", "ocr.si.json"))
     (repo / "tools" / "base").mkdir(parents=True)
     for tool in ("check.py", "build.py", "records.py"):
         shutil.copy(BASE_TOOLS / tool, repo / "tools" / "base" / tool)

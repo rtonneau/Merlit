@@ -34,6 +34,11 @@ def repo(tmp_path):
     """A throwaway git repo holding the fixture base and two queued tasks (a, b)."""
     root = tmp_path / "base"
     shutil.copytree(FIXTURE, root)
+    # these tests are about tasks, not the supplement: the fixture paper without its SI and SI correction
+    (root / "papers" / PAPER / f"{PAPER}.si.lite.md").unlink()
+    (root / "papers" / PAPER / "assets" / "ocr.si.json").unlink()
+    corrections = root / "papers" / PAPER / "corrections.yaml"
+    corrections.write_bytes(corrections.read_bytes().split(b"\n\n- wrong")[0] + b"\n")
     (root / "tasks" / "example_task.md").unlink()
     (root / "tasks" / "a.md").write_text(task_text(), encoding="utf-8", newline="\n")
     (root / "tasks" / "b.md").write_text(task_text(), encoding="utf-8", newline="\n")
@@ -1242,7 +1247,8 @@ def test_generate_makes_one_fix_task_per_paper_for_its_mechanical_failures(repo,
     assert re.fullmatch(r"fix-testauthor-synthetic-paper-[0-9a-f]{6}|fix-2099-testauthor-synthetic-paper-[0-9a-f]{6}", name)
     fm, body = task_fields(repo, name)
     assert fm["paper"] == PAPER and fm["ocr_pages"] == "0" and fm["status"] == "queued"
-    assert fm["allowed"] == [f"{GEN_PAPER}/card.md", f"{GEN_PAPER}/{PAPER}.lite.md"]  # both files, one task
+    assert fm["allowed"] == [f"{GEN_PAPER}/card.md", f"{GEN_PAPER}/{PAPER}.lite.md",
+                             f"{GEN_PAPER}/{PAPER}.si.lite.md"]  # all files, one task; build.py lite rewrites the SI too
     assert fm["done"] == [f"python tools/base/check.py --paper {PAPER}"]
     assert "missing field 'doi'" in body and "tag 'bogus'" in body and "flash" in body  # the valid tags are listed
     assert f"build.py lite {PAPER}" in body and body.index("1. ") < body.index("2. ") < body.index("3. ")

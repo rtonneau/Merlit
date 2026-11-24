@@ -122,3 +122,28 @@ def test_frontmatter_errors(root):
 def test_repository_pages_pass():
     errors, _ = check.check(TESTS.parent)
     assert [e for e in errors if e.kind == "synthesis"] == []
+
+
+@pytest.mark.parametrize("body", [
+    f"Claim [@{KEY}, SI p. 2].",
+    f"Claim [@{KEY}, SI p. 1, §Table S1].",
+])
+def test_valid_si_citations(root, body):
+    write(root, body)
+    assert messages(root) == []
+
+
+@pytest.mark.parametrize("body, want", [
+    (f"[@{KEY}, SI p. 9]", "the .si.lite.md has no '<!-- page 9 -->' marker"),
+    (f"[@{KEY}, SI 2]", "bad location"),
+])
+def test_bad_si_citations(root, body, want):
+    write(root, f"Claim {body}.")
+    errors = messages(root)
+    assert len(errors) == 1 and want in errors[0], errors
+
+
+def test_si_citation_in_a_paper_without_si_text(root):
+    (root / PAPER / "2099_Testauthor_synthetic_paper.si.lite.md").unlink()
+    write(root, f"Claim [@{KEY}, SI p. 1].")
+    assert any("has no SI text" in e for e in messages(root))
