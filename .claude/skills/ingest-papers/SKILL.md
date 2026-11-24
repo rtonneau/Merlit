@@ -32,7 +32,7 @@ the total. Mistral bills OCR per processed page; the default rate is the
 `DEFAULT_RATE` in `scan.py` (taken from https://mistral.ai/pricing/api/). Pass
 `--rate` when the user gives another price, and state the rate used.
 
-The backfill list needs no OCR (steps 4, 6 and 7 only).
+The backfill list needs no OCR (steps 4, 6, 7 and 8 only).
 
 Show the user the table as printed, the backfill list, and any notes
 (path too long, over 50 MiB, unknown page count). Nothing found → say so and stop.
@@ -174,7 +174,37 @@ the other topic gets that topic's tag (`flash` or `pfas`).
 Done when every section is filled from the paper itself (write "not reported"
 where the paper is silent) and every finding carries a section reference.
 
-## 7. Rebuild INDEX.md and library.bib, then check
+## 7. Extract records (unverified)
+
+For each new or backfilled paper, write `papers/<folder>/records.yaml`: the numbers the paper
+reports as structured records (schema v1: `AGENTS.md`, section Records, and the docstring of
+`tools/base/records.py`). Read the `.lite.md` and the card's "Numbers worth reusing" and
+"Key findings", then record:
+
+- every rate constant as a `rate` record (reaction `A + B -> C`, `k`),
+- every G-value as a `gvalue` record,
+- the beam of each experiment or simulation as a `beam` record,
+- the headline results as one-sentence `finding` records.
+
+Each record carries the `id` `<Key>#<type>-<N>` (the card's key), the PDF `page` whose
+`<!-- page N -->` marker holds the value, the paper's own units and the conditions it states.
+**Never write `verified`**: an extraction from the OCR text is unverified until someone checks it
+against the PDF (then `verified: {date, page}` is added by that check, not here). When the OCR of
+a value is garbled, leave the record out and list it under the card's `## OCR caveats`. A paper
+that reports no extractable numbers gets `schema_version: 1` and `records: []`.
+
+Then, from the knowledge-base root, rebuild the database (`records.sql` and `records.sqlite`) so
+`check.py` finds it current:
+
+```
+python tools/base/build.py db
+```
+
+A synthesis question that needs records for papers already in the base is handled without this
+skill: `python tools/base/tasks.py backfill <synthesis page>` queues one extraction task per
+paper that lacks a `records.yaml` (`tasks/README.md`, "Backfilling records").
+
+## 8. Rebuild INDEX.md and library.bib, then check
 
 `INDEX.md` and `library.bib` are generated from the cards; never edit or append
 to them by hand. From the knowledge-base root:
@@ -191,9 +221,9 @@ keeps the fields already in `library.bib` that cards lack. Fix every error the c
 missing a section, a tag not in the `AGENTS.md` list, a `.lite.md` without page
 markers) and re-run until it prints `OK`.
 
-## 8. Report
+## 9. Report
 
-Print a table: PDF → folder, key, topic, tags, status (converted / backfilled /
+Print a table: PDF → folder, key, topic, tags, records (count), status (converted / backfilled /
 duplicate / store conflict / failed + error / not selected). Add the pages billed: the sum of
 `usage_info.pages_processed` in the new `assets/ocr.json` files, next to the
 estimate from step 1. Then list OCR caveats found, any new tags added and the

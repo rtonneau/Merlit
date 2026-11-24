@@ -1,3 +1,4 @@
 # Keep text byte-identical to what the converter wrote (LF), on every machine.
 * text=auto eol=lf
 *.jpeg binary
+records.sqlite binary

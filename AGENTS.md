@@ -20,15 +20,19 @@ papers/
     card.md                   summary card (frontmatter incl. `topic:`, findings, methods, numbers, known issues)
     <stem>.lite.md            the paper's body text: the file to read
     corrections.yaml          optional: confirmed OCR errors, re-applied on every rebuild
+    records.yaml              optional: the paper's numbers as page-anchored records (see Records)
     assets/                   figures (img-*.jpeg), references.md, references.bib, ocr.json
     not_to_use/               full .md: open only to verify (the PDF is in the PDF store)
-notes/                        syntheses, comparisons, drafts written by agents
+notes/                        dated drafts and comparisons written by agents
+synthesis/                    living pages, one per research question (see Synthesis pages)
 tasks/                        agent task files (frontmatter + prompt); format in tasks/README.md
 issues/                       problems agents file for the user to rule on; format in issues/README.md
 library.bib                   BibTeX of the papers in this base, one entry per paper
+records.sqlite                all records.yaml as a SQLite database (generated, binary)
+records.sql                   the same database as sorted SQL text (generated)
 ```
 
-`python tools/base/check.py` validates this layout and every card. A git
+`python tools/base/check.py` validates this layout, every card and every synthesis page. A git
 pre-commit hook runs it before each commit; install it once per clone with
 `python tools/base/install-hooks.py`. The check reads only the repository, never
 the PDF store.
@@ -104,7 +108,7 @@ bibliography), not the paper itself; use them to follow a citation trail.
 ## Writing into the base
 
 Agents write only these: `card.md` (including its `## Known issues` section),
-a paper's `corrections.yaml`, and `notes/`.
+a paper's `corrections.yaml` and `records.yaml`, and `notes/`.
 `INDEX.md` and `library.bib` are generated from the cards: never edit them by
 hand. After changing a card, run `python tools/base/build.py index` and
 `python tools/base/build.py bib`; `tools/base/check.py` fails when either
@@ -140,6 +144,56 @@ which re-applies the paper's `corrections.yaml`.
   quoted text, the PDF page, and why it is wrong. Cite it with that caveat.
 
 `notes/` file names: `YYYY-MM-DD_<topic>_<subject>.md`, each citing with `[@Key]`.
+
+## Synthesis pages
+
+`synthesis/<TOPIC>_<question-slug>.md` answers one research question across papers and is
+updated as the base grows (`notes/` keeps dated drafts). Agents write it; format, citation
+forms and rules are in `synthesis/README.md`. In short, cite with `[@Key#type-N]` (a record),
+`[@Key, PDF p. N]` (the paper's text) or `[@Key, card]`; a record without `verified` must be
+cited as `[@Key#type-N, unverified]` so the mark is visible where the number is used. Cite only
+what the base contains. `check.py` fails on a citation to a missing record or page, or on a
+missing or wrong unverified mark. When a paper or record changes, update the pages citing it.
+
+## Records
+
+`papers/<folder>/records.yaml` holds the numbers a paper reports as structured records, so
+they can be queried and traced to a PDF page. Schema v1 (full spec and field lists in the
+docstring of `tools/base/records.py`; stdlib parser, a strict YAML subset):
+
+- Top level: `schema_version: 1` and `records:` (a list).
+- Four types: `rate` (reaction `A + B -> C` + rate constant `k`), `gvalue` (species + `g`),
+  `beam` (particle, optional `energy`), `finding` (one-sentence statement).
+- Every record has `id: <Key>#<type>-<N>` (e.g. `Chappuis_2024#rate-3`; Key = the card
+  key, N counts per paper and type), `type`, and a required `page` (PDF page index: the
+  `.lite.md` must have that `<!-- page N -->` marker).
+- A quantity is `{value: <number>, unit: <text>}` in the paper's own units, no conversion.
+  Optional conditions, each a quantity: `dose`, `dose_rate`, `dpp`, `pulse_length`,
+  `frequency`, `o2`, `ph`, `temperature`, `time`. A qualifier or range goes in `note`.
+- `verified: {date: YYYY-MM-DD, page: N}` is set only after the value was checked against
+  the PDF; absent means an unverified OCR extraction. Never set it from the OCR text alone.
+- An ID is never reused: a retired record keeps its number, a new one takes the next.
+  `check.py` cannot see history, so keep to this when editing; it only rejects duplicates
+  and malformed records.
+- A value the authors printed wrong is recorded as printed and flagged in `note` and the
+  card's `## Known issues`, as for any paper error.
+
+`python tools/base/check.py` validates every `records.yaml` (schema, version, IDs, pages).
+
+`records.sqlite` and `records.sql` at the repository root are generated from all the
+`records.yaml` files: never edit them by hand. After changing a `records.yaml`, run
+`python tools/base/build.py db` and commit both files. Tables: `records` (one row per record:
+`id`, `paper` = card key, `type`, `num`, `page`, the type's text field (`reaction`, `species`,
+`particle` or `statement`), `verified_date`, `verified_page`, `note`), `quantities` (the
+`k`, `g`, `energy` of a record: `record_id`, `name`, `value`, `unit`) and `conditions` (the
+condition quantities, same columns). Rows are sorted by paper, type, number; there are no
+timestamps, so two runs write the same bytes. `records.sql` is a text dump written by an ordered
+writer in `records.py` (the schema, then one INSERT per row) and gives readable diffs. Query
+the database with, for example,
+`sqlite3 records.sqlite "SELECT r.id, q.value, q.unit FROM records r JOIN quantities q ON q.record_id = r.id WHERE r.reaction LIKE '%O2%'"`.
+`check.py` fails when `records.sql` differs from a fresh dump, or when the content of
+`records.sqlite` does (its header bytes depend on the SQLite version, so it is compared through
+the same dump, not byte for byte). It needs Python 3.11 or later (`sqlite3.Connection.serialize`).
 
 ## Adding papers
 
