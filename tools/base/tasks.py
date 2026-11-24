@@ -66,6 +66,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from collections import namedtuple
 from datetime import date as _date
 from pathlib import Path
@@ -566,6 +567,21 @@ def report_text(date, ocr_cap, spent, rows):
     return "\n".join(lines) + "\n"
 
 
+def progress(line):
+    """One progress line of `run`, flushed so a redirected or piped log shows it at once."""
+    print(line, flush=True)
+
+
+def clock():
+    return time.strftime("%H:%M:%S")
+
+
+def duration(seconds):
+    m, s = divmod(int(seconds), 60)
+    h, m = divmod(m, 60)
+    return f"{h}h{m:02d}m{s:02d}s" if h else f"{m}m{s:02d}s"
+
+
 def run(root, ocr_cap=0, date=None, timeout=DEFAULT_TIMEOUT, budget=DEFAULT_BUDGET):
     root = Path(root)
     date = date or _date.today().isoformat()
@@ -595,10 +611,11 @@ def run(root, ocr_cap=0, date=None, timeout=DEFAULT_TIMEOUT, budget=DEFAULT_BUDG
     logs.mkdir(parents=True, exist_ok=True)
     errors = task_errors(wt)
 
+    queued = [t for t in load_tasks(wt) if t.status == "queued"]
+    started = time.monotonic()
+    progress(f"batch {branch}: {len(queued)} queued task(s), OCR cap {ocr_cap}; worktree {wt}; logs {logs}")
     rows, spent = [], 0
-    for task in load_tasks(wt):
-        if task.status != "queued":
-            continue
+    for i, task in enumerate(queued, 1):
         row = {"name": task.name, "paper": task.paper, "ocr_pages": task.ocr_pages, "commit": "", "note": ""}
         rows.append(row)
         bad = [e for e in errors if e.startswith(str(task.path) + ":")]
@@ -608,14 +625,22 @@ def run(root, ocr_cap=0, date=None, timeout=DEFAULT_TIMEOUT, budget=DEFAULT_BUDG
             row.update(status="queued", note=f"skipped: {spent} + {task.ocr_pages} OCR pages would pass the cap of {ocr_cap}")
         else:
             spent += task.ocr_pages
+            progress(f"[{i}/{len(queued)}] {clock()} start {task.name} ({task.paper}); log {logs / (task.name + '.log')}")
+            t0 = time.monotonic()
             status, commit, note = run_task(task, wt, logs, timeout, budget, date)
-            row.update(status=status, commit=commit, note=note)
-        print(f"{row['status']:7} {task.name} {row['commit']} {row['note']}".rstrip())
+            row.update(status=status, commit=commit, note=note, elapsed=time.monotonic() - t0)
+        took = f" ({duration(row['elapsed'])})" if "elapsed" in row else ""
+        progress(f"[{i}/{len(queued)}] {row['status']:7} {task.name}{took} {row['commit']} {row['note']}".rstrip())
 
     report = wt / TASKS_DIR / REPORTS_DIR / f"{date}.md"
     report.parent.mkdir(parents=True, exist_ok=True)
     report.write_text(report_text(date, ocr_cap, spent, rows), encoding="utf-8", newline="\n")
     commit_all(wt, f"report: batch {date}\n")
+    counts = {}
+    for r in rows:
+        counts[r["status"]] = counts.get(r["status"], 0) + 1
+    summary = ", ".join(f"{n} {s}" for s, n in sorted(counts.items()))
+    progress(f"{clock()} batch finished in {duration(time.monotonic() - started)}: {summary}")
     print(f"batch {branch} in {wt}; report {TASKS_DIR}/{REPORTS_DIR}/{date}.md")
     return 0
 

@@ -1833,3 +1833,16 @@ def test_agent_prompt_lists_shell_commands_and_issue_form(repo):
     assert "that one command only" in notes and "always run python tools/base/check.py" in notes
     assert "issues/2000-01-01_SLUG.md" in notes and f"task: {task.name}" in notes
     assert not any(c in notes for c in '"%<>|&\n')  # one plain line through the .cmd shim
+
+
+def test_run_logs_progress_per_task_and_a_summary(repo, agent, capsys):
+    assert tasks.run(repo, ocr_cap=0, date=DATE) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith(f"batch batch/{DATE}: 2 queued task(s), OCR cap 0;")
+    assert "[1/2]" in out[1] and "start a" in out[1] and "a.log" in out[1]
+    assert out[2].startswith("[1/2] done    a (") and "[2/2]" in out[3] and "start b" in out[3]
+    assert "batch finished in" in out[-2] and "2 done" in out[-2]
+
+
+def test_duration_format():
+    assert tasks.duration(65) == "1m05s" and tasks.duration(3725) == "1h02m05s"
