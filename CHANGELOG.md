@@ -2,6 +2,17 @@
 
 All notable changes to this project. Versions follow [semantic versioning](https://semver.org/).
 
+## 0.2.0 (2026-11-24)
+
+- New `/review-draft <path.md>` skill: checks every `[@Key]` claim in a Markdown draft against the paper, verifies cited records on the PDF page, files one issue per mismatch, inserts `[@Key, proposed]` for missing citations and drafts cited related-work text, with a report in `notes/`.
+- New `tools/base/review.py` helper: `extract`, `resolve` and `search` subcommands print a draft's citations, their resolved sources and candidate papers as JSON.
+- Records schema v2: optional `source: si` for supplement values and `figure` for digitised points; `build.py migrate` upgrades existing files.
+- Paper supplements: `mistral-ocr.py --si` ingests an SI PDF into the paper's folder as `<folder>.si.lite.md`, rebuilt and checked like the main text, cited as "SI p. N"; `page.py --si` opens SI pages.
+- WebPlotDigitizer import: `tools/base/digitise.py` turns JSON or CSV exports into digitised records, with `--snap-x` for nominal x values; `check.py` checks each digitised record against its file.
+- New `amount` record type (species + mass, concentration or fraction).
+- Chappuis_2024: SI Table S1 (63 reactions) added as verified rate records.
+- Gao_2020: Fig. 35 measured amounts (40 points) added as digitised, verified records.
+
 ## 0.1.0 (2026-11-24)
 
 - Papers now live in one flat `papers/<folder>/` layout, mirrored in the PDF store; a paper's topic is the `topic:` field of its card.
