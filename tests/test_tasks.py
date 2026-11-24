@@ -267,7 +267,8 @@ def test_agent_command_scopes_tools_and_web(repo):
     assert cmd[:2] == ["claude", "-p"] and cmd[cmd.index("--permission-mode") + 1] == "dontAsk"
     assert cmd[cmd.index("--tools") + 1] == "Read,Glob,Grep,Edit,Write,Bash"  # no web tool: no web key
     rules = allowed_rules(cmd)
-    assert "Edit(notes/*.md)" in rules and f"Write(papers/{PAPER}/card.md)" in rules and "Edit(issues/*.md)" in rules
+    assert "Edit(notes/*.md)" in rules and f"Edit(papers/{PAPER}/card.md)" in rules and "Edit(issues/*.md)" in rules
+    assert not any(r.startswith("Write(") for r in rules)  # claude ignores Write(path) rules; Edit covers writes
     assert not any(r.startswith("WebFetch") for r in rules)
     assert all("\n" not in c and '"' not in c for c in cmd)
     web = tasks.load_tasks(FIXTURE)[0]  # example_task.md lists web: [doi.org]
@@ -1211,7 +1212,7 @@ def test_generate_makes_one_ingestion_task_per_loose_pdf(repo, capsys, monkeypat
     assert "PDF store" in body and "outside this worktree" in body
     assert check.task_errors(repo) == []
     task = tasks.Task(repo, repo / "tasks" / f"{created[0]}.md")
-    assert tasks.OCR_RULE in tasks.allowed_tools(task) and "Write(papers/**)" in tasks.allowed_tools(task)
+    assert tasks.OCR_RULE in tasks.allowed_tools(task) and "Edit(papers/**)" in tasks.allowed_tools(task)
     assert generate(repo, capsys) == {"created": [], "exists": created, "skipped": [], "issue filed": []}
 
 
@@ -1657,7 +1658,7 @@ def test_backfill_makes_one_task_per_cited_paper_without_records(repo, capsys):
     assert check.task_errors(repo) == []
     task = tasks.Task(repo, repo / "tasks" / f"{name}.md")
     rules = tasks.allowed_tools(task)
-    assert f"Write({GEN_PAPER}/records.yaml)" in rules and tasks.OCR_RULE not in rules and not task.web
+    assert f"Edit({GEN_PAPER}/records.yaml)" in rules and tasks.OCR_RULE not in rules and not task.web
     assert "Bash(python tools/base/build.py db)" not in rules
     assert backfill(repo, capsys, "UHDR_test-question")[1]["exists"] == [name]  # a rerun makes nothing new
     assert listing(repo) == sorted(["a.md", "b.md", f"{name}.md"])
@@ -1822,3 +1823,13 @@ def test_restore_generated_puts_head_back_and_removes_what_head_lacks(repo):
     (repo / "records.sqlite").write_bytes(b"new")
     tasks.restore_generated(repo)
     assert (repo / "records.sql").read_text(encoding="utf-8") == "-- head\n" and not (repo / "records.sqlite").exists()
+
+
+def test_agent_prompt_lists_shell_commands_and_issue_form(repo):
+    task = tasks.load_tasks(repo)[0]
+    task.batch_date = "2000-01-01"
+    notes = tasks.agent_command(task)[-1]
+    assert "python tools/base/check.py" in notes and "python tools/base/build.py index" in notes
+    assert "that one command only" in notes and "always run python tools/base/check.py" in notes
+    assert "issues/2000-01-01_SLUG.md" in notes and f"task: {task.name}" in notes
+    assert not any(c in notes for c in '"%<>|&\n')  # one plain line through the .cmd shim
