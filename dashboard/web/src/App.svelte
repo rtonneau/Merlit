@@ -1,6 +1,7 @@
 <script>
   import Library from './Library.svelte';
   import Issues from './Issues.svelte';
+  import Search from './Search.svelte';
   const views = ['Library', 'Issues', 'Search', 'Tasks'];
   let current = $state('Library');
   let root = $state('');
@@ -29,6 +30,8 @@
     <Library />
   {:else if current === 'Issues'}
     <Issues />
+  {:else if current === 'Search'}
+    <Search />
   {:else}
     <p>Placeholder: the {current} view is not built yet.</p>
   {/if}

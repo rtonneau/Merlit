@@ -34,6 +34,22 @@ saves a ruling: `status: open` becomes `decided` and a `## Decision` section is 
 - `GET /api/pdf/<folder>` streams `$LITERARTHUR_PDF_ROOT/papers/<folder>/not_to_use/<stem>.pdf`.
   The variable is read at startup; when it is unset the endpoint answers 503 with a message.
 
+## Search
+
+At startup the server indexes `papers/*/*.lite.md` (including `*.si.lite.md`),
+`papers/*/card.md` and `notes/*.md`. Each file is kept as written and as stripped text
+with a map back to the original: math delimiters are removed, LaTeX symbol commands
+become Unicode (`2 \( \mu \) m` becomes `2 µm`), `\mathrm{X}` becomes `X`, Markdown
+emphasis and the page markers are dropped. A file watcher (`notify`) re-indexes a changed,
+new or removed file without a restart.
+
+- `GET /api/search?q=<text>&limit=<n>` (default 50, at most 500): plain text,
+  case-insensitive, white space ignored on both sides (the OCR spaces formulas out).
+  Answers `{query, total, indexed_files, hits}`; a hit has `file`, `paper`, `kind`
+  (`lite`, `si`, `card`, `note`), `page` (PDF page of the nearest preceding marker, null
+  for cards and notes), `offset` and the original text `before`, `matched`, `after`.
+  A match that ends inside a formula shows the whole formula.
+
 ## Develop the front end
 
 `cd web && npm run dev` serves Vite with `/api` proxied to port 7878.

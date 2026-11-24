@@ -1,6 +1,8 @@
 mod frontmatter;
 mod issues;
 mod papers;
+mod search;
+mod strip;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -41,6 +43,8 @@ struct AppState {
     root: Arc<PathBuf>,
     /// The PDF store, from `LITERARTHUR_PDF_ROOT`; None when unset or empty.
     pdf_root: Option<Arc<PathBuf>>,
+    /// Full-text index of the base (kept current by a file watcher in `main`).
+    search: Arc<search::SearchIndex>,
     /// Serialises ruling saves.
     write_lock: Arc<Mutex<()>>,
 }
@@ -59,6 +63,29 @@ async fn list_papers(State(st): State<AppState>) -> Json<papers::Library> {
         .await
         .unwrap_or_default();
     Json(lib)
+}
+
+#[derive(serde::Deserialize)]
+struct SearchParams {
+    q: Option<String>,
+    limit: Option<usize>,
+}
+
+/// Default and largest number of hits one search returns.
+const SEARCH_LIMIT: usize = 50;
+const SEARCH_LIMIT_MAX: usize = 500;
+
+async fn search(
+    State(st): State<AppState>,
+    axum::extract::Query(p): axum::extract::Query<SearchParams>,
+) -> Response {
+    let q = p.q.unwrap_or_default();
+    let limit = p.limit.unwrap_or(SEARCH_LIMIT).min(SEARCH_LIMIT_MAX);
+    let index = st.search.clone();
+    match tokio::task::spawn_blocking(move || index.search(&q, limit)).await {
+        Ok(r) => Json(r).into_response(),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
 }
 
 async fn list_issues(State(st): State<AppState>) -> Json<issues::IssueList> {
@@ -165,17 +192,29 @@ async fn static_handler(uri: Uri) -> Response {
     }
 }
 
-fn app(root: PathBuf) -> Router {
-    let pdf_root = std::env::var_os(PDF_ROOT_VAR)
+fn pdf_root_from_env() -> Option<PathBuf> {
+    std::env::var_os(PDF_ROOT_VAR)
         .filter(|v| !v.is_empty())
-        .map(PathBuf::from);
-    app_with(root, pdf_root)
+        .map(PathBuf::from)
 }
 
+/// The app with its own search index of `root` (no file watcher; `main` adds one).
+#[cfg(test)]
+fn app(root: PathBuf) -> Router {
+    app_with(root, pdf_root_from_env())
+}
+
+#[cfg(test)]
 fn app_with(root: PathBuf, pdf_root: Option<PathBuf>) -> Router {
+    let index = Arc::new(search::SearchIndex::build(&root));
+    router(root, pdf_root, index)
+}
+
+fn router(root: PathBuf, pdf_root: Option<PathBuf>, index: Arc<search::SearchIndex>) -> Router {
     Router::new()
         .route("/api/health", get(health))
         .route("/api/papers", get(list_papers))
+        .route("/api/search", get(search))
         .route("/api/issues", get(list_issues))
         .route("/api/issues/{id}", get(get_issue))
         .route("/api/issues/{id}/ruling", post(save_ruling))
@@ -184,6 +223,7 @@ fn app_with(root: PathBuf, pdf_root: Option<PathBuf>) -> Router {
         .with_state(AppState {
             root: Arc::new(root),
             pdf_root: pdf_root.map(Arc::new),
+            search: index,
             write_lock: Arc::new(Mutex::new(())),
         })
 }
@@ -205,7 +245,18 @@ async fn main() {
         "LiterArthur dashboard on http://{addr} (root {})",
         root.display()
     );
-    axum::serve(listener, app(root)).await.expect("server");
+    // Index the base, then keep the index current while the server runs.
+    let index = Arc::new(search::SearchIndex::build(&root));
+    println!("indexed {} files", index.file_count());
+    let _watch = match search::watch(index.clone()) {
+        Ok(w) => Some(w),
+        Err(e) => {
+            eprintln!("file watcher not started, the search index will not follow changes: {e}");
+            None
+        }
+    };
+    let router = router(root, pdf_root_from_env(), index);
+    axum::serve(listener, router).await.expect("server");
 }
 
 #[cfg(test)]
@@ -370,6 +421,36 @@ mod tests {
             let ct = h[header::CONTENT_TYPE].to_str().unwrap().to_string();
             assert!(ct.contains("javascript"), "{f}: {ct}");
         }
+    }
+
+    #[tokio::test]
+    async fn search_endpoint_finds_latex_written_text() {
+        let root = fixture("api-search");
+        std::fs::write(
+            root.join("papers/2099_T_p/2099_T_p.lite.md"),
+            "<!-- page 1 -->\n\nFirst.\n\n<!-- page 2 -->\n\nA 2 \\( \\mu \\) m foil.\n",
+        )
+        .unwrap();
+        let r = || app_with(root.clone(), None);
+        let get = |u: &str| Request::get(u).body(Body::empty()).unwrap();
+        let (st, body, _) = call(r(), get("/api/search?q=2%20%C2%B5m")).await;
+        assert_eq!(st, StatusCode::OK);
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["total"], 1);
+        let h = &v["hits"][0];
+        assert_eq!(h["file"], "papers/2099_T_p/2099_T_p.lite.md");
+        assert_eq!(h["paper"], "2099_T_p");
+        assert_eq!(h["page"], 2);
+        assert_eq!(h["matched"], "2 \\( \\mu \\) m");
+        // case-insensitive, and no q is an empty result, not an error
+        let (_, body, _) = call(r(), get("/api/search?q=FIRST")).await;
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["hits"][0]["page"], 1);
+        let (st, body, _) = call(r(), get("/api/search")).await;
+        assert_eq!(st, StatusCode::OK);
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["total"], 0);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]
