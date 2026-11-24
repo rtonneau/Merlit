@@ -434,6 +434,90 @@ def _record_errors(rec, key, pages, seen):
     return out
 
 
+# ---- canonical writer and migration -----------------------------------------
+
+def _number_text(v):
+    return repr(v) if isinstance(v, float) else str(v)
+
+
+def _value_text(v, key=None):
+    """The canonical text of a parsed value: numbers as written by Python, strings in double quotes
+    (a verified date bare), a flow map `{a: 1, b: "x"}` with its keys in the stored order."""
+    if isinstance(v, dict):
+        return "{" + ", ".join(f"{k}: {_value_text(x, k)}" for k, x in v.items()) + "}"
+    if isinstance(v, bool):
+        raise ValueError("a boolean has no records.yaml form")
+    if isinstance(v, (int, float)):
+        return _number_text(v)
+    if key == "date" and isinstance(v, str) and DATE_RE.match(v):
+        return v
+    text = json.dumps(v, ensure_ascii=False)
+    # str.splitlines() breaks on these, so the parser would split the string: escape them.
+    for ch in ("\u0085", "\u2028", "\u2029"):
+        text = text.replace(ch, "\\u%04x" % ord(ch))
+    return text
+
+
+def _record_key_order(rec):
+    known = ["id", "type", "page"]
+    kind = rec.get("type")
+    if kind in FIELDS:
+        required, optional = FIELDS[kind]
+        known += [k for k in required + optional]
+    known += list(CONDITIONS) + ["verified", "note"]
+    first = [k for k in known if k in rec]
+    return first + sorted(k for k in rec if k not in known and not k.startswith("_"))
+
+
+def plain_doc(doc):
+    """A copy of a parsed doc without the parser's bookkeeping (`lines`, `_line`, `_keys`)."""
+    return {"schema_version": doc["schema_version"],
+            "records": [{k: v for k, v in rec.items() if not k.startswith("_")} for rec in doc["records"]]}
+
+
+def dump_records(doc):
+    """The canonical text of a records.yaml: `schema_version`, `records:`, each record's keys in
+    the fixed order (id, type, page, the type's fields, conditions, verified, note; any other key
+    last, sorted), strings double-quoted, no comments and no blank lines. Records keep their order.
+    parse_records(dump_records(d)) holds the same data, and dumping that again gives the same text.
+    A migration rewrites files through this function, so the comments of a file are lost."""
+    out = [f"schema_version: {doc['schema_version']}\n"]
+    if not doc["records"]:
+        out.append("records: []\n")
+        return "".join(out)
+    out.append("records:\n")
+    for rec in doc["records"]:
+        if not _record_key_order(rec):
+            raise ValueError("an empty record has no records.yaml form")
+        for i, k in enumerate(_record_key_order(rec)):
+            out.append(f"{'  - ' if i == 0 else '    '}{k}: {_value_text(rec[k])}\n")
+    return "".join(out)
+
+
+# version -> step turning a plain doc of that version into one of the next (it returns the doc; the
+# runner sets schema_version). Empty while v1 is the only schema; tests pass their own registry.
+MIGRATIONS = {}
+
+
+def migrate_doc(doc, target=SCHEMA_VERSION, registry=None):
+    """(plain doc at version `target`, [versions passed through]); ValueError when the doc is newer
+    than target or a step is missing. `doc` is a parsed doc with a schema_version."""
+    registry = MIGRATIONS if registry is None else registry
+    doc = plain_doc(doc)
+    version = doc["schema_version"]
+    if version is None or version > target:
+        raise ValueError(f"schema_version {version} cannot be migrated to {target}")
+    passed = []
+    while doc["schema_version"] < target:
+        step = registry.get(doc["schema_version"])
+        if step is None:
+            raise ValueError(f"no migration from schema_version {doc['schema_version']}")
+        passed.append(doc["schema_version"])
+        doc = step(doc)
+        doc["schema_version"] = passed[-1] + 1
+    return doc, passed
+
+
 # ---- SQLite database --------------------------------------------------------
 
 DB_SQL_NAME = "records.sql"

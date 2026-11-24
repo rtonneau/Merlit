@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate INDEX.md, library.bib and the .lite.md texts of the LiterArthur base.
 
-Usage: python tools/base/build.py index|bib|db [ROOT]
+Usage: python tools/base/build.py index|bib|db|migrate [ROOT]
        python tools/base/build.py lite [--force] (FOLDER | --all) [ROOT]
 
 ROOT defaults to the repository root. INDEX.md and library.bib are generated:
@@ -19,6 +19,13 @@ db     records.sqlite and records.sql at the root, from every papers/*/records.y
        VACUUMed, so two runs write the same bytes. records.sql is a text dump of
        the database; check.py fails when it, or the content of records.sqlite,
        differs from a fresh build. An invalid records.yaml writes nothing (exit 1).
+migrate every papers/*/records.yaml older than the current schema is upgraded through
+       the registered steps (records.MIGRATIONS, one per version) and rewritten
+       canonically (records.dump_records): key order fixed, strings double-quoted,
+       and COMMENTS DROPPED, so review the diff. Files already at the current
+       version are left untouched (comments kept). A file that does not parse,
+       is newer than the tools, or does not validate after migrating stops the
+       run before anything is written (exit 1). Run `db` afterwards.
 lite   rebuild papers/<folder>/<folder>.lite.md from assets/ocr.json (the local
        file, else the PDF store copy) through the converter's own pipeline
        (mistral-ocr.py, mdtrim.py), with page markers, then apply the paper's
@@ -156,6 +163,52 @@ def db_main(root):
     write(root / records.DB_SQL_NAME, sql)
     (root / records.DB_NAME).write_bytes(data)
     print(f"wrote {records.DB_NAME} and {records.DB_SQL_NAME}")
+    return 0
+
+
+def migrate_main(root, registry=None, target=None):
+    """Upgrade every records.yaml below target (default: the current schema); registry and target
+    default to records.MIGRATIONS and records.SCHEMA_VERSION (tests pass their own)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import records
+    target = records.SCHEMA_VERSION if target is None else target
+    plan, errors = [], []
+    for card in sorted((Path(root) / PAPERS_DIR).glob("*/card.md")):
+        path = card.parent / records.RECORDS_NAME
+        doc, errs = records.load_records(card.parent)
+        if doc is None:
+            continue
+        if errs:
+            errors.extend(errs)
+            continue
+        version = doc["schema_version"]
+        if version is None:
+            errors.append(f"{path}: missing schema_version")
+            continue
+        if version == target:
+            continue
+        try:
+            new, passed = records.migrate_doc(doc, target, registry)
+        except ValueError as e:
+            errors.append(f"{path}: {e}")
+            continue
+        text = records.dump_records(new)
+        if target == records.SCHEMA_VERSION:
+            parsed, errs = records.parse_records(text)
+            key = (parse_frontmatter(card.read_text(encoding="utf-8")) or {}).get("key")
+            errs = errs or records.validate_records(parsed, key)
+            errors.extend(f"{path}: migrated text: {e}" for e in errs)
+        plan.append((path, text, version))
+    if errors:
+        for e in errors:
+            print(f"ERROR {e}")
+        print("nothing migrated")
+        return 1
+    for path, text, version in plan:
+        write(path, text)
+        print(f"migrated {path} (schema {version} -> {target})")
+    if not plan:
+        print("nothing to migrate")
     return 0
 
 
@@ -575,7 +628,7 @@ def lite_main(args):
 
 
 def main(argv):
-    if len(argv) < 2 or argv[1] not in ("index", "bib", "db", "lite"):
+    if len(argv) < 2 or argv[1] not in ("index", "bib", "db", "migrate", "lite"):
         print(__doc__)
         return 2
     if argv[1] == "lite":
@@ -583,6 +636,8 @@ def main(argv):
     root = Path(argv[2]) if len(argv) > 2 else REPO_ROOT
     if argv[1] == "db":
         return db_main(root)
+    if argv[1] == "migrate":
+        return migrate_main(root)
     if argv[1] == "index":
         write(root / INDEX_NAME, index_text(root))
     else:
