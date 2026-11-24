@@ -209,8 +209,8 @@ def allowed_tools(task):
     rules = list(READ_TOOLS) + list(BASH_RULES) + ([OCR_RULE] if task.ocr_pages > 0 else [])
     if FOLDER_RE.fullmatch(task.paper) and f"{PAPERS_DIR}/{task.paper}/{task.paper}.lite.md" in task.allowed:
         rules.append(f"Bash(python tools/base/build.py lite {task.paper})")  # that one paper's text, no `--all`
-    for glob in list(task.allowed) + [ISSUE_GLOB]:
-        rules += [f"Edit({glob})", f"Write({glob})"]
+    # Edit(glob) covers every file-writing tool (Write included); a Write(glob) rule is ignored by claude.
+    rules += [f"Edit({glob})" for glob in list(task.allowed) + [ISSUE_GLOB]]
     rules += [f"WebFetch(domain:{d})" for d in task.web]
     return rules
 
@@ -218,10 +218,20 @@ def allowed_tools(task):
 def agent_command(task, claude="claude", budget=DEFAULT_BUDGET):
     """The `claude -p` command line for a task; the prompt goes in on stdin."""
     tools = ["Read", "Glob", "Grep", "Edit", "Write", "Bash"] + (["WebFetch"] if task.web else [])
+    commands = [r[len("Bash("):-1] for r in allowed_tools(task) if r.startswith("Bash(")]
+    issue_day = getattr(task, "batch_date", None) or _date.today().isoformat()
     notes = (f"You run unattended as the batch task {task.name} in this git worktree. Follow AGENTS.md. "
              f"Write only files matching: {', '.join(list(task.allowed) + [ISSUE_GLOB])}. "
-             "Do not run git; the launcher commits. If you cannot finish, stop and file an issue "
-             "in issues/ (format: issues/README.md) instead of guessing.")
+             "Do not run git; the launcher commits. "
+             f"The only shell commands allowed are these patterns, run as written from the worktree root: "
+             f"{'; '.join(commands)}. Any other shell command is denied. A denial refuses that one "
+             "command only: the shell is still available, so run the allowed ones, and always run "
+             "python tools/base/check.py before you finish. "
+             "If you cannot finish, stop and file an issue instead of guessing: write it by hand with the "
+             f"Write tool as issues/{issue_day}_SLUG.md (SLUG: lowercase words joined by hyphens; add -2 "
+             "if the name exists), with the frontmatter status: open, paper: {task.paper}, "
+             f"task: {task.name}, then a # title line and the body (format: issues/README.md). "
+             "Do not try to call file_issue: python -c is not allowed.")
     notes = re.sub(r'["%\r\n]+', " ", notes)  # one plain line: safe through a Windows .cmd shim
     return [claude, "-p",
             "--restricted",  # ignores user/project/local settings files; file tools stay in the cwd
@@ -444,6 +454,7 @@ def run_task(task, wt, logs, timeout, budget=DEFAULT_BUDGET, date=None):
     except Exception:  # the guardrail meets the same error and fails the task cleanly
         baseline = None
     set_status(task.path, "running")
+    task.batch_date = date  # issues the agent files carry the batch date (agent_command)
     rc, output = run_agent(task, wt, timeout, logs / f"{task.name}.log", budget)
     if rc != 0:
         last = output.strip().splitlines()[-1][:120] if output.strip() else "no output"

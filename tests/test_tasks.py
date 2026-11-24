@@ -267,7 +267,8 @@ def test_agent_command_scopes_tools_and_web(repo):
     assert cmd[:2] == ["claude", "-p"] and cmd[cmd.index("--permission-mode") + 1] == "dontAsk"
     assert cmd[cmd.index("--tools") + 1] == "Read,Glob,Grep,Edit,Write,Bash"  # no web tool: no web key
     rules = allowed_rules(cmd)
-    assert "Edit(notes/*.md)" in rules and f"Write(papers/{PAPER}/card.md)" in rules and "Edit(issues/*.md)" in rules
+    assert "Edit(notes/*.md)" in rules and f"Edit(papers/{PAPER}/card.md)" in rules and "Edit(issues/*.md)" in rules
+    assert not any(r.startswith("Write(") for r in rules)  # claude ignores Write(path) rules; Edit covers writes
     assert not any(r.startswith("WebFetch") for r in rules)
     assert all("\n" not in c and '"' not in c for c in cmd)
     web = tasks.load_tasks(FIXTURE)[0]  # example_task.md lists web: [doi.org]
@@ -1211,7 +1212,7 @@ def test_generate_makes_one_ingestion_task_per_loose_pdf(repo, capsys, monkeypat
     assert "PDF store" in body and "outside this worktree" in body
     assert check.task_errors(repo) == []
     task = tasks.Task(repo, repo / "tasks" / f"{created[0]}.md")
-    assert tasks.OCR_RULE in tasks.allowed_tools(task) and "Write(papers/**)" in tasks.allowed_tools(task)
+    assert tasks.OCR_RULE in tasks.allowed_tools(task) and "Edit(papers/**)" in tasks.allowed_tools(task)
     assert generate(repo, capsys) == {"created": [], "exists": created, "skipped": [], "issue filed": []}
 
 
@@ -1596,3 +1597,13 @@ def test_check_py_new_ignores_a_folder_left_with_only_ignored_files(repo, capsys
     assert g(repo, "status", "--porcelain", "--", "papers/2024_X_leftover").strip() == ""
     rc, out = run_check(repo, capsys, "--new=HEAD~1")
     assert "2024_X_leftover" not in out and "no paper folder is new" not in out
+
+
+def test_agent_prompt_lists_shell_commands_and_issue_form(repo):
+    task = tasks.load_tasks(repo)[0]
+    task.batch_date = "2000-01-01"
+    notes = tasks.agent_command(task)[-1]
+    assert "python tools/base/check.py" in notes and "python tools/base/build.py index" in notes
+    assert "that one command only" in notes and "always run python tools/base/check.py" in notes
+    assert "issues/2000-01-01_SLUG.md" in notes and f"task: {task.name}" in notes
+    assert not any(c in notes for c in '"%<>|&\n')  # one plain line through the .cmd shim

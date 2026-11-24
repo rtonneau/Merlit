@@ -236,3 +236,14 @@ def test_issue_task_optional(root):
     edit_issue(root, "task: example_task\n", "")
     errors, _ = check.check(root)
     assert errors == []
+
+
+def test_list_items_keep_inner_quotes():
+    fm = check.parse_frontmatter('---\ndone: [python -c "raise SystemExit(3)", "quoted", \'single\']\n---\n')
+    assert fm["done"] == ['python -c "raise SystemExit(3)"', "quoted", "single"]
+
+
+def test_paper_option_accepts_card_key(root, capsys):
+    assert check.main(["check.py", str(root), "--paper", "Testauthor_2099"]) == 0
+    assert check.main(["check.py", str(root), "--paper", "Nobody_1900"]) == 2
+    assert "no paper folder or key" in capsys.readouterr().out

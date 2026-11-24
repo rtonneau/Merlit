@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Validate the paper folders of the LiterArthur base.
 
-Usage: python tools/base/check.py [ROOT] [--paper FOLDER | --new[=REV]]
+Usage: python tools/base/check.py [ROOT] [--paper FOLDER|KEY | --new[=REV]]
 
 ROOT defaults to the repository root. The layout is flat: every sub-folder of
 ROOT/papers/ is one paper folder, and the card's `topic:` field (one of TOPICS)
@@ -21,7 +21,7 @@ task and must follow the format in tasks/README.md; likewise ROOT/issues/*.md
 (issues/README.md). Exit 0 when clean, 1 otherwise.
 
 With --paper FOLDER only the errors of that one paper folder are reported and decide the exit status
-(2 when ROOT/papers/FOLDER does not exist); the output of a run without it is unchanged. The generated
+(FOLDER may also be the paper's card key; 2 when no folder or key matches); the output of a run without it is unchanged. The generated
 fix tasks use it as their `done` command, so an unrelated failure elsewhere does not hide a fix.
 With --new[=REV] only the errors of the paper folders that are absent from git revision REV (default
 HEAD) are reported and decide the exit status; with no such folder it fails (1). An ingestion task uses
@@ -72,6 +72,14 @@ def tagged(errors, paper, kind):
     return [Failure(e, paper, kind) for e in errors]
 
 
+def unquote(item):
+    """Drop one pair of quotes that wraps a whole list item; leave inner quotes alone, so
+    `python -c "x"` keeps its closing quote."""
+    if len(item) >= 2 and item[0] == item[-1] and item[0] in "\"'":
+        return item[1:-1]
+    return item
+
+
 def parse_frontmatter(text):
     """Parse the flat `key: value` frontmatter block; None if absent."""
     m = re.match(r"\A---\r?\n(.*?)\r?\n---\s*(?:\r?\n|\Z)", text, re.S)
@@ -86,7 +94,7 @@ def parse_frontmatter(text):
         if val.startswith("["):
             end = val.rfind("]")
             inner = val[1:end] if end != -1 else val[1:]
-            data[name] = [x.strip().strip("\"'") for x in inner.split(",") if x.strip()]
+            data[name] = [unquote(x.strip()) for x in inner.split(",") if x.strip()]
         elif val[:1] in ("\"", "'"):
             q = val[0]
             end = val.find(q, 1)
@@ -395,6 +403,18 @@ def present_papers(root):
     return names
 
 
+def paper_by_key(root, paper):
+    """The folder of papers/ that `paper` names, as a folder name or a card key; None if none."""
+    papers = Path(root) / PAPERS_DIR
+    if (papers / paper).is_dir():
+        return paper
+    for card in sorted(papers.glob("*/card.md")):
+        fm = parse_frontmatter(card.read_text(encoding="utf-8")) or {}
+        if fm.get("key") == paper:
+            return card.parent.name
+    return None
+
+
 def main(argv):
     args = argv[1:]
     paper = rev = None
@@ -414,9 +434,11 @@ def main(argv):
     root = Path(args[0]) if args else REPO_ROOT
     errors, n = check(root)
     if paper is not None:
-        if not (root / PAPERS_DIR / paper).is_dir():
-            print(f"error: no paper folder {PAPERS_DIR}/{paper}")
+        folder = paper_by_key(root, paper)
+        if folder is None:
+            print(f"error: no paper folder or key {paper} in {PAPERS_DIR}/")
             return 2
+        paper = folder
         errors, n = [e for e in errors if getattr(e, "paper", None) == paper], 1
     if rev is not None:
         known = tracked_papers(root, rev)
