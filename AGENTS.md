@@ -145,6 +145,8 @@ which re-applies the paper's `corrections.yaml`.
 
 `notes/` file names: `YYYY-MM-DD_<topic>_<subject>.md`, each citing with `[@Key]`.
 
+The one other file an agent edits is a draft under review (`/review-draft`): it may insert `[@Key, proposed]` there and nothing else.
+
 ## Synthesis pages
 
 `synthesis/<TOPIC>_<question-slug>.md` answers one research question across papers and is
@@ -154,6 +156,17 @@ forms and rules are in `synthesis/README.md`. In short, cite with `[@Key#type-N]
 cited as `[@Key#type-N, unverified]` so the mark is visible where the number is used. Cite only
 what the base contains. `check.py` fails on a citation to a missing record or page, or on a
 missing or wrong unverified mark. When a paper or record changes, update the pages citing it.
+
+## Reviewing a draft
+
+`/review-draft <path.md>` (`.claude/skills/review-draft/SKILL.md`) checks any Markdown draft against the
+base. It resolves each `[@...]` citation with `python tools/base/review.py resolve|search`, judges the
+claim against its source, files one open issue per mismatch, sets `verified` on a record only after
+reading the PDF page render (then `build.py db`), and writes a report to
+`notes/YYYY-MM-DD_<topic>_review-<draft-stem>.md` with a cited related-work draft.
+For a sentence that needs a source it inserts `[@Key, proposed]` (or `[@Key#type-N, proposed]`) into the
+draft. `, proposed` is a suggestion, not a citation: the user accepts it by deleting `, proposed`, and
+`check.py` rejects it in `synthesis/` pages until then.
 
 ## Records
 
