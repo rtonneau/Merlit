@@ -1596,3 +1596,229 @@ def test_check_py_new_ignores_a_folder_left_with_only_ignored_files(repo, capsys
     assert g(repo, "status", "--porcelain", "--", "papers/2024_X_leftover").strip() == ""
     rc, out = run_check(repo, capsys, "--new=HEAD~1")
     assert "2024_X_leftover" not in out and "no paper folder is new" not in out
+
+
+# ---- backfill: records for a synthesis question ----------------------------------------
+
+SECOND = "2099_Second_synthetic_paper"
+PAGE = "synthesis/UHDR_test-question.md"
+RECORDS = ("schema_version: 1\nrecords:\n  - id: Testauthor_2099#finding-1\n    type: finding\n    page: 2\n"
+           "    statement: \"The fixture paper reports nothing.\"\n")
+
+
+def add_second_paper(repo, with_records=False):
+    """A second paper (key Second_2099), a copy of the fixture's, and a synthesis page citing both papers."""
+    folder = repo / "papers" / SECOND
+    shutil.copytree(repo / GEN_PAPER, folder)
+    (folder / "corrections.yaml").unlink()
+    (folder / f"{PAPER}.lite.md").rename(folder / f"{SECOND}.lite.md")
+    card = (folder / "card.md").read_text(encoding="utf-8").replace("Testauthor_2099", "Second_2099")
+    write(repo, f"papers/{SECOND}/card.md", card.replace("fixture.2099.001", "fixture.2099.002"))
+    if with_records:
+        write(repo, f"papers/{SECOND}/records.yaml", RECORDS.replace("Testauthor_2099", "Second_2099"))
+
+
+def synthesis_page_text(*claims):
+    return ('---\ntopic: UHDR\nquestion: "Does the fixture\n  depend on dose rate?"\n---\n'.replace("\n  ", " ")
+            + "\n# Page\n\n" + "\n".join(claims) + "\n")
+
+
+def backfill(repo, capsys, *args):
+    capsys.readouterr()
+    rc = cli(repo, "backfill", *args)
+    lines = capsys.readouterr().out.splitlines()
+    out = {o: [line[len(o) + 1:].split(":")[0].strip() for line in lines if line.startswith(o + " ")] for o in OUTCOMES}
+    return rc, out
+
+
+def records_name(folder):
+    return f"records-{tasks.slugify(folder)[:40]}-{tasks.short_hash(folder)}"
+
+
+def test_cited_keys_skips_code_and_repeats():
+    text = "A [@One_2020#finding-1]. B [@Two_2021, card]. `[@Code_2022]` again [@One_2020, PDF p. 3]\n```\n[@Fenced_2023]\n```\n"
+    assert tasks.cited_keys(text) == ["One_2020", "Two_2021"]
+
+
+def test_backfill_makes_one_task_per_cited_paper_without_records(repo, capsys):
+    add_second_paper(repo, with_records=True)
+    write(repo, PAGE, synthesis_page_text("Claim [@Testauthor_2099, card].", "Another [@Second_2099#finding-1, unverified].",
+                                          "Again [@Testauthor_2099, PDF p. 2].", "Ghost [@Missing_1999, card]."))
+    rc, out = backfill(repo, capsys, "UHDR_test-question")
+    name = records_name(PAPER)
+    assert rc == 0 and out["created"] == [name]
+    assert sorted(out["skipped"]) == sorted([records_name(SECOND), "Missing_1999"])  # has records; no such paper
+    fm, body = task_fields(repo, name)
+    assert fm == {"status": "queued", "paper": PAPER, "allowed": [f"{GEN_PAPER}/records.yaml"],
+                  "done": [f"python tools/base/records.py {GEN_PAPER}/records.yaml",
+                           f"python tools/base/check.py --paper {PAPER}"], "ocr_pages": "0"}
+    assert "Does the fixture depend on dose rate?" in body and "synthesis/UHDR_test-question.md" in body
+    assert "key `Testauthor_2099`" in body and "Never set or change `verified`" in body
+    assert check.task_errors(repo) == []
+    task = tasks.Task(repo, repo / "tasks" / f"{name}.md")
+    rules = tasks.allowed_tools(task)
+    assert f"Write({GEN_PAPER}/records.yaml)" in rules and tasks.OCR_RULE not in rules and not task.web
+    assert "Bash(python tools/base/build.py db)" not in rules
+    assert backfill(repo, capsys, "UHDR_test-question")[1]["exists"] == [name]  # a rerun makes nothing new
+    assert listing(repo) == sorted(["a.md", "b.md", f"{name}.md"])
+
+
+def test_backfill_takes_a_question_with_named_papers_and_refuses_without(repo, capsys):
+    add_second_paper(repo)
+    rc, out = backfill(repo, capsys, "How does X depend on Y?", "--paper", "Second_2099", "--paper", SECOND, "--paper", "Nobody_1")
+    assert rc == 0 and out["created"] == [records_name(SECOND)] and out["skipped"] == ["Nobody_1"]
+    _, body = task_fields(repo, records_name(SECOND))
+    assert "> How does X depend on Y?" in body and "synthesis page" not in body
+    assert backfill(repo, capsys, "How does X depend on Y?")[0] == 2
+    assert backfill(repo, capsys, PAGE)[0] == 2  # not an existing page: read as a question, no paper named
+
+
+def test_backfill_adds_named_papers_to_a_page_and_skips_papers_with_records(repo, capsys):
+    add_second_paper(repo)
+    write(repo, f"{GEN_PAPER}/records.yaml", RECORDS)
+    write(repo, PAGE, synthesis_page_text("Claim [@Testauthor_2099#finding-1, unverified]."))
+    rc, out = backfill(repo, capsys, PAGE, "--paper", SECOND)
+    assert rc == 0 and out["created"] == [records_name(SECOND)] and out["skipped"] == [records_name(PAPER)]
+    assert (repo / PAGE).is_file() and backfill(repo, capsys, str(repo / PAGE), "--paper", SECOND)[1]["exists"] == [records_name(SECOND)]
+
+
+def test_backfill_files_an_issue_for_a_folder_name_the_shell_would_misread(repo, capsys):
+    odd = repo / "papers" / "Odd & Name 2099"
+    shutil.copytree(repo / GEN_PAPER, odd)
+    card = (odd / "card.md").read_text(encoding="utf-8").replace("Testauthor_2099", "Odd_2099")
+    write(repo, "papers/Odd & Name 2099/card.md", card)
+    rc, out = backfill(repo, capsys, "A question?", "--paper", "Odd_2099")
+    assert rc == 0 and out["issue filed"] and out["created"] == []
+    assert not any(f.startswith("records-") for f in listing(repo))
+
+
+def test_regenerate_writes_the_records_database_only_once_the_base_has_records(repo):
+    tasks.regenerate(repo)
+    assert not (repo / "records.sql").exists() and not (repo / "records.sqlite").exists()
+    write(repo, f"{GEN_PAPER}/records.yaml", RECORDS)
+    tasks.regenerate(repo)
+    assert "Testauthor_2099#finding-1" in (repo / "records.sql").read_text(encoding="utf-8")
+    assert (repo / "records.sqlite").is_file()
+    write(repo, f"{GEN_PAPER}/records.yaml", "not: valid\n")
+    before = (repo / "records.sql").read_bytes()
+    tasks.regenerate(repo)  # check.py reports the bad file; the database is left alone
+    assert (repo / "records.sql").read_bytes() == before
+
+
+def test_a_records_task_runs_through_the_launcher_and_the_database_follows(repo, capsys, monkeypatch):
+    for name in ("a", "b"):
+        (repo / "tasks" / f"{name}.md").unlink()
+    shutil.copytree(TESTS.parent / "tools" / "base", repo / "tools" / "base", ignore=shutil.ignore_patterns("__pycache__"))
+    write(repo, PAGE, synthesis_page_text("Claim [@Testauthor_2099, card]."))
+    assert backfill(repo, capsys, PAGE)[0] == 0
+    name = records_name(PAPER)
+    task_file = repo / "tasks" / f"{name}.md"  # the fixture's card is incomplete on purpose: keep only the records.yaml check
+    task_file.write_text(task_file.read_text(encoding="utf-8").replace(f", python tools/base/check.py --paper {PAPER}", ""),
+                         encoding="utf-8", newline="\n")
+    g(repo, "add", "-A")
+    g(repo, "commit", "-q", "-m", "generated")
+    monkeypatch.setattr(tasks, "run_agent", lambda task, cwd, *a, **k: (write(cwd, f"{GEN_PAPER}/records.yaml", RECORDS), (0, "ok"))[1])
+    monkeypatch.setattr(tasks, "check_errors", lambda wt: [e for e in base_errors(wt) if "synthesis" not in e.kind])
+    assert tasks.run(repo, date=DATE) == 0
+    wt = worktree(repo)
+    rows = [line for line in report_of(wt).splitlines() if line.startswith(f"| {name}")]
+    assert len(rows) == 1 and "| done |" in rows[0], rows
+    committed = g(wt, "show", "--name-only", "--format=", "HEAD~1").split()
+    assert {f"{GEN_PAPER}/records.yaml", "records.sql", "records.sqlite"} <= set(committed)
+
+
+# ---- correction pass 1: the database and `verified` ------------------------------------
+
+VERIFIED = RECORDS + "    verified: {date: 2026-11-24, page: 2}\n"
+
+
+def one_records_task(repo, capsys, monkeypatch, agent_writes):
+    """Commit one backfill task for the fixture paper and run it with an agent that calls `agent_writes(cwd)`."""
+    for name in ("a", "b"):
+        (repo / "tasks" / f"{name}.md").unlink()
+    write(repo, PAGE, synthesis_page_text("Claim [@Testauthor_2099, card]."))
+    assert backfill(repo, capsys, PAGE)[0] == 0
+    name = records_name(PAPER)
+    task_file = repo / "tasks" / f"{name}.md"
+    task_file.write_text(task_file.read_text(encoding="utf-8").replace(
+        f"done: [python tools/base/records.py {GEN_PAPER}/records.yaml, python tools/base/check.py --paper {PAPER}]",
+        "done: [python -c pass]"), encoding="utf-8", newline="\n")  # no tools/ in the fixture; the guardrail is under test
+    g(repo, "add", "-A")
+    g(repo, "commit", "-q", "-m", "generated")
+
+    def fake(task, cwd, *a, **k):
+        agent_writes(Path(cwd))
+        return 0, "ok"
+
+    monkeypatch.setattr(tasks, "run_agent", fake)
+    assert tasks.run(repo, date=DATE) == 0
+    rows = [line for line in report_of(worktree(repo)).splitlines() if line.startswith(f"| {name}")]
+    assert len(rows) == 1
+    return rows[0]
+
+
+def test_a_records_task_that_marks_a_record_verified_fails(repo, capsys, monkeypatch):
+    row = one_records_task(repo, capsys, monkeypatch, lambda cwd: write(cwd, f"{GEN_PAPER}/records.yaml", VERIFIED))
+    assert "| failed |" in row and "verified" in row and "Testauthor_2099#finding-1" in row
+
+
+def test_a_task_may_leave_an_earlier_verified_record_alone(repo, monkeypatch):
+    write(repo, f"{GEN_PAPER}/records.yaml", VERIFIED)
+    text = task_text().replace("allowed: [notes/*.md,", f"allowed: [{GEN_PAPER}/records.yaml, notes/*.md,")
+    write(repo, "tasks/a.md", text)
+    (repo / "tasks" / "b.md").unlink()
+    g(repo, "add", "-A")
+    g(repo, "commit", "-q", "-m", "a record verified by the user")
+
+    def fake(task, cwd, *a, **k):  # an edit that keeps the mark, and adds an unverified record
+        write(cwd, f"{GEN_PAPER}/records.yaml", VERIFIED + RECORDS.split("records:\n")[1].replace("-1", "-2"))
+        return 0, "ok"
+
+    monkeypatch.setattr(tasks, "run_agent", fake)
+    assert tasks.run(repo, date=DATE) == 0
+    row = [line for line in report_of(worktree(repo)).splitlines() if line.startswith("| a |")][0]
+    assert "| done |" in row, row  # the mark was already at HEAD~1: not the task's doing
+
+
+def test_a_task_that_edits_a_verified_record_fails(repo, monkeypatch):
+    write(repo, f"{GEN_PAPER}/records.yaml", VERIFIED)
+    text = task_text().replace("allowed: [notes/*.md,", f"allowed: [{GEN_PAPER}/records.yaml, notes/*.md,")
+    write(repo, "tasks/a.md", text)
+    (repo / "tasks" / "b.md").unlink()
+    g(repo, "add", "-A")
+    g(repo, "commit", "-q", "-m", "a record verified by the user")
+
+    def fake(task, cwd, *a, **k):  # the statement changes, the verified line stays
+        write(cwd, f"{GEN_PAPER}/records.yaml", VERIFIED.replace("reports nothing", "reports something"))
+        return 0, "ok"
+
+    monkeypatch.setattr(tasks, "run_agent", fake)
+    tasks.run(repo, date=DATE)
+    row = [line for line in report_of(worktree(repo)).splitlines() if line.startswith("| a |")][0]
+    assert "| failed |" in row and "verified" in row, row
+
+
+def test_the_database_is_never_what_the_agent_wrote(repo, capsys, monkeypatch):
+    add_second_paper(repo)
+    write(repo, f"papers/{SECOND}/records.yaml", "not: valid\n")  # regenerate cannot rebuild the database
+    g(repo, "add", "-A")
+    g(repo, "commit", "-q", "-m", "an invalid records.yaml")
+
+    def tamper(cwd):
+        write(cwd, f"{GEN_PAPER}/records.yaml", RECORDS)
+        write(cwd, "records.sql", "-- forged\n")
+        (cwd / "records.sqlite").write_bytes(b"forged")
+
+    one_records_task(repo, capsys, monkeypatch, tamper)
+    wt = worktree(repo)
+    assert not (wt / "records.sql").exists() and not (wt / "records.sqlite").exists()  # HEAD had none; nothing forged stays
+
+
+def test_restore_generated_puts_head_back_and_removes_what_head_lacks(repo):
+    write(repo, "records.sql", "-- head\n")
+    g(repo, "add", "-A")
+    g(repo, "commit", "-q", "-m", "db")
+    write(repo, "records.sql", "-- changed\n")
+    (repo / "records.sqlite").write_bytes(b"new")
+    tasks.restore_generated(repo)
+    assert (repo / "records.sql").read_text(encoding="utf-8") == "-- head\n" and not (repo / "records.sqlite").exists()

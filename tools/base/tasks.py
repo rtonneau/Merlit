@@ -8,6 +8,7 @@ Usage:
     python tools/base/tasks.py [--root ROOT] accept DATE [TASK ...]
     python tools/base/tasks.py [--root ROOT] reject DATE [TASK ...]
     python tools/base/tasks.py [--root ROOT] generate
+    python tools/base/tasks.py [--root ROOT] backfill PAGE_OR_QUESTION [--paper KEY ...]
 
 `list` prints every task: name, status, OCR pages, paper.
 
@@ -50,6 +51,9 @@ single-paper check.py failure (missing card field, stale tag, correction to re-a
 check.py failure becomes an `open` issue. Task names are deterministic and a source whose task already
 exists (any status), or whose issue was already filed, is skipped, so a rerun creates nothing new.
 Commit the new tasks before `run`. Details: tasks/README.md.
+
+`backfill` makes one task per paper that a synthesis page cites (or that `--paper` names) and that has no
+records.yaml: the agent extracts the paper's records, unverified, for that question. Details: tasks/README.md.
 
 The agent call (run_agent) and the git calls (git) are small functions so tests
 can replace them.
@@ -95,6 +99,7 @@ BASH_RULES = (
 )
 OCR_RULE = "Bash(python tools/ocr/mistral-ocr.py *)"  # only for tasks with ocr_pages > 0
 FOLDER_RE = re.compile(r"[A-Za-z0-9_.\-]+")
+DB_FILES = ("records.sql", "records.sqlite")  # generated from the records.yaml files (build.py db)
 
 
 class Task:
@@ -195,11 +200,30 @@ def discard_changes(wt):
     git(wt, "clean", "-q", "-fd")
 
 
+def restore_generated(wt):
+    """Put INDEX.md, library.bib, records.sql and records.sqlite back as HEAD has them (a file HEAD lacks is
+    removed), so each is either regenerated from the base or HEAD's copy, never what the agent wrote."""
+    for name in ("INDEX.md", "library.bib", *DB_FILES):
+        if git(wt, "cat-file", "-e", f"HEAD:{name}", check=False).returncode == 0:
+            git(wt, "checkout", "HEAD", "--", name)
+        elif (Path(wt) / name).is_file():
+            (Path(wt) / name).unlink()
+
+
 def regenerate(wt):
-    """Rewrite INDEX.md and library.bib of the worktree from its cards."""
+    """Rewrite INDEX.md and library.bib of the worktree from its cards, and records.sql and records.sqlite
+    from its records.yaml files (as `build.py db` does) once the base has any; a records.yaml that does not
+    validate leaves the database alone, check.py reports it."""
     import build
-    build.write(Path(wt) / build.INDEX_NAME, build.index_text(Path(wt)))
-    build.write(Path(wt) / build.BIB_NAME, build.bib_text(Path(wt)))
+    import records
+    wt = Path(wt)
+    build.write(wt / build.INDEX_NAME, build.index_text(wt))
+    build.write(wt / build.BIB_NAME, build.bib_text(wt))
+    if any(wt.glob(f"{PAPERS_DIR}/*/{records.RECORDS_NAME}")) or any((wt / n).is_file() for n in DB_FILES):
+        sql, data, errors = build.records_db(wt)
+        if not errors:
+            build.write(wt / records.DB_SQL_NAME, sql)
+            (wt / records.DB_NAME).write_bytes(data)
 
 
 # ---- agent (small and replaceable) -------------------------------------------
@@ -333,7 +357,7 @@ def changed_status(wt, *rev):
 
 def launcher_paths(task):
     """Paths the launcher itself rewrites for a task."""
-    return [task.rel, "INDEX.md", "library.bib"]
+    return [task.rel, "INDEX.md", "library.bib", *DB_FILES]
 
 
 def stray_paths(task, entries):
@@ -403,12 +427,48 @@ def untracked_or_modified(wt):
     return [line[3:] for line in out if "__pycache__" not in line]
 
 
+def verified_records(text):
+    """{id: record} of the records of a records.yaml text that carry a `verified` key (empty for text that does
+    not parse). Internal keys (`_...`) are dropped, so two copies of a record compare by their content."""
+    import records
+    doc, errors = records.parse_records(text)
+    if errors:
+        return {}
+    return {str(r.get("id")): {k: v for k, v in r.items() if not str(k).startswith("_")}
+            for r in doc.get("records") or [] if isinstance(r, dict) and "verified" in r}
+
+
+def verified_ids(text):
+    """The ids of the records of a records.yaml text that carry a `verified` key (none for text that does not parse)."""
+    return set(verified_records(text))
+
+
+def newly_verified(wt):
+    """The verified records a candidate commit (HEAD of the worktree) adds or changes compared with its parent: a
+    record marked `verified` that was not, or a verified record whose content (values, conditions, note or the
+    `verified` block itself) differs. An unattended task never sets or changes `verified`: it is set only
+    interactively, after the value was checked against the PDF (AGENTS.md, Records)."""
+    found = []
+    for status, path in changed_status(wt, "HEAD~1", "HEAD"):
+        if status == "D" or not re.fullmatch(rf"{PAPERS_DIR}/[^/]+/records\.yaml", path):
+            continue
+        before = git(wt, "show", f"HEAD~1:{path}", check=False)
+        known = verified_records(before.stdout) if before.returncode == 0 else {}
+        after = verified_records(git(wt, "show", f"HEAD:{path}").stdout)
+        found += sorted(rid for rid, rec in after.items() if known.get(rid) != rec)
+    return found
+
+
 def guardrail_failure(task, wt, timeout=DONE_TIMEOUT, baseline=None):
     """Run the guardrail on the commit just made at HEAD of the worktree. Returns a reason, or "" if it holds.
     `baseline`: the check.py errors found before the agent ran; the check step then fails only on new ones."""
     strays = stray_paths(task, changed_status(wt, "HEAD~1", "HEAD"))
     if strays:
         return f"paths outside allowed: {', '.join(strays[:5])}" + (f" (+{len(strays) - 5} more)" if len(strays) > 5 else "")
+    verified = newly_verified(wt)
+    if verified:
+        return (f"verified records added or changed by the task (only an interactive PDF check sets verified): "
+                f"{', '.join(verified[:5])}" + (f" (+{len(verified) - 5} more)" if len(verified) > 5 else ""))
     for command in task.done:
         rc, output = run_shell(command, wt, timeout)
         if rc != 0:
@@ -455,7 +515,7 @@ def run_task(task, wt, logs, timeout, budget=DEFAULT_BUDGET, date=None):
     reason = note = ""
     try:
         task.path.write_bytes(original)  # the agent may not edit its own task: only the status changes
-        git(wt, "checkout", "HEAD", "--", "INDEX.md", "library.bib", check=False)  # regenerate keeps hand-added bib fields
+        restore_generated(wt)  # regenerate keeps hand-added bib fields; and leaves the database alone when a records.yaml is invalid
         regenerate(wt)
         git(wt, "add", "-A")
         issues = stopped_by_agent(task, changed_status(wt, "--cached"))
@@ -552,6 +612,11 @@ def run(root, ocr_cap=0, date=None, timeout=DEFAULT_TIMEOUT, budget=DEFAULT_BUDG
 # ---- accept / reject -----------------------------------------------------------
 
 GENERATED = ["INDEX.md", "library.bib"]
+
+
+def generated_files(root):
+    """The generated files of ROOT: INDEX.md, library.bib and, once they exist, the records database."""
+    return GENERATED + [n for n in DB_FILES if (Path(root) / n).is_file()]
 TRAILER_RE = re.compile(r"^Task: " + re.escape(TASKS_DIR) + r"/([^/\s]+)\.md\s*$", re.M)
 SUBJECT_RE = re.compile(r"^task: .+ \((done|failed)\)$")
 SETTLED = ("accepted", "rejected")
@@ -647,14 +712,14 @@ def git_operation(root, args, cont, abort):
     while r.returncode != 0:
         conflicted = git(root, "diff", "--name-only", "-z", "--diff-filter=U", check=False).stdout.split("\0")
         conflicted = [p for p in conflicted if p]
-        other = [p for p in conflicted if p not in GENERATED]
+        other = [p for p in conflicted if p not in generated_files(root) + list(DB_FILES)]
         if not conflicted or other:
             git(root, *abort, check=False)
             raise UserError(f"git {args[0]} aborted, the checkout is as it was: "
                             + (f"conflicts in {', '.join(other[:5])}" if other else one_line(r.stderr or r.stdout)))
         git(root, "checkout", "--ours", "--", *conflicted)
         regenerate(root)
-        git(root, "add", "--", *GENERATED)
+        git(root, "add", "--", *generated_files(root))
         r = git(root, "-c", "core.editor=true", *cont, check=False)
 
 
@@ -667,7 +732,7 @@ def commit_status(root, names, status, message, regen=False):
     paths = [f"{TASKS_DIR}/{n}.md" for n in names]
     if regen:
         regenerate(root)
-        paths += GENERATED
+        paths += generated_files(root)
     try:
         git(root, "add", "--", *paths)
         git(root, "commit", "-q", "-m", message)
@@ -691,7 +756,7 @@ def accept(root, date, names=()):
                             "only a queued task can be cherry-picked")
     picked = sorted((batch[n].commit for n in names), key=shas.index)
     touched = {p for sha in (picked or shas) for p in commit_paths(root, sha)}
-    require_clean(root, touched | set(GENERATED))
+    require_clean(root, touched | set(generated_files(root)))
     cards = [p for p in dirty_paths(root) if p.startswith("papers/")]
     if cards:  # INDEX.md and library.bib are rebuilt from the working tree: a card in progress would leak in
         raise UserError(f"uncommitted changes under papers/ would leak into INDEX.md and library.bib: {', '.join(cards[:5])}"
@@ -748,6 +813,7 @@ def check_paper_done(folder):
         raise ValueError(f"the folder name {folder!r} is not plain (only letters, digits, `_`, `.`, `-`)")
     return f"python tools/base/check.py --paper {folder}"
 
+SYNTHESIS_DIR = check_mod.SYNTHESIS_DIR
 INGEST_SKILL = ".claude/skills/ingest-papers/SKILL.md"
 MECHANICAL = (KIND_CARD_FIELD, KIND_STALE_TAG, KIND_CORRECTION_STALE)  # fixable by an agent from the base itself
 SKIPPED_KINDS = ("generated",)  # INDEX.md / library.bib out of date: every task and `accept` regenerates them
@@ -891,9 +957,11 @@ Follow `{INGEST_SKILL}` (and AGENTS.md), with these changes because you run unat
   `assets/ocr.json` where they are (both gitignored); the user moves them to the store after accepting the batch.
 - Step 6: write `card.md`. Use only the tags of the AGENTS.md list and never edit AGENTS.md: when the paper needs a
   tag the list lacks, file an issue. When the topic is genuinely ambiguous, file an issue instead of asking.
-- Step 7: run `python tools/base/build.py index` and `python tools/base/build.py bib`, then `python tools/base/check.py --new`
+- Step 7 (records): write `records.yaml` as the skill says, unverified. Do not run `build.py db`: you may not, and the
+  launcher rebuilds `records.sql` and `records.sqlite` itself.
+- Step 8: run `python tools/base/build.py index` and `python tools/base/build.py bib`, then `python tools/base/check.py --new`
   until it prints OK. It checks only the paper folder you added, so a failure elsewhere in the base is not yours to fix.
-- Step 8 (the report): skip it. Say nothing but what the launcher needs: the folder you wrote and any issue filed.
+- Step 9 (the report): skip it. Say nothing but what the launcher needs: the folder you wrote and any issue filed.
 """
 
 
@@ -1046,6 +1114,11 @@ def generate(root):
     titles = issue_titles(root)
     results = generate_from_issues(root, existing, titles) + generate_from_pdfs(root, existing) \
         + generate_from_check(root, existing, titles)
+    return print_generated(results)
+
+
+def print_generated(results):
+    """One line per result and a summary line (the output of `generate` and `backfill`)."""
     for r in results:
         print(f"{r.outcome} {r.name}" if r.outcome in ("created", "exists", "issue filed") else f"skipped {r.name}: {r.outcome[9:]}")
     made = sum(r.outcome == "created" for r in results)
@@ -1054,12 +1127,120 @@ def generate(root):
     return 0
 
 
+# ---- backfill: records for the papers a synthesis question needs ------------------
+
+CITED_KEY_RE = re.compile(r"\[@([^\]\s,#]+)")
+
+
+def cited_keys(text):
+    """The card keys a synthesis page cites, in order of first use. Code spans and fenced blocks are not
+    read, as in check.py."""
+    body = re.sub(r"^(```|~~~).*?^\1[ \t]*$", "", text, flags=re.S | re.M)
+    body = re.sub(r"`[^`\n]*`", "", body)
+    return list(dict.fromkeys(CITED_KEY_RE.findall(body)))
+
+
+def synthesis_page(root, source):
+    """The synthesis page `source` designates (a path, or a name with or without `.md` under synthesis/),
+    or None when it designates none."""
+    for candidate in (Path(source), Path(root) / source, Path(root) / SYNTHESIS_DIR / source,
+                      Path(root) / SYNTHESIS_DIR / f"{source}.md"):
+        try:
+            if candidate.suffix == ".md" and candidate.is_file() and candidate.name.lower() != "readme.md":
+                return candidate
+        except OSError:  # a question is not a path
+            continue
+    return None
+
+
+def records_done(folder):
+    """The `done` commands of a records task: the file exists and parses, and the paper checks."""
+    return [f"python tools/base/records.py {PAPERS_DIR}/{folder}/records.yaml", check_paper_done(folder)]
+
+
+def records_body(folder, key, question, page):
+    done = records_done(folder)[1]
+    where = f"The question comes from the synthesis page `{page}`.\n\n" if page else ""
+    return (f"Extract the records of one paper, `{PAPERS_DIR}/{folder}/` (key `{key}`), which has no `records.yaml` yet. "
+            f"A synthesis question needs its numbers:\n\n> {question}\n\n{where}"
+            f"Follow `{INGEST_SKILL}` step 7 and AGENTS.md, section Records (the schema is in the docstring of "
+            "`tools/base/records.py`):\n\n"
+            f"- Read `{PAPERS_DIR}/{folder}/card.md` and `{PAPERS_DIR}/{folder}/{folder}.lite.md`. Record the rate "
+            "constants, G-values, beam parameters and findings that bear on the question, each with the PDF page "
+            "whose `<!-- page N -->` marker holds it, in the paper's own units, with its conditions.\n"
+            "- Never set or change `verified`, nor edit a record that has it: an unattended task never does; it is set "
+            "only interactively, after a PDF check. When the OCR of a value looks garbled, leave that record out and file an issue "
+            "(`issues/README.md`).\n"
+            f"- Write only `{PAPERS_DIR}/{folder}/records.yaml`. The launcher rebuilds `records.sql` and "
+            "`records.sqlite`; do not run `build.py db`.\n"
+            f"- Run `python tools/base/records.py {PAPERS_DIR}/{folder}/records.yaml` and `{done}` until both are "
+            "clean. When the paper holds nothing for the question, write `schema_version: 1` and `records: []`.\n")
+
+
+def records_task(root, existing, titles, folder, key, question, page):
+    name = f"records-{slugify(folder)[:40]}-{short_hash(folder)}"
+    if name in existing:
+        return Generated(name, "exists")
+    if (Path(root) / PAPERS_DIR / folder / "records.yaml").is_file():
+        return Generated(name, f"skipped: {PAPERS_DIR}/{folder}/records.yaml exists already")
+    try:
+        done = records_done(folder)
+    except ValueError as e:
+        return unsafe_folder_issue(root, titles, f"{PAPERS_DIR}/{folder}", str(e))
+    body = records_body(folder, key, question, page)
+    return make_task(root, existing, name, folder, [f"{PAPERS_DIR}/{folder}/records.yaml"], done, 0, body)
+
+
+def backfill(root, source, papers=()):
+    """Create one queued task per paper that has no records.yaml, for a synthesis question.
+
+    `source` is a synthesis page (path, or name under synthesis/): its question is the one in its
+    frontmatter, and the papers are the ones it cites, plus `papers` (card keys or folder names). Any other
+    `source` is the question itself, and `papers` must name the papers. A paper that already has a
+    records.yaml, or whose task exists (any status), is skipped. Returns the exit code (2 on a bad call)."""
+    root = Path(root)
+    page = synthesis_page(root, source)
+    if page:
+        text = page.read_text(encoding="utf-8")
+        question = " ".join(str((parse_frontmatter(text) or {}).get("question") or source).split())
+        wanted = cited_keys(text) + list(papers)
+        label = f"{SYNTHESIS_DIR}/{page.name}"
+    else:
+        question, wanted, label = " ".join(source.split()), list(papers), ""
+        if not question or not wanted:
+            print("error: give a synthesis page, or a question together with --paper KEY")
+            return 2
+    import build
+    keys = {}  # folder -> card key
+    cards = {}  # card key -> folder
+    for fm, folder in build.load_cards(root):
+        cards[fm["key"]] = folder
+        keys[folder] = fm["key"]
+    existing = {t.name for t in load_tasks(root)}
+    titles = issue_titles(root)
+    results, seen = [], set()
+    for ref in dict.fromkeys(wanted):
+        folder = cards.get(ref) or (ref if ref in keys else None)
+        if not folder:
+            results.append(Generated(ref, f"skipped: no paper {ref!r} in {PAPERS_DIR}/"))
+        elif folder not in seen:
+            seen.add(folder)
+            results.append(records_task(root, existing, titles, folder, keys[folder], question, label))
+    if not results:
+        print("the page cites no paper")
+    return print_generated(results)
+
+
 def main(argv):
     p = argparse.ArgumentParser(prog="tasks.py", description=__doc__.split("\n")[0])
     p.add_argument("--root", default=str(REPO_ROOT), help="repository root (default: this repository)")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("list", help="list tasks")
     sub.add_parser("generate", help="create queued tasks (and open issues) from decided issues, loose PDFs and check.py failures")
+    b = sub.add_parser("backfill", help="create queued tasks that extract records for the papers a synthesis question needs")
+    b.add_argument("source", help="a synthesis page (path or name under synthesis/), or a question")
+    b.add_argument("--paper", action="append", default=[], metavar="KEY",
+                   help="a paper (card key or folder) to include; repeatable; required with a bare question")
     for verb, text in (("accept", "merge batch/<date>, or cherry-pick the named tasks, and mark them accepted"),
                        ("reject", "mark the named tasks (default: every done one) of batch/<date> rejected")):
         a = sub.add_parser(verb, help=text)
@@ -1077,6 +1258,8 @@ def main(argv):
         return list_tasks(root)
     if args.cmd == "generate":
         return generate(root)
+    if args.cmd == "backfill":
+        return backfill(root, args.source, args.paper)
     if args.cmd in ("accept", "reject"):
         try:
             return (accept if args.cmd == "accept" else reject)(root, args.date, args.tasks)
