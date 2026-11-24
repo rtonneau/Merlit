@@ -50,6 +50,39 @@ new or removed file without a restart.
   for cards and notes), `offset` and the original text `before`, `matched`, `after`.
   A match that ends inside a formula shows the whole formula.
 
+## Task stack
+
+The Tasks view lists `tasks/*.md` (status, paper, OCR pages), keeps the tasks you tick as the
+Selection in `.scratch/dashboard/selection.json` (gitignored), and starts a batch with the CLI's own
+launcher: the Dashboard never runs a batch itself.
+
+Start refuses when nothing is selected, when the batch this server started last is still alive, when a
+selected task is `running` (in this checkout, or in a batch worktree `.scratch/worktrees/batch-<date>/tasks/`:
+`tasks.py` writes `running` only there), when a selected task file has staged changes, or when `batch/<today>`
+or its worktree already exists. Otherwise it sets `status: queued` in the selected files, commits those files only
+(`git commit -- <paths>`, so other changes in the tree stay out; a new task file is added first; git runs with
+`--literal-pathspecs`), spawns `python tools/base/tasks.py run --ocr-cap N --date <today>` detached with stdout
+and stderr appended to `.scratch/dashboard/batch-<date>.log`, and clears the Selection. If the commit fails (the
+pre-commit hook, say) the files are put back as they were, the Selection is kept and the git message is shown.
+`N` is the OCR page cap typed in the view (default 0: tasks that declare OCR pages are skipped by the launcher, no
+Mistral credits are spent).
+
+The batch keeps running if the server stops. On Windows the launcher gets no console of its own
+(`CREATE_NO_WINDOW`, so its git and claude children do not open windows), its own process group, and
+`CREATE_BREAKAWAY_FROM_JOB`, to leave the job object of `cargo run`, which kills its children when the server
+stops. If the job forbids breakaway the launcher still starts, Start returns a warning, and the batch will stop
+with the server: **start batches from the built binary** (`target/release/literarthur-dashboard`), not `cargo run`.
+If the batch started but the Selection could not be cleared, that is a warning too, not an error.
+
+The server answers only requests whose `Host` is `127.0.0.1`, `localhost` or `[::1]` with its own port, and whose
+`Origin`, when present, is `http://` plus one of those (403 otherwise): a web page cannot reach it through a
+DNS-rebinding name or a cross-site request.
+
+- `GET /api/tasks` (`tasks` with `batch_running`, `errors`, `selection`), `PUT /api/tasks/selection` with `{"tasks": [...]}`,
+  `POST /api/tasks/start` with `{"ocr_cap": N}`, `GET /api/tasks/log` (the end of the newest batch log).
+- `--launcher "<program> [args]"` (default `python tools/base/tasks.py run`, run from the repository root,
+  split on white space) replaces the command; the tests use a stub and never start a real batch.
+
 ## Develop the front end
 
 `cd web && npm run dev` serves Vite with `/api` proxied to port 7878.
