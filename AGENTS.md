@@ -23,7 +23,8 @@ papers/
     records.yaml              optional: the paper's numbers as page-anchored records (see Records)
     assets/                   figures (img-*.jpeg), references.md, references.bib, ocr.json
     not_to_use/               full .md: open only to verify (the PDF is in the PDF store)
-notes/                        syntheses, comparisons, drafts written by agents
+notes/                        dated drafts and comparisons written by agents
+synthesis/                    living pages, one per research question (see Synthesis pages)
 tasks/                        agent task files (frontmatter + prompt); format in tasks/README.md
 issues/                       problems agents file for the user to rule on; format in issues/README.md
 library.bib                   BibTeX of the papers in this base, one entry per paper
@@ -31,7 +32,7 @@ records.sqlite                all records.yaml as a SQLite database (generated, 
 records.sql                   the same database as sorted SQL text (generated)
 ```
 
-`python tools/base/check.py` validates this layout and every card. A git
+`python tools/base/check.py` validates this layout, every card and every synthesis page. A git
 pre-commit hook runs it before each commit; install it once per clone with
 `python tools/base/install-hooks.py`. The check reads only the repository, never
 the PDF store.
@@ -143,6 +144,16 @@ which re-applies the paper's `corrections.yaml`.
   quoted text, the PDF page, and why it is wrong. Cite it with that caveat.
 
 `notes/` file names: `YYYY-MM-DD_<topic>_<subject>.md`, each citing with `[@Key]`.
+
+## Synthesis pages
+
+`synthesis/<TOPIC>_<question-slug>.md` answers one research question across papers and is
+updated as the base grows (`notes/` keeps dated drafts). Agents write it; format, citation
+forms and rules are in `synthesis/README.md`. In short, cite with `[@Key#type-N]` (a record),
+`[@Key, PDF p. N]` (the paper's text) or `[@Key, card]`; a record without `verified` must be
+cited as `[@Key#type-N, unverified]` so the mark is visible where the number is used. Cite only
+what the base contains. `check.py` fails on a citation to a missing record or page, or on a
+missing or wrong unverified mark. When a paper or record changes, update the pages citing it.
 
 ## Records
 

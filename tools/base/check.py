@@ -21,7 +21,9 @@ gone) that cannot see ambiguity. A paper's records.yaml (see records.py) must pa
 schema v1: every record id unique and made of the card key, the record type and a number, every
 `page` (and `verified` page) one of the .lite.md's page markers. Every ROOT/tasks/*.md except README.md is a
 task and must follow the format in tasks/README.md; likewise ROOT/issues/*.md
-(issues/README.md). Exit 0 when clean, 1 otherwise.
+(issues/README.md). Every ROOT/synthesis/*.md except README.md is a synthesis page; each `[@...]`
+citation must follow synthesis/README.md (record IDs exist, unverified records are marked, PDF pages
+have a marker). Exit 0 when clean, 1 otherwise.
 
 With --paper FOLDER only the errors of that one paper folder are reported and decide the exit status
 (2 when ROOT/papers/FOLDER does not exist); the output of a run without it is unchanged. The generated
@@ -49,6 +51,11 @@ TOPICS = ("UHDR", "PFAS")
 PAPERS_DIR = "papers"
 TASKS_DIR = "tasks"
 ISSUES_DIR = "issues"
+SYNTHESIS_DIR = "synthesis"
+SYNTHESIS_NAME_RE = re.compile(r"^([A-Za-z]+)_[a-z0-9]+(?:-[a-z0-9]+)*\.md$")
+CITE_RE = re.compile(r"^\[@([^\]\s,#]+)(?:#([^\]\s,]+))?(?:,\s*([^\]]*))?\]$")
+CITE_PDF_RE = re.compile(r"^PDF p\. (\d+)(?:, §.+)?$")
+CITE_CARD_RE = re.compile(r"^card(?:, §.+)?$")
 ISSUE_STATUSES = ("open", "decided", "done")
 TASK_STATUSES = ("queued", "running", "done", "failed", "accepted", "rejected")
 TASK_LISTS = ("allowed", "done")  # required, non-empty lists; `web` is an optional list
@@ -358,6 +365,77 @@ def records_db_errors(root):
     return [Failure(e, None, "generated") for e in errors]
 
 
+def synthesis_errors(root, cards):
+    """Errors for the synthesis pages (ROOT/synthesis/*.md except README.md; format in synthesis/README.md).
+    `cards` maps each card key to its paper folder. A page is named <TOPIC>_<slug>.md and has `topic:` and
+    `question:` frontmatter. Every `[@...]` outside code must be one of: `[@Key#type-N]` (a record that
+    exists in the paper's records.yaml; `[@Key#type-N, unverified]` exactly when the record has no
+    `verified`), `[@Key, PDF p. N]` (N a page marker of the .lite.md; optional `, §Section`) or
+    `[@Key, card]` (optional `, §Section`)."""
+    folder = root / SYNTHESIS_DIR
+    if not folder.is_dir():
+        return []
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import records
+    errors = []
+    loaded = {}
+
+    def paper_records(key):
+        if key not in loaded:
+            doc, _ = records.load_records(cards[key])
+            loaded[key] = {r["id"]: r for r in (doc or {}).get("records") or [] if isinstance(r, dict) and "id" in r}
+        return loaded[key]
+
+    for page in sorted(folder.glob("*.md")):
+        if page.name == "README.md":
+            continue
+        m = SYNTHESIS_NAME_RE.match(page.name)
+        if not m or m.group(1) not in TOPICS:
+            errors.append(f"{page}: bad name (want <{'|'.join(TOPICS)}>_<question-slug>.md, slug lowercase with hyphens)")
+        text = page.read_text(encoding="utf-8")
+        fm = parse_frontmatter(text)
+        if fm is None:
+            errors.append(f"{page}: no frontmatter (want topic: and question:)")
+        else:
+            for f in ("topic", "question"):
+                if not fm.get(f):
+                    errors.append(f"{page}: missing frontmatter field '{f}'")
+            if m and fm.get("topic") and fm["topic"] != m.group(1):
+                errors.append(f"{page}: topic '{fm['topic']}' does not match the file name prefix '{m.group(1)}'")
+        body = re.sub(r"^(```|~~~).*?^\1[ \t]*$", "", text, flags=re.S | re.M)
+        body = re.sub(r"`[^`\n]*`", "", body)
+        for line in body.splitlines():
+            for raw in re.findall(r"\[@[^\]]*\]?", line):
+                where = f"{page}: citation '{raw}'"
+                c = CITE_RE.match(raw)
+                if not c:
+                    errors.append(f"{where}: malformed (want [@Key#type-N], [@Key, PDF p. N] or [@Key, card])")
+                    continue
+                key, rid, extra = c.group(1), c.group(2), c.group(3)
+                if key not in cards:
+                    errors.append(f"{where}: no paper with card key '{key}'")
+                elif rid is not None:
+                    rec = paper_records(key).get(f"{key}#{rid}")
+                    if rec is None:
+                        errors.append(f"{where}: record {key}#{rid} does not exist")
+                    elif not rec.get("verified") and extra != "unverified":
+                        errors.append(f"{where}: record is unverified; cite it as [@{key}#{rid}, unverified]")
+                    elif rec.get("verified") and extra is not None:
+                        errors.append(f"{where}: record is verified; drop ', {extra}' (only unverified records are marked)")
+                    elif extra not in (None, "unverified"):
+                        errors.append(f"{where}: unknown suffix '{extra}' (a record is cited alone or with ', unverified')")
+                elif extra is None:
+                    errors.append(f"{where}: say where: ', PDF p. N' (optionally ', §Section') or ', card'")
+                elif CITE_PDF_RE.match(extra):
+                    lite = cards[key] / f"{cards[key].name}.lite.md"
+                    page_no = int(CITE_PDF_RE.match(extra).group(1))
+                    if lite.is_file() and page_no not in marker_pages(lite):
+                        errors.append(f"{where}: the .lite.md has no '<!-- page {page_no} -->' marker")
+                elif not CITE_CARD_RE.match(extra):
+                    errors.append(f"{where}: bad location '{extra}' (want 'PDF p. N' or 'card', each optionally followed by ', §Section')")
+    return [Failure(e, None, "synthesis") for e in errors]
+
+
 def check(root):
     """Return (errors, paper_count)."""
     root = Path(root).resolve()
@@ -420,6 +498,7 @@ def check(root):
     errors.extend(issue_errors(root))
     errors.extend(generated_errors(root))
     errors.extend(records_db_errors(root))
+    errors.extend(synthesis_errors(root, {k: c.parent for k, c in keys.items()}))
     for rel in tracked_files(root):
         low = rel.lower()
         if low.startswith("tests/fixture/") and low.endswith("ocr.json"):
