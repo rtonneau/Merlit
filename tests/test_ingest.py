@@ -107,3 +107,110 @@ def test_scan_backfill_lists_folders_without_card(root):
     nocard.mkdir()
     (nocard / f"{NEW}.lite.md").write_text("<!-- page 1 -->\n\nx\n", encoding="utf-8")
     assert [p.name for p in scan.needs_backfill(root)] == [NEW]
+
+
+# ---- supplement (SI) ingest
+
+PAPER = "2099_Testauthor_synthetic_paper"
+SI_JSON = FIXTURE / "papers" / PAPER / "assets" / "ocr.si.json"
+
+
+def si_root(root):
+    """A copy of the fixture whose paper has no SI text yet, and a loose SI PDF in its folder."""
+    folder = root / "papers" / PAPER
+    (folder / f"{PAPER}.si.lite.md").unlink()
+    (folder / "assets" / "ocr.si.json").unlink()
+    (folder / "supplement.pdf").write_bytes(b"%PDF-1.4\n")
+    return folder
+
+
+def convert_si(args, *extra):
+    return converter.main(["--si", *map(str, args), *map(str, extra), "--no-color"])
+
+
+def test_scan_lists_si_separately(root, capsys):
+    folder = si_root(root)
+    (root / "papers" / "loose.pdf").write_bytes(b"%PDF-1.4\n")
+    (folder / "not_to_use").mkdir()
+    (folder / "not_to_use" / "main.pdf").write_bytes(b"%PDF-1.4\n")
+    assert [p.name for p in scan.loose_pdfs(root, [])] == ["loose.pdf"]
+    assert [p.name for p in scan.si_pdfs(root, [])] == ["supplement.pdf"]
+    assert [p.name for p in scan.si_pdfs(root, [f"papers/{PAPER}/supplement.pdf"])] == ["supplement.pdf"]
+    assert scan.loose_pdfs(root, [f"papers/{PAPER}/supplement.pdf"]) == []
+    assert scan.main(["--root", str(root)]) == 0
+    out = capsys.readouterr().out
+    assert "Loose papers" in out and "Supplements" in out
+    assert out.index("Loose papers") < out.index("loose.pdf") < out.index("Supplements") < out.index("supplement.pdf")
+    assert "USD" in out.split("Supplements")[1]
+
+
+def test_si_from_json_matches_build_lite(root):
+    folder = si_root(root)
+    main_before = (folder / f"{PAPER}.lite.md").read_bytes()
+    assert convert_si([folder / "supplement.pdf"], "--from-json", SI_JSON) == 0
+    assert (folder / "assets" / "ocr.si.json").read_text(encoding="utf-8") == SI_JSON.read_text(encoding="utf-8")
+    si = (folder / f"{PAPER}.si.lite.md").read_text(encoding="utf-8")
+    assert re.findall(r"^<!-- page (\d+) -->$", si, re.M) == ["1", "2"]
+    assert (folder / f"{PAPER}.lite.md").read_bytes() == main_before
+    assert (folder / "assets" / "ocr.json").is_file() and folder.name == PAPER
+    # exactly what `build.py lite` rebuilds (the fixture's SI correction aside)
+    assert build.lite_text(__import__("json").loads(SI_JSON.read_text(encoding="utf-8")), si=True)[0] == si
+    (folder / "corrections.yaml").unlink()  # the fixture's SI correction is applied by build.py lite
+    errors, _ = check.check(root)
+    assert errors == []
+
+
+def test_si_refuses_overwrite_without_force(root):
+    folder = si_root(root)
+    assert convert_si([folder / "supplement.pdf"], "--from-json", SI_JSON) == 0
+    assert convert_si([folder / "supplement.pdf"], "--from-json", SI_JSON) == 1
+    assert convert_si([folder / "supplement.pdf"], "--from-json", SI_JSON, "--force") == 0
+    assert convert_si([folder / "supplement.pdf"]) == 0  # already done: no API call
+
+
+def test_si_dry_run_writes_nothing(root, capsys):
+    folder = si_root(root)
+    assert convert_si([folder / "supplement.pdf"], "--dry-run") == 0
+    out = capsys.readouterr().out
+    assert "si.lite.md" in out and "ocr.si.json" in out and "supplement.pdf" in out
+    assert not (folder / f"{PAPER}.si.lite.md").exists()
+    assert not (folder / "assets" / "ocr.si.json").exists()
+    assert (folder / "supplement.pdf").is_file()
+
+
+def test_si_needs_existing_paper_folder(root):
+    (root / "papers" / "loose.pdf").write_bytes(b"%PDF-1.4\n")
+    assert convert_si([root / "papers" / "loose.pdf"], "--dry-run") == 1
+
+
+def test_si_pdf_in_not_to_use_finds_folder(root):
+    folder = si_root(root)
+    (folder / "not_to_use").mkdir()
+    pdf = folder / "not_to_use" / "supplement.pdf"
+    (folder / "supplement.pdf").rename(pdf)
+    assert convert_si([pdf], "--from-json", SI_JSON) == 0
+    assert (folder / f"{PAPER}.si.lite.md").is_file()
+
+
+def test_si_figures_get_si_prefix_and_match_build_lite(root, tmp_path):
+    import base64
+    import json
+    folder = si_root(root)
+    (folder / "corrections.yaml").unlink()
+    main_figure = folder / "assets" / "img-0.jpeg"
+    main_figure.write_bytes(b"MAIN FIGURE")
+    blob = "data:image/jpeg;base64," + base64.b64encode(b"SI FIGURE").decode()
+    doc = {"pages": [{"index": 0, "markdown": "Fig.\n\n![img-0.jpeg](img-0.jpeg)",
+                      "images": [{"id": "img-0.jpeg", "image_base64": blob}], "tables": []}]}
+    saved = tmp_path / "si.json"
+    saved.write_text(json.dumps(doc), encoding="utf-8")
+    assert convert_si([folder / "supplement.pdf"], "--from-json", saved) == 0
+    si = (folder / f"{PAPER}.si.lite.md").read_text(encoding="utf-8")
+    assert re.findall(r"\]\(([^)]*)\)", si) == ["assets/si-img-0.jpeg"]
+    assert (folder / "assets" / "si-img-0.jpeg").read_bytes() == b"SI FIGURE"
+    assert main_figure.read_bytes() == b"MAIN FIGURE"
+    # the saved response keeps Mistral's own ids; build.py lite reproduces the converter's text
+    assert json.loads((folder / "assets" / "ocr.si.json").read_text(encoding="utf-8")) == doc
+    assert build.rebuild_lite(root, PAPER, si=True)[0] == "unchanged"
+    assert build.lite_text(doc, si=True)[0] == si
+    assert "assets/img-0.jpeg" in build.lite_text(doc)[0]

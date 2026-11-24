@@ -16,6 +16,12 @@ with `mistral-trim-md.py`. New PDFs are dropped loose in `papers/`;
 `mistral-ocr.py` writes `papers/<stem>/` next to each one (see the
 `ingest-papers` skill).
 
+`mistral-ocr.py --si <pdf>` converts a paper's supplement (SI) PDF that sits inside its
+paper folder: it writes `<folder>.si.lite.md` and `assets/ocr.si.json` there (no
+rename, main text untouched) and moves the PDF to `not_to_use/<folder>.si.pdf`;
+`--from-json` rebuilds from `assets/ocr.si.json`. The text equals what `build.py lite`
+rebuilds.
+
 Needs: `python -m pip install --upgrade mistralai rich`.
 
 ## Origin

@@ -3,6 +3,8 @@
 Usage: mistral-ocr PDF [PDF ...] [-o PARENT] [--no-lite] [--pages SPEC] [--model NAME]
                    [--no-resolve] [--no-rename] [--keywords N] [--from-json [PATH]]
                    [--force] [--dry-run] [--no-color]
+       mistral-ocr --si PDF [PDF ...] [--pages SPEC] [--model NAME] [--from-json [PATH]]
+                   [--force] [--dry-run] [--no-color]
 
 Each PDF argument is a file, a wildcard pattern the script expands itself (so
 "papers/*.pdf" works in PowerShell too) or a folder (the *.pdf files directly
@@ -51,6 +53,18 @@ It only tidies a DIR made before not_to_use/: the PDF still outside DIR and, whe
 markdown's assets/ links become ../assets/ (--dry-run previews it).
 A folder argument only lists the PDFs directly inside it, so a folder of
 converted papers is re-run with a pattern: mistral-ocr "papers/*/not_to_use/*.pdf".
+
+--si converts a paper's supplementary information (SI) into the paper's own folder.
+The PDF sits inside an existing paper folder, directly (papers/<stem>/x.pdf) or in its
+not_to_use/. Writes, in that folder (never renamed, the main text never touched):
+  <stem>.si.lite.md      the SI text, page markers = the SI PDF's page index
+  assets/ocr.si.json     raw OCR response of the SI (--from-json rebuilds from it)
+  assets/<image>         SI figures, only those whose name is still free
+  not_to_use/<stem>.si.pdf  the SI PDF, moved there
+The text is exactly what `python tools/base/build.py lite <stem>` rebuilds from
+assets/ocr.si.json; run that command afterwards when corrections.yaml has SI
+corrections. A folder that already holds assets/ocr.si.json is left alone unless
+--force (which replaces only the SI files). No references, no Crossref, no rename.
 
 Nothing is billed until every check passes: the PDF is a real PDF within
 Mistral's 50 MiB limit, the output folder takes a probe as deep as the deepest
@@ -992,6 +1006,9 @@ def parse_args(argv):
                         help=f"title keywords in the new name, 1-12 (default: {KEYWORDS_MAX})")
     parser.add_argument("--dry-run", action="store_true",
                         help="show what would happen; no network, no writes")
+    parser.add_argument("--si", action="store_true",
+                        help="the PDF is the supplementary information of the paper whose folder holds "
+                             "it: write <stem>.si.lite.md and assets/ocr.si.json there (see above)")
     parser.add_argument("--no-color", action="store_true", help="plain output, no colours or spinner")
     parser.set_defaults(lite=True)
     return parser.parse_intermixed_args(argv)
@@ -1085,10 +1102,12 @@ def convert_one(pdf, args, ui, get_client):
         if cache:
             output = f' -o "{args.output}"' if args.output else ""
             ui.warn(f"The paid OCR response is saved in {cache}. Rebuild without a new API call:\n"
-                    f'  mistral-ocr "{pdf}"{output} --from-json "{cache}"')
+                    f'  mistral-ocr "{pdf}"{output}{" --si" if args.si else ""} --from-json "{cache}"')
 
     try:
         pdf = pdf.expanduser().resolve()
+        if args.si:
+            return convert_si(pdf, args, ui, get_client)
         stem = pdf.stem
         if args.output:
             parent = args.output.expanduser().resolve()
@@ -1183,6 +1202,121 @@ def convert_one(pdf, args, ui, get_client):
         ui.error(f"Unexpected error: {type(error).__name__}: {error}")
         recovery()
         return "failed", f"unexpected error: {type(error).__name__}", 1
+
+
+SI_IMAGE_PREFIX = "si-"
+
+
+def prefix_si_images(doc):
+    """A copy of an SI OCR response whose image ids carry the si- prefix (img-0.jpeg -> si-img-0.jpeg).
+
+    Mistral names figures img-N.jpeg in every PDF, so the SI's would clash with the main text's
+    files in assets/. The ids and their markdown references are renamed before conversion; the
+    saved assets/ocr.si.json keeps the original ids. Shared by convert_si and build.py lite, so
+    both give the same text."""
+    doc = json.loads(json.dumps(doc))
+    for page in doc.get("pages") or []:
+        text = page.get("markdown") or ""
+        for image in page.get("images") or []:
+            old = str(image.get("id") or "")
+            if not old:
+                continue
+            new = SI_IMAGE_PREFIX + Path(old).name
+            text = re.sub(r"\]\(\s*" + re.escape(old) + r"\s*\)", lambda _m, n=new: f"]({n})", text)
+            image["id"] = new
+        page["markdown"] = text
+    return doc
+
+
+def si_folder(pdf):
+    """The paper folder of an SI PDF: its folder, or the parent of its not_to_use/."""
+    return pdf.parent.parent if pdf.parent.name == ORIGINALS else pdf.parent
+
+
+def convert_si(pdf, args, ui, get_client):
+    """Convert an SI PDF into its paper's folder. Returns (status, detail, exit code)."""
+    out = si_folder(pdf)
+    stem = out.name
+    lite, ocr, kept = f"{stem}.si.lite.md", "assets/ocr.si.json", f"{ORIGINALS}/{stem}.si.pdf"
+    if not (out / f"{stem}.lite.md").is_file():
+        raise ValueError(f"--si needs the PDF inside an existing paper folder holding {stem}.lite.md; "
+                         f"{out} has none.")
+    if args.output or args.pages and not PAGES.match(args.pages.replace(" ", "")):
+        raise ValueError("--si takes no -o, and --pages must look like 0-5 or 0,2-4.")
+    if args.from_json is None and not args.force and (out / ocr).is_file():
+        ui.ok(f"SI already converted: {out / ocr} exists. Nothing to do (--force redoes the OCR, "
+              "--from-json --force rebuilds for free).")
+        return "already done", "", 0
+    if args.from_json is not None and not args.force and (out / lite).exists() and not args.dry_run:
+        raise ValueError(f"{out / lite} exists. Pass --force to rewrite the SI files.")
+    cache = None
+    if args.from_json is not None:
+        source = Path(args.from_json).expanduser().resolve() if args.from_json else out / ocr
+        try:
+            raw = source.read_text(encoding="utf-8")
+            doc = json.loads(raw)
+        except (OSError, ValueError) as error:
+            raise ValueError(f"Cannot read OCR response {source}: {error}") from None
+        ui.ok(f"Loaded saved OCR response: {source}")
+    else:
+        if not pdf.is_file():
+            raise ValueError(f"PDF does not exist: {pdf}")
+        if pdf.suffix.lower() != ".pdf":
+            raise ValueError(f"Not a .pdf file: {pdf}")
+        if args.dry_run:
+            ui.plan(f"Would upload {pdf.name} ({human_size(pdf.stat().st_size)}) to Mistral and run {args.model}"
+                    + (f" on pages {args.pages}" if args.pages else "") + f" as the SI of {stem}")
+            for rel in (lite, ocr, "assets/<image> (names still free)"):
+                ui.plan(f"Would {'replace' if (out / rel).exists() else 'write'}: {out / rel}")
+            ui.plan(f"Would move: {pdf} -> {out / kept}")
+            return "previewed", "", 0
+        check_pdf(pdf)
+        check_writable([out], len(stem) + len(".si.lite.md"), ui)
+        doc = run_ocr(get_client(), pdf, args.model, args.pages and args.pages.replace(" ", ""), ui)
+        raw = json.dumps(doc, indent=2, ensure_ascii=False)
+        cache = save_response(pdf, raw, out)
+    conv = convert(prefix_si_images(doc), ui)
+    files = {lite: mdtrim.trim(conv.markdown)[0], ocr: raw}
+    taken = []
+    for name, blob in conv.images.items():
+        if (out / "assets" / name).exists() and (out / "assets" / name).read_bytes() != blob:
+            taken.append(name)  # never overwrite a file that is not this SI's own
+        else:
+            files[f"assets/{name}"] = blob
+    if taken:
+        ui.warn(f"{len(taken)} SI figure(s) not written, their names are already used: "
+                + ", ".join(taken))
+    if args.dry_run:
+        for rel in files:
+            ui.plan(f"Would {'replace' if (out / rel).exists() else 'write'}: {out / rel}")
+        return "previewed", "", 0
+    for rel, content in files.items():
+        target = long_path(out / rel)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        partial = target.with_name(f".{target.name}.partial-{stamp()}")
+        if isinstance(content, bytes):
+            partial.write_bytes(content)
+        else:
+            with partial.open("w", encoding="utf-8", newline="\n") as handle:
+                handle.write(content)
+        os.replace(partial, target)
+        ui.ok(f"Wrote: {out / rel}")
+    if pdf.is_file() and pdf != out / kept:
+        destination = out / kept
+        if destination.exists():
+            ui.warn(f"{destination} already exists; {pdf} is left where it is.")
+        else:
+            destination.parent.mkdir(exist_ok=True)
+            move(pdf, destination)
+            ui.ok(f"Moved: {pdf} -> {destination}")
+    if cache:
+        long_path(cache).unlink()
+    if (out / "corrections.yaml").is_file():
+        ui.warn(f"{stem} has a corrections.yaml: run `python tools/base/build.py lite {stem}` "
+                "so its SI corrections are applied.")
+    ui.summary(f"Converted SI of {stem}", [("Pages", conv.pages), ("Figures", len(conv.images)),
+                                           (lite, human_size(len(files[lite].encode("utf-8"))))])
+    return "converted", f"SI -> {out}", 0
 
 
 def finish(pdf, out, args, ui, doc, raw):

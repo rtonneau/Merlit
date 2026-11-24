@@ -377,11 +377,14 @@ def _load_converter():
     return module, mdtrim
 
 
-def lite_text(doc):
-    """The .lite.md text of an OCR response (with page markers) and the converter's warnings."""
+def lite_text(doc, si=False):
+    """The .lite.md text of an OCR response (with page markers) and the converter's warnings.
+
+    With si, the response is a supplement's: its figures get the converter's si- prefix, as in
+    `mistral-ocr --si`, so they never share a name with the main text's."""
     converter, mdtrim = _load_converter()
     ui = _Quiet()
-    conv = converter.convert(doc, ui)
+    conv = converter.convert(converter.prefix_si_images(doc) if si else doc, ui)
     return mdtrim.trim(conv.markdown)[0], ui.warnings
 
 
@@ -560,7 +563,7 @@ def corrected_lite(root, folder, local_only=False, si=False):
     source = ocr_json_path(root, folder, local_only, si)
     if source is None:
         return None
-    raw, warnings = lite_text(json.loads(source.read_text(encoding="utf-8")))
+    raw, warnings = lite_text(json.loads(source.read_text(encoding="utf-8")), si)
     corrections, errors = load_corrections(Path(root) / PAPERS_DIR / folder)
     if errors:
         return [raw], errors, warnings
