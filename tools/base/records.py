@@ -50,8 +50,8 @@ Common fields of a record:
               whose page markers `page` and `verified.page` then refer to).
     figure    optional. `{name: "Fig. 35", file: "fig-35.json"}`: the record is one point read
               off a curve of that figure (digitised). `name` is non-empty text, `file` the name
-              of a .json file (no directory part) in the paper's `digitised/` folder. Only the
-              shape is validated here; the file itself is not read. Put the x value of the point
+              of a .json file (no directory part) in the paper's `digitised/` folder. This module validates
+              only the shape; check.py also reads the file (see digitise.py). Put the x value of the point
               in a condition (`dose`, `time`, `dpp`, ...) and the read-off uncertainty in `note`.
     verified  optional. `{date: YYYY-MM-DD, page: N}`: checked against the PDF on that date,
               on PDF page N (also a marker page). Absent = unverified OCR extraction.

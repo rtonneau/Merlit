@@ -1,0 +1,42 @@
+{
+  "version": [4, 2],
+  "axesColl": [
+    {
+      "name": "XY",
+      "type": "XYAxes",
+      "calibrationPoints": [
+        {"px": 100, "py": 400, "dx": "0", "dy": "0"},
+        {"px": 500, "py": 400, "dx": "10", "dy": "0"},
+        {"px": 100, "py": 400, "dx": "0", "dy": "0"},
+        {"px": 100, "py": 100, "dx": "0", "dy": "5"}
+      ]
+    }
+  ],
+  "datasetColl": [
+    {
+      "name": "OH",
+      "axesName": "XY",
+      "metadata": {},
+      "data": [
+        {"x": 100.0, "y": 380.5, "value": [0, 0.3]},
+        {"x": 300.2, "y": 250.1, "value": [4.2341567, 2.7183]},
+        {"x": 500.0, "y": 150.9, "value": [10, 4.5]}
+      ]
+    },
+    {
+      "name": "H2O2",
+      "axesName": "XY",
+      "metadata": {},
+      "data": [
+        {"x": 200.0, "y": 300.0, "value": [2, 1.1]}
+      ]
+    },
+    {
+      "name": "Unused",
+      "axesName": "XY",
+      "metadata": {},
+      "data": []
+    }
+  ],
+  "measurementColl": []
+}

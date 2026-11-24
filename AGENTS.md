@@ -22,6 +22,7 @@ papers/
     <folder>.si.lite.md       optional: the paper's supplement (SI) text, with its own page markers
     corrections.yaml          optional: confirmed OCR errors (main text and SI), re-applied on every rebuild
     records.yaml              optional: the paper's numbers as page-anchored records (see Records)
+    digitised/                optional: WebPlotDigitizer project exports (<figure>.json) behind the digitised records (see Records)
     assets/                   figures (img-*.jpeg), references.md, references.bib, ocr.json (ocr.si.json for the SI)
     not_to_use/               full .md: open only to verify (the PDFs, main and SI, are in the PDF store)
 notes/                        dated drafts and comparisons written by agents
@@ -122,7 +123,8 @@ bibliography), not the paper itself; use them to follow a citation trail.
 ## Writing into the base
 
 Agents write only these: `card.md` (including its `## Known issues` section),
-a paper's `corrections.yaml` and `records.yaml`, and `notes/`.
+a paper's `corrections.yaml` and `records.yaml`, its `digitised/` folder (only through
+`python tools/base/digitise.py`, see Records), and `notes/`.
 `INDEX.md` and `library.bib` are generated from the cards: never edit them by
 hand. After changing a card, run `python tools/base/build.py index` and
 `python tools/base/build.py bib`; `tools/base/check.py` fails when either
@@ -187,8 +189,20 @@ docstring of `tools/base/records.py`; stdlib parser, a strict YAML subset):
 - Optional `source: main | si` (default `main`): `si` says the value is in the paper's supplement, so
   `page` is a page of the SI text. Optional `figure: {name: "Fig. 35", file: "fig-35.json"}` marks a
   digitised record: one point read off a curve of that figure, `file` the name of a .json file in the
-  paper's `digitised/` folder (only its shape is validated by the schema); the x value goes in a condition
-  (`dose`, `time`, `dpp`, ...), the read-off uncertainty in `note`.
+  paper's `digitised/` folder; the x value goes in a condition (`dose`, `time`, `dpp`, ...), the
+  read-off uncertainty in `note`.
+- Digitised records: the user digitises a curve in WebPlotDigitizer and exports the project as JSON
+  (File > Export JSON, with the axes calibrated). `python tools/base/digitise.py <folder> <figure.json> --page N
+  --type gvalue|rate|beam --x <condition> --x-unit U --y-unit U [--figure "Fig. 35"] [--source si] [--dataset NAME]
+  [--species|--reaction|--particle TEXT] [--note TEXT]` copies the export to `papers/<folder>/digitised/<figure>.json`
+  (tracked in git, never edited by hand) and appends one record per curve point (next free IDs, `figure`, x in the
+  named condition, y in the type's quantity, no `verified`); it refuses a file without axis calibration, repeating
+  an import adds nothing, and the format subset it reads is in the `digitise.py` docstring. `check.py` fails a
+  digitised record whose file is missing under `digitised/` or holds no point with the record's value and x
+  condition (relative tolerance 1e-6, the import copies the numbers). For a digitised record `verified` means
+  a human compared the WPD calibration overlay (axis points, then the curve) with the figure on the PDF page
+  and found them to agree, within the read-off uncertainty stated in `note`; the importer never sets it, and an
+  agent never sets it from the JSON alone.
 - A quantity is `{value: <number>, unit: <text>}` in the paper's own units, no conversion.
   Optional conditions, each a quantity: `dose`, `dose_rate`, `dpp`, `pulse_length`,
   `frequency`, `o2`, `ph`, `temperature`, `time`. A qualifier or range goes in `note`.

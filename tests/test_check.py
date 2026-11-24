@@ -271,7 +271,8 @@ def test_v2_source_and_figure_fields_are_validated(root):
     put_records(root, V2_RECORD)
     assert record_errors(root) == []
     put_records(root, V2_RECORD + "    source: main\n    figure: {name: \"Fig. 1\", file: \"fig-1.json\"}\n")
-    assert record_errors(root) == []
+    # the shape is fine; reading the file is test_digitise.py's business
+    assert [e for e in record_errors(root) if "missing file digitised/fig-1.json" not in e] == []
     put_records(root, V2_RECORD + "    source: appendix\n")
     assert any("unknown source 'appendix'" in e for e in record_errors(root))
     put_records(root, V2_RECORD + "    figure: {name: \"Fig. 1\", file: \"a/fig-1.json\"}\n")

@@ -21,7 +21,9 @@ tracked by git, so they run on a machine that has it. Without it the check falls
 back to a heuristic on the committed text (right text on the page, wrong text
 gone) that cannot see ambiguity. A paper's records.yaml (see records.py) must parse and follow
 schema v2: every record id unique and made of the card key, the record type and a number, every
-`page` (and `verified` page) one of the .lite.md's page markers (the SI text's, for a `source: si` record). Every ROOT/tasks/*.md except README.md is a
+`page` (and `verified` page) one of the .lite.md's page markers (the SI text's, for a `source: si` record).
+A digitised record (one with a `figure`) needs its file in the paper's `digitised/` folder (a WebPlotDigitizer
+export, see digitise.py) and a point of that file matching its value and condition (relative tolerance 1e-6). Every ROOT/tasks/*.md except README.md is a
 task and must follow the format in tasks/README.md; likewise ROOT/issues/*.md
 (issues/README.md). Every ROOT/synthesis/*.md except README.md is a synthesis page; each `[@...]`
 citation must follow synthesis/README.md (record IDs exist, unverified records are marked, PDF pages
@@ -210,7 +212,7 @@ def marker_pages(lite):
 
 def records_errors(folder, key):
     """Errors for a paper's records.yaml: unparsable, off schema v2, or anchored on a page the
-    .lite.md has no marker for. `key` is the card key (None when the card has none)."""
+    .lite.md has no marker for, or digitised from a missing or non-matching digitised/ file. `key` is the card key (None when the card has none)."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import records
     doc, errors = records.load_records(folder)
@@ -223,6 +225,9 @@ def records_errors(folder, key):
         si = folder / f"{folder.name}.si.lite.md"
         si_pages = marker_pages(si) if si.is_file() else set()  # no SI text: no page is valid
         errors = [f"{path}: {e}" for e in records.validate_records(doc, key, pages, si_pages)]
+        if not errors:
+            import digitise
+            errors = [f"{path}: {e}" for e in digitise.digitised_errors(folder, doc)]
     return [Failure(e, folder.name, "records") for e in errors]
 
 
