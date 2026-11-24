@@ -13,3 +13,8 @@ ocr.si.json
 
 # Python bytecode
 __pycache__/
+
+# Dashboard build outputs
+node_modules/
+dist/
+target/
