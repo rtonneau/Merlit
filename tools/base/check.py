@@ -16,7 +16,9 @@ on its page, so no ambiguous or unmatched entry; .lite.md equal to the rebuild
 with the corrections) need the paper's local assets/ocr.json, which is not
 tracked by git, so they run on a machine that has it. Without it the check falls
 back to a heuristic on the committed text (right text on the page, wrong text
-gone) that cannot see ambiguity. Every ROOT/tasks/*.md except README.md is a
+gone) that cannot see ambiguity. A paper's records.yaml (see records.py) must parse and follow
+schema v1: every record id unique and made of the card key, the record type and a number, every
+`page` (and `verified` page) one of the .lite.md's page markers. Every ROOT/tasks/*.md except README.md is a
 task and must follow the format in tasks/README.md; likewise ROOT/issues/*.md
 (issues/README.md). Exit 0 when clean, 1 otherwise.
 
@@ -166,6 +168,28 @@ def marker_errors(lite):
     if not found and not errors:
         errors.append(f"{lite}: no page markers; run `python tools/base/build.py lite <folder>`")
     return errors
+
+
+def marker_pages(lite):
+    """The set of page numbers the markers of a .lite.md announce."""
+    text = lite.read_text(encoding="utf-8")
+    return {int(m.group(1)) for line in text.splitlines() if (m := MARKER_RE.match(line))}
+
+
+def records_errors(folder, key):
+    """Errors for a paper's records.yaml: unparsable, off schema v1, or anchored on a page the
+    .lite.md has no marker for. `key` is the card key (None when the card has none)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import records
+    doc, errors = records.load_records(folder)
+    if doc is None:
+        return []
+    path = folder / records.RECORDS_NAME
+    if not errors:
+        lite = folder / f"{folder.name}.lite.md"
+        pages = marker_pages(lite) if lite.is_file() else None
+        errors = [f"{path}: {e}" for e in records.validate_records(doc, key, pages)]
+    return [Failure(e, folder.name, "records") for e in errors]
 
 
 def correction_errors(root, folder):
@@ -356,6 +380,7 @@ def check(root):
         else:
             errors.extend(tagged(marker_errors(lite), folder.name, "markers"))
         errors.extend(correction_errors(root, folder))
+        errors.extend(records_errors(folder, fm.get("key") if fm else None))
         if not (folder / "assets").is_dir():
             errors.append(Failure(f"{folder / 'assets'}: missing assets/ directory", folder.name, "assets"))
     errors.extend(task_errors(root))

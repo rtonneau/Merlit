@@ -20,6 +20,7 @@ papers/
     card.md                   summary card (frontmatter incl. `topic:`, findings, methods, numbers, known issues)
     <stem>.lite.md            the paper's body text: the file to read
     corrections.yaml          optional: confirmed OCR errors, re-applied on every rebuild
+    records.yaml              optional: the paper's numbers as page-anchored records (see Records)
     assets/                   figures (img-*.jpeg), references.md, references.bib, ocr.json
     not_to_use/               full .md: open only to verify (the PDF is in the PDF store)
 notes/                        syntheses, comparisons, drafts written by agents
@@ -104,7 +105,7 @@ bibliography), not the paper itself; use them to follow a citation trail.
 ## Writing into the base
 
 Agents write only these: `card.md` (including its `## Known issues` section),
-a paper's `corrections.yaml`, and `notes/`.
+a paper's `corrections.yaml` and `records.yaml`, and `notes/`.
 `INDEX.md` and `library.bib` are generated from the cards: never edit them by
 hand. After changing a card, run `python tools/base/build.py index` and
 `python tools/base/build.py bib`; `tools/base/check.py` fails when either
@@ -140,6 +141,31 @@ which re-applies the paper's `corrections.yaml`.
   quoted text, the PDF page, and why it is wrong. Cite it with that caveat.
 
 `notes/` file names: `YYYY-MM-DD_<topic>_<subject>.md`, each citing with `[@Key]`.
+
+## Records
+
+`papers/<folder>/records.yaml` holds the numbers a paper reports as structured records, so
+they can be queried and traced to a PDF page. Schema v1 (full spec and field lists in the
+docstring of `tools/base/records.py`; stdlib parser, a strict YAML subset):
+
+- Top level: `schema_version: 1` and `records:` (a list).
+- Four types: `rate` (reaction `A + B -> C` + rate constant `k`), `gvalue` (species + `g`),
+  `beam` (particle, optional `energy`), `finding` (one-sentence statement).
+- Every record has `id: <Key>#<type>-<N>` (e.g. `Chappuis_2024#rate-3`; Key = the card
+  key, N counts per paper and type), `type`, and a required `page` (PDF page index: the
+  `.lite.md` must have that `<!-- page N -->` marker).
+- A quantity is `{value: <number>, unit: <text>}` in the paper's own units, no conversion.
+  Optional conditions, each a quantity: `dose`, `dose_rate`, `dpp`, `pulse_length`,
+  `frequency`, `o2`, `ph`, `temperature`, `time`. A qualifier or range goes in `note`.
+- `verified: {date: YYYY-MM-DD, page: N}` is set only after the value was checked against
+  the PDF; absent means an unverified OCR extraction. Never set it from the OCR text alone.
+- An ID is never reused: a retired record keeps its number, a new one takes the next.
+  `check.py` cannot see history, so keep to this when editing; it only rejects duplicates
+  and malformed records.
+- A value the authors printed wrong is recorded as printed and flagged in `note` and the
+  card's `## Known issues`, as for any paper error.
+
+`python tools/base/check.py` validates every `records.yaml` (schema, version, IDs, pages).
 
 ## Adding papers
 

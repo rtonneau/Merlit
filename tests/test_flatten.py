@@ -311,7 +311,7 @@ def test_hook_blocks_a_commit_that_breaks_the_base(tmp_path):
     repo = tmp_path / "repo"
     shutil.copytree(FIXTURE, repo, ignore=shutil.ignore_patterns("ocr.json"))
     (repo / "tools" / "base").mkdir(parents=True)
-    for tool in ("check.py", "build.py"):
+    for tool in ("check.py", "build.py", "records.py"):
         shutil.copy(BASE_TOOLS / tool, repo / "tools" / "base" / tool)
     shutil.copy(TESTS.parent / "AGENTS.md", repo / "AGENTS.md")
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
