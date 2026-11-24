@@ -27,6 +27,8 @@ notes/                        syntheses, comparisons, drafts written by agents
 tasks/                        agent task files (frontmatter + prompt); format in tasks/README.md
 issues/                       problems agents file for the user to rule on; format in issues/README.md
 library.bib                   BibTeX of the papers in this base, one entry per paper
+records.sqlite                all records.yaml as a SQLite database (generated, binary)
+records.sql                   the same database as sorted SQL text (generated)
 ```
 
 `python tools/base/check.py` validates this layout and every card. A git
@@ -166,6 +168,21 @@ docstring of `tools/base/records.py`; stdlib parser, a strict YAML subset):
   card's `## Known issues`, as for any paper error.
 
 `python tools/base/check.py` validates every `records.yaml` (schema, version, IDs, pages).
+
+`records.sqlite` and `records.sql` at the repository root are generated from all the
+`records.yaml` files: never edit them by hand. After changing a `records.yaml`, run
+`python tools/base/build.py db` and commit both files. Tables: `records` (one row per record:
+`id`, `paper` = card key, `type`, `num`, `page`, the type's text field (`reaction`, `species`,
+`particle` or `statement`), `verified_date`, `verified_page`, `note`), `quantities` (the
+`k`, `g`, `energy` of a record: `record_id`, `name`, `value`, `unit`) and `conditions` (the
+condition quantities, same columns). Rows are sorted by paper, type, number; there are no
+timestamps, so two runs write the same bytes. `records.sql` is a text dump written by an ordered
+writer in `records.py` (the schema, then one INSERT per row) and gives readable diffs. Query
+the database with, for example,
+`sqlite3 records.sqlite "SELECT r.id, q.value, q.unit FROM records r JOIN quantities q ON q.record_id = r.id WHERE r.reaction LIKE '%O2%'"`.
+`check.py` fails when `records.sql` differs from a fresh dump, or when the content of
+`records.sqlite` does (its header bytes depend on the SQLite version, so it is compared through
+the same dump, not byte for byte). It needs Python 3.11 or later (`sqlite3.Connection.serialize`).
 
 ## Adding papers
 

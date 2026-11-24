@@ -18,6 +18,7 @@ def load(name):
 
 records = load("records")
 check = load("check")
+build = load("build")
 
 FOLDER = "2099_Testauthor_synthetic_paper"
 PAPER = f"papers/{FOLDER}"
@@ -277,6 +278,7 @@ def test_check_ignores_a_paper_without_records(root):
 
 def test_check_accepts_valid_records(root):
     put(root, VALID)
+    assert build.db_main(root) == 0  # check.py also wants the generated records.sql / records.sqlite
     assert check.check(root)[0] == []
 
 
