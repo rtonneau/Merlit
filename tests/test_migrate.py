@@ -60,7 +60,9 @@ def test_canonical_writer_round_trips_the_pilot_files():
         assert records.plain_doc(again) == records.plain_doc(doc)
         assert records.dump_records(again) == text
         assert records.validate_records(again) == []
-        assert "#" not in text.replace("#rate", "").replace("#gvalue", "").replace("#beam", "").replace("#finding", "")
+        for kind in records.TYPES:
+            text = text.replace(f"#{kind}-", "")
+        assert "#" not in text
 
 
 def test_writer_orders_keys_and_quotes_strings():

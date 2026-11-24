@@ -37,12 +37,12 @@ Top level: `schema_version: 2` (required, an integer) and `records:` (required, 
 
 Common fields of a record:
     id        required. `<Key>#<type>-<N>`: Key is the card key of the paper, type one of the
-              four types, N a positive integer without leading zeros ("Chappuis_2024#rate-3").
+              five types, N a positive integer without leading zeros ("Chappuis_2024#rate-3").
               N counts per paper and per type. An ID is never reused: a retired record keeps
               its number and a new record takes the next one, because syntheses and other
               papers cite IDs. (check.py sees only the current file, so it cannot enforce
               this; it only rejects a duplicate ID inside one file.)
-    type      required. rate | gvalue | beam | finding. Must match the type inside the id.
+    type      required. rate | gvalue | beam | amount | finding. Must match the type inside the id.
     page      required. PDF page index (integer >= 1, as in the page markers) that holds the
               value; check.py requires a `<!-- page N -->` marker with that N in the .lite.md
               (in the SI text when `source` is si).
@@ -50,7 +50,7 @@ Common fields of a record:
               whose page markers `page` and `verified.page` then refer to).
     figure    optional. `{name: "Fig. 35", file: "fig-35.json"}`: the record is one point read
               off a curve of that figure (digitised). `name` is non-empty text, `file` the name
-              of a .json file (no directory part) in the paper's `digitised/` folder. This module validates
+              of a .json or .csv file (no directory part) in the paper's `digitised/` folder. This module validates
               only the shape; check.py also reads the file (see digitise.py). Put the x value of the point
               in a condition (`dose`, `time`, `dpp`, ...) and the read-off uncertainty in `note`.
     verified  optional. `{date: YYYY-MM-DD, page: N}`: checked against the PDF on that date,
@@ -70,6 +70,9 @@ Fields per type (X = required, o = optional; all quantities are `{value, unit}`)
              X g         quantity: the G-value, e.g. {value: 2.7, unit: "molecules/100 eV"}
     beam     X particle  string, e.g. electron, proton
              o energy    quantity
+    amount   X species   string: the compound or species measured
+             X amount    quantity: how much of it, a mass, concentration or fraction in the
+                         paper's unit ("ng", "mg/L", "M", "%"), e.g. a point of a decay curve
     finding  X statement string: the paper's claim, one sentence
 Conditions, optional on every type, each a quantity (no other key is accepted):
     dose  dose_rate  dpp  pulse_length  frequency  o2  ph  temperature  time
@@ -93,7 +96,7 @@ from pathlib import Path
 
 SCHEMA_VERSION = 2
 RECORDS_NAME = "records.yaml"
-TYPES = ("rate", "gvalue", "beam", "finding")
+TYPES = ("rate", "gvalue", "beam", "amount", "finding")
 CONDITIONS = ("dose", "dose_rate", "dpp", "pulse_length", "frequency", "o2", "ph", "temperature", "time")
 SOURCES = ("main", "si")
 FIGURE_KEYS = ("name", "file")
@@ -103,10 +106,11 @@ FIELDS = {
     "rate": (("reaction", "k"), ()),
     "gvalue": (("species", "g"), ()),
     "beam": (("particle",), ("energy",)),
+    "amount": (("species", "amount"), ()),
     "finding": (("statement",), ()),
 }
 STRING_KEYS = ("reaction", "species", "particle", "statement", "note")
-QUANTITY_KEYS = ("k", "g", "energy") + CONDITIONS
+QUANTITY_KEYS = ("k", "g", "energy", "amount") + CONDITIONS
 ID_RE = re.compile(r"^([^#\s]+)#([a-z]+)-([1-9]\d*)$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -375,9 +379,9 @@ def _figure_error(v):
     if not isinstance(v["name"], str) or not v["name"].strip():
         return "figure name must be non-empty text"
     f = v["file"]
-    if (not isinstance(f, str) or not f.endswith(".json") or f.startswith(".")
+    if (not isinstance(f, str) or not f.endswith((".json", ".csv")) or f.startswith(".")
             or "/" in f or "\\" in f):
-        return "figure file must be the name of a .json file in digitised/ (no directory part)"
+        return "figure file must be the name of a .json or .csv file in digitised/ (no directory part)"
     return None
 
 
@@ -609,7 +613,7 @@ CREATE TABLE conditions (
 RECORD_COLUMNS = ("id", "paper", "type", "num", "page", "source", "figure_name", "figure_file", "reaction", "species", "particle", "statement",
                   "verified_date", "verified_page", "note")
 CHILD_COLUMNS = ("record_id", "name", "value", "unit")
-CHILD_TABLES = (("quantities", ("k", "g", "energy")), ("conditions", CONDITIONS))
+CHILD_TABLES = (("quantities", ("k", "g", "energy", "amount")), ("conditions", CONDITIONS))
 _ORDER = "r.paper, r.type, r.num"
 
 

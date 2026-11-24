@@ -225,11 +225,11 @@ def test_figure_shape():
         ('"Fig. 35"', "figure must be"),
         ('{name: "", file: "fig-35.json"}', "figure name must be non-empty text"),
         ('{name: 35, file: "fig-35.json"}', "figure name must be non-empty text"),
-        ('{name: "Fig. 35", file: "fig-35.csv"}', "figure file must be the name of a .json file"),
-        ('{name: "Fig. 35", file: "digitised/fig-35.json"}', "figure file must be the name of a .json file"),
-        ('{name: "Fig. 35", file: "..\\fig-35.json"}', "figure file must be the name of a .json file"),
-        ('{name: "Fig. 35", file: ".json"}', "figure file must be the name of a .json file"),
-        ('{name: "Fig. 35", file: 35}', "figure file must be the name of a .json file"),
+        ('{name: "Fig. 35", file: "fig-35.txt"}', "figure file must be the name of a .json or .csv file"),
+        ('{name: "Fig. 35", file: "digitised/fig-35.json"}', "figure file must be the name of a .json or .csv file"),
+        ('{name: "Fig. 35", file: "..\\fig-35.json"}', "figure file must be the name of a .json or .csv file"),
+        ('{name: "Fig. 35", file: ".json"}', "figure file must be the name of a .json or .csv file"),
+        ('{name: "Fig. 35", file: 35}', "figure file must be the name of a .json or .csv file"),
     ]:
         assert_error(problems(one(figure=bad)), "line 8:", needle)
 
@@ -371,3 +371,10 @@ def test_check_paper_filter_keeps_record_errors(root):
     put(root, "records: []\n")
     errors = [e for e in check.check(root)[0] if e.paper == FOLDER]
     assert any("missing 'schema_version'" in e for e in errors)
+
+
+def test_amount_type_needs_species_and_amount():
+    amount = dict(id="Testauthor_2099#amount-1", type="amount", reaction=None, k=None)
+    assert problems(one(**amount, species='"PFOS"', amount="{value: 3853.4, unit: ng}", dose="{value: 0, unit: kGy}")) == []
+    assert_error(problems(one(**amount, species='"PFOS"')), "amount")
+    assert_error(problems(one(**amount, amount="{value: 1, unit: ng}")), "species")

@@ -22,7 +22,7 @@ papers/
     <folder>.si.lite.md       optional: the paper's supplement (SI) text, with its own page markers
     corrections.yaml          optional: confirmed OCR errors (main text and SI), re-applied on every rebuild
     records.yaml              optional: the paper's numbers as page-anchored records (see Records)
-    digitised/                optional: WebPlotDigitizer project exports (<figure>.json) behind the digitised records (see Records)
+    digitised/                optional: WebPlotDigitizer exports (<figure>.json or .csv) behind the digitised records (see Records)
     assets/                   figures (img-*.jpeg), references.md, references.bib, ocr.json (ocr.si.json for the SI)
     not_to_use/               full .md: open only to verify (the PDFs, main and SI, are in the PDF store)
 notes/                        dated drafts and comparisons written by agents
@@ -181,25 +181,28 @@ docstring of `tools/base/records.py`; stdlib parser, a strict YAML subset):
 
 - Top level: `schema_version: 2` and `records:` (a list). A v1 file is refused; `python tools/base/build.py migrate`
   upgrades every `records.yaml` to the current version (and rewrites it canonically: comments are lost).
-- Four types: `rate` (reaction `A + B -> C` + rate constant `k`), `gvalue` (species + `g`),
-  `beam` (particle, optional `energy`), `finding` (one-sentence statement).
+- Five types: `rate` (reaction `A + B -> C` + rate constant `k`), `gvalue` (species + `g`),
+  `beam` (particle, optional `energy`), `amount` (species + `amount`: a mass, concentration or
+  fraction, e.g. a point of a decay curve), `finding` (one-sentence statement).
 - Every record has `id: <Key>#<type>-<N>` (e.g. `Chappuis_2024#rate-3`; Key = the card
   key, N counts per paper and type), `type`, and a required `page` (PDF page index: the
   `.lite.md` must have that `<!-- page N -->` marker).
 - Optional `source: main | si` (default `main`): `si` says the value is in the paper's supplement, so
   `page` is a page of the SI text. Optional `figure: {name: "Fig. 35", file: "fig-35.json"}` marks a
-  digitised record: one point read off a curve of that figure, `file` the name of a .json file in the
+  digitised record: one point read off a curve of that figure, `file` the name of a .json or .csv file in the
   paper's `digitised/` folder; the x value goes in a condition (`dose`, `time`, `dpp`, ...), the
   read-off uncertainty in `note`.
 - Digitised records: the user digitises a curve in WebPlotDigitizer and exports the project as JSON
-  (File > Export JSON, with the axes calibrated). `python tools/base/digitise.py <folder> <figure.json> --page N
-  --type gvalue|rate|beam --x <condition> --x-unit U --y-unit U [--figure "Fig. 35"] [--source si] [--dataset NAME]
-  [--species|--reaction|--particle TEXT] [--note TEXT]` copies the export to `papers/<folder>/digitised/<figure>.json`
+  (File > Export JSON, with the axes calibrated; preferred) or the datasets as CSV (then also keep the WPD
+  project file, the calibration evidence, next to it). `python tools/base/digitise.py <folder> <figure.json|.csv> --page N
+  --type gvalue|rate|beam|amount --x <condition> --x-unit U --y-unit U [--figure "Fig. 35"] [--source si] [--dataset NAME]
+  [--species|--reaction|--particle TEXT] [--note TEXT] [--snap-x X]...` copies the export to `papers/<folder>/digitised/<figure>.json|.csv`
   (tracked in git, never edited by hand) and appends one record per curve point (next free IDs, `figure`, x in the
   named condition, y in the type's quantity, no `verified`); it refuses a file without axis calibration, repeating
-  an import adds nothing, and the format subset it reads is in the `digitise.py` docstring. `check.py` fails a
+  an import adds nothing, `--snap-x 0` records at 0 a point the calibration put
+  near it (within 1 % of the x range, noted in `note`), and the format subset it reads is in the `digitise.py` docstring. `check.py` fails a
   digitised record whose file is missing under `digitised/` or holds no point with the record's value and x
-  condition (relative tolerance 1e-6, the import copies the numbers). For a digitised record `verified` means
+  condition (relative tolerance 1e-6 on the value; x the same or within 1 % of the file's x range). For a digitised record `verified` means
   a human compared the WPD calibration overlay (axis points, then the curve) with the figure on the PDF page
   and found them to agree, within the read-off uncertainty stated in `note`; the importer never sets it, and an
   agent never sets it from the JSON alone.
@@ -222,7 +225,7 @@ docstring of `tools/base/records.py`; stdlib parser, a strict YAML subset):
 `id`, `paper` = card key, `type`, `num`, `page`, `source` (`main` or `si`), `figure_name` and
 `figure_file` (NULL unless digitised), the type's text field (`reaction`, `species`,
 `particle` or `statement`), `verified_date`, `verified_page`, `note`), `quantities` (the
-`k`, `g`, `energy` of a record: `record_id`, `name`, `value`, `unit`) and `conditions` (the
+`k`, `g`, `energy`, `amount` of a record: `record_id`, `name`, `value`, `unit`) and `conditions` (the
 condition quantities, same columns). Rows are sorted by paper, type, number; there are no
 timestamps, so two runs write the same bytes. `records.sql` is a text dump written by an ordered
 writer in `records.py` (the schema, then one INSERT per row) and gives readable diffs. Query

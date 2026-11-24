@@ -188,7 +188,7 @@ def test_check_fails_when_no_point_matches(root):
     path = paper(root) / "digitised" / "fig-1.json"
     doc = json.loads(path.read_text(encoding="utf-8"))
     doc["datasetColl"][0]["data"][1]["value"] = [4.2341567, 2.72]  # y moved
-    doc["datasetColl"][0]["data"][2]["value"] = [10.01, 4.5]  # x moved
+    doc["datasetColl"][0]["data"][2]["value"] = [10.5, 4.5]  # x moved beyond 1 % of the x range
     path.write_text(json.dumps(doc), encoding="utf-8")
     errors = check_errors(root)
     assert len(errors) == 2
@@ -196,14 +196,14 @@ def test_check_fails_when_no_point_matches(root):
     assert "gvalue-3" in errors[1]
 
 
-def test_check_tolerance_is_relative_1e_6(root):
+def test_check_y_tolerance_is_relative_1e_6(root):
     assert run(root, "--dataset", "OH") == 0
     path = paper(root) / "digitised" / "fig-1.json"
     doc = json.loads(path.read_text(encoding="utf-8"))
     doc["datasetColl"][0]["data"][1]["value"] = [4.2341567 * (1 + 5e-7), 2.7183 * (1 - 5e-7)]
     path.write_text(json.dumps(doc), encoding="utf-8")
     assert check_errors(root) == []
-    doc["datasetColl"][0]["data"][1]["value"] = [4.2341567 * (1 + 5e-6), 2.7183]
+    doc["datasetColl"][0]["data"][1]["value"] = [4.2341567, 2.7183 * (1 + 5e-6)]
     path.write_text(json.dumps(doc), encoding="utf-8")
     assert len(check_errors(root)) == 1
 
@@ -240,3 +240,78 @@ def test_records_without_figure_are_not_looked_up(root):
         "schema_version: 2\nrecords:\n  - id: Testauthor_2099#finding-1\n    type: finding\n    page: 2\n"
         "    statement: \"A claim.\"\n", encoding="utf-8")
     assert check_errors(root) == []
+
+
+CSV = "PFOS,,PFBS,\nX,Y,X,Y\n-2.6,3853.4,-2.6,53.6\n498.0,1955.3,499.3,63.0\n2000.0,466.6,,\n"
+
+
+def write_csv(tmp_path, text=CSV, name="fig-35.csv"):
+    path = tmp_path / name
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_read_wpd_csv_returns_points_per_dataset():
+    assert digitise.read_wpd_csv("﻿" + CSV) == {
+        "PFOS": [(-2.6, 3853.4), (498.0, 1955.3), (2000.0, 466.6)], "PFBS": [(-2.6, 53.6), (499.3, 63.0)]}
+    assert digitise.read_wpd_csv("A,,B,,\nX,Y,X,Y,\n1,2,,,\n") == {"A": [(1, 2)]}  # trailing comma, empty B
+
+
+@pytest.mark.parametrize("text, message", [
+    ("A,\n", "needs a row of dataset names"),
+    ("A,B\nX,Y\n1,2\n", "each dataset name sits above its X column"),
+    (",,A,\nX,Y,X,Y\n", "each dataset name sits above its X column"),
+    ("A,\nY,X\n1,2\n", "must read X, Y"),
+    ("A,,A,\nX,Y,X,Y\n", "two datasets are named 'A'"),
+    ("A,\nX,Y\n1,\n", "must both be numbers"),
+    ("A,\nX,Y\n1,inf\n", "must be finite"),
+    ("A,,\nX,Y,\n1,2,3\n", "two columns"),
+])
+def test_read_wpd_csv_rejects(text, message):
+    with pytest.raises(digitise.DigitiseError, match=message):
+        digitise.read_wpd_csv(text)
+
+
+def amount_args(root, path, *extra):
+    return digitise.main(["digitise.py", FOLDER, str(path), "--page", "2", "--type", "amount", "--x", "dose",
+                          "--x-unit", "kGy", "--y-unit", "ng", "--figure", "Fig. 35", "--root", str(root)] + list(extra))
+
+
+def test_csv_import_writes_amount_records(root, tmp_path):
+    src = write_csv(tmp_path)
+    assert amount_args(root, src) == 0
+    recs = records_of(root)
+    assert [r["id"] for r in recs] == [f"{KEY}#amount-{n}" for n in range(1, 6)]
+    assert recs[0]["species"] == "PFOS" and recs[0]["amount"] == {"value": 3853.4, "unit": "ng"}
+    assert recs[0]["dose"] == {"value": -2.6, "unit": "kGy"} and "note" not in recs[0]
+    assert recs[0]["figure"] == {"name": "Fig. 35", "file": "fig-35.csv"}
+    assert (paper(root) / "digitised" / "fig-35.csv").read_bytes() == src.read_bytes()
+    assert check_errors(root) == []
+
+
+def test_snap_x_moves_near_points_and_notes_it(root, tmp_path):
+    assert amount_args(root, write_csv(tmp_path), "--snap-x", "0", "--snap-x", "500", "--note", "PA water") == 0
+    recs = records_of(root)
+    assert [r["dose"]["value"] for r in recs] == [0, 500, 2000, 0, 500]  # 499.3 is within 1 % of 2002.6
+    assert recs[0]["note"] == "PA water; dose read as -2.6 kGy, snapped to 0"
+    assert recs[2]["note"] == "PA water"
+    assert check_errors(root) == []
+    assert amount_args(root, write_csv(tmp_path), "--snap-x", "0", "--snap-x", "500") == 0  # repeat: nothing added
+    assert len(records_of(root)) == 5
+
+
+def test_snap_x_leaves_far_points_and_check_rejects_a_far_x(root, tmp_path):
+    assert amount_args(root, write_csv(tmp_path), "--snap-x", "100") == 0
+    recs = records_of(root)
+    assert [r["dose"]["value"] for r in recs][:2] == [-2.6, 498.0]
+    path = paper(root) / "records.yaml"
+    doc = records.plain_doc(records.load_records(paper(root))[0])
+    doc["records"][1]["dose"]["value"] = 520
+    path.write_text(records.dump_records(doc), encoding="utf-8")
+    errors = check_errors(root)
+    assert len(errors) == 1 and "amount-2" in errors[0]
+
+
+def test_csv_name_rules(root, tmp_path, capsys):
+    assert amount_args(root, write_csv(tmp_path, name="fig 35.csv")) == 1
+    assert "plain name ending in .json or .csv" in capsys.readouterr().out
