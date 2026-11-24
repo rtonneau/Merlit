@@ -1603,7 +1603,7 @@ def test_check_py_new_ignores_a_folder_left_with_only_ignored_files(repo, capsys
 
 SECOND = "2099_Second_synthetic_paper"
 PAGE = "synthesis/UHDR_test-question.md"
-RECORDS = ("schema_version: 1\nrecords:\n  - id: Testauthor_2099#finding-1\n    type: finding\n    page: 2\n"
+RECORDS = ("schema_version: 2\nrecords:\n  - id: Testauthor_2099#finding-1\n    type: finding\n    page: 2\n"
            "    statement: \"The fixture paper reports nothing.\"\n")
 
 

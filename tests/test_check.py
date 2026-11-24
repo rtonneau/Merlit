@@ -247,3 +247,32 @@ def test_paper_option_accepts_card_key(root, capsys):
     assert check.main(["check.py", str(root), "--paper", "Testauthor_2099"]) == 0
     assert check.main(["check.py", str(root), "--paper", "Nobody_1900"]) == 2
     assert "no paper folder or key" in capsys.readouterr().out
+
+
+V2_RECORD = ("schema_version: 2\nrecords:\n  - id: Testauthor_2099#finding-1\n    type: finding\n    page: 2\n"
+             "    statement: \"A claim.\"\n")
+
+
+def put_records(root, text):
+    (paper(root) / "records.yaml").write_bytes(text.encode("utf-8"))
+
+
+def record_errors(root):
+    return [str(e) for e in check.records_errors(paper(root), "Testauthor_2099")]
+
+
+def test_v1_records_are_refused_with_the_migrate_hint(root):
+    put_records(root, V2_RECORD.replace("schema_version: 2", "schema_version: 1"))
+    errors = record_errors(root)
+    assert len(errors) == 1 and "unsupported schema_version 1" in errors[0] and "build.py migrate" in errors[0]
+
+
+def test_v2_source_and_figure_fields_are_validated(root):
+    put_records(root, V2_RECORD)
+    assert record_errors(root) == []
+    put_records(root, V2_RECORD + "    source: main\n    figure: {name: \"Fig. 1\", file: \"fig-1.json\"}\n")
+    assert record_errors(root) == []
+    put_records(root, V2_RECORD + "    source: appendix\n")
+    assert any("unknown source 'appendix'" in e for e in record_errors(root))
+    put_records(root, V2_RECORD + "    figure: {name: \"Fig. 1\", file: \"a/fig-1.json\"}\n")
+    assert any("figure file must be" in e for e in record_errors(root))

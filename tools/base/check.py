@@ -18,7 +18,7 @@ with the corrections) need the paper's local assets/ocr.json, which is not
 tracked by git, so they run on a machine that has it. Without it the check falls
 back to a heuristic on the committed text (right text on the page, wrong text
 gone) that cannot see ambiguity. A paper's records.yaml (see records.py) must parse and follow
-schema v1: every record id unique and made of the card key, the record type and a number, every
+schema v2: every record id unique and made of the card key, the record type and a number, every
 `page` (and `verified` page) one of the .lite.md's page markers. Every ROOT/tasks/*.md except README.md is a
 task and must follow the format in tasks/README.md; likewise ROOT/issues/*.md
 (issues/README.md). Every ROOT/synthesis/*.md except README.md is a synthesis page; each `[@...]`
@@ -193,7 +193,7 @@ def marker_pages(lite):
 
 
 def records_errors(folder, key):
-    """Errors for a paper's records.yaml: unparsable, off schema v1, or anchored on a page the
+    """Errors for a paper's records.yaml: unparsable, off schema v2, or anchored on a page the
     .lite.md has no marker for. `key` is the card key (None when the card has none)."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import records

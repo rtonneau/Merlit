@@ -158,15 +158,21 @@ missing or wrong unverified mark. When a paper or record changes, update the pag
 ## Records
 
 `papers/<folder>/records.yaml` holds the numbers a paper reports as structured records, so
-they can be queried and traced to a PDF page. Schema v1 (full spec and field lists in the
+they can be queried and traced to a PDF page. Schema v2 (full spec and field lists in the
 docstring of `tools/base/records.py`; stdlib parser, a strict YAML subset):
 
-- Top level: `schema_version: 1` and `records:` (a list).
+- Top level: `schema_version: 2` and `records:` (a list). A v1 file is refused; `python tools/base/build.py migrate`
+  upgrades every `records.yaml` to the current version (and rewrites it canonically: comments are lost).
 - Four types: `rate` (reaction `A + B -> C` + rate constant `k`), `gvalue` (species + `g`),
   `beam` (particle, optional `energy`), `finding` (one-sentence statement).
 - Every record has `id: <Key>#<type>-<N>` (e.g. `Chappuis_2024#rate-3`; Key = the card
   key, N counts per paper and type), `type`, and a required `page` (PDF page index: the
   `.lite.md` must have that `<!-- page N -->` marker).
+- Optional `source: main | si` (default `main`): `si` says the value is in the paper's supplement, so
+  `page` is a page of the SI text. Optional `figure: {name: "Fig. 35", file: "fig-35.json"}` marks a
+  digitised record: one point read off a curve of that figure, `file` the name of a .json file in the
+  paper's `digitised/` folder (only its shape is validated by the schema); the x value goes in a condition
+  (`dose`, `time`, `dpp`, ...), the read-off uncertainty in `note`.
 - A quantity is `{value: <number>, unit: <text>}` in the paper's own units, no conversion.
   Optional conditions, each a quantity: `dose`, `dose_rate`, `dpp`, `pulse_length`,
   `frequency`, `o2`, `ph`, `temperature`, `time`. A qualifier or range goes in `note`.
@@ -183,7 +189,8 @@ docstring of `tools/base/records.py`; stdlib parser, a strict YAML subset):
 `records.sqlite` and `records.sql` at the repository root are generated from all the
 `records.yaml` files: never edit them by hand. After changing a `records.yaml`, run
 `python tools/base/build.py db` and commit both files. Tables: `records` (one row per record:
-`id`, `paper` = card key, `type`, `num`, `page`, the type's text field (`reaction`, `species`,
+`id`, `paper` = card key, `type`, `num`, `page`, `source` (`main` or `si`), `figure_name` and
+`figure_file` (NULL unless digitised), the type's text field (`reaction`, `species`,
 `particle` or `statement`), `verified_date`, `verified_page`, `note`), `quantities` (the
 `k`, `g`, `energy` of a record: `record_id`, `name`, `value`, `unit`) and `conditions` (the
 condition quantities, same columns). Rows are sorted by paper, type, number; there are no

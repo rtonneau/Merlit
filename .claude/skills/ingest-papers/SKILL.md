@@ -177,7 +177,7 @@ where the paper is silent) and every finding carries a section reference.
 ## 7. Extract records (unverified)
 
 For each new or backfilled paper, write `papers/<folder>/records.yaml`: the numbers the paper
-reports as structured records (schema v1: `AGENTS.md`, section Records, and the docstring of
+reports as structured records (schema v2: `AGENTS.md`, section Records, and the docstring of
 `tools/base/records.py`). Read the `.lite.md` and the card's "Numbers worth reusing" and
 "Key findings", then record:
 
@@ -191,7 +191,7 @@ Each record carries the `id` `<Key>#<type>-<N>` (the card's key), the PDF `page`
 **Never write `verified`**: an extraction from the OCR text is unverified until someone checks it
 against the PDF (then `verified: {date, page}` is added by that check, not here). When the OCR of
 a value is garbled, leave the record out and list it under the card's `## OCR caveats`. A paper
-that reports no extractable numbers gets `schema_version: 1` and `records: []`.
+that reports no extractable numbers gets `schema_version: 2` and `records: []`.
 
 Then, from the knowledge-base root, rebuild the database (`records.sql` and `records.sqlite`) so
 `check.py` finds it current:

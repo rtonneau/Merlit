@@ -13,7 +13,7 @@ spec.loader.exec_module(check)
 PAPER = "papers/2099_Testauthor_synthetic_paper"
 KEY = "Testauthor_2099"
 
-RECORDS = """schema_version: 1
+RECORDS = """schema_version: 2
 records:
   - id: Testauthor_2099#finding-1
     type: finding

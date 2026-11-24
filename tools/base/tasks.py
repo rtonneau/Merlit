@@ -1210,7 +1210,7 @@ def records_body(folder, key, question, page):
             f"- Write only `{PAPERS_DIR}/{folder}/records.yaml`. The launcher rebuilds `records.sql` and "
             "`records.sqlite`; do not run `build.py db`.\n"
             f"- Run `python tools/base/records.py {PAPERS_DIR}/{folder}/records.yaml` and `{done}` until both are "
-            "clean. When the paper holds nothing for the question, write `schema_version: 1` and `records: []`.\n")
+            "clean. When the paper holds nothing for the question, write `schema_version: 2` and `records: []`.\n")
 
 
 def records_task(root, existing, titles, folder, key, question, page):
