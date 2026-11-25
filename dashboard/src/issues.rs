@@ -316,7 +316,13 @@ pub fn context(root: &Path, issue: &Issue) -> Context {
 /// `<pdf_root>/papers/<folder>/not_to_use/<stem>.pdf`. `folder` must be a
 /// plain name of an existing `papers/` folder, so the path cannot leave the
 /// store. Err is (HTTP status, message).
+#[cfg(test)]
 pub fn pdf_path(root: &Path, pdf_root: &Path, folder: &str) -> Result<PathBuf, (u16, String)> {
+    pdf_path_of(root, pdf_root, folder, false)
+}
+
+/// The main PDF (as `pdf_path`), or with `si` the supplement `not_to_use/<folder>.si.pdf`.
+pub fn pdf_path_of(root: &Path, pdf_root: &Path, folder: &str, si: bool) -> Result<PathBuf, (u16, String)> {
     if !safe_name(folder) {
         return Err((400, format!("bad paper folder name: {folder:?}")));
     }
@@ -329,6 +335,7 @@ pub fn pdf_path(root: &Path, pdf_root: &Path, folder: &str) -> Result<PathBuf, (
                 .map(|n| n.to_string_lossy().trim_end_matches(".lite.md").to_string())
         })
         .unwrap_or_else(|| folder.to_string());
+    let stem = if si { format!("{folder}.si") } else { stem };
     let path = pdf_root
         .join("papers")
         .join(folder)

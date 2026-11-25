@@ -23,6 +23,23 @@ cargo run -- --port 8000 --root <path-to-repo>
 `--port` defaults to 7878; `--root` defaults to the current directory.
 `GET /api/health` returns `{"status":"ok","root":"..."}`.
 
+## Library and paper view
+
+The Library lists `papers/*/card.md`. Its search box filters the table as you type (key, title, folder, tags);
+Enter (or Full text) runs the full-text search below and lists the hits; a hit opens its paper at that page
+(the supplement for an SI hit). Clicking a row opens the paper view: the card or the `.lite.md` text of the
+current page next to that PDF page (pdf.js), with previous/next/go-to page (arrow keys too), a Main/Supplement
+switch when the paper has a `<folder>.si.lite.md`, and **Open in PdfCraft**, which starts the machine settings'
+`pdfcraft_exe` on the PDF, detached from the server.
+
+- `GET /api/papers/<folder>` (`paper`, `card` body, `lite_file`, `pages`, `si_file`, `si_pages`).
+- `GET /api/papers/<folder>/page?page=N[&si=true]` (`text` of that page; 404 when it has no marker).
+- `POST /api/papers/<folder>/pdfcraft` with `{"si": bool}` (503 when PdfCraft or the store is not configured).
+- `GET /api/pdf/<folder>?si=true` streams the supplement, `not_to_use/<folder>.si.pdf`.
+
+The nav shows `Issues (N)` (open issues; red when one is a `severity: error`, the default, green otherwise) and
+`Tasks N` (queued tasks, amber when N > 0), refreshed every 10 s.
+
 ## Issue queue
 
 The Issues view lists `issues/*.md`, shows the `.lite.md` passage at the page an issue
@@ -46,7 +63,7 @@ a restart. The Settings view (gear icon) edits it; nothing is committed.
 
 ## Search
 
-At startup the server indexes `papers/*/*.lite.md` (including `*.si.lite.md`),
+The search runs from the Library's search box. At startup the server indexes `papers/*/*.lite.md` (including `*.si.lite.md`),
 `papers/*/card.md` and `notes/*.md`. Each file is kept as written and as stripped text
 with a map back to the original: math delimiters are removed, LaTeX symbol commands
 become Unicode (`2 \( \mu \) m` becomes `2 µm`), `\mathrm{X}` becomes `X`, Markdown
