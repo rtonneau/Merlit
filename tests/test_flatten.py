@@ -72,6 +72,7 @@ def legacy(tmp_path):
     """A pre-flatten base (UHDR/ and PFAS/ topic folders) and a mirrored fake store."""
     base = tmp_path / "base"
     base.mkdir()
+    shutil.copy(FIXTURE / "tags.toml", base / "tags.toml")
     (base / "UHDR").mkdir()
     (base / "PFAS").mkdir()
     shutil.copytree(FIXTURE / "papers" / PAPER_A, base / "UHDR" / PAPER_A)
@@ -324,7 +325,6 @@ def test_hook_blocks_a_commit_that_breaks_the_base(tmp_path):
     (repo / "tools" / "base").mkdir(parents=True)
     for tool in ("check.py", "build.py", "records.py", "settings.py"):
         shutil.copy(BASE_TOOLS / tool, repo / "tools" / "base" / tool)
-    shutil.copy(TESTS.parent / "AGENTS.md", repo / "AGENTS.md")
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
     def git(*a, check=True):

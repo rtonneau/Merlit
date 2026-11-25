@@ -6,6 +6,7 @@ mod papers;
 mod search;
 mod settings;
 mod strip;
+mod tags;
 mod tasks;
 
 use std::net::SocketAddr;

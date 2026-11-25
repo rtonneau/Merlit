@@ -299,12 +299,9 @@ This folder is not a Geant4 project: the user's global Geant4 C++ and
 
 ## Tags
 
-Use tags from this list in cards and `INDEX.md`; add a new tag here before using it.
-
-`flash` `pfas` `radiolysis` `geant4-dna` `topas-nbio` `monte-carlo` `kinetics`
-`oxygen-depletion` `ros` `antioxidants` `dose-per-pulse` `pulse-structure`
-`electron-beam` `proton` `cell-survival` `dna-damage` `defluorination`
-`by-products` `thermal-destruction` `scwo` `review` `experiment` `thesis`
+The tag list is `tags.toml` (a `[tags]` table, `name = "description"`). Use only
+tags from it in cards and `INDEX.md`; add a new tag there (by hand or in the
+Dashboard Tags view) before using it.
 
 ## Glossary
 

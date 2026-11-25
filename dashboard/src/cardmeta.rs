@@ -56,7 +56,7 @@ pub struct Meta {
     /// Field name -> string or list of strings ("" / [] when absent).
     pub fields: BTreeMap<String, Json>,
     pub topics: Vec<String>,
-    /// The allowed tags (AGENTS.md `## Tags`).
+    /// The allowed tags (`tags.toml`).
     pub tags: Vec<String>,
 }
 
@@ -76,34 +76,9 @@ fn card_path(root: &Path, folder: &str) -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 
-/// Allowed tags, read like check.py `load_tags`: the backticked words of AGENTS.md's `## Tags` section.
+/// Allowed tag names, in the order of `tags.toml`.
 pub fn allowed_tags(root: &Path) -> Vec<String> {
-    let Ok(text) = fs::read_to_string(root.join("AGENTS.md")) else { return vec![] };
-    let mut section = String::new();
-    let mut inside = false;
-    for line in text.lines() {
-        if line.starts_with("## ") {
-            if inside {
-                break;
-            }
-            inside = line.trim_end() == "## Tags" || line.starts_with("## Tags ");
-            continue;
-        }
-        if inside {
-            section.push_str(line);
-            section.push('\n');
-        }
-    }
-    let mut tags: Vec<String> = section
-        .split('`')
-        .skip(1)
-        .step_by(2)
-        .filter(|t| !t.is_empty() && t.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
-        .map(str::to_string)
-        .collect();
-    tags.sort();
-    tags.dedup();
-    tags
+    crate::tags::load(root).into_iter().map(|(name, _)| name).collect()
 }
 
 fn as_json(v: Option<&Value>, list: bool) -> Json {
@@ -197,7 +172,7 @@ fn check_field(name: &str, v: &Value, tags_ok: &[String]) -> Option<String> {
         }
         ("tags", Value::List(l)) => {
             let bad: Vec<&str> = l.iter().filter(|t| !tags_ok.contains(t)).map(String::as_str).collect();
-            (!bad.is_empty()).then(|| format!("not in the AGENTS.md tag list: {}", bad.join(", ")))
+            (!bad.is_empty()).then(|| format!("not in tags.toml: {}", bad.join(", ")))
         }
         _ => None,
     }
@@ -479,7 +454,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_allowed_tags_from_agents_md() {
+    fn reads_allowed_tags_from_tags_toml() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
         let tags = allowed_tags(&root);
         assert!(tags.contains(&"flash".to_string()) && tags.contains(&"thesis".to_string()));

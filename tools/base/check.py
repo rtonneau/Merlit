@@ -46,6 +46,7 @@ import datetime
 import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 REQUIRED = ["key", "title", "authors", "year", "added", "doi", "topic", "tags", "type"]
@@ -121,15 +122,37 @@ def parse_frontmatter(text):
     return data
 
 
+TAGS_FILE = "tags.toml"
+TAG_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+
+
+def load_tag_table(root):
+    """The tag list of `<root>/tags.toml` as {name: description}, in file order. Raises ValueError (with the
+    reason) when the file is missing or malformed, or a name is not kebab-case or a description not a string."""
+    f = Path(root) / TAGS_FILE
+    if not f.is_file():
+        raise ValueError(f"{f}: no tag list found")
+    try:
+        data = tomllib.loads(f.read_text(encoding="utf-8"))
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
+        raise ValueError(f"{f}: not valid TOML ({e})") from None
+    table = data.get("tags")
+    if not isinstance(table, dict) or not table:
+        raise ValueError(f"{f}: needs a non-empty [tags] table")
+    for name, desc in table.items():
+        if not TAG_NAME.fullmatch(name):
+            raise ValueError(f"{f}: tag '{name}' is not kebab-case (lowercase letters, digits, hyphens)")
+        if not isinstance(desc, str):
+            raise ValueError(f"{f}: the description of tag '{name}' must be a string")
+    return table
+
+
 def load_tags(root):
-    for base in (root, REPO_ROOT):
-        f = base / "AGENTS.md"
-        if f.is_file():
-            text = f.read_text(encoding="utf-8")
-            m = re.search(r"^## Tags\b(.*?)(?=^## |\Z)", text, re.S | re.M)
-            if m:
-                return set(re.findall(r"`([a-z0-9\-]+)`", m.group(1)))
-    return set()
+    """The set of allowed tag names; empty when tags.toml is missing or malformed (check() reports why)."""
+    try:
+        return set(load_tag_table(root))
+    except ValueError:
+        return set()
 
 
 def tracked_files(root):
@@ -533,9 +556,11 @@ def check(root):
     """Return (errors, paper_count)."""
     root = Path(root).resolve()
     errors = []
-    tags_ok = load_tags(root)
-    if not tags_ok:
-        errors.append(Failure(f"{root / 'AGENTS.md'}: no tag list found", None, "tags-list"))
+    try:
+        tags_ok = set(load_tag_table(root))
+    except ValueError as e:
+        tags_ok = set()
+        errors.append(Failure(str(e), None, "tags-list"))
     papers = root / PAPERS_DIR
     errors.extend(layout_errors(root))
     folders = sorted(d for d in papers.iterdir() if d.is_dir()) if papers.is_dir() else []
@@ -576,7 +601,7 @@ def check(root):
             if isinstance(tags, list):
                 for t in tags:
                     if t not in tags_ok:
-                        errors.append(Failure(f"{card}: tag '{t}' not in AGENTS.md tag list", folder.name, KIND_STALE_TAG))
+                        errors.append(Failure(f"{card}: tag '{t}' not in tags.toml", folder.name, KIND_STALE_TAG))
             elif tags:
                 errors.append(Failure(f"{card}: tags must be a list", folder.name, "card"))
         lite = folder / f"{folder.name}.lite.md"
