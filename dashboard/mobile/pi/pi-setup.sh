@@ -136,7 +136,11 @@ fi
 printf '%s
 ' "$GITHUB_HOST_KEY" >"$KNOWN_HOSTS"
 chmod 644 "$KNOWN_HOSTS"
-SSH_CMD="ssh -i $KEY -o IdentitiesOnly=yes -o UserKnownHostsFile=$KNOWN_HOSTS -o StrictHostKeyChecking=yes -o BatchMode=yes"
+# -F /dev/null and IdentityAgent=none: the user's ~/.ssh/config (a `Host github.com` with its own
+# IdentityFile) and a running ssh-agent must not take part. Otherwise the key check passes in an
+# interactive login, through the user's personal key, before the deploy key is added, and the
+# service, which has neither the agent nor that key, then fails to fetch.
+SSH_CMD="ssh -F /dev/null -i $KEY -o IdentitiesOnly=yes -o IdentityAgent=none -o UserKnownHostsFile=$KNOWN_HOSTS -o StrictHostKeyChecking=yes -o BatchMode=yes"
 key_ok() { GIT_SSH_COMMAND=$SSH_CMD git ls-remote --heads "$REPO_URL" "$BRANCH" >/dev/null 2>&1; }
 if key_ok; then
   log "GitHub accepts the key"
