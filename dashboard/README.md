@@ -31,16 +31,23 @@ cargo run -- --port 8000 --root <path-to-repo>
 
 The Library lists `papers/*/card.md`. Its search box filters the table as you type (key, title, folder, tags);
 Enter (or Full text) runs the full-text search below and lists the hits; a hit opens its paper at that page
-(the supplement for an SI hit). Clicking a row opens the paper view: the card (rendered Markdown, the default)
-or the `.lite.md` text of the current page, next to the PDF (pdf.js) as one continuous scroll whose pages render
-as they come into view. The page counter and the Text tab follow the scroll; previous/next/go-to page (arrow keys
-too) jump to a page. A Main/Supplement switch appears when the paper has a `<folder>.si.lite.md`. **Open with**
+(the supplement for an SI hit). Clicking a row opens the paper view: the card (rendered Markdown, the default),
+the Text tab or the bibliography, next to the PDF (pdf.js) as one continuous scroll whose pages render as they come
+into view. The Text tab shows the whole `.lite.md` as one continuous rendered scroll too: Markdown, math with KaTeX
+(bundled), figures from `assets/`, and a `PDF p. N` divider at each page marker. The two panes scroll on their own:
+**→ PDF** (text pane) moves the PDF to the text's page and **← Text** (PDF pane) moves the text to the PDF's page;
+**Keep synced** (toolbar; on by default, remembered in the browser) makes each pane follow the other. The page
+counter and previous/next/go-to page (arrow keys too) drive the PDF (and the text when synced). Both panes open at
+the requested page. A Main/Supplement switch appears when the paper has a `<folder>.si.lite.md`. The nav's **Add
+papers** button opens the Library's Add papers panel. **Open with**
 starts a viewer on the PDF, detached from the server: PdfCraft (`pdfcraft_exe`), the system default (the OS file
 association) or a viewer added in Settings (`viewers`). It defaults to the last one used (`last_viewer`, saved in
 the machine settings).
 
 - `GET /api/papers/<folder>` (`paper`, `card` body, `lite_file`, `pages`, `si_file`, `si_pages`).
 - `GET /api/papers/<folder>/page?page=N[&si=true]` (`text` of that page; 404 when it has no marker).
+- `GET /api/papers/<folder>/text[?si=true]` (`file`, `si`, the whole `text`; 404 when the paper has no such text).
+- `GET /api/papers/<folder>/assets/<file>` (a file of the paper's `assets/`, e.g. a figure; plain file names only).
 - `GET /api/viewers` (`viewers`: `id`, `label`, `available`; `last`).
 - `POST /api/papers/<folder>/open` with `{"si": bool, "viewer": "pdfcraft" | "system" | <name>}` (503 when the
   viewer or the store is not configured, 404 for an unknown viewer); records `last_viewer`.

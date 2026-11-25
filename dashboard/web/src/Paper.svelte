@@ -1,6 +1,7 @@
 <script>
-  // One paper: card, the text of the current page and the PDF page, side by side.
+  // One paper: card, text or bibliography next to the PDF; the text and the PDF scroll on their own or synced.
   import PdfPage from './PdfPage.svelte';
+  import TextScroll from './TextScroll.svelte';
   import { Marked } from 'marked';
 
   // card.md rendered as Markdown; raw HTML in it is shown as text, never injected.
@@ -12,10 +13,11 @@
   let detail = $state(null);
   let failure = $state('');
   let si = $state(startSi);
-  let page = $state(startPage);
+  let page = $state(startPage); // the PDF pane's page (the toolbar drives it)
+  let textPage = $state(startPage); // the Text pane's page; the panes scroll independently
   let total = $state(null); // PDF page count, known once the PDF is loaded
-  let text = $state(null); // { page, text } or null when the page has no text
-  let textFailure = $state('');
+  // Keep synced: each pane follows the other. On by default; the last choice is remembered.
+  let synced = $state(localStorage.getItem('paperSync') !== 'off');
   let tab = $state('card'); // 'card' | 'text' | 'refs'
   let openMsg = $state('');
   let openErr = $state('');
@@ -46,33 +48,39 @@
       .catch((e) => (failure = String(e.message || e)));
   });
 
-  $effect(() => {
-    const f = folder;
-    const p = page;
-    const s = si;
-    textFailure = '';
-    fetch(`/api/papers/${encodeURIComponent(f)}/page?page=${p}&si=${s}`)
-      .then(async (r) => {
-        const d = await r.json();
-        if (r.status === 404) return null;
-        if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
-        return d;
-      })
-      .then((d) => {
-        if (folder === f && page === p && si === s) text = d;
-      })
-      .catch((e) => (textFailure = String(e.message || e)));
-  });
-
   function setPage(n) {
     const max = total ?? Infinity;
     page = Math.min(Math.max(1, Math.floor(n) || 1), max);
+    if (synced) textPage = page;
+  }
+
+  function setSynced(on) {
+    synced = on;
+    localStorage.setItem('paperSync', on ? 'on' : 'off');
+    if (on) textPage = page;
+  }
+
+  function pdfScrolled(n) {
+    page = n;
+    if (synced) textPage = n;
+  }
+
+  function textScrolled(n) {
+    textPage = n;
+    if (synced) page = n;
+  }
+
+  // "← Text": move the text to the PDF's page (and show it).
+  function textToPdf() {
+    textPage = page;
+    tab = 'text';
   }
 
   function switchText(toSi) {
     if (si === toSi) return;
     si = toSi;
     page = 1;
+    textPage = 1;
     total = null;
   }
 
@@ -145,6 +153,10 @@
       <input type="number" min="1" class="w-20" placeholder="page" bind:value={goto} />
       <button class="btn">Go</button>
     </form>
+    <label class="flex items-center gap-1.5 text-sm" title="Scrolling either pane moves the other to the same page">
+      <input type="checkbox" checked={synced} onchange={(e) => setSynced(e.currentTarget.checked)} />
+      Keep synced
+    </label>
     <div class="ml-auto flex items-center gap-2">
       {#if openMsg}<small class="text-emerald-700 dark:text-emerald-300">{openMsg}</small>{/if}
       <div class="relative flex" data-openwith>
@@ -173,10 +185,15 @@
 
   <div class="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
     <section class="card p-4">
-      <div class="mb-3 flex rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800 w-fit">
+      <div class="mb-3 flex items-center gap-2">
+      <div class="flex rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800 w-fit">
         <button class="{tabBtn} {tab === 'card' ? 'bg-white shadow-sm dark:bg-slate-600 dark:text-slate-50' : 'text-slate-500 dark:text-slate-400'}" onclick={() => (tab = 'card')}>Card</button>
         <button class="{tabBtn} {tab === 'text' ? 'bg-white shadow-sm dark:bg-slate-600 dark:text-slate-50' : 'text-slate-500 dark:text-slate-400'}" onclick={() => (tab = 'text')}>Text</button>
         <button class="{tabBtn} {tab === 'refs' ? 'bg-white shadow-sm dark:bg-slate-600 dark:text-slate-50' : 'text-slate-500 dark:text-slate-400'}" onclick={() => (tab = 'refs')}>Bibliography</button>
+      </div>
+      {#if tab === 'text'}
+        <button class="btn ml-auto" disabled={synced} title={synced ? 'Keep synced is on' : 'Move the PDF to the page of the text'} onclick={() => (page = textPage)}>→ PDF</button>
+      {/if}
       </div>
       {#if tab === 'card'}
         <small class="font-mono">card.md</small>
@@ -189,18 +206,14 @@
           <p class="warn mt-2">No bibliography for this paper (no assets/references.md).</p>
         {/if}
       {:else}
-        <small class="font-mono">{(si ? detail.si_file : detail.lite_file) ?? 'no text file'}</small>
-        {#if textFailure}
-          <p class="err">{textFailure}</p>
-        {:else if text}
-          <pre class="text max-h-[75vh]">{text.text.trim()}</pre>
-        {:else}
-          <p class="warn mt-2">No text for this page (no marker: furniture or back matter only).</p>
-        {/if}
+        <TextScroll {folder} {si} page={textPage} onvisible={textScrolled} />
       {/if}
     </section>
     <section class="card p-4">
-      <PdfPage {folder} {page} {si} ontotal={(n) => (total = n)} onvisible={(n) => (page = n)} />
+      <div class="mb-1 flex">
+        <button class="btn" disabled={synced && tab === 'text'} title={synced && tab === 'text' ? 'Keep synced is on' : 'Move the text to the page of the PDF'} onclick={textToPdf}>← Text</button>
+      </div>
+      <PdfPage {folder} {page} {si} ontotal={(n) => (total = n)} onvisible={pdfScrolled} />
     </section>
   </div>
 {/if}
