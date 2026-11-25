@@ -60,7 +60,7 @@ A record whose value was read off a figure curve with WebPlotDigitizer. Its `fig
 _Avoid_: estimated value, curve record
 
 **Dashboard**:
-The local web app (Rust backend, Svelte frontend, bound to 127.0.0.1) for viewing the base; it writes only a Ruling on an Issue, the task Selection, uploaded PDFs, Ingest runs and card metadata (then rebuilds INDEX.md and library.bib, without committing).
+The local web app (Rust backend, Svelte frontend, bound to 127.0.0.1) for viewing the base; it writes only a Ruling on an Issue, the task Selection, uploaded PDFs, Ingest runs, card metadata and the Tag list with the `tags:` line of the cards a tag rename or removal touches (each then rebuilds INDEX.md and library.bib, without committing).
 _Avoid_: UI, front end, viewer
 
 **Ruling**:
