@@ -17,9 +17,23 @@
   let text = $state(null); // { page, text } or null when the page has no text
   let textFailure = $state('');
   let tab = $state('card'); // 'card' | 'text'
-  let pdfcraftMsg = $state('');
-  let pdfcraftErr = $state('');
+  let openMsg = $state('');
+  let openErr = $state('');
+  let viewers = $state([]); // [{ id, label, available }] of the "Open with" menu
+  let chosen = $state('pdfcraft'); // the default entry: the one used last (settings last_viewer)
+  let menu = $state(false);
   let goto = $state('');
+
+  $effect(() => {
+    fetch('/api/viewers')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!d) return;
+        viewers = d.viewers;
+        chosen = d.last;
+      })
+      .catch(() => {});
+  });
 
   $effect(() => {
     const f = folder;
@@ -62,20 +76,25 @@
     total = null;
   }
 
-  async function openPdfcraft() {
-    pdfcraftMsg = '';
-    pdfcraftErr = '';
+  let chosenLabel = $derived(viewers.find((v) => v.id === chosen)?.label ?? 'PdfCraft');
+
+  // Open the PDF with a viewer; the server remembers it as the next default.
+  async function openWith(id) {
+    menu = false;
+    openMsg = '';
+    openErr = '';
     try {
-      const r = await fetch(`/api/papers/${encodeURIComponent(folder)}/pdfcraft`, {
+      const r = await fetch(`/api/papers/${encodeURIComponent(folder)}/open`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ si }),
+        body: JSON.stringify({ si, viewer: id }),
       });
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
-      pdfcraftMsg = `Opened ${d.opened} in PdfCraft`;
+      chosen = d.viewer;
+      openMsg = `Opened ${d.opened} with ${d.label}`;
     } catch (e) {
-      pdfcraftErr = String(e.message || e);
+      openErr = String(e.message || e);
     }
   }
 
@@ -83,13 +102,13 @@
     if (e.target.closest('input, textarea, select')) return;
     if (e.key === 'ArrowRight' || e.key === 'PageDown') setPage(page + 1);
     else if (e.key === 'ArrowLeft' || e.key === 'PageUp') setPage(page - 1);
-    else if (e.key === 'Escape') onclose();
+    else if (e.key === 'Escape') menu ? (menu = false) : onclose();
   }
 
   const tabBtn = 'rounded-md px-3 py-1 text-sm font-medium';
 </script>
 
-<svelte:window onkeydown={onkey} />
+<svelte:window onkeydown={onkey} onclick={(e) => menu && !e.target.closest('[data-openwith]') && (menu = false)} />
 
 <div class="mb-4 flex flex-wrap items-center gap-3">
   <button class="btn" onclick={onclose}>← Library</button>
@@ -127,11 +146,30 @@
       <button class="btn">Go</button>
     </form>
     <div class="ml-auto flex items-center gap-2">
-      {#if pdfcraftMsg}<small class="text-emerald-700 dark:text-emerald-300">{pdfcraftMsg}</small>{/if}
-      <button class="btn btn-primary" onclick={openPdfcraft}>Open in PdfCraft</button>
+      {#if openMsg}<small class="text-emerald-700 dark:text-emerald-300">{openMsg}</small>{/if}
+      <div class="relative flex" data-openwith>
+        <button class="btn btn-primary rounded-r-none" onclick={() => openWith(chosen)} title="Open the PDF with {chosenLabel}">Open with {chosenLabel}</button>
+        <button class="btn btn-primary rounded-l-none border-l border-white/30 px-2" aria-label="Choose the viewer" aria-expanded={menu} onclick={() => (menu = !menu)}>▾</button>
+        {#if menu}
+          <ul class="absolute top-full right-0 z-20 mt-1 min-w-48 list-none rounded-lg border border-slate-200 bg-white p-1 shadow-lg dark:border-slate-700 dark:bg-slate-800" role="menu">
+            {#each viewers as v (v.id)}
+              <li>
+                <button
+                  class="flex w-full items-center gap-2 rounded-md px-3 py-1.5 text-left text-sm hover:bg-slate-100 disabled:opacity-50 dark:hover:bg-slate-700"
+                  role="menuitem"
+                  disabled={!v.available}
+                  title={v.available ? '' : 'Not configured: see Settings (gear icon)'}
+                  onclick={() => openWith(v.id)}>
+                  <span class="w-3">{v.id === chosen ? '✓' : ''}</span>{v.label}
+                </button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
     </div>
   </div>
-  {#if pdfcraftErr}<p class="err mb-4">{pdfcraftErr}</p>{/if}
+  {#if openErr}<p class="err mb-4">{openErr}</p>{/if}
 
   <div class="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
     <section class="card p-4">

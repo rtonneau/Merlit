@@ -2,7 +2,7 @@
   import { applyTheme } from './theme.js';
   // This desktop's machine settings, env/<MACHINE>/settings.toml (ADR 0002).
   let view = $state(null); // { machine, file, settings, problems, default_pdfcraft }
-  let form = $state({ pdf_store: '', pdfcraft_exe: '', default_ocr_cap: 0, theme: 'system' });
+  let form = $state({ pdf_store: '', pdfcraft_exe: '', default_ocr_cap: 0, theme: 'system', viewers: [] });
   let failure = $state('');
   let saving = $state(false);
   let saveError = $state('');
@@ -15,6 +15,7 @@
       pdfcraft_exe: v.settings.pdfcraft_exe ?? '',
       default_ocr_cap: v.settings.default_ocr_cap ?? 0,
       theme: v.settings.theme ?? 'system',
+      viewers: (v.settings.viewers ?? []).map((x) => ({ ...x })),
     };
   }
 
@@ -41,6 +42,7 @@
           pdfcraft_exe: form.pdfcraft_exe,
           default_ocr_cap: Math.max(0, Math.floor(Number(form.default_ocr_cap) || 0)),
           theme: form.theme,
+          viewers: form.viewers,
         }),
       });
       const d = await r.json();
@@ -84,6 +86,19 @@
           {/if}
         </div>
         {#if view.problems.pdfcraft_exe}<p class="err">{view.problems.pdfcraft_exe}</p>{/if}
+      </div>
+      <div class="flex flex-col gap-1.5">
+        <span class="font-medium text-slate-800 dark:text-slate-100">Other PDF viewers</span>
+        <small>Listed in the paper view's "Open with" menu, next to PdfCraft and the system default.</small>
+        {#each form.viewers as v, i}
+          <div class="flex gap-2">
+            <input type="text" class="w-40" bind:value={v.name} placeholder="name, e.g. Acrobat" />
+            <input type="text" class="w-full font-mono" bind:value={v.exe} placeholder="C:\Program Files\Adobe\Acrobat DC\Acrobat\Acrobat.exe" />
+            <button class="btn shrink-0" aria-label="Remove this viewer" onclick={() => form.viewers.splice(i, 1)}>Remove</button>
+          </div>
+        {/each}
+        <button class="btn w-fit" onclick={() => form.viewers.push({ name: '', exe: '' })}>Add a viewer</button>
+        {#if view.problems.viewers}<p class="err">{view.problems.viewers}</p>{/if}
       </div>
       <div class="flex flex-col gap-1.5">
         <span class="font-medium text-slate-800 dark:text-slate-100">Default OCR page cap</span>
