@@ -199,8 +199,8 @@ impl SearchIndex {
 
     fn rel(&self, path: &Path) -> Option<String> {
         let rel = path.strip_prefix(&self.root).ok().map(Path::to_path_buf).or_else(|| {
-            let p = path.canonicalize().ok()?;
-            let r = self.root.canonicalize().ok()?;
+            let p = crate::canonicalize(path).ok()?;
+            let r = crate::canonicalize(&self.root).ok()?;
             p.strip_prefix(r).ok().map(Path::to_path_buf)
         })?;
         Some(

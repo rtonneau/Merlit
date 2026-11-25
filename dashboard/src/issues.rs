@@ -350,7 +350,7 @@ pub fn pdf_path_of(root: &Path, pdf_root: &Path, folder: &str, si: bool) -> Resu
         ));
     }
     // Belt and braces: a symlink must not lead outside the store.
-    match (path.canonicalize(), pdf_root.canonicalize()) {
+    match (crate::canonicalize(&path), crate::canonicalize(pdf_root)) {
         (Ok(p), Ok(r)) if p.starts_with(&r) => Ok(path),
         _ => Err((403, "PDF path leaves the PDF store".into())),
     }

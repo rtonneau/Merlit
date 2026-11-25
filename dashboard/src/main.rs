@@ -7,7 +7,7 @@ mod strip;
 mod tasks;
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use axum::{
@@ -482,13 +482,31 @@ fn router(
         .layer(axum::middleware::from_fn_with_state(port, guard_origin))
 }
 
+/// `Path::canonicalize` without the Windows verbatim prefix (`\\?\`).
+pub fn canonicalize(path: &Path) -> std::io::Result<PathBuf> {
+    path.canonicalize().map(|p| strip_verbatim(&p))
+}
+
+/// Remove a `\\?\` or `\\?\UNC\` prefix: `\\?\UNC\x\y` becomes `\\x\y`.
+/// Other paths are returned unchanged.
+pub fn strip_verbatim(path: &Path) -> PathBuf {
+    let s = path.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        path.to_path_buf()
+    }
+}
+
 #[tokio::main]
 async fn main() {
     let args = Args::parse();
     let root = args
         .root
         .unwrap_or_else(|| std::env::current_dir().expect("current dir"));
-    let root = root.canonicalize().unwrap_or(root);
+    let root = canonicalize(&root).unwrap_or(root);
     // Loopback only: no option for another host.
     let addr = SocketAddr::from(([127, 0, 0, 1], args.port));
     let listener = tokio::net::TcpListener::bind(addr).await.unwrap_or_else(|e| {
@@ -523,6 +541,17 @@ mod tests {
     use axum::{body::Body, http::Request};
     use http_body_util::BodyExt;
     use tower::ServiceExt;
+
+    #[test]
+    fn strip_verbatim_removes_the_prefix() {
+        assert_eq!(strip_verbatim(Path::new(r"\\?\C:\DEV\x")), PathBuf::from(r"C:\DEV\x"));
+        assert_eq!(
+            strip_verbatim(Path::new(r"\\?\UNC\srv\share\x")),
+            PathBuf::from(r"\\srv\share\x")
+        );
+        assert_eq!(strip_verbatim(Path::new(r"C:\DEV\x")), PathBuf::from(r"C:\DEV\x"));
+        assert_eq!(strip_verbatim(Path::new("/some/root")), PathBuf::from("/some/root"));
+    }
 
     #[tokio::test]
     async fn health_returns_root() {
