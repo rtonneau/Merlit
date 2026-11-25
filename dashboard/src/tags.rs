@@ -239,7 +239,7 @@ fn commit(root: &Path, builder: &Builder, tags: &[(String, String)], cards: Vec<
         files.push((c.path, c.bytes));
         changed.push(c.who);
     }
-    cardmeta::write_and_rebuild(root, builder, &files, &["bib".to_string()]).map_err(TagError::Failed)?;
+    cardmeta::write_and_rebuild(root, builder, &files, &["bib".to_string()], false).map_err(TagError::Failed)?;
     Ok(Written { tags: list(root), changed })
 }
 

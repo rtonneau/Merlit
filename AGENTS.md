@@ -242,11 +242,19 @@ docstring of `tools/base/records.py`; stdlib parser, a strict YAML subset):
 `figure_file` (NULL unless digitised), the type's text field (`reaction`, `species`,
 `particle` or `statement`), `verified_date`, `verified_page`, `note`), `quantities` (the
 `k`, `g`, `energy`, `amount` of a record: `record_id`, `name`, `value`, `unit`) and `conditions` (the
-condition quantities, same columns). Rows are sorted by paper, type, number; there are no
+condition quantities, same columns). Two more tables come from the cards, not from the records:
+`authors` (`name` = an author as the card writes it, "Surname I.", trimmed and with inner whitespace
+collapsed, variants never merged; `full_name` = the library.bib name "Surname, Given" when the bib author
+at the same position has the card author's surname, else NULL; when two papers give different full names
+the longest wins, then the alphabetically first) and `paper_authors` (`paper` = card key, `author`, `position`,
+1-based, card order). Because `build.py db` also reads the cards and library.bib, re-run it after a card's
+authors change or after `build.py bib`. Rows are sorted by paper, type, number (authors by name,
+paper_authors by paper, position); there are no
 timestamps, so two runs write the same bytes. `records.sql` is a text dump written by an ordered
 writer in `records.py` (the schema, then one INSERT per row) and gives readable diffs. Query
 the database with, for example,
 `sqlite3 records.sqlite "SELECT r.id, q.value, q.unit FROM records r JOIN quantities q ON q.record_id = r.id WHERE r.reaction LIKE '%O2%'"`.
+The papers of an author: `sqlite3 records.sqlite "SELECT p.paper, p.position FROM paper_authors p WHERE p.author = 'Cui J.'"`.
 `check.py` fails when `records.sql` differs from a fresh dump, or when the content of
 `records.sqlite` does (its header bytes depend on the SQLite version, so it is compared through
 the same dump, not byte for byte). It needs Python 3.11 or later (`sqlite3.Connection.serialize`).

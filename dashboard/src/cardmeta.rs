@@ -334,17 +334,20 @@ impl Builder {
     }
 }
 
-/// Write `files`, then run `build.py index` and `build.py <bib_args>`. On any failure every file
-/// in `files`, INDEX.md and library.bib are put back (a file that did not exist is removed).
+/// Write `files`, then run `build.py index` and `build.py <bib_args>`, then `build.py db` when
+/// `with_db` (the authors tables of records.sql and records.sqlite read the cards and library.bib).
+/// On any failure every file in `files`, INDEX.md, library.bib, records.sql and records.sqlite are
+/// put back (a file that did not exist is removed).
 /// Nothing is committed. The Err text says so.
 pub fn write_and_rebuild(
     root: &Path,
     builder: &Builder,
     files: &[(PathBuf, Vec<u8>)],
     bib_args: &[String],
+    with_db: bool,
 ) -> Result<(), String> {
     let mut paths: Vec<PathBuf> = files.iter().map(|(p, _)| p.clone()).collect();
-    paths.extend([root.join("INDEX.md"), root.join("library.bib")]);
+    paths.extend(["INDEX.md", "library.bib", "records.sql", "records.sqlite"].map(|n| root.join(n)));
     let before: Vec<Option<Vec<u8>>> = paths.iter().map(|p| fs::read(p).ok()).collect();
     let restore = |why: String| {
         for (p, b) in paths.iter().zip(&before) {
@@ -357,13 +360,16 @@ pub fn write_and_rebuild(
                 }
             }
         }
-        format!("{why} The edited files, INDEX.md and library.bib were put back.")
+        format!("{why} The edited files, INDEX.md, library.bib, records.sql and records.sqlite were put back.")
     };
     for (p, bytes) in files {
         fs::write(p, bytes).map_err(|e| restore(format!("cannot write {}: {e}.", p.display())))?;
     }
     builder.run(root, &["index".into()]).map_err(&restore)?;
     builder.run(root, bib_args).map_err(&restore)?;
+    if with_db {
+        builder.run(root, &["db".into()]).map_err(&restore)?;
+    }
     Ok(())
 }
 
@@ -436,7 +442,7 @@ pub fn save(
     if !wins.is_empty() {
         bib_args.extend(["--card-wins".into(), key.clone(), wins.join(",")]);
     }
-    write_and_rebuild(root, builder, &[(path.clone(), new_doc.clone().into_bytes())], &bib_args)
+    write_and_rebuild(root, builder, &[(path.clone(), new_doc.clone().into_bytes())], &bib_args, changed.iter().any(|n| n == "authors"))
         .map_err(MetaError::Failed)?;
     let warning = if changed.iter().any(|n| n == "year" || n == "authors") { key_warning(&key, &new_fm) } else { None };
     Ok(Saved { meta: meta_of(root, folder, &new_doc), changed, key_warning: warning })

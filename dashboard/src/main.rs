@@ -1349,6 +1349,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// An authors edit also rebuilds the authors tables of records.sql; other edits leave them alone.
+    #[tokio::test]
+    async fn card_meta_authors_edit_rebuilds_the_database() {
+        let root = meta_fixture("meta-authors-db");
+        let (st, body, _) = call(app(root.clone()), put_meta(json!({ "tags": ["flash"] }))).await;
+        assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        assert!(!root.join("records.sql").exists());
+        let (st, body, _) = call(app(root.clone()), put_meta(json!({ "authors": ["Testauthor A.", "Newcomer N."] }))).await;
+        assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        let sql = std::fs::read_to_string(root.join("records.sql")).unwrap();
+        assert!(sql.contains("INSERT INTO paper_authors (paper, author, position) VALUES ('Testauthor_2099', 'Newcomer N.', 2);"), "{sql}");
+        assert!(root.join("records.sqlite").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[tokio::test]
     async fn card_meta_save_is_refused_while_an_ingest_run_is_live() {
         let root = meta_fixture("meta-lock");

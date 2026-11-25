@@ -79,6 +79,7 @@ import importlib.util
 import json
 import re
 import sys
+import unicodedata
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -154,6 +155,64 @@ def records_docs(root):
     return docs, errors
 
 
+_INITIALS = re.compile(r"^(?:[^\W\d_]\.?(?:-[^\W\d_]\.?)?|(?:[^\W\d_]\.){2,})$")
+
+
+def normalise_author(name):
+    """A card author as the database stores it: trimmed, inner whitespace collapsed, the card's form."""
+    return " ".join(str(name).split())
+
+
+def _fold(text):
+    """Surname for comparing: diacritics, case, braces, spaces and punctuation ignored."""
+    text = unicodedata.normalize("NFKD", text)
+    return "".join(c for c in text.casefold() if c.isalnum())
+
+
+def card_surname(name):
+    """'da Silva G.' -> 'da Silva': the card name without its trailing initials."""
+    parts = name.split()
+    while len(parts) > 1 and _INITIALS.match(parts[-1]):
+        parts.pop()
+    return " ".join(parts)
+
+
+def bib_authors(raw):
+    """[(surname, 'Surname, Given' as in the bib)] of a bib author value, delimiters and braces removed."""
+    value = re.sub(r"^[{\"]|[}\"]$", "", raw.strip())
+    out = []
+    for part in re.split(r"\s+and\s+", value):
+        part = " ".join(part.replace("{", "").replace("}", "").split())
+        if not part or part == "others":
+            continue
+        surname = part.split(",")[0] if "," in part else part.split()[-1]
+        out.append((surname, part))
+    return out
+
+
+def card_authors(root):
+    """[(card key, [(author name, full name or None)])] for every card, sorted by key. The full name is the
+    bib author at the same position when its surname agrees with the card's, else None."""
+    bib_file = Path(root) / BIB_NAME
+    bib = parse_bib(bib_file.read_text(encoding="utf-8")) if bib_file.is_file() else {}
+    out = []
+    for fm, _ in load_cards(root):
+        names = fm.get("authors") or []
+        if not isinstance(names, list):
+            continue
+        fields = dict(bib.get(fm["key"], (None, []))[1])
+        from_bib = bib_authors(fields["author"]) if "author" in fields else []
+        row = []
+        for i, name in enumerate(names):
+            name = normalise_author(name)
+            full = None
+            if i < len(from_bib) and _fold(from_bib[i][0]) == _fold(card_surname(name)):
+                full = from_bib[i][1]
+            row.append((name, full))
+        out.append((str(fm["key"]), row))
+    return sorted(out)
+
+
 def records_db(root):
     """(records.sql text, records.sqlite bytes, [error]) of a fresh build of the records database."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -161,7 +220,7 @@ def records_db(root):
     docs, errors = records_docs(root)
     if errors:
         return None, None, errors
-    conn = records.build_db(docs)
+    conn = records.build_db(docs, card_authors(root))
     try:
         return records.dump_sql(conn), records.db_bytes(conn), []
     finally:
