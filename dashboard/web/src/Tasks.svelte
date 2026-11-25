@@ -200,6 +200,7 @@
   .layout { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 1.5rem; align-items: start; }
   td.num { text-align: right; }
   tr.picked { background: var(--color-indigo-50); }
+  :global(.dark) tr.picked { background: color-mix(in oklab, var(--color-indigo-400) 15%, transparent); }
   .start { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; margin-top: 1rem; }
   .start input[type='number'] { width: 5rem; }
 </style>

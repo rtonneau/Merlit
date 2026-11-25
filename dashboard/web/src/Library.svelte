@@ -93,7 +93,7 @@
 {:else}
   <div class="card mb-4 flex flex-wrap items-center gap-3 p-3">
     <div class="relative min-w-[20rem] flex-1">
-      <svg class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-slate-400" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M9 3.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11ZM2 9a7 7 0 1 1 12.45 4.39l3.08 3.08a.75.75 0 1 1-1.06 1.06l-3.08-3.08A7 7 0 0 1 2 9Z" clip-rule="evenodd" /></svg>
+      <svg class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-slate-400 dark:text-slate-500" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M9 3.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11ZM2 9a7 7 0 1 1 12.45 4.39l3.08 3.08a.75.75 0 1 1-1.06 1.06l-3.08-3.08A7 7 0 0 1 2 9Z" clip-rule="evenodd" /></svg>
       <input
         type="search"
         class="w-full pl-8"
@@ -145,15 +145,15 @@
           {#each result.hits as h (h.file + ':' + h.offset)}
             <li>
               <button
-                class="w-full rounded-lg border border-slate-200 p-2.5 text-left hover:border-indigo-400 hover:bg-indigo-50/50 disabled:cursor-default disabled:hover:border-slate-200 disabled:hover:bg-transparent"
+                class="w-full rounded-lg border border-slate-200 p-2.5 text-left hover:border-indigo-400 hover:bg-indigo-50/50 dark:border-slate-700 dark:hover:border-indigo-400 dark:hover:bg-indigo-400/10 disabled:cursor-default disabled:hover:border-slate-200 dark:disabled:hover:border-slate-700 disabled:hover:bg-transparent"
                 disabled={!h.paper || !byFolder[h.paper]}
                 onclick={() => openHit(h)}>
                 <div class="flex flex-wrap items-baseline gap-2 text-xs">
-                  <span class="font-semibold text-slate-800">{byFolder[h.paper]?.key ?? h.paper ?? h.file}</span>
+                  <span class="font-semibold text-slate-800 dark:text-slate-100">{byFolder[h.paper]?.key ?? h.paper ?? h.file}</span>
                   <span class="badge">{kindLabel[h.kind] ?? h.kind}</span>
                   {#if h.page != null}<span class="badge decided">{h.kind === 'si' ? 'SI' : 'PDF'} p. {h.page}</span>{/if}
                 </div>
-                <p class="mt-1 text-[0.85rem] break-words whitespace-pre-wrap text-slate-600">{h.before}<mark class="rounded bg-amber-200 px-0.5">{h.matched}</mark>{h.after}</p>
+                <p class="mt-1 text-[0.85rem] break-words whitespace-pre-wrap text-slate-600 dark:text-slate-300">{h.before}<mark class="rounded bg-amber-200 px-0.5 dark:bg-amber-400/30 dark:text-amber-100">{h.matched}</mark>{h.after}</p>
               </button>
             </li>
           {/each}
@@ -170,10 +170,10 @@
       <tbody>
         {#each shown as p (p.folder)}
           <tr class="cursor-pointer" onclick={() => (open = { folder: p.folder, page: 1, si: false })}>
-            <td class="font-medium whitespace-nowrap text-indigo-700">{p.key}</td>
+            <td class="font-medium whitespace-nowrap text-indigo-700 dark:text-indigo-300">{p.key}</td>
             <td>{p.year ?? ''}</td>
             <td><span class="badge">{p.topic}</span></td>
-            <td class="text-slate-800">{p.title}</td>
+            <td class="text-slate-800 dark:text-slate-200">{p.title}</td>
             <td><div class="flex flex-wrap gap-1">{#each p.tags as t}<span class="badge">{t}</span>{/each}</div></td>
           </tr>
         {:else}

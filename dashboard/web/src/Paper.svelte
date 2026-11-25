@@ -91,11 +91,11 @@
   {#if detail}
     <div class="min-w-0 flex-1">
       <div class="flex flex-wrap items-baseline gap-2">
-        <span class="text-lg font-semibold text-slate-900">{detail.paper.key}</span>
+        <span class="text-lg font-semibold text-slate-900 dark:text-slate-100">{detail.paper.key}</span>
         <span class="badge">{detail.paper.topic}</span>
         {#each detail.paper.tags as t}<span class="badge">{t}</span>{/each}
       </div>
-      <p class="truncate text-slate-600" title={detail.paper.title}>{detail.paper.title}</p>
+      <p class="truncate text-slate-600 dark:text-slate-300" title={detail.paper.title}>{detail.paper.title}</p>
     </div>
   {/if}
 </div>
@@ -107,9 +107,9 @@
 {:else}
   <div class="card mb-4 flex flex-wrap items-center gap-3 p-3">
     {#if detail.si_file}
-      <div class="flex rounded-lg bg-slate-100 p-0.5">
-        <button class="{tabBtn} {!si ? 'bg-white shadow-sm' : 'text-slate-500'}" onclick={() => switchText(false)}>Main</button>
-        <button class="{tabBtn} {si ? 'bg-white shadow-sm' : 'text-slate-500'}" onclick={() => switchText(true)}>Supplement</button>
+      <div class="flex rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800">
+        <button class="{tabBtn} {!si ? 'bg-white shadow-sm dark:bg-slate-600 dark:text-slate-50' : 'text-slate-500 dark:text-slate-400'}" onclick={() => switchText(false)}>Main</button>
+        <button class="{tabBtn} {si ? 'bg-white shadow-sm dark:bg-slate-600 dark:text-slate-50' : 'text-slate-500 dark:text-slate-400'}" onclick={() => switchText(true)}>Supplement</button>
       </div>
     {/if}
     <div class="flex items-center gap-1">
@@ -122,7 +122,7 @@
       <button class="btn">Go</button>
     </form>
     <div class="ml-auto flex items-center gap-2">
-      {#if pdfcraftMsg}<small class="text-emerald-700">{pdfcraftMsg}</small>{/if}
+      {#if pdfcraftMsg}<small class="text-emerald-700 dark:text-emerald-300">{pdfcraftMsg}</small>{/if}
       <button class="btn btn-primary" onclick={openPdfcraft}>Open in PdfCraft</button>
     </div>
   </div>
@@ -130,9 +130,9 @@
 
   <div class="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
     <section class="card p-4">
-      <div class="mb-3 flex rounded-lg bg-slate-100 p-0.5 w-fit">
-        <button class="{tabBtn} {tab === 'text' ? 'bg-white shadow-sm' : 'text-slate-500'}" onclick={() => (tab = 'text')}>Text</button>
-        <button class="{tabBtn} {tab === 'card' ? 'bg-white shadow-sm' : 'text-slate-500'}" onclick={() => (tab = 'card')}>Card</button>
+      <div class="mb-3 flex rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800 w-fit">
+        <button class="{tabBtn} {tab === 'text' ? 'bg-white shadow-sm dark:bg-slate-600 dark:text-slate-50' : 'text-slate-500 dark:text-slate-400'}" onclick={() => (tab = 'text')}>Text</button>
+        <button class="{tabBtn} {tab === 'card' ? 'bg-white shadow-sm dark:bg-slate-600 dark:text-slate-50' : 'text-slate-500 dark:text-slate-400'}" onclick={() => (tab = 'card')}>Card</button>
       </div>
       {#if tab === 'card'}
         <small class="font-mono">card.md</small>

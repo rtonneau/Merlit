@@ -109,7 +109,7 @@
           <li>
             <button class:sel={selected === i.id} onclick={() => (selected = i.id)}>
               <span class="flex gap-1"><span class="badge {i.status}">{i.status}</span><span class="badge {i.severity}">{i.severity}</span></span>
-              <span class="font-medium text-slate-800">{i.title}</span>
+              <span class="font-medium text-slate-800 dark:text-slate-100">{i.title}</span>
               <small>{i.paper}</small>
             </button>
           </li>
@@ -186,8 +186,12 @@
   ul.queue button { width: 100%; text-align: left; padding: 0.6rem 0.75rem; border: 1px solid var(--color-slate-200); border-radius: 0.6rem; background: white; display: flex; flex-direction: column; gap: 0.25rem; }
   ul.queue button:hover { border-color: var(--color-slate-300); background: var(--color-slate-50); }
   ul.queue button.sel { border-color: var(--color-indigo-500); background: var(--color-indigo-50); }
+  :global(.dark) ul.queue button { border-color: var(--color-slate-700); background: var(--color-slate-900); }
+  :global(.dark) ul.queue button:hover { border-color: var(--color-slate-600); background: var(--color-slate-800); }
+  :global(.dark) ul.queue button.sel { border-color: var(--color-indigo-400); background: color-mix(in oklab, var(--color-indigo-400) 15%, transparent); }
   ul.queue small { display: block; overflow-wrap: anywhere; }
   pre.decision { background: var(--color-sky-50); }
+  :global(.dark) pre.decision { background: color-mix(in oklab, var(--color-sky-400) 12%, transparent); }
   textarea { width: 100%; box-sizing: border-box; }
   .split { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; align-items: start; }
 </style>

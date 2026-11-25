@@ -3,6 +3,7 @@
   import Issues from './Issues.svelte';
   import Tasks from './Tasks.svelte';
   import Settings from './Settings.svelte';
+  import { applyTheme } from './theme.js';
 
   let current = $state('Library');
   let root = $state('');
@@ -32,6 +33,13 @@
     }
   }
 
+  // Sync the dark class with the saved theme setting (Settings applies it itself on save).
+  $effect(() => {
+    json('/api/settings')
+      .then((d) => applyTheme(d.settings?.theme))
+      .catch(() => {});
+  });
+
   $effect(() => {
     json('/api/health')
       .then((h) => (root = h.root))
@@ -50,26 +58,26 @@
 </script>
 
 <div class="min-h-screen">
-  <header class="sticky top-0 z-10 border-b border-slate-200 bg-white/85 backdrop-blur">
+  <header class="sticky top-0 z-10 border-b border-slate-200 bg-white/85 backdrop-blur dark:border-slate-800 dark:bg-slate-950/85">
     <div class="mx-auto flex max-w-[110rem] items-center gap-6 px-6 py-3">
       <div class="flex items-center gap-2">
         <span class="grid size-8 place-items-center rounded-lg bg-indigo-600 font-bold text-white">L</span>
-        <strong class="text-base text-slate-900">LiterArthur</strong>
+        <strong class="text-base text-slate-900 dark:text-slate-100">LiterArthur</strong>
       </div>
       <nav class="flex flex-1 items-center gap-1">
         <button
-          class="{tab} {current === 'Library' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'}"
+          class="{tab} {current === 'Library' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'}"
           onclick={() => go('Library')}>Library</button>
         <button
-          class="{tab} {current === 'Issues' ? 'ring-2 ring-offset-1' : ''} {issues == null
-            ? 'text-slate-600 hover:bg-slate-100'
+          class="{tab} {current === 'Issues' ? 'ring-2 ring-offset-1 dark:ring-offset-slate-950' : ''} {issues == null
+            ? 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
             : issues.errors > 0
               ? 'bg-rose-600 text-white hover:bg-rose-500 ring-rose-600'
               : 'bg-emerald-600 text-white hover:bg-emerald-500 ring-emerald-600'}"
           title={issues == null ? '' : issues.errors > 0 ? `${issues.errors} open error issue(s)` : 'no open error issue'}
           onclick={() => go('Issues')}>Issues ({issues?.open ?? '?'})</button>
         <button
-          class="{tab} {current === 'Tasks' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'}"
+          class="{tab} {current === 'Tasks' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'}"
           title="tasks waiting to run (queued)"
           onclick={() => go('Tasks')}>
           Tasks
@@ -77,15 +85,15 @@
             class="rounded-full px-1.5 text-xs {queued
               ? 'bg-amber-400 text-amber-950'
               : current === 'Tasks'
-                ? 'bg-white/20'
-                : 'bg-slate-200 text-slate-600'}">{queued ?? '?'}</span>
+                ? 'bg-white/20 dark:bg-slate-900/20'
+                : 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300'}">{queued ?? '?'}</span>
         </button>
       </nav>
       <small class="hidden truncate font-mono lg:block" title={root}>{root}</small>
       <button
         class="grid size-9 place-items-center rounded-lg {current === 'Settings'
-          ? 'bg-slate-900 text-white'
-          : 'text-slate-500 hover:bg-slate-100'}"
+          ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+          : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'}"
         title="Settings"
         aria-label="Settings"
         onclick={() => go('Settings')}>

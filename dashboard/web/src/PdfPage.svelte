@@ -83,6 +83,8 @@
 
 <style>
   .wrap { overflow: auto; max-height: 80vh; border: 1px solid var(--color-slate-200); border-radius: 0.5rem; margin-top: 0.4rem; }
+  :global(.dark) .wrap { border-color: var(--color-slate-700); }
+  /* The canvas is never filtered or inverted: pages stay as printed. */
   canvas { display: block; max-width: 100%; height: auto; }
   .hidden { display: none; }
 </style>
