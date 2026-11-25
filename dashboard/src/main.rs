@@ -358,6 +358,38 @@ async fn get_paper_page(
     }
 }
 
+/// The whole `.lite.md` of a paper (or `.si.lite.md` with `si=true`).
+async fn get_paper_text(
+    State(st): State<AppState>,
+    UrlPath(folder): UrlPath<String>,
+    axum::extract::Query(q): axum::extract::Query<SiParam>,
+) -> Response {
+    let root = st.root.clone();
+    let si = q.si;
+    match tokio::task::spawn_blocking(move || papers::full_text(&root, &folder, si)).await {
+        Ok(Some((file, text))) => Json(json!({ "si": si, "file": file, "text": text })).into_response(),
+        Ok(None) => error(StatusCode::NOT_FOUND, "no such text"),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+/// A file of a paper's `assets/` folder (the figures the text embeds).
+async fn get_paper_asset(
+    State(st): State<AppState>,
+    UrlPath((folder, file)): UrlPath<(String, String)>,
+) -> Response {
+    let Some(path) = papers::asset_path(&st.root, &folder, &file) else {
+        return error(StatusCode::NOT_FOUND, "no such asset");
+    };
+    match tokio::fs::read(&path).await {
+        Ok(data) => {
+            let mime = mime_guess::from_path(&path).first_or_octet_stream();
+            ([(header::CONTENT_TYPE, mime.to_string())], data).into_response()
+        }
+        Err(e) => error(StatusCode::NOT_FOUND, format!("cannot read the asset: {e}")),
+    }
+}
+
 /// The PDF path of a paper in the PDF store, or the error response.
 fn store_pdf(st: &AppState, folder: &str, si: bool) -> Result<PathBuf, Response> {
     let pdf_root = settings::load(&st.root, &st.machine)
@@ -648,6 +680,8 @@ fn router(
         .route("/api/papers", get(list_papers))
         .route("/api/papers/{folder}", get(get_paper))
         .route("/api/papers/{folder}/page", get(get_paper_page))
+        .route("/api/papers/{folder}/text", get(get_paper_text))
+        .route("/api/papers/{folder}/assets/{file}", get(get_paper_asset))
         .route("/api/papers/{folder}/pdfcraft", post(open_in_pdfcraft))
         .route("/api/papers/{folder}/open", post(open_with))
         .route("/api/viewers", get(list_viewers))
@@ -901,6 +935,40 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&store);
+    }
+
+    #[tokio::test]
+    async fn text_and_asset_endpoints() {
+        let root = fixture("api-text-repo");
+        let assets = root.join("papers/2099_T_p/assets");
+        std::fs::create_dir_all(&assets).unwrap();
+        std::fs::write(assets.join("img-0.jpeg"), b"jpg-bytes").unwrap();
+        let r = || app_with(root.clone(), None);
+        let get = |u: &str| Request::get(u).body(Body::empty()).unwrap();
+        let (st, body, _) = call(r(), get("/api/papers/2099_T_p/text")).await;
+        assert_eq!(st, StatusCode::OK);
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["file"], "2099_T_p.lite.md");
+        assert!(v["text"].as_str().unwrap().contains("Second."));
+        let (st, _, _) = call(r(), get("/api/papers/2099_T_p/text?si=true")).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        let (st, body, h) = call(r(), get("/api/papers/2099_T_p/assets/img-0.jpeg")).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(body, b"jpg-bytes");
+        assert_eq!(h[header::CONTENT_TYPE], "image/jpeg");
+        for bad in [
+            "/api/papers/2099_T_p/assets/..",
+            "/api/papers/2099_T_p/assets/..%2fcard.md",
+            "/api/papers/2099_T_p/assets/..%5Ccard.md",
+            "/api/papers/2099_T_p/assets/%2e%2e",
+            "/api/papers/2099_T_p/assets/img-9.jpeg",
+            "/api/papers/..%2f2099_T_p/assets/img-0.jpeg",
+            "/api/papers/../text",
+        ] {
+            let (st, _, _) = call(r(), get(bad)).await;
+            assert_ne!(st, StatusCode::OK, "{bad}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]

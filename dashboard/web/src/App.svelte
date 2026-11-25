@@ -8,6 +8,7 @@
   let current = $state('Library');
   let root = $state('');
   let home = $state(0); // bumped by the Library button: closes an open paper
+  let add = $state(0); // bumped by the Add papers button: opens the Add papers panel
   let issues = $state(null); // { open, errors } or null while unknown
   let queued = $state(null);
 
@@ -51,6 +52,10 @@
   });
 
   function go(view) {
+    if (view === 'Add papers') {
+      add++;
+      view = 'Library';
+    }
     if (view === 'Library') home++;
     current = view;
     refreshCounts();
@@ -90,6 +95,10 @@
                 ? 'bg-white/20 dark:bg-slate-900/20'
                 : 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300'}">{queued ?? '?'}</span>
         </button>
+        <button
+          class="{tab} text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+          title="scan, upload and ingest PDFs (Library panel)"
+          onclick={() => go('Add papers')}>Add papers</button>
       </nav>
       <small class="hidden truncate font-mono lg:block" title={root}>{root}</small>
       <button
@@ -110,7 +119,7 @@
   <main class="mx-auto max-w-[110rem] px-6 py-6">
     <h1 class="mb-4">{current}</h1>
     {#if current === 'Library'}
-      <Library {home} />
+      <Library {home} {add} />
     {:else if current === 'Issues'}
       <Issues onchange={refreshCounts} />
     {:else if current === 'Tasks'}

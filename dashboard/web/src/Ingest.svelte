@@ -1,7 +1,7 @@
 <script>
   // Add papers: scan for loose PDFs and supplements, upload PDFs, start an Ingest run on the
   // ticked rows, and follow its progress (status file polled while the run is live).
-  let { papers = [], ondone } = $props();
+  let { papers = [], reveal = 0, ondone } = $props(); // reveal: bumped to open the panel
 
   let open = $state(false);
   let scan = $state(null); // { rate, papers, supplements, backfill, budget }
@@ -64,6 +64,12 @@
   });
   $effect(() => {
     if (open && !scan && !scanning) rescan();
+  });
+  let panel;
+  $effect(() => {
+    if (!reveal) return;
+    open = true;
+    panel?.scrollIntoView({ block: 'start' });
   });
 
   async function upload(files) {
@@ -163,7 +169,7 @@
   {/if}
 {/snippet}
 
-<div class="mb-4">
+<div class="mb-4" bind:this={panel}>
   <div class="flex items-center gap-3">
     <button class="btn {open ? '' : 'btn-primary'}" onclick={() => (open = !open)}>{open ? 'Hide Add papers' : 'Add papers'}</button>
     {#if status?.live}

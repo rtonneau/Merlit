@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.2",
+    "katex": "^0.19.1",
     "marked": "^18.3.0",
     "svelte": "^5.59.1",
     "vite": "^8.3.8"
