@@ -1,3 +1,4 @@
+mod authors;
 mod cardmeta;
 mod frontmatter;
 mod ingest;
@@ -367,6 +368,15 @@ async fn save_paper_meta(
         }
         Ok(Err(cardmeta::MetaError::Conflict(m))) => error(StatusCode::CONFLICT, m),
         Ok(Err(cardmeta::MetaError::Failed(m))) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+/// The Author entries of the base, each with its full name, paper count and papers.
+async fn list_authors(State(st): State<AppState>) -> Response {
+    let root = st.root.clone();
+    match tokio::task::spawn_blocking(move || authors::list(&root)).await {
+        Ok(a) => Json(json!({ "authors": a })).into_response(),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
@@ -798,6 +808,7 @@ fn router(
         .route("/api/papers/{folder}/assets/{file}", get(get_paper_asset))
         .route("/api/papers/{folder}/pdfcraft", post(open_in_pdfcraft))
         .route("/api/papers/{folder}/open", post(open_with))
+        .route("/api/authors", get(list_authors))
         .route("/api/tags", get(list_tags).post(add_tag))
         .route("/api/tags/{name}", put(edit_tag).delete(remove_tag))
         .route("/api/viewers", get(list_viewers))
@@ -1420,6 +1431,25 @@ mod tests {
 
     fn read(root: &Path, rel: &str) -> String {
         std::fs::read_to_string(root.join(rel)).unwrap()
+    }
+
+    #[tokio::test]
+    async fn authors_are_listed_with_full_names_and_papers() {
+        let root = tags_fixture("authors-list");
+        let v = get_json(app(root.clone()), "/api/authors").await;
+        let a = v["authors"].as_array().unwrap();
+        let find = |n: &str| a.iter().find(|x| x["name"] == n).unwrap_or_else(|| panic!("{n} in {v}"));
+        let t = find("Testauthor A.");
+        assert_eq!(t["count"], 1);
+        assert_eq!(t["papers"][0]["key"], "Testauthor_2099");
+        assert_eq!(t["papers"][0]["folder"], "2099_Testauthor_synthetic_paper");
+        // no bib entry for the extra cards: no full name
+        assert!(find("Otherauthor A.")["full_name"].is_null());
+        assert_eq!(find("Third A.")["count"], 1);
+        // the list endpoint also carries each paper's authors
+        let p = get_json(app(root.clone()), "/api/papers").await;
+        assert!(p["papers"].as_array().unwrap().iter().any(|x| x["authors"].as_array().unwrap().iter().any(|n| n == "Third A.")));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]

@@ -9,7 +9,7 @@
   const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const md = new Marked({ gfm: true, renderer: { html: (tok) => esc(tok.text) } });
 
-  let { folder, page: startPage = 1, si: startSi = false, onclose, onsaved = () => {} } = $props();
+  let { folder, page: startPage = 1, si: startSi = false, onclose, onsaved = () => {}, onfilter = () => {} } = $props();
 
   let detail = $state(null);
   let failure = $state('');
@@ -208,8 +208,21 @@
       <div class="flex flex-wrap items-baseline gap-2">
         <span class="text-lg font-semibold text-slate-900 dark:text-slate-100">{detail.paper.key}</span>
         <span class="badge">{detail.paper.topic}</span>
-        {#each detail.paper.tags as t}<span class="badge" title={tagTitle(t)}>{t}</span>{/each}
+        {#each detail.paper.tags as t}<button
+            type="button"
+            class="badge cursor-pointer hover:ring-indigo-400 dark:hover:ring-indigo-400"
+            title={tagTitle(t) ?? `Show the ${t} papers`}
+            onclick={() => onfilter({ tag: t })}>{t}</button>{/each}
       </div>
+      {#if detail.paper.authors?.length}
+        <p class="flex flex-wrap gap-x-2 text-sm text-slate-500 dark:text-slate-400">
+          {#each detail.paper.authors as a, i}<button
+              type="button"
+              class="cursor-pointer hover:text-indigo-700 hover:underline dark:hover:text-indigo-300"
+              title="Show the papers of {a}"
+              onclick={() => onfilter({ author: a })}>{a}{i < detail.paper.authors.length - 1 ? ',' : ''}</button>{/each}
+        </p>
+      {/if}
       <p class="truncate text-slate-600 dark:text-slate-300" title={detail.paper.title}>{detail.paper.title}</p>
     </div>
   {/if}

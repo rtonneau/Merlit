@@ -29,7 +29,7 @@ cargo run -- --port 8000 --root <path-to-repo>
 
 ## Library and paper view
 
-The Library lists `papers/*/card.md`. Its search box filters the table as you type (key, title, folder, tags);
+The Library lists `papers/*/card.md`. Its search box filters the table as you type (key, title, folder, tags, authors);
 Enter (or Full text) runs the full-text search below and lists the hits; a hit opens its paper at that page
 (the supplement for an SI hit). The Added column shows the card's `added:` date (when the paper entered the base). Clicking the Key, Year, Added, Topic or Title header sorts the table by that
 column (click again for descending; papers with no year or added date sort last). Clicking a row opens the paper view: the card (rendered Markdown, the default),
@@ -67,6 +67,25 @@ through with a warning (the key is never renamed).
   viewer or the store is not configured, 404 for an unknown viewer); records `last_viewer`.
   `POST /api/papers/<folder>/pdfcraft` with `{"si": bool}` is the same with `viewer: "pdfcraft"`.
 - `GET /api/pdf/<folder>?si=true` streams the supplement, `not_to_use/<folder>.si.pdf`.
+
+The filters combine: topic, tag, author (the card's "Surname I." form) and year dropdowns, plus the text box. In the
+table, a tag badge is a button: a click shows the Library filtered by that tag. The paper view header lists the
+authors, each name a button, and its tag badges are buttons too. Clicking a tag or an author there (or in the table)
+closes the paper, clears the other filters and the text, and sets that one filter. `GET /api/papers` carries each
+paper's `authors`.
+
+## Authors view
+
+The **Authors** button lists every author of the base: name (the card's form), full name when known, and paper count
+(hover for the keys). Click a header to sort (an unknown full name sorts last); the box filters by name. Clicking an
+author opens the Library filtered by that author.
+
+- `GET /api/authors` returns `authors`, sorted by name: `name`, `full_name` (`null` when unknown), `count` and `papers`
+  (`key`, `folder`). Same rule as the `authors` table of `records.sqlite` (AGENTS.md, Records), mirrored in
+  `src/authors.rs` from the cards and `library.bib`: the name is the card's, trimmed and with inner whitespace collapsed
+  (variants are never merged); the full name is the bib author "Surname, Given" at the same position when the surnames agree
+  (diacritics, case and punctuation ignored); on a conflict the longest wins, then the alphabetically first. A Rust test
+  compares the result with the `authors` rows of `records.sql`.
 
 ## Tags view
 
