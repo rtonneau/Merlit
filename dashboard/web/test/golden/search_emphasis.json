@@ -1,0 +1,21 @@
+{
+  "body": {
+    "hits": [
+      {
+        "after": " and `code`.\n\n$$\\frac{a}{b} \\tag{3}$$\n\n![Fig. 1](img-0.jpeg)\n\n> quoted line\n\nCos",
+        "before": "{4 7} = 4. 5 \\times 1 0 ^ {9} \\mathrm{M} ^ {- 1} \\cdot \\mathrm{s} ^ {- 1}\n\\]\n\n**",
+        "file": "papers/2098_Mathauthor_math_paper/2098_Mathauthor_math_paper.lite.md",
+        "kind": "lite",
+        "matched": "Bold claim** and _emphasis_ and snake_case",
+        "offset": 347,
+        "page": 3,
+        "paper": "2098_Mathauthor_math_paper"
+      }
+    ],
+    "indexed_files": 14,
+    "query": "bold claim and emphasis and snake_case",
+    "total": 1
+  },
+  "request": "/api/search?q=bold%20claim%20and%20emphasis%20and%20snake_case",
+  "status": 200
+}

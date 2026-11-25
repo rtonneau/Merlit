@@ -1,0 +1,21 @@
+{
+  "body": {
+    "hits": [
+      {
+        "after": ".\n",
+        "before": "tance.\n\n<!-- page 4 -->\n\nLast page, with a non-breaking space between 5 and Gy: ",
+        "file": "papers/2098_Mathauthor_math_paper/2098_Mathauthor_math_paper.lite.md",
+        "kind": "lite",
+        "matched": "5 Gy",
+        "offset": 622,
+        "page": 4,
+        "paper": "2098_Mathauthor_math_paper"
+      }
+    ],
+    "indexed_files": 14,
+    "query": "5 gy",
+    "total": 1
+  },
+  "request": "/api/search?q=5%20gy",
+  "status": 200
+}

@@ -1,0 +1,21 @@
+{
+  "body": {
+    "hits": [
+      {
+        "after": " rate.\n",
+        "before": "<!-- page 2 -->\n\nSupplement for the math paper: ",
+        "file": "papers/2098_Mathauthor_math_paper/2098_Mathauthor_math_paper.si.lite.md",
+        "kind": "si",
+        "matched": "\\( \\alpha \\rightarrow \\beta \\)",
+        "offset": 48,
+        "page": 2,
+        "paper": "2098_Mathauthor_math_paper"
+      }
+    ],
+    "indexed_files": 14,
+    "query": "α → β",
+    "total": 1
+  },
+  "request": "/api/search?q=%CE%B1%20%E2%86%92%20%CE%B2",
+  "status": 200
+}

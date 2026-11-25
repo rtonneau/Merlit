@@ -1,0 +1,10 @@
+{
+  "body": {
+    "hits": [],
+    "indexed_files": 14,
+    "query": "not indexed",
+    "total": 0
+  },
+  "request": "/api/search?q=not%20indexed",
+  "status": 200
+}

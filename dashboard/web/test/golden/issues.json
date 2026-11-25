@@ -1,0 +1,82 @@
+{
+  "body": {
+    "errors": [
+      {
+        "error": "no frontmatter",
+        "id": "2099-01-05_bad"
+      },
+      {
+        "error": "missing `status`",
+        "id": "2099-01-06_missing_status"
+      },
+      {
+        "error": "missing `paper`",
+        "id": "2099-01-08_missing_paper"
+      }
+    ],
+    "issues": [
+      {
+        "body": "Look at PDF p. 3 (the layer).",
+        "decision": "**Ruling (user, 2099-01-03):** Keep it.",
+        "id": "2099-01-02_cited_page",
+        "paper": "Mathauthor_2098",
+        "severity": "warning",
+        "status": "decided",
+        "task": null,
+        "title": "The rate on page 3"
+      },
+      {
+        "body": "No page is cited here.",
+        "decision": null,
+        "id": "2099-01-03_unmarked",
+        "paper": "2095_Nomarkers_paper",
+        "severity": "error",
+        "status": "open",
+        "task": "t1",
+        "title": "Nothing cited"
+      },
+      {
+        "body": "See PDF pp. 2, 5.",
+        "decision": null,
+        "id": "2099-01-04_unknown_paper",
+        "paper": "nope",
+        "severity": "error",
+        "status": "open",
+        "task": null,
+        "title": "Unknown paper"
+      },
+      {
+        "body": "Body without a title line. PDF p. 2 has no marker.\n\n```\n## Decision\n```\n\n~~~\nstill fenced\n## Decision\n~~~",
+        "decision": null,
+        "id": "2099-01-07_fenced",
+        "paper": "2098_Mathauthor_math_paper",
+        "severity": "error",
+        "status": "open",
+        "task": null,
+        "title": "2099-01-07_fenced"
+      },
+      {
+        "body": "PDF p. 0 and then PDF pp 4294967296 and PDF p.2 .",
+        "decision": null,
+        "id": "2099-01-09_page_zero",
+        "paper": "Testauthor_2099",
+        "severity": "error",
+        "status": "open",
+        "task": null,
+        "title": "Page zero"
+      },
+      {
+        "body": "A value in the synthetic paper looks wrong.",
+        "decision": null,
+        "id": "example_issue",
+        "paper": "2099_Testauthor_synthetic_paper",
+        "severity": "error",
+        "status": "open",
+        "task": "example_task",
+        "title": "Example issue"
+      }
+    ]
+  },
+  "request": "/api/issues",
+  "status": 200
+}

@@ -1,0 +1,7 @@
+{
+  "body": {
+    "error": "no text for page 1"
+  },
+  "request": "/api/papers/2098_Mathauthor_math_paper/page?page=1&si=true",
+  "status": 404
+}

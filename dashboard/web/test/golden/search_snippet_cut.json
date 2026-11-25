@@ -1,0 +1,21 @@
+{
+  "body": {
+    "hits": [
+      {
+        "after": " ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+        "before": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé ",
+        "file": "notes/2099-01-01_mathauthor_note.md",
+        "kind": "note",
+        "matched": "needle",
+        "offset": 463,
+        "page": null,
+        "paper": null
+      }
+    ],
+    "indexed_files": 14,
+    "query": "needle",
+    "total": 1
+  },
+  "request": "/api/search?q=needle",
+  "status": 200
+}

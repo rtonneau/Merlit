@@ -1,0 +1,9 @@
+{
+  "body": {
+    "page": 2,
+    "si": false,
+    "text": "Body text of the synthetic fixture paper."
+  },
+  "request": "/api/papers/2099_Testauthor_synthetic_paper/page?page=2&si=false",
+  "status": 200
+}

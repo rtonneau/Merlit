@@ -1,0 +1,9 @@
+{
+  "body": {
+    "page": 1,
+    "si": false,
+    "text": "# Synthetic paper"
+  },
+  "request": "/api/papers/2099_Testauthor_synthetic_paper/page?page=1",
+  "status": 200
+}

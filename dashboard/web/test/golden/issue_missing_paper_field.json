@@ -1,0 +1,7 @@
+{
+  "body": {
+    "error": "no such issue"
+  },
+  "request": "/api/issues/2099-01-08_missing_paper",
+  "status": 404
+}

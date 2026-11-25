@@ -1,0 +1,7 @@
+{
+  "body": {
+    "error": "no text for page 1"
+  },
+  "request": "/api/papers/nope/page?page=1",
+  "status": 404
+}

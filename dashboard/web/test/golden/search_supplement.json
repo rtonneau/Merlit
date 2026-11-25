@@ -1,0 +1,41 @@
+{
+  "body": {
+    "hits": [
+      {
+        "after": " for the math paper: \\( \\alpha \\rightarrow \\beta \\) rate.\n",
+        "before": "<!-- page 2 -->\n\n",
+        "file": "papers/2098_Mathauthor_math_paper/2098_Mathauthor_math_paper.si.lite.md",
+        "kind": "si",
+        "matched": "Supplement",
+        "offset": 17,
+        "page": 2,
+        "paper": "2098_Mathauthor_math_paper"
+      },
+      {
+        "after": "ary information\n\n<!-- page 2 -->\n\nSupplementary text of the synthetic fixture pa",
+        "before": "<!-- page 1 -->\n\n# ",
+        "file": "papers/2099_Testauthor_synthetic_paper/2099_Testauthor_synthetic_paper.si.lite.md",
+        "kind": "si",
+        "matched": "Supplement",
+        "offset": 19,
+        "page": 1,
+        "paper": "2099_Testauthor_synthetic_paper"
+      },
+      {
+        "after": "ary text of the synthetic fixture paper.\n",
+        "before": "<!-- page 1 -->\n\n# Supplementary information\n\n<!-- page 2 -->\n\n",
+        "file": "papers/2099_Testauthor_synthetic_paper/2099_Testauthor_synthetic_paper.si.lite.md",
+        "kind": "si",
+        "matched": "Supplement",
+        "offset": 63,
+        "page": 2,
+        "paper": "2099_Testauthor_synthetic_paper"
+      }
+    ],
+    "indexed_files": 14,
+    "query": "supplement",
+    "total": 3
+  },
+  "request": "/api/search?q=supplement",
+  "status": 200
+}

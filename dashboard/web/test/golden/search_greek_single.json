@@ -1,0 +1,41 @@
+{
+  "body": {
+    "hits": [
+      {
+        "after": "Ω, \\( \\Omega \\) resistance.\n\n<!-- page 4 -->\n\nLast page, with a non-breaking spa",
+        "before": "g. 1](img-0.jpeg)\n\n> quoted line\n\nCosts $5 today and 😀 and ünïcode İstanbul and ",
+        "file": "papers/2098_Mathauthor_math_paper/2098_Mathauthor_math_paper.lite.md",
+        "kind": "lite",
+        "matched": "Ω",
+        "offset": 518,
+        "page": 3,
+        "paper": "2098_Mathauthor_math_paper"
+      },
+      {
+        "after": ", \\( \\Omega \\) resistance.\n\n<!-- page 4 -->\n\nLast page, with a non-breaking spac",
+        "before": ". 1](img-0.jpeg)\n\n> quoted line\n\nCosts $5 today and 😀 and ünïcode İstanbul and Ω",
+        "file": "papers/2098_Mathauthor_math_paper/2098_Mathauthor_math_paper.lite.md",
+        "kind": "lite",
+        "matched": "Ω",
+        "offset": 520,
+        "page": 3,
+        "paper": "2098_Mathauthor_math_paper"
+      },
+      {
+        "after": " resistance.\n\n<!-- page 4 -->\n\nLast page, with a non-breaking space between 5 an",
+        "before": "](img-0.jpeg)\n\n> quoted line\n\nCosts $5 today and 😀 and ünïcode İstanbul and ΩΩ, ",
+        "file": "papers/2098_Mathauthor_math_paper/2098_Mathauthor_math_paper.lite.md",
+        "kind": "lite",
+        "matched": "\\( \\Omega \\)",
+        "offset": 524,
+        "page": 3,
+        "paper": "2098_Mathauthor_math_paper"
+      }
+    ],
+    "indexed_files": 14,
+    "query": "ω",
+    "total": 3
+  },
+  "request": "/api/search?q=%CF%89",
+  "status": 200
+}

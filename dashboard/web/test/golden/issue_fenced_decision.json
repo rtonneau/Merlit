@@ -1,0 +1,24 @@
+{
+  "body": {
+    "context": {
+      "folder": "2098_Mathauthor_math_paper",
+      "lite_file": "2098_Mathauthor_math_paper.lite.md",
+      "page": 1,
+      "page_cited": 2,
+      "passage": "# Rate constants of the math paper\n\nThe reaction e$_{aq}$$^{-}$ + H$_{2}$O$_{2}$ is fast: \\( k _ {1} = 1.1 \\times 10^{10} \\mathrm{M}^{-1} \\cdot \\mathrm{s}^{-1} \\).",
+      "passage_found": false
+    },
+    "issue": {
+      "body": "Body without a title line. PDF p. 2 has no marker.\n\n```\n## Decision\n```\n\n~~~\nstill fenced\n## Decision\n~~~",
+      "decision": null,
+      "id": "2099-01-07_fenced",
+      "paper": "2098_Mathauthor_math_paper",
+      "severity": "error",
+      "status": "open",
+      "task": null,
+      "title": "2099-01-07_fenced"
+    }
+  },
+  "request": "/api/issues/2099-01-07_fenced",
+  "status": 200
+}

@@ -17,4 +17,5 @@ __pycache__/
 # Dashboard build outputs
 node_modules/
 dist/
+dist-mobile/
 target/

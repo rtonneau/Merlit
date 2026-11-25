@@ -1,0 +1,21 @@
+{
+  "body": {
+    "hits": [
+      {
+        "after": "\n\n![Fig. 1](img-0.jpeg)\n\n> quoted line\n\nCosts $5 today and 😀 and ünïcode İstanbu",
+        "before": "mathrm{s} ^ {- 1}\n\\]\n\n**Bold claim** and _emphasis_ and snake_case and `code`.\n\n",
+        "file": "papers/2098_Mathauthor_math_paper/2098_Mathauthor_math_paper.lite.md",
+        "kind": "lite",
+        "matched": "$$\\frac{a}{b} \\tag{3}$$",
+        "offset": 403,
+        "page": 3,
+        "paper": "2098_Mathauthor_math_paper"
+      }
+    ],
+    "indexed_files": 14,
+    "query": "a/b (3)",
+    "total": 1
+  },
+  "request": "/api/search?q=a%2Fb%20(3)",
+  "status": 200
+}

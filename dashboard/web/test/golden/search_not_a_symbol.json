@@ -1,0 +1,10 @@
+{
+  "body": {
+    "hits": [],
+    "indexed_files": 14,
+    "query": "4.5 x 10",
+    "total": 0
+  },
+  "request": "/api/search?q=4.5%20x%2010",
+  "status": 200
+}

@@ -1,0 +1,7 @@
+{
+  "body": {
+    "error": "no text for page 1"
+  },
+  "request": "/api/papers/2095_Nomarkers_paper/page?page=1",
+  "status": 404
+}

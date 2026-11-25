@@ -1,0 +1,9 @@
+{
+  "body": {
+    "page": 2,
+    "si": true,
+    "text": "Supplement for the math paper: \\( \\alpha \\rightarrow \\beta \\) rate."
+  },
+  "request": "/api/papers/2098_Mathauthor_math_paper/page?page=2&si=true",
+  "status": 200
+}

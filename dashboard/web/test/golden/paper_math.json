@@ -1,0 +1,47 @@
+{
+  "body": {
+    "card": "## One-line summary\nSynthetic card. Mentions mylar and 2 \\( \\mu \\) m foils.",
+    "citations": {
+      "cited_by": [
+        {
+          "folder": ".hiddenpaper",
+          "key": "H_2092",
+          "n": 3
+        },
+        {
+          "folder": "2099_Testauthor_synthetic_paper",
+          "key": "Testauthor_2099",
+          "n": 1
+        }
+      ],
+      "cites": []
+    },
+    "lite_file": "2098_Mathauthor_math_paper.lite.md",
+    "pages": [
+      1,
+      3,
+      4
+    ],
+    "paper": {
+      "added": "2026-11-24",
+      "authors": [],
+      "folder": "2098_Mathauthor_math_paper",
+      "key": "Mathauthor_2098",
+      "tags": [
+        "pfas",
+        "kinetics",
+        "review"
+      ],
+      "title": "Math: a paper with LaTeX, unicode and a gap in the pages",
+      "topic": "PFAS",
+      "year": 2098
+    },
+    "references": "1. First reference.\n2. Second reference.\n",
+    "si_file": "2098_Mathauthor_math_paper.si.lite.md",
+    "si_pages": [
+      2
+    ]
+  },
+  "request": "/api/papers/2098_Mathauthor_math_paper",
+  "status": 200
+}

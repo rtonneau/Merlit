@@ -1,0 +1,21 @@
+{
+  "body": {
+    "hits": [
+      {
+        "after": ".\n\n<!-- page 3 -->\n\nA layer of 2 \\( \\mu \\) m of Mylar, and 3 \\( \\mu \\) m of Ta.\n",
+        "before": "stants of the math paper\n\nThe reaction e$_{aq}$$^{-}$ + H$_{2}$O$_{2}$ is fast: ",
+        "file": "papers/2098_Mathauthor_math_paper/2098_Mathauthor_math_paper.lite.md",
+        "kind": "lite",
+        "matched": "\\( k _ {1} = 1.1 \\times 10^{10} \\mathrm{M}^{-1} \\cdot \\mathrm{s}^{-1} \\)",
+        "offset": 107,
+        "page": 1,
+        "paper": "2098_Mathauthor_math_paper"
+      }
+    ],
+    "indexed_files": 14,
+    "query": "1.1 × 10",
+    "total": 1
+  },
+  "request": "/api/search?q=1.1%20%C3%97%2010",
+  "status": 200
+}

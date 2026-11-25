@@ -1,0 +1,9 @@
+{
+  "body": {
+    "page": 1,
+    "si": false,
+    "text": "# Rate constants of the math paper\n\nThe reaction e$_{aq}$$^{-}$ + H$_{2}$O$_{2}$ is fast: \\( k _ {1} = 1.1 \\times 10^{10} \\mathrm{M}^{-1} \\cdot \\mathrm{s}^{-1} \\)."
+  },
+  "request": "/api/papers/2098_Mathauthor_math_paper/page?page=1",
+  "status": 200
+}

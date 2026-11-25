@@ -1,0 +1,9 @@
+{
+  "body": {
+    "file": "2098_Mathauthor_math_paper.si.lite.md",
+    "si": true,
+    "text": "<!-- page 2 -->\n\nSupplement for the math paper: \\( \\alpha \\rightarrow \\beta \\) rate.\n"
+  },
+  "request": "/api/papers/2098_Mathauthor_math_paper/text?si=true",
+  "status": 200
+}

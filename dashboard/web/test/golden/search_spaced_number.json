@@ -1,0 +1,21 @@
+{
+  "body": {
+    "hits": [
+      {
+        "after": "\n\n**Bold claim** and _emphasis_ and snake_case and `code`.\n\n$$\\frac{a}{b} \\tag{3",
+        "before": "\n\n<!-- page 3 -->\n\nA layer of 2 \\( \\mu \\) m of Mylar, and 3 \\( \\mu \\) m of Ta.\n\n",
+        "file": "papers/2098_Mathauthor_math_paper/2098_Mathauthor_math_paper.lite.md",
+        "kind": "lite",
+        "matched": "\\[\nk _ {4 7} = 4. 5 \\times 1 0 ^ {9} \\mathrm{M} ^ {- 1} \\cdot \\mathrm{s} ^ {- 1}\n\\]",
+        "offset": 260,
+        "page": 3,
+        "paper": "2098_Mathauthor_math_paper"
+      }
+    ],
+    "indexed_files": 14,
+    "query": "4.5 × 10 9",
+    "total": 1
+  },
+  "request": "/api/search?q=4.5%20%C3%97%2010%209",
+  "status": 200
+}

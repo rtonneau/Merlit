@@ -1,0 +1,24 @@
+{
+  "body": {
+    "context": {
+      "folder": null,
+      "lite_file": null,
+      "page": 1,
+      "page_cited": 2,
+      "passage": "",
+      "passage_found": false
+    },
+    "issue": {
+      "body": "See PDF pp. 2, 5.",
+      "decision": null,
+      "id": "2099-01-04_unknown_paper",
+      "paper": "nope",
+      "severity": "error",
+      "status": "open",
+      "task": null,
+      "title": "Unknown paper"
+    }
+  },
+  "request": "/api/issues/2099-01-04_unknown_paper",
+  "status": 200
+}

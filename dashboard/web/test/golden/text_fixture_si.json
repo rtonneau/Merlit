@@ -1,0 +1,9 @@
+{
+  "body": {
+    "file": "2099_Testauthor_synthetic_paper.si.lite.md",
+    "si": true,
+    "text": "<!-- page 1 -->\n\n# Supplementary information\n\n<!-- page 2 -->\n\nSupplementary text of the synthetic fixture paper.\n"
+  },
+  "request": "/api/papers/2099_Testauthor_synthetic_paper/text?si=true",
+  "status": 200
+}

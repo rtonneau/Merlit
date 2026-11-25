@@ -1,0 +1,419 @@
+// Tests of the Mobile Dashboard's `/api` (src/mobile/api.js) on `tests/fixture` plus
+// `test/fixture-extra`, the corpus of the golden JSON the Rust server wrote (see core.test.js).
+//
+// The corpus goes through a real Snapshot (in-memory storage) and the service, so what is
+// tested is what the service worker runs, minus the `Response` wrapper of sw.js.
+//
+// Run with `npm test` (node --test).
+
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { dirname, join, relative, sep } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { contentType, createService, isApiRequest, parseTarget, READ_ONLY_MESSAGE, respond } from '../src/mobile/api.js';
+import { createMemoryStorage, createSnapshot } from '../src/mobile/snapshot.js';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const FIXTURE = join(here, '..', '..', '..', 'tests', 'fixture');
+const EXTRA = join(here, 'fixture-extra');
+const GOLDEN = join(here, 'golden');
+
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+
+function loadInto(map, dir, base = dir) {
+  for (const name of readdirSync(dir)) {
+    const p = join(dir, name);
+    if (statSync(p).isDirectory()) loadInto(map, p, base);
+    else map[relative(base, p).split(sep).join('/')] = readFileSync(p, 'utf8');
+  }
+  return map;
+}
+
+const corpus = loadInto(loadInto({}, FIXTURE), EXTRA);
+
+const FOLDER = '2098_Mathauthor_math_paper';
+const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]);
+const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const assets = {
+  [`papers/${FOLDER}/assets/img-0.jpeg`]: JPEG,
+  [`papers/${FOLDER}/assets/img-1.jpg`]: JPEG,
+  [`papers/${FOLDER}/assets/img-2.png`]: PNG,
+  [`papers/${FOLDER}/assets/plot.svg`]: '<svg xmlns="http://www.w3.org/2000/svg"/>',
+  [`papers/${FOLDER}/assets/references.bib`]: '@article{a, title={A}}\n',
+  [`papers/${FOLDER}/assets/blob.bin`]: Uint8Array.from([1, 2, 3]),
+};
+
+/** A Snapshot of `files` (`{path: text|bytes}`) in a fresh in-memory storage. */
+async function snapshotOf(files, commit = 'c1', syncedAt = '2026-11-25T10:00:00Z') {
+  const storage = createMemoryStorage();
+  const manifest = { commit, date: '2026-11-25T09:00:00Z', syncedAt, files: {} };
+  for (const [path, v] of Object.entries(files)) {
+    const sha = `sha:${path}`;
+    manifest.files[path] = sha;
+    await storage.putBlob(sha, typeof v === 'string' ? enc.encode(v) : v);
+  }
+  await storage.putManifest(manifest);
+  return { storage, snapshot: createSnapshot(storage) };
+}
+
+const body = (r) => JSON.parse(typeof r.body === 'string' ? r.body : dec.decode(r.body));
+
+const plain = await snapshotOf(corpus);
+const plainService = createService(plain.snapshot);
+const withAssets = createService((await snapshotOf({ ...corpus, ...assets })).snapshot);
+
+// ---- the read endpoints match the Rust server's golden JSON -------------------------------
+
+const goldenFiles = readdirSync(GOLDEN).filter((n) => n.endsWith('.json')).sort();
+
+test('there are golden cases to replay', () => {
+  assert.ok(goldenFiles.length > 60, `${goldenFiles.length} golden files`);
+});
+
+for (const name of goldenFiles) {
+  test(`golden ${name.slice(0, -'.json'.length)}`, async () => {
+    const g = JSON.parse(readFileSync(join(GOLDEN, name), 'utf8'));
+    const r = await plainService.handle('GET', g.request);
+    assert.equal(r.status, g.status, `${g.request}: status`);
+    assert.equal(r.headers['content-type'], 'application/json');
+    assert.deepEqual(body(r), g.body, `${g.request}: body`);
+  });
+}
+
+test('a golden request given as a full URL, with the origin, is answered the same', async () => {
+  const g = JSON.parse(readFileSync(join(GOLDEN, 'papers.json'), 'utf8'));
+  const r = await plainService.handle('GET', `https://phone.example.ts.net${g.request}`);
+  assert.deepEqual(body(r), g.body);
+});
+
+// ---- health -------------------------------------------------------------------------------
+
+test('health names the mode, the commit and the sync time of the Snapshot', async () => {
+  const r = await plainService.handle('GET', '/api/health');
+  assert.equal(r.status, 200);
+  assert.deepEqual(body(r), { status: 'ok', mode: 'mobile', commit: 'c1', synced_at: '2026-11-25T10:00:00Z' });
+});
+
+test('health with no Snapshot stored answers nulls, and the library is empty', async () => {
+  const svc = createService(createSnapshot(createMemoryStorage()));
+  assert.deepEqual(body(await svc.handle('GET', '/api/health')), {
+    status: 'ok',
+    mode: 'mobile',
+    commit: null,
+    synced_at: null,
+  });
+  assert.deepEqual(body(await svc.handle('GET', '/api/papers')), { papers: [], errors: [] });
+});
+
+// ---- writes and launches are refused ------------------------------------------------------
+
+const WRITES = [
+  ['PUT', `/api/papers/${FOLDER}/meta`],
+  ['GET', `/api/papers/${FOLDER}/meta`],
+  ['POST', `/api/papers/${FOLDER}/open`],
+  ['POST', `/api/papers/${FOLDER}/pdfcraft`],
+  ['POST', '/api/issues/example/ruling'],
+  ['GET', '/api/issues/example/ruling'],
+  ['PUT', '/api/tasks/selection'],
+  ['POST', '/api/tasks/start'],
+  ['GET', '/api/tasks/log'],
+  ['POST', '/api/tasks'],
+  ['GET', '/api/ingest/scan'],
+  ['POST', '/api/ingest/upload'],
+  ['POST', '/api/ingest/start'],
+  ['GET', '/api/ingest/status'],
+  ['PUT', '/api/settings'],
+  ['GET', `/api/pdf/${FOLDER}`],
+  ['GET', `/api/pdf/${FOLDER}?si=true`],
+  ['POST', '/api/papers'],
+  ['DELETE', `/api/papers/${FOLDER}`],
+  // the Tags and Authors editors
+  ['POST', '/api/tags'],
+  ['PUT', '/api/tags/flash'],
+  ['DELETE', '/api/tags/flash'],
+  ['GET', '/api/tags/flash'],
+  ['PUT', '/api/authors/Testauthor%20A.'],
+  ['DELETE', '/api/authors/Unused%20Z.'],
+  ['GET', '/api/authors/Testauthor%20A.'],
+  ['POST', '/api/authors/fetch'],
+  ['GET', '/api/authors/fetch'],
+  ['POST', '/api/authors/accept'],
+  ['POST', '/api/authors'],
+];
+
+for (const [method, target] of WRITES) {
+  test(`read-only: ${method} ${target} is 403`, async () => {
+    const r = await plainService.handle(method, target);
+    assert.equal(r.status, 403);
+    assert.equal(r.headers['content-type'], 'application/json');
+    assert.deepEqual(body(r), { error: READ_ONLY_MESSAGE });
+    assert.equal(READ_ONLY_MESSAGE, 'read-only on the Mobile Dashboard');
+  });
+}
+
+test('the stubs: settings, tasks and viewers answer empty read-only values', async () => {
+  for (const [target, keys] of [
+    ['/api/settings', ['machine', 'file', 'settings', 'problems', 'default_pdfcraft']],
+    ['/api/tasks', ['tasks', 'errors', 'selection']],
+    ['/api/viewers', ['viewers', 'last']],
+  ]) {
+    const r = await plainService.handle('GET', target);
+    assert.equal(r.status, 200, target);
+    assert.deepEqual(Object.keys(body(r)), keys, target);
+  }
+  assert.deepEqual(body(await plainService.handle('GET', '/api/tasks')).tasks, []);
+  assert.deepEqual(body(await plainService.handle('GET', '/api/viewers')).viewers, []);
+  assert.equal(body(await plainService.handle('GET', '/api/settings')).settings.theme, undefined);
+  assert.equal((await plainService.handle('POST', '/api/viewers')).status, 403);
+});
+
+// ---- tags, authors and citations ----------------------------------------------------------
+
+test('tags and authors come from the Snapshot root files, and are empty without them', async () => {
+  const t = await plainService.handle('GET', '/api/tags');
+  assert.equal(t.status, 200);
+  assert.equal(t.headers['content-type'], 'application/json');
+  const flash = body(t).tags.find((x) => x.name === 'flash');
+  assert.match(flash.description, /FLASH/);
+  assert.ok(flash.cards.some((c) => c.key === 'Testauthor_2099'));
+  const a = body(await plainService.handle('GET', '/api/authors'));
+  assert.equal(a.authors.find((x) => x.name === 'Testauthor A.').orcid, '0000-0002-1825-0097');
+
+  const bare = { ...corpus };
+  for (const f of ['tags.toml', 'authors.toml', 'library.bib']) delete bare[f];
+  const svc = createService((await snapshotOf(bare)).snapshot);
+  assert.deepEqual(body(await svc.handle('GET', '/api/tags')), { tags: [] });
+  const names = body(await svc.handle('GET', '/api/authors')).authors;
+  assert.ok(names.length > 0); // the card names stay
+  assert.ok(names.every((x) => x.full_name === null && x.orcid === null && x.used));
+});
+
+test('a paper lists the papers of the base it cites and that cite it', async () => {
+  const d = body(await plainService.handle('GET', '/api/papers/2099_Testauthor_synthetic_paper'));
+  assert.ok(d.citations.cites.some((c) => c.key === 'Mathauthor_2098' && c.n === 1));
+  assert.ok(d.citations.cites.every((c) => c.folder !== '2099_Testauthor_synthetic_paper')); // no self-citation
+  const m = body(await plainService.handle('GET', `/api/papers/${FOLDER}`));
+  assert.deepEqual(m.citations.cites, []);
+  assert.ok(m.citations.cited_by.some((c) => c.key === 'Testauthor_2099'));
+});
+
+// ---- assets -------------------------------------------------------------------------------
+
+test('assets: bytes and the content type of the extension', async () => {
+  const get = (f) => withAssets.handle('GET', `/api/papers/${FOLDER}/assets/${f}`);
+  for (const [file, type, bytes] of [
+    ['img-0.jpeg', 'image/jpeg', JPEG],
+    ['img-1.jpg', 'image/jpeg', JPEG],
+    ['img-2.png', 'image/png', PNG],
+    ['plot.svg', 'image/svg+xml', enc.encode(assets[`papers/${FOLDER}/assets/plot.svg`])],
+    ['references.md', 'text/markdown', enc.encode(corpus[`papers/${FOLDER}/assets/references.md`])],
+    ['references.bib', 'text/x-bibtex', enc.encode(assets[`papers/${FOLDER}/assets/references.bib`])],
+    ['blob.bin', 'application/octet-stream', Uint8Array.from([1, 2, 3])],
+  ]) {
+    const r = await get(file);
+    assert.equal(r.status, 200, file);
+    assert.equal(r.headers['content-type'], type, file);
+    assert.ok(r.body instanceof Uint8Array, `${file}: bytes`);
+    assert.deepEqual(r.body, bytes, file);
+  }
+});
+
+test('assets: a missing file, a missing paper, a path trick and a hidden file are 404', async () => {
+  for (const target of [
+    `/api/papers/${FOLDER}/assets/nope.png`,
+    `/api/papers/nope/assets/img-0.jpeg`,
+    `/api/papers/${FOLDER}/assets/%2e%2e`,
+    `/api/papers/${FOLDER}/assets/..%2fcard.md`,
+    `/api/papers/%2e%2e/assets/img-0.jpeg`,
+    `/api/papers/${FOLDER}/assets/.hidden`,
+    `/api/papers/${FOLDER}/assets/ocr.json`, // not in the Snapshot
+  ]) {
+    const r = await withAssets.handle('GET', target);
+    assert.equal(r.status, 404, target);
+    assert.deepEqual(body(r), { error: 'no such asset' }, target);
+  }
+});
+
+test('contentType: by extension, case-insensitive, octet-stream when unknown', () => {
+  assert.equal(contentType('A.JPEG'), 'image/jpeg');
+  assert.equal(contentType('x.svg'), 'image/svg+xml');
+  assert.equal(contentType('noext'), 'application/octet-stream');
+  assert.equal(contentType('.md'), 'text/markdown');
+  assert.equal(contentType('constructor'), 'application/octet-stream');
+});
+
+// ---- routing details ----------------------------------------------------------------------
+
+test('unknown routes are 404 JSON; the query is checked as the server does', async () => {
+  for (const target of ['/api/nope', '/api/papers/a/b/c/d', '/api/health/x', '/api']) {
+    const r = await plainService.handle('GET', target);
+    assert.equal(r.status, 404, target);
+    assert.equal(typeof body(r).error, 'string');
+  }
+  for (const target of [
+    `/api/papers/${FOLDER}/page`, // page is required
+    `/api/papers/${FOLDER}/page?page=x`,
+    `/api/papers/${FOLDER}/page?page=-1`,
+    `/api/papers/${FOLDER}/page?page=1&page=2`,
+    `/api/papers/${FOLDER}/page?page=1&si=yes`,
+    `/api/papers/${FOLDER}/text?si=1`,
+    '/api/search?limit=abc',
+  ]) {
+    const r = await plainService.handle('GET', target);
+    assert.equal(r.status, 400, target);
+    assert.match(body(r).error, /^Failed to deserialize query string/);
+  }
+  // unknown parameters are ignored; `+` is a space and `%20` too
+  const a = body(await plainService.handle('GET', '/api/search?q=2+%C2%B5m&other=1'));
+  const b = body(await plainService.handle('GET', '/api/search?q=2%20%C2%B5m'));
+  assert.deepEqual(a.hits, b.hits);
+  assert.ok(a.total > 0);
+});
+
+test('search: the limit is capped at 500 and the default is 50', async () => {
+  const dflt = body(await plainService.handle('GET', '/api/search?q=a'));
+  assert.ok(dflt.hits.length <= 50);
+  const big = body(await plainService.handle('GET', '/api/search?q=a&limit=100000'));
+  assert.ok(big.hits.length <= 500);
+  assert.equal(body(await plainService.handle('GET', '/api/search?q=a&limit=0')).hits.length, 0);
+});
+
+test('HEAD is a read; the method name is case-insensitive', async () => {
+  assert.equal((await plainService.handle('HEAD', '/api/papers')).status, 200);
+  assert.equal((await plainService.handle('get', '/api/papers')).status, 200);
+});
+
+test('parseTarget and isApiRequest', () => {
+  assert.deepEqual(parseTarget('/api/a%20b/c?x=1&y=a+b&z'), {
+    segments: ['api', 'a b', 'c'],
+    query: [
+      ['x', '1'],
+      ['y', 'a b'],
+      ['z', ''],
+    ],
+  });
+  assert.deepEqual(parseTarget('https://h.ts.net:8443/api/x#frag').segments, ['api', 'x']);
+  assert.deepEqual(parseTarget('/api/%2e%2e').segments, ['api', '..']); // not collapsed
+  assert.deepEqual(parseTarget('/api/%E0%A4%A').segments, ['api', '%E0%A4%A']); // a bad escape is kept
+  assert.equal(isApiRequest('/api/papers'), true);
+  assert.equal(isApiRequest('https://x/api/health'), true);
+  assert.equal(isApiRequest('/index.html'), false);
+  assert.equal(isApiRequest('/apiary/x'), false);
+  assert.equal(isApiRequest('/api'), false);
+});
+
+test('respond is synchronous over a loaded state and builds the search index once', () => {
+  let built = 0;
+  const state = {
+    files: corpus,
+    manifest: null,
+    index: (() => {
+      let ix = null;
+      return () => {
+        if (ix === null) {
+          built++;
+          ix = { docs: new Map() };
+        }
+        return ix;
+      };
+    })(),
+  };
+  assert.equal(respond(state, 'GET', '/api/search?q=a').status, 200);
+  assert.equal(respond(state, 'GET', '/api/search?q=b').status, 200);
+  assert.equal(built, 1);
+  assert.equal(respond(state, 'GET', '/api/papers').status, 200);
+  assert.equal(built, 1);
+});
+
+// ---- the service: lazy load, rebuild on a new commit --------------------------------------
+
+/** A snapshot wrapper that counts the loads. */
+function counted(snapshot) {
+  const calls = { files: 0, manifest: 0 };
+  return {
+    calls,
+    manifest: () => (calls.manifest++, snapshot.manifest()),
+    files: () => (calls.files++, snapshot.files()),
+  };
+}
+
+test('service: nothing is read before the first request, then once for many', async () => {
+  const { snapshot } = await snapshotOf(corpus);
+  const c = counted(snapshot);
+  const svc = createService(c);
+  assert.equal(c.calls.files, 0);
+  await Promise.all([svc.handle('GET', '/api/papers'), svc.handle('GET', '/api/issues'), svc.handle('GET', '/api/health')]);
+  await svc.handle('GET', '/api/search?q=mylar');
+  assert.equal(c.calls.files, 1);
+});
+
+test('service: refresh rebuilds when the commit changes, and only then', async () => {
+  const { storage, snapshot } = await snapshotOf(corpus, 'c1');
+  const c = counted(snapshot);
+  const svc = createService(c);
+  const before = body(await svc.handle('GET', '/api/papers'));
+  assert.equal(body(await svc.handle('GET', '/api/health')).commit, 'c1');
+
+  assert.equal(await svc.refresh(), false); // same commit
+  assert.equal(c.calls.files, 1);
+
+  // a Sync switches to commit c2 with one more paper
+  const card = corpus['papers/2099_Testauthor_synthetic_paper/card.md'];
+  const next = (await storage.getManifest()).files;
+  const extra = { 'papers/2100_New_paper/card.md': card.replace('2099', '2100') };
+  for (const [p, t] of Object.entries(extra)) {
+    await storage.putBlob(`sha:${p}`, enc.encode(t));
+    next[p] = `sha:${p}`;
+  }
+  await storage.putManifest({ commit: 'c2', date: 'd', syncedAt: '2026-11-25T12:00:00Z', files: next });
+
+  // before the message the worker still answers from c1 (its memory) ...
+  assert.equal(body(await svc.handle('GET', '/api/health')).commit, 'c1');
+  assert.equal(await svc.refresh(), true); // ... the message from the page rebuilds
+  assert.equal(c.calls.files, 2);
+  const health = body(await svc.handle('GET', '/api/health'));
+  assert.deepEqual([health.commit, health.synced_at], ['c2', '2026-11-25T12:00:00Z']);
+  const after = body(await svc.handle('GET', '/api/papers'));
+  assert.equal(after.papers.length, before.papers.length + 1);
+  assert.equal(await svc.refresh(), false);
+});
+
+test('service: a sign out (the Snapshot cleared) empties the answers on refresh', async () => {
+  const { storage, snapshot } = await snapshotOf(corpus);
+  const svc = createService(snapshot);
+  assert.ok(body(await svc.handle('GET', '/api/papers')).papers.length > 0);
+  await storage.clear();
+  assert.equal(await svc.refresh(), true);
+  assert.deepEqual(body(await svc.handle('GET', '/api/papers')), { papers: [], errors: [] });
+  assert.equal(body(await svc.handle('GET', '/api/health')).commit, null);
+});
+
+test('service: an incomplete Snapshot is a 503, and it recovers when the storage is complete', async () => {
+  const { storage, snapshot } = await snapshotOf(corpus);
+  const path = 'papers/2099_Testauthor_synthetic_paper/card.md';
+  const sha = (await storage.getManifest()).files[path];
+  const blob = await storage.getBlob(sha);
+  await storage.deleteBlob(sha);
+  const svc = createService(snapshot);
+  const r = await svc.handle('GET', '/api/papers');
+  assert.equal(r.status, 503);
+  assert.match(body(r).error, /Snapshot/);
+  await storage.putBlob(sha, blob);
+  assert.equal((await svc.handle('GET', '/api/papers')).status, 200);
+});
+
+test('service: a request that arrives during a load waits for it', async () => {
+  const { snapshot } = await snapshotOf(corpus);
+  let release;
+  const gate = new Promise((r) => (release = r));
+  const slow = { manifest: () => snapshot.manifest(), files: async () => (await gate, snapshot.files()) };
+  const svc = createService(slow);
+  const pending = svc.handle('GET', '/api/health');
+  const refreshing = svc.refresh();
+  release();
+  assert.equal((await pending).status, 200);
+  await refreshing;
+});

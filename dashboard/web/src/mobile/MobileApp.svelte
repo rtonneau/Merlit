@@ -1,0 +1,336 @@
+<script>
+  // The Mobile Dashboard: sign-in, Sync and Sign out around the shared Library, Issues, Tags and
+  // Authors views (read-only: `readOnly` of mode.js hides their editors).
+  //
+  // The views fetch `/api/...` as on the desktop; the service worker (sw.js) answers from the
+  // Snapshot in IndexedDB, so nothing is shown before the worker controls the page. Sync runs
+  // here, in the page (sync.js); after a Sync that changed the Snapshot the page tells the worker
+  // to reload its index (`snapshot-changed`), then remounts the views so they read it again.
+  // A tag or author clicked in Tags, Authors or a paper filters the Library, and a paper link
+  // opens that paper in the Library, as App.svelte does on the desktop.
+  import { onMount } from 'svelte';
+  import Library from '../Library.svelte';
+  import Issues from '../Issues.svelte';
+  import Tags from '../Tags.svelte';
+  import Authors from '../Authors.svelte';
+  import { loadTagInfo } from '../tagInfo.svelte.js';
+  import SignIn from './SignIn.svelte';
+  import { applyTheme } from '../theme.js';
+  import { SNAPSHOT_CHANGED } from './api.js';
+  import { createIndexedDbStorage } from './snapshot.js';
+  import { sync } from './sync.js';
+  import { getToken, setToken, signOut } from './token.js';
+  import { NOT_CONTROLLED, workerReady } from './worker-ready.js';
+
+  const storage = createIndexedDbStorage();
+  const RELOADED = 'literarthur-reloaded-for-worker';
+
+  let phase = $state('starting'); // 'starting' | 'signin' | 'app' | 'fatal'
+  let fatal = $state('');
+  let current = $state('Library');
+  let home = $state(0); // bumped by the Library button: closes an open paper
+  let generation = $state(0); // bumped when the Snapshot changed: the views are remounted
+  let filterRequest = $state(null); // { tag } or { author }, plus a counter n: the Library shows that filter only
+  let openRequest = $state(null); // { folder } plus a counter n: the Library opens that paper
+  let requestCount = 0;
+  let manifest = $state(null); // {commit, date, syncedAt, files} of the stored Snapshot
+  let issuesOpen = $state(null);
+  let syncing = $state(false);
+  let progress = $state('');
+  let syncError = $state('');
+  let syncNote = $state('');
+  let signInError = $state('');
+  let online = $state(navigator.onLine);
+  let persisted = $state(null); // true | false, null when the browser cannot tell
+  let menu = $state(false);
+
+  /** Register the worker and wait until it controls this page (worker-ready.js, with time limits). */
+  async function workerControls() {
+    try {
+      await workerReady(navigator.serviceWorker);
+      sessionStorage.removeItem(RELOADED);
+    } catch (e) {
+      // An uncontrolled page the worker did not claim: one automatic reload, then the error.
+      if (e?.code === NOT_CONTROLLED && !sessionStorage.getItem(RELOADED)) {
+        sessionStorage.setItem(RELOADED, '1');
+        location.reload();
+        await new Promise(() => {}); // the page is going away
+      }
+      throw e;
+    }
+  }
+
+  /** Tell the worker the Snapshot changed and wait (bounded) until it reloaded its index. */
+  function notifyWorker() {
+    const worker = navigator.serviceWorker?.controller;
+    if (!worker) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      const channel = new MessageChannel();
+      const timer = setTimeout(() => resolve(null), 20000);
+      channel.port1.onmessage = (e) => {
+        clearTimeout(timer);
+        resolve(e.data);
+      };
+      worker.postMessage({ type: SNAPSHOT_CHANGED }, [channel.port2]);
+    });
+  }
+
+  async function refreshStatus() {
+    manifest = await storage.getManifest().catch(() => manifest);
+    try {
+      persisted = navigator.storage?.persisted ? await navigator.storage.persisted() : null;
+    } catch {
+      persisted = null;
+    }
+  }
+
+  async function refreshCounts() {
+    loadTagInfo(); // the tag descriptions of the tooltips, from the same Snapshot
+    try {
+      const r = await fetch('/api/issues');
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const d = await r.json();
+      issuesOpen = d.issues.filter((i) => i.status === 'open').length;
+    } catch {
+      issuesOpen = null;
+    }
+  }
+
+  /** Ask the browser not to evict the Snapshot (Android may clear non-persistent storage). */
+  async function askPersistence() {
+    try {
+      if (navigator.storage?.persist && !(await navigator.storage.persisted())) await navigator.storage.persist();
+    } catch {
+      // not available: the header shows the state
+    }
+  }
+
+  /** One Sync with progress; `sync` never throws. Resolves with its result. */
+  async function runSync() {
+    if (syncing) return { ok: false, kind: 'unexpected', message: 'A Sync is already running.' };
+    syncing = true;
+    syncError = '';
+    syncNote = '';
+    progress = 'Contacting GitHub...';
+    const r = await sync(storage, {
+      onProgress: ({ done, total }) => (progress = `Downloading files: ${done} / ${total}`),
+    });
+    if (r.ok) {
+      if (!r.upToDate) {
+        progress = 'Indexing...';
+        await notifyWorker();
+        generation++;
+      }
+      syncNote = r.upToDate ? 'Up to date.' : `Synced: ${r.added} added, ${r.changed} changed, ${r.removed} removed.`;
+      await askPersistence();
+    } else {
+      syncError = `Sync failed: ${r.message} The stored copy is still shown.`;
+    }
+    syncing = false;
+    progress = '';
+    await refreshStatus();
+    if (r.ok) refreshCounts();
+    return r;
+  }
+
+  /** The first Sync after sign-in. A token GitHub refuses is dropped, so the next launch asks again. */
+  async function firstSync() {
+    signInError = '';
+    const r = await runSync();
+    if (r.ok) {
+      phase = 'app';
+      current = 'Library';
+      syncError = '';
+      return;
+    }
+    signInError = r.message;
+    syncError = '';
+    if (r.kind === 'auth') await storage.deleteToken().catch(() => {});
+  }
+
+  async function signIn(token) {
+    signInError = '';
+    try {
+      await setToken(storage, token);
+    } catch (e) {
+      signInError = String(e?.message ?? e);
+      return;
+    }
+    await firstSync();
+  }
+
+  async function doSignOut() {
+    menu = false;
+    if (!confirm('Sign out? This wipes the token and the downloaded copy of the base from this phone.')) return;
+    try {
+      await signOut(storage);
+    } catch (e) {
+      syncError = `Sign out failed: ${e?.message ?? e}`;
+      return;
+    }
+    await notifyWorker();
+    manifest = null;
+    issuesOpen = null;
+    syncError = '';
+    syncNote = '';
+    signInError = '';
+    phase = 'signin';
+  }
+
+  async function start() {
+    applyTheme(); // follow the system theme
+    phase = 'starting';
+    fatal = '';
+    try {
+      await workerControls();
+      const token = await getToken(storage);
+      await refreshStatus();
+      if (!token) {
+        phase = 'signin';
+      } else if (manifest === null) {
+        // Signed in, but the first Sync never finished: run it again.
+        phase = 'signin';
+        if (navigator.onLine) await firstSync();
+      } else {
+        phase = 'app';
+        refreshCounts();
+        if (navigator.onLine) runSync();
+      }
+    } catch (e) {
+      fatal = String(e?.message ?? e);
+      phase = 'fatal';
+    }
+  }
+
+  onMount(() => {
+    start();
+  });
+
+  function go(view) {
+    if (view === 'Library') home++;
+    filterRequest = null;
+    openRequest = null;
+    current = view;
+    refreshCounts();
+  }
+
+  // Tags and Authors open the Library filtered by one tag or author.
+  function showLibraryFiltered(f) {
+    filterRequest = { ...f, n: ++requestCount };
+    openRequest = null;
+    current = 'Library';
+  }
+
+  // Authors opens a paper of an author in the Library.
+  function showLibraryPaper(folder) {
+    filterRequest = null;
+    openRequest = { folder, n: ++requestCount };
+    current = 'Library';
+  }
+
+  const short = (sha) => (sha ? sha.slice(0, 7) : '');
+  function when(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? iso : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  }
+
+  const tab = 'inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium whitespace-nowrap transition-colors';
+  const idle = 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800';
+  const active = 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900';
+</script>
+
+<svelte:window
+  ononline={() => (online = true)}
+  onoffline={() => (online = false)}
+  onclick={(e) => menu && !e.target.closest('[data-menu]') && (menu = false)} />
+
+{#if phase === 'starting'}
+  <p class="p-4">Starting...</p>
+{:else if phase === 'fatal'}
+  <div class="mx-auto flex max-w-xl flex-col gap-3 p-4">
+    <h1>LiterArthur</h1>
+    <p class="err">{fatal}</p>
+    <div class="flex gap-2">
+      <button class="btn btn-primary" onclick={start}>Retry</button>
+      <button class="btn" onclick={() => location.reload()}>Reload</button>
+    </div>
+  </div>
+{:else if phase === 'signin'}
+  <main class="px-3 py-4 sm:px-6">
+    <SignIn busy={syncing} {progress} error={signInError} onsubmit={signIn} />
+    {#if !online}<p class="warn mx-auto mt-3 max-w-xl">Offline: connect to sign in and download the base.</p>{/if}
+  </main>
+{:else}
+  <div class="min-h-screen">
+    <header class="sticky top-0 z-10 border-b border-slate-200 bg-white/90 backdrop-blur dark:border-slate-800 dark:bg-slate-950/90">
+      <div class="mx-auto flex max-w-[110rem] items-center gap-2 px-3 pt-2 sm:px-6">
+        <span class="grid size-8 shrink-0 place-items-center rounded-lg bg-indigo-600 font-bold text-white">L</span>
+        <!-- Four views on a phone: the row scrolls sideways when it does not fit. -->
+        <nav class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+          <button class="{tab} {current === 'Library' ? active : idle}" onclick={() => go('Library')}>Library</button>
+          <button class="{tab} {current === 'Issues' ? active : idle}" onclick={() => go('Issues')}>Issues ({issuesOpen ?? '?'})</button>
+          <button class="{tab} {current === 'Tags' ? active : idle}" onclick={() => go('Tags')}>Tags</button>
+          <button class="{tab} {current === 'Authors' ? active : idle}" onclick={() => go('Authors')}>Authors</button>
+        </nav>
+        <button
+          class="btn shrink-0 px-2.5"
+          disabled={syncing || !online}
+          title={online ? 'Download what changed on main' : 'Offline'}
+          onclick={runSync}>{syncing ? 'Syncing...' : 'Sync'}</button>
+        <div class="relative shrink-0" data-menu>
+          <button
+            class="grid size-9 place-items-center rounded-lg text-lg text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+            aria-label="Menu"
+            aria-expanded={menu}
+            onclick={() => (menu = !menu)}>⋮</button>
+          {#if menu}
+            <ul class="absolute top-full right-0 z-20 mt-1 min-w-40 list-none rounded-lg border border-slate-200 bg-white p-1 shadow-lg dark:border-slate-700 dark:bg-slate-800" role="menu">
+              <li>
+                <button class="w-full rounded-md px-3 py-2 text-left text-sm text-rose-700 hover:bg-slate-100 dark:text-rose-300 dark:hover:bg-slate-700" role="menuitem" onclick={doSignOut}>Sign out</button>
+              </li>
+            </ul>
+          {/if}
+        </div>
+      </div>
+      <div class="mx-auto flex max-w-[110rem] flex-wrap items-center gap-x-3 gap-y-0.5 px-3 pt-1 pb-2 sm:px-6">
+        {#if manifest}
+          <small title={manifest.commit}>Synced at <span class="font-mono">{short(manifest.commit)}</span> ({when(manifest.date ?? manifest.syncedAt)})</small>
+        {:else}
+          <small>Not synced</small>
+        {/if}
+        {#if !online}<span class="badge warning">offline</span>{/if}
+        {#if persisted === true}
+          <small title="The browser will not clear the downloaded copy on its own">storage: persistent</small>
+        {:else if persisted === false}
+          <small class="text-amber-700 dark:text-amber-300" title="The browser may clear the downloaded copy when space runs low">storage: not persistent</small>
+        {/if}
+      </div>
+      {#if syncing && progress}
+        <div class="mx-auto max-w-[110rem] px-3 pb-2 sm:px-6"><small aria-live="polite">{progress}</small></div>
+      {/if}
+    </header>
+
+    <main class="mx-auto max-w-[110rem] px-3 py-4 sm:px-6">
+      {#if syncError}
+        <div class="err mb-3 flex items-start gap-2" role="alert">
+          <span class="flex-1">{syncError}</span>
+          <button class="shrink-0 px-1" aria-label="Dismiss" onclick={() => (syncError = '')}>×</button>
+        </div>
+      {:else if syncNote}
+        <p class="mb-3"><small>{syncNote}</small></p>
+      {/if}
+      {#key generation}
+        {#if current === 'Library'}
+          <Library {home} {filterRequest} {openRequest} />
+        {:else if current === 'Issues'}
+          <Issues onchange={refreshCounts} />
+        {:else if current === 'Tags'}
+          <Tags onfilter={showLibraryFiltered} />
+        {:else}
+          <Authors onfilter={showLibraryFiltered} onopen={showLibraryPaper} />
+        {/if}
+      {/key}
+    </main>
+  </div>
+{/if}

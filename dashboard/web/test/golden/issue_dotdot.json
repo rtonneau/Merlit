@@ -1,0 +1,7 @@
+{
+  "body": {
+    "error": "no such issue"
+  },
+  "request": "/api/issues/%2e%2e",
+  "status": 404
+}

@@ -1,0 +1,81 @@
+{
+  "body": {
+    "hits": [
+      {
+        "after": " card. Mentions mylar and 2 \\( \\mu \\) m foils.\n",
+        "before": ": PFAS\ntags: [pfas, \"kinetics\", 'review'] # three tags\n---\n\n## One-line summary\n",
+        "file": "papers/2098_Mathauthor_math_paper/card.md",
+        "kind": "card",
+        "matched": "Synthetic",
+        "offset": 258,
+        "page": null,
+        "paper": "2098_Mathauthor_math_paper"
+      },
+      {
+        "after": " paper\n\n<!-- page 2 -->\n\nBody text of the synthetic fixture paper.\n",
+        "before": "<!-- page 1 -->\n\n# ",
+        "file": "papers/2099_Testauthor_synthetic_paper/2099_Testauthor_synthetic_paper.lite.md",
+        "kind": "lite",
+        "matched": "Synthetic",
+        "offset": 19,
+        "page": 1,
+        "paper": "2099_Testauthor_synthetic_paper"
+      },
+      {
+        "after": " fixture paper.\n",
+        "before": "<!-- page 1 -->\n\n# Synthetic paper\n\n<!-- page 2 -->\n\nBody text of the ",
+        "file": "papers/2099_Testauthor_synthetic_paper/2099_Testauthor_synthetic_paper.lite.md",
+        "kind": "lite",
+        "matched": "synthetic",
+        "offset": 70,
+        "page": 2,
+        "paper": "2099_Testauthor_synthetic_paper"
+      },
+      {
+        "after": " fixture paper.\n",
+        "before": " 1 -->\n\n# Supplementary information\n\n<!-- page 2 -->\n\nSupplementary text of the ",
+        "file": "papers/2099_Testauthor_synthetic_paper/2099_Testauthor_synthetic_paper.si.lite.md",
+        "kind": "si",
+        "matched": "synthetic",
+        "offset": 89,
+        "page": 2,
+        "paper": "2099_Testauthor_synthetic_paper"
+      },
+      {
+        "after": " paper for testing the base check\"\nauthors: [Testauthor A., Example B.]\nyear: 20",
+        "before": "---\nkey: Testauthor_2099\ntitle: \"A ",
+        "file": "papers/2099_Testauthor_synthetic_paper/card.md",
+        "kind": "card",
+        "matched": "synthetic",
+        "offset": 35,
+        "page": null,
+        "paper": "2099_Testauthor_synthetic_paper"
+      },
+      {
+        "after": " card used only by the test suite.\n\n## Known issues\n- \"synthetic fixture paper\" ",
+        "before": ": UHDR\ntags: [flash, radiolysis, review]\ntype: article\n---\n\n## One-line summary\n",
+        "file": "papers/2099_Testauthor_synthetic_paper/card.md",
+        "kind": "card",
+        "matched": "Synthetic",
+        "offset": 291,
+        "page": null,
+        "paper": "2099_Testauthor_synthetic_paper"
+      },
+      {
+        "after": " fixture paper\" (p. 2): the authors print this phrase with no source, invented f",
+        "before": "ne-line summary\nSynthetic card used only by the test suite.\n\n## Known issues\n- \"",
+        "file": "papers/2099_Testauthor_synthetic_paper/card.md",
+        "kind": "card",
+        "matched": "synthetic",
+        "offset": 355,
+        "page": null,
+        "paper": "2099_Testauthor_synthetic_paper"
+      }
+    ],
+    "indexed_files": 14,
+    "query": "synthetic",
+    "total": 7
+  },
+  "request": "/api/search?q=synthetic",
+  "status": 200
+}

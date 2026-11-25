@@ -1,0 +1,7 @@
+{
+  "body": {
+    "error": "no text for page 9"
+  },
+  "request": "/api/papers/2099_Testauthor_synthetic_paper/page?page=9",
+  "status": 404
+}

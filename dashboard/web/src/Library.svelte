@@ -2,6 +2,7 @@
   import Paper from './Paper.svelte';
   import Ingest from './Ingest.svelte';
   import { tagTitle } from './tagInfo.svelte.js';
+  import { readOnly } from './mode.js';
 
   let papers = $state([]);
   let errors = $state([]);
@@ -36,10 +37,12 @@
     if (openRequest) open = { folder: openRequest.folder, page: 1, si: false };
   });
 
-  // The Library button goes back to the overview from a paper.
+  // The Library button goes back to the overview from a paper. Only a change of `home` does: the
+  // effects run in order at mount, and this one must not close a paper `openRequest` just opened.
+  let lastHome; // undefined until the first run, which only records the value seen at mount
   $effect(() => {
-    home;
-    open = null;
+    if (lastHome !== undefined && home !== lastHome) open = null;
+    lastHome = home;
   });
 
   // Full-text search (Enter): { query, total, indexed_files, hits }
@@ -166,14 +169,14 @@
 {:else if failure}
   <p class="err">Cannot load papers: {failure}</p>
 {:else}
-  <Ingest {papers} reveal={add} ondone={loadPapers} />
+  {#if !readOnly}<Ingest {papers} reveal={add} ondone={loadPapers} />{/if}
   <div class="card mb-4 flex flex-wrap items-center gap-3 p-3">
-    <div class="relative min-w-[20rem] flex-1">
+    <div class="relative flex-1 {readOnly ? 'min-w-full sm:min-w-[20rem]' : 'min-w-[20rem]'}">
       <svg class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-slate-400 dark:text-slate-500" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M9 3.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11ZM2 9a7 7 0 1 1 12.45 4.39l3.08 3.08a.75.75 0 1 1-1.06 1.06l-3.08-3.08A7 7 0 0 1 2 9Z" clip-rule="evenodd" /></svg>
       <input
         type="search"
         class="w-full pl-8"
-        placeholder="Filter by key, title, tag or author — press Enter to search the full text"
+        placeholder={readOnly ? 'Filter, or Enter for full text' : 'Filter by key, title, tag or author — press Enter to search the full text'}
         bind:value={q}
         onkeydown={(e) => e.key === 'Enter' && fullText()}
       />
@@ -242,7 +245,48 @@
     </section>
   {/if}
 
-  <div class="card overflow-hidden">
+  {#if readOnly}
+    <!-- Phone width: one card per paper instead of the table (the table from md up). -->
+    <div class="mb-2 flex flex-wrap items-center gap-2 md:hidden">
+      <small>Sort</small>
+      <select
+        value={sortBy ? `${sortBy}:${sortDir}` : ''}
+        onchange={(e) => {
+          const [col, dir] = e.currentTarget.value.split(':');
+          sortBy = col || '';
+          sortDir = Number(dir) || 1;
+        }}>
+        <option value="">Folder</option>
+        {#each sortCols as [col, label]}
+          <option value="{col}:1">{label} ▲</option>
+          <option value="{col}:-1">{label} ▼</option>
+        {/each}
+      </select>
+    </div>
+    <ul class="m-0 flex list-none flex-col gap-2 p-0 md:hidden">
+      {#each sorted as p (p.folder)}
+        <!-- The card opens the paper; a tag filters the Library by it. -->
+        <li class="card p-3 hover:border-indigo-400 dark:hover:border-indigo-400">
+          <button class="w-full text-left" onclick={() => (open = { folder: p.folder, page: 1, si: false })}>
+            <div class="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+              <span class="font-medium text-indigo-700 dark:text-indigo-300">{p.key}</span>
+              {#if p.year != null}<small>{p.year}</small>{/if}
+              <span class="badge">{p.topic}</span>
+            </div>
+            <p class="mt-1 text-slate-800 dark:text-slate-200">{p.title}</p>
+          </button>
+          {#if p.tags.length}<div class="mt-1.5 flex flex-wrap gap-1">{#each p.tags as t}<button
+                type="button"
+                class="badge cursor-pointer hover:ring-indigo-400 dark:hover:ring-indigo-400"
+                title={tagTitle(t) ?? `Show the ${t} papers`}
+                onclick={() => applyFilter({ tag: t })}>{t}</button>{/each}</div>{/if}
+        </li>
+      {:else}
+        <li><small>No paper matches the filters.</small></li>
+      {/each}
+    </ul>
+  {/if}
+  <div class="card overflow-hidden {readOnly ? 'hidden md:block' : ''}">
     <table>
       <thead>
         <tr>

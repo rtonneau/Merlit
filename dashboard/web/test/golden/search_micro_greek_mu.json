@@ -1,0 +1,31 @@
+{
+  "body": {
+    "hits": [
+      {
+        "after": " of Mylar, and 3 \\( \\mu \\) m of Ta.\n\n\\[\nk _ {4 7} = 4. 5 \\times 1 0 ^ {9} \\mathr",
+        "before": " 10^{10} \\mathrm{M}^{-1} \\cdot \\mathrm{s}^{-1} \\).\n\n<!-- page 3 -->\n\nA layer of ",
+        "file": "papers/2098_Mathauthor_math_paper/2098_Mathauthor_math_paper.lite.md",
+        "kind": "lite",
+        "matched": "2 \\( \\mu \\) m",
+        "offset": 210,
+        "page": 3,
+        "paper": "2098_Mathauthor_math_paper"
+      },
+      {
+        "after": " foils.\n",
+        "before": "view'] # three tags\n---\n\n## One-line summary\nSynthetic card. Mentions mylar and ",
+        "file": "papers/2098_Mathauthor_math_paper/card.md",
+        "kind": "card",
+        "matched": "2 \\( \\mu \\) m",
+        "offset": 293,
+        "page": null,
+        "paper": "2098_Mathauthor_math_paper"
+      }
+    ],
+    "indexed_files": 14,
+    "query": "2μm",
+    "total": 2
+  },
+  "request": "/api/search?q=2%CE%BCm",
+  "status": 200
+}

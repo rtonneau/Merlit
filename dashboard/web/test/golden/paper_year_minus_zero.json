@@ -1,0 +1,34 @@
+{
+  "body": {
+    "card": "body",
+    "citations": {
+      "cited_by": [
+        {
+          "folder": "2099_Testauthor_synthetic_paper",
+          "key": "Testauthor_2099",
+          "n": 8
+        }
+      ],
+      "cites": []
+    },
+    "lite_file": null,
+    "pages": [],
+    "paper": {
+      "added": null,
+      "authors": [],
+      "folder": "2093_Yearsign",
+      "key": "Y_2093",
+      "tags": [
+        "flash"
+      ],
+      "title": "T",
+      "topic": "UHDR",
+      "year": 0
+    },
+    "references": null,
+    "si_file": null,
+    "si_pages": []
+  },
+  "request": "/api/papers/2093_Yearsign",
+  "status": 200
+}

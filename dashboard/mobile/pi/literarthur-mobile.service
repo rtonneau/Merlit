@@ -1,0 +1,20 @@
+# Pulls main and rebuilds the Mobile Dashboard when dashboard/web/ changed (rebuild.sh).
+# A template: pi-setup.sh replaces @USER@, @APP_HOME@ and @BRANCH@ and installs it as
+# /etc/systemd/system/literarthur-mobile.service. Started by literarthur-mobile.timer.
+# Logs: journalctl -u literarthur-mobile. Run now: sudo systemctl start literarthur-mobile.service
+[Unit]
+Description=LiterArthur Mobile Dashboard: pull main and rebuild the app when it changed
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=@USER@
+Environment=LITERARTHUR_MOBILE_HOME=@APP_HOME@
+Environment=LITERARTHUR_MOBILE_BRANCH=@BRANCH@
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+WorkingDirectory=@APP_HOME@
+ExecStart=@APP_HOME@/bin/rebuild.sh
+SyslogIdentifier=literarthur-mobile
+Nice=10
+TimeoutStartSec=30min

@@ -1,0 +1,112 @@
+{
+  "body": {
+    "errors": [
+      {
+        "error": "missing `title`",
+        "folder": "2094_Notitle"
+      },
+      {
+        "error": "bad `year`: a list",
+        "folder": "2096_Badyear_list"
+      },
+      {
+        "error": "bad `year`: 20x9",
+        "folder": "2096_Badyear_text"
+      },
+      {
+        "error": "no frontmatter",
+        "folder": "2097_Brokencard_no_frontmatter"
+      }
+    ],
+    "papers": [
+      {
+        "added": null,
+        "authors": [
+          "Mathauthor M.",
+          "van der Berg J.",
+          "Unal O.",
+          "Testauthor A.",
+          "Mathauthor M."
+        ],
+        "folder": ".hiddenpaper",
+        "key": "H_2092",
+        "tags": [
+          "flash",
+          "flash"
+        ],
+        "title": "Hidden",
+        "topic": "UHDR",
+        "year": null
+      },
+      {
+        "added": null,
+        "authors": [],
+        "folder": ".textauthors",
+        "key": "Solo_2091",
+        "tags": [
+          "pfas"
+        ],
+        "title": "Text authors only",
+        "topic": "PFAS",
+        "year": null
+      },
+      {
+        "added": null,
+        "authors": [],
+        "folder": "2093_Yearsign",
+        "key": "Y_2093",
+        "tags": [
+          "flash"
+        ],
+        "title": "T",
+        "topic": "UHDR",
+        "year": 0
+      },
+      {
+        "added": null,
+        "authors": [],
+        "folder": "2095_Nomarkers_paper",
+        "key": "Nomarkers_2095",
+        "tags": [
+          "pfas"
+        ],
+        "title": "No markers",
+        "topic": "PFAS",
+        "year": null
+      },
+      {
+        "added": "2026-11-24",
+        "authors": [],
+        "folder": "2098_Mathauthor_math_paper",
+        "key": "Mathauthor_2098",
+        "tags": [
+          "pfas",
+          "kinetics",
+          "review"
+        ],
+        "title": "Math: a paper with LaTeX, unicode and a gap in the pages",
+        "topic": "PFAS",
+        "year": 2098
+      },
+      {
+        "added": "2026-11-23",
+        "authors": [
+          "Testauthor A.",
+          "Example B."
+        ],
+        "folder": "2099_Testauthor_synthetic_paper",
+        "key": "Testauthor_2099",
+        "tags": [
+          "flash",
+          "radiolysis",
+          "review"
+        ],
+        "title": "A synthetic paper for testing the base check",
+        "topic": "UHDR",
+        "year": 2099
+      }
+    ]
+  },
+  "request": "/api/papers",
+  "status": 200
+}

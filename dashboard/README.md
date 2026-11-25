@@ -251,6 +251,165 @@ DNS-rebinding name or a cross-site request.
 - `--launcher "<program> [args]"` (default `python tools/base/tasks.py run`, run from the repository root,
   split on white space) replaces the command; the tests use a stub and never start a real batch.
 
+## Mobile Dashboard
+
+The Mobile Dashboard is a read-only, offline web app (PWA) for reading the base on an Android
+phone: the Library, Paper (Card, Text, Bibliography with "Cites in base" / "Cited by in base",
+Main/Supplement), Issues, Tags and Authors views of the Dashboard over a **Snapshot**, a copy of
+the tracked files of `main` kept on the phone. It downloads that copy from the GitHub API with a
+fine-grained read-only token stored on the phone. It shows no PDFs (they live only in the PDF
+store) and has no write or launch actions: no card Edit, Open with, rulings, Add papers, no tag
+add, describe, rename or remove, no author Edit panel, rename, merge, Fetch or Accept (the
+service worker answers every such request 403). As on the desktop, a tag or an author (in a
+paper, a Library card, Tags or Authors) opens the Library filtered by it, and a paper link
+(Cites in base, Cited by in base, an author's papers) opens that paper. Below the `md` width the
+Library, Tags and Authors show one card per row instead of a table; Authors keeps the full
+name, affiliation and ORCID.
+
+The Snapshot holds only what these views read (`isSnapshotPath` in `web/src/mobile/snapshot.js`):
+`papers/<folder>/card.md`, `*.lite.md` and `*.si.lite.md`, `papers/<folder>/assets/*` but
+`ocr*.json` (figures, `references.md` and `references.bib`), `issues/*.md`, `notes/*.md`, and at
+the root `AGENTS.md`, `tags.toml`, `authors.toml` and `library.bib` (the full names of the
+authors). Never `not_to_use/`, `records.*`, `INDEX.md` or a PDF. The answers come from
+`web/src/mobile/core/`, a JavaScript port of the server's read side (papers, citations, tags,
+authors, issues, search, with a reader for the TOML of `tags.toml` and `authors.toml`), held to
+the server by the golden JSON of `src/golden.rs` (`GOLDEN_UPDATE=1 cargo test golden`
+regenerates it; `web/test/core.test.js` replays it). The app code
+is built and served by the Raspberry Pi on the tailnet, at
+`https://<pi>.<tailnet>.ts.net/` (HTTPS from `tailscale serve`, tailnet only). The
+desktop Dashboard does not change and stays on 127.0.0.1. ADR 0003
+(`.work/adr/0003-mobile-dashboard-reads-github.md`) explains why.
+
+The app is the second build of `web/`: `npm run build:mobile` writes `web/dist-mobile/` (entry
+`web/mobile.html`, code in `web/src/mobile/`). The Pi scripts are in `mobile/pi/`.
+
+### One-time Pi setup
+
+1. **Tailscale SSH on the Pi**, once, from a console on the Pi (or any session you already have
+   there): `sudo tailscale set --ssh`. Check from the desktop with `ssh <user>@raspberrypi true`,
+   where `<user>` is your account on the Pi.
+2. **Run the setup**, from the repository root on the desktop:
+
+   ```bash
+   ssh <user>@raspberrypi 'rm -rf literarthur-mobile-setup'
+   scp -r dashboard/mobile/pi <user>@raspberrypi:literarthur-mobile-setup
+   ssh -t <user>@raspberrypi bash literarthur-mobile-setup/pi-setup.sh
+   ```
+
+   Always remove the old copy first. If the folder already exists, `scp -r` copies into it as
+   `literarthur-mobile-setup/pi/`, and the re-run would install the old scripts and units.
+
+   `pi-setup.sh` runs as your user and uses sudo where it must. It is idempotent: re-run it after a
+   failed step, or to install changed scripts or units. It checks for Debian / Raspberry Pi OS on
+   arm64 or armv7l with systemd and tailscale, and stops with a message on anything else. It
+   installs git, curl, xz, flock and the SSH client with apt if any is missing, and Node.js 22 LTS from nodejs.org into
+   `/usr/local` (checksum verified) if `node` is missing or older than 22. Then it creates the
+   deploy key `~/.ssh/literarthur_deploy` and pins GitHub's published ed25519 host key in
+   `~/.ssh/literarthur_known_hosts` (SSH to GitHub uses only these two, with strict host key
+   checking). It then clones the repository over SSH into
+   `~/literarthur-mobile/repo` (branch `main`), and installs `literarthur-mobile.service` and
+   `literarthur-mobile.timer` for your user. Last, it runs a first build through the service
+   (`sudo systemctl start literarthur-mobile.service`, which waits for it to end), enables the timer
+   only once that build succeeded, and serves `~/literarthur-mobile/current` with
+   `sudo tailscale serve --bg ~/literarthur-mobile/current`.
+3. **Add the deploy key** when the script asks. It prints the public key and waits. On the
+   desktop, save that line as `literarthur_deploy.pub` and run:
+
+   ```bash
+   gh repo deploy-key add literarthur_deploy.pub --repo rtonneau/LiterArthur --title "literarthur-mobile@raspberrypi"
+   ```
+
+   Without `--allow-write` the key is read-only. You can also add it in GitHub: Settings > Deploy
+   keys > Add deploy key, with "Allow write access" unticked. Then press Enter in the setup.
+
+On the Pi, `~/literarthur-mobile/` holds `repo/` (the clone), `releases/<sha>/` (one built app per
+commit), `current -> releases/<sha>` (the served folder), `previous`, `last-built`, and `bin/`
+(copies of `rebuild.sh` and `rollback.sh`). A change to those scripts on `main` reaches the Pi only
+when you re-run `pi-setup.sh`.
+
+### Rebuilds
+
+The timer runs `rebuild.sh` 2 minutes after boot and then every 15 minutes. `rebuild.sh` fetches
+`main` and fast-forwards the clone. It builds (`npm ci && npm run build:mobile`) only when
+something under `dashboard/web/` changed since the last built commit (`rebuild.sh --force` builds
+anyway). The build goes into a new `releases/<sha>`, and `current` moves to it in one atomic
+rename only after the build succeeded. A failed build leaves `current` as it was and exits
+non-zero (the service shows as failed). The previous release is kept, and older ones are pruned
+(3 are kept). A lock stops two runs from overlapping.
+
+```bash
+systemctl list-timers literarthur-mobile.timer
+journalctl -u literarthur-mobile -n 50          # the rebuild log
+sudo systemctl start literarthur-mobile.service # rebuild now
+~/literarthur-mobile/bin/rebuild.sh --force     # build even without a change
+```
+
+`bash dashboard/mobile/pi/test-rebuild.sh` tests the swap logic on the desktop with a stub build
+and a temporary clone; its header lists what it does not cover.
+
+### GitHub token
+
+The phone reads `main` with a fine-grained personal access token. On GitHub, go to Settings >
+Developer settings > Fine-grained tokens > Generate new token, and set:
+
+- **Expiration**: a date, for example 90 days. When it expires, Sync fails with a token error:
+  make a new token, Sign out and sign in with it.
+- **Repository access**: Only select repositories > `rtonneau/LiterArthur`.
+- **Permissions**: Repository permissions > **Contents: Read-only**, nothing else.
+
+The token stays in the phone's browser storage. The app sends it only to `api.github.com` (its
+CSP allows no other origin).
+
+### Install on Android
+
+1. Put the phone on the tailnet (Tailscale app connected).
+2. In Chrome, open `https://<pi>.<tailnet>.ts.net/`.
+3. Paste the token and tap **Sign in and sync**. The first Sync downloads the Snapshot.
+4. Chrome menu (⋮) > **Add to Home screen** > **Install** (or **Install app**).
+
+After that, the app opens from the home screen and works in airplane mode. The phone needs the
+tailnet only to install the app or receive a new version: a rebuilt app is fetched when the app is
+opened on the tailnet, and takes effect at the next launch.
+
+### Sync
+
+Sync runs at launch when the phone is online, and when you tap **Sync**. It downloads only the
+files whose content changed since the synced commit. The new Snapshot replaces the old one only
+once every file has arrived, so an interrupted or failed Sync (network, rate limit, refused
+token) leaves the previous copy in place and readable. The header shows `Synced at <sha> (date)`.
+**Sign out** (menu ⋮) deletes the token and the Snapshot from the phone.
+
+### Rollback
+
+- A bad app build: `~/literarthur-mobile/bin/rollback.sh` points `current` back at the previous
+  release (run it again to undo; `rollback.sh --list` shows the releases, and
+  `rollback.sh <name>` picks one). The rollback lasts until the next commit that changes
+  `dashboard/web/`.
+- For good: `git revert` the app change on `main` and push. The Pi rebuilds within 15 minutes.
+
+### Kill switch
+
+To stop serving the app and cut its access:
+
+1. On the Pi: `sudo tailscale serve reset` (stops serving) and
+   `sudo systemctl disable --now literarthur-mobile.timer` (stops rebuilds).
+2. Revoke the token: GitHub > Settings > Developer settings > Fine-grained tokens > the token >
+   Delete. Every phone signed in with it then fails to Sync. Already-downloaded Snapshots stay
+   readable until you Sign out.
+3. Remove the deploy key: `gh repo deploy-key list --repo rtonneau/LiterArthur`, then
+   `gh repo deploy-key delete <id> --repo rtonneau/LiterArthur` (or Settings > Deploy keys >
+   Delete in GitHub). Also delete `~/.ssh/literarthur_*` (the key and the pinned host key) on the Pi.
+
+### Develop the Mobile Dashboard
+
+```bash
+cd web && npm run build:mobile && npm run preview:mobile   # http://localhost:4174
+```
+
+It needs Node 22 or later (`engines` in `web/package.json`). Sign-in and Sync work against GitHub
+from `localhost` too. `npm test` runs the web tests, including the mobile read core, Sync and
+service worker.
+
 ## Develop the front end
 
 `cd web && npm run dev` serves Vite with `/api` proxied to port 7878.

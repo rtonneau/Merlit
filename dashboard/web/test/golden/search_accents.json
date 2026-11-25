@@ -1,0 +1,21 @@
+{
+  "body": {
+    "hits": [
+      {
+        "after": " İstanbul and ΩΩ, \\( \\Omega \\) resistance.\n\n<!-- page 4 -->\n\nLast page, with a n",
+        "before": "a}{b} \\tag{3}$$\n\n![Fig. 1](img-0.jpeg)\n\n> quoted line\n\nCosts $5 today and 😀 and ",
+        "file": "papers/2098_Mathauthor_math_paper/2098_Mathauthor_math_paper.lite.md",
+        "kind": "lite",
+        "matched": "ünïcode",
+        "offset": 494,
+        "page": 3,
+        "paper": "2098_Mathauthor_math_paper"
+      }
+    ],
+    "indexed_files": 14,
+    "query": "ünïcode",
+    "total": 1
+  },
+  "request": "/api/search?q=%C3%BCn%C3%AFcode",
+  "status": 200
+}

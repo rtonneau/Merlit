@@ -1,0 +1,21 @@
+{
+  "body": {
+    "hits": [
+      {
+        "after": " here.\n",
+        "before": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\n\n😀😀😀 then a ",
+        "file": "notes/2099-01-01_mathauthor_note.md",
+        "kind": "note",
+        "matched": "zebra",
+        "offset": 892,
+        "page": null,
+        "paper": null
+      }
+    ],
+    "indexed_files": 14,
+    "query": "zebra",
+    "total": 1
+  },
+  "request": "/api/search?q=zebra",
+  "status": 200
+}

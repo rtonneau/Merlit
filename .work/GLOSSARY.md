@@ -106,3 +106,11 @@ _Avoid_: author profile, author metadata
 **Author fetch**:
 A Dashboard lookup of a paper's DOI on OpenAlex and Crossref that proposes ORCID, affiliation and full name for its Author entries; nothing is written until the user accepts the proposals.
 _Avoid_: sync, import
+
+**Mobile Dashboard**:
+The installable, read-only, offline web app (PWA) for reading the base on an Android phone: the Dashboard's Library, Paper and Issues views over a Snapshot, with no PDFs and no writes; its app code is served by the Raspberry Pi on the tailnet.
+_Avoid_: PWA, Reader, phone app
+
+**Snapshot**:
+The Mobile Dashboard's on-phone copy of the tracked files of `main` at one commit, downloaded from the GitHub API and updated by Sync with only the files that changed.
+_Avoid_: cache, offline copy, mirror

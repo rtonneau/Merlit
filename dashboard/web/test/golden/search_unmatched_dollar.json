@@ -1,0 +1,21 @@
+{
+  "body": {
+    "hits": [
+      {
+        "after": " today and 😀 and ünïcode İstanbul and ΩΩ, \\( \\Omega \\) resistance.\n\n<!-- page 4 ",
+        "before": "ase and `code`.\n\n$$\\frac{a}{b} \\tag{3}$$\n\n![Fig. 1](img-0.jpeg)\n\n> quoted line\n\n",
+        "file": "papers/2098_Mathauthor_math_paper/2098_Mathauthor_math_paper.lite.md",
+        "kind": "lite",
+        "matched": "Costs $5",
+        "offset": 466,
+        "page": 3,
+        "paper": "2098_Mathauthor_math_paper"
+      }
+    ],
+    "indexed_files": 14,
+    "query": "costs $5",
+    "total": 1
+  },
+  "request": "/api/search?q=costs%20%245",
+  "status": 200
+}

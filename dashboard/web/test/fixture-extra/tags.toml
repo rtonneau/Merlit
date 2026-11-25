@@ -1,0 +1,13 @@
+# The tag list of the golden corpus: descriptions with escapes, a literal and a multi-line
+# string, a name that is not kebab-case (skipped), a value that is not a string, an unused tag.
+[tags]
+flash = "The FLASH effect: \"sparing\" at UHDR é"
+pfas = 'per- and polyfluoroalkyl substances'   # a literal string and a comment
+radiolysis = ""
+"review" = "Reviews"
+kinetics = """
+rate
+constants"""
+Bad_Name = "skipped: not kebab-case"
+numeric = 3
+unused-tag = ""

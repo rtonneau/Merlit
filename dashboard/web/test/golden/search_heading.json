@@ -1,0 +1,21 @@
+{
+  "body": {
+    "hits": [
+      {
+        "after": " paper\n\nThe reaction e$_{aq}$$^{-}$ + H$_{2}$O$_{2}$ is fast: \\( k _ {1} = 1.1 \\",
+        "before": "<!-- page 1 -->\n\n# ",
+        "file": "papers/2098_Mathauthor_math_paper/2098_Mathauthor_math_paper.lite.md",
+        "kind": "lite",
+        "matched": "Rate constants of the math",
+        "offset": 19,
+        "page": 1,
+        "paper": "2098_Mathauthor_math_paper"
+      }
+    ],
+    "indexed_files": 14,
+    "query": "rate constants of the math",
+    "total": 1
+  },
+  "request": "/api/search?q=rate%20constants%20of%20the%20math",
+  "status": 200
+}

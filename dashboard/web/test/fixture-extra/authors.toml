@@ -1,0 +1,21 @@
+# Author details of the golden corpus.
+
+["Testauthor A."]
+orcid = "0000-0002-1825-0097"
+orcid_source = "crossref"
+affiliation = "Fixture University"
+affiliation_source = 'openalex'
+
+["Mathauthor M."]
+full_name = "Mathauthor, Marie"
+email = "marie@example.org"
+
+["Unused Z."]
+full_name = "Unused, Zoe"
+affiliation = "Nowhere"
+
+["Empty E."]
+full_name = ""
+
+[Bare]
+orcid_source = "manual"

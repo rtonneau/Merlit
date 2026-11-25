@@ -2,6 +2,8 @@ mod authors;
 mod cardmeta;
 mod citations;
 mod frontmatter;
+#[cfg(test)]
+mod golden;
 mod ingest;
 mod issues;
 mod papers;

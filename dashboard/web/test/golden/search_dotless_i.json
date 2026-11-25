@@ -1,0 +1,10 @@
+{
+  "body": {
+    "hits": [],
+    "indexed_files": 14,
+    "query": "istanbul",
+    "total": 0
+  },
+  "request": "/api/search?q=istanbul",
+  "status": 200
+}

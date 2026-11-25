@@ -1,9 +1,12 @@
 <script>
   // The tag list (tags.toml): describe, add, rename and remove tags. A rename or a removal also
   // rewrites the `tags:` line of every card that uses the tag; nothing is committed.
+  // Read-only (Mobile Dashboard): the list and the descriptions only, no editor; a tag opens the
+  // Library filtered by it (`onfilter`), a card per tag below md.
   import { loadTagInfo } from './tagInfo.svelte.js';
+  import { readOnly } from './mode.js';
 
-  let { onchange = () => {} } = $props();
+  let { onchange = () => {}, onfilter = () => {} } = $props();
 
   let tags = $state([]); // [{ name, description, count, cards: [{ key, folder }] }]
   let tagsOf = $state({}); // folder -> the card's tags (for "left without a tag")
@@ -127,6 +130,57 @@
   <p class="err">Cannot load the tags: {failure}</p>
 {:else if loading}
   <p>Loading...</p>
+{:else if readOnly}
+  <p class="mb-4 max-w-4xl text-slate-600 dark:text-slate-300">
+    The tag list, <code>tags.toml</code>: a card may only use these tags. Tap a tag to see its papers in the Library.
+  </p>
+
+  <!-- Phone width: one card per tag (the table from md up). -->
+  <ul class="m-0 flex list-none flex-col gap-2 p-0 md:hidden">
+    {#each tags as t (t.name)}
+      <li class="card flex flex-col gap-1 p-3">
+        <div class="flex items-baseline gap-2">
+          <button
+            type="button"
+            class="badge cursor-pointer hover:ring-indigo-400 dark:hover:ring-indigo-400"
+            title="Show the {t.name} papers"
+            onclick={() => onfilter({ tag: t.name })}>{t.name}</button>
+          <small class="ml-auto tabular-nums">{t.count} card{t.count === 1 ? '' : 's'}</small>
+        </div>
+        {#if t.description}<p class="text-sm text-slate-700 dark:text-slate-300">{t.description}</p>{/if}
+      </li>
+    {:else}
+      <li><small>No tag in tags.toml.</small></li>
+    {/each}
+  </ul>
+  <div class="card hidden overflow-hidden md:block">
+    <table>
+      <thead>
+        <tr>
+          <th class="w-64">Tag</th>
+          <th>Description</th>
+          <th class="w-24">Cards</th>
+        </tr>
+      </thead>
+      <tbody>
+        {#each tags as t (t.name)}
+          <tr>
+            <td>
+              <button
+                type="button"
+                class="badge cursor-pointer hover:ring-indigo-400 dark:hover:ring-indigo-400"
+                title="Show the {t.name} papers"
+                onclick={() => onfilter({ tag: t.name })}>{t.name}</button>
+            </td>
+            <td class="whitespace-pre-wrap">{t.description}</td>
+            <td class="tabular-nums" title={t.cards.map((c) => c.key).join(', ')}>{t.count}</td>
+          </tr>
+        {:else}
+          <tr><td colspan="3">No tag in tags.toml.</td></tr>
+        {/each}
+      </tbody>
+    </table>
+  </div>
 {:else}
   <p class="mb-4 max-w-4xl text-slate-600 dark:text-slate-300">
     The tag list, <code>tags.toml</code>: a card may only use these tags. A description shows as a tooltip on the tag badges. Renaming or

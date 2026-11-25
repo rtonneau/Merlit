@@ -1,0 +1,7 @@
+{
+  "body": {
+    "error": "cannot read the card: no frontmatter"
+  },
+  "request": "/api/papers/2097_Brokencard_no_frontmatter",
+  "status": 422
+}

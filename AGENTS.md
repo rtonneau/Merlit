@@ -11,6 +11,9 @@ topic. The topic is the `topic:` field of its `card.md` (the primary topic), not
 folder. A paper relevant to both topics carries the other topic's tag (`flash` or
 `pfas`) in its card's `tags:`; there is no cross-listing.
 
+The base is browsed with the Dashboard (`dashboard/`, local), and read on a phone with the
+read-only Mobile Dashboard, built and served by the Pi; both are documented in `dashboard/README.md`.
+
 ## Layout
 
 ```

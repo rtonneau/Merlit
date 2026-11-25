@@ -1,0 +1,7 @@
+{
+  "body": {
+    "error": "cannot read the card: missing `title`"
+  },
+  "request": "/api/papers/2094_Notitle",
+  "status": 422
+}

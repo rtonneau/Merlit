@@ -3,10 +3,16 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "build:mobile": "vite build -c vite.mobile.config.js",
+    "preview:mobile": "vite preview -c vite.mobile.config.js --port 4174",
+    "test": "node --test \"test/*.test.js\""
   },
   "dependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.2",

@@ -1,5 +1,6 @@
 <script>
   import PdfPage from './PdfPage.svelte';
+  import { readOnly } from './mode.js';
 
   let { onchange = () => {} } = $props();
 
@@ -88,8 +89,9 @@
 {:else if failure}
   <p class="err">Cannot load issues: {failure}</p>
 {:else}
-  <div class="layout">
-    <aside class="card p-3">
+  <!-- Read-only (Mobile Dashboard): one column below md, the list or the selected issue. -->
+  <div class="layout" class:ro={readOnly}>
+    <aside class="card p-3 {readOnly && selected ? 'max-md:hidden' : ''}">
       <div class="filters mb-3">
         <label>Status
           <select bind:value={status}>
@@ -119,7 +121,10 @@
       </ul>
     </aside>
 
-    <section class="card p-5">
+    <section class="card {readOnly ? 'min-w-0 p-3 sm:p-5' : 'p-5'} {readOnly && !selected ? 'max-md:hidden' : ''}">
+      {#if readOnly && selected}
+        <button class="btn mb-3 md:hidden" onclick={() => (selected = null)}>← Issues</button>
+      {/if}
       {#if !selected}
         <p>Select an issue.</p>
       {:else if detailFailure}
@@ -141,7 +146,7 @@
         {#if issue.decision}
           <h3>Decision</h3>
           <pre class="text decision">{issue.decision}</pre>
-        {:else if issue.status === 'open'}
+        {:else if issue.status === 'open' && !readOnly}
           <h3>Ruling</h3>
           <textarea rows="4" bind:value={ruling} placeholder="Your ruling on this issue"></textarea>
           <div>
@@ -151,7 +156,7 @@
           {#if saveError}<p class="err">{saveError}</p>{/if}
         {/if}
 
-        <div class="split">
+        <div class="split" class:ro={readOnly}>
           <div>
             <h3>Text, PDF p. {ctx.page}</h3>
             {#if ctx.page_cited && !ctx.passage_found}
@@ -166,6 +171,7 @@
               <p class="err">The paper <code>{issue.paper}</code> is not in papers/.</p>
             {/if}
           </div>
+          {#if !readOnly}
           <div>
             <h3>PDF</h3>
             {#if ctx.folder}
@@ -174,6 +180,7 @@
               <p>No PDF: the paper is unknown.</p>
             {/if}
           </div>
+          {/if}
         </div>
       {/if}
     </section>
@@ -194,4 +201,8 @@
   :global(.dark) pre.decision { background: color-mix(in oklab, var(--color-sky-400) 12%, transparent); }
   textarea { width: 100%; box-sizing: border-box; }
   .split { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; align-items: start; }
+  .split.ro { grid-template-columns: minmax(0, 1fr); }
+  @media (max-width: 767.98px) {
+    .layout.ro { grid-template-columns: minmax(0, 1fr); }
+  }
 </style>

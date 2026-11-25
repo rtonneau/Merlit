@@ -3,7 +3,10 @@
   // opens the Library filtered by that author. Edit opens a side panel to change the details, rename,
   // merge or delete an entry and to fetch proposals from OpenAlex/Crossref; Fetch all reviews proposals
   // for every author. Nothing is committed.
+  // Read-only (Mobile Dashboard): the list only, with the ORCID and affiliation columns (a card
+  // per author below md); no Edit, panel, Fetch or Accept.
   import { loadAuthorInfo } from './authorInfo.svelte.js';
+  import { readOnly } from './mode.js';
 
   let { onfilter = () => {}, onopen = () => {} } = $props();
 
@@ -300,11 +303,13 @@
   <p class="err">Cannot load the authors: {failure}</p>
 {:else}
   <div class="card mb-4 flex flex-wrap items-center gap-3 p-3">
-    <input type="search" class="min-w-[20rem] flex-1" placeholder="Filter by name, full name, ORCID or affiliation" aria-label="Filter authors" bind:value={q} />
+    <input type="search" class="{readOnly ? 'min-w-full sm:min-w-[20rem]' : 'min-w-[20rem]'} flex-1" placeholder="Filter by name, full name, ORCID or affiliation" aria-label="Filter authors" bind:value={q} />
     <small>{shown.length} of {authors.length} authors</small>
+    {#if !readOnly}
     <button class="btn" disabled={busy || fetching !== null} onclick={() => fetchProposals(null)}>
       {fetching === 'all' ? 'Fetching...' : 'Fetch all'}
     </button>
+    {/if}
   </div>
 
   {#if error}<p class="err mb-3 whitespace-pre-wrap">{error}</p>{/if}
@@ -319,7 +324,57 @@
     </div>
   {/if}
 
-  <div class="grid items-start gap-4 {editing ? 'xl:grid-cols-[minmax(0,1fr)_28rem]' : ''}">
+  {#if readOnly}
+    <!-- Phone width: one card per author (the table from md up). -->
+    <div class="mb-2 flex flex-wrap items-center gap-2 md:hidden">
+      <small>Sort</small>
+      <select
+        value="{sortBy}:{sortDir}"
+        onchange={(e) => {
+          const [col, dir] = e.currentTarget.value.split(':');
+          sortBy = col;
+          sortDir = Number(dir) || 1;
+        }}>
+        {#each cols as [col, label]}
+          <option value="{col}:1">{label} ▲</option>
+          <option value="{col}:-1">{label} ▼</option>
+        {/each}
+      </select>
+    </div>
+    <ul class="m-0 flex list-none flex-col gap-2 p-0 md:hidden">
+      {#each sorted as a (a.name)}
+        <li class="card flex flex-col gap-1 p-3 {a.used ? '' : 'text-slate-400 dark:text-slate-500'}">
+          <div class="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+            <button
+              type="button"
+              class="cursor-pointer font-medium hover:underline {a.used ? 'text-indigo-700 dark:text-indigo-300' : 'text-slate-500 dark:text-slate-400'}"
+              title="Show the papers of {a.name} in the Library"
+              onclick={() => onfilter({ author: a.name })}>{a.name}</button>
+            {#if !a.used}<span class="badge" title="In authors.toml, but no card has this author">unused</span>{/if}
+            <small class="ml-auto tabular-nums">{a.count} paper{a.count === 1 ? '' : 's'}</small>
+          </div>
+          {#if a.full_name}<p class="text-sm text-slate-800 dark:text-slate-200">{a.full_name}</p>{/if}
+          {#if a.affiliation}<p class="text-sm text-slate-600 dark:text-slate-300" title={a.affiliation_source ? 'source: ' + a.affiliation_source : undefined}>{a.affiliation}</p>{/if}
+          {#if a.orcid}
+            <p class="text-sm">
+              ORCID <a class="text-indigo-700 hover:underline dark:text-indigo-300" href="https://orcid.org/{a.orcid}" target="_blank" rel="noreferrer" title={a.orcid_source ? 'source: ' + a.orcid_source : undefined}>{a.orcid}</a>
+            </p>
+          {/if}
+          {#if a.papers.length}
+            <div class="flex flex-wrap gap-x-2 text-sm">
+              {#each a.papers as p (p.folder)}
+                <button type="button" class="cursor-pointer text-indigo-700 hover:underline dark:text-indigo-300" title="Open {p.folder}" onclick={() => onopen(p.folder)}>{p.key}</button>
+              {/each}
+            </div>
+          {/if}
+        </li>
+      {:else}
+        <li><small>No author matches.</small></li>
+      {/each}
+    </ul>
+  {/if}
+
+  <div class="{readOnly ? 'hidden md:grid' : 'grid'} items-start gap-4 {editing ? 'xl:grid-cols-[minmax(0,1fr)_28rem]' : ''}">
     <div class="card overflow-hidden">
       <table>
         <thead>
@@ -335,7 +390,7 @@
                 </button>
               </th>
             {/each}
-            <th class="w-16"></th>
+            {#if !readOnly}<th class="w-16"></th>{/if}
           </tr>
         </thead>
         <tbody>
@@ -357,16 +412,16 @@
               </td>
               <td title={a.affiliation_source ? 'source: ' + a.affiliation_source : undefined}>{a.affiliation ?? ''}</td>
               <td class="tabular-nums" title={a.papers.map((p) => p.key).join(', ')}>{a.count}</td>
-              <td><button class="btn" onclick={() => edit(a)} aria-label="Edit {a.name}">Edit</button></td>
+              {#if !readOnly}<td><button class="btn" onclick={() => edit(a)} aria-label="Edit {a.name}">Edit</button></td>{/if}
             </tr>
           {:else}
-            <tr><td colspan="6">No author matches.</td></tr>
+            <tr><td colspan={readOnly ? 5 : 6}>No author matches.</td></tr>
           {/each}
         </tbody>
       </table>
     </div>
 
-    {#if current}
+    {#if current && !readOnly}
       <aside class="card sticky top-20 max-h-[calc(100vh-6rem)] overflow-auto p-4" aria-label="Edit {current.name}">
         <div class="mb-3 flex items-center gap-2">
           <h2 class="m-0 flex-1 truncate">{current.name}</h2>

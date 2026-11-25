@@ -1,0 +1,95 @@
+{
+  "body": {
+    "tags": [
+      {
+        "cards": [
+          {
+            "folder": ".hiddenpaper",
+            "key": "H_2092"
+          },
+          {
+            "folder": "2093_Yearsign",
+            "key": "Y_2093"
+          },
+          {
+            "folder": "2099_Testauthor_synthetic_paper",
+            "key": "Testauthor_2099"
+          }
+        ],
+        "count": 3,
+        "description": "The FLASH effect: \"sparing\" at UHDR é",
+        "name": "flash"
+      },
+      {
+        "cards": [
+          {
+            "folder": ".textauthors",
+            "key": "Solo_2091"
+          },
+          {
+            "folder": "2095_Nomarkers_paper",
+            "key": "Nomarkers_2095"
+          },
+          {
+            "folder": "2098_Mathauthor_math_paper",
+            "key": "Mathauthor_2098"
+          }
+        ],
+        "count": 3,
+        "description": "per- and polyfluoroalkyl substances",
+        "name": "pfas"
+      },
+      {
+        "cards": [
+          {
+            "folder": "2099_Testauthor_synthetic_paper",
+            "key": "Testauthor_2099"
+          }
+        ],
+        "count": 1,
+        "description": "",
+        "name": "radiolysis"
+      },
+      {
+        "cards": [
+          {
+            "folder": "2098_Mathauthor_math_paper",
+            "key": "Mathauthor_2098"
+          },
+          {
+            "folder": "2099_Testauthor_synthetic_paper",
+            "key": "Testauthor_2099"
+          }
+        ],
+        "count": 2,
+        "description": "Reviews",
+        "name": "review"
+      },
+      {
+        "cards": [
+          {
+            "folder": "2098_Mathauthor_math_paper",
+            "key": "Mathauthor_2098"
+          }
+        ],
+        "count": 1,
+        "description": "rate\nconstants",
+        "name": "kinetics"
+      },
+      {
+        "cards": [],
+        "count": 0,
+        "description": "",
+        "name": "numeric"
+      },
+      {
+        "cards": [],
+        "count": 0,
+        "description": "",
+        "name": "unused-tag"
+      }
+    ]
+  },
+  "request": "/api/tags",
+  "status": 200
+}

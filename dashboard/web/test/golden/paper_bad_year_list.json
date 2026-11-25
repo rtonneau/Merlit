@@ -1,0 +1,7 @@
+{
+  "body": {
+    "error": "cannot read the card: bad `year`: a list"
+  },
+  "request": "/api/papers/2096_Badyear_list",
+  "status": 422
+}

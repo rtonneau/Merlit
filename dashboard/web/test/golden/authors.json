@@ -1,0 +1,121 @@
+{
+  "body": {
+    "authors": [
+      {
+        "affiliation": null,
+        "affiliation_source": null,
+        "count": 0,
+        "email": null,
+        "full_name": null,
+        "name": "Bare",
+        "orcid": null,
+        "orcid_source": "manual",
+        "papers": [],
+        "used": false
+      },
+      {
+        "affiliation": null,
+        "affiliation_source": null,
+        "count": 1,
+        "email": null,
+        "full_name": null,
+        "name": "Example B.",
+        "orcid": null,
+        "orcid_source": null,
+        "papers": [
+          {
+            "folder": "2099_Testauthor_synthetic_paper",
+            "key": "Testauthor_2099"
+          }
+        ],
+        "used": true
+      },
+      {
+        "affiliation": null,
+        "affiliation_source": null,
+        "count": 1,
+        "email": "marie@example.org",
+        "full_name": "Mathauthor, Marie",
+        "name": "Mathauthor M.",
+        "orcid": null,
+        "orcid_source": null,
+        "papers": [
+          {
+            "folder": ".hiddenpaper",
+            "key": "H_2092"
+          }
+        ],
+        "used": true
+      },
+      {
+        "affiliation": "Fixture University",
+        "affiliation_source": "openalex",
+        "count": 2,
+        "email": null,
+        "full_name": "Testauthor, Alicia Beth",
+        "name": "Testauthor A.",
+        "orcid": "0000-0002-1825-0097",
+        "orcid_source": "crossref",
+        "papers": [
+          {
+            "folder": ".hiddenpaper",
+            "key": "H_2092"
+          },
+          {
+            "folder": "2099_Testauthor_synthetic_paper",
+            "key": "Testauthor_2099"
+          }
+        ],
+        "used": true
+      },
+      {
+        "affiliation": null,
+        "affiliation_source": null,
+        "count": 1,
+        "email": null,
+        "full_name": "Ünal, Özge",
+        "name": "Unal O.",
+        "orcid": null,
+        "orcid_source": null,
+        "papers": [
+          {
+            "folder": ".hiddenpaper",
+            "key": "H_2092"
+          }
+        ],
+        "used": true
+      },
+      {
+        "affiliation": "Nowhere",
+        "affiliation_source": null,
+        "count": 0,
+        "email": null,
+        "full_name": "Unused, Zoe",
+        "name": "Unused Z.",
+        "orcid": null,
+        "orcid_source": null,
+        "papers": [],
+        "used": false
+      },
+      {
+        "affiliation": null,
+        "affiliation_source": null,
+        "count": 1,
+        "email": null,
+        "full_name": "van der Berg, Jan",
+        "name": "van der Berg J.",
+        "orcid": null,
+        "orcid_source": null,
+        "papers": [
+          {
+            "folder": ".hiddenpaper",
+            "key": "H_2092"
+          }
+        ],
+        "used": true
+      }
+    ]
+  },
+  "request": "/api/authors",
+  "status": 200
+}

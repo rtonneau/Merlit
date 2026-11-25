@@ -1,0 +1,7 @@
+{
+  "body": {
+    "error": "no such text"
+  },
+  "request": "/api/papers/2095_Nomarkers_paper/text?si=true",
+  "status": 404
+}

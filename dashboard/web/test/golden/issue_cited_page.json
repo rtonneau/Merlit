@@ -1,0 +1,24 @@
+{
+  "body": {
+    "context": {
+      "folder": "2098_Mathauthor_math_paper",
+      "lite_file": "2098_Mathauthor_math_paper.lite.md",
+      "page": 3,
+      "page_cited": 3,
+      "passage": "A layer of 2 \\( \\mu \\) m of Mylar, and 3 \\( \\mu \\) m of Ta.\n\n\\[\nk _ {4 7} = 4. 5 \\times 1 0 ^ {9} \\mathrm{M} ^ {- 1} \\cdot \\mathrm{s} ^ {- 1}\n\\]\n\n**Bold claim** and _emphasis_ and snake_case and `code`.\n\n$$\\frac{a}{b} \\tag{3}$$\n\n![Fig. 1](img-0.jpeg)\n\n> quoted line\n\nCosts $5 today and 😀 and ünïcode İstanbul and ΩΩ, \\( \\Omega \\) resistance.",
+      "passage_found": true
+    },
+    "issue": {
+      "body": "Look at PDF p. 3 (the layer).",
+      "decision": "**Ruling (user, 2099-01-03):** Keep it.",
+      "id": "2099-01-02_cited_page",
+      "paper": "Mathauthor_2098",
+      "severity": "warning",
+      "status": "decided",
+      "task": null,
+      "title": "The rate on page 3"
+    }
+  },
+  "request": "/api/issues/2099-01-02_cited_page",
+  "status": 200
+}

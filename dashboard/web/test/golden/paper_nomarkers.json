@@ -1,0 +1,34 @@
+{
+  "body": {
+    "card": "Card body.",
+    "citations": {
+      "cited_by": [
+        {
+          "folder": "2099_Testauthor_synthetic_paper",
+          "key": "Testauthor_2099",
+          "n": 5
+        }
+      ],
+      "cites": []
+    },
+    "lite_file": "2095_Nomarkers_paper.lite.md",
+    "pages": [],
+    "paper": {
+      "added": null,
+      "authors": [],
+      "folder": "2095_Nomarkers_paper",
+      "key": "Nomarkers_2095",
+      "tags": [
+        "pfas"
+      ],
+      "title": "No markers",
+      "topic": "PFAS",
+      "year": null
+    },
+    "references": null,
+    "si_file": null,
+    "si_pages": []
+  },
+  "request": "/api/papers/2095_Nomarkers_paper",
+  "status": 200
+}

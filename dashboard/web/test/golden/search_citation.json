@@ -1,0 +1,21 @@
+{
+  "body": {
+    "hits": [
+      {
+        "after": "_2098].\n\nééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+        "before": "Reduction by e$_{aq}$$^{-}$ is fast, see [",
+        "file": "notes/2099-01-01_mathauthor_note.md",
+        "kind": "note",
+        "matched": "@Mathauthor",
+        "offset": 42,
+        "page": null,
+        "paper": null
+      }
+    ],
+    "indexed_files": 14,
+    "query": "@Mathauthor",
+    "total": 1
+  },
+  "request": "/api/search?q=%40Mathauthor",
+  "status": 200
+}

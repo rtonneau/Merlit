@@ -1,0 +1,31 @@
+{
+  "body": {
+    "hits": [
+      {
+        "after": "$^{-}$ is fast, see [@Mathauthor_2098].\n\nééééééééééééééééééééééééééééééééééééééé",
+        "before": "Reduction by ",
+        "file": "notes/2099-01-01_mathauthor_note.md",
+        "kind": "note",
+        "matched": "e$_{aq}$",
+        "offset": 13,
+        "page": null,
+        "paper": null
+      },
+      {
+        "after": "$^{-}$ + H$_{2}$O$_{2}$ is fast: \\( k _ {1} = 1.1 \\times 10^{10} \\mathrm{M}^{-1}",
+        "before": "<!-- page 1 -->\n\n# Rate constants of the math paper\n\nThe reaction ",
+        "file": "papers/2098_Mathauthor_math_paper/2098_Mathauthor_math_paper.lite.md",
+        "kind": "lite",
+        "matched": "e$_{aq}$",
+        "offset": 66,
+        "page": 1,
+        "paper": "2098_Mathauthor_math_paper"
+      }
+    ],
+    "indexed_files": 14,
+    "query": "e aq",
+    "total": 2
+  },
+  "request": "/api/search?q=e%20aq",
+  "status": 200
+}

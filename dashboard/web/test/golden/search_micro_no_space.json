@@ -1,0 +1,21 @@
+{
+  "body": {
+    "hits": [
+      {
+        "after": ", and 3 \\( \\mu \\) m of Ta.\n\n\\[\nk _ {4 7} = 4. 5 \\times 1 0 ^ {9} \\mathrm{M} ^ {-",
+        "before": " 10^{10} \\mathrm{M}^{-1} \\cdot \\mathrm{s}^{-1} \\).\n\n<!-- page 3 -->\n\nA layer of ",
+        "file": "papers/2098_Mathauthor_math_paper/2098_Mathauthor_math_paper.lite.md",
+        "kind": "lite",
+        "matched": "2 \\( \\mu \\) m of Mylar",
+        "offset": 210,
+        "page": 3,
+        "paper": "2098_Mathauthor_math_paper"
+      }
+    ],
+    "indexed_files": 14,
+    "query": "2µm of mylar",
+    "total": 1
+  },
+  "request": "/api/search?q=2%C2%B5m%20of%20mylar",
+  "status": 200
+}

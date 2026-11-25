@@ -1,0 +1,10 @@
+{
+  "body": {
+    "hits": [],
+    "indexed_files": 14,
+    "query": "synthetic",
+    "total": 7
+  },
+  "request": "/api/search?q=synthetic&limit=0",
+  "status": 200
+}

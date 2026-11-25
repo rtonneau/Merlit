@@ -1,0 +1,24 @@
+{
+  "body": {
+    "context": {
+      "folder": "2099_Testauthor_synthetic_paper",
+      "lite_file": "2099_Testauthor_synthetic_paper.lite.md",
+      "page": 1,
+      "page_cited": null,
+      "passage": "# Synthetic paper",
+      "passage_found": false
+    },
+    "issue": {
+      "body": "A value in the synthetic paper looks wrong.",
+      "decision": null,
+      "id": "example_issue",
+      "paper": "2099_Testauthor_synthetic_paper",
+      "severity": "error",
+      "status": "open",
+      "task": "example_task",
+      "title": "Example issue"
+    }
+  },
+  "request": "/api/issues/example_issue",
+  "status": 200
+}

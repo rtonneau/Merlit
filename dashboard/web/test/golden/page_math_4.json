@@ -1,0 +1,9 @@
+{
+  "body": {
+    "page": 4,
+    "si": false,
+    "text": "Last page, with a non-breaking space between 5 and Gy: 5 Gy."
+  },
+  "request": "/api/papers/2098_Mathauthor_math_paper/page?page=4",
+  "status": 200
+}

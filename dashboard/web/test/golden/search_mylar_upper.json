@@ -1,0 +1,31 @@
+{
+  "body": {
+    "hits": [
+      {
+        "after": ", and 3 \\( \\mu \\) m of Ta.\n\n\\[\nk _ {4 7} = 4. 5 \\times 1 0 ^ {9} \\mathrm{M} ^ {-",
+        "before": "M}^{-1} \\cdot \\mathrm{s}^{-1} \\).\n\n<!-- page 3 -->\n\nA layer of 2 \\( \\mu \\) m of ",
+        "file": "papers/2098_Mathauthor_math_paper/2098_Mathauthor_math_paper.lite.md",
+        "kind": "lite",
+        "matched": "Mylar",
+        "offset": 227,
+        "page": 3,
+        "paper": "2098_Mathauthor_math_paper"
+      },
+      {
+        "after": " and 2 \\( \\mu \\) m foils.\n",
+        "before": "tics\", 'review'] # three tags\n---\n\n## One-line summary\nSynthetic card. Mentions ",
+        "file": "papers/2098_Mathauthor_math_paper/card.md",
+        "kind": "card",
+        "matched": "mylar",
+        "offset": 283,
+        "page": null,
+        "paper": "2098_Mathauthor_math_paper"
+      }
+    ],
+    "indexed_files": 14,
+    "query": "MYLAR",
+    "total": 2
+  },
+  "request": "/api/search?q=MYLAR",
+  "status": 200
+}

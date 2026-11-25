@@ -1,0 +1,7 @@
+{
+  "body": {
+    "error": "no such paper"
+  },
+  "request": "/api/papers/nope",
+  "status": 404
+}
