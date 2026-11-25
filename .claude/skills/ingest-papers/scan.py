@@ -1,6 +1,6 @@
 """List loose PDFs to ingest, with page counts and an OCR cost estimate.
 
-Usage: python scan.py [TARGET ...] [--rate USD_PER_1000_PAGES] [--root DIR]
+Usage: python scan.py [TARGET ...] [--rate USD_PER_1000_PAGES] [--root DIR] [--json]
 
 TARGET is a PDF path (relative to the root or absolute); default: every loose
 PDF, that is every *.pdf sitting directly in papers/, not in a paper folder.
@@ -10,10 +10,15 @@ supplement files are never listed (they are not converted).
 Also lists the paper folders that need backfill (a .lite.md but no card.md).
 Mistral bills OCR per processed page; the rate is a parameter because the
 price of mistral-ocr-latest changes (check https://mistral.ai/pricing/api/).
+With --json, prints one JSON object instead (the Dashboard's scan):
+{rate, papers: [ROW], supplements: [ROW], backfill: [folder]}, ROW =
+{pdf (relative to the root, with /), folder, name, pages (null if unknown), mib, usd
+(null if unknown), note}.
 Standard library only; nothing is uploaded or written.
 """
 
 import argparse
+import json
 import os
 import re
 import sys
@@ -136,12 +141,19 @@ def main(argv=None):
     ap.add_argument("targets", nargs="*", metavar="TARGET")
     ap.add_argument("--rate", type=float, default=DEFAULT_RATE, help=f"USD per 1000 pages (default {DEFAULT_RATE})")
     ap.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[3], help="knowledge-base root")
+    ap.add_argument("--json", action="store_true", help="print one JSON object instead of tables")
     args = ap.parse_args(argv)
 
     root = args.root.resolve()
     pdfs = loose_pdfs(root, args.targets)
     sis = si_pdfs(root, args.targets)
     backfill = needs_backfill(args.root)
+    if args.json:
+        print(json.dumps({"rate": args.rate,
+                          "papers": [row(root, p, args.rate) for p in pdfs],
+                          "supplements": [row(root, p, args.rate) for p in sis],
+                          "backfill": [d.name for d in backfill]}, ensure_ascii=False))
+        return 0
     if backfill:
         print("Needs backfill (no card.md): " + ", ".join(d.name for d in backfill) + "\n")
     if not pdfs and not sis:
@@ -156,21 +168,40 @@ def main(argv=None):
     return 0
 
 
+def describe(pdf):
+    """(pages or None, size in bytes, note) of one PDF."""
+    pages, how = page_count(pdf)
+    size = pdf.stat().st_size
+    note = ""
+    if len(str(pdf).removeprefix("\\\\?\\")) >= 260:
+        note = "path over 260 chars: shorten the file name before mistral-ocr"
+    if size > MAX_BYTES:
+        note = "over 50 MiB: Mistral will refuse it"
+    if pages is None:
+        note = note or how
+    return pages, size, note
+
+
+def row(root, pdf, rate):
+    """One PDF as a JSON row (--json)."""
+    pages, size, note = describe(pdf)
+    try:
+        rel = pdf.resolve().relative_to(root).as_posix()
+    except ValueError:
+        rel = str(pdf)
+    return {"pdf": rel, "folder": pdf.parent.name, "name": pdf.name, "pages": pages,
+            "mib": round(size / 1048576, 1),
+            "usd": None if pages is None else round(pages * rate / 1000, 3), "note": note}
+
+
 def table(pdfs, rate):
     """Print the numbered table and the total for these PDFs."""
     rows, total_pages, unknown = [], 0, 0
     for i, pdf in enumerate(pdfs, 1):
-        pages, how = page_count(pdf)
-        size = pdf.stat().st_size
-        note = ""
-        if len(str(pdf).removeprefix("\\\\?\\")) >= 260:
-            note = "path over 260 chars: shorten the file name before mistral-ocr"
-        if size > MAX_BYTES:
-            note = "over 50 MiB: Mistral will refuse it"
+        pages, size, note = describe(pdf)
         if pages is None:
             unknown += 1
             cost = "?"
-            note = note or how
         else:
             total_pages += pages
             cost = f"{pages * rate / 1000:.3f}"

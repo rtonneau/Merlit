@@ -263,3 +263,31 @@ duplicate / store conflict / failed + error / not selected). Add the pages bille
 `usage_info.pages_processed` in the new `assets/ocr.json` files, next to the
 estimate from step 1. Then list OCR caveats found, any new tags added and the
 check result.
+
+## Headless (Dashboard)
+
+The Dashboard starts an *Ingest run* (`python tools/base/ingest.py run <status file>`): one
+unattended agent per PDF, given the status file, its entry index and that one PDF. Nobody can
+answer a question. Follow steps 3 to 7 (step 9 for a supplement) for that PDF only, with these
+differences:
+
+- **No analysis, no go / no-go** (steps 1, 2): the entry is the user's selection; convert it.
+- **Report each step** with `python tools/base/ingest.py mark <status> <index> --step "<what>"`:
+  at least `ocr`, `identify`, `store`, `card`, `records`. Once the folder exists under its final
+  name, pass `--folder <folder>` too. On a failure you cannot get past, run
+  `mark ... --state failed --error "<one line>"` and stop.
+- **Duplicate** (step 4): `python tools/base/ingest.py duplicate <folder>` moves the new folder
+  to `.scratch/duplicates/`; then `mark ... --state duplicate --error "duplicate of <existing folder>"`
+  and stop.
+- **Store** (steps 5 and 9.2): `python tools/base/ingest.py store <folder>` (`--si` for a
+  supplement) moves the PDF and copies the OCR JSON, never overwriting; its output names any
+  conflict, which goes into the card's `## OCR caveats`.
+- **DOI BibTeX** (step 4): fetch `https://doi.org/<DOI>` and the Crossref search with WebFetch;
+  curl is not available.
+- **Ambiguous topic** (step 6): pick the more likely topic, write the card, and file an open
+  issue by writing `issues/<YYYY-MM-DD>_<slug>.md` by hand (format: `issues/README.md`,
+  `status: open`, `paper: <Key>`), saying which topic was chosen and why it is doubtful.
+- **Skip `build.py db` and step 8**: the launcher runs index, bib, db and check once after the
+  last PDF. Do run `python tools/base/check.py` to see your own card's errors and fix them.
+- **No report** (step 11): when the card and `records.yaml` are written, stop; the launcher marks
+  the entry `done` when its folder holds a `card.md`.
