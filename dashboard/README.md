@@ -30,9 +30,9 @@ cargo run -- --port 8000 --root <path-to-repo>
 ## Library and paper view
 
 The Library lists `papers/*/card.md`. Its search box filters the table as you type (key, title, folder, tags);
-Clicking the Key, Year, Topic or Title header sorts the table by that column (again: descending; no year sorts last).
 Enter (or Full text) runs the full-text search below and lists the hits; a hit opens its paper at that page
-(the supplement for an SI hit). Clicking a row opens the paper view: the card (rendered Markdown, the default),
+(the supplement for an SI hit). Clicking the Key, Year, Topic or Title header sorts the table by that
+column (click again for descending; papers with no year sort last). Clicking a row opens the paper view: the card (rendered Markdown, the default),
 the Text tab or the bibliography, next to the PDF (pdf.js) as one continuous scroll whose pages render as they come
 into view. The Text tab shows the whole `.lite.md` as one continuous rendered scroll too: Markdown, math with KaTeX
 (bundled), figures from `assets/`, and a `PDF p. N` divider at each page marker. The two panes scroll on their own:
