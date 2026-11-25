@@ -23,6 +23,17 @@ def load(name, filename):
 check = load("check", "check.py")
 build = load("build", "build.py")
 flatten = load("flatten", "flatten.py")
+settings = flatten.settings
+
+
+def set_store(root, store):
+    """Write the machine settings of a test repo root with its pdf_store (None: no file)."""
+    path = settings.settings_path(root)
+    if store is None:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"pdf_store = '{Path(store).as_posix()}'\n", encoding="utf-8")
 hooks = load("install_hooks", "install-hooks.py")
 
 FIXTURE = TESTS / "fixture"
@@ -94,7 +105,7 @@ def test_dry_run_lists_every_move_and_changes_nothing(legacy, tmp_path, capsys):
     assert (tree(base), tree(store)) == before
     for topic, folder in (("UHDR", PAPER_A), ("PFAS", PAPER_B)):
         assert f"repo  {topic}/{folder} -> papers/{folder}" in out
-        assert f"store $LITERARTHUR_PDF_ROOT/{topic}/{folder} -> $LITERARTHUR_PDF_ROOT/papers/{folder}" in out
+        assert f"store <pdf_store>/{topic}/{folder} -> <pdf_store>/papers/{folder}" in out
     assert "UHDR/INDEX.md" in out and "nothing changed" in out
     assert str(store) not in out
     assert not list(base.rglob("flatten-manifest*"))
@@ -214,7 +225,7 @@ def test_failed_move_is_rolled_back(legacy, tmp_path, monkeypatch, capsys):
     assert run(*args(base, store, "--manifest", manifest)) == 1
     err = capsys.readouterr().err
     assert "Access is denied" in err and "undone" in err
-    assert f"$LITERARTHUR_PDF_ROOT/PFAS/{PAPER_B}" in err and str(store) not in err
+    assert f"<pdf_store>/PFAS/{PAPER_B}" in err and str(store) not in err
     assert (tree(base), tree(store)) == before  # repo and store moves all went back
     assert not manifest.exists()
 
@@ -236,21 +247,20 @@ def test_loose_file_stays_and_keeps_the_topic_folder(legacy, tmp_path, capsys):
     assert "leaving UHDR/loose.pdf in place" in capsys.readouterr().out
 
 
-def test_missing_store_variable_is_a_usage_error(legacy, monkeypatch, capsys):
+def test_missing_store_setting_is_a_usage_error(legacy, monkeypatch, capsys):
     base, _store = legacy
-    monkeypatch.delenv("LITERARTHUR_PDF_ROOT", raising=False)
     assert run("--root", base, "--dry-run") == 2
-    assert "LITERARTHUR_PDF_ROOT" in capsys.readouterr().err
+    assert "pdf_store" in capsys.readouterr().err
     assert (base / "UHDR").is_dir()
     assert run("--root", base, "--dry-run", "--skip-store") == 0  # repo only needs no store
 
 
-def test_store_taken_from_the_environment(legacy, monkeypatch, capsys):
+def test_store_taken_from_the_machine_settings(legacy, monkeypatch, capsys):
     base, store = legacy
-    monkeypatch.setenv("LITERARTHUR_PDF_ROOT", str(store))
+    set_store(base, store)
     assert run("--root", base, "--dry-run") == 0
     out = capsys.readouterr().out
-    assert "$LITERARTHUR_PDF_ROOT/UHDR/" in out and str(store) not in out
+    assert "<pdf_store>/UHDR/" in out and str(store) not in out
 
 
 @pytest.mark.skipif(GIT is None, reason="git not available")
@@ -312,7 +322,7 @@ def test_hook_blocks_a_commit_that_breaks_the_base(tmp_path):
     repo = tmp_path / "repo"
     shutil.copytree(FIXTURE, repo, ignore=shutil.ignore_patterns("ocr.json", "ocr.si.json"))
     (repo / "tools" / "base").mkdir(parents=True)
-    for tool in ("check.py", "build.py", "records.py"):
+    for tool in ("check.py", "build.py", "records.py", "settings.py"):
         shutil.copy(BASE_TOOLS / tool, repo / "tools" / "base" / tool)
     shutil.copy(TESTS.parent / "AGENTS.md", repo / "AGENTS.md")
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}

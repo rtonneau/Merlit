@@ -31,8 +31,18 @@ saves a ruling: `status: open` becomes `decided` and a `## Decision` section is 
 (format: `issues/README.md`). Nothing is committed.
 
 - `GET /api/issues`, `GET /api/issues/<id>` (issue plus passage), `POST /api/issues/<id>/ruling` with `{"text": "..."}`.
-- `GET /api/pdf/<folder>` streams `$LITERARTHUR_PDF_ROOT/papers/<folder>/not_to_use/<stem>.pdf`.
-  The variable is read at startup; when it is unset the endpoint answers 503 with a message.
+- `GET /api/pdf/<folder>` streams `<pdf_store>/papers/<folder>/not_to_use/<stem>.pdf`.
+  `pdf_store` comes from the machine settings (below); when it is not set the endpoint answers 503 with a message.
+
+## Machine settings
+
+`env/<MACHINE>/settings.toml` (MACHINE = `COMPUTERNAME` upper-cased; one tracked file per desktop, ADR 0002)
+holds `pdf_store`, `pdfcraft_exe` and `default_ocr_cap`. It is read on every request, so an edit applies without
+a restart. The Settings view (gear icon) edits it; nothing is committed.
+
+- `GET /api/settings` (`machine`, `file`, `settings`, `problems` per field, `default_pdfcraft`).
+- `PUT /api/settings` with `{"pdf_store": "...", "pdfcraft_exe": "...", "default_ocr_cap": N}`: a store that is not a
+  folder with `papers/`, or a PdfCraft path that is not a file, is refused (422) and nothing is written.
 
 ## Search
 

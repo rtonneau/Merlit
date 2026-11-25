@@ -18,9 +18,19 @@ def load(name, path):
 
 
 page = load("page", TOOLS / "base" / "page.py")
-STORE_VAR = page.STORE_VAR
+settings = page.settings
 FOLDER = "2099_Testauthor_synthetic_paper"
 KEY = "Testauthor_2099"
+
+
+def set_store(root, store):
+    """Write the machine settings of a test repo root with its pdf_store (None: no file)."""
+    path = settings.settings_path(root)
+    if store is None:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"pdf_store = '{Path(store).as_posix()}'\n", encoding="utf-8")
 
 
 @pytest.fixture
@@ -38,7 +48,7 @@ def env(tmp_path, monkeypatch):
         doc.new_page(200, 300)
     doc.save(str(pdf_dir / "synthetic.pdf"))
     doc.close()
-    monkeypatch.setenv(STORE_VAR, str(store))
+    set_store(repo, store)
     monkeypatch.setattr(tempfile_dir(), "gettempdir", lambda: str(tmp_path / "tmp"), raising=False)
     (tmp_path / "tmp").mkdir()
     return repo, store
@@ -66,9 +76,9 @@ def test_page_out_of_range_is_refused(env, capsys, n):
 
 def test_missing_env_is_refused(env, monkeypatch, capsys):
     repo, _ = env
-    monkeypatch.delenv(STORE_VAR)
+    set_store(repo, None)
     assert page.main(["page.py", KEY, "1", str(repo)]) == 1
-    assert STORE_VAR in capsys.readouterr().err
+    assert "pdf_store" in capsys.readouterr().err
 
 
 def test_unknown_key_and_missing_pdf_are_refused(env, capsys):

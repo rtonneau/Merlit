@@ -15,7 +15,7 @@ Two trees are flattened the same way:
   nothing tracked); the old per-topic INDEX.md files are removed (git history
   keeps them) and an interim root INDEX.md is written from the cards, until
   `tools/base/build.py index` generates the real one;
-- the PDF store (STORE, default: the environment variable LITERARTHUR_PDF_ROOT):
+- the PDF store (STORE, default: `pdf_store` of the machine settings, env/<MACHINE>/settings.toml):
   each paper folder is renamed to papers/<folder>/ under the store root.
 
 The `topic:` field stays in every card; the folder no longer carries it.
@@ -27,7 +27,7 @@ conflict: nothing is moved at all.
 Every executed move is written to a manifest (JSON, paths relative to the
 repository / to the store, so it never holds the store's own path). `--reverse`
 reads a manifest and moves the store folders back; repo moves are undone with
-git. Store paths are printed as $LITERARTHUR_PDF_ROOT/..., never as the real
+git. Store paths are printed as <pdf_store>/..., never as the real
 path. Exit 0 when done, 1 on a conflict or failed move, 2 on a usage error.
 """
 import argparse
@@ -42,10 +42,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check import PAPERS_DIR, parse_frontmatter  # noqa: E402
+import settings  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-ENV_STORE = "LITERARTHUR_PDF_ROOT"
-STORE_LABEL = "$" + ENV_STORE
+STORE_LABEL = settings.STORE_LABEL
 LEGACY_TOPICS = ("UHDR", "PFAS")
 INDEX_NAME = "INDEX.md"
 # A folder another process briefly holds open (indexer, antivirus, preview) refuses
@@ -363,7 +363,7 @@ def build_parser():
         description="Flatten <TOPIC>/<folder>/ to papers/<folder>/ in the repo and the PDF store.")
     ap.add_argument("--dry-run", action="store_true", help="list every move, change nothing")
     ap.add_argument("--root", default=str(REPO_ROOT), help="repository root (default: this repository)")
-    ap.add_argument("--store", help=f"PDF store root (default: ${ENV_STORE})")
+    ap.add_argument("--store", help="PDF store root (default: pdf_store in env/<MACHINE>/settings.toml)")
     ap.add_argument("--skip-repo", action="store_true", help="leave the repository alone")
     ap.add_argument("--skip-store", action="store_true", help="leave the PDF store alone")
     ap.add_argument("--manifest", help="where to write the move manifest "
@@ -377,9 +377,10 @@ def build_parser():
 def main(argv=None):
     args = build_parser().parse_args(argv)
     need_store = bool(args.reverse) or not args.skip_store
-    store = args.store or os.environ.get(ENV_STORE)
+    store = args.store or settings.pdf_store_or_none(args.root)
     if need_store and not store:
-        print(f"{ENV_STORE} is not set: set it, or pass --store (or --skip-store).", file=sys.stderr)
+        print(f"pdf_store is not set in {settings.settings_path(args.root)}: set it, or pass --store "
+              "(or --skip-store).", file=sys.stderr)
         return 2
     if need_store and not Path(store).is_dir():
         print(f"the PDF store ({STORE_LABEL}) is not a directory.", file=sys.stderr)

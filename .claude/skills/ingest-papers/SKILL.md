@@ -113,14 +113,14 @@ when it is still loose). Leave `.lite.md` and `assets/` where they are. The only
 loose PDFs left in `papers/` are the failed ones and those the user left out of
 the selection.
 
-PDFs live only in the PDF store (`AGENTS.md`, "PDF store"; user environment
-variable `LITERARTHUR_PDF_ROOT`; never write its path in a file; unset → stop
+PDFs live only in the PDF store (`AGENTS.md`, "PDF store"; `pdf_store` in
+`env/<MACHINE>/settings.toml`, printed by `python tools/base/settings.py`; unset → stop
 and ask). Per new folder, with the same relative path in the store:
 
 1. Move `papers/<folder>/not_to_use/<stem>.pdf` to
-   `$LITERARTHUR_PDF_ROOT/papers/<folder>/not_to_use/<stem>.pdf`.
+   `<pdf_store>/papers/<folder>/not_to_use/<stem>.pdf`.
 2. Copy `papers/<folder>/assets/ocr.json` to
-   `$LITERARTHUR_PDF_ROOT/papers/<folder>/assets/ocr.json` (the local copy stays).
+   `<pdf_store>/papers/<folder>/assets/ocr.json` (the local copy stays).
 
 Create the store folders as needed. Never overwrite: test each destination
 first (PowerShell `Test-Path`, Git Bash `[ -e ]`, or `mv -n` / `cp -n`). When it
@@ -241,8 +241,8 @@ card and `<folder>.lite.md`):
    and moves the PDF to `papers/<folder>/not_to_use/<folder>.si.pdf`. Rebuild for free with
    `--from-json --force`. The text is what `python tools/base/build.py lite <folder>` rebuilds.
 2. Move `papers/<folder>/not_to_use/<folder>.si.pdf` to
-   `$LITERARTHUR_PDF_ROOT/papers/<folder>/not_to_use/<folder>.si.pdf`, and copy
-   `assets/ocr.si.json` to `$LITERARTHUR_PDF_ROOT/papers/<folder>/assets/ocr.si.json`
+   `<pdf_store>/papers/<folder>/not_to_use/<folder>.si.pdf`, and copy
+   `assets/ocr.si.json` to `<pdf_store>/papers/<folder>/assets/ocr.si.json`
    (same never-overwrite rules as step 5).
 3. Add one line to the card's `## OCR caveats` section: `SI in base: <folder>.si.lite.md
    (page markers are SI PDF pages; cite as SI p. N).`

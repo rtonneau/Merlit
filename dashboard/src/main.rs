@@ -2,6 +2,7 @@ mod frontmatter;
 mod issues;
 mod papers;
 mod search;
+mod settings;
 mod strip;
 mod tasks;
 
@@ -40,14 +41,11 @@ struct Args {
     launcher: String,
 }
 
-/// Environment variable naming the PDF store (read at startup).
-const PDF_ROOT_VAR: &str = "LITERARTHUR_PDF_ROOT";
-
 #[derive(Clone)]
 struct AppState {
     root: Arc<PathBuf>,
-    /// The PDF store, from `LITERARTHUR_PDF_ROOT`; None when unset or empty.
-    pdf_root: Option<Arc<PathBuf>>,
+    /// This desktop's name: its settings are `env/<machine>/settings.toml` (read per request).
+    machine: Arc<String>,
     /// Full-text index of the base (kept current by a file watcher in `main`).
     search: Arc<search::SearchIndex>,
     /// What Start runs (the CLI's `tasks.py run`; a stub in tests).
@@ -216,10 +214,14 @@ async fn batch_log(State(st): State<AppState>) -> Json<Value> {
 
 /// Stream a paper's PDF from the PDF store.
 async fn get_pdf(State(st): State<AppState>, UrlPath(folder): UrlPath<String>) -> Response {
-    let Some(pdf_root) = st.pdf_root.clone() else {
+    let pdf_root = match settings::load(&st.root, &st.machine) {
+        Ok(s) => s.pdf_store(),
+        Err(e) => return error(StatusCode::SERVICE_UNAVAILABLE, e),
+    };
+    let Some(pdf_root) = pdf_root else {
         return error(
             StatusCode::SERVICE_UNAVAILABLE,
-            format!("{PDF_ROOT_VAR} is not set: set it to the PDF store folder and restart the dashboard"),
+            "pdf_store is not set: set the PDF store folder in Settings (gear icon)",
         );
     };
     let root = st.root.clone();
@@ -266,11 +268,48 @@ async fn static_handler(uri: Uri) -> Response {
     }
 }
 
-fn pdf_root_from_env() -> Option<PathBuf> {
-    std::env::var_os(PDF_ROOT_VAR)
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
+/// The machine settings, with the problems of the values set and the file they live in.
+async fn get_settings(State(st): State<AppState>) -> Response {
+    match settings::load(&st.root, &st.machine) {
+        Ok(s) => Json(settings_view(&st, &s)).into_response(),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
 }
+
+fn settings_view(st: &AppState, s: &settings::Settings) -> Value {
+    let problems: serde_json::Map<String, Value> = settings::validate(s)
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), Value::String(v)))
+        .collect();
+    json!({
+        "machine": st.machine.as_str(),
+        "file": format!("{}/{}/{}", settings::ENV_DIR, st.machine, settings::FILE_NAME),
+        "settings": s,
+        "problems": problems,
+        "default_pdfcraft": settings::DEFAULT_PDFCRAFT,
+    })
+}
+
+/// Save the machine settings; refused (422, nothing written) when a set value is unusable.
+async fn save_settings(State(st): State<AppState>, Json(body): Json<settings::Settings>) -> Response {
+    let problems = settings::validate(&body);
+    if !problems.is_empty() {
+        let mut v = settings_view(&st, &body);
+        v["error"] = Value::String(problems.iter().map(|(_, m)| m.as_str()).collect::<Vec<_>>().join("; "));
+        return (StatusCode::UNPROCESSABLE_ENTITY, Json(v)).into_response();
+    }
+    let _guard = st.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+    match settings::save(&st.root, &st.machine, &body)
+        .and_then(|_| settings::load(&st.root, &st.machine))
+    {
+        Ok(s) => Json(settings_view(&st, &s)).into_response(),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+/// Machine name the tests' app uses for its settings file.
+#[cfg(test)]
+const TEST_MACHINE: &str = "TEST-MACHINE";
 
 /// Port the tests' app claims to listen on (the Host / Origin guard checks it).
 #[cfg(test)]
@@ -279,7 +318,7 @@ const TEST_PORT: u16 = 7878;
 /// The app with its own search index of `root` (no file watcher; `main` adds one).
 #[cfg(test)]
 fn app(root: PathBuf) -> Router {
-    app_with(root, pdf_root_from_env())
+    app_with(root, None)
 }
 
 #[cfg(test)]
@@ -288,10 +327,15 @@ fn app_with(root: PathBuf, pdf_root: Option<PathBuf>) -> Router {
 }
 
 /// Tests give Start a stub command; none ever runs the real `tasks.py run`.
+/// A `pdf_root` is written to the root's test-machine settings file first.
 #[cfg(test)]
 fn app_with_launcher(root: PathBuf, pdf_root: Option<PathBuf>, launcher: tasks::Launcher) -> Router {
+    if let Some(store) = pdf_root {
+        let s = settings::Settings { pdf_store: Some(store.display().to_string()), ..Default::default() };
+        settings::save(&root, TEST_MACHINE, &s).expect("write test settings");
+    }
     let index = Arc::new(search::SearchIndex::build(&root));
-    router(root, pdf_root, index, launcher, TEST_PORT)
+    router(root, TEST_MACHINE.into(), index, launcher, TEST_PORT)
 }
 
 /// Is `host` (a `Host` header, or the authority of an `Origin`) this server: a loopback
@@ -336,7 +380,7 @@ async fn guard_origin(
 
 fn router(
     root: PathBuf,
-    pdf_root: Option<PathBuf>,
+    machine: String,
     index: Arc<search::SearchIndex>,
     launcher: tasks::Launcher,
     port: u16,
@@ -353,10 +397,11 @@ fn router(
         .route("/api/tasks/start", post(start_tasks))
         .route("/api/tasks/log", get(batch_log))
         .route("/api/pdf/{folder}", get(get_pdf))
+        .route("/api/settings", get(get_settings).put(save_settings))
         .fallback(static_handler)
         .with_state(AppState {
             root: Arc::new(root),
-            pdf_root: pdf_root.map(Arc::new),
+            machine: Arc::new(machine),
             search: index,
             launcher: Arc::new(launcher),
             batch: Arc::new(Mutex::new(None)),
@@ -396,7 +441,7 @@ async fn main() {
         eprintln!("--launcher is empty");
         std::process::exit(2);
     };
-    let router = router(root, pdf_root_from_env(), index, launcher, args.port);
+    let router = router(root, settings::machine_name(), index, launcher, args.port);
     axum::serve(listener, router).await.expect("server");
 }
 
@@ -524,10 +569,10 @@ mod tests {
     async fn pdf_endpoint_streams_and_refuses() {
         let root = fixture("api-pdf-repo");
         let store = tmp("api-pdf-store");
-        // unset variable: a clear error
+        // no pdf_store setting: a clear error
         let (st, body, _) = call(app_with(root.clone(), None), Request::get("/api/pdf/2099_T_p").body(Body::empty()).unwrap()).await;
         assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
-        assert!(String::from_utf8_lossy(&body).contains("LITERARTHUR_PDF_ROOT"));
+        assert!(String::from_utf8_lossy(&body).contains("pdf_store"));
 
         let r = || app_with(root.clone(), Some(store.clone()));
         let get = |u: &str| Request::get(u).body(Body::empty()).unwrap();
@@ -549,6 +594,37 @@ mod tests {
             assert_ne!(st, StatusCode::OK, "{bad}");
             assert_ne!(body, b"secret", "{bad}");
         }
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&store);
+    }
+
+    #[tokio::test]
+    async fn settings_endpoint_reads_validates_and_writes() {
+        let root = fixture("api-settings-repo");
+        let store = tmp("api-settings-store");
+        let r = || app_with(root.clone(), None);
+        let (st, body, _) = call(r(), Request::get("/api/settings").body(Body::empty()).unwrap()).await;
+        assert_eq!(st, StatusCode::OK);
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["machine"], TEST_MACHINE);
+        assert!(v["settings"]["pdf_store"].is_null());
+        let put = |b: Value| {
+            Request::put("/api/settings")
+                .header("content-type", "application/json")
+                .body(Body::from(b.to_string()))
+                .unwrap()
+        };
+        // a store without papers/ is refused and nothing is written
+        let (st, _, _) = call(r(), put(json!({"pdf_store": store.display().to_string()}))).await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(!settings::path(&root, TEST_MACHINE).exists());
+        std::fs::create_dir_all(store.join("papers")).unwrap();
+        let (st, body, _) =
+            call(r(), put(json!({"pdf_store": store.display().to_string(), "default_ocr_cap": 3}))).await;
+        assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        let s = settings::load(&root, TEST_MACHINE).unwrap();
+        assert_eq!(s.pdf_store(), Some(store.clone()));
+        assert_eq!(s.default_ocr_cap, Some(3));
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&store);
     }

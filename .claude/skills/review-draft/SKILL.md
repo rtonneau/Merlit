@@ -64,7 +64,7 @@ supports it: mismatch. Do not edit the draft for the suggestion.
 **Record that matches.** Verify on use, never from OCR text alone:
 
 1. `python tools/base/page.py <Key> <page> --png` prints the PDF path, the page and
-   a PNG path. `LITERARTHUR_PDF_ROOT` unset or the PDF or `pypdfium2` missing →
+   a PNG path. `pdf_store` not set in the machine settings or the PDF or `pypdfium2` missing →
    stop verifying, leave the record unverified, say so in the report.
 2. Read the PNG (Claude: Read the image). Compare value, unit and conditions with
    the record. Use the page where you saw the value; it may differ from the

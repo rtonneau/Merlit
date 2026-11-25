@@ -22,6 +22,17 @@ def load(name, path):
 
 check = load("check", TOOLS / "base" / "check.py")
 build = load("build", TOOLS / "base" / "build.py")
+settings = build.settings
+
+
+def set_store(root, store):
+    """Write the machine settings of a test repo root with its pdf_store (None: no file)."""
+    path = settings.settings_path(root)
+    if store is None:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"pdf_store = '{Path(store).as_posix()}'\n", encoding="utf-8")
 converter = load("mistral_ocr", TOOLS / "ocr" / "mistral-ocr.py")
 
 FOLDER = "2099_Testauthor_synthetic_paper"
@@ -142,9 +153,9 @@ def test_rebuild_falls_back_to_the_store_copy(root, tmp_path, monkeypatch):
     store.mkdir(parents=True)
     shutil.move(str(root / PAPER / "assets" / "ocr.json"), str(store / "ocr.json"))
     lite_path(root).write_bytes(mdtrim.strip_markers(FIXTURE_LITE).encode("utf-8"))
-    monkeypatch.setenv(build.STORE_VAR, str(tmp_path / "store"))
+    set_store(root, tmp_path / "store")
     assert build.rebuild_lite(root, FOLDER)[0] == "written"
-    monkeypatch.delenv(build.STORE_VAR)
+    set_store(root, None)
     (store / "ocr.json").unlink()
     assert build.rebuild_lite(root, FOLDER)[0] == "skipped"
 
@@ -236,9 +247,9 @@ def test_si_falls_back_to_the_store_copy(root, tmp_path, monkeypatch):
     store.mkdir(parents=True)
     shutil.move(str(root / PAPER / "assets" / "ocr.si.json"), str(store / "ocr.si.json"))
     si_path(root).write_bytes(mdtrim.strip_markers(FIXTURE_SI_LITE).encode("utf-8"))
-    monkeypatch.setenv(build.STORE_VAR, str(tmp_path / "store"))
+    set_store(root, tmp_path / "store")
     assert build.rebuild_lite(root, FOLDER, si=True)[0] == "written"
-    monkeypatch.delenv(build.STORE_VAR)
+    set_store(root, None)
     (store / "ocr.si.json").unlink()
     status, details = build.rebuild_lite(root, FOLDER, si=True)
     assert status == "skipped" and "ocr.si.json" in details[0]

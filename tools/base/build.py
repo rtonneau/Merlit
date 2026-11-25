@@ -71,13 +71,13 @@ import difflib
 import functools
 import importlib.util
 import json
-import os
 import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check import PAPERS_DIR, REPO_ROOT, parse_frontmatter  # noqa: E402
+import settings  # noqa: E402
 
 INDEX_NAME = "INDEX.md"
 BIB_NAME = "library.bib"
@@ -90,7 +90,6 @@ ENTRY_TYPES = {"preprint": "misc", "thesis": "mastersthesis"}
 # optional card fields copied into a new library.bib entry (from the fetched BibTeX)
 OPTIONAL_BIB = ("volume", "number", "pages", "publisher", "url")
 OCR_DIR = REPO_ROOT / "tools" / "ocr"
-STORE_VAR = "LITERARTHUR_PDF_ROOT"
 
 
 def load_cards(root):
@@ -404,7 +403,7 @@ def ocr_json_path(root, folder, local_only=False, si=False):
     local = Path(root) / PAPERS_DIR / folder / "assets" / ocr_name(si)
     if local.is_file():
         return local
-    store = None if local_only else os.environ.get(STORE_VAR)
+    store = None if local_only else settings.pdf_store_or_none(root)
     if store:
         copy = Path(store) / PAPERS_DIR / folder / "assets" / ocr_name(si)
         if copy.is_file():
@@ -608,7 +607,7 @@ def rebuild_lite(root, folder, force=False, si=False):
     lite = Path(root) / PAPERS_DIR / folder / lite_name(folder, si)
     rebuilt = corrected_lite(root, folder, si=si)
     if rebuilt is None:
-        return "skipped", [f"no assets/{ocr_name(si)}, locally or in the PDF store (${STORE_VAR})"]
+        return "skipped", [f"no assets/{ocr_name(si)}, locally or in the PDF store (pdf_store in env/<MACHINE>/settings.toml)"]
     states, problems, warnings = rebuilt
     if problems:
         return "corrections", problems + warnings
