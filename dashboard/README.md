@@ -46,7 +46,7 @@ association) or a viewer added in Settings (`viewers`). It defaults to the last 
 the machine settings).
 
 **Edit** on the Card tab edits the card's metadata: every frontmatter field but `key` (shown read only), with a
-topic dropdown, tag checkboxes from the AGENTS.md `## Tags` list and the authors one per line (or comma separated).
+topic dropdown, tag checkboxes from the AGENTS.md `## Tags` list and the authors in one comma-separated line, laid out as name | control rows.
 **Save** sends only the changed fields; the server validates them as `check.py` does, rewrites only those lines of
 `card.md`, then runs `build.py index` and `build.py bib --card-wins <key> <changed fields>`, so the edit also wins over
 `library.bib`. Nothing is committed. On any failure the card, `INDEX.md` and `library.bib` are put back. A save is

@@ -55,7 +55,7 @@
   const LISTS = ['authors', 'tags'];
   const TEXTS = ['title', 'year', 'added', 'journal', 'doi', 'type', 'volume', 'number', 'pages', 'publisher', 'url'];
   let meta = $state(null); // the server's Meta while editing
-  let form = $state({}); // field -> string (authors one per line) or tags array
+  let form = $state({}); // field -> string (authors comma-separated) or tags array
   let problems = $state({});
   let editErr = $state('');
   let editMsg = $state('');
@@ -63,9 +63,9 @@
 
   const toForm = (f) =>
     Object.fromEntries(
-      Object.entries(f).map(([k, v]) => [k, k === 'authors' ? (v || []).join('\n') : k === 'tags' ? [...(v || [])] : (v ?? '')])
+      Object.entries(f).map(([k, v]) => [k, k === 'authors' ? (v || []).join(', ') : k === 'tags' ? [...(v || [])] : (v ?? '')])
     );
-  // Authors: one per line, or comma separated.
+  // Authors: comma separated (newlines also split).
   const fromForm = (k, v) =>
     k === 'authors' ? v.split(/[\n,]/).map((a) => a.trim()).filter(Boolean) : k === 'tags' ? v : v.trim();
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -278,18 +278,18 @@
       {/if}
       </div>
       {#if tab === 'card' && meta}
-        <form class="flex max-h-[80vh] flex-col gap-2 overflow-auto" onsubmit={(e) => { e.preventDefault(); saveEdit(); }}>
-          <label class="flex flex-col text-sm">Key (not editable)
-            <input value={meta.key} disabled />
-          </label>
-          <label class="flex flex-col text-sm">Topic
-            <select bind:value={form.topic}>
+        <form class="grid max-h-[80vh] grid-cols-[8rem_1fr] items-start gap-x-3 gap-y-2 overflow-auto text-sm" onsubmit={(e) => { e.preventDefault(); saveEdit(); }}>
+          <label for="f-key" class="block pt-1">Key (not editable)</label>
+          <input id="f-key" value={meta.key} disabled />
+          <label for="f-topic" class="block pt-1">Topic</label>
+          <div class="flex flex-col">
+            <select id="f-topic" bind:value={form.topic}>
               {#each meta.topics as t}<option value={t}>{t}</option>{/each}
             </select>
             {#if problems.topic}<small class="err">{problems.topic}</small>{/if}
-          </label>
-          <fieldset class="text-sm">
-            <legend>Tags</legend>
+          </div>
+          <span class="pt-1">Tags</span>
+          <div>
             <div class="flex flex-wrap gap-x-3 gap-y-1">
               {#each meta.tags as t}
                 <label class="flex items-center gap-1">
@@ -298,19 +298,21 @@
               {/each}
             </div>
             {#if problems.tags}<small class="err">{problems.tags}</small>{/if}
-          </fieldset>
-          <label class="flex flex-col text-sm">Authors (one per line)
-            <textarea rows="4" bind:value={form.authors}></textarea>
+          </div>
+          <label for="f-authors" class="block pt-1">Authors</label>
+          <div class="flex flex-col">
+            <input id="f-authors" bind:value={form.authors} placeholder="Cui J., Gao P., Deng Y." />
             {#if problems.authors}<small class="err">{problems.authors}</small>{/if}
-          </label>
+          </div>
           {#each TEXTS as k}
-            <label class="flex flex-col text-sm">{k}
-              <input bind:value={form[k]} placeholder={k === 'added' ? 'YYYY-MM-DD' : ''} />
+            <label for="f-{k}" class="block pt-1">{k}</label>
+            <div class="flex flex-col">
+              <input id="f-{k}" bind:value={form[k]} placeholder={k === 'added' ? 'YYYY-MM-DD' : ''} />
               {#if problems[k]}<small class="err">{problems[k]}</small>{/if}
-            </label>
+            </div>
           {/each}
-          {#if editErr}<p class="err">{editErr}</p>{/if}
-          <div class="flex gap-2">
+          {#if editErr}<p class="err col-span-2">{editErr}</p>{/if}
+          <div class="col-start-2 flex gap-2">
             <button class="btn btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Save'}</button>
             <button type="button" class="btn" disabled={saving} onclick={() => { meta = null; problems = {}; editErr = ''; }}>Cancel</button>
           </div>
