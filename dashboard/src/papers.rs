@@ -16,6 +16,8 @@ pub struct Paper {
     pub year: Option<i32>,
     pub topic: String,
     pub tags: Vec<String>,
+    /// `added:` (YYYY-MM-DD), the date the paper entered the base.
+    pub added: Option<String>,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -63,6 +65,7 @@ pub fn parse_card(folder: &str, doc: &str) -> Result<Paper, String> {
         year,
         topic,
         tags,
+        added: text(&fm, "added"),
     })
 }
 

@@ -169,16 +169,20 @@
   {/if}
 {/snippet}
 
-<div class="mb-4" bind:this={panel}>
-  <div class="flex items-center gap-3">
-    <button class="btn {open ? '' : 'btn-primary'}" onclick={() => (open = !open)}>{open ? 'Hide Add papers' : 'Add papers'}</button>
-    {#if status?.live}
-      <span class="badge">Ingest run: {counts.done + counts.duplicate + counts.failed} / {entries.length} handled</span>
-    {/if}
-  </div>
+<div class={open || status?.live ? "mb-4" : ""} bind:this={panel}>
+  {#if status?.live && !open}
+    <span class="badge">Ingest run: {counts.done + counts.duplicate + counts.failed} / {entries.length} handled</span>
+  {/if}
 
   {#if open}
-    <div class="card mt-3 p-4">
+    <div class="card p-4">
+      <div class="mb-3 flex items-center gap-3">
+        <h2 class="m-0">Add papers</h2>
+        {#if status?.live}
+          <span class="badge">Ingest run: {counts.done + counts.duplicate + counts.failed} / {entries.length} handled</span>
+        {/if}
+        <button class="btn ml-auto" onclick={() => (open = false)}>Close</button>
+      </div>
       <div class="flex flex-wrap items-center gap-3">
         <button class="btn" onclick={rescan} disabled={scanning}>{scanning ? 'Scanning...' : 'Scan papers/'}</button>
         <label class="flex items-center gap-2 text-sm">

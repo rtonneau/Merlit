@@ -17,7 +17,7 @@ folder. A paper relevant to both topics carries the other topic's tag (`flash` o
 INDEX.md                      one row per paper; start every search here
 papers/
   <Year>_<Author>_<keywords>/   one folder per paper
-    card.md                   summary card (frontmatter incl. `topic:`, findings, methods, numbers, known issues)
+    card.md                   summary card (frontmatter incl. `topic:` and `added:`, the date it entered the base, findings, methods, numbers, known issues)
     <stem>.lite.md            the paper's body text: the file to read
     <folder>.si.lite.md       optional: the paper's supplement (SI) text, with its own page markers
     corrections.yaml          optional: confirmed OCR errors (main text and SI), re-applied on every rebuild

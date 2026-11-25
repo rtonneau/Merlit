@@ -177,6 +177,11 @@ pub fn start(
     Ok(Started { status: rel, warnings: warning.into_iter().collect() })
 }
 
+/// An Ingest run is live: the launcher this server started runs, or the lock file exists.
+pub fn is_live(root: &Path, ingest: &BatchSlot) -> bool {
+    tasks::slot_alive(ingest) || root.join(STATE_DIR).join(LOCK_NAME).is_file()
+}
+
 /// The newest status file, or None.
 fn latest(root: &Path) -> Option<PathBuf> {
     let mut files: Vec<PathBuf> = fs::read_dir(root.join(STATE_DIR))

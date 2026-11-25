@@ -31,8 +31,8 @@ cargo run -- --port 8000 --root <path-to-repo>
 
 The Library lists `papers/*/card.md`. Its search box filters the table as you type (key, title, folder, tags);
 Enter (or Full text) runs the full-text search below and lists the hits; a hit opens its paper at that page
-(the supplement for an SI hit). Clicking the Key, Year, Topic or Title header sorts the table by that
-column (click again for descending; papers with no year sort last). Clicking a row opens the paper view: the card (rendered Markdown, the default),
+(the supplement for an SI hit). The Added column shows the card's `added:` date (when the paper entered the base). Clicking the Key, Year, Added, Topic or Title header sorts the table by that
+column (click again for descending; papers with no year or added date sort last). Clicking a row opens the paper view: the card (rendered Markdown, the default),
 the Text tab or the bibliography, next to the PDF (pdf.js) as one continuous scroll whose pages render as they come
 into view. The Text tab shows the whole `.lite.md` as one continuous rendered scroll too: Markdown, math with KaTeX
 (bundled), figures from `assets/`, and a `PDF p. N` divider at each page marker. The two panes scroll on their own:
@@ -45,6 +45,19 @@ starts a viewer on the PDF, detached from the server: PdfCraft (`pdfcraft_exe`),
 association) or a viewer added in Settings (`viewers`). It defaults to the last one used (`last_viewer`, saved in
 the machine settings).
 
+**Edit** on the Card tab edits the card's metadata: every frontmatter field but `key` (shown read only), with a
+topic dropdown, tag checkboxes from the AGENTS.md `## Tags` list and the authors one per line (or comma separated).
+**Save** sends only the changed fields; the server validates them as `check.py` does, rewrites only those lines of
+`card.md`, then runs `build.py index` and `build.py bib --card-wins <key> <changed fields>`, so the edit also wins over
+`library.bib`. Nothing is committed. On any failure the card, `INDEX.md` and `library.bib` are put back. A save is
+refused while an Ingest run is live. When the year or the first author no longer match the key, the save goes
+through with a warning (the key is never renamed).
+
+- `GET /api/papers/<folder>/meta` (`folder`, `key`, `fields` (each a string, or a list for `authors` and `tags`),
+  the allowed `topics` and `tags`).
+- `PUT /api/papers/<folder>/meta` with the changed fields (`{"topic": "PFAS", "tags": [...]}`): returns `meta`,
+  `changed`, `key_warning` (or null); 422 with `error` and `problems` (field -> message) for invalid values or `key`,
+  409 while an Ingest run is live, 500 when the rebuild failed (everything put back), 404 for an unknown paper.
 - `GET /api/papers/<folder>` (`paper`, `card` body, `lite_file`, `pages`, `si_file`, `si_pages`).
 - `GET /api/papers/<folder>/page?page=N[&si=true]` (`text` of that page; 404 when it has no marker).
 - `GET /api/papers/<folder>/text[?si=true]` (`file`, `si`, the whole `text`; 404 when the paper has no such text).
@@ -57,7 +70,7 @@ the machine settings).
 
 ## Add papers (Ingest runs)
 
-The Library's **Add papers** panel scans for loose `papers/*.pdf` and supplements (PDFs inside a paper folder),
+The **Add papers** panel (opened by the nav's **Add papers** button, shown above the Library, **Close** hides it) scans for loose `papers/*.pdf` and supplements (PDFs inside a paper folder),
 uploads PDFs from the browser (several at once, as new papers or as the supplement of a paper), and starts an
 Ingest run on the ticked rows: the server writes `.scratch/dashboard/ingest-<stamp>.json` and launches
 `python tools/base/ingest.py run <status> --budget <ingest_budget_usd>` detached (`--ingest-launcher` overrides the

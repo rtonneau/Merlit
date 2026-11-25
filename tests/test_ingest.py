@@ -33,6 +33,7 @@ key: Newauthor_2098
 title: "An ingested paper for testing the ingest steps"
 authors: [Newauthor A.]
 year: 2098
+added: 2026-11-25
 journal: "Journal of Fixtures"
 doi: none
 topic: PFAS

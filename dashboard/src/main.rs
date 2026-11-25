@@ -1,3 +1,4 @@
+mod cardmeta;
 mod frontmatter;
 mod ingest;
 mod issues;
@@ -67,8 +68,10 @@ struct AppState {
     ingest_launcher: Arc<tasks::Launcher>,
     /// The Ingest run launcher this server started last.
     ingest: Arc<tasks::BatchSlot>,
-    /// Serialises ruling saves and task Selection / Start.
+    /// Serialises ruling saves, card metadata saves and task Selection / Start.
     write_lock: Arc<Mutex<()>>,
+    /// `tools/base/build.py`, run after a card metadata save.
+    build_script: Arc<PathBuf>,
 }
 
 fn error(status: StatusCode, msg: impl Into<String>) -> Response {
@@ -324,6 +327,47 @@ async fn batch_log(State(st): State<AppState>) -> Json<Value> {
 struct SiParam {
     #[serde(default)]
     si: bool,
+}
+
+/// The editable card metadata of one paper, with the allowed topics and tags.
+async fn get_paper_meta(State(st): State<AppState>, UrlPath(folder): UrlPath<String>) -> Response {
+    let root = st.root.clone();
+    match tokio::task::spawn_blocking(move || cardmeta::read(&root, &folder)).await {
+        Ok(Some(m)) => Json(m).into_response(),
+        Ok(None) => error(StatusCode::NOT_FOUND, "no such paper"),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+/// Save changed card fields, then rebuild INDEX.md and library.bib (nothing is committed).
+async fn save_paper_meta(
+    State(st): State<AppState>,
+    UrlPath(folder): UrlPath<String>,
+    Json(body): Json<serde_json::Map<String, Value>>,
+) -> Response {
+    let st2 = st.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        let _guard = st2.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let live = ingest::is_live(&st2.root, &st2.ingest);
+        let builder = cardmeta::Builder {
+            python: st2.ingest_launcher.program.clone(),
+            script: st2.build_script.as_ref().clone(),
+        };
+        cardmeta::save(&st2.root, &folder, &body, &builder, live)
+    })
+    .await;
+    match res {
+        Ok(Ok(saved)) => Json(saved).into_response(),
+        Ok(Err(cardmeta::MetaError::NotFound)) => error(StatusCode::NOT_FOUND, "no such paper"),
+        Ok(Err(cardmeta::MetaError::Invalid(p))) => {
+            let problems: serde_json::Map<String, Value> = p.into_iter().map(|(k, v)| (k, json!(v))).collect();
+            (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "error": "some fields are not valid", "problems": problems })))
+                .into_response()
+        }
+        Ok(Err(cardmeta::MetaError::Conflict(m))) => error(StatusCode::CONFLICT, m),
+        Ok(Err(cardmeta::MetaError::Failed(m))) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
 }
 
 /// One paper: card, text files and their page markers.
@@ -675,10 +719,12 @@ fn router(
     ingest_launcher: tasks::Launcher,
     port: u16,
 ) -> Router {
+    let build_script = root.join("tools").join("base").join("build.py");
     Router::new()
         .route("/api/health", get(health))
         .route("/api/papers", get(list_papers))
         .route("/api/papers/{folder}", get(get_paper))
+        .route("/api/papers/{folder}/meta", get(get_paper_meta).put(save_paper_meta))
         .route("/api/papers/{folder}/page", get(get_paper_page))
         .route("/api/papers/{folder}/text", get(get_paper_text))
         .route("/api/papers/{folder}/assets/{file}", get(get_paper_asset))
@@ -712,6 +758,7 @@ fn router(
             ingest_launcher: Arc::new(ingest_launcher),
             ingest: Arc::new(Mutex::new(None)),
             write_lock: Arc::new(Mutex::new(())),
+            build_script: Arc::new(build_script),
         })
         .layer(axum::middleware::from_fn_with_state(port, guard_origin))
 }
@@ -1155,6 +1202,104 @@ mod tests {
         )
         .unwrap();
         tasks::Launcher { program: "python".into(), args: vec![script.display().to_string()] }
+    }
+
+    fn copy_dir(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for e in std::fs::read_dir(from).unwrap().flatten() {
+            let (src, dst) = (e.path(), to.join(e.file_name()));
+            if src.is_dir() {
+                if e.file_name() != "__pycache__" {
+                    copy_dir(&src, &dst);
+                }
+            } else {
+                std::fs::copy(&src, &dst).unwrap();
+            }
+        }
+    }
+
+    /// The test fixture base plus the repo's tools/base and AGENTS.md, so build.py runs on it.
+    fn meta_fixture(name: &str) -> PathBuf {
+        let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
+        let root = tmp(name);
+        copy_dir(&repo.join("tests/fixture"), &root);
+        copy_dir(&repo.join("tools/base"), &root.join("tools/base"));
+        std::fs::copy(repo.join("AGENTS.md"), root.join("AGENTS.md")).unwrap();
+        root
+    }
+
+    fn put_meta(body: Value) -> Request<Body> {
+        Request::put("/api/papers/2099_Testauthor_synthetic_paper/meta")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn card_meta_is_read_validated_saved_and_rebuilt() {
+        let root = meta_fixture("meta-save");
+        let card = root.join("papers/2099_Testauthor_synthetic_paper/card.md");
+        let before = std::fs::read(&card).unwrap();
+        let r = || app(root.clone());
+
+        let (st, body, _) = call(r(), Request::get("/api/papers/2099_Testauthor_synthetic_paper/meta").body(Body::empty()).unwrap()).await;
+        assert_eq!(st, StatusCode::OK);
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["key"], "Testauthor_2099");
+        assert_eq!(v["fields"]["added"], "2026-11-23");
+        assert!(v["tags"].as_array().unwrap().iter().any(|t| t == "kinetics"));
+        let (st, _, _) = call(r(), Request::get("/api/papers/nope/meta").body(Body::empty()).unwrap()).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+
+        // invalid values: 422 per field, nothing written
+        let (st, body, _) = call(r(), put_meta(json!({ "topic": "FLASH", "tags": ["notatag"], "key": "X_1" }))).await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        for f in ["topic", "tags", "key"] {
+            assert!(v["problems"][f].is_string(), "{f}");
+        }
+        assert_eq!(std::fs::read(&card).unwrap(), before);
+
+        // a valid save rewrites the card and rebuilds INDEX.md and library.bib
+        let (st, body, _) = call(
+            r(),
+            put_meta(json!({ "tags": ["flash", "kinetics"], "journal": "J. Fixt.", "added": "2026-11-20", "year": "2098" })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert!(v["key_warning"].as_str().unwrap().contains("2098"));
+        let text = std::fs::read_to_string(&card).unwrap();
+        assert!(text.contains("tags: [flash, kinetics]\n") && text.contains("journal: \"J. Fixt.\"\n"));
+        assert!(text.contains("added: 2026-11-20\n") && text.contains("key: Testauthor_2099\n"));
+        let index = std::fs::read_to_string(root.join("INDEX.md")).unwrap();
+        assert!(index.contains("kinetics"));
+        let bib = std::fs::read_to_string(root.join("library.bib")).unwrap();
+        assert!(bib.contains("{J. Fixt.}") && bib.contains("{2098}"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn card_meta_save_is_refused_while_an_ingest_run_is_live() {
+        let root = meta_fixture("meta-lock");
+        std::fs::create_dir_all(root.join(".scratch/dashboard")).unwrap();
+        std::fs::write(root.join(".scratch/dashboard/ingest.lock"), "").unwrap();
+        let (st, _, _) = call(app(root.clone()), put_meta(json!({ "tags": ["flash"] }))).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn card_meta_failed_rebuild_puts_the_card_back() {
+        let root = meta_fixture("meta-fail");
+        std::fs::write(root.join("tools/base/build.py"), "import sys\nsys.exit(3)\n").unwrap();
+        let card = root.join("papers/2099_Testauthor_synthetic_paper/card.md");
+        let before = std::fs::read(&card).unwrap();
+        let (st, body, _) = call(app(root.clone()), put_meta(json!({ "tags": ["flash"] }))).await;
+        assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(String::from_utf8_lossy(&body).contains("put back"));
+        assert_eq!(std::fs::read(&card).unwrap(), before);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn put_selection(names: &[&str]) -> Request<Body> {

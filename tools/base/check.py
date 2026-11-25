@@ -42,12 +42,13 @@ that also carry `.paper` (the paper folder, None when the error is not about one
 paper) and `.kind` (what failed, see the KIND_* names). `tasks.py generate` reads
 them to tell the mechanical failures from the judgement ones.
 """
+import datetime
 import re
 import subprocess
 import sys
 from pathlib import Path
 
-REQUIRED = ["key", "title", "authors", "year", "doi", "topic", "tags", "type"]
+REQUIRED = ["key", "title", "authors", "year", "added", "doi", "topic", "tags", "type"]
 KEY_RE = re.compile(r"^[A-Za-z][A-Za-z\-]*_\d{4}[a-z]?$")
 # Valid values of a card's `topic:`. Add a new topic here and in AGENTS.md. The
 # same names were the pre-flatten topic folders, which must no longer exist.
@@ -566,6 +567,9 @@ def check(root):
             year = fm.get("year")
             if year and not re.fullmatch(r"\d{4}", str(year)):
                 errors.append(Failure(f"{card}: bad year '{year}'", folder.name, "card"))
+            added = fm.get("added")
+            if added and not valid_date(added):
+                errors.append(Failure(f"{card}: bad added date '{added}' (want YYYY-MM-DD)", folder.name, "card"))
             if fm.get("topic") and fm["topic"] not in TOPICS:
                 errors.append(Failure(f"{card}: unknown topic '{fm['topic']}' (want one of {', '.join(TOPICS)})", folder.name, "card"))
             tags = fm.get("tags")
@@ -599,6 +603,17 @@ def check(root):
         if low.endswith(".pdf") or Path(low).name in ("ocr.json", "ocr.si.json") or re.search(r"\.ocr-.*\.json$", low):
             errors.append(Failure(f"{rel}: PDF or ocr.json tracked by git", None, "tracked"))
     return errors, n
+
+
+def valid_date(value):
+    """True when `value` is a real calendar date written YYYY-MM-DD."""
+    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        return False
+    try:
+        datetime.date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
 
 
 def tracked_papers(root, rev):

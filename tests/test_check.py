@@ -50,6 +50,19 @@ def test_missing_field(root):
     assert any("card.md" in e and "missing field 'doi'" in e for e in errors)
 
 
+def test_missing_added(root):
+    edit_card(root, "added: 2026-11-23\n", "")
+    errors, _ = check.check(root)
+    assert any("card.md" in e and "missing field 'added'" in e for e in errors)
+
+
+@pytest.mark.parametrize("bad", ["2026-13-01", "2026-02-30", "26-11-23", "yesterday"])
+def test_bad_added(root, bad):
+    edit_card(root, "added: 2026-11-23", f"added: {bad}")
+    errors, _ = check.check(root)
+    assert any("card.md" in e and f"bad added date '{bad}'" in e for e in errors)
+
+
 def test_duplicate_key(root):
     other = root / "papers" / "2099_Testauthor_copy"
     shutil.copytree(paper(root), other)

@@ -60,7 +60,7 @@ A record whose value was read off a figure curve with WebPlotDigitizer. Its `fig
 _Avoid_: estimated value, curve record
 
 **Dashboard**:
-The local web app (Rust backend, Svelte frontend, bound to 127.0.0.1) for viewing the base; it writes only a Ruling on an Issue, the task Selection, uploaded PDFs and Ingest runs.
+The local web app (Rust backend, Svelte frontend, bound to 127.0.0.1) for viewing the base; it writes only a Ruling on an Issue, the task Selection, uploaded PDFs, Ingest runs and card metadata (then rebuilds INDEX.md and library.bib, without committing).
 _Avoid_: UI, front end, viewer
 
 **Ruling**:
@@ -70,6 +70,10 @@ _Avoid_: answer, resolution
 **Selection**:
 The set of tasks the user ticked in the Dashboard, kept in a gitignored file under `.scratch/` until Start marks them `queued`, commits them and launches a Batch.
 _Avoid_: queue, picked tasks
+
+**Added date**:
+The required `added:` field of a card (YYYY-MM-DD): the day the paper entered the base, set at ingest, backfilled from git for older papers, shown in the Library's Added column. Not the publication year.
+_Avoid_: date, import date
 
 **Machine settings**:
 The tracked file `env/<COMPUTERNAME>/settings.toml` holding one desktop's PDF store path, PdfCraft executable path and default OCR cap; read by every tool, edited in the Dashboard's Settings view.

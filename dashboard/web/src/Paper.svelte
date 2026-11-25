@@ -8,7 +8,7 @@
   const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const md = new Marked({ gfm: true, renderer: { html: (tok) => esc(tok.text) } });
 
-  let { folder, page: startPage = 1, si: startSi = false, onclose } = $props();
+  let { folder, page: startPage = 1, si: startSi = false, onclose, onsaved = () => {} } = $props();
 
   let detail = $state(null);
   let failure = $state('');
@@ -37,16 +37,98 @@
       .catch(() => {});
   });
 
-  $effect(() => {
-    const f = folder;
-    fetch('/api/papers/' + encodeURIComponent(f))
+  function loadDetail(f) {
+    return fetch('/api/papers/' + encodeURIComponent(f))
       .then(async (r) => {
         const d = await r.json();
         if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
         detail = d;
       })
       .catch((e) => (failure = String(e.message || e)));
+  }
+
+  $effect(() => {
+    loadDetail(folder);
   });
+
+  // Card metadata editor (Card tab, Edit): GET/PUT /api/papers/<folder>/meta.
+  const LISTS = ['authors', 'tags'];
+  const TEXTS = ['title', 'year', 'added', 'journal', 'doi', 'type', 'volume', 'number', 'pages', 'publisher', 'url'];
+  let meta = $state(null); // the server's Meta while editing
+  let form = $state({}); // field -> string (authors one per line) or tags array
+  let problems = $state({});
+  let editErr = $state('');
+  let editMsg = $state('');
+  let saving = $state(false);
+
+  const toForm = (f) =>
+    Object.fromEntries(
+      Object.entries(f).map(([k, v]) => [k, k === 'authors' ? (v || []).join('\n') : k === 'tags' ? [...(v || [])] : (v ?? '')])
+    );
+  // Authors: one per line, or comma separated.
+  const fromForm = (k, v) =>
+    k === 'authors' ? v.split(/[\n,]/).map((a) => a.trim()).filter(Boolean) : k === 'tags' ? v : v.trim();
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+  async function startEdit() {
+    editErr = '';
+    editMsg = '';
+    keyWarning = '';
+    problems = {};
+    try {
+      const r = await fetch(`/api/papers/${encodeURIComponent(folder)}/meta`);
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+      meta = d;
+      form = toForm(d.fields);
+    } catch (e) {
+      editErr = String(e.message || e);
+    }
+  }
+
+  async function saveEdit() {
+    const body = {};
+    for (const [k, v] of Object.entries(form)) {
+      const nv = fromForm(k, v);
+      const old = LISTS.includes(k) ? meta.fields[k] || [] : meta.fields[k] ?? '';
+      if (!same(nv, old)) body[k] = nv;
+    }
+    if (!Object.keys(body).length) {
+      meta = null;
+      return;
+    }
+    saving = true;
+    editErr = '';
+    problems = {};
+    try {
+      const r = await fetch(`/api/papers/${encodeURIComponent(folder)}/meta`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const d = await r.json();
+      if (r.status === 422) {
+        problems = d.problems || {};
+        editErr = d.error;
+        return;
+      }
+      if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+      meta = null;
+      editMsg = `Saved: ${d.changed.join(', ')}; INDEX.md and library.bib rebuilt.`;
+      keyWarning = d.key_warning || '';
+      await loadDetail(folder);
+      onsaved();
+    } catch (e) {
+      editErr = String(e.message || e);
+    } finally {
+      saving = false;
+    }
+  }
+  let keyWarning = $state('');
+
+  function toggleTag(t, on) {
+    form.tags = on ? [...form.tags, t].sort() : form.tags.filter((x) => x !== t);
+  }
 
   function setPage(n) {
     const max = total ?? Infinity;
@@ -195,8 +277,52 @@
         <button class="btn ml-auto" disabled={synced} title={synced ? 'Keep synced is on' : 'Move the PDF to the page of the text'} onclick={() => (page = textPage)}>→ PDF</button>
       {/if}
       </div>
-      {#if tab === 'card'}
-        <small class="font-mono">card.md</small>
+      {#if tab === 'card' && meta}
+        <form class="flex max-h-[80vh] flex-col gap-2 overflow-auto" onsubmit={(e) => { e.preventDefault(); saveEdit(); }}>
+          <label class="flex flex-col text-sm">Key (not editable)
+            <input value={meta.key} disabled />
+          </label>
+          <label class="flex flex-col text-sm">Topic
+            <select bind:value={form.topic}>
+              {#each meta.topics as t}<option value={t}>{t}</option>{/each}
+            </select>
+            {#if problems.topic}<small class="err">{problems.topic}</small>{/if}
+          </label>
+          <fieldset class="text-sm">
+            <legend>Tags</legend>
+            <div class="flex flex-wrap gap-x-3 gap-y-1">
+              {#each meta.tags as t}
+                <label class="flex items-center gap-1">
+                  <input type="checkbox" checked={form.tags.includes(t)} onchange={(e) => toggleTag(t, e.currentTarget.checked)} />{t}
+                </label>
+              {/each}
+            </div>
+            {#if problems.tags}<small class="err">{problems.tags}</small>{/if}
+          </fieldset>
+          <label class="flex flex-col text-sm">Authors (one per line)
+            <textarea rows="4" bind:value={form.authors}></textarea>
+            {#if problems.authors}<small class="err">{problems.authors}</small>{/if}
+          </label>
+          {#each TEXTS as k}
+            <label class="flex flex-col text-sm">{k}
+              <input bind:value={form[k]} placeholder={k === 'added' ? 'YYYY-MM-DD' : ''} />
+              {#if problems[k]}<small class="err">{problems[k]}</small>{/if}
+            </label>
+          {/each}
+          {#if editErr}<p class="err">{editErr}</p>{/if}
+          <div class="flex gap-2">
+            <button class="btn btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Save'}</button>
+            <button type="button" class="btn" disabled={saving} onclick={() => { meta = null; problems = {}; editErr = ''; }}>Cancel</button>
+          </div>
+        </form>
+      {:else if tab === 'card'}
+        <div class="flex items-center gap-2">
+          <small class="font-mono">card.md</small>
+          <button class="btn ml-auto" onclick={startEdit}>Edit</button>
+        </div>
+        {#if editErr}<p class="err">{editErr}</p>{/if}
+        {#if keyWarning}<p class="warn">{keyWarning}</p>{/if}
+        {#if editMsg}<small class="text-emerald-700 dark:text-emerald-300">{editMsg}</small>{/if}
         <div class="md max-h-[80vh] overflow-auto">{@html md.parse(detail.card)}</div>
       {:else if tab === 'refs'}
         <small class="font-mono">assets/references.md</small>

@@ -63,8 +63,8 @@
     )
   );
   // Column sort: a header click sorts ascending, a second click descending. With no
-  // column chosen the server's folder order stays. No year sorts last; ties by key.
-  let sortBy = $state(''); // '' | 'key' | 'year' | 'topic' | 'title'
+  // column chosen the server's folder order stays. No year (or added date) sorts last; ties by key.
+  let sortBy = $state(''); // '' | 'key' | 'year' | 'added' | 'topic' | 'title'
   let sortDir = $state(1); // 1 ascending, -1 descending
   function sortOn(col) {
     if (sortBy === col) sortDir = -sortDir;
@@ -78,12 +78,13 @@
     if (!sortBy) return shown;
     return [...shown].sort((a, b) => {
       let c;
-      if (sortBy === 'year') {
-        if (a.year == null || b.year == null) {
-          if (a.year != null) return -1;
-          if (b.year != null) return 1;
+      if (sortBy === 'year' || sortBy === 'added') {
+        const x = a[sortBy], y = b[sortBy];
+        if (x == null || y == null || x === '' || y === '') {
+          if (x != null && x !== '') return -1;
+          if (y != null && y !== '') return 1;
           c = 0;
-        } else c = (a.year - b.year) * sortDir;
+        } else c = (x < y ? -1 : x > y ? 1 : 0) * sortDir;
       } else c = byText(String(a[sortBy] ?? ''), String(b[sortBy] ?? '')) * sortDir;
       return c || byText(a.key, b.key);
     });
@@ -91,6 +92,7 @@
   const sortCols = [
     ['key', 'Key'],
     ['year', 'Year'],
+    ['added', 'Added'],
     ['topic', 'Topic'],
     ['title', 'Title'],
   ];
@@ -130,7 +132,7 @@
 </script>
 
 {#if open}
-  <Paper folder={open.folder} page={open.page} si={open.si} onclose={() => (open = null)} />
+  <Paper folder={open.folder} page={open.page} si={open.si} onclose={() => (open = null)} onsaved={loadPapers} />
 {:else if loading}
   <p>Loading...</p>
 {:else if failure}
@@ -231,12 +233,13 @@
           <tr class="cursor-pointer" onclick={() => (open = { folder: p.folder, page: 1, si: false })}>
             <td class="font-medium whitespace-nowrap text-indigo-700 dark:text-indigo-300">{p.key}</td>
             <td>{p.year ?? ''}</td>
+            <td class="whitespace-nowrap tabular-nums">{p.added ?? ''}</td>
             <td><span class="badge">{p.topic}</span></td>
             <td class="text-slate-800 dark:text-slate-200">{p.title}</td>
             <td><div class="flex flex-wrap gap-1">{#each p.tags as t}<span class="badge">{t}</span>{/each}</div></td>
           </tr>
         {:else}
-          <tr><td colspan="5">No paper matches the filters.</td></tr>
+          <tr><td colspan="6">No paper matches the filters.</td></tr>
         {/each}
       </tbody>
     </table>

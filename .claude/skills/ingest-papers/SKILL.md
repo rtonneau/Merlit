@@ -142,6 +142,7 @@ key: Chappuis_2024
 title: "<full title>"
 authors: [Chappuis F., Tran H. N., …]   # all authors, family name + initials
 year: 2024
+added: 2026-11-25                        # today's date: when the paper entered the base
 journal: "<journal or 'arXiv' / 'thesis'>"
 doi: 10.1038/s41598-024-76769-0
 topic: UHDR                              # primary topic: UHDR or PFAS
