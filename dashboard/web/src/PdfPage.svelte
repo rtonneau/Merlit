@@ -8,13 +8,13 @@
 
   const PDFJS = '/pdfjs/pdf.min.mjs';
   let lib; // pdf.js module, loaded once
-  let doc; // { key, pdf }
+  let doc; // { key, task, pdf }; pdf.js 6 frees a document through its loading task
   let token = 0; // newest render wins
 
   async function load(folderName, isSi) {
     const key = folderName + (isSi ? '#si' : '');
     if (doc && doc.key === key) return doc.pdf;
-    if (doc) doc.pdf.destroy();
+    if (doc) doc.task.destroy();
     doc = null;
     if (!lib) {
       lib = await import(/* @vite-ignore */ PDFJS);
@@ -29,19 +29,20 @@
       throw new Error(msg);
     }
     const data = new Uint8Array(await res.arrayBuffer());
-    const pdf = await lib.getDocument({
+    const task = lib.getDocument({
       data,
       wasmUrl: '/pdfjs/wasm/',
       standardFontDataUrl: '/pdfjs/standard_fonts/',
-    }).promise;
-    doc = { key, pdf };
+    });
+    const pdf = await task.promise;
+    doc = { key, task, pdf };
     return pdf;
   }
 
   // Free the document and its worker when the component unmounts.
   $effect(() => () => {
     token++;
-    if (doc) doc.pdf.destroy();
+    if (doc) doc.task.destroy();
     doc = null;
   });
 
