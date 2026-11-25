@@ -1,20 +1,29 @@
 <script>
-  // One page of a paper's PDF, rendered with the vendored pdf.js (/pdfjs/).
-  let { folder, page, si = false, ontotal = () => {} } = $props();
+  import { tick, untrack } from 'svelte';
+  // A paper's PDF as a continuous, scrollable stack of pages, rendered with the vendored
+  // pdf.js (/pdfjs/). A page is drawn only when it nears the viewport. `page` is the page
+  // to scroll to; `onvisible(n)` reports the page the reader has scrolled to.
+  let { folder, page = 1, si = false, ontotal = () => {}, onvisible = () => {} } = $props();
 
-  let canvas;
+  let wrap;
   let status = $state('Loading PDF...');
   let failure = $state('');
+  let count = $state(0); // pages of the loaded document
+  let ratio = $state(1.414); // height / width of a page, from page 1 until each page renders
 
+  const SCALE = 1.4;
   const PDFJS = '/pdfjs/pdf.min.mjs';
   let lib; // pdf.js module, loaded once
-  let doc; // { key, pdf }
-  let token = 0; // newest render wins
+  let doc = null; // { key, task, pdf }; pdf.js 6 frees a document through its loading task
+  let token = 0; // newest load wins
+  let rendered = new Set(); // page numbers drawn for the current document
+  let observer; // renders pages as they near the viewport
+  let current = 0; // the page last reported through onvisible (not reactive on purpose)
 
   async function load(folderName, isSi) {
     const key = folderName + (isSi ? '#si' : '');
     if (doc && doc.key === key) return doc.pdf;
-    if (doc) doc.pdf.destroy();
+    if (doc) doc.task.destroy();
     doc = null;
     if (!lib) {
       lib = await import(/* @vite-ignore */ PDFJS);
@@ -29,49 +38,115 @@
       throw new Error(msg);
     }
     const data = new Uint8Array(await res.arrayBuffer());
-    const pdf = await lib.getDocument({
+    const task = lib.getDocument({
       data,
       wasmUrl: '/pdfjs/wasm/',
       standardFontDataUrl: '/pdfjs/standard_fonts/',
-    }).promise;
-    doc = { key, pdf };
+    });
+    const pdf = await task.promise;
+    doc = { key, task, pdf };
     return pdf;
+  }
+
+  async function draw(n, mine) {
+    if (rendered.has(n) || !doc) return;
+    rendered.add(n);
+    const box = wrap?.querySelector(`[data-page="${n}"]`);
+    if (!box) return;
+    try {
+      const pg = await doc.pdf.getPage(n);
+      if (mine !== token) return;
+      const viewport = pg.getViewport({ scale: SCALE });
+      const canvas = document.createElement('canvas');
+      canvas.width = viewport.width;
+      canvas.height = viewport.height;
+      await pg.render({ canvas, viewport }).promise;
+      if (mine !== token) return;
+      box.style.aspectRatio = `${viewport.width} / ${viewport.height}`;
+      box.replaceChildren(canvas);
+    } catch (e) {
+      rendered.delete(n);
+      if (mine === token) box.textContent = `Cannot render page ${n}: ${e.message || e}`;
+    }
+  }
+
+  function scrollTo(n) {
+    const box = wrap?.querySelector(`[data-page="${n}"]`);
+    if (!box) return;
+    current = n;
+    // Instant: a smooth scroll would report the pages it passes and pull `page` back.
+    wrap.scrollTop = box.offsetTop - wrap.offsetTop;
+  }
+
+  // The page whose box crosses a line a third of the way down the pane.
+  function onscroll() {
+    if (!count) return;
+    const line = wrap.scrollTop + wrap.clientHeight / 3;
+    let n = 1;
+    for (const box of wrap.querySelectorAll('[data-page]')) {
+      if (box.offsetTop - wrap.offsetTop > line) break;
+      n = Number(box.dataset.page);
+    }
+    if (n !== current) {
+      current = n;
+      status = `Page ${n} of ${count}`;
+      onvisible(n);
+    }
   }
 
   // Free the document and its worker when the component unmounts.
   $effect(() => () => {
     token++;
-    if (doc) doc.pdf.destroy();
+    observer?.disconnect();
+    if (doc) doc.task.destroy();
     doc = null;
   });
 
+  // Load the document (folder or si changed), then lay out one placeholder per page.
   $effect(() => {
     const f = folder;
-    const n = page;
     const s = si;
     const mine = ++token;
     failure = '';
     status = 'Loading PDF...';
+    count = 0;
+    rendered = new Set();
+    observer?.disconnect();
     (async () => {
       try {
         const pdf = await load(f, s);
         if (mine !== token) return;
-        const total = pdf.numPages;
-        ontotal(total);
-        const p = Math.min(Math.max(n, 1), total);
-        const pg = await pdf.getPage(p);
+        const first = (await pdf.getPage(1)).getViewport({ scale: SCALE });
         if (mine !== token) return;
-        const viewport = pg.getViewport({ scale: 1.4 });
-        canvas.width = viewport.width;
-        canvas.height = viewport.height;
-        await pg.render({ canvas, viewport }).promise;
+        ratio = first.height / first.width;
+        count = pdf.numPages;
+        ontotal(count);
+        await tick();
         if (mine !== token) return;
-        status = n > total ? `Page ${n} is past the end; showing page ${p} of ${total}` : `Page ${p} of ${total}`;
+        observer = new IntersectionObserver(
+          (entries) => {
+            for (const e of entries) if (e.isIntersecting) draw(Number(e.target.dataset.page), mine);
+          },
+          { root: wrap, rootMargin: '600px 0px' }
+        );
+        for (const box of wrap.querySelectorAll('[data-page]')) observer.observe(box);
+        const want = untrack(() => page);
+        const target = Math.min(Math.max(want, 1), count);
+        scrollTo(target);
+        status = want > count ? `Page ${want} is past the end; showing page ${target} of ${count}` : `Page ${target} of ${count}`;
+        onvisible(target);
       } catch (e) {
         if (mine === token) failure = String(e.message || e);
       }
     })();
   });
+
+  // Jump when the parent asks for a page the reader is not already on.
+  $effect(() => {
+    const n = page;
+    if (count && n !== current) scrollTo(Math.min(Math.max(n, 1), count));
+  });
+
 </script>
 
 {#if failure}
@@ -79,12 +154,19 @@
 {:else}
   <small>{status}</small>
 {/if}
-<div class="wrap"><canvas bind:this={canvas} class:hidden={!!failure}></canvas></div>
+<div class="wrap" class:hidden={!!failure} bind:this={wrap} {onscroll}>
+  {#each { length: count } as _, i}
+    <div class="pg" data-page={i + 1} style="aspect-ratio: 1 / {ratio}"></div>
+  {/each}
+</div>
 
 <style>
-  .wrap { overflow: auto; max-height: 80vh; border: 1px solid var(--color-slate-200); border-radius: 0.5rem; margin-top: 0.4rem; }
+  .wrap { overflow: auto; height: 80vh; border: 1px solid var(--color-slate-200); border-radius: 0.5rem; margin-top: 0.4rem; position: relative; }
   :global(.dark) .wrap { border-color: var(--color-slate-700); }
+  .pg { width: 100%; background: white; }
+  .pg + .pg { border-top: 6px solid var(--color-slate-200); }
+  :global(.dark) .pg + .pg { border-top-color: var(--color-slate-700); }
   /* The canvas is never filtered or inverted: pages stay as printed. */
-  canvas { display: block; max-width: 100%; height: auto; }
+  .pg :global(canvas) { display: block; width: 100%; height: auto; }
   .hidden { display: none; }
 </style>

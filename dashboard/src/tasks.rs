@@ -679,6 +679,38 @@ mod tests {
 /// Start a desktop program on one file, detached from this server (it outlives it), with no
 /// output kept. On Windows: its own process group and, when the job allows it, breakaway from
 /// the job of `cargo run` (as `spawn_detached`).
+/// Open `file` with the operating system's default application, detached.
+pub fn open_default(file: &std::path::Path) -> std::io::Result<()> {
+    use std::process::{Command, Stdio};
+    #[cfg(windows)]
+    let mut cmd = {
+        // `start` resolves the file association; the empty string is its window title.
+        let mut c = Command::new("cmd");
+        c.arg("/C").arg("start").arg("").arg(file);
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = Command::new("open");
+        c.arg(file);
+        c
+    };
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    let mut cmd = {
+        let mut c = Command::new("xdg-open");
+        c.arg(file);
+        c
+    };
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.spawn().map(|_| ())
+}
+
 pub fn spawn_gui(exe: &std::path::Path, file: &std::path::Path) -> std::io::Result<()> {
     use std::process::{Command, Stdio};
     let mut cmd = Command::new(exe);

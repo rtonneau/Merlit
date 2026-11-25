@@ -265,31 +265,106 @@ fn store_pdf(st: &AppState, folder: &str, si: bool) -> Result<PathBuf, Response>
         .map_err(|(code, msg)| error(StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_REQUEST), msg))
 }
 
-/// Open a paper's PDF (`{"si": true}`: its supplement) in PdfCraft, detached from this server.
-async fn open_in_pdfcraft(
+#[derive(serde::Deserialize, Default)]
+struct OpenParam {
+    #[serde(default)]
+    si: bool,
+    /// "pdfcraft", "system" or a viewer's name; absent means "pdfcraft".
+    #[serde(default)]
+    viewer: Option<String>,
+}
+
+/// The "Open with" entries (PdfCraft, the system default, the user's viewers) and the last one used.
+async fn list_viewers(State(st): State<AppState>) -> Response {
+    let s = match settings::load(&st.root, &st.machine) {
+        Ok(s) => s,
+        Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    };
+    let mut list = vec![
+        json!({ "id": settings::PDFCRAFT, "label": "PdfCraft", "available": s.pdfcraft_exe().is_some_and(|e| e.is_file()) }),
+        json!({ "id": settings::SYSTEM, "label": "System default", "available": true }),
+    ];
+    for v in &s.viewers {
+        list.push(json!({ "id": v.name, "label": v.name, "available": std::path::Path::new(&v.exe).is_file() }));
+    }
+    Json(json!({ "viewers": list, "last": s.last_viewer().unwrap_or(settings::PDFCRAFT) })).into_response()
+}
+
+/// Open a paper's PDF (`si`: its supplement) with the chosen viewer, detached from this server,
+/// and remember that viewer as `last_viewer` in the machine settings.
+async fn open_with(
     State(st): State<AppState>,
     UrlPath(folder): UrlPath<String>,
-    body: Option<Json<SiParam>>,
+    body: Option<Json<OpenParam>>,
 ) -> Response {
-    let si = body.map(|b| b.0.si).unwrap_or(false);
-    let exe = match settings::load(&st.root, &st.machine) {
-        Ok(s) => s.pdfcraft_exe(),
+    let p = body.map(|b| b.0).unwrap_or_default();
+    let viewer = p
+        .viewer
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .unwrap_or(settings::PDFCRAFT)
+        .to_string();
+    let s = match settings::load(&st.root, &st.machine) {
+        Ok(s) => s,
         Err(e) => return error(StatusCode::SERVICE_UNAVAILABLE, e),
     };
-    let Some(exe) = exe.filter(|e| e.is_file()) else {
-        return error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "PdfCraft is not configured: set its executable in Settings (gear icon)",
-        );
+    // exe None: the system's default handler
+    let (exe, label) = if viewer == settings::PDFCRAFT {
+        let Some(exe) = s.pdfcraft_exe().filter(|e| e.is_file()) else {
+            return error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "PdfCraft is not configured: set its executable in Settings (gear icon)",
+            );
+        };
+        (Some(exe), "PdfCraft".to_string())
+    } else if viewer == settings::SYSTEM {
+        (None, "the system default viewer".to_string())
+    } else {
+        let Some(v) = s.viewers.iter().find(|v| v.name == viewer) else {
+            return error(StatusCode::NOT_FOUND, format!("no viewer named {viewer}: add it in Settings (gear icon)"));
+        };
+        let exe = PathBuf::from(v.exe.trim());
+        if !exe.is_file() {
+            return error(StatusCode::SERVICE_UNAVAILABLE, format!("{}: {} is not a file", v.name, exe.display()));
+        }
+        (Some(exe), v.name.clone())
     };
-    let path = match store_pdf(&st, &folder, si) {
+    let path = match store_pdf(&st, &folder, p.si) {
         Ok(p) => p,
         Err(r) => return r,
     };
-    match tasks::spawn_gui(&exe, &path) {
-        Ok(()) => Json(json!({ "opened": path.file_name().map(|n| n.to_string_lossy().into_owned()) })).into_response(),
-        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, format!("cannot start PdfCraft: {e}")),
+    let started = match &exe {
+        Some(exe) => tasks::spawn_gui(exe, &path),
+        None => tasks::open_default(&path),
+    };
+    if let Err(e) = started {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, format!("cannot start {label}: {e}"));
     }
+    // Remember the choice; a failure here does not undo the opening.
+    if s.last_viewer() != Some(viewer.as_str()) {
+        let _guard = st.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if let Ok(mut now) = settings::load(&st.root, &st.machine) {
+            now.last_viewer = Some(viewer.clone());
+            let _ = settings::save(&st.root, &st.machine, &now);
+        }
+    }
+    Json(json!({
+        "opened": path.file_name().map(|n| n.to_string_lossy().into_owned()),
+        "viewer": viewer,
+        "label": label,
+    }))
+    .into_response()
+}
+
+/// The former PdfCraft-only endpoint, kept as an alias of `open` with `viewer: "pdfcraft"`.
+async fn open_in_pdfcraft(
+    st: State<AppState>,
+    folder: UrlPath<String>,
+    body: Option<Json<SiParam>>,
+) -> Response {
+    let si = body.map(|b| b.0.si).unwrap_or(false);
+    open_with(st, folder, Some(Json(OpenParam { si, viewer: Some(settings::PDFCRAFT.into()) }))).await
 }
 
 /// Stream a paper's PDF from the PDF store (`?si=true`: its supplement).
@@ -368,6 +443,11 @@ async fn save_settings(State(st): State<AppState>, Json(body): Json<settings::Se
         return (StatusCode::UNPROCESSABLE_ENTITY, Json(v)).into_response();
     }
     let _guard = st.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+    // The Settings view does not send last_viewer: keep the stored one.
+    let mut body = body;
+    if body.last_viewer.is_none() {
+        body.last_viewer = settings::load(&st.root, &st.machine).ok().and_then(|s| s.last_viewer);
+    }
     match settings::save(&st.root, &st.machine, &body)
         .and_then(|_| settings::load(&st.root, &st.machine))
     {
@@ -460,6 +540,8 @@ fn router(
         .route("/api/papers/{folder}", get(get_paper))
         .route("/api/papers/{folder}/page", get(get_paper_page))
         .route("/api/papers/{folder}/pdfcraft", post(open_in_pdfcraft))
+        .route("/api/papers/{folder}/open", post(open_with))
+        .route("/api/viewers", get(list_viewers))
         .route("/api/search", get(search))
         .route("/api/issues", get(list_issues))
         .route("/api/issues/{id}", get(get_issue))
@@ -764,6 +846,41 @@ mod tests {
         let (st, body, _) = call(r(), post).await;
         assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
         assert!(String::from_utf8_lossy(&body).contains("PdfCraft"));
+        // Open with: an unknown viewer is refused, nothing started
+        let post = |b: &str| {
+            Request::post("/api/papers/2099_T_p/open")
+                .header("content-type", "application/json")
+                .body(Body::from(b.to_string()))
+                .unwrap()
+        };
+        let (st, _, _) = call(r(), post(r#"{"viewer":"Nope"}"#)).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        // a listed viewer opens the PDF and becomes last_viewer; a Settings save keeps it
+        let exe = if cfg!(windows) {
+            PathBuf::from(std::env::var("ComSpec").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into()))
+        } else {
+            PathBuf::from("/bin/true")
+        };
+        let mut s = settings::load(&root, TEST_MACHINE).unwrap();
+        s.viewers = vec![settings::Viewer { name: "Shell".into(), exe: exe.display().to_string() }];
+        settings::save(&root, TEST_MACHINE, &s).unwrap();
+        // from here on an app that leaves the settings file as it is
+        let r = || app_with(root.clone(), None);
+        let (st, body, _) = call(r(), get("/api/viewers")).await;
+        assert_eq!(st, StatusCode::OK);
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["last"], "pdfcraft");
+        assert_eq!(v["viewers"].as_array().unwrap().len(), 3);
+        let (st, body, _) = call(r(), post(r#"{"viewer":"Shell","si":true}"#)).await;
+        assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        assert_eq!(settings::load(&root, TEST_MACHINE).unwrap().last_viewer(), Some("Shell"));
+        let put = Request::put("/api/settings")
+            .header("content-type", "application/json")
+            .body(Body::from(serde_json::to_string(&json!({ "pdf_store": store.display().to_string(), "viewers": [{ "name": "Shell", "exe": exe.display().to_string() }] })).unwrap()))
+            .unwrap();
+        let (st, body, _) = call(r(), put).await;
+        assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        assert_eq!(settings::load(&root, TEST_MACHINE).unwrap().last_viewer(), Some("Shell"));
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&store);
     }

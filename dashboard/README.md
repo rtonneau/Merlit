@@ -31,14 +31,20 @@ cargo run -- --port 8000 --root <path-to-repo>
 
 The Library lists `papers/*/card.md`. Its search box filters the table as you type (key, title, folder, tags);
 Enter (or Full text) runs the full-text search below and lists the hits; a hit opens its paper at that page
-(the supplement for an SI hit). Clicking a row opens the paper view: the card or the `.lite.md` text of the
-current page next to that PDF page (pdf.js), with previous/next/go-to page (arrow keys too), a Main/Supplement
-switch when the paper has a `<folder>.si.lite.md`, and **Open in PdfCraft**, which starts the machine settings'
-`pdfcraft_exe` on the PDF, detached from the server.
+(the supplement for an SI hit). Clicking a row opens the paper view: the card (rendered Markdown, the default)
+or the `.lite.md` text of the current page, next to the PDF (pdf.js) as one continuous scroll whose pages render
+as they come into view. The page counter and the Text tab follow the scroll; previous/next/go-to page (arrow keys
+too) jump to a page. A Main/Supplement switch appears when the paper has a `<folder>.si.lite.md`. **Open with**
+starts a viewer on the PDF, detached from the server: PdfCraft (`pdfcraft_exe`), the system default (the OS file
+association) or a viewer added in Settings (`viewers`). It defaults to the last one used (`last_viewer`, saved in
+the machine settings).
 
 - `GET /api/papers/<folder>` (`paper`, `card` body, `lite_file`, `pages`, `si_file`, `si_pages`).
 - `GET /api/papers/<folder>/page?page=N[&si=true]` (`text` of that page; 404 when it has no marker).
-- `POST /api/papers/<folder>/pdfcraft` with `{"si": bool}` (503 when PdfCraft or the store is not configured).
+- `GET /api/viewers` (`viewers`: `id`, `label`, `available`; `last`).
+- `POST /api/papers/<folder>/open` with `{"si": bool, "viewer": "pdfcraft" | "system" | <name>}` (503 when the
+  viewer or the store is not configured, 404 for an unknown viewer); records `last_viewer`.
+  `POST /api/papers/<folder>/pdfcraft` with `{"si": bool}` is the same with `viewer: "pdfcraft"`.
 - `GET /api/pdf/<folder>?si=true` streams the supplement, `not_to_use/<folder>.si.pdf`.
 
 The nav shows `Issues (N)` (open issues; red when one is a `severity: error`, the default, green otherwise) and
@@ -58,15 +64,16 @@ saves a ruling: `status: open` becomes `decided` and a `## Decision` section is 
 ## Machine settings
 
 `env/<MACHINE>/settings.toml` (MACHINE = `COMPUTERNAME` upper-cased; one tracked file per desktop, ADR 0002)
-holds `pdf_store`, `pdfcraft_exe`, `default_ocr_cap` and the optional `theme` (`system` | `light` | `dark`; absent means
-`system`). It is read on every request, so an edit applies without
+holds `pdf_store`, `pdfcraft_exe`, `default_ocr_cap`, the optional `theme` (`system` | `light` | `dark`; absent means
+`system`), `viewers` (extra "Open with" entries, `[[viewers]]` tables with `name` and `exe`) and `last_viewer`. It is read on every request, so an edit applies without
 a restart. The Settings view (gear icon) edits it; nothing is committed.
 
 - `GET /api/settings` (`machine`, `file`, `settings`, `problems` per field, `default_pdfcraft`).
 - `PUT /api/settings` with `{"pdf_store": "...", "pdfcraft_exe": "...", "default_ocr_cap": N, "theme": "..."}`: a store
   that is not a folder with `papers/`, a PdfCraft path that is not a file, or a `theme` other than `system`, `light` or
-  `dark` is refused (422) and nothing is written. The PUT replaces the whole file, so a client must send `theme` back
-  (the Settings view does).
+  `dark`, or a viewer with no name, a built-in name (`pdfcraft`, `system`), a duplicate name or an `exe` that is not a
+  file, is refused (422) and nothing is written. The PUT replaces the whole file, so a client must send `theme` and
+  `viewers` back (the Settings view does); a PUT without `last_viewer` keeps the stored one.
 
 ## Search
 

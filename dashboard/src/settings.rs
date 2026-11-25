@@ -26,7 +26,24 @@ pub struct Settings {
     /// The Dashboard colour theme: "system" | "light" | "dark"; absent means "system".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
+    /// Extra PDF viewers for the paper view's "Open with" menu, besides PdfCraft and the system default.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub viewers: Vec<Viewer>,
+    /// The "Open with" entry used last: "pdfcraft", "system" or a viewer's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_viewer: Option<String>,
 }
+
+/// A PDF viewer the user added: shown under `name`, started as `exe <pdf>`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Viewer {
+    pub name: String,
+    pub exe: String,
+}
+
+/// The built-in "Open with" entries; a user viewer may not take these names.
+pub const PDFCRAFT: &str = "pdfcraft";
+pub const SYSTEM: &str = "system";
 
 /// The accepted values of `theme`.
 pub const THEMES: [&str; 3] = ["system", "light", "dark"];
@@ -44,6 +61,9 @@ impl Settings {
     }
     pub fn theme(&self) -> Option<&str> {
         Self::text(&self.theme)
+    }
+    pub fn last_viewer(&self) -> Option<&str> {
+        Self::text(&self.last_viewer)
     }
 }
 
@@ -85,6 +105,19 @@ pub fn validate(s: &Settings) -> Vec<(&'static str, String)> {
             out.push(("pdfcraft_exe", format!("{} is not a file", exe.display())));
         }
     }
+    let mut names = std::collections::HashSet::new();
+    for v in &s.viewers {
+        let name = v.name.trim();
+        if name.is_empty() {
+            out.push(("viewers", "a viewer has no name".to_string()));
+        } else if name.eq_ignore_ascii_case(PDFCRAFT) || name.eq_ignore_ascii_case(SYSTEM) {
+            out.push(("viewers", format!("{name} is a built-in entry; pick another name")));
+        } else if !names.insert(name.to_lowercase()) {
+            out.push(("viewers", format!("two viewers are named {name}")));
+        } else if !Path::new(v.exe.trim()).is_file() {
+            out.push(("viewers", format!("{name}: {} is not a file", v.exe.trim())));
+        }
+    }
     if let Some(theme) = s.theme() {
         if !THEMES.contains(&theme) {
             out.push(("theme", format!("{theme} is not one of system, light, dark")));
@@ -100,6 +133,13 @@ pub fn save(root: &Path, machine: &str, s: &Settings) -> Result<(), String> {
         pdfcraft_exe: Settings::text(&s.pdfcraft_exe).map(String::from),
         default_ocr_cap: s.default_ocr_cap,
         theme: Settings::text(&s.theme).map(String::from),
+        viewers: s
+            .viewers
+            .iter()
+            .map(|v| Viewer { name: v.name.trim().into(), exe: v.exe.trim().into() })
+            .filter(|v| !v.name.is_empty() || !v.exe.is_empty())
+            .collect(),
+        last_viewer: Settings::text(&s.last_viewer).map(String::from),
     };
     let p = path(root, machine);
     let dir = p.parent().expect("settings path has a parent");
@@ -133,6 +173,8 @@ mod tests {
             pdfcraft_exe: Some("  ".into()),
             default_ocr_cap: Some(5),
             theme: Some("dark".into()),
+            viewers: vec![Viewer { name: " Acrobat ".into(), exe: r"C:\A\acro.exe".into() }],
+            last_viewer: Some("Acrobat".into()),
         };
         save(&root, "PC", &s).unwrap();
         let back = load(&root, "PC").unwrap();
@@ -140,6 +182,8 @@ mod tests {
         assert_eq!(back.pdfcraft_exe, None);
         assert_eq!(back.default_ocr_cap, Some(5));
         assert_eq!(back.theme(), Some("dark"));
+        assert_eq!(back.viewers, vec![Viewer { name: "Acrobat".into(), exe: r"C:\A\acro.exe".into() }]);
+        assert_eq!(back.last_viewer(), Some("Acrobat"));
         assert!(root.join("env/PC/settings.toml").is_file());
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -169,6 +213,22 @@ mod tests {
         assert_eq!(validate(&s)[0].0, "theme");
         s.theme = Some("  ".into());
         assert!(validate(&s).is_empty());
+    }
+
+    #[test]
+    fn viewers_need_a_free_name_and_a_file() {
+        let root = tmp("viewers");
+        let exe = root.join("v.exe");
+        std::fs::write(&exe, b"").unwrap();
+        let v = |n: &str, e: &Path| Viewer { name: n.into(), exe: e.display().to_string() };
+        let mut s = Settings { viewers: vec![v("Acrobat", &exe)], ..Default::default() };
+        assert!(validate(&s).is_empty());
+        let no = root.join("no.exe");
+        for bad in [vec![v("", &exe)], vec![v("System", &exe)], vec![v("A", &exe), v("a", &exe)], vec![v("A", &no)]] {
+            s.viewers = bad;
+            assert_eq!(validate(&s)[0].0, "viewers");
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
