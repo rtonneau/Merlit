@@ -15,6 +15,7 @@
   let issues = $state(null); // { open, errors } or null while unknown
   let queued = $state(null);
   let filterRequest = $state(null); // { tag } or { author }, plus a counter n: the Library shows that filter only
+  let openRequest = $state(null); // { folder } plus a counter n: the Library opens that paper
   let filterCount = 0;
 
   async function json(url) {
@@ -67,6 +68,7 @@
     }
     if (view === 'Library') home++;
     filterRequest = null;
+    openRequest = null;
     current = view;
     refreshCounts();
   }
@@ -74,6 +76,13 @@
   // The Authors view opens the Library filtered by one author.
   function showLibraryFiltered(f) {
     filterRequest = { ...f, n: ++filterCount };
+    current = 'Library';
+  }
+
+  // The Authors view opens a paper of an author in the Library.
+  function showLibraryPaper(folder) {
+    filterRequest = null;
+    openRequest = { folder, n: ++filterCount };
     current = 'Library';
   }
 
@@ -143,7 +152,7 @@
   <main class="mx-auto max-w-[110rem] px-6 py-6">
     <h1 class="mb-4">{current}</h1>
     {#if current === 'Library'}
-      <Library {home} {add} {filterRequest} />
+      <Library {home} {add} {filterRequest} {openRequest} />
     {:else if current === 'Issues'}
       <Issues onchange={refreshCounts} />
     {:else if current === 'Tasks'}
@@ -151,7 +160,7 @@
     {:else if current === 'Tags'}
       <Tags />
     {:else if current === 'Authors'}
-      <Authors onfilter={showLibraryFiltered} />
+      <Authors onfilter={showLibraryFiltered} onopen={showLibraryPaper} />
     {:else}
       <Settings />
     {/if}

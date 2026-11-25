@@ -15,7 +15,7 @@
   let open = $state(null); // { folder, page, si } of the paper view
   // home, add: bumped by the top-nav Library and Add papers buttons. filterRequest: { tag } or
   // { author } plus a counter n, from the Authors view.
-  let { home = 0, add = 0, filterRequest = null } = $props();
+  let { home = 0, add = 0, filterRequest = null, openRequest = null } = $props();
 
   // Close the paper, clear every other filter and the text, set the requested filter.
   function applyFilter(f) {
@@ -29,6 +29,11 @@
 
   $effect(() => {
     if (filterRequest) applyFilter(filterRequest);
+  });
+
+  // A paper to open, from the Authors view: { folder } plus a counter n.
+  $effect(() => {
+    if (openRequest) open = { folder: openRequest.folder, page: 1, si: false };
   });
 
   // The Library button goes back to the overview from a paper.
