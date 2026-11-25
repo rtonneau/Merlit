@@ -19,8 +19,14 @@ def slugify(title):
     return slug or "issue"
 
 
-def file_issue(root, paper, task, title, body, today=None):
-    """Write a new open issue and return its path. `task` may be None or empty."""
+SEVERITIES = ("error", "warning")
+
+
+def file_issue(root, paper, task, title, body, today=None, severity="error"):
+    """Write a new open issue and return its path. `task` may be None or empty. `severity` is
+    `error` (the default, not written to the file) or `warning`."""
+    if severity not in SEVERITIES:
+        raise ValueError(f"severity must be one of {', '.join(SEVERITIES)}: {severity!r}")
     if not paper or not title or not body or not body.strip():
         raise ValueError("paper, title and body are required")
     for name, value in (("paper", paper), ("task", task or "")):
@@ -32,6 +38,8 @@ def file_issue(root, paper, task, title, body, today=None):
     lines = ["---", "status: open", f"paper: {paper}"]
     if task:
         lines.append(f"task: {task}")
+    if severity != "error":
+        lines.append(f"severity: {severity}")
     lines += ["---", f"# {' '.join(title.split())}", "", body.strip(), ""]
     text = "\n".join(lines)
     n = 1

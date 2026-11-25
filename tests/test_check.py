@@ -217,6 +217,7 @@ def test_issue_no_frontmatter(root):
     ("paper: 2099_Testauthor_synthetic_paper\n", "", "missing field 'paper'"),
     ("task: example_task", "task: [a, b]", "'task' must be a single value"),
     ("task: example_task", "task:", "'task' must be a single value"),
+    ("task: example_task", "task: example_task\nseverity: info", "bad severity 'info'"),
     ("# Example issue\n\nA value in the synthetic paper looks wrong.\n", "", "empty body"),
 ])
 def test_invalid_issue_field(root, old, new, msg):
@@ -228,6 +229,13 @@ def test_invalid_issue_field(root, old, new, msg):
 @pytest.mark.parametrize("status", ["open", "decided", "done"])
 def test_issue_statuses(root, status):
     edit_issue(root, "status: open", f"status: {status}")
+    errors, _ = check.check(root)
+    assert errors == []
+
+
+@pytest.mark.parametrize("severity", ["error", "warning"])
+def test_issue_severities(root, severity):
+    edit_issue(root, "task: example_task", f"task: example_task\nseverity: {severity}")
     errors, _ = check.check(root)
     assert errors == []
 

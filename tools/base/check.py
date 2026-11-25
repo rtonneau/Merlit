@@ -55,6 +55,7 @@ TOPICS = ("UHDR", "PFAS")
 PAPERS_DIR = "papers"
 TASKS_DIR = "tasks"
 ISSUES_DIR = "issues"
+ISSUE_SEVERITIES = ("error", "warning")
 SYNTHESIS_DIR = "synthesis"
 SYNTHESIS_NAME_RE = re.compile(r"^([A-Za-z]+)_[a-z0-9]+(?:-[a-z0-9]+)*\.md$")
 CITE_RE = re.compile(r"^\[@([^\]\s,#]+)(?:#([^\]\s,]+))?(?:,\s*([^\]]*))?\]$")
@@ -392,6 +393,8 @@ def issue_errors(root):
             errors.append(f"{f}: missing field 'paper'" if not fm.get("paper") else f"{f}: 'paper' must be a single value")
         if "task" in fm and (not fm["task"] or isinstance(fm["task"], list)):
             errors.append(f"{f}: 'task' must be a single value (omit it when there is no source task)")
+        if "severity" in fm and fm["severity"] not in ISSUE_SEVERITIES:
+            errors.append(f"{f}: bad severity '{fm['severity']}' (want one of {', '.join(ISSUE_SEVERITIES)}, or omit it for error)")
         body = re.sub(r"\A---\r?\n.*?\r?\n---\s*(?:\r?\n|\Z)", "", text, count=1, flags=re.S)
         if not body.strip():
             errors.append(f"{f}: empty body")

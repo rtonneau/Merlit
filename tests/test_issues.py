@@ -38,3 +38,12 @@ def test_file_issue_rejects_bad_input(tmp_path, paper, title, body):
     with pytest.raises(ValueError):
         issues.file_issue(tmp_path, paper, None, title, body)
     assert not (tmp_path / "issues").exists()
+
+
+def test_severity_defaults_to_error_and_warning_is_written(tmp_path):
+    p = issues.file_issue(tmp_path, "p", None, "Err", "b")
+    assert "severity" not in p.read_text(encoding="utf-8")
+    p = issues.file_issue(tmp_path, "p", None, "Warn", "b", severity="warning")
+    assert "severity: warning\n" in p.read_text(encoding="utf-8")
+    with pytest.raises(ValueError):
+        issues.file_issue(tmp_path, "p", None, "Bad", "b", severity="info")

@@ -23,6 +23,8 @@ pub struct Issue {
     pub status: String,
     pub paper: String,
     pub task: Option<String>,
+    /// `error` (the default when the field is absent) or `warning`.
+    pub severity: String,
     pub title: String,
     /// Body without the title line and without the `## Decision` section.
     pub body: String,
@@ -125,6 +127,7 @@ pub fn parse_issue(id: &str, doc: &str) -> Result<Issue, String> {
     let status = field(&fm, "status").ok_or("missing `status`")?;
     let paper = field(&fm, "paper").ok_or("missing `paper`")?;
     let task = field(&fm, "task");
+    let severity = field(&fm, "severity").unwrap_or_else(|| "error".into());
     let (title, rest) = split_title(rest);
     let (body, decision) = split_decision(rest);
     Ok(Issue {
@@ -132,6 +135,7 @@ pub fn parse_issue(id: &str, doc: &str) -> Result<Issue, String> {
         status,
         paper,
         task,
+        severity,
         title: title.unwrap_or_else(|| id.to_string()),
         body: body.trim().to_string(),
         decision: decision.map(|d| d.trim().to_string()),
