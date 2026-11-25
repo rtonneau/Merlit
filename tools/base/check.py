@@ -339,6 +339,36 @@ def task_errors(root):
     return tagged(errors, None, "task")
 
 
+ISSUE_DECISION_HEADING = "## Decision"
+
+
+def decision_errors(f, status, body):
+    """Errors for the optional `## Decision` section of an issue (issues/README.md).
+
+    It is written when the user rules, so it may appear once, never on an `open` issue,
+    and must hold text. Lines inside code fences do not count as headings.
+    """
+    errors = []
+    lines = body.splitlines()
+    heads = []
+    fenced = False
+    for n, line in enumerate(lines):
+        if re.match(r"\s*(```|~~~)", line):
+            fenced = not fenced
+        elif not fenced and line.rstrip() == ISSUE_DECISION_HEADING:
+            heads.append(n)
+    if not heads:
+        return errors
+    if len(heads) > 1:
+        errors.append(f"{f}: more than one '{ISSUE_DECISION_HEADING}' section")
+    if status == "open":
+        errors.append(f"{f}: '{ISSUE_DECISION_HEADING}' section on an open issue (the user's ruling sets status: decided)")
+    rest = lines[heads[-1] + 1:]
+    if not "\n".join(rest).strip():
+        errors.append(f"{f}: empty '{ISSUE_DECISION_HEADING}' section")
+    return errors
+
+
 def issue_errors(root):
     """Errors for issues/*.md (README.md excluded); a missing issues/ folder is valid."""
     issues = root / ISSUES_DIR
@@ -365,6 +395,7 @@ def issue_errors(root):
         body = re.sub(r"\A---\r?\n.*?\r?\n---\s*(?:\r?\n|\Z)", "", text, count=1, flags=re.S)
         if not body.strip():
             errors.append(f"{f}: empty body")
+        errors.extend(decision_errors(f, status, body))
     return tagged(errors, None, "issue")
 
 

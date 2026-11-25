@@ -58,3 +58,15 @@ _Avoid_: SI file, appendix (an appendix is part of the main PDF)
 **Digitised record**:
 A record whose value was read off a figure curve with WebPlotDigitizer. Its `figure` field names the figure and the tracked WPD project under `papers/<folder>/digitised/`.
 _Avoid_: estimated value, curve record
+
+**Dashboard**:
+The local web app (Rust backend, Svelte frontend, bound to 127.0.0.1) for viewing the base; it writes only a Ruling on an Issue and the task Selection.
+_Avoid_: UI, front end, viewer
+
+**Ruling**:
+The user's decision on an Issue: its status set to `decided` and a dated `## Decision` section appended to its body, carried out later by an agent.
+_Avoid_: answer, resolution
+
+**Selection**:
+The set of tasks the user ticked in the Dashboard, kept in a gitignored file under `.scratch/` until Start marks them `queued`, commits them and launches a Batch.
+_Avoid_: queue, picked tasks

@@ -1,0 +1,94 @@
+# LiterArthur dashboard
+
+A local web dashboard for the knowledge base: a Rust server (axum) that embeds a
+Svelte + Vite front end in the binary. It listens on 127.0.0.1 only.
+
+## Build
+
+```bash
+cd dashboard/web && npm install && npm run build   # writes web/dist
+cd .. && cargo build                               # embeds web/dist
+```
+
+Build the front end before `cargo build`: the binary embeds `web/dist`.
+
+## Run
+
+```bash
+cd dashboard
+cargo run -- --root ..            # http://127.0.0.1:7878
+cargo run -- --port 8000 --root <path-to-repo>
+```
+
+`--port` defaults to 7878; `--root` defaults to the current directory.
+`GET /api/health` returns `{"status":"ok","root":"..."}`.
+
+## Issue queue
+
+The Issues view lists `issues/*.md`, shows the `.lite.md` passage at the page an issue
+cites ("PDF p. N") next to that PDF page (vendored pdf.js in `web/public/pdfjs/`), and
+saves a ruling: `status: open` becomes `decided` and a `## Decision` section is appended
+(format: `issues/README.md`). Nothing is committed.
+
+- `GET /api/issues`, `GET /api/issues/<id>` (issue plus passage), `POST /api/issues/<id>/ruling` with `{"text": "..."}`.
+- `GET /api/pdf/<folder>` streams `$LITERARTHUR_PDF_ROOT/papers/<folder>/not_to_use/<stem>.pdf`.
+  The variable is read at startup; when it is unset the endpoint answers 503 with a message.
+
+## Search
+
+At startup the server indexes `papers/*/*.lite.md` (including `*.si.lite.md`),
+`papers/*/card.md` and `notes/*.md`. Each file is kept as written and as stripped text
+with a map back to the original: math delimiters are removed, LaTeX symbol commands
+become Unicode (`2 \( \mu \) m` becomes `2 µm`), `\mathrm{X}` becomes `X`, Markdown
+emphasis and the page markers are dropped. A file watcher (`notify`) re-indexes a changed,
+new or removed file without a restart.
+
+- `GET /api/search?q=<text>&limit=<n>` (default 50, at most 500): plain text,
+  case-insensitive, white space ignored on both sides (the OCR spaces formulas out).
+  Answers `{query, total, indexed_files, hits}`; a hit has `file`, `paper`, `kind`
+  (`lite`, `si`, `card`, `note`), `page` (PDF page of the nearest preceding marker, null
+  for cards and notes), `offset` and the original text `before`, `matched`, `after`.
+  A match that ends inside a formula shows the whole formula.
+
+## Task stack
+
+The Tasks view lists `tasks/*.md` (status, paper, OCR pages), keeps the tasks you tick as the
+Selection in `.scratch/dashboard/selection.json` (gitignored), and starts a batch with the CLI's own
+launcher: the Dashboard never runs a batch itself.
+
+Start refuses when nothing is selected, when the batch this server started last is still alive, when a
+selected task is `running` (in this checkout, or in a batch worktree `.scratch/worktrees/batch-<date>/tasks/`:
+`tasks.py` writes `running` only there), when a selected task file has staged changes, or when `batch/<today>`
+or its worktree already exists. Otherwise it sets `status: queued` in the selected files, commits those files only
+(`git commit -- <paths>`, so other changes in the tree stay out; a new task file is added first; git runs with
+`--literal-pathspecs`), spawns `python tools/base/tasks.py run --ocr-cap N --date <today>` detached with stdout
+and stderr appended to `.scratch/dashboard/batch-<date>.log`, and clears the Selection. If the commit fails (the
+pre-commit hook, say) the files are put back as they were, the Selection is kept and the git message is shown.
+`N` is the OCR page cap typed in the view (default 0: tasks that declare OCR pages are skipped by the launcher, no
+Mistral credits are spent).
+
+The batch keeps running if the server stops. On Windows the launcher gets no console of its own
+(`CREATE_NO_WINDOW`, so its git and claude children do not open windows), its own process group, and
+`CREATE_BREAKAWAY_FROM_JOB`, to leave the job object of `cargo run`, which kills its children when the server
+stops. If the job forbids breakaway the launcher still starts, Start returns a warning, and the batch will stop
+with the server: **start batches from the built binary** (`target/release/literarthur-dashboard`), not `cargo run`.
+If the batch started but the Selection could not be cleared, that is a warning too, not an error.
+
+The server answers only requests whose `Host` is `127.0.0.1`, `localhost` or `[::1]` with its own port, and whose
+`Origin`, when present, is `http://` plus one of those (403 otherwise): a web page cannot reach it through a
+DNS-rebinding name or a cross-site request.
+
+- `GET /api/tasks` (`tasks` with `batch_running`, `errors`, `selection`), `PUT /api/tasks/selection` with `{"tasks": [...]}`,
+  `POST /api/tasks/start` with `{"ocr_cap": N}`, `GET /api/tasks/log` (the end of the newest batch log).
+- `--launcher "<program> [args]"` (default `python tools/base/tasks.py run`, run from the repository root,
+  split on white space) replaces the command; the tests use a stub and never start a real batch.
+
+## Develop the front end
+
+`cd web && npm run dev` serves Vite with `/api` proxied to port 7878.
+
+## Test
+
+```bash
+cd dashboard && cargo test
+```
