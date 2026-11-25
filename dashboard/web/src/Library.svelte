@@ -62,6 +62,39 @@
           p.tags.some((t) => t.toLowerCase().includes(needle)))
     )
   );
+  // Column sort: a header click sorts ascending, a second click descending. With no
+  // column chosen the server's folder order stays. No year sorts last; ties by key.
+  let sortBy = $state(''); // '' | 'key' | 'year' | 'topic' | 'title'
+  let sortDir = $state(1); // 1 ascending, -1 descending
+  function sortOn(col) {
+    if (sortBy === col) sortDir = -sortDir;
+    else {
+      sortBy = col;
+      sortDir = 1;
+    }
+  }
+  const byText = (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true });
+  let sorted = $derived.by(() => {
+    if (!sortBy) return shown;
+    return [...shown].sort((a, b) => {
+      let c;
+      if (sortBy === 'year') {
+        if (a.year == null || b.year == null) {
+          if (a.year != null) return -1;
+          if (b.year != null) return 1;
+          c = 0;
+        } else c = (a.year - b.year) * sortDir;
+      } else c = byText(String(a[sortBy] ?? ''), String(b[sortBy] ?? '')) * sortDir;
+      return c || byText(a.key, b.key);
+    });
+  });
+  const sortCols = [
+    ['key', 'Key'],
+    ['year', 'Year'],
+    ['topic', 'Topic'],
+    ['title', 'Title'],
+  ];
+
   let byFolder = $derived(Object.fromEntries(papers.map((p) => [p.folder, p])));
 
   // A new query clears the full-text hits of the old one.
@@ -178,10 +211,23 @@
   <div class="card overflow-hidden">
     <table>
       <thead>
-        <tr><th>Key</th><th>Year</th><th>Topic</th><th>Title</th><th>Tags</th></tr>
+        <tr>
+          {#each sortCols as [col, label]}
+            <th aria-sort={sortBy === col ? (sortDir > 0 ? 'ascending' : 'descending') : 'none'}>
+              <button
+                type="button"
+                class="inline-flex cursor-pointer items-center gap-1 uppercase tracking-wide hover:text-indigo-700 dark:hover:text-indigo-300"
+                title="Sort by {label}"
+                onclick={() => sortOn(col)}>
+                {label}<span class="w-3 text-[0.7em]">{sortBy === col ? (sortDir > 0 ? '▲' : '▼') : ''}</span>
+              </button>
+            </th>
+          {/each}
+          <th>Tags</th>
+        </tr>
       </thead>
       <tbody>
-        {#each shown as p (p.folder)}
+        {#each sorted as p (p.folder)}
           <tr class="cursor-pointer" onclick={() => (open = { folder: p.folder, page: 1, si: false })}>
             <td class="font-medium whitespace-nowrap text-indigo-700 dark:text-indigo-300">{p.key}</td>
             <td>{p.year ?? ''}</td>
