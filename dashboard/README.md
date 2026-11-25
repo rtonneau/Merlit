@@ -89,16 +89,43 @@ A paper matching itself is dropped. When OCR merged several references into one 
 
 ## Authors view
 
-The **Authors** button lists every author of the base: name (the card's form), full name when known, and paper count
-(hover for the keys). Click a header to sort (an unknown full name sorts last); the box filters by name. Clicking an
-author opens the Library filtered by that author.
+The **Authors** button lists every author of the base: name (the card's form), full name when known, ORCID (a link to
+orcid.org), affiliation, and paper count (hover for the keys). Click a header to sort (an unknown full name sorts last);
+the box filters by name, full name, ORCID and affiliation. Clicking an author opens the Library filtered by that author.
+An entry of `authors.toml` that no card uses any more is greyed with an "unused" badge. Hovering an author name in a
+paper view shows the full name, affiliation and ORCID.
 
-- `GET /api/authors` returns `authors`, sorted by name: `name`, `full_name` (`null` when unknown), `count` and `papers`
-  (`key`, `folder`). Same rule as the `authors` table of `records.sqlite` (AGENTS.md, Records), mirrored in
-  `src/authors.rs` from the cards and `library.bib`: the name is the card's, trimmed and with inner whitespace collapsed
-  (variants are never merged); the full name is the bib author "Surname, Given" at the same position when the surnames agree
-  (diacritics, case and punctuation ignored); on a conflict the longest wins, then the alphabetically first. A Rust test
-  compares the result with the `authors` rows of `records.sql`.
+**Edit** on a row opens a side panel (Escape closes it) with Name, Full name, ORCID, Affiliation and E-mail, the
+entry's papers, and Fetch, Save and Delete (Delete only for an unused entry). Save writes `authors.toml` (AGENTS.md,
+Authors) and runs `build.py db`; a changed ORCID or affiliation gets the source `manual`. A new Name renames the
+author: the `authors:` line of every card using it is rewritten, then `build.py index`, `bib` and `db` run. Renaming
+onto a name that exists already shows a merge preview first; the merge keeps the target's non-empty fields and fills
+its empty ones, and is refused when the two have different ORCIDs or e-mails. Every write puts all touched files back
+(cards, `authors.toml`, INDEX.md, library.bib, records.sql, records.sqlite) when the rebuild fails, and nothing is
+committed. A write is refused while an Ingest run is live.
+
+**Fetch** (in the panel) and **Fetch all** (above the table) run `python tools/base/authors.py fetch --json`, which
+looks up each card's DOI on OpenAlex and Crossref (only DOIs leave the machine) and proposes ORCID, affiliation and
+full name. A review table lists each proposal (current and proposed value, source, paper) with a checkbox, plus the
+conflicts (one name, different ORCIDs) and the DOIs that failed; only **Accept** writes the checked rows.
+
+- `GET /api/authors` returns `authors`, sorted by name: `name`, `full_name` (`null` when unknown), `orcid`,
+  `orcid_source`, `affiliation`, `affiliation_source`, `email`, `used`, `count` and `papers` (`key`, `folder`). Same
+  rule as the `authors` table of `records.sqlite` (AGENTS.md, Records), mirrored in `src/authors.rs` from the cards,
+  `library.bib` and `authors.toml`: the name is the card's, trimmed and with inner whitespace collapsed (variants are
+  never merged); the full name is the `authors.toml` one when set, else the bib author "Surname, Given" at the same
+  position when the surnames agree (diacritics, case and punctuation ignored); on a conflict the longest wins, then the
+  alphabetically first. A Rust test compares the result with the `authors` rows of `records.sql`, and another checks
+  that the Rust `authors.toml` writer gives the same bytes as `authors.dump` in Python.
+- `PUT /api/authors/<name>` body `{name?, full_name?, orcid?, affiliation?, email?, merge?}` (a missing field stays,
+  `""` clears it): 400 with `problems` per field, 409 with a `merge` preview (`from`, `into`, `can_merge`, `conflicts`,
+  `fields`, `cards`) when the new name exists and `merge` is not `true`.
+- `DELETE /api/authors/<name>`: 409 while a card uses the name, 404 when unknown.
+- `POST /api/authors/fetch` body `{author?}`: the fetch JSON (`proposals`, `conflicts`, `errors`); it writes nothing.
+- `POST /api/authors/accept` body `{proposals: [{name, field, proposed, source}]}`: all or nothing, 400 with
+  `problems` on a bad row.
+- Every write returns `{authors, author, changed}` (`changed` = the cards whose `authors:` line was rewritten); 422 for a
+  malformed `authors.toml`, 500 when the rebuild failed.
 
 ## Tags view
 
