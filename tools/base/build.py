@@ -21,7 +21,8 @@ bib    library.bib, one entry per card, key = card key, sorted by year then key.
        removed from the entry. The Dashboard's card editor passes the fields
        it changed, so untouched fields (full author names) stay as they are.
 db     records.sqlite and records.sql at the root, from every papers/*/records.yaml
-       (schema in records.py): rows sorted by paper, type, number, no timestamps,
+       (schema in records.py) and the author details of authors.toml (authors.py;
+       orcid, affiliation, email columns, full_name overriding the bib-derived one): rows sorted by paper, type, number, no timestamps,
        VACUUMed, so two runs write the same bytes. records.sql is a text dump of
        the database; check.py fails when it, or the content of records.sqlite,
        differs from a fresh build. An invalid records.yaml writes nothing (exit 1).
@@ -216,11 +217,16 @@ def card_authors(root):
 def records_db(root):
     """(records.sql text, records.sqlite bytes, [error]) of a fresh build of the records database."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import authors
     import records
     docs, errors = records_docs(root)
+    try:
+        details = authors.load(root)
+    except ValueError as e:
+        errors.append(str(e))
     if errors:
         return None, None, errors
-    conn = records.build_db(docs, card_authors(root))
+    conn = records.build_db(docs, card_authors(root), details)
     try:
         return records.dump_sql(conn), records.db_bytes(conn), []
     finally:

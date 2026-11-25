@@ -333,6 +333,42 @@ def test_authors_tables_from_cards_and_bib(root):
     assert records.sqlite_dump(data) == (sql, None)
 
 
+def test_authors_toml_adds_columns_and_overrides_the_full_name(root):
+    (root / "authors.toml").write_text(
+        '["Testauthor A."]\nfull_name = "Testauthor, Alice B."\norcid = "0000-0002-1825-0097"\n'
+        'affiliation = "Univ. of Fixtures"\nemail = "a@example.org"\n\n["Nobody N."]\norcid = "0000-0002-1825-0097"\n',
+        encoding="utf-8")
+    bib = root / "library.bib"
+    bib.write_text(bib.read_text(encoding="utf-8").replace(
+        "author = {Testauthor A. and Example B.}", "author = {Testauthor, Alice and Example, Bob}"), encoding="utf-8")
+    sql, data, errors = build.records_db(root)
+    assert errors == []
+    conn = connect(sql)
+    assert [c[1] for c in conn.execute("PRAGMA table_info(authors)")] == ["name", "full_name", "orcid", "affiliation", "email"]
+    assert conn.execute("SELECT name, full_name, orcid, affiliation, email FROM authors ORDER BY name").fetchall() == [
+        ("Example B.", "Example, Bob", None, None, None),  # no details: the bib-derived name stays
+        ("Testauthor A.", "Testauthor, Alice B.", "0000-0002-1825-0097", "Univ. of Fixtures", "a@example.org"),
+    ]  # the override wins; "Nobody N." is on no card, so it gets no row
+    assert records.sqlite_dump(data) == (sql, None)
+    assert build.records_db(root)[:2] == (sql, data)
+
+
+def test_a_malformed_authors_toml_writes_nothing(root, capsys):
+    (root / "authors.toml").write_text("[broken\n", encoding="utf-8")
+    assert build.db_main(root) == 1
+    assert "authors.toml" in capsys.readouterr().out
+    assert not (root / "records.sql").exists()
+
+
+def test_check_fails_when_authors_toml_changed_after_the_build(root):
+    fresh(root)
+    assert db_errors(root) == []
+    (root / "authors.toml").write_text('["Testauthor A."]\nemail = "a@example.org"\n', encoding="utf-8")
+    assert db_errors(root) != []
+    assert build.db_main(root) == 0
+    assert db_errors(root) == []
+
+
 def test_author_full_name_conflict_keeps_the_longest_then_alphabetical():
     conn = records.build_db([], [("A_2000", [("Doe J.", "Doe, J"), ("Roe R.", "Roe, Rob")]),
                                  ("B_2001", [("Doe J.", "Doe, John"), ("Roe R.", "Roe, Bob")])])

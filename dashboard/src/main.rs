@@ -71,7 +71,7 @@ struct AppState {
     ingest_launcher: Arc<tasks::Launcher>,
     /// The Ingest run launcher this server started last.
     ingest: Arc<tasks::BatchSlot>,
-    /// Serialises ruling saves, card metadata saves, tag list edits and task Selection / Start.
+    /// Serialises ruling saves, card metadata saves, tag list and author edits and task Selection / Start.
     write_lock: Arc<Mutex<()>>,
     /// `tools/base/build.py`, run after a card metadata save.
     build_script: Arc<PathBuf>,
@@ -380,6 +380,107 @@ async fn list_authors(State(st): State<AppState>) -> Response {
         Ok(a) => Json(json!({ "authors": a })).into_response(),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
+}
+
+/// Run one authors write under the write lock, then answer with its outcome.
+async fn author_write(
+    st: AppState,
+    op: impl FnOnce(&Path, &cardmeta::Builder, bool) -> Result<authors::Written, authors::AuthorError> + Send + 'static,
+) -> Response {
+    let res = tokio::task::spawn_blocking(move || {
+        let _guard = st.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let live = ingest::is_live(&st.root, &st.ingest);
+        op(&st.root, &builder_of(&st), live)
+    })
+    .await;
+    match res {
+        Ok(Ok(w)) => Json(w).into_response(),
+        Ok(Err(authors::AuthorError::NotFound)) => error(StatusCode::NOT_FOUND, "no such author"),
+        Ok(Err(authors::AuthorError::Invalid(p))) => {
+            let problems: serde_json::Map<String, Value> = p.into_iter().map(|(k, v)| (k, json!(v))).collect();
+            (StatusCode::BAD_REQUEST, Json(json!({ "error": "some fields are not valid", "problems": problems })))
+                .into_response()
+        }
+        Ok(Err(authors::AuthorError::Conflict(m))) => error(StatusCode::CONFLICT, m),
+        Ok(Err(authors::AuthorError::Merge(preview))) => {
+            let msg = if preview.can_merge {
+                format!("'{}' exists already; confirm the merge of '{}' into it", preview.into, preview.from)
+            } else {
+                format!(
+                    "'{}' cannot be merged into '{}': they have different {}",
+                    preview.from,
+                    preview.into,
+                    preview.conflicts.iter().map(|c| c.field.as_str()).collect::<Vec<_>>().join(" and ")
+                )
+            };
+            (StatusCode::CONFLICT, Json(json!({ "error": msg, "merge": preview }))).into_response()
+        }
+        Ok(Err(authors::AuthorError::Unreadable(m))) => error(StatusCode::UNPROCESSABLE_ENTITY, m),
+        Ok(Err(authors::AuthorError::Failed(m))) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+fn builder_of(st: &AppState) -> cardmeta::Builder {
+    cardmeta::Builder { python: st.ingest_launcher.program.clone(), script: st.build_script.as_ref().clone() }
+}
+
+/// Save an author's details; with a new `name` rename it (the cards using it are rewritten) or, onto an
+/// existing author and with `merge: true`, merge it.
+async fn edit_author(
+    State(st): State<AppState>,
+    UrlPath(name): UrlPath<String>,
+    Json(body): Json<authors::Update>,
+) -> Response {
+    author_write(st, move |root, b, live| authors::update(root, b, live, &name, &body)).await
+}
+
+/// Remove an author's details from authors.toml (refused while a card lists the author).
+async fn remove_author(State(st): State<AppState>, UrlPath(name): UrlPath<String>) -> Response {
+    author_write(st, move |root, b, live| authors::remove(root, b, live, &name)).await
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct FetchBody {
+    author: Option<String>,
+}
+
+/// Run `authors.py fetch --json` (OpenAlex and Crossref; writes nothing) and return its JSON.
+async fn fetch_authors(State(st): State<AppState>, body: axum::body::Bytes) -> Response {
+    let body: FetchBody = if body.iter().all(u8::is_ascii_whitespace) {
+        FetchBody::default()
+    } else {
+        match serde_json::from_slice(&body) {
+            Ok(b) => b,
+            Err(e) => return error(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()),
+        }
+    };
+    let res = tokio::task::spawn_blocking(move || {
+        let mut args: Vec<String> = vec!["fetch".into(), "--json".into(), "--root".into(), st.root.display().to_string()];
+        if let Some(a) = body.author.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
+            args.extend(["--author".into(), a.to_string()]);
+        }
+        let out = builder_of(&st).run_sibling("authors.py", &st.root, &args)?;
+        serde_json::from_str::<Value>(&out).map_err(|e| format!("authors.py fetch printed no JSON: {e}"))
+    })
+    .await;
+    match res {
+        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err(m)) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AcceptBody {
+    proposals: Vec<authors::Accepted>,
+}
+
+/// Write the accepted proposals of a fetch (name, field, proposed, source) into authors.toml.
+async fn accept_authors(State(st): State<AppState>, Json(body): Json<AcceptBody>) -> Response {
+    author_write(st, move |root, b, live| authors::accept(root, b, live, &body.proposals)).await
 }
 
 /// The tag list with, for each tag, its description and the cards that use it.
@@ -810,6 +911,9 @@ fn router(
         .route("/api/papers/{folder}/pdfcraft", post(open_in_pdfcraft))
         .route("/api/papers/{folder}/open", post(open_with))
         .route("/api/authors", get(list_authors))
+        .route("/api/authors/fetch", post(fetch_authors))
+        .route("/api/authors/accept", post(accept_authors))
+        .route("/api/authors/{name}", put(edit_author).delete(remove_author))
         .route("/api/tags", get(list_tags).post(add_tag))
         .route("/api/tags/{name}", put(edit_tag).delete(remove_tag))
         .route("/api/viewers", get(list_viewers))
@@ -1693,6 +1797,475 @@ flash = \"only\"
         assert!(ok, "{text}");
         let _ = std::fs::remove_dir_all(&root);
     }
+    // ---- authors: details, rename, merge, delete, fetch, accept ----
+
+    /// The tags fixture with the second card's `authors:` line carrying a comment.
+    fn authors_fixture(name: &str) -> PathBuf {
+        let root = tags_fixture(name);
+        let second = read(&root, SECOND);
+        std::fs::write(root.join(SECOND), second.replace("authors: [Otherauthor A.]", "authors: [Otherauthor A.]   # keep me")).unwrap();
+        root
+    }
+
+    /// Every file an authors write may touch, as bytes (None when absent).
+    fn snapshot(root: &Path) -> Vec<Option<Vec<u8>>> {
+        ["authors.toml", FIRST, SECOND, THIRD, "INDEX.md", "library.bib", "records.sql", "records.sqlite"]
+            .iter()
+            .map(|f| std::fs::read(root.join(f)).ok())
+            .collect()
+    }
+
+    fn author<'a>(v: &'a Value, name: &str) -> &'a Value {
+        v["authors"].as_array().unwrap().iter().find(|a| a["name"] == name).unwrap_or_else(|| panic!("{name} in {v}"))
+    }
+
+    fn has_author(v: &Value, name: &str) -> bool {
+        v["authors"].as_array().unwrap().iter().any(|a| a["name"] == name)
+    }
+
+    async fn send(root: &Path, method: &str, url: &str, body: Option<Value>) -> (StatusCode, Value) {
+        let (st, b, _) = call(app(root.to_path_buf()), tag_req(method, url, body)).await;
+        let v = serde_json::from_slice(&b).unwrap_or(Value::Null);
+        (st, v)
+    }
+
+    const ORCID_A: &str = "0000-0002-1825-0097";
+    const ORCID_B: &str = "0000-0002-1694-233X";
+
+    /// Replace build.py by a wrapper that logs the sub-command it was given, then runs the real one.
+    fn log_build_calls(root: &Path) -> PathBuf {
+        let base = root.join("tools/base");
+        std::fs::copy(base.join("build.py"), base.join("build_real.py")).unwrap();
+        let log = root.join("build-calls.log");
+        std::fs::write(
+            base.join("build.py"),
+            format!(
+                "import sys, runpy, pathlib\nopen(r'{}', 'a').write(sys.argv[1] + '\\n')\nrunpy.run_path(str(pathlib.Path(__file__).with_name('build_real.py')), run_name='__main__')\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        log
+    }
+
+    fn calls(log: &Path) -> Vec<String> {
+        std::fs::read_to_string(log).unwrap_or_default().lines().map(str::to_string).collect()
+    }
+
+    #[tokio::test]
+    async fn author_details_are_validated_saved_and_only_the_database_is_rebuilt() {
+        let root = authors_fixture("authors-save");
+        let log = log_build_calls(&root);
+        let url = "/api/authors/Testauthor%20A.";
+        // a bad ORCID checksum, a bad ORCID shape, a bad e-mail: 400 with the field, nothing written
+        let before = snapshot(&root);
+        for (body, field, word) in [
+            (json!({ "orcid": "0000-0002-1825-0098" }), "orcid", "checksum"),
+            (json!({ "orcid": "1234" }), "orcid", "form"),
+            (json!({ "email": "not-an-email" }), "email", "local@domain.tld"),
+            (json!({ "affiliation": "two\nlines" }), "affiliation", "one line"),
+        ] {
+            let (st, v) = send(&root, "PUT", url, Some(body)).await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
+            assert!(v["problems"][field].as_str().unwrap().contains(word), "{v}");
+        }
+        let (st, _) = send(&root, "PUT", url, Some(json!({ "colour": "red" }))).await;
+        assert!(st.is_client_error());
+        let (st, _) = send(&root, "PUT", "/api/authors/Nobody%20N.", Some(json!({ "email": "n@x.org" }))).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        assert_eq!(snapshot(&root), before);
+        assert!(calls(&log).is_empty());
+
+        // a valid save: the ORCID and affiliation get the source `manual`; only `db` is rebuilt
+        let (st, v) = send(
+            &root,
+            "PUT",
+            url,
+            Some(json!({ "orcid": ORCID_A.to_lowercase(), "affiliation": " Univ. Test, FR ", "email": "t@x.org", "full_name": "Testauthor, Alice" })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        let a = &v["author"];
+        assert_eq!(a["name"], "Testauthor A.");
+        assert_eq!((a["orcid"].as_str(), a["orcid_source"].as_str()), (Some(ORCID_A), Some("manual")));
+        assert_eq!((a["affiliation"].as_str(), a["affiliation_source"].as_str()), (Some("Univ. Test, FR"), Some("manual")));
+        assert_eq!((a["email"].as_str(), a["full_name"].as_str(), a["used"].as_bool()), (Some("t@x.org"), Some("Testauthor, Alice"), Some(true)));
+        assert_eq!(v["changed"], json!([]));
+        assert_eq!(calls(&log), ["db"]);
+        let toml = read(&root, "authors.toml");
+        assert!(toml.ends_with(&format!(
+            "\n[\"Testauthor A.\"]\nfull_name = \"Testauthor, Alice\"\norcid = \"{ORCID_A}\"\norcid_source = \"manual\"\naffiliation = \"Univ. Test, FR\"\naffiliation_source = \"manual\"\nemail = \"t@x.org\"\n"
+        )), "{toml}");
+        let sql = read(&root, "records.sql");
+        assert!(sql.contains(&format!("VALUES ('Testauthor A.', 'Testauthor, Alice', '{ORCID_A}', 'Univ. Test, FR', 't@x.org');")), "{sql}");
+        // the cards, INDEX.md and library.bib are untouched
+        assert_eq!(snapshot(&root)[1..6], before[1..6]);
+        let v = get_json(app(root.clone()), "/api/authors").await;
+        assert_eq!(author(&v, "Testauthor A.")["orcid"], ORCID_A);
+
+        // saving the same values again changes nothing (the source stays), not even a rebuild
+        let (st, v) = send(&root, "PUT", url, Some(json!({ "orcid": ORCID_A, "affiliation": "Univ. Test, FR", "full_name": "Testauthor, Alice" }))).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(v["author"]["orcid_source"], "manual");
+        assert_eq!(calls(&log), ["db"]);
+
+        // a value of authors.toml that fetch wrote keeps its source until the user changes it
+        std::fs::write(
+            root.join("authors.toml"),
+            toml.replace("orcid_source = \"manual\"", "orcid_source = \"crossref\"").replace("affiliation_source = \"manual\"", "affiliation_source = \"openalex\""),
+        )
+        .unwrap();
+        let (_, v) = send(&root, "PUT", url, Some(json!({ "orcid": ORCID_A, "email": "new@x.org" }))).await;
+        assert_eq!((v["author"]["orcid_source"].as_str(), v["author"]["affiliation_source"].as_str()), (Some("crossref"), Some("openalex")));
+        let (_, v) = send(&root, "PUT", url, Some(json!({ "orcid": ORCID_B, "affiliation": "Elsewhere" }))).await;
+        assert_eq!((v["author"]["orcid_source"].as_str(), v["author"]["affiliation_source"].as_str()), (Some("manual"), Some("manual")));
+
+        // clearing everything drops the entry; the author is still listed from its card
+        let (st, v) = send(&root, "PUT", url, Some(json!({ "full_name": "", "orcid": "", "affiliation": "", "email": "" }))).await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(v["author"]["orcid"].is_null() && v["author"]["orcid_source"].is_null() && v["author"]["full_name"].is_null());
+        assert!(!read(&root, "authors.toml").contains("Testauthor"));
+        assert!(has_author(&v, "Testauthor A."));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_rename_rewrites_the_authors_line_of_every_card_and_moves_the_entry() {
+        let root = authors_fixture("authors-rename");
+        let log = log_build_calls(&root);
+        std::fs::write(
+            root.join("authors.toml"),
+            format!("[\"Otherauthor A.\"]\norcid = \"{ORCID_A}\"\norcid_source = \"crossref\"\n"),
+        )
+        .unwrap();
+        let (first, second, third) = (read(&root, FIRST), read(&root, SECOND), read(&root, THIRD));
+        // a name that cannot sit in an authors line is refused
+        let (st, v) = send(&root, "PUT", "/api/authors/Otherauthor%20A.", Some(json!({ "name": "Bad, Name" }))).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        assert!(v["problems"]["name"].is_string());
+
+        let (st, v) = send(&root, "PUT", "/api/authors/Otherauthor%20A.", Some(json!({ "name": "  Other   Ann A. ", "email": "o@x.org" }))).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(calls(&log), ["index", "bib", "db"]);
+        assert_eq!(v["changed"], json!([{ "key": "Otherauthor_2098", "folder": "2098_Otherauthor_second_paper" }]));
+        // only the authors line changed: the comment and the CRLF line ends are kept
+        assert_eq!(read(&root, SECOND), second.replace("authors: [Otherauthor A.]   # keep me", "authors: [Other Ann A.]   # keep me"));
+        assert_eq!((read(&root, FIRST), read(&root, THIRD)), (first.clone(), third));
+        assert!(!has_author(&v, "Otherauthor A.") && has_author(&v, "Other Ann A."));
+        let a = &v["author"];
+        assert_eq!((a["name"].as_str(), a["orcid"].as_str(), a["orcid_source"].as_str(), a["email"].as_str(), a["count"].as_u64()), (Some("Other Ann A."), Some(ORCID_A), Some("crossref"), Some("o@x.org"), Some(1)));
+        let toml = read(&root, "authors.toml");
+        assert!(toml.contains("[\"Other Ann A.\"]") && !toml.contains("[\"Otherauthor A.\"]"), "{toml}");
+        let sql = read(&root, "records.sql");
+        assert!(sql.contains("INSERT INTO paper_authors (paper, author, position) VALUES ('Otherauthor_2098', 'Other Ann A.', 1);"), "{sql}");
+        assert!(!sql.contains("'Otherauthor A.'"));
+
+        // a name in the first card only
+        let (st, v) = send(&root, "PUT", "/api/authors/Example%20B.", Some(json!({ "name": "Example Bea B." }))).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(read(&root, FIRST), first.replace("authors: [Testauthor A., Example B.]", "authors: [Testauthor A., Example Bea B.]"));
+        // an unused entry of authors.toml moves without touching a card, with a `db` rebuild only
+        std::fs::write(root.join("authors.toml"), format!("{}\n[\"Ghost G.\"]\nemail = \"g@x.org\"\n", read(&root, "authors.toml"))).unwrap();
+        let n = calls(&log).len();
+        let (st, v) = send(&root, "PUT", "/api/authors/Ghost%20G.", Some(json!({ "name": "Ghost Gh." }))).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(&calls(&log)[n..], ["db"]);
+        assert_eq!(v["changed"], json!([]));
+        assert_eq!((v["author"]["used"].as_bool(), v["author"]["count"].as_u64()), (Some(false), Some(0)));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_rename_onto_an_existing_author_needs_a_merge_which_fills_the_empty_fields() {
+        let root = authors_fixture("authors-merge");
+        std::fs::write(
+            root.join("authors.toml"),
+            format!(
+                "[\"Otherauthor A.\"]\norcid = \"{ORCID_A}\"\norcid_source = \"crossref\"\naffiliation = \"Univ. A\"\naffiliation_source = \"openalex\"\n\n\
+                 [\"Third A.\"]\nfull_name = \"Third, Tim\"\naffiliation = \"Univ. B\"\naffiliation_source = \"manual\"\nemail = \"t@x.org\"\n"
+            ),
+        )
+        .unwrap();
+        let before = snapshot(&root);
+        let url = "/api/authors/Third%20A.";
+        // no `merge: true`: 409 with the preview, nothing written
+        let (st, v) = send(&root, "PUT", url, Some(json!({ "name": "Otherauthor A." }))).await;
+        assert_eq!(st, StatusCode::CONFLICT, "{v}");
+        let m = &v["merge"];
+        assert_eq!((m["from"].as_str(), m["into"].as_str(), m["can_merge"].as_bool()), (Some("Third A."), Some("Otherauthor A."), Some(true)));
+        assert_eq!(m["conflicts"], json!([]));
+        assert_eq!(m["cards"], json!([{ "key": "Third_2097", "folder": "2097_Third_third_paper" }]));
+        let field = |f: &str| m["fields"].as_array().unwrap().iter().find(|x| x["field"] == f).unwrap().clone();
+        assert_eq!(field("orcid"), json!({ "field": "orcid", "from": "", "into": ORCID_A, "result": ORCID_A }));
+        assert_eq!(field("affiliation")["result"], "Univ. A");
+        assert_eq!(field("email")["result"], "t@x.org");
+        assert_eq!(field("full_name")["result"], "Third, Tim");
+        assert_eq!(snapshot(&root), before);
+
+        // confirmed: the target's non-empty fields win, its empty ones are filled
+        let (st, v) = send(&root, "PUT", url, Some(json!({ "name": "Otherauthor A.", "merge": true }))).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        let a = &v["author"];
+        assert_eq!(a["name"], "Otherauthor A.");
+        assert_eq!((a["orcid"].as_str(), a["orcid_source"].as_str()), (Some(ORCID_A), Some("crossref")));
+        assert_eq!((a["affiliation"].as_str(), a["affiliation_source"].as_str()), (Some("Univ. A"), Some("openalex")));
+        assert_eq!((a["email"].as_str(), a["full_name"].as_str(), a["count"].as_u64()), (Some("t@x.org"), Some("Third, Tim"), Some(2)));
+        assert!(!has_author(&v, "Third A."));
+        assert_eq!(read(&root, THIRD), before[3].clone().map(|b| String::from_utf8(b).unwrap().replace("authors: [Third A.]", "authors: [Otherauthor A.]")).unwrap());
+        assert!(!read(&root, "authors.toml").contains("Third A."));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_merge_is_refused_for_different_orcids_or_emails_whatever_the_request_says() {
+        for (what, a, b) in [
+            ("orcid", format!("orcid = \"{ORCID_A}\"\norcid_source = \"manual\""), format!("orcid = \"{ORCID_B}\"\norcid_source = \"manual\"")),
+            ("email", "email = \"a@x.org\"".to_string(), "email = \"b@x.org\"".to_string()),
+        ] {
+            let root = authors_fixture(&format!("authors-merge-refused-{what}"));
+            std::fs::write(root.join("authors.toml"), format!("[\"Otherauthor A.\"]\n{a}\n\n[\"Third A.\"]\n{b}\n")).unwrap();
+            let before = snapshot(&root);
+            for merge in [false, true] {
+                let (st, v) = send(&root, "PUT", "/api/authors/Third%20A.", Some(json!({ "name": "Otherauthor A.", "merge": merge }))).await;
+                assert_eq!(st, StatusCode::CONFLICT, "{what} {merge}");
+                assert_eq!(v["merge"]["can_merge"], false);
+                assert_eq!(v["merge"]["conflicts"][0]["field"], what);
+                assert!(v["error"].as_str().unwrap().contains(what));
+            }
+            assert_eq!(snapshot(&root), before);
+            let _ = std::fs::remove_dir_all(&root);
+        }
+        // the same ORCID on both is no conflict
+        let root = authors_fixture("authors-merge-same-orcid");
+        std::fs::write(
+            root.join("authors.toml"),
+            format!("[\"Otherauthor A.\"]\norcid = \"{ORCID_A}\"\n\n[\"Third A.\"]\norcid = \"{ORCID_A}\"\n"),
+        )
+        .unwrap();
+        let (st, _) = send(&root, "PUT", "/api/authors/Third%20A.", Some(json!({ "name": "Otherauthor A.", "merge": true }))).await;
+        assert_eq!(st, StatusCode::OK);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn an_author_entry_is_deleted_unless_a_card_uses_the_name() {
+        let root = authors_fixture("authors-delete");
+        std::fs::write(
+            root.join("authors.toml"),
+            "[\"Ghost G.\"]\nemail = \"g@x.org\"\n\n[\"Third A.\"]\nemail = \"t@x.org\"\n",
+        )
+        .unwrap();
+        let v = get_json(app(root.clone()), "/api/authors").await;
+        assert_eq!(author(&v, "Ghost G.")["used"], false);
+        assert_eq!(author(&v, "Ghost G.")["count"], 0);
+        assert_eq!(author(&v, "Ghost G.")["papers"], json!([]));
+        assert_eq!(author(&v, "Third A.")["used"], true);
+        let before = snapshot(&root);
+        let (st, v) = send(&root, "DELETE", "/api/authors/Third%20A.", None).await;
+        assert_eq!(st, StatusCode::CONFLICT, "{v}");
+        assert!(v["error"].as_str().unwrap().contains("used by 1 paper"));
+        let (st, _) = send(&root, "DELETE", "/api/authors/Nobody%20N.", None).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        assert_eq!(snapshot(&root), before);
+
+        let (st, v) = send(&root, "DELETE", "/api/authors/Ghost%20G.", None).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert!(!has_author(&v, "Ghost G.") && has_author(&v, "Third A."));
+        assert!(v["author"].is_null());
+        let toml = read(&root, "authors.toml");
+        assert!(!toml.contains("Ghost") && toml.contains("Third A."));
+        // a name no card lists and no entry holds
+        let (st, _) = send(&root, "DELETE", "/api/authors/Ghost%20G.", None).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_failed_rebuild_puts_authors_toml_the_cards_and_the_database_back() {
+        let root = authors_fixture("authors-fail");
+        std::fs::write(
+            root.join("authors.toml"),
+            format!("[\"Ghost G.\"]\nemail = \"g@x.org\"\n\n[\"Otherauthor A.\"]\norcid = \"{ORCID_A}\"\n"),
+        )
+        .unwrap();
+        // a database to put back
+        let out = std::process::Command::new("python").args(["tools/base/build.py", "db"]).arg(&root).current_dir(&root).output().unwrap();
+        assert!(out.status.success());
+        let before = snapshot(&root);
+        assert!(before[6].is_some() && before[7].is_some());
+        // the failing step is the last one (`db`), after the cards and authors.toml were written
+        std::fs::write(
+            root.join("tools/base/build.py"),
+            "import sys\nsys.exit(3 if sys.argv[1] == 'db' else 0)\n",
+        )
+        .unwrap();
+        for (method, url, body) in [
+            ("PUT", "/api/authors/Testauthor%20A.", Some(json!({ "email": "t@x.org" }))),
+            ("PUT", "/api/authors/Otherauthor%20A.", Some(json!({ "name": "Other Ann A." }))),
+            ("PUT", "/api/authors/Third%20A.", Some(json!({ "name": "Otherauthor A.", "merge": true }))),
+            ("DELETE", "/api/authors/Ghost%20G.", None),
+            ("POST", "/api/authors/accept", Some(json!({ "proposals": [{ "name": "Third A.", "field": "orcid", "proposed": ORCID_B, "source": "crossref" }] }))),
+        ] {
+            let (st, v) = send(&root, method, url, body).await;
+            assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR, "{method} {url} {v}");
+            assert!(v["error"].as_str().unwrap().contains("put back"), "{v}");
+            assert_eq!(snapshot(&root), before, "{method} {url}");
+        }
+        // a first write that creates authors.toml removes it again
+        std::fs::remove_file(root.join("authors.toml")).unwrap();
+        let before = snapshot(&root);
+        let (st, _) = send(&root, "PUT", "/api/authors/Testauthor%20A.", Some(json!({ "email": "t@x.org" }))).await;
+        assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(!root.join("authors.toml").exists());
+        assert_eq!(snapshot(&root), before);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn author_edits_are_refused_while_an_ingest_run_is_live_or_authors_toml_is_malformed() {
+        let root = authors_fixture("authors-lock");
+        std::fs::write(root.join("authors.toml"), "[\"Third A.\"]\nemail = \"t@x.org\"\n").unwrap();
+        std::fs::create_dir_all(root.join(".scratch/dashboard")).unwrap();
+        std::fs::write(root.join(".scratch/dashboard/ingest.lock"), "").unwrap();
+        let before = snapshot(&root);
+        let (st, _) = send(&root, "PUT", "/api/authors/Third%20A.", Some(json!({ "email": "n@x.org" }))).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        let (st, _) = send(&root, "DELETE", "/api/authors/Ghost%20G.", None).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        assert_eq!(snapshot(&root), before);
+        std::fs::remove_file(root.join(".scratch/dashboard/ingest.lock")).unwrap();
+        for bad in ["[\"Third A.\"]\nemail = 3\n", "[\"Third A.\"]\nphone = \"1\"\n", "not toml [", "\"Third A.\" = \"x\"\n"] {
+            std::fs::write(root.join("authors.toml"), bad).unwrap();
+            let (st, v) = send(&root, "PUT", "/api/authors/Third%20A.", Some(json!({ "email": "n@x.org" }))).await;
+            assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{bad}: {v}");
+            assert_eq!(read(&root, "authors.toml"), bad);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn fetch_runs_authors_py_and_returns_its_json() {
+        let root = authors_fixture("authors-fetch");
+        // a stand-in for authors.py: it echoes its arguments as a fetch result (the real one needs the network)
+        std::fs::write(
+            root.join("tools/base/authors.py"),
+            "import sys, json\nprint(json.dumps({'proposals': [], 'conflicts': [], 'errors': [{'doi': 'x', 'message': ' '.join(sys.argv[1:])}]}))\n",
+        )
+        .unwrap();
+        let (st, v) = send(&root, "POST", "/api/authors/fetch", None).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(v["proposals"], json!([]));
+        assert_eq!(v["errors"][0]["message"], format!("fetch --json --root {}", root.display()));
+        let (st, v) = send(&root, "POST", "/api/authors/fetch", Some(json!({ "author": "Cui J." }))).await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(v["errors"][0]["message"].as_str().unwrap().ends_with("--author Cui J."), "{v}");
+        let (st, _) = send(&root, "POST", "/api/authors/fetch", Some(json!({ "author": "Cui J.", "x": 1 }))).await;
+        assert!(st.is_client_error());
+        // a script that fails, or prints no JSON
+        std::fs::write(root.join("tools/base/authors.py"), "import sys\nprint('ERROR boom')\nsys.exit(1)\n").unwrap();
+        let (st, v) = send(&root, "POST", "/api/authors/fetch", None).await;
+        assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(v["error"].as_str().unwrap().contains("ERROR boom"));
+        std::fs::write(root.join("tools/base/authors.py"), "print('hello')\n").unwrap();
+        let (st, _) = send(&root, "POST", "/api/authors/fetch", None).await;
+        assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
+        // fetch writes nothing
+        assert!(!root.join("authors.toml").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn accepted_proposals_are_written_with_their_source_and_bad_ones_refuse_the_whole_batch() {
+        let root = authors_fixture("authors-accept");
+        let log = log_build_calls(&root);
+        let row = |name: &str, field: &str, proposed: &str, source: &str| {
+            json!({ "name": name, "field": field, "proposed": proposed, "source": source, "current": null, "paper": "X_1" })
+        };
+        let before = snapshot(&root);
+        for rows in [
+            vec![row("Third A.", "orcid", "0000-0002-1825-0098", "crossref")],
+            vec![row("Third A.", "email", "t@x.org", "crossref")],
+            vec![row("Nobody N.", "orcid", ORCID_A, "crossref")],
+            vec![row("Third A.", "orcid", ORCID_A, "somewhere")],
+            vec![row("Third A.", "affiliation", "", "openalex")],
+            vec![row("Third A.", "orcid", ORCID_A, "crossref"), row("Third A.", "orcid", ORCID_B, "openalex")],
+            vec![row("Third A.", "affiliation", "Univ. B, FR", "openalex"), row("Testauthor A.", "orcid", "x", "crossref")],
+            vec![],
+        ] {
+            let (st, v) = send(&root, "POST", "/api/authors/accept", Some(json!({ "proposals": rows }))).await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "{rows:?} {v}");
+            assert!(v["problems"].as_object().is_some_and(|p| !p.is_empty()));
+        }
+        assert_eq!(snapshot(&root), before);
+        assert!(calls(&log).is_empty());
+
+        let (st, v) = send(
+            &root,
+            "POST",
+            "/api/authors/accept",
+            Some(json!({ "proposals": [
+                row("Third A.", "orcid", ORCID_A, "crossref"),
+                row("Third A.", "affiliation", "Univ. B, FR", "openalex"),
+                row("Third A.", "full_name", "Third, Tim", "openalex"),
+                row("Testauthor A.", "orcid", ORCID_B, "openalex"),
+            ] })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(calls(&log), ["db"]);
+        let t = author(&v, "Third A.");
+        assert_eq!((t["orcid"].as_str(), t["orcid_source"].as_str()), (Some(ORCID_A), Some("crossref")));
+        assert_eq!((t["affiliation"].as_str(), t["affiliation_source"].as_str()), (Some("Univ. B, FR"), Some("openalex")));
+        assert_eq!(t["full_name"], "Third, Tim");
+        assert_eq!(author(&v, "Testauthor A.")["orcid_source"], "openalex");
+        // a later proposal replaces the value and its source
+        let (st, v) = send(&root, "POST", "/api/authors/accept", Some(json!({ "proposals": [row("Third A.", "orcid", ORCID_B, "crossref")] }))).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(author(&v, "Third A.")["orcid"], ORCID_B);
+        let sql = read(&root, "records.sql");
+        assert!(sql.contains(&format!("VALUES ('Third A.', 'Third, Tim', '{ORCID_B}', 'Univ. B, FR', NULL);")), "{sql}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn check_py_passes_after_author_saves_renames_merges_and_deletes() {
+        let root = authors_fixture("authors-check");
+        let run = |args: &[&str]| {
+            let out = std::process::Command::new("python").args(args).arg(&root).current_dir(&root).output().unwrap();
+            (out.status.success(), String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr))
+        };
+        for what in ["index", "bib", "db"] {
+            assert!(run(&["tools/base/build.py", what]).0, "build.py {what}");
+        }
+        let check = || run(&["tools/base/check.py"]);
+        let (ok, text) = check();
+        assert!(ok, "check.py fails on the fixture before the edits: {text}");
+        let (st, _) = send(&root, "PUT", "/api/authors/Testauthor%20A.", Some(json!({ "orcid": ORCID_A, "email": "t@x.org", "affiliation": "Univ. T" }))).await;
+        assert_eq!(st, StatusCode::OK);
+        let (ok, text) = check();
+        assert!(ok, "{text}");
+        let (st, _) = send(&root, "PUT", "/api/authors/Third%20A.", Some(json!({ "name": "Third Tim A.", "full_name": "Third, Tim" }))).await;
+        assert_eq!(st, StatusCode::OK);
+        let (st, _) = send(&root, "PUT", "/api/authors/Otherauthor%20A.", Some(json!({ "name": "Third Tim A.", "merge": true }))).await;
+        assert_eq!(st, StatusCode::OK);
+        let (ok, text) = check();
+        assert!(ok, "{text}");
+        let (st, _) = send(&root, "PUT", "/api/authors/Example%20B.", Some(json!({ "email": "e@x.org" }))).await;
+        assert_eq!(st, StatusCode::OK);
+        // a rename moves the details with the name
+        let (st, _) = send(&root, "PUT", "/api/authors/Testauthor%20A.", Some(json!({ "name": "Testauthor Alice A." }))).await;
+        assert_eq!(st, StatusCode::OK);
+        let (ok, text) = check();
+        assert!(ok, "{text}");
+        std::fs::write(root.join("authors.toml"), format!("{}\n[\"Ghost G.\"]\nemail = \"g@x.org\"\n", read(&root, "authors.toml"))).unwrap();
+        let (st, _) = send(&root, "DELETE", "/api/authors/Ghost%20G.", None).await;
+        assert_eq!(st, StatusCode::OK);
+        let (ok, text) = check();
+        assert!(ok, "{text}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     fn put_selection(names: &[&str]) -> Request<Body> {
         Request::put("/api/tasks/selection")
             .header("content-type", "application/json")

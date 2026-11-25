@@ -1,0 +1,30 @@
+{
+ "message": {
+  "author": [
+   {
+    "given": "Flore",
+    "family": "Chappuis",
+    "ORCID": null,
+    "affiliation": []
+   },
+   {
+    "given": "Hoang Ngoc",
+    "family": "Tran",
+    "ORCID": null,
+    "affiliation": []
+   },
+   {
+    "given": "Patrik Gonçalves",
+    "family": "Jorge",
+    "ORCID": null,
+    "affiliation": []
+   },
+   {
+    "given": "Sara A.",
+    "family": "Zein",
+    "ORCID": null,
+    "affiliation": []
+   }
+  ]
+ }
+}

@@ -23,7 +23,8 @@ gone) that cannot see ambiguity. A paper's records.yaml (see records.py) must pa
 schema v2: every record id unique and made of the card key, the record type and a number, every
 `page` (and `verified` page) one of the .lite.md's page markers (the SI text's, for a `source: si` record).
 A digitised record (one with a `figure`) needs its file in the paper's `digitised/` folder (a WebPlotDigitizer
-export, see digitise.py) and a point of that file matching its value and condition (relative tolerance 1e-6). Every ROOT/tasks/*.md except README.md is a
+export, see digitise.py) and a point of that file matching its value and condition (relative tolerance 1e-6). ROOT/authors.toml (authors.py) must be valid TOML with known fields, normalised names, a checksummed ORCID,
+a known source and a well-shaped e-mail; an entry no card lists is a WARNING line, not a failure. Every ROOT/tasks/*.md except README.md is a
 task and must follow the format in tasks/README.md; likewise ROOT/issues/*.md
 (issues/README.md). Every ROOT/synthesis/*.md except README.md is a synthesis page; each `[@...]`
 citation must follow synthesis/README.md (record IDs exist, unverified records are marked, PDF pages
@@ -473,6 +474,21 @@ def records_db_errors(root):
     return [Failure(e, None, "generated") for e in errors]
 
 
+def authors_problems(root):
+    """([error Failure], [warning]) for ROOT/authors.toml (format in authors.py): a malformed file or a
+    value that breaks a rule is an error; an entry no card lists is only a warning. A base without the
+    file has neither."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import authors
+    import build
+    try:
+        details = authors.load(root)
+    except ValueError as e:
+        return [Failure(str(e), None, "authors")], []
+    errors, warnings = authors.validate(details, {n for _, row in build.card_authors(root) for n, _ in row})
+    return [Failure(e, None, "authors") for e in errors], warnings
+
+
 def synthesis_errors(root, cards):
     """Errors for the synthesis pages (ROOT/synthesis/*.md except README.md; format in synthesis/README.md).
     `cards` maps each card key to its paper folder. A page is named <TOPIC>_<slug>.md and has `topic:` and
@@ -619,6 +635,7 @@ def check(root):
     errors.extend(task_errors(root))
     errors.extend(issue_errors(root))
     errors.extend(generated_errors(root))
+    errors.extend(authors_problems(root)[0])
     errors.extend(records_db_errors(root))
     errors.extend(synthesis_errors(root, {k: c.parent for k, c in keys.items()}))
     for rel in tracked_files(root):
@@ -713,6 +730,9 @@ def main(argv):
             print(f"FAILED: no paper folder is new since {rev}")
             return 1
         errors, n = [e for e in errors if getattr(e, "paper", None) in new], len(new)
+    if paper is None and rev is None:
+        for w in authors_problems(root)[1]:
+            print(f"WARNING {w}")
     for e in errors:
         print(f"ERROR {e}")
     if errors:

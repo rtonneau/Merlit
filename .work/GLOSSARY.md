@@ -60,7 +60,7 @@ A record whose value was read off a figure curve with WebPlotDigitizer. Its `fig
 _Avoid_: estimated value, curve record
 
 **Dashboard**:
-The local web app (Rust backend, Svelte frontend, bound to 127.0.0.1) for viewing the base; it writes only a Ruling on an Issue, the task Selection, uploaded PDFs, Ingest runs, card metadata and the Tag list with the `tags:` line of the cards a tag rename or removal touches (each then rebuilds INDEX.md and library.bib, without committing).
+The local web app (Rust backend, Svelte frontend, bound to 127.0.0.1) for viewing the base; it writes only a Ruling on an Issue, the task Selection, uploaded PDFs, Ingest runs, card metadata, the Tag list with the `tags:` line of the cards a tag rename or removal touches, and Author details in `authors.toml` with the `authors:` line of the cards an author rename touches (each then rebuilds INDEX.md, library.bib or records.sql as needed, without committing).
 _Avoid_: UI, front end, viewer
 
 **Ruling**:
@@ -92,9 +92,17 @@ The tracked `tags.toml` at the repository root: every tag a card may use, each w
 _Avoid_: tag vocabulary, allowed tags section
 
 **Author entry**:
-One author as the base knows them: the card's "Surname I." form as identity (one entry per distinct normalised name, no merging of variants), with the full name from library.bib when known, stored in the generated `authors` table of records.sqlite and listed in the Dashboard's Authors view.
+One author as the base knows them: the card's "Surname I." form as identity (one entry per distinct normalised name, no merging of variants), with its Author details (the full name from authors.toml, else from library.bib), stored in the generated `authors` table of records.sqlite and listed in the Dashboard's Authors view.
 _Avoid_: contributor, person
 
 **Base citation**:
 A reference in one paper's bibliography that resolves to another paper of the base (same DOI, else the same normalised title); shown as an internal link in the Bibliography tab and in the cited paper's "Cited by in base" list.
 _Avoid_: internal reference, cross-reference
+
+**Author details**:
+The optional facts the base keeps about an Author entry in the tracked `authors.toml` (full name override, ORCID, one affiliation, e-mail), edited in the Dashboard Authors view or proposed by an Author fetch.
+_Avoid_: author profile, author metadata
+
+**Author fetch**:
+A Dashboard lookup of a paper's DOI on OpenAlex and Crossref that proposes ORCID, affiliation and full name for its Author entries; nothing is written until the user accepts the proposals.
+_Avoid_: sync, import

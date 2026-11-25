@@ -3,6 +3,7 @@
   import PdfPage from './PdfPage.svelte';
   import TextScroll from './TextScroll.svelte';
   import { tagTitle } from './tagInfo.svelte.js';
+  import { authorTitle, loadAuthorInfo } from './authorInfo.svelte.js';
   import { Marked } from 'marked';
 
   // card.md rendered as Markdown; raw HTML in it is shown as text, never injected.
@@ -49,6 +50,10 @@
       seen.get(c.folder).ns.push(c.n);
     }
     return [...seen.values()];
+  });
+
+  $effect(() => {
+    loadAuthorInfo();
   });
 
   $effect(() => {
@@ -243,7 +248,7 @@
           {#each detail.paper.authors as a, i}<button
               type="button"
               class="cursor-pointer hover:text-indigo-700 hover:underline dark:hover:text-indigo-300"
-              title="Show the papers of {a}"
+              title={authorTitle(a, `Show the papers of ${a}`)}
               onclick={() => onfilter({ author: a })}>{a}{i < detail.paper.authors.length - 1 ? ',' : ''}</button>{/each}
         </p>
       {/if}

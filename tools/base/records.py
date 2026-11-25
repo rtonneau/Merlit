@@ -611,7 +611,10 @@ CREATE TABLE conditions (
 );
 CREATE TABLE authors (
   name TEXT PRIMARY KEY,
-  full_name TEXT
+  full_name TEXT,
+  orcid TEXT,
+  affiliation TEXT,
+  email TEXT
 );
 CREATE TABLE paper_authors (
   paper TEXT NOT NULL,
@@ -647,11 +650,16 @@ def _record_rows(docs):
     return out
 
 
-def build_db(docs, authors=()):
+AUTHOR_COLUMNS = ("name", "full_name", "orcid", "affiliation", "email")
+
+
+def build_db(docs, authors=(), details=None):
     """An in-memory, VACUUMed sqlite3 connection holding the records of docs = [(paper key, doc)]
     (each doc parsed and valid) and the authors of authors = [(paper key, [(name, full name or None)])],
     names in card order. Rows go in sorted order, so the file is the same for the same input.
-    An author whose full name differs between papers keeps the longest, then the alphabetically first."""
+    An author whose full name differs between papers keeps the longest, then the alphabetically first.
+    details = {name: {field: text}} (authors.toml, see authors.py) adds orcid, affiliation and email to the
+    authors table, and its full_name overrides the derived one; a name no card lists gets no row."""
     conn = sqlite3.connect(":memory:")
     conn.execute("PRAGMA page_size = 4096")
     conn.executescript(DB_SCHEMA)
@@ -667,7 +675,11 @@ def build_db(docs, authors=()):
     for _, names in authors:
         for name, _ in names:
             full.setdefault(name, None)
-    conn.executemany("INSERT INTO authors VALUES (?, ?)", sorted(full.items()))
+    details = details or {}
+    conn.executemany("INSERT INTO authors VALUES (?, ?, ?, ?, ?)",
+                     [(name, details.get(name, {}).get("full_name") or derived, details.get(name, {}).get("orcid"),
+                       details.get(name, {}).get("affiliation"), details.get(name, {}).get("email"))
+                      for name, derived in sorted(full.items())])
     conn.executemany("INSERT INTO paper_authors VALUES (?, ?, ?)",
                      sorted((paper, name, i) for paper, names in authors for i, (name, _) in enumerate(names, 1)))
     conn.commit()
@@ -698,7 +710,7 @@ def dump_sql(conn):
     for table, _ in CHILD_TABLES:
         queries.append((table, CHILD_COLUMNS, f"SELECT {', '.join('c.' + c for c in CHILD_COLUMNS)} FROM {table} c "
                                               f"JOIN records r ON r.id = c.record_id ORDER BY {_ORDER}, c.name"))
-    queries += [("authors", ("name", "full_name"), "SELECT name, full_name FROM authors ORDER BY name"),
+    queries += [("authors", AUTHOR_COLUMNS, f"SELECT {', '.join(AUTHOR_COLUMNS)} FROM authors ORDER BY name"),
                 ("paper_authors", ("paper", "author", "position"),
                  "SELECT paper, author, position FROM paper_authors ORDER BY paper, position")]
     for table, columns, query in queries:

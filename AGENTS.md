@@ -30,6 +30,7 @@ synthesis/                    living pages, one per research question (see Synth
 tasks/                        agent task files (frontmatter + prompt); format in tasks/README.md
 issues/                       problems agents file for the user to rule on; format in issues/README.md
 library.bib                   BibTeX of the papers in this base, one entry per paper
+authors.toml                  author details: full name, ORCID, affiliation, e-mail (see Authors)
 records.sqlite                all records.yaml as a SQLite database (generated, binary)
 records.sql                   the same database as sorted SQL text (generated)
 ```
@@ -127,7 +128,7 @@ bibliography), not the paper itself; use them to follow a citation trail.
 
 Agents write only these: `card.md` (including its `## Known issues` section),
 a paper's `corrections.yaml` and `records.yaml`, its `digitised/` folder (only through
-`python tools/base/digitise.py`, see Records), and `notes/`.
+`python tools/base/digitise.py`, see Records), `authors.toml` (see Authors), and `notes/`.
 `INDEX.md` and `library.bib` are generated from the cards: never edit them by
 hand. After changing a card, run `python tools/base/build.py index` and
 `python tools/base/build.py bib`; `tools/base/check.py` fails when either
@@ -244,11 +245,12 @@ docstring of `tools/base/records.py`; stdlib parser, a strict YAML subset):
 `k`, `g`, `energy`, `amount` of a record: `record_id`, `name`, `value`, `unit`) and `conditions` (the
 condition quantities, same columns). Two more tables come from the cards, not from the records:
 `authors` (`name` = an author as the card writes it, "Surname I.", trimmed and with inner whitespace
-collapsed, variants never merged; `full_name` = the library.bib name "Surname, Given" when the bib author
-at the same position has the card author's surname, else NULL; when two papers give different full names
-the longest wins, then the alphabetically first) and `paper_authors` (`paper` = card key, `author`, `position`,
+collapsed, variants never merged; `full_name` = the `full_name` of its `authors.toml` entry when set, else the
+library.bib name "Surname, Given" when the bib author at the same position has the card author's surname, else
+NULL; when two papers give different full names the longest wins, then the alphabetically first; `orcid`,
+`affiliation`, `email` = the `authors.toml` values, else NULL) and `paper_authors` (`paper` = card key, `author`, `position`,
 1-based, card order). Because `build.py db` also reads the cards and library.bib, re-run it after a card's
-authors change or after `build.py bib`. Rows are sorted by paper, type, number (authors by name,
+authors change, after `build.py bib` or after an `authors.toml` change. Rows are sorted by paper, type, number (authors by name,
 paper_authors by paper, position); there are no
 timestamps, so two runs write the same bytes. `records.sql` is a text dump written by an ordered
 writer in `records.py` (the schema, then one INSERT per row) and gives readable diffs. Query
@@ -310,6 +312,28 @@ This folder is not a Geant4 project: the user's global Geant4 C++ and
 The tag list is `tags.toml` (a `[tags]` table, `name = "description"`). Use only
 tags from it in cards and `INDEX.md`; add a new tag there (by hand or in the
 Dashboard Tags view) before using it.
+
+## Authors
+
+`authors.toml` at the repository root holds what the base knows about an author beyond the
+cards (ADR 0004): one `["Surname I."]` table per author, keyed by the name exactly as the cards
+write it, with optional `full_name`, `orcid`, `orcid_source`, `affiliation`, `affiliation_source`
+and `email`. A source is `crossref`, `openalex` or `manual`. Each author has one affiliation, not
+one per paper. Format and rules: the `tools/base/authors.py` docstring.
+
+- Agents may add or correct an entry, e.g. an ORCID or e-mail printed on the paper's first page
+  (source `manual`). Keep the file's layout (entries sorted by name, fields in the documented
+  order); `authors.dump` writes it. Then run `python tools/base/build.py db`.
+- `check.py` fails on malformed TOML, an unknown field, a name that is not normalised, an ORCID
+  with a wrong form or checksum, an unknown source or a malformed e-mail. An entry no card uses
+  is only a warning.
+- `python tools/base/authors.py fetch [--author NAME] [--json]` proposes ORCID, affiliation and
+  full name from OpenAlex and Crossref, looked up by each card's DOI (only DOIs are sent). It
+  writes nothing: a Crossref ORCID wins over an OpenAlex one, the affiliation comes from the
+  author's most recent paper, and different ORCIDs for one name are reported as a conflict.
+  OpenAlex ORCIDs can come from automatic matching, so check one before relying on it.
+- The Dashboard Authors view edits entries, renames or merges names (rewriting the cards'
+  `authors:` lines) and reviews fetch proposals before writing them.
 
 ## Glossary
 
