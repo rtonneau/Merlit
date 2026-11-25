@@ -1,6 +1,11 @@
 <script>
   // One paper: card, the text of the current page and the PDF page, side by side.
   import PdfPage from './PdfPage.svelte';
+  import { Marked } from 'marked';
+
+  // card.md rendered as Markdown; raw HTML in it is shown as text, never injected.
+  const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const md = new Marked({ gfm: true, renderer: { html: (tok) => esc(tok.text) } });
 
   let { folder, page: startPage = 1, si: startSi = false, onclose } = $props();
 
@@ -11,7 +16,7 @@
   let total = $state(null); // PDF page count, known once the PDF is loaded
   let text = $state(null); // { page, text } or null when the page has no text
   let textFailure = $state('');
-  let tab = $state('text'); // 'text' | 'card'
+  let tab = $state('card'); // 'card' | 'text'
   let pdfcraftMsg = $state('');
   let pdfcraftErr = $state('');
   let goto = $state('');
@@ -131,12 +136,12 @@
   <div class="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
     <section class="card p-4">
       <div class="mb-3 flex rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800 w-fit">
-        <button class="{tabBtn} {tab === 'text' ? 'bg-white shadow-sm dark:bg-slate-600 dark:text-slate-50' : 'text-slate-500 dark:text-slate-400'}" onclick={() => (tab = 'text')}>Text</button>
         <button class="{tabBtn} {tab === 'card' ? 'bg-white shadow-sm dark:bg-slate-600 dark:text-slate-50' : 'text-slate-500 dark:text-slate-400'}" onclick={() => (tab = 'card')}>Card</button>
+        <button class="{tabBtn} {tab === 'text' ? 'bg-white shadow-sm dark:bg-slate-600 dark:text-slate-50' : 'text-slate-500 dark:text-slate-400'}" onclick={() => (tab = 'text')}>Text</button>
       </div>
       {#if tab === 'card'}
         <small class="font-mono">card.md</small>
-        <pre class="text max-h-[75vh]">{detail.card}</pre>
+        <div class="md max-h-[80vh] overflow-auto">{@html md.parse(detail.card)}</div>
       {:else}
         <small class="font-mono">{(si ? detail.si_file : detail.lite_file) ?? 'no text file'}</small>
         {#if textFailure}
