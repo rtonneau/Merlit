@@ -485,6 +485,66 @@ async fn accept_authors(State(st): State<AppState>, Json(body): Json<AcceptBody>
     author_write(st, move |root, b, live| authors::accept(root, b, live, &body.proposals)).await
 }
 
+// ---- API keys (ADR 0005): kept by tools/base/apikeys.py in the OS keyring, never sent back ----
+
+/// The keys `apikeys.py` knows (its `KEYS`); any other name is a 404.
+const API_KEYS: [&str; 2] = ["openalex", "crossref"];
+
+/// Run `apikeys.py <args>` (with `input` on stdin when given) and return its JSON; an error text
+/// never holds `input`.
+async fn apikeys_call(st: AppState, args: Vec<String>, input: Option<String>) -> Response {
+    let secret = input.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        let b = builder_of(&st);
+        let out = match &input {
+            Some(v) => b.run_sibling_input("apikeys.py", &st.root, &args, v),
+            None => b.run_sibling("apikeys.py", &st.root, &args),
+        }?;
+        serde_json::from_str::<Value>(&out).map_err(|e| format!("apikeys.py printed no JSON: {e}"))
+    })
+    .await;
+    let redact = |m: String| match secret.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(s) => m.replace(s, "***"),
+        None => m,
+    };
+    match res {
+        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err(m)) => error(StatusCode::INTERNAL_SERVER_ERROR, redact(m)),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+/// Which API keys are set and where from (`env` or `keyring`); never a value.
+async fn list_keys(State(st): State<AppState>) -> Response {
+    apikeys_call(st, vec!["status".into(), "--json".into()], None).await
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeyBody {
+    value: String,
+}
+
+/// Store an API key in the OS keyring (the value goes to apikeys.py on stdin) and return its status.
+async fn set_key(State(st): State<AppState>, UrlPath(name): UrlPath<String>, Json(body): Json<KeyBody>) -> Response {
+    if !API_KEYS.contains(&name.as_str()) {
+        return error(StatusCode::NOT_FOUND, format!("unknown API key {name}"));
+    }
+    let value = body.value.trim().to_string();
+    if value.is_empty() {
+        return error(StatusCode::UNPROCESSABLE_ENTITY, "the key is empty");
+    }
+    apikeys_call(st, vec!["set".into(), name], Some(value)).await
+}
+
+/// Remove an API key from the OS keyring and return its status.
+async fn clear_key(State(st): State<AppState>, UrlPath(name): UrlPath<String>) -> Response {
+    if !API_KEYS.contains(&name.as_str()) {
+        return error(StatusCode::NOT_FOUND, format!("unknown API key {name}"));
+    }
+    apikeys_call(st, vec!["clear".into(), name], None).await
+}
+
 /// The tag list with, for each tag, its description and the cards that use it.
 async fn list_tags(State(st): State<AppState>) -> Response {
     let root = st.root.clone();
@@ -936,6 +996,8 @@ fn router(
         .route("/api/ingest/status", get(ingest_status))
         .route("/api/pdf/{folder}", get(get_pdf))
         .route("/api/settings", get(get_settings).put(save_settings))
+        .route("/api/keys", get(list_keys))
+        .route("/api/keys/{name}", put(set_key).delete(clear_key))
         .fallback(static_handler)
         .with_state(AppState {
             root: Arc::new(root),
@@ -2143,6 +2205,43 @@ flash = \"only\"
             assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{bad}: {v}");
             assert_eq!(read(&root, "authors.toml"), bad);
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn api_keys_run_apikeys_py_with_the_value_on_stdin() {
+        let root = authors_fixture("api-keys");
+        // a stand-in for apikeys.py: it echoes its arguments and whether stdin held the value
+        std::fs::write(
+            root.join("tools/base/apikeys.py"),
+            "import sys, json\nargs = sys.argv[1:]\ndata = sys.stdin.read() if args[0] == 'set' else ''\n\
+             print(json.dumps({'args': args, 'stdin_ok': data == 's3cret-k'}))\n",
+        )
+        .unwrap();
+        let (st, v) = send(&root, "GET", "/api/keys", None).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(v["args"], json!(["status", "--json"]));
+        let (st, v) = send(&root, "PUT", "/api/keys/openalex", Some(json!({ "value": "  s3cret-k " }))).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(v, json!({ "args": ["set", "openalex"], "stdin_ok": true })); // never in argv
+        let (st, v) = send(&root, "DELETE", "/api/keys/crossref", None).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(v["args"], json!(["clear", "crossref"]));
+        // unknown name, empty value, extra field
+        let (st, _) = send(&root, "PUT", "/api/keys/mistral", Some(json!({ "value": "x" }))).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        let (st, _) = send(&root, "DELETE", "/api/keys/nope", None).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        let (st, _) = send(&root, "PUT", "/api/keys/openalex", Some(json!({ "value": "  " }))).await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+        let (st, _) = send(&root, "PUT", "/api/keys/openalex", Some(json!({ "value": "x", "y": 1 }))).await;
+        assert!(st.is_client_error());
+        // a failing script that echoes the value: the error text never holds it
+        std::fs::write(root.join("tools/base/apikeys.py"), "import sys\nprint('bad ' + sys.stdin.read(), file=sys.stderr)\nsys.exit(1)\n").unwrap();
+        let (st, v) = send(&root, "PUT", "/api/keys/openalex", Some(json!({ "value": "s3cret-k" }))).await;
+        assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
+        let msg = v["error"].as_str().unwrap();
+        assert!(msg.contains("bad ***") && !msg.contains("s3cret-k"), "{msg}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
