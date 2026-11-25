@@ -1,0 +1,324 @@
+//! Ingest runs (glossary): the Library's "Add papers". The scan is `scan.py --json`; an upload
+//! saves PDFs loose in `papers/` (or in a paper folder, as its supplement); Start writes the
+//! run's status file (`.scratch/dashboard/ingest-<stamp>.json`, format: the docstring of
+//! `tools/base/ingest.py`) and launches `ingest.py run` detached. The Dashboard never ingests
+//! itself: it reads the status file the launcher and its agents update.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde::Serialize;
+use serde_json::{json, Value};
+
+use crate::issues::safe_name;
+use crate::tasks::{self, BatchSlot, Launcher};
+
+const STATE_DIR: &str = ".scratch/dashboard";
+const LOCK_NAME: &str = "ingest.lock";
+pub const SCAN_SCRIPT: &str = ".claude/skills/ingest-papers/scan.py";
+/// Most bytes of the run log the Library receives.
+const LOG_TAIL_BYTES: u64 = 16 * 1024;
+/// Most bytes of one uploaded PDF (Mistral's own limit is 50 MiB; scan.py flags those).
+pub const MAX_UPLOAD_BYTES: usize = 200 * 1024 * 1024;
+
+#[derive(Debug, PartialEq)]
+pub enum IngestError {
+    /// The request cannot be honoured (bad name, not a PDF, nothing chosen): 422.
+    Invalid(String),
+    /// A run or a Batch is live, or the file exists: 409.
+    Conflict(String),
+    Io(String),
+}
+
+/// The scan table: `python -I scan.py --json --root <root>`.
+pub fn scan(root: &Path, python: &str) -> Result<Value, IngestError> {
+    let out = Command::new(python)
+        .arg("-I")
+        .arg(root.join(SCAN_SCRIPT))
+        .arg("--json")
+        .arg("--root")
+        .arg(root)
+        .current_dir(root)
+        .output()
+        .map_err(|e| IngestError::Io(format!("cannot run {python}: {e}")))?;
+    if !out.status.success() {
+        return Err(IngestError::Io(format!(
+            "scan.py failed: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )));
+    }
+    serde_json::from_slice(&out.stdout).map_err(|e| IngestError::Io(format!("scan.py printed no JSON: {e}")))
+}
+
+/// A file name kept to letters, digits, `.`, `-`, `_` and spaces, ending in `.pdf`.
+pub fn clean_name(name: &str) -> Result<String, IngestError> {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or("").trim();
+    let cleaned: String = base
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ') { c } else { '_' })
+        .collect();
+    let cleaned = cleaned.trim_start_matches('.').trim().to_string();
+    if !cleaned.to_ascii_lowercase().ends_with(".pdf") || cleaned.len() <= 4 {
+        return Err(IngestError::Invalid(format!("{name}: only .pdf files can be added")));
+    }
+    if cleaned.len() > 150 {
+        return Err(IngestError::Invalid(format!("{name}: the file name is too long (150 characters at most)")));
+    }
+    Ok(cleaned)
+}
+
+/// Save one uploaded PDF as `papers/<name>` (a new paper) or `papers/<folder>/<name>` (a
+/// supplement of that paper); never overwrites. Returns the path relative to the root.
+pub fn save_upload(root: &Path, name: &str, bytes: &[u8], supplement_of: Option<&str>) -> Result<String, IngestError> {
+    let name = clean_name(name)?;
+    if !bytes.starts_with(b"%PDF") {
+        return Err(IngestError::Invalid(format!("{name} is not a PDF (no %PDF header)")));
+    }
+    let rel = match supplement_of.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(folder) => {
+            if !safe_name(folder) || !root.join("papers").join(folder).join("card.md").is_file() {
+                return Err(IngestError::Invalid(format!("no paper folder {folder}")));
+            }
+            format!("papers/{folder}/{name}")
+        }
+        None => format!("papers/{name}"),
+    };
+    let path = root.join(&rel);
+    let mut f = fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            IngestError::Conflict(format!("{rel} exists already"))
+        } else {
+            IngestError::Io(format!("cannot write {rel}: {e}"))
+        }
+    })?;
+    use std::io::Write;
+    if let Err(e) = f.write_all(bytes) {
+        drop(f);
+        let _ = fs::remove_file(&path);
+        return Err(IngestError::Io(format!("cannot write {rel}: {e}")));
+    }
+    Ok(rel)
+}
+
+/// One queued entry for a chosen PDF (same rules as `ingest.py`'s `entry_for`).
+fn entry(root: &Path, pdf: &str) -> Result<Value, IngestError> {
+    let parts: Vec<&str> = pdf.split('/').collect();
+    let ok = parts.first() == Some(&"papers")
+        && (parts.len() == 2 || parts.len() == 3)
+        && parts[1..].iter().all(|p| safe_name(p))
+        && pdf.to_ascii_lowercase().ends_with(".pdf");
+    if !ok {
+        return Err(IngestError::Invalid(format!("{pdf}: not a loose PDF or supplement under papers/")));
+    }
+    if !root.join(pdf).is_file() {
+        return Err(IngestError::Invalid(format!("{pdf}: no such file (scan again)")));
+    }
+    let si = parts.len() == 3;
+    Ok(json!({
+        "pdf": pdf, "kind": if si { "si" } else { "paper" }, "target": if si { Some(parts[1]) } else { None },
+        "state": "queued", "step": "", "folder": if si { Some(parts[1]) } else { None }, "error": null,
+    }))
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Started {
+    /// The status file, relative to the root.
+    pub status: String,
+    pub warnings: Vec<String>,
+}
+
+/// Write the status file of the chosen PDFs and launch `<launcher> run <status> --budget B`.
+/// Refused while an Ingest run or a Batch started from this server is live, or while the
+/// launcher's lock file exists.
+pub fn start(
+    root: &Path,
+    launcher: &Launcher,
+    pdfs: &[String],
+    budget: f64,
+    ingest: &BatchSlot,
+    batch: &BatchSlot,
+    stamp: &str,
+) -> Result<Started, IngestError> {
+    if pdfs.is_empty() {
+        return Err(IngestError::Invalid("no PDF is selected".into()));
+    }
+    if tasks::slot_alive(ingest) {
+        return Err(IngestError::Conflict("an Ingest run is live; wait for it to end".into()));
+    }
+    if tasks::slot_alive(batch) {
+        return Err(IngestError::Conflict("a Batch started from this dashboard is running; wait for it to end".into()));
+    }
+    let lock = root.join(STATE_DIR).join(LOCK_NAME);
+    if lock.is_file() {
+        return Err(IngestError::Conflict(format!(
+            "{STATE_DIR}/{LOCK_NAME} exists: an Ingest run is live (started elsewhere). If none is, delete that file."
+        )));
+    }
+    let entries = pdfs.iter().map(|p| entry(root, p)).collect::<Result<Vec<_>, _>>()?;
+    let rel = format!("{STATE_DIR}/ingest-{stamp}.json");
+    let log = format!("{STATE_DIR}/ingest-{stamp}.log");
+    if root.join(&rel).exists() {
+        return Err(IngestError::Conflict(format!("{rel} exists already")));
+    }
+    let status = json!({
+        "started": chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string(),
+        "pid": null, "budget": budget, "log": log, "entries": entries, "final": null,
+    });
+    fs::create_dir_all(root.join(STATE_DIR)).map_err(|e| IngestError::Io(e.to_string()))?;
+    fs::write(root.join(&rel), serde_json::to_vec_pretty(&status).unwrap())
+        .map_err(|e| IngestError::Io(format!("cannot write {rel}: {e}")))?;
+    let mut args = launcher.args.clone();
+    args.extend(["run".into(), rel.clone(), "--budget".into(), format!("{budget}")]);
+    let (child, warning) = tasks::spawn_detached_args(root, &launcher.program, &args, &root.join(&log))
+        .map_err(|e| IngestError::Io(format!("the launcher did not start: {e}")))?;
+    *ingest.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
+    Ok(Started { status: rel, warnings: warning.into_iter().collect() })
+}
+
+/// The newest status file, or None.
+fn latest(root: &Path) -> Option<PathBuf> {
+    let mut files: Vec<PathBuf> = fs::read_dir(root.join(STATE_DIR))
+        .ok()?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("ingest-") && n.ends_with(".json"))
+        })
+        .collect();
+    files.sort();
+    files.pop()
+}
+
+fn tail(path: &Path) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = fs::File::open(path) else { return String::new() };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let _ = f.seek(SeekFrom::Start(len.saturating_sub(LOG_TAIL_BYTES)));
+    let mut buf = Vec::new();
+    let _ = f.read_to_end(&mut buf);
+    let text = String::from_utf8_lossy(&buf).into_owned();
+    if len > LOG_TAIL_BYTES {
+        text.split_once('\n').map(|(_, t)| t.to_string()).unwrap_or(text)
+    } else {
+        text
+    }
+}
+
+/// The newest run: its status file, whether it is live, and the log tail. An entry still
+/// queued or processing in a run that is not live is shown as `interrupted`.
+/// `live`: the launcher this server started runs, or (none started here) the lock file exists.
+pub fn status(root: &Path, ingest: &BatchSlot) -> Value {
+    let Some(path) = latest(root) else { return json!({ "run": null }) };
+    let mut run: Value = match fs::read(&path).map(|b| serde_json::from_slice::<Value>(&b)) {
+        Ok(Ok(v)) => v,
+        Ok(Err(e)) => return json!({ "run": null, "error": format!("{}: {e}", path.display()) }),
+        Err(e) => return json!({ "run": null, "error": format!("{}: {e}", path.display()) }),
+    };
+    let started_here = ingest.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+    let live = if started_here { tasks::slot_alive(ingest) } else { root.join(STATE_DIR).join(LOCK_NAME).is_file() };
+    if !live {
+        if let Some(entries) = run.get_mut("entries").and_then(Value::as_array_mut) {
+            for e in entries {
+                if matches!(e.get("state").and_then(Value::as_str), Some("queued" | "processing")) {
+                    e["state"] = json!("interrupted");
+                }
+            }
+        }
+    }
+    let log = run.get("log").and_then(Value::as_str).map(|l| tail(&root.join(l))).unwrap_or_default();
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    json!({ "run": run, "file": format!("{STATE_DIR}/{name}"), "live": live, "log": log })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("literarthur-ingest-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("papers/2020_Old_paper")).unwrap();
+        fs::write(d.join("papers/2020_Old_paper/card.md"), "---\nkey: Old_2020\n---\n").unwrap();
+        d
+    }
+
+    #[test]
+    fn upload_names_are_cleaned_and_never_overwrite() {
+        let root = tmp("upload");
+        assert_eq!(clean_name(r"C:\x\My paper (2024).PDF").unwrap(), "My paper _2024_.PDF");
+        assert_eq!(clean_name("../../evil.pdf").unwrap(), "evil.pdf");
+        assert!(matches!(clean_name("notes.txt"), Err(IngestError::Invalid(_))));
+        assert!(matches!(clean_name(".pdf"), Err(IngestError::Invalid(_))));
+        assert_eq!(save_upload(&root, "a.pdf", b"%PDF-1.7 x", None).unwrap(), "papers/a.pdf");
+        assert!(matches!(save_upload(&root, "a.pdf", b"%PDF-1.7 y", None), Err(IngestError::Conflict(_))));
+        assert_eq!(fs::read(root.join("papers/a.pdf")).unwrap(), b"%PDF-1.7 x");
+        assert!(matches!(save_upload(&root, "b.pdf", b"<html>", None), Err(IngestError::Invalid(_))));
+        assert_eq!(
+            save_upload(&root, "si.pdf", b"%PDF", Some("2020_Old_paper")).unwrap(),
+            "papers/2020_Old_paper/si.pdf"
+        );
+        assert!(matches!(save_upload(&root, "si.pdf", b"%PDF", Some("..")), Err(IngestError::Invalid(_))));
+        assert!(matches!(save_upload(&root, "si.pdf", b"%PDF", Some("Nope")), Err(IngestError::Invalid(_))));
+    }
+
+    fn stub(root: &Path) -> Launcher {
+        let script = root.join("stub.py");
+        fs::write(&script, "import sys, time\nprint('stub', ' '.join(sys.argv[1:]), flush=True)\ntime.sleep(3)\n").unwrap();
+        Launcher { program: "python".into(), args: vec![script.display().to_string()] }
+    }
+
+    #[test]
+    fn start_writes_the_status_file_and_refuses_a_second_run() {
+        let root = tmp("start");
+        fs::write(root.join("papers/a.pdf"), b"%PDF").unwrap();
+        fs::write(root.join("papers/2020_Old_paper/s.pdf"), b"%PDF").unwrap();
+        let (ingest, batch) = (Mutex::new(None), Mutex::new(None));
+        let l = stub(&root);
+        let pdfs = vec!["papers/a.pdf".to_string(), "papers/2020_Old_paper/s.pdf".to_string()];
+        assert!(matches!(start(&root, &l, &[], 3.0, &ingest, &batch, "t0"), Err(IngestError::Invalid(_))));
+        assert!(matches!(
+            start(&root, &l, &["papers/../x.pdf".into()], 3.0, &ingest, &batch, "t0"),
+            Err(IngestError::Invalid(_))
+        ));
+        let s = start(&root, &l, &pdfs, 2.5, &ingest, &batch, "t1").unwrap();
+        assert_eq!(s.status, ".scratch/dashboard/ingest-t1.json");
+        let v: Value = serde_json::from_slice(&fs::read(root.join(&s.status)).unwrap()).unwrap();
+        assert_eq!(v["entries"][0]["kind"], "paper");
+        assert_eq!(v["entries"][1]["target"], "2020_Old_paper");
+        assert_eq!(v["budget"], 2.5);
+        assert!(matches!(start(&root, &l, &pdfs, 3.0, &ingest, &batch, "t2"), Err(IngestError::Conflict(_))));
+        let st = status(&root, &ingest);
+        assert_eq!(st["live"], true);
+        assert_eq!(st["run"]["entries"][0]["state"], "queued");
+        // the stub ends without touching the file: its unfinished entries read as interrupted
+        for _ in 0..100 {
+            if !tasks::slot_alive(&ingest) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let st = status(&root, &ingest);
+        assert_eq!(st["live"], false);
+        assert_eq!(st["run"]["entries"][1]["state"], "interrupted");
+        assert!(st["log"].as_str().unwrap().contains("run .scratch/dashboard/ingest-t1.json --budget 2.5"));
+    }
+
+    #[test]
+    fn a_lock_file_or_a_live_batch_refuses_start() {
+        let root = tmp("lock");
+        fs::write(root.join("papers/a.pdf"), b"%PDF").unwrap();
+        let (ingest, batch) = (Mutex::new(None), Mutex::new(None));
+        let l = stub(&root);
+        let pdfs = vec!["papers/a.pdf".to_string()];
+        fs::create_dir_all(root.join(STATE_DIR)).unwrap();
+        fs::write(root.join(STATE_DIR).join(LOCK_NAME), "1").unwrap();
+        assert!(matches!(start(&root, &l, &pdfs, 3.0, &ingest, &batch, "a"), Err(IngestError::Conflict(_))));
+        fs::remove_file(root.join(STATE_DIR).join(LOCK_NAME)).unwrap();
+        let child = Command::new("python").args(["-c", "import time; time.sleep(3)"]).spawn().unwrap();
+        *batch.lock().unwrap() = Some(child);
+        assert!(matches!(start(&root, &l, &pdfs, 3.0, &ingest, &batch, "a"), Err(IngestError::Conflict(_))));
+        assert_eq!(status(&root, &ingest), json!({ "run": null }));
+    }
+}

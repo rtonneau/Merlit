@@ -1,4 +1,5 @@
 mod frontmatter;
+mod ingest;
 mod issues;
 mod papers;
 mod search;
@@ -12,7 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use axum::{
     body::Body,
-    extract::{Path as UrlPath, State},
+    extract::{DefaultBodyLimit, Multipart, Path as UrlPath, State},
     http::{header, StatusCode, Uri},
     response::{IntoResponse, Response},
     routing::{get, post, put},
@@ -39,6 +40,16 @@ struct Args {
     /// is appended. Default: the CLI's launcher.
     #[arg(long, default_value = "python tools/base/tasks.py run")]
     launcher: String,
+    /// Command "Add papers" runs from the repository root, split on white space; `run <status>
+    /// --budget B` is appended. Its program also runs scan.py. Default: the CLI's ingest launcher.
+    #[arg(long, default_value = "python tools/base/ingest.py")]
+    ingest_launcher: String,
+}
+
+/// The Ingest run launcher the tests' app uses (never started by them).
+#[cfg(test)]
+fn ingest_cli() -> tasks::Launcher {
+    tasks::Launcher { program: "python".into(), args: vec!["tools/base/ingest.py".into()] }
 }
 
 #[derive(Clone)]
@@ -52,6 +63,10 @@ struct AppState {
     launcher: Arc<tasks::Launcher>,
     /// The launcher this server started last: a second Start is refused while it is alive.
     batch: Arc<tasks::BatchSlot>,
+    /// What "Add papers" runs (`python tools/base/ingest.py`; `run <status> --budget B` is appended).
+    ingest_launcher: Arc<tasks::Launcher>,
+    /// The Ingest run launcher this server started last.
+    ingest: Arc<tasks::BatchSlot>,
     /// Serialises ruling saves and task Selection / Start.
     write_lock: Arc<Mutex<()>>,
 }
@@ -184,6 +199,9 @@ struct StartBody {
 }
 
 async fn start_tasks(State(st): State<AppState>, Json(body): Json<StartBody>) -> Response {
+    if tasks::slot_alive(&st.ingest) {
+        return error(StatusCode::CONFLICT, "an Ingest run is live; start the Batch when it ends");
+    }
     let root = st.root.clone();
     let lock = st.write_lock.clone();
     let launcher = st.launcher.clone();
@@ -201,6 +219,96 @@ async fn start_tasks(State(st): State<AppState>, Json(body): Json<StartBody>) ->
         Ok(Err(tasks::StartError::Io(m))) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
+}
+
+fn ingest_error(e: ingest::IngestError) -> Response {
+    match e {
+        ingest::IngestError::Invalid(m) => error(StatusCode::UNPROCESSABLE_ENTITY, m),
+        ingest::IngestError::Conflict(m) => error(StatusCode::CONFLICT, m),
+        ingest::IngestError::Io(m) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
+    }
+}
+
+/// The scan table of loose PDFs and supplements, with the per-PDF agent budget.
+async fn ingest_scan(State(st): State<AppState>) -> Response {
+    let root = st.root.clone();
+    let python = st.ingest_launcher.program.clone();
+    let budget = settings::load(&st.root, &st.machine).map(|s| s.ingest_budget()).unwrap_or(settings::DEFAULT_INGEST_BUDGET);
+    match tokio::task::spawn_blocking(move || ingest::scan(&root, &python)).await {
+        Ok(Ok(mut v)) => {
+            v["budget"] = json!(budget);
+            Json(v).into_response()
+        }
+        Ok(Err(e)) => ingest_error(e),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+/// Multipart: `supplement_of` (optional, a paper folder) then one or more `file` parts.
+/// Each file is saved or refused on its own: `{saved: [path], errors: [{name, error}]}`.
+async fn ingest_upload(State(st): State<AppState>, mut form: Multipart) -> Response {
+    let mut target: Option<String> = None;
+    let mut saved = Vec::new();
+    let mut errors = Vec::new();
+    loop {
+        let field = match form.next_field().await {
+            Ok(Some(f)) => f,
+            Ok(None) => break,
+            Err(e) => return error(StatusCode::BAD_REQUEST, e.to_string()),
+        };
+        let name = field.name().unwrap_or("").to_string();
+        let file_name = field.file_name().map(str::to_string);
+        let bytes = match field.bytes().await {
+            Ok(b) => b,
+            Err(e) => return error(StatusCode::BAD_REQUEST, e.to_string()),
+        };
+        if name == "supplement_of" {
+            target = Some(String::from_utf8_lossy(&bytes).trim().to_string()).filter(|s| !s.is_empty());
+            continue;
+        }
+        let Some(file_name) = file_name else { continue };
+        let _guard = st.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        match ingest::save_upload(&st.root, &file_name, &bytes, target.as_deref()) {
+            Ok(rel) => saved.push(rel),
+            Err(ingest::IngestError::Invalid(m) | ingest::IngestError::Conflict(m) | ingest::IngestError::Io(m)) => {
+                errors.push(json!({ "name": file_name, "error": m }))
+            }
+        }
+    }
+    Json(json!({ "saved": saved, "errors": errors })).into_response()
+}
+
+#[derive(serde::Deserialize)]
+struct IngestStartBody {
+    pdfs: Vec<String>,
+}
+
+async fn ingest_start(State(st): State<AppState>, Json(body): Json<IngestStartBody>) -> Response {
+    let budget = match settings::load(&st.root, &st.machine) {
+        Ok(s) => s.ingest_budget(),
+        Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    };
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+    let st2 = st.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        let _guard = st2.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        ingest::start(&st2.root, &st2.ingest_launcher, &body.pdfs, budget, &st2.ingest, &st2.batch, &stamp)
+    })
+    .await;
+    match res {
+        Ok(Ok(started)) => Json(started).into_response(),
+        Ok(Err(e)) => ingest_error(e),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+/// The newest Ingest run: its status file, whether it is live, and its log tail.
+async fn ingest_status(State(st): State<AppState>) -> Json<Value> {
+    let st2 = st.clone();
+    let v = tokio::task::spawn_blocking(move || ingest::status(&st2.root, &st2.ingest))
+        .await
+        .unwrap_or_else(|e| json!({ "run": null, "error": e.to_string() }));
+    Json(v)
 }
 
 /// The end of the newest batch log (`log` is null when no batch was started from here).
@@ -484,7 +592,7 @@ fn app_with_launcher(root: PathBuf, pdf_root: Option<PathBuf>, launcher: tasks::
         settings::save(&root, TEST_MACHINE, &s).expect("write test settings");
     }
     let index = Arc::new(search::SearchIndex::build(&root));
-    router(root, TEST_MACHINE.into(), index, launcher, TEST_PORT)
+    router(root, TEST_MACHINE.into(), index, launcher, ingest_cli(), TEST_PORT)
 }
 
 /// Is `host` (a `Host` header, or the authority of an `Origin`) this server: a loopback
@@ -532,6 +640,7 @@ fn router(
     machine: String,
     index: Arc<search::SearchIndex>,
     launcher: tasks::Launcher,
+    ingest_launcher: tasks::Launcher,
     port: u16,
 ) -> Router {
     Router::new()
@@ -550,6 +659,13 @@ fn router(
         .route("/api/tasks/selection", put(save_selection))
         .route("/api/tasks/start", post(start_tasks))
         .route("/api/tasks/log", get(batch_log))
+        .route("/api/ingest/scan", get(ingest_scan))
+        .route(
+            "/api/ingest/upload",
+            post(ingest_upload).layer(DefaultBodyLimit::max(ingest::MAX_UPLOAD_BYTES)),
+        )
+        .route("/api/ingest/start", post(ingest_start))
+        .route("/api/ingest/status", get(ingest_status))
         .route("/api/pdf/{folder}", get(get_pdf))
         .route("/api/settings", get(get_settings).put(save_settings))
         .fallback(static_handler)
@@ -559,6 +675,8 @@ fn router(
             search: index,
             launcher: Arc::new(launcher),
             batch: Arc::new(Mutex::new(None)),
+            ingest_launcher: Arc::new(ingest_launcher),
+            ingest: Arc::new(Mutex::new(None)),
             write_lock: Arc::new(Mutex::new(())),
         })
         .layer(axum::middleware::from_fn_with_state(port, guard_origin))
@@ -613,7 +731,11 @@ async fn main() {
         eprintln!("--launcher is empty");
         std::process::exit(2);
     };
-    let router = router(root, settings::machine_name(), index, launcher, args.port);
+    let Some(ingest_launcher) = tasks::Launcher::parse(&args.ingest_launcher) else {
+        eprintln!("--ingest-launcher is empty");
+        std::process::exit(2);
+    };
+    let router = router(root, settings::machine_name(), index, launcher, ingest_launcher, args.port);
     axum::serve(listener, router).await.expect("server");
 }
 

@@ -47,6 +47,23 @@ the machine settings).
   `POST /api/papers/<folder>/pdfcraft` with `{"si": bool}` is the same with `viewer: "pdfcraft"`.
 - `GET /api/pdf/<folder>?si=true` streams the supplement, `not_to_use/<folder>.si.pdf`.
 
+## Add papers (Ingest runs)
+
+The Library's **Add papers** panel scans for loose `papers/*.pdf` and supplements (PDFs inside a paper folder),
+uploads PDFs from the browser (several at once, as new papers or as the supplement of a paper), and starts an
+Ingest run on the ticked rows: the server writes `.scratch/dashboard/ingest-<stamp>.json` and launches
+`python tools/base/ingest.py run <status> --budget <ingest_budget_usd>` detached (`--ingest-launcher` overrides the
+command), which runs one headless `/ingest-papers` agent per PDF, then index, bib, db and check once. Nothing is
+committed. A run is refused while another run or a Batch started from this server is live, or while
+`.scratch/dashboard/ingest.lock` exists; a Batch is refused while a run is live.
+
+- `GET /api/ingest/scan` (`scan.py --json`: `rate`, `papers`, `supplements`, `backfill`; plus `budget`).
+- `POST /api/ingest/upload`, multipart: an optional `supplement_of` field (a paper folder), then `file` parts; each is
+  saved under a cleaned name, never overwriting (`saved`: paths, `errors`: `name`, `error`).
+- `POST /api/ingest/start` with `{"pdfs": ["papers/x.pdf", ...]}` (`status`, `warnings`; 409 while live).
+- `GET /api/ingest/status` (`run`: the newest status file, entries left `queued` / `processing` by a run that is no
+  longer live read `interrupted`; `live`; `log`: its tail).
+
 The nav shows `Issues (N)` (open issues; red when one is a `severity: error`, the default, green otherwise) and
 `Tasks N` (queued tasks, amber when N > 0), refreshed every 10 s.
 
@@ -64,7 +81,7 @@ saves a ruling: `status: open` becomes `decided` and a `## Decision` section is 
 ## Machine settings
 
 `env/<MACHINE>/settings.toml` (MACHINE = `COMPUTERNAME` upper-cased; one tracked file per desktop, ADR 0002)
-holds `pdf_store`, `pdfcraft_exe`, `default_ocr_cap`, the optional `theme` (`system` | `light` | `dark`; absent means
+holds `pdf_store`, `pdfcraft_exe`, `default_ocr_cap`, `ingest_budget_usd` (USD per PDF for an Ingest run's agent, default 3, 0 < x ≤ 100), the optional `theme` (`system` | `light` | `dark`; absent means
 `system`), `viewers` (extra "Open with" entries, `[[viewers]]` tables with `name` and `exe`) and `last_viewer`. It is read on every request, so an edit applies without
 a restart. The Settings view (gear icon) edits it; nothing is committed.
 

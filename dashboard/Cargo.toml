@@ -5,7 +5,7 @@ edition = "2021"
 description = "Local dashboard for the LiterArthur knowledge base"
 
 [dependencies]
-axum = "0.8"
+axum = { version = "0.8", features = ["multipart"] }
 clap = { version = "4", features = ["derive"] }
 rust-embed = "8"
 mime_guess = "2"

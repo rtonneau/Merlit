@@ -7,6 +7,7 @@
 
   let current = $state('Library');
   let root = $state('');
+  let home = $state(0); // bumped by the Library button: closes an open paper
   let issues = $state(null); // { open, errors } or null while unknown
   let queued = $state(null);
 
@@ -50,6 +51,7 @@
   });
 
   function go(view) {
+    if (view === 'Library') home++;
     current = view;
     refreshCounts();
   }
@@ -108,7 +110,7 @@
   <main class="mx-auto max-w-[110rem] px-6 py-6">
     <h1 class="mb-4">{current}</h1>
     {#if current === 'Library'}
-      <Library />
+      <Library {home} />
     {:else if current === 'Issues'}
       <Issues onchange={refreshCounts} />
     {:else if current === 'Tasks'}

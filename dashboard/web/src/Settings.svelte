@@ -2,7 +2,7 @@
   import { applyTheme } from './theme.js';
   // This desktop's machine settings, env/<MACHINE>/settings.toml (ADR 0002).
   let view = $state(null); // { machine, file, settings, problems, default_pdfcraft }
-  let form = $state({ pdf_store: '', pdfcraft_exe: '', default_ocr_cap: 0, theme: 'system', viewers: [] });
+  let form = $state({ pdf_store: '', pdfcraft_exe: '', default_ocr_cap: 0, ingest_budget_usd: 3, theme: 'system', viewers: [] });
   let failure = $state('');
   let saving = $state(false);
   let saveError = $state('');
@@ -14,6 +14,7 @@
       pdf_store: v.settings.pdf_store ?? '',
       pdfcraft_exe: v.settings.pdfcraft_exe ?? '',
       default_ocr_cap: v.settings.default_ocr_cap ?? 0,
+      ingest_budget_usd: v.settings.ingest_budget_usd ?? 3,
       theme: v.settings.theme ?? 'system',
       viewers: (v.settings.viewers ?? []).map((x) => ({ ...x })),
     };
@@ -41,6 +42,7 @@
           pdf_store: form.pdf_store,
           pdfcraft_exe: form.pdfcraft_exe,
           default_ocr_cap: Math.max(0, Math.floor(Number(form.default_ocr_cap) || 0)),
+          ingest_budget_usd: Number(form.ingest_budget_usd) || 3,
           theme: form.theme,
           viewers: form.viewers,
         }),
@@ -104,6 +106,12 @@
         <span class="font-medium text-slate-800 dark:text-slate-100">Default OCR page cap</span>
         <input type="number" min="0" step="1" class="w-28" bind:value={form.default_ocr_cap} />
         <small>Pre-fills the Tasks view. 0 spends no Mistral credits.</small>
+      </div>
+      <div class="flex flex-col gap-1.5">
+        <span class="font-medium text-slate-800 dark:text-slate-100">Ingest agent budget (USD per PDF)</span>
+        <input type="number" min="0.1" max="100" step="0.5" class="w-28" bind:value={form.ingest_budget_usd} />
+        <small>Most the headless ingest agent may spend on one PDF (Library, Add papers), on top of the OCR cost.</small>
+        {#if view.problems.ingest_budget_usd}<p class="err">{view.problems.ingest_budget_usd}</p>{/if}
       </div>
       <div class="flex flex-col gap-1.5">
         <span class="font-medium text-slate-800 dark:text-slate-100">Theme</span>
