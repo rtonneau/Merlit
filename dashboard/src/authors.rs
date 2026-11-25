@@ -413,13 +413,33 @@ mod tests {
         };
         let mut want: Vec<(String, Option<String>)> = vec![];
         for line in sql.lines() {
-            let Some(rest) = line.strip_prefix("INSERT INTO authors (name, full_name) VALUES (") else {
+            // columns: name, full_name, orcid, affiliation, email (only the first two are compared here)
+            let Some(rest) = line.strip_prefix("INSERT INTO authors (name, full_name, orcid, affiliation, email) VALUES (") else {
                 continue;
             };
             let rest = rest.strip_suffix(");").unwrap();
-            // the name is quoted and may hold `'` (doubled); the full name follows `', `
-            let (name, full) = rest.split_once("', ").unwrap();
-            want.push((unq(&format!("{name}'")).unwrap(), unq(full)));
+            // the name is quoted and may hold `'` (doubled); the full name follows `', `,
+            // and is itself followed by `, ` and the orcid literal (NULL or quoted)
+            let (name, rest) = rest.split_once("', ").unwrap();
+            let full = if let Some(quoted) = rest.strip_prefix('\'') {
+                // scan to the closing quote (a doubled `''` is an escaped quote)
+                let b = quoted.as_bytes();
+                let mut i = 0;
+                loop {
+                    if b[i] == b'\'' {
+                        if b.get(i + 1) == Some(&b'\'') {
+                            i += 2;
+                            continue;
+                        }
+                        break;
+                    }
+                    i += 1;
+                }
+                format!("'{}'", &quoted[..i])
+            } else {
+                rest.split(", ").next().unwrap().to_string()
+            };
+            want.push((unq(&format!("{name}'")).unwrap(), unq(&full)));
         }
         assert!(want.len() > 50, "only {} authors in records.sql", want.len());
         let got: Vec<(String, Option<String>)> = list(&root).into_iter().map(|a| (a.name, a.full_name)).collect();
