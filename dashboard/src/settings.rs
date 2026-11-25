@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 pub const ENV_DIR: &str = "env";
 pub const FILE_NAME: &str = "settings.toml";
+pub const DEFAULT_INGEST_BUDGET: f64 = 3.0;
 pub const DEFAULT_PDFCRAFT: &str = r"C:\Program Files\ArtCraft\PdfCraft\pdfcraft.exe";
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -23,6 +24,9 @@ pub struct Settings {
     /// The Tasks view's OCR page cap pre-fill.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_ocr_cap: Option<u32>,
+    /// US dollars an Ingest run's agent may spend per PDF (`ingest.py run --budget`); absent: 3.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ingest_budget_usd: Option<f64>,
     /// The Dashboard colour theme: "system" | "light" | "dark"; absent means "system".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
@@ -61,6 +65,9 @@ impl Settings {
     }
     pub fn theme(&self) -> Option<&str> {
         Self::text(&self.theme)
+    }
+    pub fn ingest_budget(&self) -> f64 {
+        self.ingest_budget_usd.filter(|b| *b > 0.0).unwrap_or(DEFAULT_INGEST_BUDGET)
     }
     pub fn last_viewer(&self) -> Option<&str> {
         Self::text(&self.last_viewer)
@@ -118,6 +125,11 @@ pub fn validate(s: &Settings) -> Vec<(&'static str, String)> {
             out.push(("viewers", format!("{name}: {} is not a file", v.exe.trim())));
         }
     }
+    if let Some(b) = s.ingest_budget_usd {
+        if !(b > 0.0 && b <= 100.0) {
+            out.push(("ingest_budget_usd", format!("{b} is not between 0 and 100 USD")));
+        }
+    }
     if let Some(theme) = s.theme() {
         if !THEMES.contains(&theme) {
             out.push(("theme", format!("{theme} is not one of system, light, dark")));
@@ -132,6 +144,7 @@ pub fn save(root: &Path, machine: &str, s: &Settings) -> Result<(), String> {
         pdf_store: Settings::text(&s.pdf_store).map(String::from),
         pdfcraft_exe: Settings::text(&s.pdfcraft_exe).map(String::from),
         default_ocr_cap: s.default_ocr_cap,
+        ingest_budget_usd: s.ingest_budget_usd,
         theme: Settings::text(&s.theme).map(String::from),
         viewers: s
             .viewers
@@ -172,6 +185,7 @@ mod tests {
             pdf_store: Some(r"E:\Store with 'quote' é".into()),
             pdfcraft_exe: Some("  ".into()),
             default_ocr_cap: Some(5),
+            ingest_budget_usd: Some(2.5),
             theme: Some("dark".into()),
             viewers: vec![Viewer { name: " Acrobat ".into(), exe: r"C:\A\acro.exe".into() }],
             last_viewer: Some("Acrobat".into()),
@@ -181,6 +195,11 @@ mod tests {
         assert_eq!(back.pdf_store.as_deref(), Some(r"E:\Store with 'quote' é"));
         assert_eq!(back.pdfcraft_exe, None);
         assert_eq!(back.default_ocr_cap, Some(5));
+        assert_eq!(back.ingest_budget_usd, Some(2.5));
+        assert_eq!(back.ingest_budget(), 2.5);
+        assert_eq!(Settings::default().ingest_budget(), DEFAULT_INGEST_BUDGET);
+        let bad = Settings { ingest_budget_usd: Some(0.0), ..Default::default() };
+        assert!(validate(&bad).iter().any(|(k, _)| *k == "ingest_budget_usd"));
         assert_eq!(back.theme(), Some("dark"));
         assert_eq!(back.viewers, vec![Viewer { name: "Acrobat".into(), exe: r"C:\A\acro.exe".into() }]);
         assert_eq!(back.last_viewer(), Some("Acrobat"));

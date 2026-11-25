@@ -470,21 +470,11 @@ fn commit_paths(root: &Path, rels: &[String], names: &[String]) -> Result<Option
 }
 
 /// The launcher command, with stdout and stderr on `log` and no stdin.
-fn launcher_command(
-    root: &Path,
-    launcher: &Launcher,
-    date: &str,
-    ocr_cap: u32,
-    log: &fs::File,
-) -> Result<Command, String> {
+fn launcher_command(root: &Path, program: &str, args: &[String], log: &fs::File) -> Result<Command, String> {
     let out = log.try_clone().map_err(|e| e.to_string())?;
     let err = log.try_clone().map_err(|e| e.to_string())?;
-    let mut cmd = Command::new(&launcher.program);
-    cmd.args(&launcher.args)
-        .arg("--ocr-cap")
-        .arg(ocr_cap.to_string())
-        .arg("--date")
-        .arg(date)
+    let mut cmd = Command::new(program);
+    cmd.args(args)
         .current_dir(root)
         .env("PYTHONUNBUFFERED", "1")
         .stdin(Stdio::null())
@@ -493,7 +483,19 @@ fn launcher_command(
     Ok(cmd)
 }
 
-/// Run the launcher in `root`, detached from this process (it keeps running when the
+fn spawn_detached(
+    root: &Path,
+    launcher: &Launcher,
+    date: &str,
+    ocr_cap: u32,
+    log: &Path,
+) -> Result<(Child, Option<String>), String> {
+    let mut args = launcher.args.clone();
+    args.extend(["--ocr-cap".to_string(), ocr_cap.to_string(), "--date".to_string(), date.to_string()]);
+    spawn_detached_args(root, &launcher.program, &args, log)
+}
+
+/// Run `program args` in `root`, detached from this process (it keeps running when the
 /// Dashboard stops), stdout and stderr appended to `log`. Returns the child and, when
 /// something degraded, a warning.
 ///
@@ -502,20 +504,22 @@ fn launcher_command(
 /// a visible one), a new process group, and `CREATE_BREAKAWAY_FROM_JOB`: under `cargo run`,
 /// cargo's job object kills everything in it when the server stops. A job that forbids
 /// breakaway makes CreateProcess fail with access denied; the launcher is then started without
-/// it, and the warning says the batch will stop with the server.
-fn spawn_detached(
+/// it, and the warning says the run will stop with the server.
+pub fn spawn_detached_args(
     root: &Path,
-    launcher: &Launcher,
-    date: &str,
-    ocr_cap: u32,
+    program: &str,
+    args: &[String],
     log: &Path,
 ) -> Result<(Child, Option<String>), String> {
+    if let Some(dir) = log.parent() {
+        let _ = fs::create_dir_all(dir);
+    }
     let file = fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(log)
         .map_err(|e| format!("cannot open {}: {e}", log.display()))?;
-    let run_err = |e: std::io::Error| format!("cannot run `{}`: {e}", launcher.program);
+    let run_err = |e: std::io::Error| format!("cannot run `{program}`: {e}");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -524,16 +528,16 @@ fn spawn_detached(
         const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
         const ERROR_ACCESS_DENIED: i32 = 5;
         let base = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP;
-        let mut cmd = launcher_command(root, launcher, date, ocr_cap, &file)?;
+        let mut cmd = launcher_command(root, program, args, &file)?;
         match cmd.creation_flags(base | CREATE_BREAKAWAY_FROM_JOB).spawn() {
             Ok(child) => Ok((child, None)),
             Err(e) if e.raw_os_error() == Some(ERROR_ACCESS_DENIED) => {
-                let mut cmd = launcher_command(root, launcher, date, ocr_cap, &file)?;
+                let mut cmd = launcher_command(root, program, args, &file)?;
                 let child = cmd.creation_flags(base).spawn().map_err(run_err)?;
                 Ok((
                     child,
                     Some(
-                        "this server runs in a job object that forbids breakaway (started by `cargo run`?): the batch will stop when the server stops. Run the built binary to start batches."
+                        "this server runs in a job object that forbids breakaway (started by `cargo run`?): the run will stop when the server stops. Run the built binary instead."
                             .into(),
                     ),
                 ))
@@ -543,7 +547,7 @@ fn spawn_detached(
     }
     #[cfg(not(windows))]
     {
-        let mut cmd = launcher_command(root, launcher, date, ocr_cap, &file)?;
+        let mut cmd = launcher_command(root, program, args, &file)?;
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
@@ -551,6 +555,19 @@ fn spawn_detached(
         }
         let child = cmd.spawn().map_err(run_err)?;
         Ok((child, None))
+    }
+}
+
+/// True while the child this server started last is still running.
+pub fn slot_alive(slot: &BatchSlot) -> bool {
+    let mut last = slot.lock().unwrap_or_else(|e| e.into_inner());
+    match last.as_mut().map(|c| c.try_wait()) {
+        Some(Ok(None)) => true,
+        Some(_) => {
+            *last = None;
+            false
+        }
+        None => false,
     }
 }
 
