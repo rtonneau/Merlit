@@ -70,3 +70,11 @@ _Avoid_: answer, resolution
 **Selection**:
 The set of tasks the user ticked in the Dashboard, kept in a gitignored file under `.scratch/` until Start marks them `queued`, commits them and launches a Batch.
 _Avoid_: queue, picked tasks
+
+**Machine settings**:
+The tracked file `env/<COMPUTERNAME>/settings.toml` holding one desktop's PDF store path, PdfCraft executable path and default OCR cap; read by every tool, edited in the Dashboard's Settings view.
+_Avoid_: config, env file, environment variable
+
+**Severity**:
+An Issue's optional `severity` field, `error` (the default) or `warning`; only an open `error` turns the Dashboard's Issues button red.
+_Avoid_: priority, level
