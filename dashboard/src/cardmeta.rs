@@ -262,15 +262,22 @@ pub fn rewrite(doc: &str, changes: &[(String, Value)]) -> Result<String, String>
 /// is never dropped), keeping a trailing `# comment` and every other byte. Err when the card has
 /// no `tags:` line.
 pub fn rewrite_tags(doc: &str, tags: &[String]) -> Result<String, String> {
+    rewrite_list(doc, "tags", tags)
+}
+
+/// Rewrite only the `<field>:` line of `doc` as the inline list `[a, b]` (`[]` when empty: the
+/// line is never dropped), keeping a trailing `# comment` and every other byte. Err when the card
+/// has no such line.
+pub fn rewrite_list(doc: &str, field: &str, items: &[String]) -> Result<String, String> {
     let mut f = split_lines(doc)?;
-    let i = f.at("tags").ok_or("the card has no tags line")?;
+    let i = f.at(field).ok_or_else(|| format!("the card has no {field} line"))?;
     let old = f.lines[i].trim_end_matches(['\r', '\n']);
-    let value = old["tags:".len()..].trim_start();
+    let value = old[field.len() + 1..].trim_start();
     let tail = match value.strip_prefix('[').and_then(|v| v.find(']').map(|e| &v[e + 1..])) {
         Some(t) if t.trim_start().starts_with('#') => t,
         _ => "",
     };
-    f.lines[i] = format!("tags: [{}]{tail}{}", tags.join(", "), f.nl);
+    f.lines[i] = format!("{field}: [{}]{tail}{}", items.join(", "), f.nl);
     Ok(f.join())
 }
 
@@ -312,20 +319,51 @@ pub struct Builder {
 }
 
 impl Builder {
-    fn run(&self, root: &Path, args: &[String]) -> Result<(), String> {
+    fn command(&self, script: &Path, root: &Path, args: &[String], root_last: bool) -> Command {
         let mut cmd = Command::new(&self.python);
-        cmd.arg(&self.script).args(args).arg(root).current_dir(root);
+        cmd.arg(script).args(args);
+        if root_last {
+            cmd.arg(root);
+        }
+        cmd.current_dir(root).env("PYTHONIOENCODING", "utf-8");
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         }
-        let out = cmd.output().map_err(|e| format!("cannot run {}: {e}", self.python))?;
+        cmd
+    }
+
+    fn run(&self, root: &Path, args: &[String]) -> Result<(), String> {
+        let out = self
+            .command(&self.script, root, args, true)
+            .output()
+            .map_err(|e| format!("cannot run {}: {e}", self.python))?;
         if out.status.success() {
             Ok(())
         } else {
             Err(format!(
                 "build.py {} failed: {}{}",
+                args.join(" "),
+                String::from_utf8_lossy(&out.stderr),
+                String::from_utf8_lossy(&out.stdout)
+            ))
+        }
+    }
+
+    /// The sibling script `name` of build.py (`tools/base/<name>`), run with `args` (the root is
+    /// not appended); its stdout when it succeeds, else its stderr and stdout.
+    pub fn run_sibling(&self, name: &str, root: &Path, args: &[String]) -> Result<String, String> {
+        let script = self.script.with_file_name(name);
+        let out = self
+            .command(&script, root, args, false)
+            .output()
+            .map_err(|e| format!("cannot run {}: {e}", self.python))?;
+        if out.status.success() {
+            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        } else {
+            Err(format!(
+                "{name} {} failed: {}{}",
                 args.join(" "),
                 String::from_utf8_lossy(&out.stderr),
                 String::from_utf8_lossy(&out.stdout)
@@ -346,6 +384,22 @@ pub fn write_and_rebuild(
     bib_args: &[String],
     with_db: bool,
 ) -> Result<(), String> {
+    let mut steps: Vec<Vec<String>> = vec![vec!["index".into()], bib_args.to_vec()];
+    if with_db {
+        steps.push(vec!["db".into()]);
+    }
+    write_and_run(root, builder, files, &steps)
+}
+
+/// Write `files`, then run each of `steps` as `build.py <step...>` in order. On any failure every
+/// file in `files`, INDEX.md, library.bib, records.sql and records.sqlite are put back (a file that
+/// did not exist is removed). Nothing is committed. The Err text says so.
+pub fn write_and_run(
+    root: &Path,
+    builder: &Builder,
+    files: &[(PathBuf, Vec<u8>)],
+    steps: &[Vec<String>],
+) -> Result<(), String> {
     let mut paths: Vec<PathBuf> = files.iter().map(|(p, _)| p.clone()).collect();
     paths.extend(["INDEX.md", "library.bib", "records.sql", "records.sqlite"].map(|n| root.join(n)));
     let before: Vec<Option<Vec<u8>>> = paths.iter().map(|p| fs::read(p).ok()).collect();
@@ -365,10 +419,8 @@ pub fn write_and_rebuild(
     for (p, bytes) in files {
         fs::write(p, bytes).map_err(|e| restore(format!("cannot write {}: {e}.", p.display())))?;
     }
-    builder.run(root, &["index".into()]).map_err(&restore)?;
-    builder.run(root, bib_args).map_err(&restore)?;
-    if with_db {
-        builder.run(root, &["db".into()]).map_err(&restore)?;
+    for step in steps {
+        builder.run(root, step).map_err(&restore)?;
     }
     Ok(())
 }
