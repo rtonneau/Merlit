@@ -38,6 +38,8 @@
           pdf_store: form.pdf_store,
           pdfcraft_exe: form.pdfcraft_exe,
           default_ocr_cap: Math.max(0, Math.floor(Number(form.default_ocr_cap) || 0)),
+          // The PUT replaces the whole file: keep the theme (its picker is not in this form).
+          ...(view?.settings?.theme ? { theme: view.settings.theme } : {}),
         }),
       });
       const d = await r.json();

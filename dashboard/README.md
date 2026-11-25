@@ -5,6 +5,10 @@ Svelte + Vite front end in the binary. It listens on 127.0.0.1 only.
 
 ## Build
 
+One step, on Windows (install or update): `./dashboard/install.ps1` from the repository root
+(`-Pull` runs `git pull --ff-only` first, `-Run [-Port N]` starts the built binary afterwards).
+By hand:
+
 ```bash
 cd dashboard/web && npm install && npm run build   # writes web/dist
 cd .. && cargo build                               # embeds web/dist
@@ -54,12 +58,15 @@ saves a ruling: `status: open` becomes `decided` and a `## Decision` section is 
 ## Machine settings
 
 `env/<MACHINE>/settings.toml` (MACHINE = `COMPUTERNAME` upper-cased; one tracked file per desktop, ADR 0002)
-holds `pdf_store`, `pdfcraft_exe` and `default_ocr_cap`. It is read on every request, so an edit applies without
+holds `pdf_store`, `pdfcraft_exe`, `default_ocr_cap` and the optional `theme` (`system` | `light` | `dark`; absent means
+`system`). It is read on every request, so an edit applies without
 a restart. The Settings view (gear icon) edits it; nothing is committed.
 
 - `GET /api/settings` (`machine`, `file`, `settings`, `problems` per field, `default_pdfcraft`).
-- `PUT /api/settings` with `{"pdf_store": "...", "pdfcraft_exe": "...", "default_ocr_cap": N}`: a store that is not a
-  folder with `papers/`, or a PdfCraft path that is not a file, is refused (422) and nothing is written.
+- `PUT /api/settings` with `{"pdf_store": "...", "pdfcraft_exe": "...", "default_ocr_cap": N, "theme": "..."}`: a store
+  that is not a folder with `papers/`, a PdfCraft path that is not a file, or a `theme` other than `system`, `light` or
+  `dark` is refused (422) and nothing is written. The PUT replaces the whole file, so a client must send `theme` back
+  (the Settings view does).
 
 ## Search
 

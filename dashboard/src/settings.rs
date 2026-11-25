@@ -23,7 +23,13 @@ pub struct Settings {
     /// The Tasks view's OCR page cap pre-fill.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_ocr_cap: Option<u32>,
+    /// The Dashboard colour theme: "system" | "light" | "dark"; absent means "system".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<String>,
 }
+
+/// The accepted values of `theme`.
+pub const THEMES: [&str; 3] = ["system", "light", "dark"];
 
 impl Settings {
     /// A set string field, trimmed; None when missing or blank.
@@ -35,6 +41,9 @@ impl Settings {
     }
     pub fn pdfcraft_exe(&self) -> Option<PathBuf> {
         Self::text(&self.pdfcraft_exe).map(PathBuf::from)
+    }
+    pub fn theme(&self) -> Option<&str> {
+        Self::text(&self.theme)
     }
 }
 
@@ -76,6 +85,11 @@ pub fn validate(s: &Settings) -> Vec<(&'static str, String)> {
             out.push(("pdfcraft_exe", format!("{} is not a file", exe.display())));
         }
     }
+    if let Some(theme) = s.theme() {
+        if !THEMES.contains(&theme) {
+            out.push(("theme", format!("{theme} is not one of system, light, dark")));
+        }
+    }
     out
 }
 
@@ -85,6 +99,7 @@ pub fn save(root: &Path, machine: &str, s: &Settings) -> Result<(), String> {
         pdf_store: Settings::text(&s.pdf_store).map(String::from),
         pdfcraft_exe: Settings::text(&s.pdfcraft_exe).map(String::from),
         default_ocr_cap: s.default_ocr_cap,
+        theme: Settings::text(&s.theme).map(String::from),
     };
     let p = path(root, machine);
     let dir = p.parent().expect("settings path has a parent");
@@ -117,12 +132,14 @@ mod tests {
             pdf_store: Some(r"E:\Store with 'quote' é".into()),
             pdfcraft_exe: Some("  ".into()),
             default_ocr_cap: Some(5),
+            theme: Some("dark".into()),
         };
         save(&root, "PC", &s).unwrap();
         let back = load(&root, "PC").unwrap();
         assert_eq!(back.pdf_store.as_deref(), Some(r"E:\Store with 'quote' é"));
         assert_eq!(back.pdfcraft_exe, None);
         assert_eq!(back.default_ocr_cap, Some(5));
+        assert_eq!(back.theme(), Some("dark"));
         assert!(root.join("env/PC/settings.toml").is_file());
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -137,6 +154,21 @@ mod tests {
         let s = Settings { pdfcraft_exe: Some(root.join("nope.exe").display().to_string()), ..Default::default() };
         assert_eq!(validate(&s)[0].0, "pdfcraft_exe");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn theme_is_optional_and_must_be_known() {
+        let mut s = Settings::default();
+        assert!(validate(&s).is_empty());
+        assert!(!toml::to_string(&s).unwrap().contains("theme"));
+        for ok in THEMES {
+            s.theme = Some(ok.into());
+            assert!(validate(&s).is_empty(), "{ok}");
+        }
+        s.theme = Some("blue".into());
+        assert_eq!(validate(&s)[0].0, "theme");
+        s.theme = Some("  ".into());
+        assert!(validate(&s).is_empty());
     }
 
     #[test]
