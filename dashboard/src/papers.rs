@@ -237,6 +237,31 @@ pub fn page(root: &Path, folder: &str, si: bool, page: u32) -> Option<String> {
     crate::issues::page_text(&read_text(&path)?, page)
 }
 
+/// The whole main text (or supplement) of a paper: its file name and body; None when the
+/// paper or the text does not exist.
+pub fn full_text(root: &Path, folder: &str, si: bool) -> Option<(String, String)> {
+    let path = if si { si_path(root, folder) } else { crate::issues::lite_path(root, folder) }?;
+    let name = path.file_name()?.to_string_lossy().into_owned();
+    Some((name, read_text(&path)?))
+}
+
+/// A file directly under `papers/<folder>/assets/` (a figure); None when either name is not a
+/// plain file name, the file does not exist, or it resolves outside the paper's assets.
+pub fn asset_path(root: &Path, folder: &str, file: &str) -> Option<std::path::PathBuf> {
+    if !crate::issues::safe_name(folder) || !crate::issues::safe_name(file) {
+        return None;
+    }
+    let dir = root.join("papers").join(folder).join("assets");
+    let path = dir.join(file);
+    if !path.is_file() {
+        return None;
+    }
+    match (crate::canonicalize(&path), crate::canonicalize(&dir)) {
+        (Ok(p), Ok(d)) if p.starts_with(&d) => Some(path),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod detail_tests {
     use super::*;
@@ -271,6 +296,18 @@ SI two.
         assert!(page(&root, "2099_T_p", false, 3).unwrap().contains("Three."));
         assert!(page(&root, "2099_T_p", true, 2).unwrap().contains("SI two."));
         assert!(page(&root, "2099_T_p", false, 2).is_none());
+        let (name, body) = full_text(&root, "2099_T_p", false).unwrap();
+        assert_eq!(name, "2099_T_p.lite.md");
+        assert!(body.contains("One.") && body.contains("Three."));
+        assert_eq!(full_text(&root, "2099_T_p", true).unwrap().0, "2099_T_p.si.lite.md");
+        assert!(full_text(&root, "nope", false).is_none());
+        fs::create_dir_all(d.join("assets")).unwrap();
+        fs::write(d.join("assets/img-0.jpeg"), b"jpg").unwrap();
+        assert!(asset_path(&root, "2099_T_p", "img-0.jpeg").is_some());
+        for bad in ["..", "../card.md", r"..\card.md", "img-9.jpeg", ""] {
+            assert!(asset_path(&root, "2099_T_p", bad).is_none(), "{bad}");
+        }
+        assert!(asset_path(&root, "..", "img-0.jpeg").is_none());
         assert!(detail(&root, "..").is_none());
         assert!(detail(&root, "nope").is_none());
         let _ = fs::remove_dir_all(&root);
