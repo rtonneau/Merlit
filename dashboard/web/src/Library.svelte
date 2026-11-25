@@ -153,7 +153,9 @@
 </script>
 
 {#if open}
-  <Paper folder={open.folder} page={open.page} si={open.si} onclose={() => (open = null)} onsaved={loadPapers} onfilter={applyFilter} />
+  {#key open.folder}
+    <Paper folder={open.folder} page={open.page} si={open.si} onclose={() => (open = null)} onsaved={loadPapers} onfilter={applyFilter} onopen={(f) => (open = { folder: f, page: 1, si: false })} />
+  {/key}
 {:else if loading}
   <p>Loading...</p>
 {:else if failure}

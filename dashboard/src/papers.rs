@@ -189,6 +189,8 @@ pub struct Detail {
     pub si_pages: Vec<u32>,
     /// `assets/references.md`: the paper's bibliography, numbered as in the source document.
     pub references: Option<String>,
+    /// Papers of the base this paper cites, and papers of the base that cite it.
+    pub citations: crate::citations::Citations,
 }
 
 fn marker_pages(text: &str) -> Vec<u32> {
@@ -237,6 +239,7 @@ pub fn detail(root: &Path, folder: &str) -> Option<Result<Detail, String>> {
         si_file: name(&si),
         si_pages: pages(&si),
         references: read_text(&root.join("papers").join(folder).join("assets").join("references.md")),
+        citations: crate::citations::for_paper(root, &crate::citations::base_papers(root), folder),
     }))
 }
 

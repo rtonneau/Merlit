@@ -1,5 +1,6 @@
 mod authors;
 mod cardmeta;
+mod citations;
 mod frontmatter;
 mod ingest;
 mod issues;
@@ -1131,6 +1132,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn paper_endpoint_carries_citations() {
+        let root = tmp("api-citations");
+        for (f, k, d) in [("2099_A_a", "A_2099", "10.1000/aaa"), ("2099_B_b", "B_2099", "10.1000/bbb")] {
+            let p = root.join("papers").join(f);
+            std::fs::create_dir_all(p.join("assets")).unwrap();
+            std::fs::write(p.join("card.md"), format!("---
+key: {k}
+title: Title of {k}
+topic: UHDR
+doi: {d}
+---
+")).unwrap();
+        }
+        std::fs::write(
+            root.join("papers/2099_B_b/assets/references.md"),
+            "<a id=\"ref-1\"></a>**[1]** x [doi:10.1000/AAA](https://doi.org/10.1000/AAA)
+
+<a id=\"ref-2\"></a>**[2]** self https://doi.org/10.1000/bbb
+",
+        )
+        .unwrap();
+        let get = |u: &str| Request::get(u).body(Body::empty()).unwrap();
+        let (st, body, _) = call(app_with(root.clone(), None), get("/api/papers/2099_B_b")).await;
+        assert_eq!(st, StatusCode::OK);
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["citations"]["cites"], json!([{"n": 1, "key": "A_2099", "folder": "2099_A_a"}]));
+        assert_eq!(v["citations"]["cited_by"], json!([]));
+        let (_, body, _) = call(app_with(root.clone(), None), get("/api/papers/2099_A_a")).await;
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["citations"]["cited_by"], json!([{"key": "B_2099", "folder": "2099_B_b", "n": 1}]));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
     async fn paper_view_endpoints() {
         let root = fixture("api-paper-repo");
         let store = tmp("api-paper-store");
@@ -1142,6 +1177,7 @@ mod tests {
         assert_eq!(v["paper"]["key"], "T_2099");
         assert_eq!(v["pages"], json!([1, 2]));
         assert!(v["si_file"].is_null());
+        assert_eq!(v["citations"], json!({"cites": [], "cited_by": []}));
         let (st, body, _) = call(r(), get("/api/papers/2099_T_p/page?page=2")).await;
         assert_eq!(st, StatusCode::OK);
         assert!(String::from_utf8_lossy(&body).contains("Second."));

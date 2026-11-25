@@ -9,7 +9,7 @@
   const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const md = new Marked({ gfm: true, renderer: { html: (tok) => esc(tok.text) } });
 
-  let { folder, page: startPage = 1, si: startSi = false, onclose, onsaved = () => {}, onfilter = () => {} } = $props();
+  let { folder, page: startPage = 1, si: startSi = false, onclose, onsaved = () => {}, onfilter = () => {}, onopen = () => {} } = $props();
 
   let detail = $state(null);
   let failure = $state('');
@@ -26,6 +26,30 @@
   let chosen = $state('pdfcraft'); // the default entry: the one used last (settings last_viewer)
   let menu = $state(false);
   let goto = $state('');
+
+  // Bibliography: split at the ref-N anchors so a matched entry gets its "→ Key" link.
+  const CITE_NONE = 'none';
+  let refChunks = $derived.by(() => {
+    const src = detail?.references;
+    if (!src) return [];
+    const parts = src.split(/<a id="ref-(\d+)"><\/a>/);
+    const links = {};
+    for (const c of detail.citations?.cites ?? []) (links[c.n] ??= []).push(c);
+    const out = [{ n: null, html: md.parse(parts[0]), links: [] }];
+    for (let i = 1; i < parts.length; i += 2) {
+      out.push({ n: +parts[i], html: md.parse(parts[i + 1]), links: links[parts[i]] ?? [] });
+    }
+    return out;
+  });
+  // The papers this one cites, once each (several entries can cite the same paper).
+  let citesUnique = $derived.by(() => {
+    const seen = new Map();
+    for (const c of detail?.citations?.cites ?? []) {
+      if (!seen.has(c.folder)) seen.set(c.folder, { ...c, ns: [] });
+      seen.get(c.folder).ns.push(c.n);
+    }
+    return [...seen.values()];
+  });
 
   $effect(() => {
     fetch('/api/viewers')
@@ -342,8 +366,25 @@
         <div class="md max-h-[80vh] overflow-auto">{@html md.parse(detail.card)}</div>
       {:else if tab === 'refs'}
         <small class="font-mono">assets/references.md</small>
+        <div class="mt-2 grid gap-1 text-sm">
+          <p>
+            <strong>Cites in base:</strong>
+            {#each citesUnique as c, i}<button type="button" class="cursor-pointer text-indigo-700 hover:underline dark:text-indigo-300" title="entries {c.ns.join(', ')}" onclick={() => onopen(c.folder)}>{c.key}</button>{i < citesUnique.length - 1 ? ', ' : ''}{:else}{CITE_NONE}{/each}
+          </p>
+          <p>
+            <strong>Cited by in base:</strong>
+            {#each detail.citations?.cited_by ?? [] as c, i}<button type="button" class="cursor-pointer text-indigo-700 hover:underline dark:text-indigo-300" title="entry {c.n} of its bibliography" onclick={() => onopen(c.folder)}>{c.key}</button>{i < detail.citations.cited_by.length - 1 ? ', ' : ''}{:else}{CITE_NONE}{/each}
+          </p>
+        </div>
         {#if detail.references}
-          <div class="md max-h-[80vh] overflow-auto">{@html md.parse(detail.references.replace(/<a id="ref-\d+"><\/a>/g, ''))}</div>
+          <div class="max-h-[80vh] overflow-auto">
+            {#each refChunks as c}
+              <div class="md">{@html c.html}</div>
+              {#each c.links as l}
+                <button type="button" class="-mt-2 mb-2 block cursor-pointer text-sm text-indigo-700 hover:underline dark:text-indigo-300" title="Open {l.key}" onclick={() => onopen(l.folder)}>→ {l.key}</button>
+              {/each}
+            {/each}
+          </div>
         {:else}
           <p class="warn mt-2">No bibliography for this paper (no assets/references.md).</p>
         {/if}

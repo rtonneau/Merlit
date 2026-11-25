@@ -74,6 +74,19 @@ authors, each name a button, and its tag badges are buttons too. Clicking a tag 
 closes the paper, clears the other filters and the text, and sets that one filter. `GET /api/papers` carries each
 paper's `authors`.
 
+## Citations inside the base
+
+The paper view's **Bibliography** tab links the base to itself. On top, **Cites in base** and **Cited by in base** list the
+papers (each key opens that paper, or "none"); under each entry of `references.md` that matches a base paper, a "→ Key" link
+opens it. `GET /api/papers/<folder>` carries `citations`: `{cites: [{n, key, folder}], cited_by: [{key, folder, n}]}`
+(`n` = the entry number in the citing paper's bibliography; `cited_by` has one row per citing paper, with its first matching
+entry). Computed per request in `src/citations.rs` from the cards and `assets/references.md` / `references.bib` (nothing to
+cache): an entry (text after its `ref-N` anchor) matches a base paper by DOI (every DOI written in the entry, plus the DOI of
+the `% [N]` block of `references.bib`, against the card's `doi:`; lowercase, `https://doi.org/` stripped), else by title
+(lowercase alphanumerics: equal to the bib title of entry N, or contained in the entry text for titles of 20+ characters).
+A paper matching itself is dropped. When OCR merged several references into one entry (e.g. a whole bibliography under
+`ref-1`), every match inside it is reported with that one entry number.
+
 ## Authors view
 
 The **Authors** button lists every author of the base: name (the card's form), full name when known, and paper count
