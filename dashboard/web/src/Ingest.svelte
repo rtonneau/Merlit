@@ -1,0 +1,269 @@
+<script>
+  // Add papers: scan for loose PDFs and supplements, upload PDFs, start an Ingest run on the
+  // ticked rows, and follow its progress (status file polled while the run is live).
+  let { papers = [], ondone } = $props();
+
+  let open = $state(false);
+  let scan = $state(null); // { rate, papers, supplements, backfill, budget }
+  let scanFailure = $state('');
+  let scanning = $state(false);
+  let picked = $state({}); // pdf path -> true
+  let target = $state(''); // '' = new paper, else a paper folder (upload as its supplement)
+  let uploadMsg = $state('');
+  let uploadErrors = $state([]);
+  let uploading = $state(false);
+  let dragging = $state(false);
+  let startErr = $state('');
+  let starting = $state(false);
+  let status = $state(null); // { run, file, live, log }
+  let doneSeen = new Set();
+  let showLog = $state(false);
+
+  async function rescan() {
+    scanning = true;
+    scanFailure = '';
+    try {
+      const r = await fetch('/api/ingest/scan');
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+      scan = d;
+      const all = new Set([...d.papers, ...d.supplements].map((x) => x.pdf));
+      picked = Object.fromEntries(Object.entries(picked).filter(([k, v]) => v && all.has(k)));
+    } catch (e) {
+      scanFailure = String(e.message || e);
+    } finally {
+      scanning = false;
+    }
+  }
+
+  async function refreshStatus() {
+    try {
+      const r = await fetch('/api/ingest/status');
+      if (!r.ok) return;
+      const d = await r.json();
+      status = d;
+      const done = (d.run?.entries ?? []).filter((e) => e.state === 'done').map((e) => e.pdf);
+      if (done.some((p) => !doneSeen.has(p))) {
+        done.forEach((p) => doneSeen.add(p));
+        ondone?.();
+      }
+    } catch {}
+  }
+
+  // Poll every 3 s while a run is live; once on load to show the last run.
+  $effect(() => {
+    refreshStatus().then(() => {
+      for (const e of status?.run?.entries ?? []) if (e.state === 'done') doneSeen.add(e.pdf);
+      if (status?.live) open = true;
+    });
+  });
+  $effect(() => {
+    if (!status?.live) return;
+    const t = setInterval(refreshStatus, 3000);
+    return () => clearInterval(t);
+  });
+  $effect(() => {
+    if (open && !scan && !scanning) rescan();
+  });
+
+  async function upload(files) {
+    const pdfs = [...files];
+    if (!pdfs.length) return;
+    uploading = true;
+    uploadMsg = '';
+    uploadErrors = [];
+    const form = new FormData();
+    if (target) form.append('supplement_of', target);
+    for (const f of pdfs) form.append('file', f, f.name);
+    try {
+      const r = await fetch('/api/ingest/upload', { method: 'POST', body: form });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+      uploadErrors = d.errors;
+      uploadMsg = d.saved.length ? `Added ${d.saved.length} PDF(s)` : '';
+      for (const p of d.saved) picked[p] = true;
+      await rescan();
+    } catch (e) {
+      uploadErrors = [{ name: '', error: String(e.message || e) }];
+    } finally {
+      uploading = false;
+    }
+  }
+
+  let rows = $derived(scan ? [...scan.papers, ...scan.supplements] : []);
+  let chosen = $derived(rows.filter((r) => picked[r.pdf]));
+  let chosenPages = $derived(chosen.reduce((n, r) => n + (r.pages ?? 0), 0));
+  let chosenUsd = $derived(chosen.reduce((n, r) => n + (r.usd ?? 0), 0));
+  let unknown = $derived(chosen.filter((r) => r.pages == null).length);
+
+  async function convert() {
+    starting = true;
+    startErr = '';
+    try {
+      const r = await fetch('/api/ingest/start', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ pdfs: chosen.map((r) => r.pdf) }),
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+      if (d.warnings?.length) startErr = d.warnings.join('; ');
+      picked = {};
+      doneSeen = new Set();
+      await refreshStatus();
+    } catch (e) {
+      startErr = String(e.message || e);
+    } finally {
+      starting = false;
+    }
+  }
+
+  const groups = [
+    ['processing', 'Processing'],
+    ['queued', 'To come'],
+    ['done', 'Done'],
+    ['duplicate', 'Duplicate'],
+    ['failed', 'Failed'],
+    ['interrupted', 'Interrupted'],
+  ];
+  const tone = {
+    processing: 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900/50 dark:text-indigo-200',
+    queued: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300',
+    done: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200',
+    duplicate: 'bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-amber-200',
+    failed: 'bg-rose-100 text-rose-800 dark:bg-rose-900/50 dark:text-rose-200',
+    interrupted: 'bg-rose-100 text-rose-800 dark:bg-rose-900/50 dark:text-rose-200',
+  };
+  let entries = $derived(status?.run?.entries ?? []);
+  let counts = $derived(Object.fromEntries(groups.map(([k]) => [k, entries.filter((e) => e.state === k).length])));
+  const short = (p) => p.split('/').pop();
+</script>
+
+{#snippet table(title, list)}
+  {#if list.length}
+    <h3 class="mt-3 mb-1 text-sm font-semibold text-slate-700 dark:text-slate-200">{title}</h3>
+    <table class="w-full text-sm">
+      <thead class="text-left text-slate-500 dark:text-slate-400">
+        <tr><th class="w-8"></th><th>PDF</th><th>Folder</th><th class="text-right">Pages</th><th class="text-right">MiB</th><th class="text-right">USD</th><th>Note</th></tr>
+      </thead>
+      <tbody>
+        {#each list as r (r.pdf)}
+          <tr class="border-t border-slate-100 dark:border-slate-800">
+            <td><input type="checkbox" bind:checked={picked[r.pdf]} aria-label="Convert {r.name}" /></td>
+            <td class="max-w-[28rem] truncate font-mono" title={r.pdf}>{r.name}</td>
+            <td class="max-w-[20rem] truncate" title={r.folder}>{r.folder === 'papers' ? '—' : r.folder}</td>
+            <td class="text-right tabular-nums">{r.pages ?? '?'}</td>
+            <td class="text-right tabular-nums">{r.mib}</td>
+            <td class="text-right tabular-nums">{r.usd ?? '?'}</td>
+            <td class="text-amber-700 dark:text-amber-300">{r.note}</td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  {/if}
+{/snippet}
+
+<div class="mb-4">
+  <div class="flex items-center gap-3">
+    <button class="btn {open ? '' : 'btn-primary'}" onclick={() => (open = !open)}>{open ? 'Hide Add papers' : 'Add papers'}</button>
+    {#if status?.live}
+      <span class="badge">Ingest run: {counts.done + counts.duplicate + counts.failed} / {entries.length} handled</span>
+    {/if}
+  </div>
+
+  {#if open}
+    <div class="card mt-3 p-4">
+      <div class="flex flex-wrap items-center gap-3">
+        <button class="btn" onclick={rescan} disabled={scanning}>{scanning ? 'Scanning...' : 'Scan papers/'}</button>
+        <label class="flex items-center gap-2 text-sm">
+          Upload as
+          <select bind:value={target} class="max-w-[22rem]">
+            <option value="">new paper(s)</option>
+            {#each papers as p (p.folder)}<option value={p.folder}>supplement of {p.key}</option>{/each}
+          </select>
+        </label>
+        <label class="btn cursor-pointer">
+          {uploading ? 'Uploading...' : 'Choose PDFs...'}
+          <input type="file" accept="application/pdf,.pdf" multiple class="hidden" disabled={uploading}
+            onchange={(e) => { upload(e.currentTarget.files); e.currentTarget.value = ''; }} />
+        </label>
+        {#if uploadMsg}<small class="text-emerald-700 dark:text-emerald-300">{uploadMsg}</small>{/if}
+      </div>
+      <div
+        role="region"
+        aria-label="Drop PDFs here"
+        class="mt-3 rounded-lg border-2 border-dashed p-4 text-center text-sm {dragging ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/40' : 'border-slate-300 text-slate-500 dark:border-slate-700 dark:text-slate-400'}"
+        ondragover={(e) => { e.preventDefault(); dragging = true; }}
+        ondragleave={() => (dragging = false)}
+        ondrop={(e) => { e.preventDefault(); dragging = false; upload(e.dataTransfer.files); }}>
+        Drop PDFs here ({target ? 'supplement of the chosen paper' : 'new papers'})
+      </div>
+      {#each uploadErrors as u}<p class="err mt-1">{u.name ? u.name + ': ' : ''}{u.error}</p>{/each}
+
+      {#if scanFailure}
+        <p class="err mt-3">Cannot scan: {scanFailure}</p>
+      {:else if scan}
+        {#if !rows.length}
+          <p class="mt-3">No loose PDFs or supplements found in papers/.</p>
+        {/if}
+        {@render table('Loose papers', scan.papers)}
+        {@render table('Supplements (converted into their paper folder)', scan.supplements)}
+        {#if scan.backfill.length}
+          <p class="warn mt-2">Needs backfill (no card.md, run /ingest-papers from the CLI): {scan.backfill.join(', ')}</p>
+        {/if}
+        {#if rows.length}
+          <div class="mt-3 flex flex-wrap items-center gap-3 border-t border-slate-200 pt-3 dark:border-slate-700">
+            <span class="text-sm">
+              {chosen.length} selected: {chosenPages} pages, about USD {chosenUsd.toFixed(2)} of OCR at USD {scan.rate} / 1000 pages{unknown ? ` (${unknown} with unknown page count)` : ''},
+              plus at most USD {scan.budget} of agent per PDF (USD {(scan.budget * chosen.length).toFixed(2)} in all).
+            </span>
+            <button class="btn btn-primary ml-auto" disabled={!chosen.length || starting || status?.live} onclick={convert}
+              title={status?.live ? 'An Ingest run is live' : ''}>{starting ? 'Starting...' : 'Convert'}</button>
+          </div>
+        {/if}
+      {/if}
+      {#if startErr}<p class="err mt-2">{startErr}</p>{/if}
+
+      {#if status?.run}
+        <div class="mt-4 border-t border-slate-200 pt-3 dark:border-slate-700">
+          <div class="flex flex-wrap items-center gap-2">
+            <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-200">
+              {status.live ? 'Ingest run in progress' : 'Last Ingest run'} <small class="font-normal">started {status.run.started}</small>
+            </h3>
+            {#each groups as [k, label]}
+              {#if counts[k]}<span class="rounded-full px-2 text-xs {tone[k]}">{label} {counts[k]}</span>{/if}
+            {/each}
+            <button class="btn ml-auto" onclick={() => (showLog = !showLog)}>{showLog ? 'Hide log' : 'Show log'}</button>
+          </div>
+          {#each groups as [k, label]}
+            {#if counts[k]}
+              <h4 class="mt-2 text-xs font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400">{label}</h4>
+              <ul class="list-none p-0">
+                {#each entries.filter((e) => e.state === k) as e (e.pdf)}
+                  <li class="flex flex-wrap items-baseline gap-2 py-0.5 text-sm">
+                    <span class="rounded px-1.5 text-xs {tone[k]}">{e.kind === 'si' ? 'SI' : 'paper'}</span>
+                    <span class="font-mono" title={e.pdf}>{short(e.pdf)}</span>
+                    {#if e.folder && e.folder !== e.target}<span class="text-slate-500">→ {e.folder}</span>{/if}
+                    {#if e.target}<span class="text-slate-500">(supplement of {e.target})</span>{/if}
+                    {#if k === 'processing' && e.step}<span class="text-indigo-700 dark:text-indigo-300">{e.step}</span>{/if}
+                    {#if e.error}<span class="text-rose-700 dark:text-rose-300">{e.error}</span>{/if}
+                  </li>
+                {/each}
+              </ul>
+            {/if}
+          {/each}
+          {#if status.run.final}
+            <p class="{status.run.final.ok ? 'text-emerald-700 dark:text-emerald-300' : 'err'} mt-2 text-sm">
+              {status.run.final.ok ? 'Index, bib, db and check: OK. Changes are left uncommitted for you to review.' : 'Final steps did not pass:'}
+            </p>
+            {#if !status.run.final.ok}<pre class="text max-h-60">{status.run.final.output}</pre>{/if}
+          {/if}
+          {#if showLog}
+            <small class="font-mono">{status.run.log}</small>
+            <pre class="text max-h-80">{status.log || '(empty)'}</pre>
+          {/if}
+        </div>
+      {/if}
+    </div>
+  {/if}
+</div>
