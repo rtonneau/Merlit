@@ -2,13 +2,14 @@
   // One paper: card, text or bibliography next to the PDF; the text and the PDF scroll on their own or synced.
   import PdfPage from './PdfPage.svelte';
   import TextScroll from './TextScroll.svelte';
+  import { tagTitle } from './tagInfo.svelte.js';
   import { Marked } from 'marked';
 
   // card.md rendered as Markdown; raw HTML in it is shown as text, never injected.
   const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const md = new Marked({ gfm: true, renderer: { html: (tok) => esc(tok.text) } });
 
-  let { folder, page: startPage = 1, si: startSi = false, onclose, onsaved = () => {} } = $props();
+  let { folder, page: startPage = 1, si: startSi = false, onclose, onsaved = () => {}, onfilter = () => {}, onopen = () => {} } = $props();
 
   let detail = $state(null);
   let failure = $state('');
@@ -25,6 +26,30 @@
   let chosen = $state('pdfcraft'); // the default entry: the one used last (settings last_viewer)
   let menu = $state(false);
   let goto = $state('');
+
+  // Bibliography: split at the ref-N anchors so a matched entry gets its "→ Key" link.
+  const CITE_NONE = 'none';
+  let refChunks = $derived.by(() => {
+    const src = detail?.references;
+    if (!src) return [];
+    const parts = src.split(/<a id="ref-(\d+)"><\/a>/);
+    const links = {};
+    for (const c of detail.citations?.cites ?? []) (links[c.n] ??= []).push(c);
+    const out = [{ n: null, html: md.parse(parts[0]), links: [] }];
+    for (let i = 1; i < parts.length; i += 2) {
+      out.push({ n: +parts[i], html: md.parse(parts[i + 1]), links: links[parts[i]] ?? [] });
+    }
+    return out;
+  });
+  // The papers this one cites, once each (several entries can cite the same paper).
+  let citesUnique = $derived.by(() => {
+    const seen = new Map();
+    for (const c of detail?.citations?.cites ?? []) {
+      if (!seen.has(c.folder)) seen.set(c.folder, { ...c, ns: [] });
+      seen.get(c.folder).ns.push(c.n);
+    }
+    return [...seen.values()];
+  });
 
   $effect(() => {
     fetch('/api/viewers')
@@ -55,7 +80,7 @@
   const LISTS = ['authors', 'tags'];
   const TEXTS = ['title', 'year', 'added', 'journal', 'doi', 'type', 'volume', 'number', 'pages', 'publisher', 'url'];
   let meta = $state(null); // the server's Meta while editing
-  let form = $state({}); // field -> string (authors one per line) or tags array
+  let form = $state({}); // field -> string (authors comma-separated) or tags array
   let problems = $state({});
   let editErr = $state('');
   let editMsg = $state('');
@@ -63,9 +88,9 @@
 
   const toForm = (f) =>
     Object.fromEntries(
-      Object.entries(f).map(([k, v]) => [k, k === 'authors' ? (v || []).join('\n') : k === 'tags' ? [...(v || [])] : (v ?? '')])
+      Object.entries(f).map(([k, v]) => [k, k === 'authors' ? (v || []).join(', ') : k === 'tags' ? [...(v || [])] : (v ?? '')])
     );
-  // Authors: one per line, or comma separated.
+  // Authors: comma separated (newlines also split).
   const fromForm = (k, v) =>
     k === 'authors' ? v.split(/[\n,]/).map((a) => a.trim()).filter(Boolean) : k === 'tags' ? v : v.trim();
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -207,8 +232,21 @@
       <div class="flex flex-wrap items-baseline gap-2">
         <span class="text-lg font-semibold text-slate-900 dark:text-slate-100">{detail.paper.key}</span>
         <span class="badge">{detail.paper.topic}</span>
-        {#each detail.paper.tags as t}<span class="badge">{t}</span>{/each}
+        {#each detail.paper.tags as t}<button
+            type="button"
+            class="badge cursor-pointer hover:ring-indigo-400 dark:hover:ring-indigo-400"
+            title={tagTitle(t) ?? `Show the ${t} papers`}
+            onclick={() => onfilter({ tag: t })}>{t}</button>{/each}
       </div>
+      {#if detail.paper.authors?.length}
+        <p class="flex flex-wrap gap-x-2 text-sm text-slate-500 dark:text-slate-400">
+          {#each detail.paper.authors as a, i}<button
+              type="button"
+              class="cursor-pointer hover:text-indigo-700 hover:underline dark:hover:text-indigo-300"
+              title="Show the papers of {a}"
+              onclick={() => onfilter({ author: a })}>{a}{i < detail.paper.authors.length - 1 ? ',' : ''}</button>{/each}
+        </p>
+      {/if}
       <p class="truncate text-slate-600 dark:text-slate-300" title={detail.paper.title}>{detail.paper.title}</p>
     </div>
   {/if}
@@ -278,39 +316,41 @@
       {/if}
       </div>
       {#if tab === 'card' && meta}
-        <form class="flex max-h-[80vh] flex-col gap-2 overflow-auto" onsubmit={(e) => { e.preventDefault(); saveEdit(); }}>
-          <label class="flex flex-col text-sm">Key (not editable)
-            <input value={meta.key} disabled />
-          </label>
-          <label class="flex flex-col text-sm">Topic
-            <select bind:value={form.topic}>
+        <form class="grid max-h-[80vh] grid-cols-[8rem_1fr] items-start gap-x-3 gap-y-2 overflow-auto text-sm" onsubmit={(e) => { e.preventDefault(); saveEdit(); }}>
+          <label for="f-key" class="block pt-1">Key (not editable)</label>
+          <input id="f-key" value={meta.key} disabled />
+          <label for="f-topic" class="block pt-1">Topic</label>
+          <div class="flex flex-col">
+            <select id="f-topic" bind:value={form.topic}>
               {#each meta.topics as t}<option value={t}>{t}</option>{/each}
             </select>
             {#if problems.topic}<small class="err">{problems.topic}</small>{/if}
-          </label>
-          <fieldset class="text-sm">
-            <legend>Tags</legend>
+          </div>
+          <span class="pt-1">Tags</span>
+          <div>
             <div class="flex flex-wrap gap-x-3 gap-y-1">
               {#each meta.tags as t}
-                <label class="flex items-center gap-1">
+                <label class="flex items-center gap-1" title={tagTitle(t)}>
                   <input type="checkbox" checked={form.tags.includes(t)} onchange={(e) => toggleTag(t, e.currentTarget.checked)} />{t}
                 </label>
               {/each}
             </div>
             {#if problems.tags}<small class="err">{problems.tags}</small>{/if}
-          </fieldset>
-          <label class="flex flex-col text-sm">Authors (one per line)
-            <textarea rows="4" bind:value={form.authors}></textarea>
+          </div>
+          <label for="f-authors" class="block pt-1">Authors</label>
+          <div class="flex flex-col">
+            <input id="f-authors" bind:value={form.authors} placeholder="Cui J., Gao P., Deng Y." />
             {#if problems.authors}<small class="err">{problems.authors}</small>{/if}
-          </label>
+          </div>
           {#each TEXTS as k}
-            <label class="flex flex-col text-sm">{k}
-              <input bind:value={form[k]} placeholder={k === 'added' ? 'YYYY-MM-DD' : ''} />
+            <label for="f-{k}" class="block pt-1">{k}</label>
+            <div class="flex flex-col">
+              <input id="f-{k}" bind:value={form[k]} placeholder={k === 'added' ? 'YYYY-MM-DD' : ''} />
               {#if problems[k]}<small class="err">{problems[k]}</small>{/if}
-            </label>
+            </div>
           {/each}
-          {#if editErr}<p class="err">{editErr}</p>{/if}
-          <div class="flex gap-2">
+          {#if editErr}<p class="err col-span-2">{editErr}</p>{/if}
+          <div class="col-start-2 flex gap-2">
             <button class="btn btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Save'}</button>
             <button type="button" class="btn" disabled={saving} onclick={() => { meta = null; problems = {}; editErr = ''; }}>Cancel</button>
           </div>
@@ -326,8 +366,25 @@
         <div class="md max-h-[80vh] overflow-auto">{@html md.parse(detail.card)}</div>
       {:else if tab === 'refs'}
         <small class="font-mono">assets/references.md</small>
+        <div class="mt-2 grid gap-1 text-sm">
+          <p>
+            <strong>Cites in base:</strong>
+            {#each citesUnique as c, i}<button type="button" class="cursor-pointer text-indigo-700 hover:underline dark:text-indigo-300" title="entries {c.ns.join(', ')}" onclick={() => onopen(c.folder)}>{c.key}</button>{i < citesUnique.length - 1 ? ', ' : ''}{:else}{CITE_NONE}{/each}
+          </p>
+          <p>
+            <strong>Cited by in base:</strong>
+            {#each detail.citations?.cited_by ?? [] as c, i}<button type="button" class="cursor-pointer text-indigo-700 hover:underline dark:text-indigo-300" title="entry {c.n} of its bibliography" onclick={() => onopen(c.folder)}>{c.key}</button>{i < detail.citations.cited_by.length - 1 ? ', ' : ''}{:else}{CITE_NONE}{/each}
+          </p>
+        </div>
         {#if detail.references}
-          <div class="md max-h-[80vh] overflow-auto">{@html md.parse(detail.references.replace(/<a id="ref-\d+"><\/a>/g, ''))}</div>
+          <div class="max-h-[80vh] overflow-auto">
+            {#each refChunks as c}
+              <div class="md">{@html c.html}</div>
+              {#each c.links as l}
+                <button type="button" class="-mt-2 mb-2 block cursor-pointer text-sm text-indigo-700 hover:underline dark:text-indigo-300" title="Open {l.key}" onclick={() => onopen(l.folder)}>→ {l.key}</button>
+              {/each}
+            {/each}
+          </div>
         {:else}
           <p class="warn mt-2">No bibliography for this paper (no assets/references.md).</p>
         {/if}

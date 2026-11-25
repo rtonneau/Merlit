@@ -1513,7 +1513,6 @@ def test_a_decided_issue_about_an_unsafe_folder_makes_an_issue_not_a_task(repo, 
 def test_two_unrelated_mechanical_kinds_in_one_paper_cannot_block_each_other(repo, capsys, monkeypatch):
     """The `done` gate is absolute for the paper: the one task fixes both kinds, so it can pass."""
     shutil.copytree(TESTS.parent / "tools", repo / "tools", ignore=shutil.ignore_patterns("__pycache__"))  # the real `done`
-    shutil.copy(TESTS.parent / "AGENTS.md", repo / "AGENTS.md")  # its tag list
     commit_everything(repo, "tools")
     break_mechanical(repo)
     ((name),) = generate(repo, capsys)["created"]

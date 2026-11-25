@@ -15,7 +15,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "fs"] }
 tokio-util = { version = "0.7.20", features = ["io"] }
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 notify = "8"
-toml = "0.9"
+toml = { version = "0.9", features = ["preserve_order"] }
 
 [dev-dependencies]
 http-body-util = "0.1"

@@ -44,6 +44,24 @@ def test_bad_tag(root):
     assert any("card.md" in e and "notatag" in e for e in errors)
 
 
+def test_tags_file_missing(root):
+    (root / "tags.toml").unlink()
+    errors, _ = check.check(root)
+    assert any("tags.toml" in e and "no tag list" in e for e in errors)
+
+
+@pytest.mark.parametrize("body", ["[tags\nflash = ''", "[tags]\nBad_Name = ''", "[tags]\nflash = 3", "x = 1"])
+def test_tags_file_malformed(root, body):
+    (root / "tags.toml").write_text(body, encoding="utf-8")
+    errors, _ = check.check(root)
+    assert any("tags.toml" in e for e in errors)
+
+
+def test_tag_table_keeps_file_order_and_descriptions(root):
+    (root / "tags.toml").write_text('[tags]\nzeta = "last letter"\nalpha = ""\n', encoding="utf-8")
+    assert list(check.load_tag_table(root).items()) == [("zeta", "last letter"), ("alpha", "")]
+
+
 def test_missing_field(root):
     edit_card(root, "doi: 10.0000/fixture.2099.001\n", "")
     errors, _ = check.check(root)

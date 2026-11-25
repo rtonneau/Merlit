@@ -16,6 +16,8 @@ pub struct Paper {
     pub year: Option<i32>,
     pub topic: String,
     pub tags: Vec<String>,
+    /// `authors:` as the card writes them ("Surname I."), in card order.
+    pub authors: Vec<String>,
     /// `added:` (YYYY-MM-DD), the date the paper entered the base.
     pub added: Option<String>,
 }
@@ -58,6 +60,10 @@ pub fn parse_card(folder: &str, doc: &str) -> Result<Paper, String> {
         Some(Value::Text(t)) if !t.is_empty() => vec![t.clone()],
         _ => vec![],
     };
+    let authors = match fm.get("authors") {
+        Some(Value::List(l)) => l.iter().map(|a| crate::authors::normalise(a)).collect(),
+        _ => vec![],
+    };
     Ok(Paper {
         folder: folder.to_string(),
         key,
@@ -65,6 +71,7 @@ pub fn parse_card(folder: &str, doc: &str) -> Result<Paper, String> {
         year,
         topic,
         tags,
+        authors,
         added: text(&fm, "added"),
     })
 }
@@ -182,6 +189,8 @@ pub struct Detail {
     pub si_pages: Vec<u32>,
     /// `assets/references.md`: the paper's bibliography, numbered as in the source document.
     pub references: Option<String>,
+    /// Papers of the base this paper cites, and papers of the base that cite it.
+    pub citations: crate::citations::Citations,
 }
 
 fn marker_pages(text: &str) -> Vec<u32> {
@@ -230,6 +239,7 @@ pub fn detail(root: &Path, folder: &str) -> Option<Result<Detail, String>> {
         si_file: name(&si),
         si_pages: pages(&si),
         references: read_text(&root.join("papers").join(folder).join("assets").join("references.md")),
+        citations: crate::citations::for_paper(root, &crate::citations::base_papers(root), folder),
     }))
 }
 

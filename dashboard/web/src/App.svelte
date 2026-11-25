@@ -3,6 +3,9 @@
   import Issues from './Issues.svelte';
   import Tasks from './Tasks.svelte';
   import Settings from './Settings.svelte';
+  import Tags from './Tags.svelte';
+  import Authors from './Authors.svelte';
+  import { loadTagInfo } from './tagInfo.svelte.js';
   import { applyTheme } from './theme.js';
 
   let current = $state('Library');
@@ -11,6 +14,8 @@
   let add = $state(0); // bumped by the Add papers button: opens the Add papers panel
   let issues = $state(null); // { open, errors } or null while unknown
   let queued = $state(null);
+  let filterRequest = $state(null); // { tag } or { author }, plus a counter n: the Library shows that filter only
+  let filterCount = 0;
 
   async function json(url) {
     const r = await fetch(url);
@@ -43,6 +48,10 @@
   });
 
   $effect(() => {
+    loadTagInfo();
+  });
+
+  $effect(() => {
     json('/api/health')
       .then((h) => (root = h.root))
       .catch(() => (root = '(server unreachable)'));
@@ -57,8 +66,15 @@
       view = 'Library';
     }
     if (view === 'Library') home++;
+    filterRequest = null;
     current = view;
     refreshCounts();
+  }
+
+  // The Authors view opens the Library filtered by one author.
+  function showLibraryFiltered(f) {
+    filterRequest = { ...f, n: ++filterCount };
+    current = 'Library';
   }
 
   const tab = 'inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors';
@@ -96,6 +112,14 @@
                 : 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300'}">{queued ?? '?'}</span>
         </button>
         <button
+          class="{tab} {current === 'Tags' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'}"
+          title="the tag list: describe, add, rename, remove"
+          onclick={() => go('Tags')}>Tags</button>
+        <button
+          class="{tab} {current === 'Authors' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'}"
+          title="the authors of the base, with their papers"
+          onclick={() => go('Authors')}>Authors</button>
+        <button
           class="{tab} text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
           title="scan, upload and ingest PDFs (Library panel)"
           onclick={() => go('Add papers')}>Add papers</button>
@@ -119,11 +143,15 @@
   <main class="mx-auto max-w-[110rem] px-6 py-6">
     <h1 class="mb-4">{current}</h1>
     {#if current === 'Library'}
-      <Library {home} {add} />
+      <Library {home} {add} {filterRequest} />
     {:else if current === 'Issues'}
       <Issues onchange={refreshCounts} />
     {:else if current === 'Tasks'}
       <Tasks onchange={refreshCounts} />
+    {:else if current === 'Tags'}
+      <Tags />
+    {:else if current === 'Authors'}
+      <Authors onfilter={showLibraryFiltered} />
     {:else}
       <Settings />
     {/if}

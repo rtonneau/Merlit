@@ -308,3 +308,51 @@ def test_the_committed_files_are_fresh():
 def test_gitattributes_marks_the_sqlite_as_binary():
     lines = (REPO / ".gitattributes").read_text(encoding="utf-8").splitlines()
     assert "records.sqlite binary" in [l.strip() for l in lines]
+
+
+# ---- authors ----------------------------------------------------------------
+
+def test_authors_tables_from_cards_and_bib(root):
+    card = root / PAPER / "card.md"
+    card.write_text(card.read_text(encoding="utf-8").replace(
+        "authors: [Testauthor A., Example B.]", "authors: [Testauthor  A.,   da Silva G., Müller K.]"), encoding="utf-8")
+    bib = root / "library.bib"
+    bib.write_text(bib.read_text(encoding="utf-8").replace(
+        "author = {Testauthor A. and Example B.}",
+        "author = {Testauthor, Alice and {da Silva}, Gabriel and Mueller, Karl}"), encoding="utf-8")
+    sql, data, errors = build.records_db(root)
+    assert errors == []
+    conn = connect(sql)
+    assert conn.execute("SELECT name, full_name FROM authors ORDER BY name").fetchall() == [
+        ("Müller K.", None),  # surname differs (ue vs ü): no match, no guess
+        ("Testauthor A.", "Testauthor, Alice"),  # whitespace collapsed; full name from the bib
+        ("da Silva G.", "da Silva, Gabriel"),
+    ]
+    assert conn.execute("SELECT paper, author, position FROM paper_authors ORDER BY position").fetchall() == [
+        ("Testauthor_2099", "Testauthor A.", 1), ("Testauthor_2099", "da Silva G.", 2), ("Testauthor_2099", "Müller K.", 3)]
+    assert records.sqlite_dump(data) == (sql, None)
+
+
+def test_author_full_name_conflict_keeps_the_longest_then_alphabetical():
+    conn = records.build_db([], [("A_2000", [("Doe J.", "Doe, J"), ("Roe R.", "Roe, Rob")]),
+                                 ("B_2001", [("Doe J.", "Doe, John"), ("Roe R.", "Roe, Bob")])])
+    assert conn.execute("SELECT name, full_name FROM authors ORDER BY name").fetchall() == [
+        ("Doe J.", "Doe, John"), ("Roe R.", "Roe, Bob")]
+
+
+def test_author_normalisation_and_surname_helpers():
+    assert build.normalise_author("  Winchell   L.  J. ") == "Winchell L. J."
+    assert build.card_surname("da Silva G.") == "da Silva"
+    assert build.card_surname("Winchell L. J.") == "Winchell"
+    assert build.card_surname("Cui J.-P.") == "Cui"
+    assert build.bib_authors("{Cui, Junkui and {La Tessa}, Chiara and others}") == [("Cui", "Cui, Junkui"), ("La Tessa", "La Tessa, Chiara")]
+
+
+def test_check_fails_when_the_authors_tables_are_stale(root):
+    fresh(root)
+    assert db_errors(root) == []
+    card = root / PAPER / "card.md"
+    card.write_text(card.read_text(encoding="utf-8").replace("Example B.", "Newcomer N."), encoding="utf-8")
+    assert db_errors(root) != []
+    assert build.db_main(root) == 0
+    assert db_errors(root) == []

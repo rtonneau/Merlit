@@ -1,6 +1,7 @@
 <script>
   import Paper from './Paper.svelte';
   import Ingest from './Ingest.svelte';
+  import { tagTitle } from './tagInfo.svelte.js';
 
   let papers = $state([]);
   let errors = $state([]);
@@ -8,10 +9,27 @@
   let failure = $state('');
   let topic = $state('');
   let tag = $state('');
+  let author = $state('');
   let year = $state('');
   let q = $state('');
   let open = $state(null); // { folder, page, si } of the paper view
-  let { home = 0, add = 0 } = $props(); // bumped by the top-nav Library and Add papers buttons
+  // home, add: bumped by the top-nav Library and Add papers buttons. filterRequest: { tag } or
+  // { author } plus a counter n, from the Authors view.
+  let { home = 0, add = 0, filterRequest = null } = $props();
+
+  // Close the paper, clear every other filter and the text, set the requested filter.
+  function applyFilter(f) {
+    open = null;
+    topic = '';
+    year = '';
+    q = '';
+    tag = f.tag ?? '';
+    author = f.author ?? '';
+  }
+
+  $effect(() => {
+    if (filterRequest) applyFilter(filterRequest);
+  });
 
   // The Library button goes back to the overview from a paper.
   $effect(() => {
@@ -46,20 +64,23 @@
   const uniq = (xs) => [...new Set(xs)].sort();
   let topics = $derived(uniq(papers.map((p) => p.topic)));
   let tags = $derived(uniq(papers.flatMap((p) => p.tags)));
+  let authorNames = $derived(uniq(papers.flatMap((p) => p.authors ?? [])));
   let years = $derived(uniq(papers.map((p) => p.year).filter((y) => y != null)));
   let needle = $derived(q.trim().toLowerCase());
-  // Filters combine: a paper must match every one that is set; the box matches key, title, tags.
+  // Filters combine: a paper must match every one that is set; the box matches key, title, tags, authors.
   let shown = $derived(
     papers.filter(
       (p) =>
         (!topic || p.topic === topic) &&
         (!tag || p.tags.includes(tag)) &&
+        (!author || (p.authors ?? []).includes(author)) &&
         (!year || String(p.year) === year) &&
         (!needle ||
           p.key.toLowerCase().includes(needle) ||
           p.title.toLowerCase().includes(needle) ||
           p.folder.toLowerCase().includes(needle) ||
-          p.tags.some((t) => t.toLowerCase().includes(needle)))
+          p.tags.some((t) => t.toLowerCase().includes(needle)) ||
+          (p.authors ?? []).some((a) => a.toLowerCase().includes(needle)))
     )
   );
   // Column sort: a header click sorts ascending, a second click descending. With no
@@ -132,7 +153,9 @@
 </script>
 
 {#if open}
-  <Paper folder={open.folder} page={open.page} si={open.si} onclose={() => (open = null)} onsaved={loadPapers} />
+  {#key open.folder}
+    <Paper folder={open.folder} page={open.page} si={open.si} onclose={() => (open = null)} onsaved={loadPapers} onfilter={applyFilter} onopen={(f) => (open = { folder: f, page: 1, si: false })} />
+  {/key}
 {:else if loading}
   <p>Loading...</p>
 {:else if failure}
@@ -145,7 +168,7 @@
       <input
         type="search"
         class="w-full pl-8"
-        placeholder="Filter by key, title or tag — press Enter to search the full text"
+        placeholder="Filter by key, title, tag or author — press Enter to search the full text"
         bind:value={q}
         onkeydown={(e) => e.key === 'Enter' && fullText()}
       />
@@ -158,6 +181,10 @@
     <select bind:value={tag}>
       <option value="">All tags</option>
       {#each tags as t}<option value={t}>{t}</option>{/each}
+    </select>
+    <select bind:value={author}>
+      <option value="">All authors</option>
+      {#each authorNames as a}<option value={a}>{a}</option>{/each}
     </select>
     <select bind:value={year}>
       <option value="">All years</option>
@@ -236,7 +263,14 @@
             <td class="whitespace-nowrap tabular-nums">{p.added ?? ''}</td>
             <td><span class="badge">{p.topic}</span></td>
             <td class="text-slate-800 dark:text-slate-200">{p.title}</td>
-            <td><div class="flex flex-wrap gap-1">{#each p.tags as t}<span class="badge">{t}</span>{/each}</div></td>
+            <td><div class="flex flex-wrap gap-1">{#each p.tags as t}<button
+                  type="button"
+                  class="badge cursor-pointer hover:ring-indigo-400 dark:hover:ring-indigo-400"
+                  title={tagTitle(t) ?? `Show the ${t} papers`}
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    applyFilter({ tag: t });
+                  }}>{t}</button>{/each}</div></td>
           </tr>
         {:else}
           <tr><td colspan="6">No paper matches the filters.</td></tr>

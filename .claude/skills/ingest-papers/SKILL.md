@@ -222,6 +222,7 @@ to them by hand. From the knowledge-base root:
 ```
 python tools/base/build.py index
 python tools/base/build.py bib
+python tools/base/build.py db
 python tools/base/check.py
 ```
 
@@ -230,6 +231,8 @@ journal, year, doi and the optional volume, number, pages, publisher, url) and
 keeps the fields already in `library.bib` that cards lack. Fix every error the check reports (a card
 missing a section, a tag not in the `AGENTS.md` list, a `.lite.md` without page
 markers) and re-run until it prints `OK`.
+
+`build.py db` runs here, after `bib`, because the authors tables read the cards and library.bib.
 
 ## 9. Supplements (SI)
 

@@ -29,7 +29,7 @@ cargo run -- --port 8000 --root <path-to-repo>
 
 ## Library and paper view
 
-The Library lists `papers/*/card.md`. Its search box filters the table as you type (key, title, folder, tags);
+The Library lists `papers/*/card.md`. Its search box filters the table as you type (key, title, folder, tags, authors);
 Enter (or Full text) runs the full-text search below and lists the hits; a hit opens its paper at that page
 (the supplement for an SI hit). The Added column shows the card's `added:` date (when the paper entered the base). Clicking the Key, Year, Added, Topic or Title header sorts the table by that
 column (click again for descending; papers with no year or added date sort last). Clicking a row opens the paper view: the card (rendered Markdown, the default),
@@ -46,7 +46,7 @@ association) or a viewer added in Settings (`viewers`). It defaults to the last 
 the machine settings).
 
 **Edit** on the Card tab edits the card's metadata: every frontmatter field but `key` (shown read only), with a
-topic dropdown, tag checkboxes from the AGENTS.md `## Tags` list and the authors one per line (or comma separated).
+topic dropdown, tag checkboxes from the `tags.toml` list and the authors in one comma-separated line, laid out as name | control rows.
 **Save** sends only the changed fields; the server validates them as `check.py` does, rewrites only those lines of
 `card.md`, then runs `build.py index` and `build.py bib --card-wins <key> <changed fields>`, so the edit also wins over
 `library.bib`. Nothing is committed. On any failure the card, `INDEX.md` and `library.bib` are put back. A save is
@@ -67,6 +67,68 @@ through with a warning (the key is never renamed).
   viewer or the store is not configured, 404 for an unknown viewer); records `last_viewer`.
   `POST /api/papers/<folder>/pdfcraft` with `{"si": bool}` is the same with `viewer: "pdfcraft"`.
 - `GET /api/pdf/<folder>?si=true` streams the supplement, `not_to_use/<folder>.si.pdf`.
+
+The filters combine: topic, tag, author (the card's "Surname I." form) and year dropdowns, plus the text box. In the
+table, a tag badge is a button: a click shows the Library filtered by that tag. The paper view header lists the
+authors, each name a button, and its tag badges are buttons too. Clicking a tag or an author there (or in the table)
+closes the paper, clears the other filters and the text, and sets that one filter. `GET /api/papers` carries each
+paper's `authors`.
+
+## Citations inside the base
+
+The paper view's **Bibliography** tab links the base to itself. On top, **Cites in base** and **Cited by in base** list the
+papers (each key opens that paper, or "none"); under each entry of `references.md` that matches a base paper, a "→ Key" link
+opens it. `GET /api/papers/<folder>` carries `citations`: `{cites: [{n, key, folder}], cited_by: [{key, folder, n}]}`
+(`n` = the entry number in the citing paper's bibliography; `cited_by` has one row per citing paper, with its first matching
+entry). Computed per request in `src/citations.rs` from the cards and `assets/references.md` / `references.bib` (nothing to
+cache): an entry (text after its `ref-N` anchor) matches a base paper by DOI (every DOI written in the entry, plus the DOI of
+the `% [N]` block of `references.bib`, against the card's `doi:`; lowercase, `https://doi.org/` stripped), else by title
+(lowercase alphanumerics: equal to the bib title of entry N, or contained in the entry text for titles of 20+ characters).
+A paper matching itself is dropped. When OCR merged several references into one entry (e.g. a whole bibliography under
+`ref-1`), every match inside it is reported with that one entry number.
+
+## Authors view
+
+The **Authors** button lists every author of the base: name (the card's form), full name when known, and paper count
+(hover for the keys). Click a header to sort (an unknown full name sorts last); the box filters by name. Clicking an
+author opens the Library filtered by that author.
+
+- `GET /api/authors` returns `authors`, sorted by name: `name`, `full_name` (`null` when unknown), `count` and `papers`
+  (`key`, `folder`). Same rule as the `authors` table of `records.sqlite` (AGENTS.md, Records), mirrored in
+  `src/authors.rs` from the cards and `library.bib`: the name is the card's, trimmed and with inner whitespace collapsed
+  (variants are never merged); the full name is the bib author "Surname, Given" at the same position when the surnames agree
+  (diacritics, case and punctuation ignored); on a conflict the longest wins, then the alphabetically first. A Rust test
+  compares the result with the `authors` rows of `records.sql`.
+
+## Tags view
+
+The **Tags** button lists the tag list, `tags.toml` (ADR 0003), in file order: the tag (its badge), its description (edit it
+in the row; **Save** appears once it differs), the number of cards that use it (hover for their keys) and the actions.
+**Add a tag** takes a kebab-case name (check.py's `TAG_NAME`) and an optional description; the tag goes at the end of the
+list. **Rename** rewrites the tag in the list (same place) and on every card that uses it; it is refused onto an existing
+tag (no merging). **Remove** first shows the cards it will change, then asks for confirmation; it strips the tag
+from those cards and from the list. It is refused (409, nothing written) when a card has no other tag, because `check.py`
+requires every card to have one (the confirmation lists those cards and disables **Remove the tag**), and when it is the
+last tag of the list (`check.py` rejects an empty list). Tag badges in the Library table and the paper header show the description as a tooltip.
+
+`tags.toml` is written by one deterministic writer: the header comment kept, `[tags]`, then one `name = "description"`
+line per tag in list order, descriptions escaped as TOML strings. A rename or a removal rewrites only the `tags:` line of
+each affected card (the inline list `[a, b]`, a trailing `# comment` and the line endings kept). Every write then runs
+`build.py index` and `build.py bib`; on any failure `tags.toml`, the cards, `INDEX.md` and `library.bib` are put back and the
+error is returned. Nothing is committed. A write is refused while an Ingest run is live. (`build.py bib` reads no tag today,
+so that run changes nothing; it is kept so both generated files are always rebuilt.)
+
+- `GET /api/tags` returns `tags`: for each tag `name`, `description`, `count` and `cards` (`key`, `folder`).
+- `POST /api/tags` with `{"name": "...", "description": "..."}` (description optional) adds a tag: 201, or 422 for a bad
+  name or description, 409 for an existing tag.
+- `PUT /api/tags/<name>` with `{"description": "..."}` and/or `{"name": "<new name>"}` edits the description and/or renames:
+  404 for an unknown tag, 422 for a bad name, 409 for a rename onto an existing tag.
+- `DELETE /api/tags/<name>` removes the tag from the list and from the cards: 404 for an unknown tag, 409 when a card
+  would be left with no tag (the message lists their keys) or when it is the last tag of the list.
+- A successful write returns `tags` (as the GET) and `changed` (the cards whose `tags:` line was rewritten). 409 while an
+  Ingest run is live, 500 when the rebuild failed (everything put back).
+- Add, edit and remove read `tags.toml` strictly: a file that does not parse, has no `[tags]` table, a non-kebab-case tag
+  name or a non-string description gets 422 and nothing is written (fix the file by hand). `GET` stays lenient.
 
 ## Add papers (Ingest runs)
 

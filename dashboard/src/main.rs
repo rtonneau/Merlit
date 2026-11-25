@@ -1,4 +1,6 @@
+mod authors;
 mod cardmeta;
+mod citations;
 mod frontmatter;
 mod ingest;
 mod issues;
@@ -6,6 +8,7 @@ mod papers;
 mod search;
 mod settings;
 mod strip;
+mod tags;
 mod tasks;
 
 use std::net::SocketAddr;
@@ -68,7 +71,7 @@ struct AppState {
     ingest_launcher: Arc<tasks::Launcher>,
     /// The Ingest run launcher this server started last.
     ingest: Arc<tasks::BatchSlot>,
-    /// Serialises ruling saves, card metadata saves and task Selection / Start.
+    /// Serialises ruling saves, card metadata saves, tag list edits and task Selection / Start.
     write_lock: Arc<Mutex<()>>,
     /// `tools/base/build.py`, run after a card metadata save.
     build_script: Arc<PathBuf>,
@@ -368,6 +371,82 @@ async fn save_paper_meta(
         Ok(Err(cardmeta::MetaError::Failed(m))) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
+}
+
+/// The Author entries of the base, each with its full name, paper count and papers.
+async fn list_authors(State(st): State<AppState>) -> Response {
+    let root = st.root.clone();
+    match tokio::task::spawn_blocking(move || authors::list(&root)).await {
+        Ok(a) => Json(json!({ "authors": a })).into_response(),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+/// The tag list with, for each tag, its description and the cards that use it.
+async fn list_tags(State(st): State<AppState>) -> Response {
+    let root = st.root.clone();
+    match tokio::task::spawn_blocking(move || tags::list(&root)).await {
+        Ok(t) => Json(json!({ "tags": t })).into_response(),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TagBody {
+    /// POST: the new tag. PUT: the new name (a rename).
+    name: Option<String>,
+    description: Option<String>,
+}
+
+/// Run one tag write under the write lock, then answer with its outcome.
+async fn tag_write(
+    st: AppState,
+    op: impl FnOnce(&Path, &cardmeta::Builder, bool) -> Result<tags::Written, tags::TagError> + Send + 'static,
+    ok: StatusCode,
+) -> Response {
+    let res = tokio::task::spawn_blocking(move || {
+        let _guard = st.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let live = ingest::is_live(&st.root, &st.ingest);
+        let builder = cardmeta::Builder {
+            python: st.ingest_launcher.program.clone(),
+            script: st.build_script.as_ref().clone(),
+        };
+        op(&st.root, &builder, live)
+    })
+    .await;
+    match res {
+        Ok(Ok(w)) => (ok, Json(w)).into_response(),
+        Ok(Err(tags::TagError::NotFound)) => error(StatusCode::NOT_FOUND, "no such tag"),
+        Ok(Err(tags::TagError::Invalid(m))) => error(StatusCode::UNPROCESSABLE_ENTITY, m),
+        Ok(Err(tags::TagError::Conflict(m))) => error(StatusCode::CONFLICT, m),
+        Ok(Err(tags::TagError::Failed(m))) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+/// Add a tag (kebab-case, new) with an optional description.
+async fn add_tag(State(st): State<AppState>, Json(body): Json<TagBody>) -> Response {
+    let Some(name) = body.name else {
+        return error(StatusCode::UNPROCESSABLE_ENTITY, "the tag needs a name");
+    };
+    let desc = body.description.unwrap_or_default();
+    tag_write(st, move |root, b, live| tags::add(root, b, live, &name, &desc), StatusCode::CREATED).await
+}
+
+/// Edit a tag's description and/or rename it (the cards using it are rewritten).
+async fn edit_tag(State(st): State<AppState>, UrlPath(name): UrlPath<String>, Json(body): Json<TagBody>) -> Response {
+    tag_write(
+        st,
+        move |root, b, live| tags::update(root, b, live, &name, body.name.as_deref(), body.description.as_deref()),
+        StatusCode::OK,
+    )
+    .await
+}
+
+/// Remove a tag from the list and from every card that uses it.
+async fn remove_tag(State(st): State<AppState>, UrlPath(name): UrlPath<String>) -> Response {
+    tag_write(st, move |root, b, live| tags::remove(root, b, live, &name), StatusCode::OK).await
 }
 
 /// One paper: card, text files and their page markers.
@@ -730,6 +809,9 @@ fn router(
         .route("/api/papers/{folder}/assets/{file}", get(get_paper_asset))
         .route("/api/papers/{folder}/pdfcraft", post(open_in_pdfcraft))
         .route("/api/papers/{folder}/open", post(open_with))
+        .route("/api/authors", get(list_authors))
+        .route("/api/tags", get(list_tags).post(add_tag))
+        .route("/api/tags/{name}", put(edit_tag).delete(remove_tag))
         .route("/api/viewers", get(list_viewers))
         .route("/api/search", get(search))
         .route("/api/issues", get(list_issues))
@@ -1050,6 +1132,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn paper_endpoint_carries_citations() {
+        let root = tmp("api-citations");
+        for (f, k, d) in [("2099_A_a", "A_2099", "10.1000/aaa"), ("2099_B_b", "B_2099", "10.1000/bbb")] {
+            let p = root.join("papers").join(f);
+            std::fs::create_dir_all(p.join("assets")).unwrap();
+            std::fs::write(p.join("card.md"), format!("---
+key: {k}
+title: Title of {k}
+topic: UHDR
+doi: {d}
+---
+")).unwrap();
+        }
+        std::fs::write(
+            root.join("papers/2099_B_b/assets/references.md"),
+            "<a id=\"ref-1\"></a>**[1]** x [doi:10.1000/AAA](https://doi.org/10.1000/AAA)
+
+<a id=\"ref-2\"></a>**[2]** self https://doi.org/10.1000/bbb
+",
+        )
+        .unwrap();
+        let get = |u: &str| Request::get(u).body(Body::empty()).unwrap();
+        let (st, body, _) = call(app_with(root.clone(), None), get("/api/papers/2099_B_b")).await;
+        assert_eq!(st, StatusCode::OK);
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["citations"]["cites"], json!([{"n": 1, "key": "A_2099", "folder": "2099_A_a"}]));
+        assert_eq!(v["citations"]["cited_by"], json!([]));
+        let (_, body, _) = call(app_with(root.clone(), None), get("/api/papers/2099_A_a")).await;
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["citations"]["cited_by"], json!([{"key": "B_2099", "folder": "2099_B_b", "n": 1}]));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
     async fn paper_view_endpoints() {
         let root = fixture("api-paper-repo");
         let store = tmp("api-paper-store");
@@ -1061,6 +1177,7 @@ mod tests {
         assert_eq!(v["paper"]["key"], "T_2099");
         assert_eq!(v["pages"], json!([1, 2]));
         assert!(v["si_file"].is_null());
+        assert_eq!(v["citations"], json!({"cites": [], "cited_by": []}));
         let (st, body, _) = call(r(), get("/api/papers/2099_T_p/page?page=2")).await;
         assert_eq!(st, StatusCode::OK);
         assert!(String::from_utf8_lossy(&body).contains("Second."));
@@ -1279,6 +1396,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// An authors edit also rebuilds the authors tables of records.sql; other edits leave them alone.
+    #[tokio::test]
+    async fn card_meta_authors_edit_rebuilds_the_database() {
+        let root = meta_fixture("meta-authors-db");
+        let (st, body, _) = call(app(root.clone()), put_meta(json!({ "tags": ["flash"] }))).await;
+        assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        assert!(!root.join("records.sql").exists());
+        let (st, body, _) = call(app(root.clone()), put_meta(json!({ "authors": ["Testauthor A.", "Newcomer N."] }))).await;
+        assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        let sql = std::fs::read_to_string(root.join("records.sql")).unwrap();
+        assert!(sql.contains("INSERT INTO paper_authors (paper, author, position) VALUES ('Testauthor_2099', 'Newcomer N.', 2);"), "{sql}");
+        assert!(root.join("records.sqlite").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[tokio::test]
     async fn card_meta_save_is_refused_while_an_ingest_run_is_live() {
         let root = meta_fixture("meta-lock");
@@ -1302,6 +1434,265 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// The meta fixture plus a second card (a comment on its tags line, CRLF line ends) and a third.
+    fn tags_fixture(name: &str) -> PathBuf {
+        let root = meta_fixture(name);
+        // check.py rebuilds the fixture's text from its ocr.json with the converter in tools/ocr
+        copy_dir(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("tools/ocr"), &root.join("tools/ocr"));
+        let dir = root.join("papers/2098_Otherauthor_second_paper");
+        std::fs::create_dir_all(dir.join("assets")).unwrap();
+        let card = "---\r\nkey: Otherauthor_2098\r\ntitle: \"A second paper\"\r\nauthors: [Otherauthor A.]\r\nyear: 2098\r\nadded: 2026-11-24\r\ndoi: 10.0000/fixture.2098.001\r\ntopic: PFAS\r\ntags: [pfas, flash]   # keep me\r\ntype: article\r\n---\r\n\r\n## One-line summary\r\nSecond.\r\n";
+        std::fs::write(dir.join("card.md"), card).unwrap();
+        std::fs::write(dir.join("2098_Otherauthor_second_paper.lite.md"), "<!-- page 1 -->\nText.\n").unwrap();
+        // a third card whose only tag is `thesis`
+        let dir = root.join("papers/2097_Third_third_paper");
+        std::fs::create_dir_all(dir.join("assets")).unwrap();
+        let card = "---\nkey: Third_2097\ntitle: \"A third paper\"\nauthors: [Third A.]\nyear: 2097\nadded: 2026-11-24\ndoi: 10.0000/fixture.2097.001\ntopic: PFAS\ntags: [thesis]\ntype: thesis\n---\n\nThird.\n";
+        std::fs::write(dir.join("card.md"), card).unwrap();
+        std::fs::write(dir.join("2097_Third_third_paper.lite.md"), "<!-- page 1 -->\nText.\n").unwrap();
+        root
+    }
+
+    fn tag_req(method: &str, url: &str, body: Option<Value>) -> Request<Body> {
+        let b = Request::builder().method(method).uri(url);
+        match body {
+            Some(v) => b.header("content-type", "application/json").body(Body::from(v.to_string())).unwrap(),
+            None => b.body(Body::empty()).unwrap(),
+        }
+    }
+
+    const FIRST: &str = "papers/2099_Testauthor_synthetic_paper/card.md";
+    const SECOND: &str = "papers/2098_Otherauthor_second_paper/card.md";
+    const THIRD: &str = "papers/2097_Third_third_paper/card.md";
+
+    fn read(root: &Path, rel: &str) -> String {
+        std::fs::read_to_string(root.join(rel)).unwrap()
+    }
+
+    #[tokio::test]
+    async fn authors_are_listed_with_full_names_and_papers() {
+        let root = tags_fixture("authors-list");
+        let v = get_json(app(root.clone()), "/api/authors").await;
+        let a = v["authors"].as_array().unwrap();
+        let find = |n: &str| a.iter().find(|x| x["name"] == n).unwrap_or_else(|| panic!("{n} in {v}"));
+        let t = find("Testauthor A.");
+        assert_eq!(t["count"], 1);
+        assert_eq!(t["papers"][0]["key"], "Testauthor_2099");
+        assert_eq!(t["papers"][0]["folder"], "2099_Testauthor_synthetic_paper");
+        // no bib entry for the extra cards: no full name
+        assert!(find("Otherauthor A.")["full_name"].is_null());
+        assert_eq!(find("Third A.")["count"], 1);
+        // the list endpoint also carries each paper's authors
+        let p = get_json(app(root.clone()), "/api/papers").await;
+        assert!(p["papers"].as_array().unwrap().iter().any(|x| x["authors"].as_array().unwrap().iter().any(|n| n == "Third A.")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn tags_are_listed_with_their_cards_then_added_and_described() {
+        let root = tags_fixture("tags-add");
+        let r = || app(root.clone());
+        let v = get_json(r(), "/api/tags").await;
+        let flash = v["tags"].as_array().unwrap().iter().find(|t| t["name"] == "flash").unwrap();
+        assert_eq!(flash["count"], 2);
+        assert_eq!(flash["description"], "");
+        let folders: Vec<&str> = flash["cards"].as_array().unwrap().iter().map(|c| c["folder"].as_str().unwrap()).collect();
+        assert_eq!(folders, ["2098_Otherauthor_second_paper", "2099_Testauthor_synthetic_paper"]);
+        assert_eq!(flash["cards"][1]["key"], "Testauthor_2099");
+        let before = read(&root, "tags.toml");
+
+        // refused: a duplicate, a name that is not kebab-case, a missing name, a multi-line description
+        for (body, want) in [
+            (json!({ "name": "flash" }), StatusCode::CONFLICT),
+            (json!({ "name": "Not_Kebab" }), StatusCode::UNPROCESSABLE_ENTITY),
+            (json!({ "name": "a--b" }), StatusCode::UNPROCESSABLE_ENTITY),
+            (json!({ "description": "x" }), StatusCode::UNPROCESSABLE_ENTITY),
+            (json!({ "name": "ok-name", "description": "two\nlines" }), StatusCode::UNPROCESSABLE_ENTITY),
+        ] {
+            let (st, b, _) = call(r(), tag_req("POST", "/api/tags", Some(body.clone()))).await;
+            assert_eq!(st, want, "{body}: {}", String::from_utf8_lossy(&b));
+        }
+        assert_eq!(read(&root, "tags.toml"), before);
+
+        // add: appended in list order, header kept, description escaped
+        let (st, b, _) =
+            call(r(), tag_req("POST", "/api/tags", Some(json!({ "name": "new-tag", "description": "A \"quoted\" \\ one" })))).await;
+        assert_eq!(st, StatusCode::CREATED, "{}", String::from_utf8_lossy(&b));
+        let text = read(&root, "tags.toml");
+        assert!(text.starts_with("# The tag list:"));
+        assert!(text.ends_with("thesis = \"\"\nnew-tag = \"A \\\"quoted\\\" \\\\ one\"\n"), "{text}");
+        let v: Value = serde_json::from_slice(&b).unwrap();
+        assert_eq!(v["tags"].as_array().unwrap().last().unwrap()["name"], "new-tag");
+        assert_eq!(v["changed"].as_array().unwrap().len(), 0);
+
+        // describe: only the description changes, the cards are untouched
+        let cards = [read(&root, FIRST), read(&root, SECOND), read(&root, THIRD)];
+        let (st, _, _) = call(r(), tag_req("PUT", "/api/tags/flash", Some(json!({ "description": "FLASH effect" })))).await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(read(&root, "tags.toml").contains("flash = \"FLASH effect\"\npfas = \"\"\n"));
+        assert_eq!([read(&root, FIRST), read(&root, SECOND), read(&root, THIRD)], cards);
+        let (st, _, _) = call(r(), tag_req("PUT", "/api/tags/nope", Some(json!({ "description": "x" })))).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        let v = get_json(r(), "/api/tags").await;
+        assert_eq!(v["tags"][0]["description"], "FLASH effect");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_rename_rewrites_the_tags_line_of_every_card_and_refuses_an_existing_name() {
+        let root = tags_fixture("tags-rename");
+        let r = || app(root.clone());
+        let (first, second, third) = (read(&root, FIRST), read(&root, SECOND), read(&root, THIRD));
+
+        let (st, _, _) = call(r(), tag_req("PUT", "/api/tags/flash", Some(json!({ "name": "pfas" })))).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        let (st, _, _) = call(r(), tag_req("PUT", "/api/tags/flash", Some(json!({ "name": "Bad_Name" })))).await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!([read(&root, FIRST), read(&root, SECOND), read(&root, THIRD)], [first.clone(), second.clone(), third.clone()]);
+
+        let (st, b, _) =
+            call(r(), tag_req("PUT", "/api/tags/flash", Some(json!({ "name": "flash-rt", "description": "renamed" })))).await;
+        assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
+        let v: Value = serde_json::from_slice(&b).unwrap();
+        assert_eq!(v["changed"].as_array().unwrap().len(), 2);
+        // only the tags line changed; the comment and the CRLF line ends are kept
+        assert_eq!(read(&root, FIRST), first.replace("tags: [flash, radiolysis, review]", "tags: [flash-rt, radiolysis, review]"));
+        assert_eq!(read(&root, SECOND), second.replace("tags: [pfas, flash]   # keep me", "tags: [pfas, flash-rt]   # keep me"));
+        assert_eq!(read(&root, THIRD), third);
+        // the tag keeps its place in the list, with its new description
+        let toml = read(&root, "tags.toml");
+        assert!(toml.contains("flash-rt = \"renamed\"\npfas = \"\"\n") && !toml.contains("\nflash = "));
+        assert!(read(&root, "INDEX.md").contains("flash-rt"));
+        let v = get_json(r(), "/api/tags").await;
+        assert_eq!(v["tags"][0]["name"], "flash-rt");
+        assert_eq!(v["tags"][0]["count"], 2);
+        // a rename to the same name changes no card
+        let (st, b, _) = call(r(), tag_req("PUT", "/api/tags/flash-rt", Some(json!({ "name": "flash-rt" })))).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(serde_json::from_slice::<Value>(&b).unwrap()["changed"].as_array().unwrap().len(), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_removal_strips_the_tag_from_every_card_and_from_the_list() {
+        let root = tags_fixture("tags-remove");
+        let r = || app(root.clone());
+        let (first, second) = (read(&root, FIRST), read(&root, SECOND));
+        let (st, _, _) = call(r(), tag_req("DELETE", "/api/tags/nope", None)).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+
+        let (st, b, _) = call(r(), tag_req("DELETE", "/api/tags/flash", None)).await;
+        assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
+        let v: Value = serde_json::from_slice(&b).unwrap();
+        assert_eq!(v["changed"].as_array().unwrap().len(), 2);
+        assert_eq!(read(&root, FIRST), first.replace("tags: [flash, radiolysis, review]", "tags: [radiolysis, review]"));
+        assert_eq!(read(&root, SECOND), second.replace("tags: [pfas, flash]   # keep me", "tags: [pfas]   # keep me"));
+        assert!(!read(&root, "tags.toml").contains("flash"));
+        assert!(!v["tags"].as_array().unwrap().iter().any(|t| t["name"] == "flash"));
+
+        // a removal that would leave a card with no tag is refused, nothing is written
+        let files = ["tags.toml", FIRST, SECOND, THIRD, "INDEX.md", "library.bib"];
+        let before: Vec<String> = files.iter().map(|f| read(&root, f)).collect();
+        let (st, b, _) = call(r(), tag_req("DELETE", "/api/tags/thesis", None)).await;
+        let text = String::from_utf8_lossy(&b).to_string();
+        assert_eq!(st, StatusCode::CONFLICT, "{text}");
+        assert!(text.contains("Third_2097"), "{text}");
+        let after: Vec<String> = files.iter().map(|f| read(&root, f)).collect();
+        assert_eq!(before, after);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_malformed_tags_toml_refuses_every_write_and_stays_unchanged() {
+        let root = tags_fixture("tags-strict");
+        let path = root.join("tags.toml");
+        std::fs::write(&path, "[tags]
+flash = \"ok\"
+Bad_Name = \"x\"
+broken = 3
+").unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let body = serde_json::json!({"name": "new-tag", "description": "d"});
+        let (st, b, _) = call(app(root.clone()), tag_req("POST", "/api/tags", Some(body))).await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{}", String::from_utf8_lossy(&b));
+        let (st, _, _) = call(app(root.clone()), tag_req("DELETE", "/api/tags/flash", None)).await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        std::fs::write(&path, "not [valid toml").unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let body = serde_json::json!({"name": "new-tag", "description": "d"});
+        let (st, _, _) = call(app(root.clone()), tag_req("POST", "/api/tags", Some(body))).await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        // the last tag of the list cannot be removed
+        std::fs::write(&path, "[tags]
+flash = \"only\"
+").unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let (st, _, _) = call(app(root.clone()), tag_req("DELETE", "/api/tags/flash", None)).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_failed_rebuild_puts_tags_toml_the_cards_and_the_index_back() {
+        let root = tags_fixture("tags-fail");
+        let files = ["tags.toml", FIRST, SECOND, THIRD, "INDEX.md", "library.bib"];
+        let before: Vec<String> = files.iter().map(|f| read(&root, f)).collect();
+        std::fs::write(root.join("tools/base/build.py"), "import sys\nsys.exit(3)\n").unwrap();
+        for (method, url, body) in [
+            ("PUT", "/api/tags/flash", Some(json!({ "name": "flash-rt" }))),
+            ("DELETE", "/api/tags/flash", None),
+            ("POST", "/api/tags", Some(json!({ "name": "new-tag" }))),
+            ("PUT", "/api/tags/flash", Some(json!({ "description": "d" }))),
+        ] {
+            let (st, b, _) = call(app(root.clone()), tag_req(method, url, body)).await;
+            assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR, "{method} {url}");
+            assert!(String::from_utf8_lossy(&b).contains("put back"));
+            let after: Vec<String> = files.iter().map(|f| read(&root, f)).collect();
+            assert_eq!(after, before, "{method} {url}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn tag_edits_are_refused_while_an_ingest_run_is_live() {
+        let root = tags_fixture("tags-lock");
+        std::fs::create_dir_all(root.join(".scratch/dashboard")).unwrap();
+        std::fs::write(root.join(".scratch/dashboard/ingest.lock"), "").unwrap();
+        let before = read(&root, "tags.toml");
+        let (st, _, _) = call(app(root.clone()), tag_req("DELETE", "/api/tags/flash", None)).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        assert_eq!(read(&root, "tags.toml"), before);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A rename done through the API leaves a base that check.py accepts (run on the temp copy).
+    #[tokio::test]
+    async fn check_py_passes_after_a_rename() {
+        let root = tags_fixture("tags-check");
+        let check = |root: &Path| {
+            let out = std::process::Command::new("python").arg("tools/base/check.py").current_dir(root).output().unwrap();
+            (out.status.success(), String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr))
+        };
+        for what in ["index", "bib"] {
+            let out = std::process::Command::new("python").args(["tools/base/build.py", what]).arg(&root).current_dir(&root).output().unwrap();
+            assert!(out.status.success(), "build.py {what}");
+        }
+        let (ok, text) = check(&root);
+        assert!(ok, "check.py fails on the fixture before the rename: {text}");
+        let (st, _, _) = call(app(root.clone()), tag_req("PUT", "/api/tags/flash", Some(json!({ "name": "flash-rt" })))).await;
+        assert_eq!(st, StatusCode::OK);
+        let (ok, text) = check(&root);
+        assert!(ok, "{text}");
+        // a removal that would leave a card without tags is refused, so check.py still passes
+        let (st, _, _) = call(app(root.clone()), tag_req("DELETE", "/api/tags/thesis", None)).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        let (ok, text) = check(&root);
+        assert!(ok, "{text}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
     fn put_selection(names: &[&str]) -> Request<Body> {
         Request::put("/api/tasks/selection")
             .header("content-type", "application/json")

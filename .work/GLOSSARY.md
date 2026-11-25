@@ -60,7 +60,7 @@ A record whose value was read off a figure curve with WebPlotDigitizer. Its `fig
 _Avoid_: estimated value, curve record
 
 **Dashboard**:
-The local web app (Rust backend, Svelte frontend, bound to 127.0.0.1) for viewing the base; it writes only a Ruling on an Issue, the task Selection, uploaded PDFs, Ingest runs and card metadata (then rebuilds INDEX.md and library.bib, without committing).
+The local web app (Rust backend, Svelte frontend, bound to 127.0.0.1) for viewing the base; it writes only a Ruling on an Issue, the task Selection, uploaded PDFs, Ingest runs, card metadata and the Tag list with the `tags:` line of the cards a tag rename or removal touches (each then rebuilds INDEX.md and library.bib, without committing).
 _Avoid_: UI, front end, viewer
 
 **Ruling**:
@@ -86,3 +86,15 @@ _Avoid_: priority, level
 **Ingest run**:
 One Dashboard-started ingestion of the PDFs the user ticked: a status file under `.scratch/dashboard/` listing each PDF as queued, processing, done, duplicate or failed, worked through by one headless `/ingest-papers` agent per PDF in the main checkout, left uncommitted.
 _Avoid_: import job, conversion batch (a Batch runs tasks)
+
+**Tag list**:
+The tracked `tags.toml` at the repository root: every tag a card may use, each with an optional one-line description; edited in the Dashboard's Tags view (add, describe, rename, remove), where a rename or removal rewrites every card that uses the tag.
+_Avoid_: tag vocabulary, allowed tags section
+
+**Author entry**:
+One author as the base knows them: the card's "Surname I." form as identity (one entry per distinct normalised name, no merging of variants), with the full name from library.bib when known, stored in the generated `authors` table of records.sqlite and listed in the Dashboard's Authors view.
+_Avoid_: contributor, person
+
+**Base citation**:
+A reference in one paper's bibliography that resolves to another paper of the base (same DOI, else the same normalised title); shown as an internal link in the Bibliography tab and in the cited paper's "Cited by in base" list.
+_Avoid_: internal reference, cross-reference

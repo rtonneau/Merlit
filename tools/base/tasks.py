@@ -74,7 +74,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check as check_mod  # noqa: E402
 from check import (ISSUES_DIR, KIND_CARD_FIELD, KIND_CORRECTION_STALE, KIND_STALE_TAG, PAPERS_DIR, REPO_ROOT,  # noqa: E402
-                   TASKS_DIR, TOPICS, load_tags, parse_frontmatter, task_errors)
+                   TASKS_DIR, TOPICS, load_tag_table, parse_frontmatter, task_errors)
 from issues import file_issue, slugify  # noqa: E402
 
 REPORTS_DIR = "reports"
@@ -1039,7 +1039,7 @@ FIX_STEPS = {
         f"`{INGEST_SKILL}`. When a value cannot be found, stop and file an issue."),
     KIND_STALE_TAG: (
         "Fix the tags of `{card}`. A tag the list lacks is replaced by the list tag that means the "
-        "same, or dropped when another tag already says it; the list is the `## Tags` section of AGENTS.md, which "
+        "same, or dropped when another tag already says it; the list is `tags.toml`, which "
         "you must not edit. The tags in the list: {tags}. When the paper truly needs a tag that is not in the "
         "list, stop and file an issue."),
     KIND_CORRECTION_STALE: (
@@ -1062,7 +1062,11 @@ def fix_task(root, existing, paper, kinds):
     card = f"{folder}/card.md"
     allowed = ([card] if KIND_CARD_FIELD in kinds or KIND_STALE_TAG in kinds else []) \
         + ([lite, f"{folder}/{paper}.si.lite.md"] if KIND_CORRECTION_STALE in kinds else [])  # build.py lite rewrites both
-    tags = ", ".join(sorted(load_tags(Path(root))))
+    try:
+        table = load_tag_table(Path(root))
+    except ValueError:
+        table = {}
+    tags = ", ".join(f"{n} ({d})" if d else n for n, d in sorted(table.items()))
     steps = "\n".join(f"{i}. " + FIX_STEPS[k].format(card=card, lite=lite, folder=paper, tags=tags)
                       for i, k in enumerate((k for k in FIX_ORDER if k in kinds), 1))
     listing = "\n".join(f"- {m}" for m in messages)
