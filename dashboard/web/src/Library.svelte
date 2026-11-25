@@ -1,4 +1,6 @@
 <script>
+  import Paper from './Paper.svelte';
+
   let papers = $state([]);
   let errors = $state([]);
   let loading = $state(true);
@@ -6,6 +8,14 @@
   let topic = $state('');
   let tag = $state('');
   let year = $state('');
+  let q = $state('');
+  let open = $state(null); // { folder, page, si } of the paper view
+
+  // Full-text search (Enter): { query, total, indexed_files, hits }
+  let result = $state(null);
+  let searchFailure = $state('');
+  let busy = $state(false);
+  let seq = 0;
 
   $effect(() => {
     fetch('/api/papers')
@@ -25,46 +35,91 @@
   let topics = $derived(uniq(papers.map((p) => p.topic)));
   let tags = $derived(uniq(papers.flatMap((p) => p.tags)));
   let years = $derived(uniq(papers.map((p) => p.year).filter((y) => y != null)));
-  // Filters combine: a paper must match every one that is set.
+  let needle = $derived(q.trim().toLowerCase());
+  // Filters combine: a paper must match every one that is set; the box matches key, title, tags.
   let shown = $derived(
     papers.filter(
       (p) =>
         (!topic || p.topic === topic) &&
         (!tag || p.tags.includes(tag)) &&
-        (!year || String(p.year) === year)
+        (!year || String(p.year) === year) &&
+        (!needle ||
+          p.key.toLowerCase().includes(needle) ||
+          p.title.toLowerCase().includes(needle) ||
+          p.folder.toLowerCase().includes(needle) ||
+          p.tags.some((t) => t.toLowerCase().includes(needle)))
     )
   );
+  let byFolder = $derived(Object.fromEntries(papers.map((p) => [p.folder, p])));
+
+  // A new query clears the full-text hits of the old one.
+  $effect(() => {
+    q;
+    if (result && result.query !== q.trim()) result = null;
+  });
+
+  async function fullText() {
+    const query = q.trim();
+    if (!query) return;
+    const mine = ++seq;
+    busy = true;
+    searchFailure = '';
+    try {
+      const r = await fetch('/api/search?q=' + encodeURIComponent(query));
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const d = await r.json();
+      if (mine === seq) result = { ...d, query };
+    } catch (e) {
+      if (mine === seq) searchFailure = String(e);
+    } finally {
+      if (mine === seq) busy = false;
+    }
+  }
+
+  const kindLabel = { lite: 'text', si: 'supplement', card: 'card', note: 'note' };
+
+  function openHit(h) {
+    if (!h.paper || !byFolder[h.paper]) return;
+    open = { folder: h.paper, page: h.page ?? 1, si: h.kind === 'si' };
+  }
 </script>
 
-{#if loading}
+{#if open}
+  <Paper folder={open.folder} page={open.page} si={open.si} onclose={() => (open = null)} />
+{:else if loading}
   <p>Loading...</p>
 {:else if failure}
   <p class="err">Cannot load papers: {failure}</p>
 {:else}
-  <div class="filters">
-    <label>Topic
-      <select bind:value={topic}>
-        <option value="">all</option>
-        {#each topics as t}<option value={t}>{t}</option>{/each}
-      </select>
-    </label>
-    <label>Tag
-      <select bind:value={tag}>
-        <option value="">all</option>
-        {#each tags as t}<option value={t}>{t}</option>{/each}
-      </select>
-    </label>
-    <label>Year
-      <select bind:value={year}>
-        <option value="">all</option>
-        {#each years as y}<option value={String(y)}>{y}</option>{/each}
-      </select>
-    </label>
+  <div class="card mb-4 flex flex-wrap items-center gap-3 p-3">
+    <div class="relative min-w-[20rem] flex-1">
+      <svg class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-slate-400" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M9 3.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11ZM2 9a7 7 0 1 1 12.45 4.39l3.08 3.08a.75.75 0 1 1-1.06 1.06l-3.08-3.08A7 7 0 0 1 2 9Z" clip-rule="evenodd" /></svg>
+      <input
+        type="search"
+        class="w-full pl-8"
+        placeholder="Filter by key, title or tag — press Enter to search the full text"
+        bind:value={q}
+        onkeydown={(e) => e.key === 'Enter' && fullText()}
+      />
+    </div>
+    <button class="btn" disabled={!q.trim() || busy} onclick={fullText}>{busy ? 'Searching...' : 'Full text'}</button>
+    <select bind:value={topic}>
+      <option value="">All topics</option>
+      {#each topics as t}<option value={t}>{t}</option>{/each}
+    </select>
+    <select bind:value={tag}>
+      <option value="">All tags</option>
+      {#each tags as t}<option value={t}>{t}</option>{/each}
+    </select>
+    <select bind:value={year}>
+      <option value="">All years</option>
+      {#each years as y}<option value={String(y)}>{y}</option>{/each}
+    </select>
     <small>{shown.length} of {papers.length} papers</small>
   </div>
 
   {#if errors.length}
-    <div class="err">
+    <div class="err mb-4">
       <strong>{errors.length} card(s) could not be read:</strong>
       <ul>
         {#each errors as e}<li><code>{e.folder}</code>: {e.error}</li>{/each}
@@ -72,29 +127,59 @@
     </div>
   {/if}
 
-  <table>
-    <thead>
-      <tr><th>Key</th><th>Year</th><th>Topic</th><th>Title</th><th>Tags</th></tr>
-    </thead>
-    <tbody>
-      {#each shown as p (p.folder)}
-        <tr>
-          <td>{p.key}</td>
-          <td>{p.year ?? ''}</td>
-          <td>{p.topic}</td>
-          <td>{p.title}</td>
-          <td>{p.tags.join(', ')}</td>
-        </tr>
+  {#if searchFailure}<p class="err mb-4">Search failed: {searchFailure}</p>{/if}
+  {#if result}
+    <section class="card mb-4 p-4">
+      <div class="mb-2 flex items-baseline gap-3">
+        <h2 class="m-0">Full-text matches for “{result.query}”</h2>
+        <small>
+          {result.total} match{result.total === 1 ? '' : 'es'} in {result.indexed_files} files
+          {#if result.total > result.hits.length}(showing {result.hits.length}){/if}
+        </small>
+        <button class="btn ml-auto" onclick={() => (result = null)}>Close</button>
+      </div>
+      {#if result.hits.length === 0}
+        <p>No match. Plain text, case and spacing ignored: <code>2 µm</code> finds <code>2 \( \mu \) m</code>.</p>
       {:else}
-        <tr><td colspan="5">No paper matches the filters.</td></tr>
-      {/each}
-    </tbody>
-  </table>
-{/if}
+        <ul class="m-0 flex max-h-[45vh] list-none flex-col gap-2 overflow-auto p-0">
+          {#each result.hits as h (h.file + ':' + h.offset)}
+            <li>
+              <button
+                class="w-full rounded-lg border border-slate-200 p-2.5 text-left hover:border-indigo-400 hover:bg-indigo-50/50 disabled:cursor-default disabled:hover:border-slate-200 disabled:hover:bg-transparent"
+                disabled={!h.paper || !byFolder[h.paper]}
+                onclick={() => openHit(h)}>
+                <div class="flex flex-wrap items-baseline gap-2 text-xs">
+                  <span class="font-semibold text-slate-800">{byFolder[h.paper]?.key ?? h.paper ?? h.file}</span>
+                  <span class="badge">{kindLabel[h.kind] ?? h.kind}</span>
+                  {#if h.page != null}<span class="badge decided">{h.kind === 'si' ? 'SI' : 'PDF'} p. {h.page}</span>{/if}
+                </div>
+                <p class="mt-1 text-[0.85rem] break-words whitespace-pre-wrap text-slate-600">{h.before}<mark class="rounded bg-amber-200 px-0.5">{h.matched}</mark>{h.after}</p>
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </section>
+  {/if}
 
-<style>
-  .filters { display: flex; gap: 1rem; align-items: center; margin-bottom: 1rem; }
-  .err { color: #a00; }
-  table { border-collapse: collapse; width: 100%; }
-  th, td { text-align: left; padding: 0.3rem 0.5rem; border-bottom: 1px solid #ddd; vertical-align: top; }
-</style>
+  <div class="card overflow-hidden">
+    <table>
+      <thead>
+        <tr><th>Key</th><th>Year</th><th>Topic</th><th>Title</th><th>Tags</th></tr>
+      </thead>
+      <tbody>
+        {#each shown as p (p.folder)}
+          <tr class="cursor-pointer" onclick={() => (open = { folder: p.folder, page: 1, si: false })}>
+            <td class="font-medium whitespace-nowrap text-indigo-700">{p.key}</td>
+            <td>{p.year ?? ''}</td>
+            <td><span class="badge">{p.topic}</span></td>
+            <td class="text-slate-800">{p.title}</td>
+            <td><div class="flex flex-wrap gap-1">{#each p.tags as t}<span class="badge">{t}</span>{/each}</div></td>
+          </tr>
+        {:else}
+          <tr><td colspan="5">No paper matches the filters.</td></tr>
+        {/each}
+      </tbody>
+    </table>
+  </div>
+{/if}

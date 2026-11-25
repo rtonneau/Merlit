@@ -76,12 +76,15 @@ corrections marked `source: si`, and reports it on its own line (`<folder> (SI)`
 ## PDF store
 
 PDFs live only in the PDF store, a OneDrive folder outside this repository. Its
-path is the user environment variable `LITERARTHUR_PDF_ROOT` (PowerShell
-`$env:LITERARTHUR_PDF_ROOT`, Git Bash `$LITERARTHUR_PDF_ROOT`); never write the
-path itself in a file here. The store mirrors this repository's `papers/` folder
-(`$LITERARTHUR_PDF_ROOT/papers/<folder>/`) and also holds a backup copy of each
+path differs per desktop and is the `pdf_store` value of the **machine settings**,
+`env/<MACHINE>/settings.toml` (MACHINE = the computer name upper-cased, `$env:COMPUTERNAME`;
+one tracked file per desktop, ADR 0002; `python tools/base/settings.py` prints the file and
+its values). Edit it in the dashboard's Settings view (gear icon) or by hand; tools read it
+through `tools/base/settings.py`, never from an environment variable. Below, `<pdf_store>`
+stands for that path. The store mirrors this repository's `papers/` folder
+(`<pdf_store>/papers/<folder>/`) and also holds a backup copy of each
 `assets/ocr.json` (and of `assets/ocr.si.json`). A supplement PDF is kept there as
-`not_to_use/<stem>.si.pdf`. If the variable is unset, stop and ask the user. After a
+`not_to_use/<stem>.si.pdf`. If this machine has no settings file or no `pdf_store`, stop and ask the user. After a
 conversion, move the PDF from the paper folder to the same relative path in the
 store.
 
@@ -94,7 +97,7 @@ Read in this order, stopping when the question is answered:
 3. The `.lite.md`, at that section. Grep across `papers/*/*.lite.md` for terms the
    cards do not cover (a species, a rate constant, a dose-per-pulse value).
 4. The PDF, only to verify an OCR-garbled equation, table or figure value. It is in
-   the PDF store, at the same relative path: `$LITERARTHUR_PDF_ROOT/papers/<folder>/not_to_use/<stem>.pdf`.
+   the PDF store, at the same relative path: `<pdf_store>/papers/<folder>/not_to_use/<stem>.pdf`.
    `python tools/base/page.py <Key> <page> [--png]` prints that path and the PDF page
    index (1-based, as in the page markers); `--png` also renders the page to a PNG in the
    OS temp directory and prints its path (needs `pip install -r tools/requirements.txt`).

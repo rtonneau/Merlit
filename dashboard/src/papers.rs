@@ -164,3 +164,112 @@ mod tests {
         assert_eq!(lib.errors[0].folder, "bad");
     }
 }
+
+/// One paper for the paper view: its card, and the page indexes of its texts.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Detail {
+    pub paper: Paper,
+    /// The card body (Markdown, frontmatter removed).
+    pub card: String,
+    pub lite_file: Option<String>,
+    /// Page markers of the main text, in order.
+    pub pages: Vec<u32>,
+    /// `<folder>.si.lite.md`, when the paper has a supplement.
+    pub si_file: Option<String>,
+    pub si_pages: Vec<u32>,
+}
+
+fn marker_pages(text: &str) -> Vec<u32> {
+    text.lines()
+        .filter_map(|l| l.trim().strip_prefix("<!-- page ")?.strip_suffix(" -->")?.parse().ok())
+        .collect()
+}
+
+fn read_text(p: &Path) -> Option<String> {
+    fs::read(p).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
+/// The supplement text of a folder, when it exists.
+pub fn si_path(root: &Path, folder: &str) -> Option<std::path::PathBuf> {
+    if !crate::issues::safe_name(folder) {
+        return None;
+    }
+    let p = root.join("papers").join(folder).join(format!("{folder}.si.lite.md"));
+    p.is_file().then_some(p)
+}
+
+/// None when the folder is not a plain name or has no readable card.
+pub fn detail(root: &Path, folder: &str) -> Option<Result<Detail, String>> {
+    if !crate::issues::safe_name(folder) {
+        return None;
+    }
+    let card = read_text(&root.join("papers").join(folder).join("card.md"))?;
+    let paper = match parse_card(folder, &card) {
+        Ok(p) => p,
+        Err(e) => return Some(Err(e)),
+    };
+    let (_, body) = frontmatter::parse(&card);
+    let lite = crate::issues::lite_path(root, folder);
+    let si = si_path(root, folder);
+    let name = |p: &Option<std::path::PathBuf>| {
+        p.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned())
+    };
+    let pages = |p: &Option<std::path::PathBuf>| {
+        p.as_ref().and_then(|p| read_text(p)).map(|t| marker_pages(&t)).unwrap_or_default()
+    };
+    Some(Ok(Detail {
+        paper,
+        card: body.trim().to_string(),
+        lite_file: name(&lite),
+        pages: pages(&lite),
+        si_file: name(&si),
+        si_pages: pages(&si),
+    }))
+}
+
+/// The text of one page of the main text (or of the supplement); None when the paper, the
+/// text or the page does not exist.
+pub fn page(root: &Path, folder: &str, si: bool, page: u32) -> Option<String> {
+    let path = if si { si_path(root, folder) } else { crate::issues::lite_path(root, folder) }?;
+    crate::issues::page_text(&read_text(&path)?, page)
+}
+
+#[cfg(test)]
+mod detail_tests {
+    use super::*;
+
+    #[test]
+    fn detail_and_pages_of_main_and_si() {
+        let root = std::env::temp_dir().join(format!("literarthur-detail-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let d = root.join("papers/2099_T_p");
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("card.md"), "---
+key: T_2099
+title: T
+topic: UHDR
+---
+# Card
+
+Summary.
+").unwrap();
+        fs::write(d.join("2099_T_p.lite.md"), "<!-- page 1 -->
+One.
+<!-- page 3 -->
+Three.
+").unwrap();
+        fs::write(d.join("2099_T_p.si.lite.md"), "<!-- page 2 -->
+SI two.
+").unwrap();
+        let det = detail(&root, "2099_T_p").unwrap().unwrap();
+        assert_eq!(det.pages, vec![1, 3]);
+        assert_eq!(det.si_pages, vec![2]);
+        assert!(det.card.starts_with("# Card"));
+        assert!(page(&root, "2099_T_p", false, 3).unwrap().contains("Three."));
+        assert!(page(&root, "2099_T_p", true, 2).unwrap().contains("SI two."));
+        assert!(page(&root, "2099_T_p", false, 2).is_none());
+        assert!(detail(&root, "..").is_none());
+        assert!(detail(&root, "nope").is_none());
+        let _ = fs::remove_dir_all(&root);
+    }
+}

@@ -5,7 +5,7 @@ Usage: python tools/base/page.py KEY PAGE [--si] [--png] [ROOT]
 
 KEY is the paper's key from its card (e.g. Chappuis_2024). PAGE is the PDF page
 index, 1-based: the same "PDF p. N" convention as the `<!-- page N -->` markers
-in the .lite.md files. Prints the PDF path in the store ($LITERARTHUR_PDF_ROOT)
+in the .lite.md files. Prints the PDF path in the store (`pdf_store` in env/<MACHINE>/settings.toml)
 and the page index. With --png the page is also rendered to a PNG in the OS
 temp directory and its path printed (needs pypdfium2 and Pillow, see
 tools/requirements.txt). With --si the page is of the paper's supplement PDF
@@ -14,14 +14,14 @@ of the `<!-- page N -->` markers of <folder>.si.lite.md); without it, of the
 main PDF. ROOT defaults to the repository root.
 """
 
-import os
 import re
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from build import STORE_VAR, load_cards  # noqa: E402
+import settings  # noqa: E402
+from build import load_cards  # noqa: E402
 from check import PAPERS_DIR, REPO_ROOT  # noqa: E402
 
 RENDER_SCALE = 2.0  # 72 dpi * 2
@@ -34,9 +34,10 @@ class PageError(Exception):
 def find_pdf(root, key, si=False):
     """(folder, PDF path in the store) for a card key: the main PDF, or with si the supplement
     (`*.si.pdf`; the main PDF is then the one that is not a `*.si.pdf`)."""
-    store = os.environ.get(STORE_VAR, "").strip()
-    if not store:
-        raise PageError(f"environment variable {STORE_VAR} is not set (the PDF store root); set it and retry")
+    try:
+        store = settings.pdf_store(root)
+    except settings.SettingsError as e:
+        raise PageError(str(e)) from None
     folders = [folder for fm, folder in load_cards(root) if fm["key"] == key]
     if not folders:
         raise PageError(f"no paper with key {key!r} in {Path(root) / PAPERS_DIR}")

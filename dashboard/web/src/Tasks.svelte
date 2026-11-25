@@ -1,4 +1,5 @@
 <script>
+  let { onchange = () => {} } = $props();
   let tasks = $state([]);
   let errors = $state([]);
   let selection = $state([]); // task names, saved on the server at every tick
@@ -69,6 +70,7 @@
         body: JSON.stringify({ ocr_cap: Number(ocrCap) || 0 }),
       });
       await Promise.all([load(), loadLog()]);
+      onchange();
     } catch (e) {
       startError = String(e.message || e);
     } finally {
@@ -94,6 +96,10 @@
   $effect(() => {
     load();
     loadLog();
+    fetch('/api/settings')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d && d.settings.default_ocr_cap != null && (ocrCap = d.settings.default_ocr_cap))
+      .catch(() => {});
     const timer = setInterval(loadLog, 2000);
     return () => clearInterval(timer);
   });
@@ -111,7 +117,7 @@
   <p class="err">Cannot load tasks: {failure}</p>
 {:else}
   <div class="layout">
-    <section>
+    <section class="card p-4">
       {#if errors.length}
         <div class="err">
           <strong>{errors.length} task file(s) could not be read:</strong>
@@ -154,7 +160,7 @@
       {#if saveError}<p class="err">Cannot save the selection: {saveError}</p>{/if}
 
       <div class="start">
-        <button disabled={starting || !selection.length} onclick={start}>
+        <button class="btn btn-primary" disabled={starting || !selection.length} onclick={start}>
           Start {selection.length} task{selection.length === 1 ? '' : 's'}
         </button>
         <label>OCR page cap
@@ -177,7 +183,7 @@
       {/if}
     </section>
 
-    <section>
+    <section class="card p-4">
       <h2>Batch log</h2>
       {#if logFailure}<p class="err">Cannot read the log: {logFailure}</p>{/if}
       {#if !log}
@@ -192,19 +198,8 @@
 
 <style>
   .layout { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 1.5rem; align-items: start; }
-  .err { color: #a00; }
-  .ok { color: #060; }
-  .warn { color: #960; font-weight: 600; }
-  table { border-collapse: collapse; width: 100%; }
-  th, td { text-align: left; padding: 0.25rem 0.5rem; border-bottom: 1px solid #eee; }
   td.num { text-align: right; }
-  tr.picked { background: #eef3ff; }
-  .badge { font-size: 0.75em; padding: 0 0.4em; border-radius: 0.6em; background: #ddd; }
-  .badge.queued { background: #fd8; }
-  .badge.running { background: #bdf; }
-  .badge.done, .badge.accepted { background: #bda; }
-  .badge.failed, .badge.rejected { background: #fbb; }
+  tr.picked { background: var(--color-indigo-50); }
   .start { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; margin-top: 1rem; }
   .start input[type='number'] { width: 5rem; }
-  pre.log { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.85em; background: #fafafa; border: 1px solid #eee; padding: 0.6rem; max-height: 70vh; overflow: auto; }
 </style>

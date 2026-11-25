@@ -2,6 +2,7 @@ mod frontmatter;
 mod issues;
 mod papers;
 mod search;
+mod settings;
 mod strip;
 mod tasks;
 
@@ -40,14 +41,11 @@ struct Args {
     launcher: String,
 }
 
-/// Environment variable naming the PDF store (read at startup).
-const PDF_ROOT_VAR: &str = "LITERARTHUR_PDF_ROOT";
-
 #[derive(Clone)]
 struct AppState {
     root: Arc<PathBuf>,
-    /// The PDF store, from `LITERARTHUR_PDF_ROOT`; None when unset or empty.
-    pdf_root: Option<Arc<PathBuf>>,
+    /// This desktop's name: its settings are `env/<machine>/settings.toml` (read per request).
+    machine: Arc<String>,
     /// Full-text index of the base (kept current by a file watcher in `main`).
     search: Arc<search::SearchIndex>,
     /// What Start runs (the CLI's `tasks.py run`; a stub in tests).
@@ -214,23 +212,96 @@ async fn batch_log(State(st): State<AppState>) -> Json<Value> {
     Json(json!({ "log": log }))
 }
 
-/// Stream a paper's PDF from the PDF store.
-async fn get_pdf(State(st): State<AppState>, UrlPath(folder): UrlPath<String>) -> Response {
-    let Some(pdf_root) = st.pdf_root.clone() else {
+#[derive(serde::Deserialize, Default)]
+struct SiParam {
+    #[serde(default)]
+    si: bool,
+}
+
+/// One paper: card, text files and their page markers.
+async fn get_paper(State(st): State<AppState>, UrlPath(folder): UrlPath<String>) -> Response {
+    let root = st.root.clone();
+    match tokio::task::spawn_blocking(move || papers::detail(&root, &folder)).await {
+        Ok(Some(Ok(d))) => Json(d).into_response(),
+        Ok(Some(Err(e))) => error(StatusCode::UNPROCESSABLE_ENTITY, format!("cannot read the card: {e}")),
+        Ok(None) => error(StatusCode::NOT_FOUND, "no such paper"),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct PageParams {
+    #[serde(default)]
+    si: bool,
+    page: u32,
+}
+
+/// The text of one page of a paper's `.lite.md` (or `.si.lite.md` with `si=true`).
+async fn get_paper_page(
+    State(st): State<AppState>,
+    UrlPath(folder): UrlPath<String>,
+    axum::extract::Query(p): axum::extract::Query<PageParams>,
+) -> Response {
+    let root = st.root.clone();
+    match tokio::task::spawn_blocking(move || papers::page(&root, &folder, p.si, p.page)).await {
+        Ok(Some(text)) => Json(json!({ "page": p.page, "si": p.si, "text": text })).into_response(),
+        Ok(None) => error(StatusCode::NOT_FOUND, format!("no text for page {}", p.page)),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+/// The PDF path of a paper in the PDF store, or the error response.
+fn store_pdf(st: &AppState, folder: &str, si: bool) -> Result<PathBuf, Response> {
+    let pdf_root = settings::load(&st.root, &st.machine)
+        .map_err(|e| error(StatusCode::SERVICE_UNAVAILABLE, e))?
+        .pdf_store()
+        .ok_or_else(|| {
+            error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "pdf_store is not set: set the PDF store folder in Settings (gear icon)",
+            )
+        })?;
+    issues::pdf_path_of(&st.root, &pdf_root, folder, si)
+        .map_err(|(code, msg)| error(StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_REQUEST), msg))
+}
+
+/// Open a paper's PDF (`{"si": true}`: its supplement) in PdfCraft, detached from this server.
+async fn open_in_pdfcraft(
+    State(st): State<AppState>,
+    UrlPath(folder): UrlPath<String>,
+    body: Option<Json<SiParam>>,
+) -> Response {
+    let si = body.map(|b| b.0.si).unwrap_or(false);
+    let exe = match settings::load(&st.root, &st.machine) {
+        Ok(s) => s.pdfcraft_exe(),
+        Err(e) => return error(StatusCode::SERVICE_UNAVAILABLE, e),
+    };
+    let Some(exe) = exe.filter(|e| e.is_file()) else {
         return error(
             StatusCode::SERVICE_UNAVAILABLE,
-            format!("{PDF_ROOT_VAR} is not set: set it to the PDF store folder and restart the dashboard"),
+            "PdfCraft is not configured: set its executable in Settings (gear icon)",
         );
     };
-    let root = st.root.clone();
-    let path = match tokio::task::spawn_blocking(move || issues::pdf_path(&root, &pdf_root, &folder))
-        .await
-    {
-        Ok(Ok(p)) => p,
-        Ok(Err((code, msg))) => {
-            return error(StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_REQUEST), msg)
-        }
-        Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    let path = match store_pdf(&st, &folder, si) {
+        Ok(p) => p,
+        Err(r) => return r,
+    };
+    match tasks::spawn_gui(&exe, &path) {
+        Ok(()) => Json(json!({ "opened": path.file_name().map(|n| n.to_string_lossy().into_owned()) })).into_response(),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, format!("cannot start PdfCraft: {e}")),
+    }
+}
+
+/// Stream a paper's PDF from the PDF store (`?si=true`: its supplement).
+async fn get_pdf(
+    State(st): State<AppState>,
+    UrlPath(folder): UrlPath<String>,
+    axum::extract::Query(q): axum::extract::Query<SiParam>,
+) -> Response {
+    let si = q.si;
+    let path = match store_pdf(&st, &folder, si) {
+        Ok(p) => p,
+        Err(r) => return r,
     };
     let file = match tokio::fs::File::open(&path).await {
         Ok(f) => f,
@@ -266,11 +337,48 @@ async fn static_handler(uri: Uri) -> Response {
     }
 }
 
-fn pdf_root_from_env() -> Option<PathBuf> {
-    std::env::var_os(PDF_ROOT_VAR)
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
+/// The machine settings, with the problems of the values set and the file they live in.
+async fn get_settings(State(st): State<AppState>) -> Response {
+    match settings::load(&st.root, &st.machine) {
+        Ok(s) => Json(settings_view(&st, &s)).into_response(),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
 }
+
+fn settings_view(st: &AppState, s: &settings::Settings) -> Value {
+    let problems: serde_json::Map<String, Value> = settings::validate(s)
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), Value::String(v)))
+        .collect();
+    json!({
+        "machine": st.machine.as_str(),
+        "file": format!("{}/{}/{}", settings::ENV_DIR, st.machine, settings::FILE_NAME),
+        "settings": s,
+        "problems": problems,
+        "default_pdfcraft": settings::DEFAULT_PDFCRAFT,
+    })
+}
+
+/// Save the machine settings; refused (422, nothing written) when a set value is unusable.
+async fn save_settings(State(st): State<AppState>, Json(body): Json<settings::Settings>) -> Response {
+    let problems = settings::validate(&body);
+    if !problems.is_empty() {
+        let mut v = settings_view(&st, &body);
+        v["error"] = Value::String(problems.iter().map(|(_, m)| m.as_str()).collect::<Vec<_>>().join("; "));
+        return (StatusCode::UNPROCESSABLE_ENTITY, Json(v)).into_response();
+    }
+    let _guard = st.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+    match settings::save(&st.root, &st.machine, &body)
+        .and_then(|_| settings::load(&st.root, &st.machine))
+    {
+        Ok(s) => Json(settings_view(&st, &s)).into_response(),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+/// Machine name the tests' app uses for its settings file.
+#[cfg(test)]
+const TEST_MACHINE: &str = "TEST-MACHINE";
 
 /// Port the tests' app claims to listen on (the Host / Origin guard checks it).
 #[cfg(test)]
@@ -279,7 +387,7 @@ const TEST_PORT: u16 = 7878;
 /// The app with its own search index of `root` (no file watcher; `main` adds one).
 #[cfg(test)]
 fn app(root: PathBuf) -> Router {
-    app_with(root, pdf_root_from_env())
+    app_with(root, None)
 }
 
 #[cfg(test)]
@@ -288,10 +396,15 @@ fn app_with(root: PathBuf, pdf_root: Option<PathBuf>) -> Router {
 }
 
 /// Tests give Start a stub command; none ever runs the real `tasks.py run`.
+/// A `pdf_root` is written to the root's test-machine settings file first.
 #[cfg(test)]
 fn app_with_launcher(root: PathBuf, pdf_root: Option<PathBuf>, launcher: tasks::Launcher) -> Router {
+    if let Some(store) = pdf_root {
+        let s = settings::Settings { pdf_store: Some(store.display().to_string()), ..Default::default() };
+        settings::save(&root, TEST_MACHINE, &s).expect("write test settings");
+    }
     let index = Arc::new(search::SearchIndex::build(&root));
-    router(root, pdf_root, index, launcher, TEST_PORT)
+    router(root, TEST_MACHINE.into(), index, launcher, TEST_PORT)
 }
 
 /// Is `host` (a `Host` header, or the authority of an `Origin`) this server: a loopback
@@ -336,7 +449,7 @@ async fn guard_origin(
 
 fn router(
     root: PathBuf,
-    pdf_root: Option<PathBuf>,
+    machine: String,
     index: Arc<search::SearchIndex>,
     launcher: tasks::Launcher,
     port: u16,
@@ -344,6 +457,9 @@ fn router(
     Router::new()
         .route("/api/health", get(health))
         .route("/api/papers", get(list_papers))
+        .route("/api/papers/{folder}", get(get_paper))
+        .route("/api/papers/{folder}/page", get(get_paper_page))
+        .route("/api/papers/{folder}/pdfcraft", post(open_in_pdfcraft))
         .route("/api/search", get(search))
         .route("/api/issues", get(list_issues))
         .route("/api/issues/{id}", get(get_issue))
@@ -353,10 +469,11 @@ fn router(
         .route("/api/tasks/start", post(start_tasks))
         .route("/api/tasks/log", get(batch_log))
         .route("/api/pdf/{folder}", get(get_pdf))
+        .route("/api/settings", get(get_settings).put(save_settings))
         .fallback(static_handler)
         .with_state(AppState {
             root: Arc::new(root),
-            pdf_root: pdf_root.map(Arc::new),
+            machine: Arc::new(machine),
             search: index,
             launcher: Arc::new(launcher),
             batch: Arc::new(Mutex::new(None)),
@@ -396,7 +513,7 @@ async fn main() {
         eprintln!("--launcher is empty");
         std::process::exit(2);
     };
-    let router = router(root, pdf_root_from_env(), index, launcher, args.port);
+    let router = router(root, settings::machine_name(), index, launcher, args.port);
     axum::serve(listener, router).await.expect("server");
 }
 
@@ -524,10 +641,10 @@ mod tests {
     async fn pdf_endpoint_streams_and_refuses() {
         let root = fixture("api-pdf-repo");
         let store = tmp("api-pdf-store");
-        // unset variable: a clear error
+        // no pdf_store setting: a clear error
         let (st, body, _) = call(app_with(root.clone(), None), Request::get("/api/pdf/2099_T_p").body(Body::empty()).unwrap()).await;
         assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
-        assert!(String::from_utf8_lossy(&body).contains("LITERARTHUR_PDF_ROOT"));
+        assert!(String::from_utf8_lossy(&body).contains("pdf_store"));
 
         let r = || app_with(root.clone(), Some(store.clone()));
         let get = |u: &str| Request::get(u).body(Body::empty()).unwrap();
@@ -549,6 +666,75 @@ mod tests {
             assert_ne!(st, StatusCode::OK, "{bad}");
             assert_ne!(body, b"secret", "{bad}");
         }
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&store);
+    }
+
+    #[tokio::test]
+    async fn settings_endpoint_reads_validates_and_writes() {
+        let root = fixture("api-settings-repo");
+        let store = tmp("api-settings-store");
+        let r = || app_with(root.clone(), None);
+        let (st, body, _) = call(r(), Request::get("/api/settings").body(Body::empty()).unwrap()).await;
+        assert_eq!(st, StatusCode::OK);
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["machine"], TEST_MACHINE);
+        assert!(v["settings"]["pdf_store"].is_null());
+        let put = |b: Value| {
+            Request::put("/api/settings")
+                .header("content-type", "application/json")
+                .body(Body::from(b.to_string()))
+                .unwrap()
+        };
+        // a store without papers/ is refused and nothing is written
+        let (st, _, _) = call(r(), put(json!({"pdf_store": store.display().to_string()}))).await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(!settings::path(&root, TEST_MACHINE).exists());
+        std::fs::create_dir_all(store.join("papers")).unwrap();
+        let (st, body, _) =
+            call(r(), put(json!({"pdf_store": store.display().to_string(), "default_ocr_cap": 3}))).await;
+        assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        let s = settings::load(&root, TEST_MACHINE).unwrap();
+        assert_eq!(s.pdf_store(), Some(store.clone()));
+        assert_eq!(s.default_ocr_cap, Some(3));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&store);
+    }
+
+    #[tokio::test]
+    async fn paper_view_endpoints() {
+        let root = fixture("api-paper-repo");
+        let store = tmp("api-paper-store");
+        let r = || app_with(root.clone(), Some(store.clone()));
+        let get = |u: &str| Request::get(u).body(Body::empty()).unwrap();
+        let (st, body, _) = call(r(), get("/api/papers/2099_T_p")).await;
+        assert_eq!(st, StatusCode::OK);
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["paper"]["key"], "T_2099");
+        assert_eq!(v["pages"], json!([1, 2]));
+        assert!(v["si_file"].is_null());
+        let (st, body, _) = call(r(), get("/api/papers/2099_T_p/page?page=2")).await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(String::from_utf8_lossy(&body).contains("Second."));
+        let (st, _, _) = call(r(), get("/api/papers/2099_T_p/page?page=9")).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        let (st, _, _) = call(r(), get("/api/papers/..")).await;
+        assert_ne!(st, StatusCode::OK);
+        // the supplement PDF is <folder>.si.pdf
+        let dir = store.join("papers/2099_T_p/not_to_use");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("2099_T_p.si.pdf"), b"%PDF si").unwrap();
+        let (st, body, _) = call(r(), get("/api/pdf/2099_T_p?si=true")).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(body, b"%PDF si");
+        // PdfCraft not configured: a clear error, nothing started
+        let post = Request::post("/api/papers/2099_T_p/pdfcraft")
+            .header("content-type", "application/json")
+            .body(Body::from("{}"))
+            .unwrap();
+        let (st, body, _) = call(r(), post).await;
+        assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(String::from_utf8_lossy(&body).contains("PdfCraft"));
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&store);
     }
