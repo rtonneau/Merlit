@@ -2,6 +2,8 @@
 """Read, validate and write authors.toml, the author details of the LiterArthur base (ADR 0004).
 
 Usage: python tools/base/authors.py [ROOT]   (validate ROOT/authors.toml; prints problems, exit 1 on errors)
+       python tools/base/authors.py fetch [--author NAME] [--json] [--root ROOT]
+                                          (propose ORCIDs, affiliations and full names from OpenAlex and Crossref)
 
 `authors.toml` sits at the repository root, next to tags.toml. One table per author, keyed by the
 name exactly as the cards write it ("Surname I.", whitespace collapsed to single spaces):
@@ -26,11 +28,17 @@ used_names)` returns (errors, warnings), both lists of messages: errors for a ke
 normalised, an ORCID that is not dddd-dddd-dddd-dddX or whose last character is not the
 ISO 7064 mod 11-2 checksum of the other fifteen digits, a source other than crossref, openalex
 or manual, and an e-mail not shaped local@domain.tld; a warning for an entry that no card uses.
+
+`fetch` reads the cards and authors.toml, asks OpenAlex and Crossref about each card DOI (sending only the
+DOI and a generic User-Agent) and prints what it would change; it never writes a file. See `fetch_details`.
 """
 import json
 import re
 import sys
 import tomllib
+import unicodedata
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 AUTHORS_FILE = "authors.toml"
@@ -137,7 +145,278 @@ def dump(details):
     return "".join(out)
 
 
+# ---- fetch: proposals from OpenAlex and Crossref -------------------------------
+
+OPENALEX_URL = "https://api.openalex.org/works/doi:"
+CROSSREF_URL = "https://api.crossref.org/works/"
+USER_AGENT = "literarthur/0.1"
+TIMEOUT = 20
+# same rule as build.card_surname / dashboard authors.rs card_surname
+_INITIALS = re.compile(r"^(?:[^\W\d_]\.?(?:-[^\W\d_]\.?)?|(?:[^\W\d_]\.){2,})$")
+
+
+def http_get_json(url):
+    """The JSON document at url (urllib, timeout, generic User-Agent, no other header). Raises on any error."""
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+    with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+        return json.load(response)
+
+
+def _fold(text):
+    """Surname for comparing: diacritics, case, spaces and punctuation ignored (same fold as build.py)."""
+    text = unicodedata.normalize("NFKD", text or "")
+    return "".join(c for c in text.casefold() if c.isalnum())
+
+
+def _card_surname(name):
+    """'da Silva G.' -> 'da Silva': the card name without its trailing initials."""
+    parts = name.split()
+    while len(parts) > 1 and _INITIALS.match(parts[-1]):
+        parts.pop()
+    return " ".join(parts)
+
+
+def _surname_matches(card_name, api_text):
+    """True when the API author text (a family name, or a whole display name) ends with the card's surname."""
+    wanted = _fold(_card_surname(card_name))
+    return bool(wanted) and _fold(api_text).endswith(wanted)
+
+
+def match_authors(card_names, api_texts):
+    """{card index: api index}: by position when the folded surname agrees, else the one API author whose
+    surname matches; a card author with neither is left out."""
+    matched = {}
+    for i, name in enumerate(card_names):
+        if i < len(api_texts) and _surname_matches(name, api_texts[i]):
+            matched[i] = i
+            continue
+        found = [j for j, text in enumerate(api_texts) if _surname_matches(name, text)]
+        if len(found) == 1:
+            matched[i] = found[0]
+    return matched
+
+
+def bare_orcid(value):
+    """'https://orcid.org/0000-0002-1825-0097' -> '0000-0002-1825-0097'; None when absent or not a valid ORCID."""
+    if not isinstance(value, str):
+        return None
+    tail = value.strip().rstrip("/").rsplit("/", 1)[-1].upper()
+    return tail if orcid_valid(tail) else None
+
+
+def _openalex_authors(doc):
+    """[{text, orcid, affiliation}] of an OpenAlex work (text = display name; affiliation = 'Institution, CC'
+    items joined with '; ', else the raw affiliation strings)."""
+    out = []
+    for a in (doc or {}).get("authorships") or []:
+        author = a.get("author") or {}
+        items = []
+        for inst in a.get("institutions") or []:
+            label = " ".join(str(inst.get("display_name") or "").split())
+            if label:
+                cc = str(inst.get("country_code") or "").strip()
+                item = f"{label}, {cc}" if cc else label
+                if item not in items:
+                    items.append(item)
+        if not items:
+            for raw in a.get("raw_affiliation_strings") or []:
+                raw = " ".join(str(raw).split())
+                if raw and raw not in items:
+                    items.append(raw)
+        out.append({"text": author.get("display_name") or "", "orcid": bare_orcid(author.get("orcid")),
+                    "affiliation": "; ".join(items)})
+    return out
+
+
+def _crossref_authors(doc):
+    """[{text, family, given, orcid, affiliation}] of a Crossref work (text = family name)."""
+    out = []
+    for a in ((doc or {}).get("message") or {}).get("author") or []:
+        names = []
+        for aff in a.get("affiliation") or []:
+            name = " ".join(str(aff.get("name", "")).split())
+            if name and name not in names:
+                names.append(name)
+        out.append({"text": a.get("family") or "", "family": a.get("family") or "", "given": a.get("given") or "",
+                    "orcid": bare_orcid(a.get("ORCID")), "affiliation": "; ".join(names)})
+    return out
+
+
+def _full_name(card_name, cr, oa):
+    """(text, source) of 'Family, Given' for a matched author: Crossref's family and given, else the OpenAlex
+    display name split at the card's surname; None when neither gives a given name (or Crossref's text is garbled)."""
+    if cr and cr["family"] and cr["given"] and "�" not in cr["family"] + cr["given"]:
+        return f"{cr['family']}, {cr['given']}", "crossref"
+    if oa and oa["text"]:
+        text = " ".join(oa["text"].split())
+        sur = _card_surname(card_name)
+        if len(text) > len(sur) and text.casefold().endswith(sur.casefold()):
+            given = text[: len(text) - len(sur)].strip()
+            if given:
+                return f"{text[len(text) - len(sur):]}, {given}", "openalex"
+    return None
+
+
+def _year(fm):
+    digits = "".join(c for c in str(fm.get("year", "")) if c.isdigit())
+    return int(digits) if digits else 0
+
+
+def _clean_doi(value):
+    doi = re.sub(r"^(?:https?://(?:dx\.)?doi\.org/|doi:)", "", str(value or "").strip(), flags=re.I)
+    return "" if doi.startswith("#") else doi
+
+
+def _query(getter, url, label, doi, errors):
+    try:
+        return getter(url)
+    except Exception as e:  # any network, HTTP or JSON failure is listed, never fatal
+        errors.append({"doi": doi, "message": f"{label}: {type(e).__name__}: {e}"})
+        return None
+
+
+def fetch_details(root, author=None, getter=http_get_json):
+    """Proposals for authors.toml from OpenAlex and Crossref, as {"proposals", "conflicts", "errors"}; writes nothing.
+
+    root: the repository root (cards, library.bib, authors.toml). author: restrict to this card name.
+    getter(url) -> parsed JSON, raising on failure (default `http_get_json`; tests inject recorded documents).
+    A card with no DOI is skipped. Card authors are matched to API authors by position (checked by folded
+    surname), else by a unique surname match; unmatched ones are skipped.
+    proposals: [{name, field, current, proposed, source, paper}] for orcid (Crossref's wins over OpenAlex's),
+    affiliation ("Institution, CC", several joined with "; ", from the most recent paper that gives one) and
+    full_name (only when authors.toml has none); a value equal to the current one is not proposed; no e-mail.
+    conflicts: [{name, orcids: [{orcid, source, papers}]}] when one name has different ORCIDs on different
+    papers (such a name gets no ORCID proposal). errors: [{doi, message}] per failed request."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import build
+    details = load(root)
+    bib_full = {}
+    for _key, row in build.card_authors(root):
+        for name, full in row:
+            if full:
+                bib_full.setdefault(name, full)
+    wanted = normalise_name(author) if author else None
+    errors = []
+    seen = {}  # name -> [observation, one per paper]
+    for fm, _folder in build.load_cards(root):
+        names = fm.get("authors") or []
+        doi = _clean_doi(fm.get("doi"))
+        if not doi or not isinstance(names, list):
+            continue
+        names = [normalise_name(n) for n in names]
+        if wanted is not None and wanted not in names:
+            continue
+        quoted = urllib.parse.quote(doi, safe="/()")
+        oa_doc = _query(getter, OPENALEX_URL + quoted, "OpenAlex", doi, errors)
+        cr_doc = _query(getter, CROSSREF_URL + quoted, "Crossref", doi, errors)
+        oa = _openalex_authors(oa_doc)
+        cr = _crossref_authors(cr_doc)
+        oa_map = match_authors(names, [a["text"] for a in oa])
+        cr_map = match_authors(names, [a["text"] for a in cr])
+        for i, name in enumerate(names):
+            if wanted is not None and name != wanted:
+                continue
+            o = oa[oa_map[i]] if i in oa_map else None
+            c = cr[cr_map[i]] if i in cr_map else None
+            if o or c:
+                seen.setdefault(name, []).append({"key": str(fm["key"]), "year": _year(fm), "oa": o, "cr": c,
+                                                  "full": _full_name(name, c, o)})
+    proposals, conflicts = [], []
+    for name in sorted(seen):
+        obs = sorted(seen[name], key=lambda x: (x["year"], x["key"]), reverse=True)  # most recent first
+        entry = details.get(name, {})
+        # ORCID: on each paper Crossref's wins; different ORCIDs on different papers are a conflict.
+        by_orcid = {}
+        for o in obs:
+            if o["cr"] and o["cr"]["orcid"]:
+                orcid, source = o["cr"]["orcid"], "crossref"
+            elif o["oa"] and o["oa"]["orcid"]:
+                orcid, source = o["oa"]["orcid"], "openalex"
+            else:
+                continue
+            slot = by_orcid.setdefault(orcid, {"orcid": orcid, "source": source, "papers": []})
+            slot["papers"].append(o["key"])
+            if source == "crossref":
+                slot["source"] = "crossref"
+        if len(by_orcid) > 1:
+            conflicts.append({"name": name, "orcids": sorted(by_orcid.values(), key=lambda s: s["orcid"])})
+        elif by_orcid:
+            slot = next(iter(by_orcid.values()))
+            if slot["orcid"] != entry.get("orcid"):
+                proposals.append({"name": name, "field": "orcid", "current": entry.get("orcid"),
+                                  "proposed": slot["orcid"], "source": slot["source"], "paper": slot["papers"][0]})
+        # Affiliation: the most recent paper that gives one.
+        for o in obs:
+            if o["oa"] and o["oa"]["affiliation"]:
+                text, source = o["oa"]["affiliation"], "openalex"
+            elif o["cr"] and o["cr"]["affiliation"]:
+                text, source = o["cr"]["affiliation"], "crossref"
+            else:
+                continue
+            if text != entry.get("affiliation"):
+                proposals.append({"name": name, "field": "affiliation", "current": entry.get("affiliation"),
+                                  "proposed": text, "source": source, "paper": o["key"]})
+            break
+        # Full name: only when authors.toml has none (and the bib does not already give this one).
+        if not entry.get("full_name"):
+            for o in obs:
+                if o["full"]:
+                    text, source = o["full"]
+                    if text != bib_full.get(name):
+                        proposals.append({"name": name, "field": "full_name", "current": bib_full.get(name),
+                                          "proposed": text, "source": source, "paper": o["key"]})
+                    break
+    return {"proposals": proposals, "conflicts": conflicts, "errors": errors}
+
+
+def fetch_text(result):
+    """The human-readable form of a fetch_details result."""
+    lines = []
+    for p in result["proposals"]:
+        lines.append(f"{p['name']}: {p['field']} {p['current']!r} -> {p['proposed']!r} ({p['source']}, {p['paper']})")
+    for c in result["conflicts"]:
+        parts = "; ".join(f"{o['orcid']} ({o['source']}: {', '.join(o['papers'])})" for o in c["orcids"])
+        lines.append(f"{c['name']}: CONFLICT {parts}")
+    for e in result["errors"]:
+        lines.append(f"ERROR {e['doi']}: {e['message']}")
+    lines.append(f"{len(result['proposals'])} proposal(s), {len(result['conflicts'])} conflict(s), "
+                 f"{len(result['errors'])} error(s)")
+    return "\n".join(lines)
+
+
+def fetch_main(args, getter=http_get_json):
+    """`authors.py fetch [--author NAME] [--json] [--root ROOT]`: print proposals; never writes a file."""
+    root, author, as_json = Path(__file__).resolve().parents[2], None, False
+    it = iter(args)
+    for a in it:
+        if a == "--json":
+            as_json = True
+        elif a in ("--author", "--root"):
+            value = next(it, None)
+            if value is None:
+                print(f"ERROR {a} needs a value")
+                return 2
+            if a == "--author":
+                author = value
+            else:
+                root = Path(value)
+        else:
+            print(f"ERROR unknown argument {a}\nusage: authors.py fetch [--author NAME] [--json] [--root ROOT]")
+            return 2
+    try:
+        result = fetch_details(root, author=author, getter=getter)
+    except ValueError as e:
+        print(f"ERROR {e}")
+        return 1
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    print(json.dumps(result, ensure_ascii=False, indent=2) if as_json else fetch_text(result))
+    return 0
+
+
 def main(argv):
+    if len(argv) > 1 and argv[1] == "fetch":
+        return fetch_main(argv[2:])
     root = Path(argv[1]) if len(argv) > 1 else Path(__file__).resolve().parents[2]
     try:
         details = load(root)

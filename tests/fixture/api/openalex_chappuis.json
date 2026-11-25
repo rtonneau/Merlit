@@ -1,0 +1,100 @@
+{
+ "authorships": [
+  {
+   "author": {
+    "display_name": "Flore Chappuis",
+    "orcid": "https://orcid.org/0000-0001-9926-3094"
+   },
+   "institutions": [
+    {
+     "display_name": "Centre Hospitalier Universitaire Vaudois",
+     "country_code": "CH"
+    },
+    {
+     "display_name": "Institute of Radiation Physics",
+     "country_code": "CH"
+    },
+    {
+     "display_name": "University of Lausanne",
+     "country_code": "CH"
+    }
+   ],
+   "raw_affiliation_strings": [
+    "Institute of Radiation Physics (IRA), Lausanne University Hospital and University of Lausanne, Lausanne, CH-1007, Switzerland",
+    "CHUV - Centre Hospitalier Universitaire Vaudois = Lausanne University Hospital [Lausanne] (Rue du Bugnon 21\r\nCH-1011 Lausanne, Vaud - Switzerland)"
+   ]
+  },
+  {
+   "author": {
+    "display_name": "Hoang Ngoc Tran",
+    "orcid": "https://orcid.org/0000-0002-9243-6842"
+   },
+   "institutions": [
+    {
+     "display_name": "Centre National de la Recherche Scientifique",
+     "country_code": "FR"
+    },
+    {
+     "display_name": "Université de Bordeaux",
+     "country_code": "FR"
+    },
+    {
+     "display_name": "Laboratoire de Physique des deux infinis Bordeaux",
+     "country_code": "FR"
+    }
+   ],
+   "raw_affiliation_strings": [
+    "University of Bordeaux, CNRS, LP2I Bordeaux, UMR 5797, Gradignan, F-33170, France",
+    "LP2I - Bordeaux - Laboratoire de Physique des Deux Infinis Bordeaux (19 Chemin du Solarium 33175 GRADIGNAN - France)"
+   ]
+  },
+  {
+   "author": {
+    "display_name": "Patrik Gonçalves Jorge",
+    "orcid": null
+   },
+   "institutions": [
+    {
+     "display_name": "Centre Hospitalier Universitaire Vaudois",
+     "country_code": "CH"
+    },
+    {
+     "display_name": "Institute of Radiation Physics",
+     "country_code": "CH"
+    },
+    {
+     "display_name": "University of Lausanne",
+     "country_code": "CH"
+    }
+   ],
+   "raw_affiliation_strings": [
+    "Institute of Radiation Physics (IRA), Lausanne University Hospital and University of Lausanne, Lausanne, CH-1007, Switzerland",
+    "CHUV - Centre Hospitalier Universitaire Vaudois = Lausanne University Hospital [Lausanne] (Rue du Bugnon 21\r\nCH-1011 Lausanne, Vaud - Switzerland)"
+   ]
+  },
+  {
+   "author": {
+    "display_name": "Sara A. Zein",
+    "orcid": "https://orcid.org/0000-0002-4288-7020"
+   },
+   "institutions": [
+    {
+     "display_name": "Centre National de la Recherche Scientifique",
+     "country_code": "FR"
+    },
+    {
+     "display_name": "Université de Bordeaux",
+     "country_code": "FR"
+    },
+    {
+     "display_name": "Laboratoire de Physique des deux infinis Bordeaux",
+     "country_code": "FR"
+    }
+   ],
+   "raw_affiliation_strings": [
+    "University of Bordeaux, CNRS, LP2I Bordeaux, UMR 5797, Gradignan, F-33170, France",
+    "LP2I - Bordeaux - Laboratoire de Physique des Deux Infinis Bordeaux (19 Chemin du Solarium 33175 GRADIGNAN - France)"
+   ]
+  }
+ ]
+}
