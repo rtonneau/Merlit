@@ -1,4 +1,5 @@
 <script>
+  import Search from './Search.svelte';
   let papers = $state([]);
   let errors = $state([]);
   let loading = $state(true);
@@ -91,6 +92,8 @@
     </tbody>
   </table>
 {/if}
+
+<div class="mt-6"><Search /></div>
 
 <style>
   .filters { display: flex; gap: 1rem; align-items: center; margin-bottom: 1rem; }

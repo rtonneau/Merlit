@@ -1,47 +1,112 @@
 <script>
   import Library from './Library.svelte';
   import Issues from './Issues.svelte';
-  import Search from './Search.svelte';
   import Tasks from './Tasks.svelte';
-  const views = ['Library', 'Issues', 'Search', 'Tasks'];
+  import Settings from './Settings.svelte';
+
   let current = $state('Library');
   let root = $state('');
+  let issues = $state(null); // { open, errors } or null while unknown
+  let queued = $state(null);
+
+  async function json(url) {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.json();
+  }
+
+  // Counts on the nav: open issues (red when one of them is an error) and queued tasks.
+  async function refreshCounts() {
+    try {
+      const d = await json('/api/issues');
+      const open = d.issues.filter((i) => i.status === 'open');
+      issues = { open: open.length, errors: open.filter((i) => i.severity !== 'warning').length };
+    } catch {
+      issues = null;
+    }
+    try {
+      const d = await json('/api/tasks');
+      queued = d.tasks.filter((t) => t.status === 'queued').length;
+    } catch {
+      queued = null;
+    }
+  }
 
   $effect(() => {
-    fetch('/api/health')
-      .then((r) => r.json())
+    json('/api/health')
       .then((h) => (root = h.root))
       .catch(() => (root = '(server unreachable)'));
+    refreshCounts();
+    const timer = setInterval(refreshCounts, 10000);
+    return () => clearInterval(timer);
   });
+
+  function go(view) {
+    current = view;
+    refreshCounts();
+  }
+
+  const tab = 'inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors';
 </script>
 
-<header>
-  <strong>LiterArthur</strong>
-  <nav>
-    {#each views as v}
-      <button class:active={current === v} onclick={() => (current = v)}>{v}</button>
-    {/each}
-  </nav>
-  <small>{root}</small>
-</header>
+<div class="min-h-screen">
+  <header class="sticky top-0 z-10 border-b border-slate-200 bg-white/85 backdrop-blur">
+    <div class="mx-auto flex max-w-[110rem] items-center gap-6 px-6 py-3">
+      <div class="flex items-center gap-2">
+        <span class="grid size-8 place-items-center rounded-lg bg-indigo-600 font-bold text-white">L</span>
+        <strong class="text-base text-slate-900">LiterArthur</strong>
+      </div>
+      <nav class="flex flex-1 items-center gap-1">
+        <button
+          class="{tab} {current === 'Library' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'}"
+          onclick={() => go('Library')}>Library</button>
+        <button
+          class="{tab} {current === 'Issues' ? 'ring-2 ring-offset-1' : ''} {issues == null
+            ? 'text-slate-600 hover:bg-slate-100'
+            : issues.errors > 0
+              ? 'bg-rose-600 text-white hover:bg-rose-500 ring-rose-600'
+              : 'bg-emerald-600 text-white hover:bg-emerald-500 ring-emerald-600'}"
+          title={issues == null ? '' : issues.errors > 0 ? `${issues.errors} open error issue(s)` : 'no open error issue'}
+          onclick={() => go('Issues')}>Issues ({issues?.open ?? '?'})</button>
+        <button
+          class="{tab} {current === 'Tasks' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'}"
+          title="tasks waiting to run (queued)"
+          onclick={() => go('Tasks')}>
+          Tasks
+          <span
+            class="rounded-full px-1.5 text-xs {queued
+              ? 'bg-amber-400 text-amber-950'
+              : current === 'Tasks'
+                ? 'bg-white/20'
+                : 'bg-slate-200 text-slate-600'}">{queued ?? '?'}</span>
+        </button>
+      </nav>
+      <small class="hidden truncate font-mono lg:block" title={root}>{root}</small>
+      <button
+        class="grid size-9 place-items-center rounded-lg {current === 'Settings'
+          ? 'bg-slate-900 text-white'
+          : 'text-slate-500 hover:bg-slate-100'}"
+        title="Settings"
+        aria-label="Settings"
+        onclick={() => go('Settings')}>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="size-5">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M10.343 3.94c.09-.542.56-.94 1.11-.94h1.093c.55 0 1.02.398 1.11.94l.149.894c.07.424.384.764.78.93.398.164.855.142 1.205-.108l.737-.527a1.125 1.125 0 0 1 1.45.12l.773.774c.39.389.44 1.002.12 1.45l-.527.737c-.25.35-.272.806-.107 1.204.165.397.505.71.93.78l.893.15c.543.09.94.559.94 1.109v1.094c0 .55-.397 1.02-.94 1.11l-.894.149c-.424.07-.764.383-.929.78-.165.398-.143.854.107 1.204l.527.738c.32.447.269 1.06-.12 1.45l-.774.773a1.125 1.125 0 0 1-1.449.12l-.738-.527c-.35-.25-.806-.272-1.203-.107-.398.165-.71.505-.781.929l-.149.894c-.09.542-.56.94-1.11.94h-1.094c-.55 0-1.019-.398-1.11-.94l-.148-.894c-.071-.424-.384-.764-.781-.93-.398-.164-.854-.142-1.204.108l-.738.527c-.447.32-1.06.269-1.45-.12l-.773-.774a1.125 1.125 0 0 1-.12-1.45l.527-.737c.25-.35.272-.806.108-1.204-.165-.397-.506-.71-.93-.78l-.894-.15c-.542-.09-.94-.56-.94-1.109v-1.094c0-.55.398-1.02.94-1.11l.894-.149c.424-.07.765-.383.93-.78.165-.398.143-.854-.108-1.204l-.526-.738a1.125 1.125 0 0 1 .12-1.45l.773-.773a1.125 1.125 0 0 1 1.45-.12l.737.527c.35.25.807.272 1.204.107.397-.165.71-.505.78-.929l.15-.894Z" />
+          <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" />
+        </svg>
+      </button>
+    </div>
+  </header>
 
-<main>
-  <h1>{current}</h1>
-  {#if current === 'Library'}
-    <Library />
-  {:else if current === 'Issues'}
-    <Issues />
-  {:else if current === 'Search'}
-    <Search />
-  {:else}
-    <Tasks />
-  {/if}
-</main>
-
-<style>
-  header { display: flex; gap: 1rem; align-items: center; padding: 0.5rem 1rem; border-bottom: 1px solid #ccc; }
-  nav { display: flex; gap: 0.5rem; flex: 1; }
-  button { padding: 0.3rem 0.8rem; cursor: pointer; }
-  button.active { font-weight: bold; }
-  main { padding: 1rem; }
-</style>
+  <main class="mx-auto max-w-[110rem] px-6 py-6">
+    <h1 class="mb-4">{current}</h1>
+    {#if current === 'Library'}
+      <Library />
+    {:else if current === 'Issues'}
+      <Issues onchange={refreshCounts} />
+    {:else if current === 'Tasks'}
+      <Tasks onchange={refreshCounts} />
+    {:else}
+      <Settings />
+    {/if}
+  </main>
+</div>

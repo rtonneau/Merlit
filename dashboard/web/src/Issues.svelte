@@ -1,6 +1,8 @@
 <script>
   import PdfPage from './PdfPage.svelte';
 
+  let { onchange = () => {} } = $props();
+
   let issues = $state([]);
   let errors = $state([]);
   let loading = $state(true);
@@ -72,6 +74,7 @@
       detail = { ...detail, issue: d.issue };
       issues = issues.map((i) => (i.id === d.issue.id ? d.issue : i));
       ruling = '';
+      onchange();
     } catch (e) {
       saveError = String(e.message || e);
     } finally {
@@ -86,8 +89,8 @@
   <p class="err">Cannot load issues: {failure}</p>
 {:else}
   <div class="layout">
-    <aside>
-      <div class="filters">
+    <aside class="card p-3">
+      <div class="filters mb-3">
         <label>Status
           <select bind:value={status}>
             <option value="">all</option>
@@ -105,8 +108,8 @@
         {#each shown as i (i.id)}
           <li>
             <button class:sel={selected === i.id} onclick={() => (selected = i.id)}>
-              <span class="badge {i.status}">{i.status}</span>
-              {i.title}
+              <span class="flex gap-1"><span class="badge {i.status}">{i.status}</span><span class="badge {i.severity}">{i.severity}</span></span>
+              <span class="font-medium text-slate-800">{i.title}</span>
               <small>{i.paper}</small>
             </button>
           </li>
@@ -116,7 +119,7 @@
       </ul>
     </aside>
 
-    <section>
+    <section class="card p-5">
       {#if !selected}
         <p>Select an issue.</p>
       {:else if detailFailure}
@@ -129,6 +132,7 @@
         <h2>{issue.title}</h2>
         <p>
           <span class="badge {issue.status}">{issue.status}</span>
+          <span class="badge {issue.severity}">{issue.severity}</span>
           paper <code>{issue.paper}</code>
           {#if issue.task}task <code>{issue.task}</code>{/if}
         </p>
@@ -141,7 +145,7 @@
           <h3>Ruling</h3>
           <textarea rows="4" bind:value={ruling} placeholder="Your ruling on this issue"></textarea>
           <div>
-            <button disabled={saving || !ruling.trim()} onclick={save}>Save ruling</button>
+            <button class="btn btn-primary" disabled={saving || !ruling.trim()} onclick={save}>Save ruling</button>
             <small>Sets the issue to decided and appends a Decision section. Nothing is committed.</small>
           </div>
           {#if saveError}<p class="err">{saveError}</p>{/if}
@@ -177,20 +181,13 @@
 {/if}
 
 <style>
-  .layout { display: grid; grid-template-columns: 22rem 1fr; gap: 1.5rem; align-items: start; }
-  .filters { margin-bottom: 0.5rem; }
-  .err { color: #a00; }
-  .warn { color: #865; font-size: 0.9em; }
-  ul.queue { list-style: none; padding: 0; margin: 0; }
-  ul.queue button { width: 100%; text-align: left; padding: 0.4rem; border: 1px solid #ddd; background: #fff; cursor: pointer; margin-bottom: 0.3rem; }
-  ul.queue button.sel { border-color: #36c; background: #eef3ff; }
-  ul.queue small { display: block; color: #666; overflow-wrap: anywhere; }
-  .badge { font-size: 0.75em; padding: 0 0.4em; border-radius: 0.6em; background: #ddd; }
-  .badge.open { background: #fd8; }
-  .badge.decided { background: #bdf; }
-  .badge.done { background: #bda; }
-  pre.text { white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; background: #fafafa; border: 1px solid #eee; padding: 0.6rem; max-height: 60vh; overflow: auto; }
-  pre.decision { background: #f3f8ff; }
+  .layout { display: grid; grid-template-columns: 22rem minmax(0, 1fr); gap: 1.5rem; align-items: start; }
+  ul.queue { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 0.4rem; }
+  ul.queue button { width: 100%; text-align: left; padding: 0.6rem 0.75rem; border: 1px solid var(--color-slate-200); border-radius: 0.6rem; background: white; display: flex; flex-direction: column; gap: 0.25rem; }
+  ul.queue button:hover { border-color: var(--color-slate-300); background: var(--color-slate-50); }
+  ul.queue button.sel { border-color: var(--color-indigo-500); background: var(--color-indigo-50); }
+  ul.queue small { display: block; overflow-wrap: anywhere; }
+  pre.decision { background: var(--color-sky-50); }
   textarea { width: 100%; box-sizing: border-box; }
   .split { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; align-items: start; }
 </style>
