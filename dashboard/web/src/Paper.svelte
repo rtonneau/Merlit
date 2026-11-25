@@ -149,7 +149,7 @@
       {/if}
     </section>
     <section class="card p-4">
-      <PdfPage {folder} {page} {si} ontotal={(n) => (total = n)} />
+      <PdfPage {folder} {page} {si} ontotal={(n) => (total = n)} onvisible={(n) => (page = n)} />
     </section>
   </div>
 {/if}
