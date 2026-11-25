@@ -16,6 +16,11 @@ test('the shell lists / first, never /index.html nor the worker', () => {
   assert.ok(!urls.includes('/index.html'), 'a 301 from the file server must not be cached for navigations');
 });
 
+test('the shell keeps only the woff2 fonts', () => {
+  const urls = shellUrls(['assets/K-a.woff2', 'assets/K-b.woff', 'assets/K-c.ttf', 'index.html']);
+  assert.deepEqual(urls, ['/', '/assets/K-a.woff2']);
+});
+
 test('the precache requests bypass the browser HTTP cache', () => {
   class FakeRequest {
     constructor(url, init) {

@@ -39,8 +39,10 @@ function within(promise, ms, code, timers) {
  * Register `/sw.js` and resolve once it controls the page. Rejects with an Error whose `code` is
  * INSTALL_TIMEOUT or NOT_CONTROLLED (or the error of `register`).
  */
+// readyMs: the first install downloads the whole shell (about 0.8 MB in 28 files) over the phone's link to the Pi,
+// often relayed by Tailscale; 20 s proved too short there.
 export async function workerReady(container, options = {}) {
-  const { readyMs = 20000, claimMs = 5000, timers = globalThis } = options;
+  const { readyMs = 90000, claimMs = 5000, timers = globalThis } = options;
   if (!container) {
     throw new Error('This browser has no service worker, so the Mobile Dashboard cannot run here (it needs HTTPS).');
   }

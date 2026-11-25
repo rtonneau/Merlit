@@ -20,11 +20,20 @@ export const CLAIM = 'claim';
 export const WORKER_FILE = 'sw.js';
 
 /**
+ * Font formats left out of the precache. KaTeX ships every font as woff2, woff and ttf; the
+ * browsers the app targets all take woff2 (listed first in KaTeX's CSS), so the other two would
+ * only triple the download a phone must finish before the app opens. Asked for anyway, they come
+ * from the network (sw.js `fromShell`).
+ */
+const SKIPPED_FONTS = /\.(woff|ttf)$/;
+
+/**
  * The shell's URL paths from the built files (paths relative to the output dir, `/` separators):
- * `/` first, then every file but the worker and `index.html` (served as `/`), sorted.
+ * `/` first, then every file but the worker, `index.html` (served as `/`) and the non-woff2
+ * fonts, sorted.
  */
 export function shellUrls(files) {
-  const rest = files.filter((p) => p !== WORKER_FILE && p !== 'index.html').sort();
+  const rest = files.filter((p) => p !== WORKER_FILE && p !== 'index.html' && !SKIPPED_FONTS.test(p)).sort();
   return [NAVIGATION_FALLBACK, ...rest.map((p) => `/${p}`)];
 }
 
