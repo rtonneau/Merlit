@@ -1,6 +1,7 @@
 <script>
   import Paper from './Paper.svelte';
   import Ingest from './Ingest.svelte';
+  import { tagTitle } from './tagInfo.svelte.js';
 
   let papers = $state([]);
   let errors = $state([]);
@@ -236,7 +237,7 @@
             <td class="whitespace-nowrap tabular-nums">{p.added ?? ''}</td>
             <td><span class="badge">{p.topic}</span></td>
             <td class="text-slate-800 dark:text-slate-200">{p.title}</td>
-            <td><div class="flex flex-wrap gap-1">{#each p.tags as t}<span class="badge">{t}</span>{/each}</div></td>
+            <td><div class="flex flex-wrap gap-1">{#each p.tags as t}<span class="badge" title={tagTitle(t)}>{t}</span>{/each}</div></td>
           </tr>
         {:else}
           <tr><td colspan="6">No paper matches the filters.</td></tr>

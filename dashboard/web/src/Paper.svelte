@@ -2,6 +2,7 @@
   // One paper: card, text or bibliography next to the PDF; the text and the PDF scroll on their own or synced.
   import PdfPage from './PdfPage.svelte';
   import TextScroll from './TextScroll.svelte';
+  import { tagTitle } from './tagInfo.svelte.js';
   import { Marked } from 'marked';
 
   // card.md rendered as Markdown; raw HTML in it is shown as text, never injected.
@@ -207,7 +208,7 @@
       <div class="flex flex-wrap items-baseline gap-2">
         <span class="text-lg font-semibold text-slate-900 dark:text-slate-100">{detail.paper.key}</span>
         <span class="badge">{detail.paper.topic}</span>
-        {#each detail.paper.tags as t}<span class="badge">{t}</span>{/each}
+        {#each detail.paper.tags as t}<span class="badge" title={tagTitle(t)}>{t}</span>{/each}
       </div>
       <p class="truncate text-slate-600 dark:text-slate-300" title={detail.paper.title}>{detail.paper.title}</p>
     </div>
@@ -292,7 +293,7 @@
           <div>
             <div class="flex flex-wrap gap-x-3 gap-y-1">
               {#each meta.tags as t}
-                <label class="flex items-center gap-1">
+                <label class="flex items-center gap-1" title={tagTitle(t)}>
                   <input type="checkbox" checked={form.tags.includes(t)} onchange={(e) => toggleTag(t, e.currentTarget.checked)} />{t}
                 </label>
               {/each}

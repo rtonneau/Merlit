@@ -199,16 +199,23 @@ fn render(name: &str, v: &Value) -> String {
     }
 }
 
-/// Rewrite the frontmatter lines of `changes` in `doc`, keeping every other byte. A new field
-/// goes before the closing `---`; an emptied optional field loses its line.
-pub fn rewrite(doc: &str, changes: &[(String, Value)]) -> Result<String, String> {
+/// A card split into frontmatter lines: BOM, line ending, the lines (each with its ending), and
+/// the index of the closing `---`.
+struct Lines {
+    bom: &'static str,
+    nl: &'static str,
+    lines: Vec<String>,
+    close: usize,
+}
+
+fn split_lines(doc: &str) -> Result<Lines, String> {
     let bom = if doc.starts_with('\u{feff}') { "\u{feff}" } else { "" };
     let text = &doc[bom.len()..];
     let nl = if text.starts_with("---\r\n") { "\r\n" } else { "\n" };
     if !text.starts_with("---\n") && !text.starts_with("---\r\n") {
         return Err("the card has no frontmatter".into());
     }
-    let mut lines: Vec<String> = text.split_inclusive('\n').map(str::to_string).collect();
+    let lines: Vec<String> = text.split_inclusive('\n').map(str::to_string).collect();
     let close = lines
         .iter()
         .enumerate()
@@ -216,25 +223,55 @@ pub fn rewrite(doc: &str, changes: &[(String, Value)]) -> Result<String, String>
         .find(|(_, l)| l.trim_end() == "---")
         .map(|(i, _)| i)
         .ok_or("the card's frontmatter is not closed")?;
-    let mut close = close;
-    for (name, value) in changes {
+    Ok(Lines { bom, nl, lines, close })
+}
+
+impl Lines {
+    fn at(&self, name: &str) -> Option<usize> {
         let prefix = format!("{name}:");
-        let at = (1..close).find(|&i| lines[i].starts_with(&prefix));
-        let new_line = format!("{name}: {}{nl}", render(name, value));
-        match (at, is_empty(value)) {
+        (1..self.close).find(|&i| self.lines[i].starts_with(&prefix))
+    }
+    fn join(&self) -> String {
+        format!("{}{}", self.bom, self.lines.concat())
+    }
+}
+
+/// Rewrite the frontmatter lines of `changes` in `doc`, keeping every other byte. A new field
+/// goes before the closing `---`; an emptied optional field loses its line.
+pub fn rewrite(doc: &str, changes: &[(String, Value)]) -> Result<String, String> {
+    let mut f = split_lines(doc)?;
+    for (name, value) in changes {
+        let new_line = format!("{name}: {}{}", render(name, value), f.nl);
+        match (f.at(name), is_empty(value)) {
             (Some(i), true) => {
-                lines.remove(i);
-                close -= 1;
+                f.lines.remove(i);
+                f.close -= 1;
             }
-            (Some(i), false) => lines[i] = new_line,
+            (Some(i), false) => f.lines[i] = new_line,
             (None, true) => {}
             (None, false) => {
-                lines.insert(close, new_line);
-                close += 1;
+                f.lines.insert(f.close, new_line);
+                f.close += 1;
             }
         }
     }
-    Ok(format!("{bom}{}", lines.concat()))
+    Ok(f.join())
+}
+
+/// Rewrite only the `tags:` line of `doc` as the inline list `[a, b]` (`[]` when empty: the line
+/// is never dropped), keeping a trailing `# comment` and every other byte. Err when the card has
+/// no `tags:` line.
+pub fn rewrite_tags(doc: &str, tags: &[String]) -> Result<String, String> {
+    let mut f = split_lines(doc)?;
+    let i = f.at("tags").ok_or("the card has no tags line")?;
+    let old = f.lines[i].trim_end_matches(['\r', '\n']);
+    let value = old["tags:".len()..].trim_start();
+    let tail = match value.strip_prefix('[').and_then(|v| v.find(']').map(|e| &v[e + 1..])) {
+        Some(t) if t.trim_start().starts_with('#') => t,
+        _ => "",
+    };
+    f.lines[i] = format!("tags: [{}]{tail}{}", tags.join(", "), f.nl);
+    Ok(f.join())
 }
 
 fn same(a: Option<&Value>, b: &Value) -> bool {
@@ -297,6 +334,39 @@ impl Builder {
     }
 }
 
+/// Write `files`, then run `build.py index` and `build.py <bib_args>`. On any failure every file
+/// in `files`, INDEX.md and library.bib are put back (a file that did not exist is removed).
+/// Nothing is committed. The Err text says so.
+pub fn write_and_rebuild(
+    root: &Path,
+    builder: &Builder,
+    files: &[(PathBuf, Vec<u8>)],
+    bib_args: &[String],
+) -> Result<(), String> {
+    let mut paths: Vec<PathBuf> = files.iter().map(|(p, _)| p.clone()).collect();
+    paths.extend([root.join("INDEX.md"), root.join("library.bib")]);
+    let before: Vec<Option<Vec<u8>>> = paths.iter().map(|p| fs::read(p).ok()).collect();
+    let restore = |why: String| {
+        for (p, b) in paths.iter().zip(&before) {
+            match b {
+                Some(b) => {
+                    let _ = fs::write(p, b);
+                }
+                None => {
+                    let _ = fs::remove_file(p);
+                }
+            }
+        }
+        format!("{why} The edited files, INDEX.md and library.bib were put back.")
+    };
+    for (p, bytes) in files {
+        fs::write(p, bytes).map_err(|e| restore(format!("cannot write {}: {e}.", p.display())))?;
+    }
+    builder.run(root, &["index".into()]).map_err(&restore)?;
+    builder.run(root, bib_args).map_err(&restore)?;
+    Ok(())
+}
+
 /// Validate and save the changed fields of a card, then rebuild INDEX.md and library.bib.
 /// `body` maps field names to new values; fields equal to the card's are ignored.
 /// `ingest_live` says an Ingest run is live (then nothing is done).
@@ -357,26 +427,6 @@ pub fn save(
     if !ok {
         return Err(MetaError::Failed("internal: the rewritten card does not read back as intended; nothing saved".into()));
     }
-    let index = root.join("INDEX.md");
-    let bib = root.join("library.bib");
-    let backup = |p: &Path| fs::read(p).ok();
-    let (old_index, old_bib) = (backup(&index), backup(&bib));
-    let restore = |why: String| {
-        let _ = fs::write(&path, &bytes);
-        for (p, b) in [(&index, &old_index), (&bib, &old_bib)] {
-            match b {
-                Some(b) => {
-                    let _ = fs::write(p, b);
-                }
-                None => {
-                    let _ = fs::remove_file(p);
-                }
-            }
-        }
-        MetaError::Failed(format!("{why} The card, INDEX.md and library.bib were put back."))
-    };
-    fs::write(&path, new_doc.as_bytes()).map_err(|e| MetaError::Failed(format!("cannot write the card: {e}")))?;
-    builder.run(root, &["index".into()]).map_err(&restore)?;
     let wins: Vec<&str> = BIB.iter().filter(|(c, _)| changed.iter().any(|n| n == c)).map(|(_, b)| *b).collect();
     let key = match fm.get("key") {
         Some(Value::Text(k)) => k.clone(),
@@ -386,7 +436,8 @@ pub fn save(
     if !wins.is_empty() {
         bib_args.extend(["--card-wins".into(), key.clone(), wins.join(",")]);
     }
-    builder.run(root, &bib_args).map_err(&restore)?;
+    write_and_rebuild(root, builder, &[(path.clone(), new_doc.clone().into_bytes())], &bib_args)
+        .map_err(MetaError::Failed)?;
     let warning = if changed.iter().any(|n| n == "year" || n == "authors") { key_warning(&key, &new_fm) } else { None };
     Ok(Saved { meta: meta_of(root, folder, &new_doc), changed, key_warning: warning })
 }
@@ -419,6 +470,16 @@ mod tests {
         assert!(out.ends_with("Body: kept.\r\n"));
     }
 
+    #[test]
+    fn rewrite_tags_keeps_the_comment_and_an_empty_list() {
+        let c = CARD.replace("tags: [pfas, review]", "tags: [pfas, review]   # two tags");
+        let out = rewrite_tags(&c, &["pfas".into(), "kinetics".into()]).unwrap();
+        assert_eq!(out, c.replace("tags: [pfas, review]   # two tags", "tags: [pfas, kinetics]   # two tags"));
+        let crlf = CARD.replace('\n', "\r\n");
+        let out = rewrite_tags(&crlf, &[]).unwrap();
+        assert_eq!(out, crlf.replace("tags: [pfas, review]", "tags: []"));
+        assert!(rewrite_tags("---\ntitle: x\n---\n", &[]).is_err());
+    }
     #[test]
     fn render_quotes_what_a_parser_would_misread() {
         assert_eq!(render("title", &t("A: b")), "\"A: b\"");

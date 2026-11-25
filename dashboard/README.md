@@ -68,6 +68,36 @@ through with a warning (the key is never renamed).
   `POST /api/papers/<folder>/pdfcraft` with `{"si": bool}` is the same with `viewer: "pdfcraft"`.
 - `GET /api/pdf/<folder>?si=true` streams the supplement, `not_to_use/<folder>.si.pdf`.
 
+## Tags view
+
+The **Tags** button lists the tag list, `tags.toml` (ADR 0003), in file order: the tag (its badge), its description (edit it
+in the row; **Save** appears once it differs), the number of cards that use it (hover for their keys) and the actions.
+**Add a tag** takes a kebab-case name (check.py's `TAG_NAME`) and an optional description; the tag goes at the end of the
+list. **Rename** rewrites the tag in the list (same place) and on every card that uses it; it is refused onto an existing
+tag (no merging). **Remove** first shows the cards it will change, then asks for confirmation; it strips the tag
+from those cards and from the list. It is refused (409, nothing written) when a card has no other tag, because `check.py`
+requires every card to have one (the confirmation lists those cards and disables **Remove the tag**), and when it is the
+last tag of the list (`check.py` rejects an empty list). Tag badges in the Library table and the paper header show the description as a tooltip.
+
+`tags.toml` is written by one deterministic writer: the header comment kept, `[tags]`, then one `name = "description"`
+line per tag in list order, descriptions escaped as TOML strings. A rename or a removal rewrites only the `tags:` line of
+each affected card (the inline list `[a, b]`, a trailing `# comment` and the line endings kept). Every write then runs
+`build.py index` and `build.py bib`; on any failure `tags.toml`, the cards, `INDEX.md` and `library.bib` are put back and the
+error is returned. Nothing is committed. A write is refused while an Ingest run is live. (`build.py bib` reads no tag today,
+so that run changes nothing; it is kept so both generated files are always rebuilt.)
+
+- `GET /api/tags` returns `tags`: for each tag `name`, `description`, `count` and `cards` (`key`, `folder`).
+- `POST /api/tags` with `{"name": "...", "description": "..."}` (description optional) adds a tag: 201, or 422 for a bad
+  name or description, 409 for an existing tag.
+- `PUT /api/tags/<name>` with `{"description": "..."}` and/or `{"name": "<new name>"}` edits the description and/or renames:
+  404 for an unknown tag, 422 for a bad name, 409 for a rename onto an existing tag.
+- `DELETE /api/tags/<name>` removes the tag from the list and from the cards: 404 for an unknown tag, 409 when a card
+  would be left with no tag (the message lists their keys) or when it is the last tag of the list.
+- A successful write returns `tags` (as the GET) and `changed` (the cards whose `tags:` line was rewritten). 409 while an
+  Ingest run is live, 500 when the rebuild failed (everything put back).
+- Add, edit and remove read `tags.toml` strictly: a file that does not parse, has no `[tags]` table, a non-kebab-case tag
+  name or a non-string description gets 422 and nothing is written (fix the file by hand). `GET` stays lenient.
+
 ## Add papers (Ingest runs)
 
 The **Add papers** panel (opened by the nav's **Add papers** button, shown above the Library, **Close** hides it) scans for loose `papers/*.pdf` and supplements (PDFs inside a paper folder),

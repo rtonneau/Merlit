@@ -3,6 +3,8 @@
   import Issues from './Issues.svelte';
   import Tasks from './Tasks.svelte';
   import Settings from './Settings.svelte';
+  import Tags from './Tags.svelte';
+  import { loadTagInfo } from './tagInfo.svelte.js';
   import { applyTheme } from './theme.js';
 
   let current = $state('Library');
@@ -40,6 +42,10 @@
     json('/api/settings')
       .then((d) => applyTheme(d.settings?.theme))
       .catch(() => {});
+  });
+
+  $effect(() => {
+    loadTagInfo();
   });
 
   $effect(() => {
@@ -96,6 +102,10 @@
                 : 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300'}">{queued ?? '?'}</span>
         </button>
         <button
+          class="{tab} {current === 'Tags' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'}"
+          title="the tag list: describe, add, rename, remove"
+          onclick={() => go('Tags')}>Tags</button>
+        <button
           class="{tab} text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
           title="scan, upload and ingest PDFs (Library panel)"
           onclick={() => go('Add papers')}>Add papers</button>
@@ -124,6 +134,8 @@
       <Issues onchange={refreshCounts} />
     {:else if current === 'Tasks'}
       <Tasks onchange={refreshCounts} />
+    {:else if current === 'Tags'}
+      <Tags />
     {:else}
       <Settings />
     {/if}
