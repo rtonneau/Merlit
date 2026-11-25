@@ -98,3 +98,11 @@ _Avoid_: contributor, person
 **Base citation**:
 A reference in one paper's bibliography that resolves to another paper of the base (same DOI, else the same normalised title); shown as an internal link in the Bibliography tab and in the cited paper's "Cited by in base" list.
 _Avoid_: internal reference, cross-reference
+
+**Author details**:
+The optional facts the base keeps about an Author entry in the tracked `authors.toml` (full name override, ORCID, one affiliation, e-mail), edited in the Dashboard Authors view or proposed by an Author fetch.
+_Avoid_: author profile, author metadata
+
+**Author fetch**:
+A Dashboard lookup of a paper's DOI on OpenAlex and Crossref that proposes ORCID, affiliation and full name for its Author entries; nothing is written until the user accepts the proposals.
+_Avoid_: sync, import
