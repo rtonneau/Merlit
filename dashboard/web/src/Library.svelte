@@ -10,6 +10,13 @@
   let year = $state('');
   let q = $state('');
   let open = $state(null); // { folder, page, si } of the paper view
+  let { home = 0 } = $props(); // bumped by the top-nav Library button
+
+  // The Library button goes back to the overview from a paper.
+  $effect(() => {
+    home;
+    open = null;
+  });
 
   // Full-text search (Enter): { query, total, indexed_files, hits }
   let result = $state(null);

@@ -177,6 +177,8 @@ pub struct Detail {
     /// `<folder>.si.lite.md`, when the paper has a supplement.
     pub si_file: Option<String>,
     pub si_pages: Vec<u32>,
+    /// `assets/references.md`: the paper's bibliography, numbered as in the source document.
+    pub references: Option<String>,
 }
 
 fn marker_pages(text: &str) -> Vec<u32> {
@@ -224,6 +226,7 @@ pub fn detail(root: &Path, folder: &str) -> Option<Result<Detail, String>> {
         pages: pages(&lite),
         si_file: name(&si),
         si_pages: pages(&si),
+        references: read_text(&root.join("papers").join(folder).join("assets").join("references.md")),
     }))
 }
 

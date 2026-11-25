@@ -16,7 +16,7 @@
   let total = $state(null); // PDF page count, known once the PDF is loaded
   let text = $state(null); // { page, text } or null when the page has no text
   let textFailure = $state('');
-  let tab = $state('card'); // 'card' | 'text'
+  let tab = $state('card'); // 'card' | 'text' | 'refs'
   let openMsg = $state('');
   let openErr = $state('');
   let viewers = $state([]); // [{ id, label, available }] of the "Open with" menu
@@ -176,10 +176,18 @@
       <div class="mb-3 flex rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800 w-fit">
         <button class="{tabBtn} {tab === 'card' ? 'bg-white shadow-sm dark:bg-slate-600 dark:text-slate-50' : 'text-slate-500 dark:text-slate-400'}" onclick={() => (tab = 'card')}>Card</button>
         <button class="{tabBtn} {tab === 'text' ? 'bg-white shadow-sm dark:bg-slate-600 dark:text-slate-50' : 'text-slate-500 dark:text-slate-400'}" onclick={() => (tab = 'text')}>Text</button>
+        <button class="{tabBtn} {tab === 'refs' ? 'bg-white shadow-sm dark:bg-slate-600 dark:text-slate-50' : 'text-slate-500 dark:text-slate-400'}" onclick={() => (tab = 'refs')}>Bibliography</button>
       </div>
       {#if tab === 'card'}
         <small class="font-mono">card.md</small>
         <div class="md max-h-[80vh] overflow-auto">{@html md.parse(detail.card)}</div>
+      {:else if tab === 'refs'}
+        <small class="font-mono">assets/references.md</small>
+        {#if detail.references}
+          <div class="md max-h-[80vh] overflow-auto">{@html md.parse(detail.references.replace(/<a id="ref-\d+"><\/a>/g, ''))}</div>
+        {:else}
+          <p class="warn mt-2">No bibliography for this paper (no assets/references.md).</p>
+        {/if}
       {:else}
         <small class="font-mono">{(si ? detail.si_file : detail.lite_file) ?? 'no text file'}</small>
         {#if textFailure}
