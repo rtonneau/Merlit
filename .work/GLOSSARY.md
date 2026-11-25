@@ -60,7 +60,7 @@ A record whose value was read off a figure curve with WebPlotDigitizer. Its `fig
 _Avoid_: estimated value, curve record
 
 **Dashboard**:
-The local web app (Rust backend, Svelte frontend, bound to 127.0.0.1) for viewing the base; it writes only a Ruling on an Issue and the task Selection.
+The local web app (Rust backend, Svelte frontend, bound to 127.0.0.1) for viewing the base; it writes only a Ruling on an Issue, the task Selection, uploaded PDFs and Ingest runs.
 _Avoid_: UI, front end, viewer
 
 **Ruling**:
@@ -78,3 +78,7 @@ _Avoid_: config, env file, environment variable
 **Severity**:
 An Issue's optional `severity` field, `error` (the default) or `warning`; only an open `error` turns the Dashboard's Issues button red.
 _Avoid_: priority, level
+
+**Ingest run**:
+One Dashboard-started ingestion of the PDFs the user ticked: a status file under `.scratch/dashboard/` listing each PDF as queued, processing, done, duplicate or failed, worked through by one headless `/ingest-papers` agent per PDF in the main checkout, left uncommitted.
+_Avoid_: import job, conversion batch (a Batch runs tasks)
