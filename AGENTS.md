@@ -274,6 +274,9 @@ PDF and a copy of `assets/ocr.json` to the PDF store, writes the `card.md`
 (`topic:` decided from the title and abstract), runs `build.py index` and
 `build.py bib`, and ends with `tools/base/check.py`.
 Conversion costs Mistral credits, so run it only when the user asks for ingestion.
+Crossref lookups (a DOI from a title, a DOI's metadata or BibTeX) go through
+`python tools/base/crossref.py search|work|bibtex`, never WebFetch or curl to api.crossref.org;
+doi.org is asked only for a DOI the script reports not on Crossref (exit 3).
 
 Conversion scripts, in `tools/ocr/` (this repository's own copy; see `tools/ocr/README.md`):
 

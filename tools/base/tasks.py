@@ -99,6 +99,11 @@ BASH_RULES = (
     "Bash(python tools/base/page.py *)",
 )
 OCR_RULE = "Bash(python tools/ocr/mistral-ocr.py *)"  # only for tasks with ocr_pages > 0
+# Crossref is reached through tools/base/crossref.py (the shared client: Contact e-mail, Metadata Plus key,
+# backoff, cache), never by WebFetch: a `web` entry naming one of these domains grants these rules instead.
+CROSSREF_DOMAINS = ("api.crossref.org", "crossref.org")
+CROSSREF_CLI = "python tools/base/crossref.py"
+CROSSREF_RULES = tuple(f"Bash({CROSSREF_CLI} {cmd} *)" for cmd in ("work", "search", "bibtex"))
 FOLDER_RE = re.compile(r"[A-Za-z0-9_.\-]+")
 DB_FILES = ("records.sql", "records.sqlite")  # generated from the records.yaml files (build.py db)
 
@@ -229,20 +234,31 @@ def regenerate(wt):
 
 # ---- agent (small and replaceable) -------------------------------------------
 
+def _is_crossref(domain):
+    return str(domain).strip().lower() in CROSSREF_DOMAINS
+
+
+def webfetch_domains(task):
+    """The task's `web` domains reached with WebFetch: every one but Crossref's (see CROSSREF_RULES)."""
+    return [d for d in task.web if not _is_crossref(d)]
+
+
 def allowed_tools(task):
     """Permission rules for one task: reads, scoped edits, scoped web, repo scripts."""
     rules = list(READ_TOOLS) + list(BASH_RULES) + ([OCR_RULE] if task.ocr_pages > 0 else [])
+    if any(_is_crossref(d) for d in task.web):
+        rules += list(CROSSREF_RULES)
     if FOLDER_RE.fullmatch(task.paper) and f"{PAPERS_DIR}/{task.paper}/{task.paper}.lite.md" in task.allowed:
         rules.append(f"Bash(python tools/base/build.py lite {task.paper})")  # that one paper's text, no `--all`
     # Edit(glob) covers every file-writing tool (Write included); a Write(glob) rule is ignored by claude.
     rules += [f"Edit({glob})" for glob in list(task.allowed) + [ISSUE_GLOB]]
-    rules += [f"WebFetch(domain:{d})" for d in task.web]
+    rules += [f"WebFetch(domain:{d})" for d in webfetch_domains(task)]
     return rules
 
 
 def agent_command(task, claude="claude", budget=DEFAULT_BUDGET):
     """The `claude -p` command line for a task; the prompt goes in on stdin."""
-    tools = ["Read", "Glob", "Grep", "Edit", "Write", "Bash"] + (["WebFetch"] if task.web else [])
+    tools = ["Read", "Glob", "Grep", "Edit", "Write", "Bash"] + (["WebFetch"] if webfetch_domains(task) else [])
     commands = [r[len("Bash("):-1] for r in allowed_tools(task) if r.startswith("Bash(")]
     issue_day = getattr(task, "batch_date", None) or _date.today().isoformat()
     notes = (f"You run unattended as the batch task {task.name} in this git worktree. Follow AGENTS.md. "
@@ -985,8 +1001,10 @@ Follow `{INGEST_SKILL}` (and AGENTS.md), with these changes because you run unat
 - Step 3: run `python tools/ocr/mistral-ocr.py "{relpath}" -o papers --dry-run` first, then the same command
   without `--dry-run`. `-o papers` writes `papers/<Year>_<Author>_<keywords>/` here, in the worktree; the script
   also moves the PDF into that folder's `not_to_use/`. Never pass `--force`. Never read or print the API key.
-- Step 4 (DOI, duplicates): look the DOI up with WebFetch (`https://api.crossref.org/works/<DOI>`, which also gives
-  volume, number, pages, publisher and url); curl is not available. If the DOI is already in `library.bib` or in
+- Step 4 (DOI, duplicates): look the DOI up with `{CROSSREF_CLI} work <DOI>` (which also gives volume, issue,
+  pages, publisher and URL), find a missing DOI with `{CROSSREF_CLI} search "<title>"` and get its BibTeX with
+  `{CROSSREF_CLI} bibtex <DOI>`. Use WebFetch on `https://doi.org/<DOI>` only when the script exits 3 (the DOI is
+  not on Crossref); curl is not available. If the DOI is already in `library.bib` or in
   another card, this PDF is a duplicate: write no card, and file an issue (`issues/README.md`) naming both
   folders; the launcher will then reject the task, which is what is wanted.
 - Step 5 (the PDF store) is not yours: the store is outside this worktree. Leave the PDF in `not_to_use/` and
@@ -1034,8 +1052,8 @@ def relative_message(root, message):
 FIX_STEPS = {
     KIND_CARD_FIELD: (
         "Fill every missing field in `{card}`. Take each value from the paper itself (the first "
-        "page of its `.lite.md`, `assets/references.md`) or, for a DOI, from a Crossref WebFetch when the task has "
-        "web access; never guess. `doi: none` when the paper prints no DOI. The card format is step 6 of "
+        f"page of its `.lite.md`, `assets/references.md`) or, for a DOI, from `{CROSSREF_CLI} work <DOI>` or "
+        f"`{CROSSREF_CLI} search \"<title>\"` when the task has Crossref access; never guess. `doi: none` when the paper prints no DOI. The card format is step 6 of "
         f"`{INGEST_SKILL}`. When a value cannot be found, stop and file an issue."),
     KIND_STALE_TAG: (
         "Fix the tags of `{card}`. A tag the list lacks is replaced by the list tag that means the "

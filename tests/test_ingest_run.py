@@ -121,6 +121,23 @@ def test_agent_command_is_scoped(repo):
     allowed = cmd[cmd.index("--allowedTools") + 1]
     assert "Bash(python tools/base/ingest.py mark *)" in allowed and "Edit(papers/**)" in allowed
     assert "papers/a.pdf" in job.body and "index 0" in job.body
+    rules = allowed.split(",")
+    for name in ("work", "search", "bibtex"):
+        assert f"Bash(python tools/base/crossref.py {name} *)" in rules
+    assert "WebFetch(domain:doi.org)" in rules and "WebFetch(domain:api.crossref.org)" not in rules
+    notes = cmd[cmd.index("--append-system-prompt") + 1]
+    assert "python tools/base/crossref.py bibtex *" in notes
+
+
+def test_the_skill_runs_crossref_as_the_rules_allow():
+    """Every crossref.py command the skill tells the agent to run matches an allowed rule, and the skill
+    no longer sends agents to api.crossref.org."""
+    skill = (TOOLS.parents[1] / ingest.SKILL).read_text(encoding="utf-8")
+    prefixes = [r[len("Bash("):-len("*)")] for r in ingest.BASH_RULES if "crossref.py" in r]
+    assert len(prefixes) == 3
+    for prefix in prefixes:
+        assert prefix in skill, prefix
+    assert "api.crossref.org" not in skill
 
 
 def test_store_never_overwrites_and_duplicate_moves_out(repo, monkeypatch, tmp_path):
