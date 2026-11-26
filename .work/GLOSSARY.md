@@ -75,6 +75,10 @@ _Avoid_: queue, picked tasks
 The required `added:` field of a card (YYYY-MM-DD): the day the paper entered the base, set at ingest, backfilled from git for older papers, shown in the Library's Added column. Not the publication year.
 _Avoid_: date, import date
 
+**Primary tag**:
+The first entry of a card's `tags:` list: the paper's main subject, any tag from `tags.toml`. It replaces the former `topic:` field and prefixes synthesis page names.
+_Avoid_: topic, category
+
 **Machine settings**:
 The tracked file `env/<COMPUTERNAME>/settings.toml` holding one desktop's PDF store path, PdfCraft executable path, default OCR cap and Contact e-mail; read by every tool, edited in the Dashboard's Settings view.
 _Avoid_: config, env file, environment variable
