@@ -342,7 +342,8 @@ one per paper. Format and rules: the `tools/base/authors.py` docstring.
   keyring (or the `OPENALEX_API_KEY` / `CROSSREF_PLUS_TOKEN` environment variables), never in a file of
   the repository. Set them in the Dashboard Settings view or with `python tools/base/apikeys.py set
   openalex|crossref` (the value is read from stdin); `apikeys.py status` shows which are set. Without
-  the OpenAlex key `fetch` warns and asks OpenAlex unauthenticated.
+  the OpenAlex key `fetch` warns and asks OpenAlex unauthenticated. `python tools/base/openalex.py test`
+  sends one request and says whether the key is set and accepted, with its daily budget.
 - Crossref (every request goes through `tools/base/crossref.py`): its pool is Metadata Plus with the
   Crossref API key (header `crossref-api-key: Bearer <key>`), else the free Polite pool with a Contact
   e-mail (no account; `crossref_mailto` in the machine settings, ADR 0006, or the `CROSSREF_MAILTO`

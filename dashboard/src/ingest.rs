@@ -3,7 +3,14 @@
 //! run's status file (`.scratch/dashboard/ingest-<stamp>.json`, format: the docstring of
 //! `tools/base/ingest.py`) and launches `ingest.py run` detached. The Dashboard never ingests
 //! itself: it reads the status file the launcher and its agents update.
+//!
+//! Loose PDFs (glossary) can be removed: the bin of a scan row sends one to the OS Recycle Bin
+//! (`remove_loose`), and every upload is kept in the Upload record (`.scratch/dashboard/uploads.json`,
+//! `{"uploads": [{"pdf", "uploaded"}]}`), so a scan sends uploads older than `UPLOAD_EXPIRY_DAYS`
+//! that are still loose to the Recycle Bin too (`expire_uploads`). A PDF copied in by hand is in no
+//! record and is never removed automatically. A PDF of a live Ingest run is never removed.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -21,6 +28,39 @@ pub const SCAN_SCRIPT: &str = ".claude/skills/ingest-papers/scan.py";
 const LOG_TAIL_BYTES: u64 = 16 * 1024;
 /// Most bytes of one uploaded PDF (Mistral's own limit is 50 MiB; scan.py flags those).
 pub const MAX_UPLOAD_BYTES: usize = 200 * 1024 * 1024;
+/// The Upload record, in STATE_DIR.
+const UPLOADS_NAME: &str = "uploads.json";
+/// An upload still loose after this many days goes to the Recycle Bin at the next scan.
+pub const UPLOAD_EXPIRY_DAYS: i64 = 30;
+/// The `uploaded` time format of the Upload record (local time).
+const UPLOADED_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
+
+/// How a Loose PDF is removed: the OS Recycle Bin (`recycle`); tests move it to a folder instead.
+pub type Remover = fn(&Path) -> Result<(), String>;
+
+/// Send a file to the OS Recycle Bin (restorable from Explorer).
+#[cfg_attr(test, allow(dead_code))]
+pub fn recycle(path: &Path) -> Result<(), String> {
+    trash::delete(path).map_err(|e| format!("cannot move {} to the Recycle Bin: {e}", path.display()))
+}
+
+/// The remover of this build: the Recycle Bin, or in tests a folder under the temp directory,
+/// so no test ever touches the real Recycle Bin.
+#[cfg(not(test))]
+pub const REMOVER: Remover = recycle;
+#[cfg(test)]
+pub const REMOVER: Remover = test_bin;
+
+/// The test remover: moves the file into `literarthur-test-bin-<pid>` under the temp directory.
+#[cfg(test)]
+pub fn test_bin(path: &Path) -> Result<(), String> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let bin = std::env::temp_dir().join(format!("literarthur-test-bin-{}", std::process::id()));
+    fs::create_dir_all(&bin).map_err(|e| e.to_string())?;
+    let name = format!("{}-{}", N.fetch_add(1, Ordering::Relaxed), path.file_name().unwrap().to_string_lossy());
+    fs::rename(path, bin.join(name)).map_err(|e| e.to_string())
+}
 
 #[derive(Debug, PartialEq)]
 pub enum IngestError {
@@ -102,19 +142,31 @@ pub fn save_upload(root: &Path, name: &str, bytes: &[u8], supplement_of: Option<
     Ok(rel)
 }
 
-/// One queued entry for a chosen PDF (same rules as `ingest.py`'s `entry_for`).
-fn entry(root: &Path, pdf: &str) -> Result<Value, IngestError> {
+/// Is `pdf` shaped like a Loose PDF: `papers/<name>.pdf` or `papers/<folder>/<name>.pdf`, each part
+/// a safe name (same rules as `ingest.py`'s `entry_for`)?
+fn loose_shape(pdf: &str) -> bool {
     let parts: Vec<&str> = pdf.split('/').collect();
-    let ok = parts.first() == Some(&"papers")
+    parts.first() == Some(&"papers")
         && (parts.len() == 2 || parts.len() == 3)
         && parts[1..].iter().all(|p| safe_name(p))
-        && pdf.to_ascii_lowercase().ends_with(".pdf");
-    if !ok {
+        && pdf.to_ascii_lowercase().ends_with(".pdf")
+}
+
+/// Check a Loose PDF path (shape, and the file exists); Invalid otherwise.
+fn check_loose(root: &Path, pdf: &str) -> Result<(), IngestError> {
+    if !loose_shape(pdf) {
         return Err(IngestError::Invalid(format!("{pdf}: not a loose PDF or supplement under papers/")));
     }
     if !root.join(pdf).is_file() {
         return Err(IngestError::Invalid(format!("{pdf}: no such file (scan again)")));
     }
+    Ok(())
+}
+
+/// One queued entry for a chosen PDF (same rules as `ingest.py`'s `entry_for`).
+fn entry(root: &Path, pdf: &str) -> Result<Value, IngestError> {
+    check_loose(root, pdf)?;
+    let parts: Vec<&str> = pdf.split('/').collect();
     let si = parts.len() == 3;
     Ok(json!({
         "pdf": pdf, "kind": if si { "si" } else { "paper" }, "target": if si { Some(parts[1]) } else { None },
@@ -236,6 +288,133 @@ pub fn status(root: &Path, ingest: &BatchSlot) -> Value {
     json!({ "run": run, "file": format!("{STATE_DIR}/{name}"), "live": live, "log": log })
 }
 
+// ---- Upload record and removal of Loose PDFs ----
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, Serialize)]
+pub struct Upload {
+    /// The PDF, relative to the root (`papers/...`).
+    pub pdf: String,
+    /// When the Dashboard saved it, local time, `UPLOADED_FORMAT`.
+    pub uploaded: String,
+}
+
+#[derive(Debug, Default, serde::Deserialize, Serialize)]
+struct UploadRecord {
+    uploads: Vec<Upload>,
+}
+
+fn uploads_path(root: &Path) -> PathBuf {
+    root.join(STATE_DIR).join(UPLOADS_NAME)
+}
+
+/// The Upload record; a missing file is empty, an unreadable one an error (never overwritten then).
+fn load_uploads(root: &Path) -> Result<Vec<Upload>, IngestError> {
+    match fs::read(uploads_path(root)) {
+        Ok(b) => serde_json::from_slice::<UploadRecord>(&b)
+            .map(|r| r.uploads)
+            .map_err(|e| IngestError::Io(format!("{STATE_DIR}/{UPLOADS_NAME} is malformed ({e}); fix or delete it"))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(IngestError::Io(format!("cannot read {STATE_DIR}/{UPLOADS_NAME}: {e}"))),
+    }
+}
+
+/// Write the Upload record through a temporary file and a rename.
+fn save_uploads(root: &Path, uploads: Vec<Upload>) -> Result<(), IngestError> {
+    let path = uploads_path(root);
+    let io = |e: std::io::Error| IngestError::Io(format!("cannot write {STATE_DIR}/{UPLOADS_NAME}: {e}"));
+    fs::create_dir_all(root.join(STATE_DIR)).map_err(io)?;
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, serde_json::to_vec_pretty(&UploadRecord { uploads }).unwrap()).map_err(io)?;
+    fs::rename(&tmp, &path).map_err(io)
+}
+
+/// Add an upload to the Upload record (`now`: the upload time). A PDF already there gets the new date.
+pub fn record_upload(root: &Path, pdf: &str, now: chrono::NaiveDateTime) -> Result<(), IngestError> {
+    let mut uploads = load_uploads(root)?;
+    uploads.retain(|u| u.pdf != pdf);
+    uploads.push(Upload { pdf: pdf.to_string(), uploaded: now.format(UPLOADED_FORMAT).to_string() });
+    save_uploads(root, uploads)
+}
+
+/// The PDFs of the newest run while it is live and they are queued or processing: never removed.
+pub fn busy_pdfs(root: &Path, ingest: &BatchSlot) -> HashSet<String> {
+    let st = status(root, ingest);
+    if st["live"] != json!(true) {
+        return HashSet::new();
+    }
+    st["run"]["entries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|e| matches!(e["state"].as_str(), Some("queued" | "processing")))
+        .filter_map(|e| e["pdf"].as_str().map(str::to_string))
+        .collect()
+}
+
+/// The bin of a scan row: send one Loose PDF to the Recycle Bin (through `remover`) and drop it from
+/// the Upload record. Refused (Invalid) for a path that is not a Loose PDF, (Conflict) for a PDF of a
+/// live Ingest run.
+pub fn remove_loose(root: &Path, pdf: &str, busy: &HashSet<String>, remover: Remover) -> Result<(), IngestError> {
+    check_loose(root, pdf)?;
+    if busy.contains(pdf) {
+        return Err(IngestError::Conflict(format!("{pdf} is in the live Ingest run; wait for it to end")));
+    }
+    remover(&root.join(pdf)).map_err(IngestError::Io)?;
+    // the file is gone: a record that cannot be read or written keeps a stale entry, dropped at a scan
+    if let Ok(mut uploads) = load_uploads(root) {
+        let n = uploads.len();
+        uploads.retain(|u| u.pdf != pdf);
+        if uploads.len() != n {
+            let _ = save_uploads(root, uploads);
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug, Default, PartialEq, Serialize)]
+pub struct Expired {
+    /// The uploads sent to the Recycle Bin.
+    pub removed: Vec<String>,
+    /// Uploads that could not be removed (they stay in the record and are tried at the next scan).
+    pub warnings: Vec<String>,
+}
+
+/// The scan's clean-up: every upload of the record older than `UPLOAD_EXPIRY_DAYS` at `now` that is
+/// still a Loose PDF and not in a live run goes to the Recycle Bin; entries whose file is gone (converted
+/// or removed) or whose path or date is malformed are dropped.
+pub fn expire_uploads(
+    root: &Path,
+    now: chrono::NaiveDateTime,
+    busy: &HashSet<String>,
+    remover: Remover,
+) -> Result<Expired, IngestError> {
+    let uploads = load_uploads(root)?;
+    let n = uploads.len();
+    let mut kept = Vec::new();
+    let mut out = Expired::default();
+    for u in uploads {
+        if !loose_shape(&u.pdf) || !root.join(&u.pdf).is_file() {
+            continue;
+        }
+        let Ok(at) = chrono::NaiveDateTime::parse_from_str(&u.uploaded, UPLOADED_FORMAT) else { continue };
+        if now - at < chrono::Duration::days(UPLOAD_EXPIRY_DAYS) || busy.contains(&u.pdf) {
+            kept.push(u);
+            continue;
+        }
+        match remover(&root.join(&u.pdf)) {
+            Ok(()) => out.removed.push(u.pdf),
+            Err(e) => {
+                out.warnings.push(e);
+                kept.push(u);
+            }
+        }
+    }
+    if kept.len() != n {
+        save_uploads(root, kept)?;
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -325,5 +504,75 @@ mod tests {
         *batch.lock().unwrap() = Some(child);
         assert!(matches!(start(&root, &l, &pdfs, 3.0, &ingest, &batch, "a"), Err(IngestError::Conflict(_))));
         assert_eq!(status(&root, &ingest), json!({ "run": null }));
+    }
+
+    fn at(text: &str) -> chrono::NaiveDateTime {
+        chrono::NaiveDateTime::parse_from_str(text, UPLOADED_FORMAT).unwrap()
+    }
+
+    fn record(root: &Path) -> Vec<String> {
+        load_uploads(root).unwrap().into_iter().map(|u| format!("{} {}", u.pdf, u.uploaded)).collect()
+    }
+
+    #[test]
+    fn uploads_are_recorded_and_expire_after_30_days_hand_copies_never() {
+        let root = tmp("expire");
+        for p in ["papers/old.pdf", "papers/new.pdf", "papers/hand.pdf", "papers/2020_Old_paper/si.pdf"] {
+            fs::write(root.join(p), b"%PDF").unwrap();
+        }
+        record_upload(&root, "papers/old.pdf", at("2026-10-01T10:00:00")).unwrap();
+        record_upload(&root, "papers/2020_Old_paper/si.pdf", at("2026-10-01T10:00:00")).unwrap();
+        record_upload(&root, "papers/new.pdf", at("2026-11-20T10:00:00")).unwrap();
+        record_upload(&root, "papers/gone.pdf", at("2026-10-01T10:00:00")).unwrap(); // converted since
+        // 29 days 23 h after the oldest upload: nothing is due yet, the gone entry is dropped
+        let e = expire_uploads(&root, at("2026-10-31T09:00:00"), &HashSet::new(), test_bin).unwrap();
+        assert_eq!(e, Expired::default());
+        assert_eq!(record(&root).len(), 3);
+        // a PDF of the live run is kept even when due
+        let busy: HashSet<String> = ["papers/old.pdf".to_string()].into();
+        let e = expire_uploads(&root, at("2026-11-26T12:00:00"), &busy, test_bin).unwrap();
+        assert_eq!(e.removed, vec!["papers/2020_Old_paper/si.pdf"]);
+        assert!(root.join("papers/old.pdf").is_file() && !root.join("papers/2020_Old_paper/si.pdf").exists());
+        let e = expire_uploads(&root, at("2026-11-26T12:00:00"), &HashSet::new(), test_bin).unwrap();
+        assert_eq!(e.removed, vec!["papers/old.pdf"]);
+        // the recent upload and the hand copy stay; only the recent upload is left in the record
+        assert!(root.join("papers/new.pdf").is_file() && root.join("papers/hand.pdf").is_file());
+        assert_eq!(record(&root), vec!["papers/new.pdf 2026-11-20T10:00:00"]);
+        // a remover that fails keeps the entry and reports it
+        fn refuse(_: &Path) -> Result<(), String> {
+            Err("no bin".into())
+        }
+        let e = expire_uploads(&root, at("2027-01-01T00:00:00"), &HashSet::new(), refuse).unwrap();
+        assert_eq!((e.removed.len(), e.warnings), (0, vec!["no bin".to_string()]));
+        assert_eq!(record(&root).len(), 1);
+        // a malformed record is an error and is never overwritten
+        fs::write(uploads_path(&root), b"{not json").unwrap();
+        assert!(matches!(expire_uploads(&root, at("2027-01-01T00:00:00"), &HashSet::new(), test_bin), Err(IngestError::Io(_))));
+        assert!(matches!(record_upload(&root, "papers/x.pdf", at("2027-01-01T00:00:00")), Err(IngestError::Io(_))));
+        assert_eq!(fs::read(uploads_path(&root)).unwrap(), b"{not json");
+    }
+
+    #[test]
+    fn remove_loose_takes_only_a_loose_pdf_not_in_a_live_run() {
+        let root = tmp("remove");
+        fs::write(root.join("papers/a.pdf"), b"%PDF").unwrap();
+        fs::write(root.join("papers/b.pdf"), b"%PDF").unwrap();
+        fs::write(root.join("papers/2020_Old_paper/s.pdf"), b"%PDF").unwrap();
+        fs::write(root.join("papers/2020_Old_paper/notes.txt"), b"x").unwrap();
+        record_upload(&root, "papers/a.pdf", at("2026-11-26T10:00:00")).unwrap();
+        let none = HashSet::new();
+        for bad in ["papers/../x.pdf", "../papers/a.pdf", "papers/2020_Old_paper/card.md", "papers/2020_Old_paper/notes.txt",
+            "C:/x/a.pdf", "papers/missing.pdf", "papers/a/b/c.pdf", "papers\\a.pdf"]
+        {
+            assert!(matches!(remove_loose(&root, bad, &none, test_bin), Err(IngestError::Invalid(_))), "{bad}");
+        }
+        let busy: HashSet<String> = ["papers/b.pdf".to_string()].into();
+        assert!(matches!(remove_loose(&root, "papers/b.pdf", &busy, test_bin), Err(IngestError::Conflict(_))));
+        assert!(root.join("papers/b.pdf").is_file());
+        remove_loose(&root, "papers/a.pdf", &none, test_bin).unwrap();
+        remove_loose(&root, "papers/2020_Old_paper/s.pdf", &none, test_bin).unwrap();
+        assert!(!root.join("papers/a.pdf").exists() && !root.join("papers/2020_Old_paper/s.pdf").exists());
+        assert!(record(&root).is_empty());
+        assert!(root.join("papers/2020_Old_paper/card.md").is_file());
     }
 }

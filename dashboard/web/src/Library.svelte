@@ -37,11 +37,12 @@
     if (openRequest) open = { folder: openRequest.folder, page: 1, si: false };
   });
 
-  // The Library button goes back to the overview from a paper. Only a change of `home` does: the
-  // effects run in order at mount, and this one must not close a paper `openRequest` just opened.
+  // The Library button goes back to the full Library: it closes a paper and clears every filter and
+  // the text. Only a change of `home` does: the effects run in order at mount, and this one must not
+  // undo a filter `filterRequest` set or close a paper `openRequest` just opened.
   let lastHome; // undefined until the first run, which only records the value seen at mount
   $effect(() => {
-    if (lastHome !== undefined && home !== lastHome) open = null;
+    if (lastHome !== undefined && home !== lastHome) applyFilter({});
     lastHome = home;
   });
 

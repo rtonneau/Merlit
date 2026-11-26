@@ -28,7 +28,7 @@
   let phase = $state('starting'); // 'starting' | 'signin' | 'app' | 'fatal'
   let fatal = $state('');
   let current = $state('Library');
-  let home = $state(0); // bumped by the Library button: closes an open paper
+  let home = $state(0); // bumped by the Library button: closes an open paper, clears every filter
   let generation = $state(0); // bumped when the Snapshot changed: the views are remounted
   let filterRequest = $state(null); // { tag } or { author }, plus a counter n: the Library shows that filter only
   let openRequest = $state(null); // { folder } plus a counter n: the Library opens that paper

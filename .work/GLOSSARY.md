@@ -60,7 +60,7 @@ A record whose value was read off a figure curve with WebPlotDigitizer. Its `fig
 _Avoid_: estimated value, curve record
 
 **Dashboard**:
-The local web app (Rust backend, Svelte frontend, bound to 127.0.0.1) for viewing the base; it writes only a Ruling on an Issue, the task Selection, uploaded PDFs, Ingest runs, card metadata, the Tag list with the `tags:` line of the cards a tag rename or removal touches, and Author details in `authors.toml` with the `authors:` line of the cards an author rename touches (each then rebuilds INDEX.md, library.bib or records.sql as needed, without committing).
+The local web app (Rust backend, Svelte frontend, bound to 127.0.0.1) for viewing the base; it writes only a Ruling on an Issue, the task Selection, uploaded PDFs (and the Upload record; a Loose PDF it removes goes to the OS Recycle Bin), Ingest runs, card metadata, the Tag list with the `tags:` line of the cards a tag rename or removal touches, and Author details in `authors.toml` with the `authors:` line of the cards an author rename touches (each then rebuilds INDEX.md, library.bib or records.sql as needed, without committing).
 _Avoid_: UI, front end, viewer
 
 **Ruling**:
@@ -126,3 +126,11 @@ _Avoid_: tier, plan, access level
 **Contact e-mail**:
 The address sent to Crossref as the `mailto` query parameter to use the free Polite pool, with no account; `crossref_mailto` in the Machine settings, overridden by the `CROSSREF_MAILTO` environment variable. Not an API key: not secret, shown in the Settings view.
 _Avoid_: mailto (the parameter's name), polite e-mail, user e-mail
+
+**Loose PDF**:
+A PDF lying directly in `papers/` (a new paper) or in a paper folder (a supplement) that no Ingest run has converted yet; gitignored, so it exists nowhere else until converted.
+_Avoid_: pending PDF, upload (an upload is one way a Loose PDF arrives)
+
+**Upload record**:
+The Dashboard's gitignored list of the Loose PDFs it uploaded, with the upload date; only these are moved to the Recycle Bin automatically when older than 30 days.
+_Avoid_: upload log, upload history

@@ -167,9 +167,19 @@ command), which runs one headless `/ingest-papers` agent per PDF, then index, bi
 committed. A run is refused while another run or a Batch started from this server is live, or while
 `.scratch/dashboard/ingest.lock` exists; a Batch is refused while a run is live.
 
-- `GET /api/ingest/scan` (`scan.py --json`: `rate`, `papers`, `supplements`, `backfill`; plus `budget`).
+Every row has a bin icon: after a confirm, the PDF goes to the OS Recycle Bin (restorable from Explorer). Every upload is
+kept in the Upload record, `.scratch/dashboard/uploads.json` (`{"uploads": [{"pdf", "uploaded"}]}`, local time), and
+each scan first moves the recorded uploads older than 30 days that are still loose to the Recycle Bin, and names them.
+A PDF copied into `papers/` by hand is in no record and is never removed automatically; a PDF queued or processing in
+the live run is never removed (its bin is disabled).
+
+- `GET /api/ingest/scan` (`scan.py --json`: `rate`, `papers`, `supplements`, `backfill`; plus `budget`, `expired`: the
+  uploads just sent to the Recycle Bin, and `expire_warnings`).
 - `POST /api/ingest/upload`, multipart: an optional `supplement_of` field (a paper folder), then `file` parts; each is
-  saved under a cleaned name, never overwriting (`saved`: paths, `errors`: `name`, `error`).
+  saved under a cleaned name, never overwriting, and recorded in the Upload record (`saved`: paths, `errors`: `name`,
+  `error`).
+- `POST /api/ingest/remove` with `{"pdf": "papers/x.pdf"}`: sends that Loose PDF to the Recycle Bin (`removed`). A path
+  that is not `papers/<name>.pdf` or `papers/<folder>/<name>.pdf`, or no such file, is 422; a PDF of the live run is 409.
 - `POST /api/ingest/start` with `{"pdfs": ["papers/x.pdf", ...]}` (`status`, `warnings`; 409 while live).
 - `GET /api/ingest/status` (`run`: the newest status file, entries left `queued` / `processing` by a run that is no
   longer live read `interrupted`; `live`; `log`: its tail).
@@ -235,6 +245,14 @@ so the script reads the settings file this server edits; no response holds the k
 - `POST /api/crossref/test`: `crossref.py test`. It sends one uncached request and returns `{mode, expected, pool, ok,
   status, rate_limit, interval, concurrency, key_rejected, message}`, where `pool` is Crossref's `x-api-pool` header and
   `ok` means its leading word is the expected pool.
+
+The **Test connection** button also tests OpenAlex, and shows one result line per service:
+
+- `POST /api/openalex/test`: `openalex.py test --json`. It sends one uncached request and returns `{ok, state, key_set,
+  key_source, status, budget_usd, remaining_usd, resets_at, message}`. With a key it asks `/rate-limit`: `state` is
+  `accepted` (200, with the key's daily budget) or `rejected` (401). Without one it asks `/works` unauthenticated:
+  `no_key`, with the free budget OpenAlex shares among the clients of this IP address. Anything else is `failed`. `ok`
+  is true only for `accepted`; no response holds the key.
 
 ## Search
 

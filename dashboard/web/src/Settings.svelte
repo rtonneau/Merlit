@@ -65,6 +65,7 @@
       keys = { ...keys, [name]: d };
       keyInput = { ...keyInput, [name]: '' };
       if (name === 'crossref') loadCrossref(); // the key decides the Crossref pool
+      if (name === 'openalex') oaReport = null; // the last test no longer describes the key
     } catch (e) {
       keyError = { ...keyError, [name]: String(e.message || e) };
     } finally {
@@ -118,17 +119,26 @@
     }
   }
 
+  // OpenAlex (tools/base/openalex.py): whether the API key is set and accepted.
+  let oaReport = $state(null); // { ok, state, key_set, key_source, status, budget_usd, remaining_usd, resets_at, message }
+  let oaError = $state('');
+
+  // Test connection: one request to each service, side by side; one failing does not hide the other.
   async function testConnection() {
     testBusy = true;
     testError = '';
     testReport = null;
-    try {
-      testReport = await keyCall('POST', '/api/crossref/test');
-    } catch (e) {
-      testError = String(e.message || e);
-    } finally {
-      testBusy = false;
-    }
+    oaError = '';
+    oaReport = null;
+    const [cr, oa] = await Promise.allSettled([
+      keyCall('POST', '/api/crossref/test'),
+      keyCall('POST', '/api/openalex/test'),
+    ]);
+    if (cr.status === 'fulfilled') testReport = cr.value;
+    else testError = String(cr.reason?.message || cr.reason);
+    if (oa.status === 'fulfilled') oaReport = oa.value;
+    else oaError = String(oa.reason?.message || oa.reason);
+    testBusy = false;
   }
 
   async function save() {
@@ -319,24 +329,31 @@
             </div>
           {/if}
           {#if keys.crossref}{@render keyField('crossref', 'Metadata Plus API key (optional, paid)')}{/if}
-          <div class="flex flex-col gap-1.5">
-            <div class="flex items-center gap-3">
-              <button class="btn w-fit" disabled={testBusy || !crossref} onclick={testConnection}>
-                {testBusy ? 'Testing...' : 'Test connection'}
-              </button>
-              <small>One request to Crossref; its <code>x-api-pool</code> header names the pool that answered.</small>
-            </div>
-            {#if testError}<p class="err">Test failed: {testError}</p>{/if}
-            {#if testReport}
-              <p class="{testReport.ok ? 'ok' : 'err'} m-0">{testReport.message}</p>
-              {#if testReport.rate_limit || testReport.concurrency}
-                <small>
-                  Rate limit {testReport.rate_limit ?? '?'} requests per {testReport.interval ?? '?'},
-                  {testReport.concurrency ?? '?'} at a time{testReport.status && testReport.status !== 200 ? ` (HTTP ${testReport.status})` : ''}.
-                </small>
-              {/if}
-            {/if}
+        </div>
+        <div class="flex flex-col gap-1.5">
+          <div class="flex items-center gap-3">
+            <button class="btn w-fit" disabled={testBusy} onclick={testConnection}>
+              {testBusy ? 'Testing...' : 'Test connection'}
+            </button>
+            <small>
+              One request to each service: Crossref's <code>x-api-pool</code> header names the pool that answered;
+              OpenAlex says whether it accepts the API key.
+            </small>
           </div>
+          {#if testError}<p class="err m-0">Crossref: test failed: {testError}</p>{/if}
+          {#if testReport}
+            <p class="{testReport.ok ? 'ok' : 'err'} m-0">Crossref: {testReport.message}</p>
+            {#if testReport.rate_limit || testReport.concurrency}
+              <small>
+                Rate limit {testReport.rate_limit ?? '?'} requests per {testReport.interval ?? '?'},
+                {testReport.concurrency ?? '?'} at a time{testReport.status && testReport.status !== 200 ? ` (HTTP ${testReport.status})` : ''}.
+              </small>
+            {/if}
+          {/if}
+          {#if oaError}<p class="err m-0">OpenAlex: test failed: {oaError}</p>{/if}
+          {#if oaReport}
+            <p class="{oaReport.ok ? 'ok' : oaReport.state === 'no_key' ? 'warn' : 'err'} m-0">OpenAlex: {oaReport.message}</p>
+          {/if}
         </div>
       </div>
     {/if}
