@@ -16,6 +16,8 @@ no cross-listing.
 
 The base is browsed with the Dashboard (`dashboard/`, local), and read on a phone with the
 read-only Mobile Dashboard, built and served by the Pi; both are documented in `dashboard/README.md`.
+Dashboard writes stay uncommitted until the user clicks **Publish**, which commits the base content
+(papers, issues, generated files, tag and author lists; never code or `env/`) and pushes it to `origin/main`.
 
 ## Layout
 

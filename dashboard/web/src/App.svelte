@@ -7,6 +7,7 @@
   import Authors from './Authors.svelte';
   import { loadTagInfo } from './tagInfo.svelte.js';
   import { applyTheme } from './theme.js';
+  import { publishButton } from './publish.js';
 
   let current = $state('Library');
   let root = $state('');
@@ -17,6 +18,10 @@
   let filterRequest = $state(null); // { tag } or { author }, plus a counter n: the Library shows that filter only
   let openRequest = $state(null); // { folder } plus a counter n: the Library opens that paper
   let filterCount = 0;
+  let publish = $state(null); // GET /api/publish: { branch, files, ahead, busy } or null
+  let publishing = $state(false);
+  let published = $state(null); // { ok, text }: the last Publish result, shown under the header
+  let pub = $derived(publishButton(publish, publishing));
 
   async function json(url) {
     const r = await fetch(url);
@@ -32,6 +37,11 @@
       issues = { open: open.length, errors: open.filter((i) => i.severity !== 'warning').length };
     } catch {
       issues = null;
+    }
+    try {
+      publish = await json('/api/publish');
+    } catch {
+      publish = null;
     }
     try {
       const d = await json('/api/tasks');
@@ -70,6 +80,26 @@
     filterRequest = null;
     openRequest = null;
     current = view;
+    refreshCounts();
+  }
+
+  // Commit the base content and push it to origin/main; show the commit subject or git's error.
+  async function doPublish() {
+    publishing = true;
+    published = null;
+    try {
+      const r = await fetch('/api/publish', { method: 'POST' });
+      const d = await r.json().catch(() => ({}));
+      if (r.ok) {
+        const what = d.subject ? `${d.commit}: ${d.subject}` : 'local commits';
+        published = { ok: true, text: `Published ${what} (${d.pushed} commit(s) pushed)` };
+      } else {
+        published = { ok: false, text: d.error ?? 'HTTP ' + r.status };
+      }
+    } catch (e) {
+      published = { ok: false, text: String(e) };
+    }
+    publishing = false;
     refreshCounts();
   }
 
@@ -133,6 +163,13 @@
           title="scan, upload and ingest PDFs (Library panel)"
           onclick={() => go('Add papers')}>Add papers</button>
       </nav>
+      <button
+        class="{tab} {pub.disabled
+          ? 'cursor-not-allowed text-slate-400 dark:text-slate-500'
+          : 'bg-indigo-600 text-white hover:bg-indigo-500'}"
+        title={pub.title}
+        disabled={pub.disabled}
+        onclick={doPublish}>{pub.label}</button>
       <small class="hidden truncate font-mono lg:block" title={root}>{root}</small>
       <button
         class="grid size-9 place-items-center rounded-lg {current === 'Settings'
@@ -147,6 +184,15 @@
         </svg>
       </button>
     </div>
+    {#if published}
+      <div
+        class="mx-auto flex max-w-[110rem] items-start gap-3 px-6 pb-3 text-sm {published.ok
+          ? 'text-emerald-700 dark:text-emerald-400'
+          : 'text-rose-700 dark:text-rose-400'}">
+        <pre class="flex-1 whitespace-pre-wrap font-sans">{published.text}</pre>
+        <button class="text-slate-500 hover:text-slate-800 dark:hover:text-slate-200" aria-label="Dismiss" onclick={() => (published = null)}>✕</button>
+      </div>
+    {/if}
   </header>
 
   <main class="mx-auto max-w-[110rem] px-6 py-6">
