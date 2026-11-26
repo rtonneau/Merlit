@@ -10,11 +10,13 @@ in git (ADR 0002). Each key is looked up in this order:
 
 Known keys (name: keyring service / user, environment variable):
 
-    openalex   OpenAlex API key       openalex / api_key   OPENALEX_API_KEY
-    crossref   Crossref Plus token    crossref / api_key   CROSSREF_PLUS_TOKEN
+    openalex   OpenAlex API key                 openalex / api_key   OPENALEX_API_KEY
+    crossref   Crossref Metadata Plus API key   crossref / api_key   CROSSREF_PLUS_TOKEN
 
-`authors.py fetch` sends the OpenAlex key as the `api_key` query parameter and the
-Crossref token as the `Crossref-Plus-API-Token: Bearer <token>` header; both are optional.
+`authors.py fetch` sends the OpenAlex key as the `api_key` query parameter. Every Crossref
+request goes through `crossref.py`, which sends the Metadata Plus key as the header
+`crossref-api-key: Bearer <key>`. Both keys are optional: without the Crossref key, Crossref is
+reached through the free Polite pool (a Contact e-mail, `crossref.py`) or the Public pool.
 
 Usage:
     python tools/base/apikeys.py status [--json]   which keys are set, and where from (never the value)
@@ -34,7 +36,7 @@ import sys
 USERNAME = "api_key"
 KEYS = {
     "openalex": {"label": "OpenAlex API key", "service": "openalex", "env": "OPENALEX_API_KEY"},
-    "crossref": {"label": "Crossref Plus token", "service": "crossref", "env": "CROSSREF_PLUS_TOKEN"},
+    "crossref": {"label": "Crossref Metadata Plus API key", "service": "crossref", "env": "CROSSREF_PLUS_TOKEN"},
 }
 MASK = "***"
 
@@ -161,7 +163,7 @@ def main(argv=None, stdin=None):
         elif args.command == "status":
             for name, s in st.items():
                 where = f"set ({s['source']})" if s["set"] else "not set"
-                print(f"{name:<10} {s['label']:<22} {where}")
+                print(f"{name:<10} {s['label']:<32} {where}")
         else:
             print(json.dumps(st[args.name], ensure_ascii=False))
     except ApiKeyError as e:

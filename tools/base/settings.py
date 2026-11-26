@@ -8,9 +8,14 @@ host name). The file holds the paths that differ between desktops (ADR 0002):
     pdfcraft_exe = 'C:/Program Files/ArtCraft/PdfCraft/pdfcraft.exe'
     default_ocr_cap = 0                       # Dashboard Tasks view pre-fill
     theme = 'dark'                            # Dashboard colour theme: system | light | dark (optional; absent = system)
+    crossref_mailto = 'me@example.org'        # Contact e-mail for Crossref's free Polite pool (optional; ADR 0006)
+
+`crossref_mailto` is not a secret: Crossref receives it with every request. `crossref.py`
+reads it, and lets the CROSSREF_MAILTO environment variable override it.
 
 Edit it in the Dashboard's Settings view (gear icon) or by hand. Every tool reads
-it through this module; there is no environment-variable fallback.
+it through this module; apart from CROSSREF_MAILTO there is no environment-variable
+fallback.
 
 Usage: python tools/base/settings.py   prints the file path and its values.
 """
