@@ -7,6 +7,7 @@ mod golden;
 mod ingest;
 mod issues;
 mod papers;
+mod publish;
 mod search;
 mod settings;
 mod strip;
@@ -197,6 +198,46 @@ async fn save_selection(State(st): State<AppState>, Json(body): Json<SelectionBo
         Ok(Ok(selection)) => Json(json!({ "selection": selection })).into_response(),
         Ok(Err(tasks::SelectionError::Invalid(m))) => error(StatusCode::UNPROCESSABLE_ENTITY, m),
         Ok(Err(tasks::SelectionError::Io(m))) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+/// An Ingest run or a Batch this server started is live: Publish waits for it.
+fn publish_busy(st: &AppState) -> bool {
+    ingest::is_live(&st.root, &st.ingest) || tasks::slot_alive(&st.batch)
+}
+
+/// What Publish would do: `{branch, files, ahead, busy}` (see `publish::pending`).
+async fn publish_status(State(st): State<AppState>) -> Response {
+    let busy = publish_busy(&st);
+    let root = st.root.clone();
+    match tokio::task::spawn_blocking(move || publish::pending(&root)).await {
+        Ok(Ok(p)) => {
+            Json(json!({ "branch": p.branch, "files": p.files, "ahead": p.ahead, "busy": busy })).into_response()
+        }
+        Ok(Err(publish::PublishError::Invalid(m) | publish::PublishError::Conflict(m))) => {
+            error(StatusCode::INTERNAL_SERVER_ERROR, m)
+        }
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+/// Commit the base content and push it to origin/main (see `publish::publish`).
+async fn publish_now(State(st): State<AppState>) -> Response {
+    if publish_busy(&st) {
+        return error(StatusCode::CONFLICT, "an Ingest run or a Batch is live; publish when it ends");
+    }
+    let root = st.root.clone();
+    let lock = st.write_lock.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        publish::publish(&root)
+    })
+    .await;
+    match res {
+        Ok(Ok(p)) => Json(p).into_response(),
+        Ok(Err(publish::PublishError::Invalid(m))) => error(StatusCode::UNPROCESSABLE_ENTITY, m),
+        Ok(Err(publish::PublishError::Conflict(m))) => error(StatusCode::CONFLICT, m),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
@@ -1108,6 +1149,7 @@ fn router(
         .route("/api/tasks/selection", put(save_selection))
         .route("/api/tasks/start", post(start_tasks))
         .route("/api/tasks/log", get(batch_log))
+        .route("/api/publish", get(publish_status).post(publish_now))
         .route("/api/ingest/scan", get(ingest_scan))
         .route(
             "/api/ingest/upload",
