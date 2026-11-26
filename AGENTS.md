@@ -331,10 +331,15 @@ one per paper. Format and rules: the `tools/base/authors.py` docstring.
   with a wrong form or checksum, an unknown source or a malformed e-mail. An entry no card uses
   is only a warning.
 - `python tools/base/authors.py fetch [--author NAME] [--json]` proposes ORCID, affiliation and
-  full name from OpenAlex and Crossref, looked up by each card's DOI (only DOIs are sent). It
-  writes nothing: a Crossref ORCID wins over an OpenAlex one, the affiliation comes from the
+  full name from OpenAlex and Crossref, looked up by each card's DOI (only the DOI and the API keys
+  below are sent). It writes nothing: a Crossref ORCID wins over an OpenAlex one, the affiliation comes from the
   author's most recent paper, and different ORCIDs for one name are reported as a conflict.
   OpenAlex ORCIDs can come from automatic matching, so check one before relying on it.
+- API keys (ADR 0005): an OpenAlex API key and a Crossref Plus token, both optional, live in the OS
+  keyring (or the `OPENALEX_API_KEY` / `CROSSREF_PLUS_TOKEN` environment variables), never in a file of
+  the repository. Set them in the Dashboard Settings view or with `python tools/base/apikeys.py set
+  openalex|crossref` (the value is read from stdin); `apikeys.py status` shows which are set. Without
+  them `fetch` warns and runs unauthenticated.
 - The Dashboard Authors view edits entries, renames or merges names (rewriting the cards'
   `authors:` lines) and reviews fetch proposals before writing them.
 

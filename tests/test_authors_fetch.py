@@ -66,6 +66,12 @@ class Getter:
         raise OSError("HTTP Error 404: Not Found")
 
 
+@pytest.fixture(autouse=True)
+def no_api_keys(monkeypatch):
+    """Never read the machine's real API keys: every test starts with none set."""
+    monkeypatch.setattr(authors, "_api_key", lambda name: "")
+
+
 @pytest.fixture
 def root(tmp_path):
     return tmp_path
@@ -326,3 +332,67 @@ def test_validate_without_arguments_still_works(root, capsys):
     (root / "authors.toml").write_text('["Cui J."]\nfull_name = "Cui, Junkui"\n', encoding="utf-8")
     assert authors.main(["authors.py", str(root)]) == 0
     assert "1 author(s), 0 error(s)" in capsys.readouterr().out
+
+
+# ---- API keys (apikeys.py; ADR 0005) -------------------------------------------
+
+class HeaderGetter(Getter):
+    """A Getter that also accepts headers and records them, matching URLs without their query string."""
+
+    def __init__(self, docs, fail=False):
+        super().__init__(docs)
+        self.headers = []
+        self.fail = fail
+
+    def __call__(self, url, headers=None):
+        self.headers.append(headers)
+        if self.fail:
+            raise OSError(f"HTTP Error 403: Forbidden for {url} {headers}")
+        self.urls.append(url)
+        for (base, doi), doc in self.docs.items():
+            if url.split("?")[0] == base + doi:
+                return doc
+        raise OSError("HTTP Error 404: Not Found")
+
+
+KEYS = {"openalex": "oa/key+1", "crossref": "cr-token-2"}
+
+
+def test_keys_go_in_the_openalex_url_and_crossref_header(root):
+    getter = HeaderGetter(chappuis_root(root).docs)
+    result = authors.fetch_details(root, getter=getter, keys=KEYS.get)
+    doi = "10.1038/s41598-024-76769-0"
+    assert getter.urls == [OA + doi + "?api_key=oa%2Fkey%2B1", CR + doi]
+    assert getter.headers == [None, {"Crossref-Plus-API-Token": "Bearer cr-token-2"}]
+    assert result["proposals"]  # the documents were still read
+
+
+def test_without_keys_requests_are_unchanged(root):
+    getter = chappuis_root(root)  # a plain getter(url): it would fail if headers were passed
+    authors.fetch_details(root, getter=getter, keys=lambda name: "")
+    assert getter.urls == [OA + "10.1038/s41598-024-76769-0", CR + "10.1038/s41598-024-76769-0"]
+
+
+def test_errors_never_hold_a_key(root):
+    getter = HeaderGetter(chappuis_root(root).docs, fail=True)
+    result = authors.fetch_details(root, getter=getter, keys=KEYS.get)
+    text = json.dumps(result)
+    assert len(result["errors"]) == 2
+    for secret in ("oa/key+1", "oa%2Fkey%2B1", "cr-token-2"):
+        assert secret not in text
+    assert "***" in text
+
+
+def test_fetch_main_warns_for_each_missing_key(root, capsys):
+    getter = chappuis_root(root)
+    assert authors.fetch_main(["--root", str(root), "--json"], getter=getter) == 0
+    captured = capsys.readouterr()
+    assert "no OpenAlex API key" in captured.err and "no Crossref Plus token" in captured.err
+    json.loads(captured.out)  # stdout stays pure JSON
+
+
+def test_fetch_main_with_keys_does_not_warn(root, capsys):
+    getter = HeaderGetter(chappuis_root(root).docs)
+    assert authors.fetch_main(["--root", str(root), "--json"], getter=getter, keys=KEYS.get) == 0
+    assert capsys.readouterr().err == ""
+    assert getter.urls[0].endswith("?api_key=oa%2Fkey%2B1")

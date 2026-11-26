@@ -30,6 +30,47 @@
       .catch((e) => (failure = String(e.message || e)));
   });
 
+  // API keys (ADR 0005): kept in the OS keyring by tools/base/apikeys.py; the server never sends a value.
+  let keys = $state(null); // { name: { label, env, set, source } }
+  let keysFailure = $state('');
+  let keyInput = $state({});
+  let keyBusy = $state('');
+  let keyError = $state({});
+
+  async function keyCall(method, url, body) {
+    const r = await fetch(url, body === undefined ? { method } : {
+      method,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+    return d;
+  }
+
+  $effect(() => {
+    keyCall('GET', '/api/keys')
+      .then((d) => (keys = d))
+      .catch((e) => (keysFailure = String(e.message || e)));
+  });
+
+  async function changeKey(name, clear) {
+    if (clear && !confirm(`Remove the ${keys[name].label} from the OS keyring?`)) return;
+    keyBusy = name;
+    keyError = { ...keyError, [name]: '' };
+    try {
+      const d = clear
+        ? await keyCall('DELETE', `/api/keys/${name}`)
+        : await keyCall('PUT', `/api/keys/${name}`, { value: keyInput[name] ?? '' });
+      keys = { ...keys, [name]: d };
+      keyInput = { ...keyInput, [name]: '' };
+    } catch (e) {
+      keyError = { ...keyError, [name]: String(e.message || e) };
+    } finally {
+      keyBusy = '';
+    }
+  }
+
   async function save() {
     saving = true;
     saveError = '';
@@ -129,5 +170,43 @@
       </div>
       {#if saveError}<p class="err">Not saved: {saveError}</p>{/if}
     </div>
+  </div>
+
+  <div class="card mt-6 max-w-3xl p-6">
+    <p class="mb-5 text-slate-600 dark:text-slate-300">
+      API keys, used by the Authors view's fetch. They are kept in this desktop's OS keyring, never in a file
+      of the repository; a key set by an environment variable is shown read-only. Both are optional.
+    </p>
+    {#if keysFailure}
+      <p class="err">Cannot load the API keys: {keysFailure}</p>
+    {:else if !keys}
+      <p>Loading...</p>
+    {:else}
+      <div class="flex flex-col gap-5">
+        {#each Object.entries(keys) as [name, k] (name)}
+          <div class="flex flex-col gap-1.5">
+            <span class="font-medium text-slate-800 dark:text-slate-100">
+              {k.label}
+              {#if k.set}<span class="ok ml-2 font-normal">set ({k.source === 'env' ? `env var ${k.env}` : 'keyring'})</span>
+              {:else}<span class="ml-2 font-normal text-slate-500">not set</span>{/if}
+            </span>
+            {#if k.source === 'env'}
+              <small>Set by the environment variable <code>{k.env}</code>; unset it to manage the key here.</small>
+            {:else}
+              <div class="flex gap-2">
+                <input type="password" class="w-full font-mono" autocomplete="off" bind:value={keyInput[name]}
+                  placeholder={k.set ? 'paste a new key to replace it' : 'paste the key'} />
+                <button class="btn shrink-0" disabled={keyBusy === name || !(keyInput[name] ?? '').trim()}
+                  onclick={() => changeKey(name, false)}>{k.set ? 'Replace' : 'Save'}</button>
+                {#if k.set}
+                  <button class="btn shrink-0" disabled={keyBusy === name} onclick={() => changeKey(name, true)}>Clear</button>
+                {/if}
+              </div>
+            {/if}
+            {#if keyError[name]}<p class="err">{keyError[name]}</p>{/if}
+          </div>
+        {/each}
+      </div>
+    {/if}
   </div>
 {/if}

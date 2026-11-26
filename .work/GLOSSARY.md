@@ -114,3 +114,7 @@ _Avoid_: PWA, Reader, phone app
 **Snapshot**:
 The Mobile Dashboard's on-phone copy of the tracked files of `main` at one commit, downloaded from the GitHub API and updated by Sync with only the files that changed.
 _Avoid_: cache, offline copy, mirror
+
+**API key**:
+A per-machine secret for an outside service (the OpenAlex API key, the Crossref Plus token, the Mistral key), stored in the OS keyring or an environment variable and never in a file of the repository; the Settings view shows only whether it is set.
+_Avoid_: token, secret, credential (in prose about this base)

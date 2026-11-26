@@ -202,6 +202,19 @@ a restart. The Settings view (gear icon) edits it; nothing is committed.
   file, is refused (422) and nothing is written. The PUT replaces the whole file, so a client must send `theme` and
   `viewers` back (the Settings view does); a PUT without `last_viewer` keeps the stored one.
 
+### API keys
+
+The Settings view's second card holds the API keys the Authors view's fetch sends: the OpenAlex API key and the
+Crossref Plus token, both optional. They are kept in the OS keyring by `tools/base/apikeys.py`, never in
+`settings.toml`, which is tracked (ADR 0005). The `OPENALEX_API_KEY` or `CROSSREF_PLUS_TOKEN` environment variable
+overrides the keyring, and a key that comes from one is shown read-only. The server runs `apikeys.py` and never
+returns a key value. A value goes to the script on stdin, never on its command line, and error texts are redacted.
+
+- `GET /api/keys`: `{name: {label, env, set, source}}` for `openalex` and `crossref` (`source` is `env`, `keyring` or null).
+- `PUT /api/keys/{name}` with `{"value": "..."}`: stores the key and returns its status. An empty value is 422 and an
+  unknown name is 404.
+- `DELETE /api/keys/{name}`: removes the key from the keyring and returns its status.
+
 ## Search
 
 The search runs from the Library's search box. At startup the server indexes `papers/*/*.lite.md` (including `*.si.lite.md`),
