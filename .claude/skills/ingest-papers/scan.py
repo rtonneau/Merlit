@@ -7,14 +7,20 @@ PDF, that is every *.pdf sitting directly in papers/, not in a paper folder.
 A PDF directly inside a paper folder (papers/<folder>/x.pdf) is a supplement (SI)
 of that paper: it is listed in a separate table, as an SI target. Non-PDF
 supplement files are never listed (they are not converted).
+Before any OCR is paid for, each loose paper is checked against the base (tools/base/dedup.py): a
+byte-identical PDF in the PDF store, its first DOI or a card title on page 1 (its text layer, needs
+pypdfium2), and the other loose PDFs (identical file or same first DOI). A match is flagged
+`DUPLICATE?` in the note column: a likely duplicate to judge, not a proof. A check that cannot run
+is named under the table; a scanned PDF without a text layer gets only the file comparisons.
 Also lists the paper folders that need backfill (a .lite.md but no card.md).
 Mistral bills OCR per processed page; the rate is a parameter because the
 price of mistral-ocr-latest changes (check https://mistral.ai/pricing/api/).
 With --json, prints one JSON object instead (the Dashboard's scan):
 {rate, papers: [ROW], supplements: [ROW], backfill: [folder]}, ROW =
 {pdf (relative to the root, with /), folder, name, pages (null if unknown), mib, usd
-(null if unknown), note}.
-Standard library only; nothing is uploaded or written.
+(null if unknown), note, duplicates: [TEXT] (papers only)}; the object also holds
+unchecked: [TEXT], the duplicate checks that could not run.
+Standard library only, except the optional pypdfium2; nothing is uploaded or written.
 """
 
 import argparse
@@ -24,6 +30,10 @@ import re
 import sys
 import zlib
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools" / "base"))
+import dedup  # noqa: E402
+import settings as settings_mod  # noqa: E402
 
 PAPERS = "papers"
 DEFAULT_RATE = 4.0  # USD per 1000 pages, Mistral pricing page, 2026-11
@@ -134,6 +144,45 @@ def needs_backfill(root):
                   and (any(d.glob("*.lite.md")) or any(d.glob("*.md"))))
 
 
+def find_duplicates(root, pdfs):
+    """({pdf: [reason]}, [checks that could not run]) for the loose papers."""
+    found = {pdf: [] for pdf in pdfs}
+    unchecked = []
+    if not pdfs:
+        return found, unchecked
+    store = settings_mod.pdf_store_or_none(root)
+    stored = {}
+    if store and Path(store, PAPERS).is_dir():
+        try:
+            stored = dedup.stored_copies(pdfs, store)
+        except OSError as e:
+            unchecked.append(f"PDF store not compared: {e.strerror or e}")
+    else:
+        unchecked.append("PDF store not compared: no reachable pdf_store in this machine's settings")
+    records = dedup.base_records(root / PAPERS)
+    hashes, dois, no_text = {}, {}, {}
+    for pdf in pdfs:
+        if pdf in stored:
+            found[pdf].append(f"identical to the stored PDF of {stored[pdf]}")
+        twin = hashes.setdefault(dedup.sha256(pdf), pdf.name)
+        if twin != pdf.name:
+            found[pdf].append(f"identical file to {twin}")
+        try:
+            pages = dedup.pdf_text(pdf)
+        except dedup.NoText as reason:
+            no_text.setdefault(str(reason), []).append(pdf.name)
+            continue
+        found[pdf].extend(dedup.describe(*hit) for hit in dedup.match_text(pages, records))
+        own = dedup.first_doi(pages)
+        if own:
+            other = dois.setdefault(own, pdf.name)
+            if other != pdf.name and twin == pdf.name:
+                found[pdf].append(f"same first DOI as {other}")
+    unchecked += [f"DOI and title not compared ({reason}): {', '.join(names)}"
+                  for reason, names in no_text.items()]
+    return found, unchecked
+
+
 def main(argv=None):
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
@@ -148,9 +197,11 @@ def main(argv=None):
     pdfs = loose_pdfs(root, args.targets)
     sis = si_pdfs(root, args.targets)
     backfill = needs_backfill(args.root)
+    duplicates, unchecked = find_duplicates(root, pdfs)
     if args.json:
         print(json.dumps({"rate": args.rate,
-                          "papers": [row(root, p, args.rate) for p in pdfs],
+                          "unchecked": unchecked,
+                          "papers": [row(root, p, args.rate, duplicates[p]) for p in pdfs],
                           "supplements": [row(root, p, args.rate) for p in sis],
                           "backfill": [d.name for d in backfill]}, ensure_ascii=False))
         return 0
@@ -161,7 +212,11 @@ def main(argv=None):
         return 0
     if pdfs:
         print("Loose papers\n")
-        table(pdfs, args.rate)
+        table(pdfs, args.rate, duplicates)
+        flagged = sum(1 for reasons in duplicates.values() if reasons)
+        print(f"Duplicate check: {flagged} of {len(pdfs)} flagged DUPLICATE?.")
+        for line in unchecked:
+            print(f"Not checked: {line}")
     if sis:
         print("\nSupplements (SI target: the PDF sits in its paper's folder; converted into that folder)\n")
         table(sis, args.rate)
@@ -182,23 +237,30 @@ def describe(pdf):
     return pages, size, note
 
 
-def row(root, pdf, rate):
+def with_duplicates(note, reasons):
+    return "; ".join(filter(None, [note] + [f"DUPLICATE? {r}" for r in reasons]))
+
+
+def row(root, pdf, rate, duplicates=None):
     """One PDF as a JSON row (--json)."""
     pages, size, note = describe(pdf)
+    note = with_duplicates(note, duplicates or [])
+    extra = {} if duplicates is None else {"duplicates": duplicates}
     try:
         rel = pdf.resolve().relative_to(root).as_posix()
     except ValueError:
         rel = str(pdf)
     return {"pdf": rel, "folder": pdf.parent.name, "name": pdf.name, "pages": pages,
             "mib": round(size / 1048576, 1),
-            "usd": None if pages is None else round(pages * rate / 1000, 3), "note": note}
+            "usd": None if pages is None else round(pages * rate / 1000, 3), "note": note, **extra}
 
 
-def table(pdfs, rate):
+def table(pdfs, rate, duplicates=None):
     """Print the numbered table and the total for these PDFs."""
     rows, total_pages, unknown = [], 0, 0
     for i, pdf in enumerate(pdfs, 1):
         pages, size, note = describe(pdf)
+        note = with_duplicates(note, (duplicates or {}).get(pdf, []))
         if pages is None:
             unknown += 1
             cost = "?"

@@ -168,4 +168,4 @@ def test_scan_json(repo, capsys):
     data = json.loads(capsys.readouterr().out)
     assert [r["pdf"] for r in data["papers"]] == ["papers/a.pdf", "papers/b.pdf", "papers/c.pdf"]
     assert [r["folder"] for r in data["supplements"]] == ["2020_Old_paper"]
-    assert set(data["papers"][0]) == {"pdf", "folder", "name", "pages", "mib", "usd", "note"}
+    assert set(data["papers"][0]) == {"pdf", "folder", "name", "pages", "mib", "usd", "note", "duplicates"}
