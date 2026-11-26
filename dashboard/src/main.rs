@@ -77,6 +77,8 @@ struct AppState {
     write_lock: Arc<Mutex<()>>,
     /// `tools/base/build.py`, run after a card metadata save.
     build_script: Arc<PathBuf>,
+    /// How a Loose PDF is removed: the OS Recycle Bin (a folder under the temp directory in tests).
+    remover: ingest::Remover,
 }
 
 fn error(status: StatusCode, msg: impl Into<String>) -> Response {
@@ -237,14 +239,31 @@ fn ingest_error(e: ingest::IngestError) -> Response {
     }
 }
 
-/// The scan table of loose PDFs and supplements, with the per-PDF agent budget.
+/// The scan table of loose PDFs and supplements, with the per-PDF agent budget. First, uploads older
+/// than `ingest::UPLOAD_EXPIRY_DAYS` go to the Recycle Bin: `expired` lists them, `expire_warnings`
+/// what could not be removed (or a malformed Upload record).
 async fn ingest_scan(State(st): State<AppState>) -> Response {
-    let root = st.root.clone();
-    let python = st.ingest_launcher.program.clone();
     let budget = settings::load(&st.root, &st.machine).map(|s| s.ingest_budget()).unwrap_or(settings::DEFAULT_INGEST_BUDGET);
-    match tokio::task::spawn_blocking(move || ingest::scan(&root, &python)).await {
-        Ok(Ok(mut v)) => {
+    let res = tokio::task::spawn_blocking(move || {
+        let expired = {
+            let _guard = st.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+            let busy = ingest::busy_pdfs(&st.root, &st.ingest);
+            let now = chrono::Local::now().naive_local();
+            ingest::expire_uploads(&st.root, now, &busy, st.remover).unwrap_or_else(|e| ingest::Expired {
+                removed: Vec::new(),
+                warnings: vec![match e {
+                    ingest::IngestError::Invalid(m) | ingest::IngestError::Conflict(m) | ingest::IngestError::Io(m) => m,
+                }],
+            })
+        };
+        ingest::scan(&st.root, &st.ingest_launcher.program).map(|v| (v, expired))
+    })
+    .await;
+    match res {
+        Ok(Ok((mut v, expired))) => {
             v["budget"] = json!(budget);
+            v["expired"] = json!(expired.removed);
+            v["expire_warnings"] = json!(expired.warnings);
             Json(v).into_response()
         }
         Ok(Err(e)) => ingest_error(e),
@@ -253,7 +272,8 @@ async fn ingest_scan(State(st): State<AppState>) -> Response {
 }
 
 /// Multipart: `supplement_of` (optional, a paper folder) then one or more `file` parts.
-/// Each file is saved or refused on its own: `{saved: [path], errors: [{name, error}]}`.
+/// Each file is saved or refused on its own: `{saved: [path], errors: [{name, error}]}`. A saved
+/// file goes into the Upload record (a failure there is an error entry too; the file stays).
 async fn ingest_upload(State(st): State<AppState>, mut form: Multipart) -> Response {
     let mut target: Option<String> = None;
     let mut saved = Vec::new();
@@ -277,13 +297,42 @@ async fn ingest_upload(State(st): State<AppState>, mut form: Multipart) -> Respo
         let Some(file_name) = file_name else { continue };
         let _guard = st.write_lock.lock().unwrap_or_else(|e| e.into_inner());
         match ingest::save_upload(&st.root, &file_name, &bytes, target.as_deref()) {
-            Ok(rel) => saved.push(rel),
+            Ok(rel) => {
+                if let Err(ingest::IngestError::Invalid(m) | ingest::IngestError::Conflict(m) | ingest::IngestError::Io(m)) =
+                    ingest::record_upload(&st.root, &rel, chrono::Local::now().naive_local())
+                {
+                    errors.push(json!({ "name": file_name, "error": format!("saved, but not recorded for the 30-day clean-up: {m}") }));
+                }
+                saved.push(rel)
+            }
             Err(ingest::IngestError::Invalid(m) | ingest::IngestError::Conflict(m) | ingest::IngestError::Io(m)) => {
                 errors.push(json!({ "name": file_name, "error": m }))
             }
         }
     }
     Json(json!({ "saved": saved, "errors": errors })).into_response()
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IngestRemoveBody {
+    pdf: String,
+}
+
+/// The bin of a scan row: send one Loose PDF to the Recycle Bin. 422 for a path that is not a Loose
+/// PDF, 409 for a PDF of the live Ingest run.
+async fn ingest_remove(State(st): State<AppState>, Json(body): Json<IngestRemoveBody>) -> Response {
+    let res = tokio::task::spawn_blocking(move || {
+        let _guard = st.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let busy = ingest::busy_pdfs(&st.root, &st.ingest);
+        ingest::remove_loose(&st.root, &body.pdf, &busy, st.remover).map(|()| body.pdf)
+    })
+    .await;
+    match res {
+        Ok(Ok(pdf)) => Json(json!({ "removed": pdf })).into_response(),
+        Ok(Err(e)) => ingest_error(e),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -1064,6 +1113,7 @@ fn router(
             "/api/ingest/upload",
             post(ingest_upload).layer(DefaultBodyLimit::max(ingest::MAX_UPLOAD_BYTES)),
         )
+        .route("/api/ingest/remove", post(ingest_remove))
         .route("/api/ingest/start", post(ingest_start))
         .route("/api/ingest/status", get(ingest_status))
         .route("/api/pdf/{folder}", get(get_pdf))
@@ -1085,6 +1135,7 @@ fn router(
             ingest: Arc::new(Mutex::new(None)),
             write_lock: Arc::new(Mutex::new(())),
             build_script: Arc::new(build_script),
+            remover: ingest::REMOVER,
         })
         .layer(axum::middleware::from_fn_with_state(port, guard_origin))
 }
@@ -2366,6 +2417,41 @@ flash = \"only\"
         assert_eq!(v["args"][0], "test");
         let (st, _) = send(&root, "PUT", "/api/crossref/mailto", Some(json!({ "value": "a@b.org", "x": 1 }))).await;
         assert!(st.is_client_error());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn an_upload_is_recorded_and_the_bin_removes_only_a_loose_pdf() {
+        let root = fixture("ingest-remove");
+        let body = "--XB\r\nContent-Disposition: form-data; name=\"file\"; filename=\"up.pdf\"\r\n\
+                    Content-Type: application/pdf\r\n\r\n%PDF-1.7 x\r\n--XB--\r\n";
+        let req = Request::builder()
+            .method("POST")
+            .uri("/api/ingest/upload")
+            .header("content-type", "multipart/form-data; boundary=XB")
+            .body(Body::from(body))
+            .unwrap();
+        let (st, b, _) = call(app(root.clone()), req).await;
+        let v: Value = serde_json::from_slice(&b).unwrap();
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!((v["saved"].clone(), v["errors"].clone()), (json!(["papers/up.pdf"]), json!([])));
+        let record: Value = serde_json::from_slice(&std::fs::read(root.join(".scratch/dashboard/uploads.json")).unwrap()).unwrap();
+        assert_eq!(record["uploads"][0]["pdf"], "papers/up.pdf");
+        // a path that is not a Loose PDF is refused and nothing moves
+        for bad in ["papers/../x.pdf", "papers/2099_T_p/card.md", "papers/2099_T_p/2099_T_p.lite.md", "papers/nope.pdf"] {
+            let (st, v) = send(&root, "POST", "/api/ingest/remove", Some(json!({ "pdf": bad }))).await;
+            assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{bad}: {v}");
+        }
+        let (st, _) = send(&root, "POST", "/api/ingest/remove", Some(json!({ "pdf": "papers/up.pdf", "x": 1 }))).await;
+        assert!(st.is_client_error());
+        assert!(root.join("papers/2099_T_p/card.md").is_file() && root.join("papers/up.pdf").is_file());
+        // the bin removes it (in tests: into a temp folder, never the real Recycle Bin) and empties the record
+        let (st, v) = send(&root, "POST", "/api/ingest/remove", Some(json!({ "pdf": "papers/up.pdf" }))).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(v["removed"], "papers/up.pdf");
+        assert!(!root.join("papers/up.pdf").exists());
+        let record: Value = serde_json::from_slice(&std::fs::read(root.join(".scratch/dashboard/uploads.json")).unwrap()).unwrap();
+        assert_eq!(record["uploads"], json!([]));
         let _ = std::fs::remove_dir_all(&root);
     }
 

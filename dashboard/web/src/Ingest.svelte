@@ -18,6 +18,8 @@
   let status = $state(null); // { run, file, live, log }
   let doneSeen = new Set();
   let showLog = $state(false);
+  let removing = $state(''); // the pdf being sent to the Recycle Bin
+  let removeErr = $state('');
 
   async function rescan() {
     scanning = true;
@@ -96,6 +98,28 @@
     }
   }
 
+  // The bin of a row: the PDF goes to the OS Recycle Bin (restorable from Explorer).
+  async function remove(r) {
+    if (!confirm(`Move ${r.name} to the Recycle Bin? It is not converted yet, so this is its only copy here.`)) return;
+    removing = r.pdf;
+    removeErr = '';
+    try {
+      const res = await fetch('/api/ingest/remove', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ pdf: r.pdf }),
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || 'HTTP ' + res.status);
+      delete picked[r.pdf];
+      await rescan();
+    } catch (e) {
+      removeErr = `${r.name}: ${String(e.message || e)}`;
+    } finally {
+      removing = '';
+    }
+  }
+
   let rows = $derived(scan ? [...scan.papers, ...scan.supplements] : []);
   let chosen = $derived(rows.filter((r) => picked[r.pdf]));
   let chosenPages = $derived(chosen.reduce((n, r) => n + (r.pages ?? 0), 0));
@@ -141,6 +165,8 @@
     interrupted: 'bg-rose-100 text-rose-800 dark:bg-rose-900/50 dark:text-rose-200',
   };
   let entries = $derived(status?.run?.entries ?? []);
+  // PDFs of the live run: not removable (the server refuses them too).
+  let busy = $derived(new Set(status?.live ? entries.filter((e) => e.state === 'queued' || e.state === 'processing').map((e) => e.pdf) : []));
   let counts = $derived(Object.fromEntries(groups.map(([k]) => [k, entries.filter((e) => e.state === k).length])));
   const short = (p) => p.split('/').pop();
 </script>
@@ -150,7 +176,7 @@
     <h3 class="mt-3 mb-1 text-sm font-semibold text-slate-700 dark:text-slate-200">{title}</h3>
     <table class="w-full text-sm">
       <thead class="text-left text-slate-500 dark:text-slate-400">
-        <tr><th class="w-8"></th><th>PDF</th><th>Folder</th><th class="text-right">Pages</th><th class="text-right">MiB</th><th class="text-right">USD</th><th>Note</th></tr>
+        <tr><th class="w-8"></th><th>PDF</th><th>Folder</th><th class="text-right">Pages</th><th class="text-right">MiB</th><th class="text-right">USD</th><th>Note</th><th class="w-8"></th></tr>
       </thead>
       <tbody>
         {#each list as r (r.pdf)}
@@ -162,6 +188,15 @@
             <td class="text-right tabular-nums">{r.mib}</td>
             <td class="text-right tabular-nums">{r.usd ?? '?'}</td>
             <td class="text-amber-700 dark:text-amber-300">{r.note}</td>
+            <td>
+              <button class="rounded p-1 text-slate-500 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-40 disabled:hover:bg-transparent dark:text-slate-400 dark:hover:bg-rose-950/60 dark:hover:text-rose-300"
+                disabled={busy.has(r.pdf) || removing !== ''}
+                title={busy.has(r.pdf) ? 'In the live Ingest run' : 'Move to the Recycle Bin'}
+                aria-label="Remove {r.name}"
+                onclick={() => remove(r)}>
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="size-4" aria-hidden="true"><path fill-rule="evenodd" d="M8.75 1A2.75 2.75 0 0 0 6 3.75v.443c-.795.077-1.584.176-2.365.298a.75.75 0 1 0 .23 1.482l.149-.022.841 10.518A2.75 2.75 0 0 0 7.596 19h4.807a2.75 2.75 0 0 0 2.742-2.53l.841-10.52.149.023a.75.75 0 0 0 .23-1.482A41.03 41.03 0 0 0 14 4.193V3.75A2.75 2.75 0 0 0 11.25 1h-2.5ZM10 4c.84 0 1.673.025 2.5.075V3.75c0-.69-.56-1.25-1.25-1.25h-2.5c-.69 0-1.25.56-1.25 1.25v.325C8.327 4.025 9.16 4 10 4ZM8.58 7.72a.75.75 0 0 0-1.5.06l.3 7.5a.75.75 0 1 0 1.5-.06l-.3-7.5Zm4.34.06a.75.75 0 1 0-1.5-.06l-.3 7.5a.75.75 0 1 0 1.5.06l.3-7.5Z" clip-rule="evenodd" /></svg>
+              </button>
+            </td>
           </tr>
         {/each}
       </tbody>
@@ -216,6 +251,10 @@
         {#if !rows.length}
           <p class="mt-3">No loose PDFs or supplements found in papers/.</p>
         {/if}
+        {#if scan.expired?.length}
+          <p class="warn mt-3">Moved to the Recycle Bin (uploaded over 30 days ago, never converted): {scan.expired.map(short).join(', ')}</p>
+        {/if}
+        {#each scan.expire_warnings ?? [] as w}<p class="err mt-2">{w}</p>{/each}
         {@render table('Loose papers', scan.papers)}
         {@render table('Supplements (converted into their paper folder)', scan.supplements)}
         {#if scan.backfill.length}
@@ -232,6 +271,7 @@
           </div>
         {/if}
       {/if}
+      {#if removeErr}<p class="err mt-2">Cannot remove {removeErr}</p>{/if}
       {#if startErr}<p class="err mt-2">{startErr}</p>{/if}
 
       {#if status?.run}

@@ -16,6 +16,7 @@ tokio-util = { version = "0.7.20", features = ["io"] }
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 notify = "8"
 toml = { version = "0.9", features = ["preserve_order"] }
+trash = "5"
 
 [dev-dependencies]
 http-body-util = "0.1"

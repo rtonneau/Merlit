@@ -167,9 +167,19 @@ command), which runs one headless `/ingest-papers` agent per PDF, then index, bi
 committed. A run is refused while another run or a Batch started from this server is live, or while
 `.scratch/dashboard/ingest.lock` exists; a Batch is refused while a run is live.
 
-- `GET /api/ingest/scan` (`scan.py --json`: `rate`, `papers`, `supplements`, `backfill`; plus `budget`).
+Every row has a bin icon: after a confirm, the PDF goes to the OS Recycle Bin (restorable from Explorer). Every upload is
+kept in the Upload record, `.scratch/dashboard/uploads.json` (`{"uploads": [{"pdf", "uploaded"}]}`, local time), and
+each scan first moves the recorded uploads older than 30 days that are still loose to the Recycle Bin, and names them.
+A PDF copied into `papers/` by hand is in no record and is never removed automatically; a PDF queued or processing in
+the live run is never removed (its bin is disabled).
+
+- `GET /api/ingest/scan` (`scan.py --json`: `rate`, `papers`, `supplements`, `backfill`; plus `budget`, `expired`: the
+  uploads just sent to the Recycle Bin, and `expire_warnings`).
 - `POST /api/ingest/upload`, multipart: an optional `supplement_of` field (a paper folder), then `file` parts; each is
-  saved under a cleaned name, never overwriting (`saved`: paths, `errors`: `name`, `error`).
+  saved under a cleaned name, never overwriting, and recorded in the Upload record (`saved`: paths, `errors`: `name`,
+  `error`).
+- `POST /api/ingest/remove` with `{"pdf": "papers/x.pdf"}`: sends that Loose PDF to the Recycle Bin (`removed`). A path
+  that is not `papers/<name>.pdf` or `papers/<folder>/<name>.pdf`, or no such file, is 422; a PDF of the live run is 409.
 - `POST /api/ingest/start` with `{"pdfs": ["papers/x.pdf", ...]}` (`status`, `warnings`; 409 while live).
 - `GET /api/ingest/status` (`run`: the newest status file, entries left `queued` / `processing` by a run that is no
   longer live read `interrupted`; `live`; `log`: its tail).
