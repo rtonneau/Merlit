@@ -10,7 +10,7 @@
 
   let current = $state('Library');
   let root = $state('');
-  let home = $state(0); // bumped by the Library button: closes an open paper
+  let home = $state(0); // bumped by the Library button: closes an open paper, clears every filter
   let add = $state(0); // bumped by the Add papers button: opens the Add papers panel
   let issues = $state(null); // { open, errors } or null while unknown
   let queued = $state(null);
