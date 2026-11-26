@@ -2,7 +2,7 @@
 
 Usage: mistral-ocr PDF [PDF ...] [-o PARENT] [--no-lite] [--pages SPEC] [--model NAME]
                    [--no-resolve] [--no-rename] [--keywords N] [--from-json [PATH]]
-                   [--force] [--dry-run] [--no-color]
+                   [--force] [--dry-run] [--no-cache] [--no-color]
        mistral-ocr --si PDF [PDF ...] [--pages SPEC] [--model NAME] [--from-json [PATH]]
                    [--force] [--dry-run] [--no-color]
 
@@ -27,7 +27,9 @@ Writes DIR for each PDF: <pdf-stem>/ next to the PDF, or PARENT/<pdf-stem>/ with
                          reference list (--no-lite: <stem>.md at DIR's root)
   assets/img-*           figures cropped by the OCR
   assets/references.md   the full reference list, one anchor per entry
-  assets/references.bib  BibTeX resolved on Crossref (skip: --no-resolve)
+  assets/references.bib  BibTeX resolved on Crossref (skip: --no-resolve; Crossref is
+                         asked through tools/base/crossref.py: Contact e-mail, Metadata
+                         Plus key, backoff, pacing, 30-day cache, --no-cache to bypass it)
   assets/ocr.json        raw OCR response; --from-json rebuilds from it
                          without calling Mistral again
 
@@ -97,13 +99,13 @@ import shutil
 import sys
 import time
 import unicodedata
-import urllib.error
-import urllib.parse
-import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mdtrim  # noqa: E402
 import mistralkey  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "base"))
+import crossref  # noqa: E402  (tools/base/crossref.py: every Crossref request of the base)
 
 DEFAULT_MODEL = "mistral-ocr-latest"
 PAGES = re.compile(r"^\d+(-\d+)?(,\d+(-\d+)?)*$")
@@ -123,8 +125,6 @@ CITATION = re.compile(r"(?<![\]!\\\w])\[(\d{1,4}(?:\s*[-–,]\s*\d{1,4})*)\](?![
 TABLE_RULE = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$", re.M)
 REFS_LINK = "assets/references.md"
 ORIGINALS = "not_to_use"  # DIR/not_to_use/ keeps the PDF and the full markdown out of the way
-CROSSREF = "https://api.crossref.org/works"
-USER_AGENT = "mistral-ocr/1.0 (personal dotfiles script)"
 DOI = re.compile(r"\b(10\.\d{4,9}/[^\s\]\[<>\"'{}]+)", re.I)
 WORD = re.compile(r"[a-z0-9]{3,}")
 STEM_MAX = 60  # the stem appears twice in a path (folder and file): stay under MAX_PATH
@@ -534,21 +534,14 @@ def convert(doc, ui):
 
 # ---------------------------------------------------------------- bibliography
 
-def http_get(url, accept, tries=4):
-    """GET url; on HTTP 429/503 wait (Retry-After, capped at 60 s, else 2, 4, 8 s) and retry."""
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": accept})
-    for attempt in range(tries):
-        try:
-            with urllib.request.urlopen(request, timeout=20) as response:
-                return response.read().decode("utf-8")
-        except urllib.error.HTTPError as error:
-            if error.code not in (429, 503) or attempt == tries - 1:
-                raise
-            try:
-                wait = min(60.0, float(error.headers.get("Retry-After") or 0)) if error.headers else 0
-            except ValueError:
-                wait = 0
-            time.sleep(wait or 2 ** (attempt + 1))
+_CROSSREF = {"client": None, "cache": True, "warn": None}  # main() sets cache and warn; tests set client
+
+
+def crossref_client():
+    """The shared Crossref client (tools/base/crossref.py: pool, backoff, pacing, cache), built on first use."""
+    if _CROSSREF["client"] is None:
+        _CROSSREF["client"] = crossref.Client(cache=_CROSSREF["cache"], warn=_CROSSREF["warn"])
+    return _CROSSREF["client"]
 
 
 def find_doi(text):
@@ -581,9 +574,7 @@ def evidence(item, text):
 
 def search_doi(text):
     """Best Crossref match whose title matches and at least two other fields agree."""
-    query = urllib.parse.urlencode({"query.bibliographic": text[:500], "rows": 5,
-                                    "select": "DOI,title,issued,volume,page,author"})
-    items = json.loads(http_get(f"{CROSSREF}?{query}", "application/json"))["message"]["items"]
+    items = crossref_client().search(text[:500], rows=5, select="DOI,title,issued,volume,page,author")
     best, best_score = None, 1
     for item in items:
         titles = item.get("title") or []
@@ -596,13 +587,11 @@ def search_doi(text):
 
 
 def bibtex_for(doi):
+    """Crossref's BibTeX of a DOI; None when Crossref does not know it."""
     try:
-        return http_get(f"{CROSSREF}/{urllib.parse.quote(doi, safe='/')}/transform/application/x-bibtex",
-                        "application/x-bibtex").strip()
-    except urllib.error.HTTPError as error:
-        if error.code == 404:
-            return None
-        raise
+        return crossref_client().bibtex(doi)
+    except crossref.NotFound:
+        return None
 
 
 def lookup(text):
@@ -649,10 +638,14 @@ def resolve_bibliography(conv, ui, enabled, pause=0.1):
                     entry = rekey(entry, used) if entry else None
                     if entry:
                         conv.dois[number] = doi
-                except urllib.error.HTTPError as error:
-                    if error.code == 429 or error.code >= 500:
+                except crossref.CrossrefError as error:  # the client already retried 429 and 503
+                    if error.status is None or error.status == 200:
                         online = False
-                        ui.warn(f"Crossref answered HTTP {error.code}; remaining references stay unresolved.")
+                        ui.warn("Crossref is unreachable or returned bad data; remaining references stay unresolved.")
+                    elif error.status == 429 or error.status >= 500:
+                        online = False
+                        ui.warn(f"Crossref answered HTTP {error.status}; remaining references stay unresolved.")
+                    # any other status (a 4xx for this one reference): it stays unresolved
                 except (OSError, ValueError, KeyError, IndexError, TypeError):
                     online = False
                     ui.warn("Crossref is unreachable or returned bad data; remaining references stay unresolved.")
@@ -712,8 +705,7 @@ def first_page_text(doc):
 def crossref_identity(doi, text):
     """(title, year, first author's family name or None) of a DOI on Crossref when its title
     matches the page text, else None."""
-    data = json.loads(http_get(f"{CROSSREF}/{urllib.parse.quote(doi, safe='/')}", "application/json"))
-    item = data["message"]
+    item = crossref_client().work(doi)
     title = re.sub(r"<[^>]+>", "", ((item.get("title") or [""])[0]))
     year = ((item.get("issued") or {}).get("date-parts") or [[None]])[0][0]
     authors = [a for a in item.get("author") or [] if isinstance(a, dict) and a.get("family")]
@@ -765,7 +757,7 @@ def paper_identity(doc, online=True):
                     local = ocr_identity(text)
                     found = found[:2] + (local[2] if local else None,)
                 return found
-        except (OSError, ValueError, KeyError, IndexError, TypeError):
+        except (crossref.CrossrefError, OSError, ValueError, KeyError, IndexError, TypeError):
             pass
     return ocr_identity(text)
 
@@ -994,6 +986,8 @@ def parse_args(argv):
     parser.add_argument("--model", default=DEFAULT_MODEL, help=f"OCR model (default: {DEFAULT_MODEL})")
     parser.add_argument("--no-resolve", action="store_true",
                         help="do not look references up on Crossref (no references.bib)")
+    parser.add_argument("--no-cache", action="store_true",
+                        help="ask Crossref again instead of reusing its answers cached in .scratch/cache/crossref/")
     parser.add_argument("--from-json", nargs="?", const="", type=str, metavar="PATH",
                         help="rebuild from a saved OCR response instead of calling Mistral "
                              "(default PATH: DIR/assets/ocr.json; an explicit PATH needs a single PDF)")
@@ -1051,6 +1045,7 @@ def main(argv=None) -> int:
         sys.stdout.reconfigure(errors="backslashreplace")
     args = parse_args(argv)
     ui = UI(color=not args.no_color)
+    _CROSSREF.update(client=None, cache=not args.no_cache, warn=lambda m: ui.warn(m.removeprefix("WARNING ")))
     pdfs, failures = expand_inputs(args.inputs)
     batch = len(pdfs) + len(failures) > 1
     if args.from_json and batch:

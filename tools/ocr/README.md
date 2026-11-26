@@ -22,6 +22,14 @@ rename, main text untouched) and moves the PDF to `not_to_use/<folder>.si.pdf`;
 `--from-json` rebuilds from `assets/ocr.si.json`. The text equals what `build.py lite`
 rebuilds.
 
+`mistral-ocr.py` reaches Crossref (the paper's identity, each reference's search and BibTeX) only
+through `tools/base/crossref.py`, the base's shared Crossref client. It therefore uses this machine's
+Crossref pool: the Metadata Plus API key when one is set, else the free Polite pool with the Contact
+e-mail (`crossref_mailto` in the machine settings, or `CROSSREF_MAILTO`), else Public. It gets the
+client's 429 backoff and rate-limit pacing, and its 30-day answer cache in `.scratch/cache/crossref/`
+(`--no-cache` asks Crossref again). This makes the script depend on `tools/base/`, so it no longer runs
+outside this repository.
+
 Needs: `python -m pip install --upgrade mistralai rich`.
 
 ## Origin
