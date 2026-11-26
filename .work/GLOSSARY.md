@@ -138,3 +138,7 @@ _Avoid_: pending PDF, upload (an upload is one way a Loose PDF arrives)
 **Upload record**:
 The Dashboard's gitignored list of the Loose PDFs it uploaded, with the upload date; only these are moved to the Recycle Bin automatically when older than 30 days.
 _Avoid_: upload log, upload history
+
+**Publish**:
+The Dashboard's one-click commit and push to `origin/main` of every uncommitted change to the base content (papers, issues, synthesis, notes, generated files, tags.toml, authors.toml; never code or `env/`), with a commit message generated from what changed; the phone then gets it by Sync.
+_Avoid_: sync (that is the Mobile Dashboard's download), commit, upload
