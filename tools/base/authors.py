@@ -2,7 +2,7 @@
 """Read, validate and write authors.toml, the author details of the LiterArthur base (ADR 0004).
 
 Usage: python tools/base/authors.py [ROOT]   (validate ROOT/authors.toml; prints problems, exit 1 on errors)
-       python tools/base/authors.py fetch [--author NAME] [--json] [--root ROOT]
+       python tools/base/authors.py fetch [--author NAME] [--json] [--no-cache] [--root ROOT]
                                           (propose ORCIDs, affiliations and full names from OpenAlex and Crossref)
 
 `authors.toml` sits at the repository root, next to tags.toml. One table per author, keyed by the
@@ -30,13 +30,16 @@ ISO 7064 mod 11-2 checksum of the other fifteen digits, a source other than cros
 or manual, and an e-mail not shaped local@domain.tld; a warning for an entry that no card uses.
 
 `fetch` reads the cards and authors.toml, asks OpenAlex and Crossref about each card DOI (sending only the
-DOI, a generic User-Agent and the API keys below) and prints what it would change; it never writes a file.
-See `fetch_details`. The API keys are optional and come from `apikeys.py` (ADR 0005: OS keyring, or the
-OPENALEX_API_KEY / CROSSREF_PLUS_TOKEN environment variables; set them with
-`python tools/base/apikeys.py set openalex|crossref` or in the Dashboard Settings view): the OpenAlex key
-is sent as the `api_key` query parameter, the Crossref Plus token as the header
-`Crossref-Plus-API-Token: Bearer <token>`. A missing key prints a warning on stderr and the requests go
-unauthenticated. No key value appears in the output: error messages are redacted.
+DOI, a User-Agent, the OpenAlex API key and the Crossref access below) and prints what it would change; it
+never writes a file. See `fetch_details`. The OpenAlex API key is optional and comes from `apikeys.py`
+(ADR 0005: OS keyring, or the OPENALEX_API_KEY environment variable; set it with
+`python tools/base/apikeys.py set openalex` or in the Dashboard Settings view) and is sent as the `api_key`
+query parameter; without it fetch prints a warning on stderr and OpenAlex is asked unauthenticated.
+Crossref is asked through `crossref.py`, the shared client: its pool is Metadata Plus with the Crossref API
+key, else the free Polite pool with a Contact e-mail (`crossref_mailto` in the machine settings, or
+CROSSREF_MAILTO), else Public, in which case fetch prints one note suggesting a Contact e-mail. Crossref
+answers are cached 30 days (`--no-cache` asks again). No key value appears in the output: error messages
+are redacted.
 """
 import json
 import re
@@ -154,17 +157,15 @@ def dump(details):
 # ---- fetch: proposals from OpenAlex and Crossref -------------------------------
 
 OPENALEX_URL = "https://api.openalex.org/works/doi:"
-CROSSREF_URL = "https://api.crossref.org/works/"
-USER_AGENT = "literarthur/0.1"
+USER_AGENT = "literarthur/0.1"  # OpenAlex only: Crossref requests go through crossref.py
 TIMEOUT = 20
 # same rule as build.card_surname / dashboard authors.rs card_surname
 _INITIALS = re.compile(r"^(?:[^\W\d_]\.?(?:-[^\W\d_]\.?)?|(?:[^\W\d_]\.){2,})$")
 
 
-def http_get_json(url, headers=None):
-    """The JSON document at url (urllib, timeout, generic User-Agent, plus `headers`). Raises on any error."""
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json",
-                                                   **(headers or {})})
+def http_get_json(url):
+    """The JSON document at url (urllib, timeout, generic User-Agent): OpenAlex. Raises on any error."""
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
     with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
         return json.load(response)
 
@@ -281,28 +282,37 @@ def _api_key(name):
     return apikeys.get(name)
 
 
+def _crossref_client(root, cache=True):
+    """A crossref.Client for `root` (its machine settings and cache); tests replace this function."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import crossref
+    return crossref.Client(root, cache=cache)
+
+
 def _redact(text, secrets):
     for value in sorted({v for v in secrets if v}, key=len, reverse=True):
         text = text.replace(value, "***")
     return text
 
 
-def _query(getter, url, label, doi, errors, headers=None, secrets=()):
+def _query(call, label, doi, errors, secrets=(), redact=None):
     try:
-        return getter(url, headers) if headers else getter(url)
+        return call()
     except Exception as e:  # any network, HTTP or JSON failure is listed, never fatal
-        errors.append({"doi": doi, "message": _redact(f"{label}: {type(e).__name__}: {e}", secrets)})
+        message = f"{label}: {type(e).__name__}: {e}"
+        errors.append({"doi": doi, "message": _redact(redact(message) if redact else message, secrets)})
         return None
 
 
-def fetch_details(root, author=None, getter=http_get_json, keys=None):
+def fetch_details(root, author=None, getter=http_get_json, keys=None, crossref=None):
     """Proposals for authors.toml from OpenAlex and Crossref, as {"proposals", "conflicts", "errors"}; writes nothing.
 
     root: the repository root (cards, library.bib, authors.toml). author: restrict to this card name.
-    getter(url) -> parsed JSON, raising on failure (default `http_get_json`; tests inject recorded documents);
-    with a Crossref Plus token it is called as getter(url, headers). keys(name) -> the API key or "" (default
-    `_api_key`, i.e. apikeys.get): the OpenAlex key is appended to its URLs as `?api_key=`, the Crossref token
-    sent as `Crossref-Plus-API-Token: Bearer <token>`; error messages never hold either.
+    getter(url) -> parsed JSON of an OpenAlex URL, raising on failure (default `http_get_json`; tests inject
+    recorded documents). keys(name) -> the API key or "" (default `_api_key`, i.e. apikeys.get): the OpenAlex
+    key is appended to its URLs as `?api_key=`. crossref: the client of the Crossref lookups, with a
+    `work(doi)` method (default `_crossref_client(root)`, a crossref.Client: Contact e-mail, Metadata Plus
+    key, backoff, pacing, cache); error messages never hold a key.
     A card with no DOI is skipped. Card authors are matched to API authors by position (checked by folded
     surname), else by a unique surname match; unmatched ones are skipped.
     proposals: [{name, field, current, proposed, source, paper}] for orcid (Crossref's wins over OpenAlex's),
@@ -320,10 +330,11 @@ def fetch_details(root, author=None, getter=http_get_json, keys=None):
                 bib_full.setdefault(name, full)
     wanted = normalise_name(author) if author else None
     keys = keys or _api_key
-    oa_key, cr_token = keys("openalex"), keys("crossref")
+    oa_key = keys("openalex")
     oa_suffix = "?api_key=" + urllib.parse.quote(oa_key, safe="") if oa_key else ""
-    cr_headers = {"Crossref-Plus-API-Token": f"Bearer {cr_token}"} if cr_token else None
-    secrets = (oa_key, urllib.parse.quote(oa_key, safe=""), cr_token)
+    secrets = (oa_key, urllib.parse.quote(oa_key, safe=""))
+    cr_client = crossref if crossref is not None else _crossref_client(root)
+    cr_redact = getattr(cr_client, "redact", None)
     errors = []
     seen = {}  # name -> [observation, one per paper]
     for fm, _folder in build.load_cards(root):
@@ -335,8 +346,8 @@ def fetch_details(root, author=None, getter=http_get_json, keys=None):
         if wanted is not None and wanted not in names:
             continue
         quoted = urllib.parse.quote(doi, safe="/()")
-        oa_doc = _query(getter, OPENALEX_URL + quoted + oa_suffix, "OpenAlex", doi, errors, secrets=secrets)
-        cr_doc = _query(getter, CROSSREF_URL + quoted, "Crossref", doi, errors, headers=cr_headers, secrets=secrets)
+        oa_doc = _query(lambda: getter(OPENALEX_URL + quoted + oa_suffix), "OpenAlex", doi, errors, secrets)
+        cr_doc = _query(lambda: {"message": cr_client.work(doi)}, "Crossref", doi, errors, secrets, cr_redact)
         oa = _openalex_authors(oa_doc)
         cr = _crossref_authors(cr_doc)
         oa_map = match_authors(names, [a["text"] for a in oa])
@@ -412,21 +423,24 @@ def fetch_text(result):
     return "\n".join(lines)
 
 
-KEY_WARNINGS = {
-    "openalex": "WARNING no OpenAlex API key: requests go unauthenticated (set one with "
-                "`python tools/base/apikeys.py set openalex` or in the Dashboard Settings view)",
-    "crossref": "WARNING no Crossref Plus token: requests use the public pool (set one with "
-                "`python tools/base/apikeys.py set crossref` or in the Dashboard Settings view)",
-}
+OPENALEX_WARNING = ("WARNING no OpenAlex API key: requests go unauthenticated (set one with "
+                    "`python tools/base/apikeys.py set openalex` or in the Dashboard Settings view)")
+CROSSREF_PUBLIC_NOTE = ("NOTE Crossref is asked through its Public pool: set a Contact e-mail for the free Polite "
+                        "pool, no account needed (Dashboard Settings, External services; or `crossref_mailto` in "
+                        "the machine settings, or the CROSSREF_MAILTO environment variable)")
+FETCH_USAGE = "usage: authors.py fetch [--author NAME] [--json] [--no-cache] [--root ROOT]"
 
 
-def fetch_main(args, getter=http_get_json, keys=None):
-    """`authors.py fetch [--author NAME] [--json] [--root ROOT]`: print proposals; never writes a file."""
-    root, author, as_json = Path(__file__).resolve().parents[2], None, False
+def fetch_main(args, getter=http_get_json, keys=None, crossref_factory=None):
+    """`authors.py fetch [--author NAME] [--json] [--no-cache] [--root ROOT]`: print proposals; never writes a
+    file. crossref_factory(root, cache=...) builds the Crossref client (default `_crossref_client`)."""
+    root, author, as_json, cache = Path(__file__).resolve().parents[2], None, False, True
     it = iter(args)
     for a in it:
         if a == "--json":
             as_json = True
+        elif a == "--no-cache":
+            cache = False
         elif a in ("--author", "--root"):
             value = next(it, None)
             if value is None:
@@ -437,15 +451,17 @@ def fetch_main(args, getter=http_get_json, keys=None):
             else:
                 root = Path(value)
         else:
-            print(f"ERROR unknown argument {a}\nusage: authors.py fetch [--author NAME] [--json] [--root ROOT]")
+            print(f"ERROR unknown argument {a}\n{FETCH_USAGE}")
             return 2
     keys = keys or _api_key
-    found = {name: keys(name) for name in KEY_WARNINGS}
-    for name, message in KEY_WARNINGS.items():
-        if not found[name]:
-            print(message, file=sys.stderr)
+    found = {"openalex": keys("openalex")}
+    if not found["openalex"]:
+        print(OPENALEX_WARNING, file=sys.stderr)
+    cr_client = (crossref_factory or _crossref_client)(root, cache=cache)
+    if cr_client.mode == "public":  # Polite or Metadata Plus: nothing to say (Plus is never required)
+        print(CROSSREF_PUBLIC_NOTE, file=sys.stderr)
     try:
-        result = fetch_details(root, author=author, getter=getter, keys=found.get)
+        result = fetch_details(root, author=author, getter=getter, keys=found.get, crossref=cr_client)
     except ValueError as e:
         print(f"ERROR {e}")
         return 1
