@@ -304,6 +304,29 @@ DNS-rebinding name or a cross-site request.
 - `--launcher "<program> [args]"` (default `python tools/base/tasks.py run`, run from the repository root,
   split on white space) replaces the command; the tests use a stub and never start a real batch.
 
+## Publish
+
+The header's **Publish (N)** button commits the base content and pushes it to `origin/main`, so the Mobile
+Dashboard's Sync sees it. `N` counts the changed or untracked files under `papers/`, `issues/`, `synthesis/`,
+`notes/`, `tasks/`, `INDEX.md`, `library.bib`, `records.sql`, `records.sqlite`, `tags.toml` and `authors.toml`
+(`GET /api/publish` returns `{branch, files, ahead, busy}`); `↑M` shows local commits `origin/main` lacks.
+The button is disabled when there is nothing to publish, while an Ingest run or a Batch is live, and when the
+checkout is not on `main`.
+
+One click (`POST /api/publish`) adds and commits those paths only (`git commit -- <paths>`: code, `env/`, lockfiles
+and files staged outside the scope stay out) with a generated message: the subject is
+`ingest: N papers (Key1, Key2, …)` when papers were added (a new `card.md`), else `base: <counts>` such as
+`base: 3 cards edited, 1 issue`; the body lists the added papers with their titles, then the edited cards, updated
+papers, issues, tasks, synthesis pages, notes, tags and authors. Then `git pull --rebase --autostash origin main`
+and `git push origin main`, with the machine's own git identity and credentials.
+
+- The pre-commit hook (`check.py`) runs as for any commit; when it fails nothing is committed, the paths Publish
+  staged are unstaged again and the hook's output is shown.
+- A rebase conflict (two machines rewrote `INDEX.md`, say) is aborted: the local commit is kept and git's message
+  is shown; resolve it by hand (`git pull --rebase`, then `python tools/base/build.py index`/`bib`/`db` for a
+  generated file).
+- A failed push keeps the commit; the button then shows `↑1`, and the next Publish only pushes.
+
 ## Mobile Dashboard
 
 The Mobile Dashboard is a read-only, offline web app (PWA) for reading the base on an Android
