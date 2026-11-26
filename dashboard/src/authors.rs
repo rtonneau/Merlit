@@ -999,7 +999,7 @@ mod tests {
             fs::create_dir_all(root.join("papers").join(folder)).unwrap();
             fs::write(
                 root.join("papers").join(folder).join("card.md"),
-                format!("---\nkey: {key}\ntitle: T\nauthors: {authors}\ntopic: PFAS\n---\n"),
+                format!("---\nkey: {key}\ntitle: T\nauthors: {authors}\n---\n"),
             )
             .unwrap();
         }

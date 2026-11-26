@@ -14,13 +14,12 @@ use serde_json::Value as Json;
 
 use crate::frontmatter::{self, Value};
 
-/// Valid `topic:` values (check.py `TOPICS`).
-pub const TOPICS: [&str; 2] = ["UHDR", "PFAS"];
-/// check.py `REQUIRED`, without `key` (read-only here).
-const REQUIRED: [&str; 8] = ["title", "authors", "year", "added", "doi", "topic", "tags", "type"];
+/// check.py `REQUIRED`, without `key` (read-only here). A card has no `topic:`: its first tag is the
+/// Primary tag (ADR 0007).
+const REQUIRED: [&str; 7] = ["title", "authors", "year", "added", "doi", "tags", "type"];
 /// Every field the editor shows, in card order. `key` is read-only and not listed.
-pub const FIELDS: [&str; 14] = [
-    "title", "authors", "year", "added", "journal", "doi", "topic", "tags", "type", "volume", "number",
+pub const FIELDS: [&str; 13] = [
+    "title", "authors", "year", "added", "journal", "doi", "tags", "type", "volume", "number",
     "pages", "publisher", "url",
 ];
 const LISTS: [&str; 2] = ["authors", "tags"];
@@ -55,7 +54,6 @@ pub struct Meta {
     pub key: String,
     /// Field name -> string or list of strings ("" / [] when absent).
     pub fields: BTreeMap<String, Json>,
-    pub topics: Vec<String>,
     /// The allowed tags (`tags.toml`).
     pub tags: Vec<String>,
 }
@@ -105,7 +103,6 @@ fn meta_of(root: &Path, folder: &str, doc: &str) -> Meta {
         folder: folder.to_string(),
         key,
         fields,
-        topics: TOPICS.iter().map(|t| t.to_string()).collect(),
         tags: allowed_tags(root),
     }
 }
@@ -167,9 +164,6 @@ fn check_field(name: &str, v: &Value, tags_ok: &[String]) -> Option<String> {
             Some(format!("bad year '{y}' (want 4 digits)"))
         }
         ("added", Value::Text(d)) if !valid_date(d) => Some(format!("bad date '{d}' (want YYYY-MM-DD)")),
-        ("topic", Value::Text(t)) if !TOPICS.contains(&t.as_str()) => {
-            Some(format!("unknown topic '{t}' (want one of {})", TOPICS.join(", ")))
-        }
         ("tags", Value::List(l)) => {
             let bad: Vec<&str> = l.iter().filter(|t| !tags_ok.contains(t)).map(String::as_str).collect();
             (!bad.is_empty()).then(|| format!("not in tags.toml: {}", bad.join(", ")))
@@ -528,7 +522,7 @@ pub fn save(
 mod tests {
     use super::*;
 
-    const CARD: &str = "---\nkey: Cui_2020\ntitle: \"Destruction: a review\"\nauthors: [Cui J., Gao P.]\nyear: 2020\nadded: 2026-11-23\njournal: \"ES&T\"   # 54(7), 3752–3766\ndoi: 10.1021/x\ntopic: PFAS\ntags: [pfas, review]\ntype: review\n---\n\n## One-line summary\nBody: kept.\n";
+    const CARD: &str = "---\nkey: Cui_2020\ntitle: \"Destruction: a review\"\nauthors: [Cui J., Gao P.]\nyear: 2020\nadded: 2026-11-23\njournal: \"ES&T\"   # 54(7), 3752–3766\ndoi: 10.1021/x\ntags: [pfas, review]\ntype: review\n---\n\n## One-line summary\nBody: kept.\n";
 
     fn t(s: &str) -> Value {
         Value::Text(s.into())
@@ -581,7 +575,7 @@ mod tests {
         assert!(check_field("year", &t("20"), &tags).is_some());
         assert!(check_field("added", &t("2026-02-30"), &tags).is_some());
         assert!(check_field("added", &t("2026-02-28"), &tags).is_none());
-        assert!(check_field("topic", &t("FLASH"), &tags).is_some());
+        assert!(check_field("tags", &Value::List(vec![]), &tags).is_some());
         assert!(check_field("tags", &Value::List(vec!["nope".into()]), &tags).is_some());
         assert!(check_field("doi", &t(""), &tags).is_some());
         assert!(check_field("volume", &t(""), &tags).is_none());

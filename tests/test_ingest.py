@@ -36,7 +36,6 @@ year: 2098
 added: 2026-11-25
 journal: "Journal of Fixtures"
 doi: none
-topic: PFAS
 tags: [pfas, flash, electron-beam]
 type: article
 ---
@@ -80,7 +79,7 @@ def test_ingested_paper_passes_check(root):
     errors, n = check.check(root)
     assert errors == [] and n == 2
     index = (root / "INDEX.md").read_text(encoding="utf-8")
-    assert "[@Newauthor_2098]" in index and "| PFAS |" in index
+    assert "[@Newauthor_2098]" in index and "| pfas, flash, electron-beam |" in index
     assert "@" in (root / "library.bib").read_text(encoding="utf-8") and "Newauthor_2098" in (
         root / "library.bib").read_text(encoding="utf-8")
 

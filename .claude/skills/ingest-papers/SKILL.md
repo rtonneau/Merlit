@@ -12,8 +12,8 @@ tags are defined in `AGENTS.md`; follow them exactly.
 
 A *loose PDF* is a `*.pdf` sitting directly in `papers/` (not inside a paper
 folder). A paper folder *needs backfill* when it has a `.lite.md` (or `.md`) but
-no `card.md`. The layout is flat: the topic (`UHDR` or `PFAS`) is the card's
-`topic:` field, not a folder.
+no `card.md`. The layout is flat: a paper's subject is its Primary tag, the first
+entry of the card's `tags:` (ADR 0007), not a folder. Cards have no `topic:` field.
 
 **Targets** come from the argument (Claude: `$ARGUMENTS`): one or more PDF
 paths. No argument → every loose `papers/*.pdf`. Every later step works only on
@@ -138,9 +138,11 @@ the store.
 ## 6. Write card.md
 
 Read the whole `.lite.md` (the full `.md` for folders without one). Decide the
-primary `topic:` from the title and abstract: `UHDR` for FLASH / ultra-high
-dose-rate radiotherapy, `PFAS` for PFAS degradation. When it is genuinely
-ambiguous, ask the user. Write `papers/<folder>/card.md`:
+Primary tag (the paper's subject, the first entry of `tags:`) from the title and
+abstract: `flash` for FLASH / ultra-high dose-rate radiotherapy, `pfas` for PFAS
+degradation, or the tag that best names another subject (e.g. `geant4-dna` for a
+Geant4-DNA method paper). When it is genuinely doubtful, ask the user. Write
+`papers/<folder>/card.md`:
 
 ```markdown
 ---
@@ -151,8 +153,7 @@ year: 2024
 added: 2026-11-25                        # today's date: when the paper entered the base
 journal: "<journal or 'arXiv' / 'thesis'>"
 doi: 10.1038/s41598-024-76769-0
-topic: UHDR                              # primary topic: UHDR or PFAS
-tags: [flash, radiolysis, geant4-dna]    # from AGENTS.md list only
+tags: [flash, radiolysis, geant4-dna]    # tags.toml only; the first is the Primary tag
 type: article | review | thesis | preprint | report
 volume: 14                               # optional: volume, number, pages,
 pages: "1--12"                          #   publisher, url (from the fetched BibTeX)
@@ -184,8 +185,8 @@ or "none spotted". Never fix them in the text; OCR errors go in corrections.yaml
 ```
 
 Every number in the card is copied from the text with its units and section.
-Tags not yet in the `AGENTS.md` list: add them there first. A paper touching
-the other topic gets that topic's tag (`flash` or `pfas`).
+Tags not yet in `tags.toml`: add them there first. A paper touching another
+subject gets that subject's tag (e.g. `flash` or `pfas`) after the Primary tag.
 
 Done when every section is filled from the paper itself (write "not reported"
 where the paper is silent) and every finding carries a section reference.
@@ -268,7 +269,7 @@ supplementary data held only in that format.
 
 ## 11. Report
 
-Print a table (add a Supplements table: SI PDF → folder, pages, status): PDF → folder, key, topic, tags, records (count), status (converted / backfilled /
+Print a table (add a Supplements table: SI PDF → folder, pages, status): PDF → folder, key, tags (Primary tag first), records (count), status (converted / backfilled /
 duplicate / store conflict / failed + error / not selected). Add the pages billed: the sum of
 `usage_info.pages_processed` in the new `assets/ocr.json` files, next to the
 estimate from step 1. Then list OCR caveats found, any new tags added and the
@@ -296,9 +297,10 @@ differences:
   `python tools/base/crossref.py work <DOI>` and `python tools/base/crossref.py bibtex <DOI>` as
   written (the allowed rules); WebFetch reaches only `https://doi.org/<DOI>`, for a DOI the script
   reports not on Crossref (exit 3). curl is not available.
-- **Ambiguous topic** (step 6): pick the more likely topic, write the card, and file an open
+- **Doubtful Primary tag** (step 6): put the more likely tag first, write the card, and file an open
   issue by writing `issues/<YYYY-MM-DD>_<slug>.md` by hand (format: `issues/README.md`,
-  `status: open`, `paper: <Key>`), saying which topic was chosen and why it is doubtful.
+  `status: open`, `paper: <Key>`), saying which Primary tag was chosen and why it is doubtful.
+  The user's ruling can then be a `primary: <tag>` line.
 - **Skip `build.py db` and step 8**: the launcher runs index, bib, db and check once after the
   last PDF. Do run `python tools/base/check.py` to see your own card's errors and fix them.
 - **No report** (step 11): when the card and `records.yaml` are written, stop; the launcher marks

@@ -532,7 +532,7 @@ mod tests {
         let root = tmp(name);
         let p = root.join("papers/2099_T_p");
         fs::create_dir_all(&p).unwrap();
-        fs::write(p.join("card.md"), "---\nkey: T_2099\ntitle: T\ntopic: UHDR\n---\n").unwrap();
+        fs::write(p.join("card.md"), "---\nkey: T_2099\ntitle: T\ntags: [flash]\n---\n").unwrap();
         fs::write(
             p.join("2099_T_p.lite.md"),
             "<!-- page 1 -->\n\nFirst.\n\n<!-- page 2 -->\n\nSecond.\n",

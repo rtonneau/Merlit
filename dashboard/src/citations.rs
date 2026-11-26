@@ -351,7 +351,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("literarthur-cit-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let card = |key: &str, doi: &str, title: &str| {
-            format!("---\nkey: {key}\ntitle: {title}\ntopic: PFAS\ndoi: {doi}\n---\n")
+            format!("---\nkey: {key}\ntitle: {title}\ndoi: {doi}\n---\n")
         };
         for (f, k, d, t) in [("p_a", "A_2020", "10.1000/a", "Paper A about things"), ("p_b", "B_2021", "10.1000/b", "Paper B about stuff")] {
             fs::create_dir_all(root.join("papers").join(f).join("assets")).unwrap();

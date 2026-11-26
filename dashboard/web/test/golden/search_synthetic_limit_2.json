@@ -3,11 +3,11 @@
     "hits": [
       {
         "after": " card. Mentions mylar and 2 \\( \\mu \\) m foils.\n",
-        "before": ": PFAS\ntags: [pfas, \"kinetics\", 'review'] # three tags\n---\n\n## One-line summary\n",
+        "before": " 54(7)\ntags: [pfas, \"kinetics\", 'review'] # three tags\n---\n\n## One-line summary\n",
         "file": "papers/2098_Mathauthor_math_paper/card.md",
         "kind": "card",
         "matched": "Synthetic",
-        "offset": 258,
+        "offset": 246,
         "page": null,
         "paper": "2098_Mathauthor_math_paper"
       },

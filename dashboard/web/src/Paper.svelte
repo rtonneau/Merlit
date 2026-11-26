@@ -3,6 +3,7 @@
   import PdfPage from './PdfPage.svelte';
   import TextScroll from './TextScroll.svelte';
   import { tagTitle } from './tagInfo.svelte.js';
+  import { toggleTag as toggled, makePrimary } from './primaryTag.js';
   import { authorTitle, loadAuthorInfo } from './authorInfo.svelte.js';
   import { Marked } from 'marked';
   import { readOnly } from './mode.js';
@@ -159,8 +160,9 @@
   }
   let keyWarning = $state('');
 
+  // The first tag is the Primary tag (ADR 0007): the star sets it, the other tags stay sorted after it.
   function toggleTag(t, on) {
-    form.tags = on ? [...form.tags, t].sort() : form.tags.filter((x) => x !== t);
+    form.tags = toggled(form.tags, t, on);
   }
 
   function setPage(n) {
@@ -246,7 +248,6 @@
     <div class="min-w-0 flex-1">
       <div class="flex flex-wrap items-baseline gap-2">
         <span class="text-lg font-semibold text-slate-900 dark:text-slate-100">{detail.paper.key}</span>
-        <span class="badge">{detail.paper.topic}</span>
         {#each detail.paper.tags as t}<button
             type="button"
             class="badge cursor-pointer hover:ring-indigo-400 dark:hover:ring-indigo-400"
@@ -340,20 +341,30 @@
         <form class="grid max-h-[80vh] grid-cols-[8rem_1fr] items-start gap-x-3 gap-y-2 overflow-auto text-sm" onsubmit={(e) => { e.preventDefault(); saveEdit(); }}>
           <label for="f-key" class="block pt-1">Key (not editable)</label>
           <input id="f-key" value={meta.key} disabled />
-          <label for="f-topic" class="block pt-1">Topic</label>
-          <div class="flex flex-col">
-            <select id="f-topic" bind:value={form.topic}>
-              {#each meta.topics as t}<option value={t}>{t}</option>{/each}
-            </select>
-            {#if problems.topic}<small class="err">{problems.topic}</small>{/if}
-          </div>
           <span class="pt-1">Tags</span>
           <div>
+            <p class="mb-1 text-xs text-slate-500 dark:text-slate-400">
+              Primary tag: <strong>{form.tags[0] ?? 'none'}</strong> (★). Click ☆ on a ticked tag to make it primary.
+            </p>
             <div class="flex flex-wrap gap-x-3 gap-y-1">
               {#each meta.tags as t}
-                <label class="flex items-center gap-1" title={tagTitle(t)}>
-                  <input type="checkbox" checked={form.tags.includes(t)} onchange={(e) => toggleTag(t, e.currentTarget.checked)} />{t}
-                </label>
+                <span class="flex items-center gap-1">
+                  <label class="flex items-center gap-1" title={tagTitle(t)}>
+                    <input type="checkbox" checked={form.tags.includes(t)} onchange={(e) => toggleTag(t, e.currentTarget.checked)} />{t}
+                  </label>
+                  {#if form.tags.includes(t)}
+                    {#if form.tags[0] === t}
+                      <span class="text-amber-500" title="Primary tag" aria-label="{t} is the primary tag">★</span>
+                    {:else}
+                      <button
+                        type="button"
+                        class="cursor-pointer text-slate-400 hover:text-amber-500"
+                        title="Make {t} the primary tag"
+                        aria-label="Make {t} the primary tag"
+                        onclick={() => (form.tags = makePrimary(form.tags, t))}>☆</button>
+                    {/if}
+                  {/if}
+                </span>
               {/each}
             </div>
             {#if problems.tags}<small class="err">{problems.tags}</small>{/if}
