@@ -193,9 +193,14 @@ The nav shows `Issues (N)` (open issues; red when one is a `severity: error`, th
 The Issues view lists `issues/*.md`, shows the `.lite.md` passage at the page an issue
 cites ("PDF p. N") next to that PDF page (vendored pdf.js in `web/public/pdfjs/`), and
 saves a ruling: `status: open` becomes `decided` and a `## Decision` section is appended
-(format: `issues/README.md`). Nothing is committed.
+(format: `issues/README.md`). Nothing is committed. On a decided issue it shows
+**Make task** (or, once one exists, the name and status of the task made from it) and **Mark done**. Make task
+runs `tasks.py generate --issue issues/<id>.md` and adds the task to the Selection (see Task stack). Mark done sets
+`status: decided` to `done` and changes nothing else. Neither commits.
 
-- `GET /api/issues`, `GET /api/issues/<id>` (issue plus passage), `POST /api/issues/<id>/ruling` with `{"text": "..."}`.
+- `GET /api/issues`, `GET /api/issues/<id>` (issue plus passage; `raised_by` = the issue's `task:` line, `task` =
+  `{name, status}` of the task made from it, or null), `POST /api/issues/<id>/ruling` with `{"text": "..."}`,
+  `POST /api/issues/<id>/task` (results as for `from-issues` below), `POST /api/issues/<id>/done` (409 unless decided).
 - `GET /api/pdf/<folder>` streams `<pdf_store>/papers/<folder>/not_to_use/<stem>.pdf`.
   `pdf_store` comes from the machine settings (below); when it is not set the endpoint answers 503 with a message.
 
@@ -301,6 +306,12 @@ DNS-rebinding name or a cross-site request.
 
 - `GET /api/tasks` (`tasks` with `batch_running`, `errors`, `selection`), `PUT /api/tasks/selection` with `{"tasks": [...]}`,
   `POST /api/tasks/start` with `{"ocr_cap": N}`, `GET /api/tasks/log` (the end of the newest batch log).
+- `POST /api/tasks/from-issues` (the **Tasks from decided issues** button) runs `tasks.py generate --issues`, the
+  decided issues only, never ingest or fix tasks. It answers `{"results": [{name, outcome, reason?}]}` (outcome
+  `created`, `exists`, `skipped` or `issue filed`) and adds each created or existing task to the Selection. It
+  commits nothing: Start does. A failing generator gives 500 with its output.
+- `--generator "<program> [args]"` (default `python tools/base/tasks.py generate`) replaces that command, as
+  `--launcher` does for the batch.
 - `--launcher "<program> [args]"` (default `python tools/base/tasks.py run`, run from the repository root,
   split on white space) replaces the command; the tests use a stub and never start a real batch.
 

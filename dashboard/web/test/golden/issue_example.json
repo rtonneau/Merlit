@@ -13,9 +13,10 @@
       "decision": null,
       "id": "example_issue",
       "paper": "2099_Testauthor_synthetic_paper",
+      "raised_by": "example_task",
       "severity": "error",
       "status": "open",
-      "task": "example_task",
+      "task": null,
       "title": "Example issue"
     }
   },

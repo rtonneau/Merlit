@@ -1,8 +1,9 @@
 //! Issue queue: `issues/*.md` (not README.md), the `.lite.md` passage an issue
 //! cites, the PDF path in the PDF store, and saving a ruling. Format:
 //! issues/README.md. A ruling flips `status: open` to `decided` and appends a
-//! `## Decision` section; nothing else in the file changes, and nothing is
-//! committed.
+//! `## Decision` section; Mark done flips `decided` to `done`; nothing else in
+//! the file changes, and nothing is committed. Each issue also reports the task
+//! the generator made for it (`tasks/issue-<slug>-<hash>.md`).
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -22,7 +23,11 @@ pub struct Issue {
     pub id: String,
     pub status: String,
     pub paper: String,
-    pub task: Option<String>,
+    /// The `task:` frontmatter line: the task that raised the issue.
+    pub raised_by: Option<String>,
+    /// The task `tasks.py generate` made for this issue (by its name), when its file exists.
+    /// Filled by `list` and `get`; `parse_issue` leaves it None.
+    pub task: Option<IssueTask>,
     /// `error` (the default when the field is absent) or `warning`.
     pub severity: String,
     pub title: String,
@@ -30,6 +35,13 @@ pub struct Issue {
     pub body: String,
     /// Text of the `## Decision` section, when there is one.
     pub decision: Option<String>,
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct IssueTask {
+    pub name: String,
+    /// `status` of the task file (empty when missing).
+    pub status: String,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -126,7 +138,7 @@ pub fn parse_issue(id: &str, doc: &str) -> Result<Issue, String> {
     }
     let status = field(&fm, "status").ok_or("missing `status`")?;
     let paper = field(&fm, "paper").ok_or("missing `paper`")?;
-    let task = field(&fm, "task");
+    let raised_by = field(&fm, "task");
     let severity = field(&fm, "severity").unwrap_or_else(|| "error".into());
     let (title, rest) = split_title(rest);
     let (body, decision) = split_decision(rest);
@@ -134,7 +146,8 @@ pub fn parse_issue(id: &str, doc: &str) -> Result<Issue, String> {
         id: id.to_string(),
         status,
         paper,
-        task,
+        raised_by,
+        task: None,
         severity,
         title: title.unwrap_or_else(|| id.to_string()),
         body: body.trim().to_string(),
@@ -169,7 +182,10 @@ pub fn list(root: &Path) -> IssueList {
                 error: e.to_string(),
             }),
             Ok(bytes) => match parse_issue(&id, &String::from_utf8_lossy(&bytes)) {
-                Ok(i) => out.issues.push(i),
+                Ok(mut i) => {
+                    i.task = generated_task(root, &i.id);
+                    out.issues.push(i)
+                }
                 Err(error) => out.errors.push(IssueError { id, error }),
             },
         }
@@ -180,7 +196,92 @@ pub fn list(root: &Path) -> IssueList {
 pub fn get(root: &Path, id: &str) -> Option<Issue> {
     let (_, path) = issue_files(root).into_iter().find(|(i, _)| i == id)?;
     let bytes = fs::read(path).ok()?;
-    parse_issue(id, &String::from_utf8_lossy(&bytes)).ok()
+    let mut issue = parse_issue(id, &String::from_utf8_lossy(&bytes)).ok()?;
+    issue.task = generated_task(root, id);
+    Some(issue)
+}
+
+/// Is `id` an issue file of `issues/` (not README.md)?
+pub fn exists(root: &Path, id: &str) -> bool {
+    issue_files(root).iter().any(|(i, _)| i == id)
+}
+
+// ---- The task made for an issue ---------------------------------------------
+
+/// Python's `slugify` of `tools/base/issues.py`: lower case, runs of anything but `a-z0-9`
+/// become one `-`, cut to 60 characters, no `-` at either end; `issue` when nothing is left.
+pub fn slugify(title: &str) -> String {
+    let mut slug = String::new();
+    for c in title.to_lowercase().chars() {
+        if c.is_ascii_lowercase() || c.is_ascii_digit() {
+            slug.push(c);
+        } else if !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    let slug: String = slug.trim_matches('-').chars().take(60).collect();
+    let slug = slug.trim_matches('-');
+    if slug.is_empty() { "issue".into() } else { slug.to_string() }
+}
+
+/// SHA-1 of `data` as 40 hex digits (the task name's hash is `hashlib.sha1`).
+fn sha1_hex(data: &[u8]) -> String {
+    let mut h: [u32; 5] = [0x6745_2301, 0xEFCD_AB89, 0x98BA_DCFE, 0x1032_5476, 0xC3D2_E1F0];
+    let mut msg = data.to_vec();
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&(data.len() as u64 * 8).to_be_bytes());
+    for chunk in msg.chunks(64) {
+        let mut w = [0u32; 80];
+        for (i, word) in chunk.chunks(4).enumerate() {
+            w[i] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+        }
+        for i in 16..80 {
+            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e] = h;
+        for (i, wi) in w.iter().enumerate() {
+            let (f, k) = match i {
+                0..=19 => ((b & c) | (!b & d), 0x5A82_7999u32),
+                20..=39 => (b ^ c ^ d, 0x6ED9_EBA1),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1B_BCDC),
+                _ => (b ^ c ^ d, 0xCA62_C1D6),
+            };
+            let t = a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(*wi);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = t;
+        }
+        for (x, y) in h.iter_mut().zip([a, b, c, d, e]) {
+            *x = x.wrapping_add(y);
+        }
+    }
+    h.iter().map(|x| format!("{x:08x}")).collect()
+}
+
+/// Python's `short_hash(name)` of `tools/base/tasks.py` for one part: the first 6 hex digits of its SHA-1.
+pub fn short_hash(name: &str) -> String {
+    sha1_hex(name.as_bytes())[..6].to_string()
+}
+
+/// The name `tasks.py generate` gives the task of an issue (`issue_task_name`):
+/// `issue-<slugify(stem)>-<short_hash(file name)>`; `id` is the file name without `.md`.
+pub fn issue_task_name(id: &str) -> String {
+    format!("issue-{}-{}", slugify(id), short_hash(&format!("{id}.md")))
+}
+
+/// The task generated for issue `id`, when its file exists.
+fn generated_task(root: &Path, id: &str) -> Option<IssueTask> {
+    let name = issue_task_name(id);
+    let bytes = fs::read(root.join("tasks").join(format!("{name}.md"))).ok()?;
+    let status = crate::tasks::parse_task(&name, &String::from_utf8_lossy(&bytes))
+        .map(|t| t.status)
+        .unwrap_or_default();
+    Some(IssueTask { name, status })
 }
 
 /// The paper folder an issue's `paper` field names (a folder name or a key).
@@ -435,13 +536,87 @@ pub fn decide(root: &Path, id: &str, ruling: &str, today: &str) -> Result<Issue,
     let doc = String::from_utf8(bytes)
         .map_err(|_| RulingError::Invalid("the issue file is not UTF-8".into()))?;
     let new = apply_ruling(&doc, ruling, today).map_err(RulingError::Invalid)?;
-    let tmp = path.with_file_name(format!(".{id}.md.tmp"));
-    fs::write(&tmp, new.as_bytes()).map_err(|e| RulingError::Io(e.to_string()))?;
-    if let Err(e) = fs::rename(&tmp, &path) {
-        let _ = fs::remove_file(&tmp);
-        return Err(RulingError::Io(e.to_string()));
-    }
+    write_issue(&path, id, &new).map_err(RulingError::Io)?;
     get(root, id).ok_or_else(|| RulingError::Io("cannot re-read the issue".into()))
+}
+
+/// Temp file, then rename: a reader never sees half a file.
+fn write_issue(path: &Path, id: &str, text: &str) -> Result<(), String> {
+    let tmp = path.with_file_name(format!(".{id}.md.tmp"));
+    fs::write(&tmp, text.as_bytes()).map_err(|e| e.to_string())?;
+    if let Err(e) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    Ok(())
+}
+
+#[derive(Debug, PartialEq)]
+pub enum DoneError {
+    NotFound,
+    /// The issue is not `decided` (it is open, done, ...): 409.
+    Conflict(String),
+    Io(String),
+}
+
+/// The issue text with its frontmatter `status: decided` line set to `done`; every other byte
+/// (line endings, a trailing comment, the body) is unchanged. Err when the issue is not `decided`.
+pub fn apply_done(doc: &str) -> Result<String, String> {
+    let (fm, _) = frontmatter::parse(doc);
+    if fm.is_empty() {
+        return Err("the issue has no frontmatter".into());
+    }
+    match fm.get("status") {
+        Some(Value::Text(s)) if s == "decided" => {}
+        Some(Value::Text(s)) => return Err(format!("the issue is `{s}`, not `decided`")),
+        _ => return Err("the issue has no `status`".into()),
+    }
+    let mut out = String::with_capacity(doc.len());
+    let mut in_fm = false;
+    let mut done = false;
+    let mut first = true;
+    for line in doc.split_inclusive('\n') {
+        let bare = line.trim_end_matches(['\r', '\n']);
+        let bare_nobom = bare.strip_prefix('\u{feff}').unwrap_or(bare);
+        if first {
+            first = false;
+            in_fm = bare_nobom == "---";
+        } else if in_fm && bare.trim_end() == "---" {
+            in_fm = false;
+        }
+        if in_fm && !done {
+            if let Some((k, v)) = bare.split_once(':') {
+                if k.trim() == "status" && v.trim().starts_with("decided") {
+                    let idx = bare.find("decided").expect("decided is in the line");
+                    out.push_str(&bare[..idx]);
+                    out.push_str("done");
+                    out.push_str(&line[idx + "decided".len()..]);
+                    done = true;
+                    continue;
+                }
+            }
+        }
+        out.push_str(line);
+    }
+    if done {
+        Ok(out)
+    } else {
+        Err("could not find the `status: decided` line".into())
+    }
+}
+
+/// Mark a `decided` issue `done` (temp file, then rename). Nothing is committed. Returns the
+/// updated issue.
+pub fn mark_done(root: &Path, id: &str) -> Result<Issue, DoneError> {
+    let (_, path) = issue_files(root)
+        .into_iter()
+        .find(|(i, _)| i == id)
+        .ok_or(DoneError::NotFound)?;
+    let bytes = fs::read(&path).map_err(|e| DoneError::Io(e.to_string()))?;
+    let doc = String::from_utf8(bytes).map_err(|_| DoneError::Conflict("the issue file is not UTF-8".into()))?;
+    let new = apply_done(&doc).map_err(DoneError::Conflict)?;
+    write_issue(&path, id, &new).map_err(DoneError::Io)?;
+    get(root, id).ok_or_else(|| DoneError::Io("cannot re-read the issue".into()))
 }
 
 #[cfg(test)]
@@ -466,7 +641,7 @@ mod tests {
         let i = parse_issue("2026-01-01_x", OPEN).unwrap();
         assert_eq!(i.status, "open");
         assert_eq!(i.paper, "2099_T_p");
-        assert_eq!(i.task.as_deref(), Some("t1"));
+        assert_eq!(i.raised_by.as_deref(), Some("t1"));
         assert_eq!(i.title, "Short title");
         assert_eq!(i.body, "See PDF p. 2, Table 3.");
         assert_eq!(i.decision, None);
@@ -478,7 +653,7 @@ mod tests {
     fn task_is_optional_and_decision_is_split() {
         let doc = "---\nstatus: decided\npaper: p\n---\n# T\n\nBody.\n\n## Decision\n\n**Ruling (user, 2026-01-02):** ok\n";
         let i = parse_issue("x", doc).unwrap();
-        assert_eq!(i.task, None);
+        assert_eq!(i.raised_by, None);
         assert_eq!(i.body, "Body.");
         assert_eq!(i.decision.as_deref(), Some("**Ruling (user, 2026-01-02):** ok"));
     }
@@ -653,6 +828,86 @@ mod tests {
         for id in ["nope", "README", "../README", ""] {
             assert_eq!(decide(&root, id, "x", "d").unwrap_err(), RulingError::NotFound, "{id}");
         }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn task_names_match_the_generator() {
+        // values computed with tools/base/tasks.py `issue_task_name(Path(<file name>))`
+        assert_eq!(issue_task_name("2026-01-01_x"), "issue-2026-01-01-x-0207bf");
+        assert_eq!(issue_task_name("2026-11-26_velten-2023-topic"), "issue-2026-11-26-velten-2023-topic-2ed145");
+        assert_eq!(
+            issue_task_name("2026-11-24_Velten_2023_it-is-even-not-UHDR"),
+            "issue-2026-11-24-velten-2023-it-is-even-not-uhdr-e7e00a"
+        );
+        // a stem cut at 60 characters, then stripped of a trailing `-`
+        let long = format!("2026-02-03_A very long title {}", "word ".repeat(30));
+        assert_eq!(
+            issue_task_name(&long),
+            "issue-2026-02-03-a-very-long-title-word-word-word-word-word-word-w-ad1a7a"
+        );
+        // non-ASCII letters are separators; nothing left gives `issue`
+        assert_eq!(issue_task_name("2026-01-01_\u{e9}_\u{fc}n\u{ef}"), "issue-2026-01-01-n-4e87b4");
+        assert_eq!(issue_task_name("\u{e9}"), "issue-issue-6baf8b");
+        assert_eq!(slugify("--A  b--"), "a-b");
+        assert_eq!(slugify(""), "issue");
+    }
+
+    #[test]
+    fn sha1_matches_the_standard_vectors() {
+        assert_eq!(sha1_hex(b"abc"), "a9993e364706816aba3e25717850c26c9cd0d89d");
+        assert_eq!(sha1_hex(b""), "da39a3ee5e6b4b0d3255bfef95601890afd80709");
+        assert_eq!(
+            sha1_hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+            "84983e441c3bd26ebaae4aa1f95129e5e54670f1"
+        );
+    }
+
+    #[test]
+    fn done_changes_only_the_status_line() {
+        let doc = "---\r\nstatus: decided  # reviewed\r\npaper: p\r\n---\r\n# T\r\n\r\nstatus: decided\r\n\r\n## Decision\r\n\r\nok";
+        assert_eq!(apply_done(doc).unwrap(), doc.replacen("status: decided", "status: done", 1));
+        let bom = "\u{feff}---\npaper: p\nstatus: decided\n---\n# T\n";
+        assert_eq!(apply_done(bom).unwrap(), bom.replace("decided", "done"));
+        assert!(apply_done(OPEN).unwrap_err().contains("not `decided`"));
+        assert!(apply_done(&OPEN.replace("open", "done")).unwrap_err().contains("not `decided`"));
+        assert!(apply_done("no frontmatter").is_err());
+    }
+
+    #[test]
+    fn mark_done_writes_only_a_decided_issue() {
+        let root = tmp("iss-done");
+        let dir = root.join("issues");
+        fs::create_dir_all(&dir).unwrap();
+        let decided = OPEN.replacen("open", "decided", 1) + "\n## Decision\n\nok\n";
+        fs::write(dir.join("a.md"), &decided).unwrap();
+        fs::write(dir.join("b.md"), OPEN).unwrap();
+        let i = mark_done(&root, "a").unwrap();
+        assert_eq!(i.status, "done");
+        assert_eq!(fs::read_to_string(dir.join("a.md")).unwrap(), decided.replacen("decided", "done", 1));
+        assert!(matches!(mark_done(&root, "a"), Err(DoneError::Conflict(_))));
+        assert!(matches!(mark_done(&root, "b"), Err(DoneError::Conflict(_))));
+        assert_eq!(fs::read_to_string(dir.join("b.md")).unwrap(), OPEN);
+        for id in ["nope", "README", "../a", ""] {
+            assert_eq!(mark_done(&root, id).unwrap_err(), DoneError::NotFound, "{id}");
+        }
+        let names: Vec<_> = fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(names.len(), 2, "{names:?}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_issue_reports_its_generated_task() {
+        let root = tmp("iss-task");
+        fs::create_dir_all(root.join("issues")).unwrap();
+        fs::create_dir_all(root.join("tasks")).unwrap();
+        fs::write(root.join("issues/2026-01-01_x.md"), OPEN).unwrap();
+        assert_eq!(get(&root, "2026-01-01_x").unwrap().task, None);
+        fs::write(root.join("tasks/issue-2026-01-01-x-0207bf.md"), "---\nstatus: queued\npaper: P\n---\nbody\n").unwrap();
+        let want = Some(IssueTask { name: "issue-2026-01-01-x-0207bf".into(), status: "queued".into() });
+        assert_eq!(get(&root, "2026-01-01_x").unwrap().task, want);
+        assert_eq!(list(&root).issues[0].task, want);
+        assert_eq!(list(&root).issues[0].raised_by.as_deref(), Some("t1"));
         let _ = fs::remove_dir_all(&root);
     }
 }

@@ -60,12 +60,16 @@ A record whose value was read off a figure curve with WebPlotDigitizer. Its `fig
 _Avoid_: estimated value, curve record
 
 **Dashboard**:
-The local web app (Rust backend, Svelte frontend, bound to 127.0.0.1) for viewing the base; it writes only a Ruling on an Issue, the task Selection, uploaded PDFs (and the Upload record; a Loose PDF it removes goes to the OS Recycle Bin), Ingest runs, card metadata, the Tag list with the `tags:` line of the cards a tag rename or removal touches, and Author details in `authors.toml` with the `authors:` line of the cards an author rename touches (each then rebuilds INDEX.md, library.bib or records.sql as needed, without committing).
+The local web app (Rust backend, Svelte frontend, bound to 127.0.0.1) for viewing the base; it writes only a Ruling on an Issue and its `done` status, the Tasks it makes from decided Issues (through `tasks.py generate`), the task Selection, uploaded PDFs (and the Upload record; a Loose PDF it removes goes to the OS Recycle Bin), Ingest runs, card metadata, the Tag list with the `tags:` line of the cards a tag rename or removal touches, and Author details in `authors.toml` with the `authors:` line of the cards an author rename touches (each then rebuilds INDEX.md, library.bib or records.sql as needed, without committing).
 _Avoid_: UI, front end, viewer
 
 **Ruling**:
 The user's decision on an Issue: its status set to `decided` and a dated `## Decision` section appended to its body, carried out later by an agent.
 _Avoid_: answer, resolution
+
+**Free-text ruling task**:
+The Task made from a decided Issue whose Ruling has no `primary:` or `rename:` line. Its agent carries out the `## Decision` text within the paper's card, `corrections.yaml` and `records.yaml`, or files an Issue when the Ruling needs more.
+_Avoid_: generic task, ruling job
 
 **Selection**:
 The set of tasks the user ticked in the Dashboard, kept in a gitignored file under `.scratch/` until Start marks them `queued`, commits them and launches a Batch.

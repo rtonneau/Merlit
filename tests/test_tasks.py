@@ -1127,10 +1127,10 @@ GEN_PAPER = f"papers/{PAPER}"
 OUTCOMES = ("created", "exists", "skipped", "issue filed")
 
 
-def generate(repo, capsys):
+def generate(repo, capsys, *flags):
     """Run `generate` through the CLI; the names it reports, by outcome."""
     capsys.readouterr()
-    assert cli(repo, "generate") == 0
+    assert cli(repo, "generate", *flags) == 0
     lines = capsys.readouterr().out.splitlines()
     return {o: [line[len(o) + 1:].split(":")[0].strip() for line in lines if line.startswith(o + " ")] for o in OUTCOMES}
 
@@ -1185,6 +1185,57 @@ def test_generate_makes_a_task_from_a_decided_primary(repo, capsys):
     assert "Make `pfas` the Primary tag" in body and "issues/2026-03-01_move.md" in body and "What was found." in body
     assert check.task_errors(repo) == []
     assert listing(repo) == sorted(["a.md", "b.md", f"{name}.md"])
+
+
+def test_generate_makes_a_task_from_a_free_text_ruling(repo, capsys):
+    name = decided_issue(repo, "2026-03-01_free", "\n## Decision\n\n**Ruling (user, 2026-03-02):** add the tag geant4-dna.")
+    empty = decided_issue(repo, "2026-03-01_empty", "\n## Decision\n\n")
+    # --issues: the empty Decision is also a check.py failure, which plain `generate` files as an issue
+    assert generate(repo, capsys, "--issues") == {"created": [name], "exists": [], "skipped": [empty], "issue filed": []}
+    fm, body = task_fields(repo, name)
+    assert fm == {"status": "queued", "paper": PAPER,
+                  "allowed": [f"{GEN_PAPER}/card.md", f"{GEN_PAPER}/corrections.yaml", f"{GEN_PAPER}/records.yaml",
+                              f"{GEN_PAPER}/{PAPER}.lite.md", f"{GEN_PAPER}/{PAPER}.si.lite.md"],
+                  "done": [f"python tools/base/check.py --paper {PAPER}"], "ocr_pages": "0"}
+    assert "`## Decision` section" in body and "add the tag geant4-dna" in body and "file an issue" in body
+    assert f"build.py lite {PAPER}" in body and check.task_errors(repo) == []
+    task = tasks.Task(repo, repo / "tasks" / f"{name}.md")
+    assert f"Bash(python tools/base/build.py lite {PAPER})" in tasks.allowed_tools(task)
+
+
+def test_a_structured_line_wins_over_the_free_text(repo, capsys):
+    name = decided_issue(repo, "2026-03-01_both", "\n## Decision\n\nIt is a PFAS paper.\nprimary: pfas")
+    assert generate(repo, capsys)["created"] == [name]
+    assert "Make `pfas` the Primary tag" in task_fields(repo, name)[1]
+
+
+def test_generate_issues_makes_only_issue_tasks(repo, capsys, monkeypatch):
+    monkeypatch.setitem(sys.modules, "pypdfium2", None)
+    (repo / "papers" / "loose.pdf").write_bytes(b"/Type /Page")
+    break_mechanical(repo)
+    name = decided_issue(repo, "2026-03-01_move", "primary: pfas")
+    capsys.readouterr()
+    assert cli(repo, "generate", "--issues") == 0
+    out = capsys.readouterr().out
+    assert f"created {name}" in out and "ingest-" not in out and "fix-" not in out
+    assert listing(repo) == sorted(["a.md", "b.md", f"{name}.md"])
+
+
+def test_generate_issue_makes_that_one_task(repo, capsys):
+    one = decided_issue(repo, "2026-03-01_one", "primary: pfas")
+    two = decided_issue(repo, "2026-03-01_two", "primary: pfas")
+    decided_issue(repo, "2026-03-01_open", "primary: pfas", status="open")
+    for value in ("issues/2026-03-01_one.md", "2026-03-01_one.md", "2026-03-01_one"):
+        capsys.readouterr()
+        assert cli(repo, "generate", "--issue", value) == 0
+        assert capsys.readouterr().out.splitlines()[0] in (f"created {one}", f"exists {one}")
+    assert f"{two}.md" not in listing(repo)
+    capsys.readouterr()
+    assert cli(repo, "generate", "--issue", "2026-03-01_open") == 0
+    assert "is not decided" in capsys.readouterr().out
+    for bad in ("nope", "README.md", "../papers/x.md"):
+        assert cli(repo, "generate", "--issue", bad) == 1
+        assert "error: no issue" in capsys.readouterr().out
 
 
 def test_generate_resolves_a_key_and_plans_a_rename(repo, capsys):

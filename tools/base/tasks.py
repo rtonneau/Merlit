@@ -45,7 +45,8 @@ batch that finished `done` and is not yet accepted or rejected) `rejected`, in a
 refuse to run when the index has staged changes or a file they would touch has uncommitted ones.
 
 `generate` fills tasks/ (and issues/) from the base itself, in ROOT's checkout, without running
-anything: a queued task for each `decided` issue with a `move:` or `rename:` ruling line, one ingestion
+anything: a queued task for each `decided` issue (a `primary:` or `rename:` ruling line, else the free text
+of its `## Decision` section; `--issues` stops there, `--issue FILE` does that one issue only), one ingestion
 task for each loose papers/*.pdf (`ocr_pages` = its page count), one fix task for each mechanical
 single-paper check.py failure (missing card field, stale tag, correction to re-apply); every other
 check.py failure becomes an `open` issue. Task names are deterministic and a source whose task already
@@ -941,19 +942,40 @@ def issue_files(root):
     return [f for f in sorted(folder.glob("*.md")) if f.name.lower() != "readme.md"] if folder.is_dir() else []
 
 
+def decision_text(text):
+    """The text of an issue's `## Decision` section (after its heading, outside code fences), or None."""
+    lines = text.splitlines()
+    fenced, head = False, None
+    for n, line in enumerate(lines):
+        if re.match(r"\s*(```|~~~)", line):
+            fenced = not fenced
+        elif not fenced and line.rstrip() == check_mod.ISSUE_DECISION_HEADING:
+            head = n
+    return None if head is None else "\n".join(lines[head + 1:]).strip()
+
+
+def issue_task_name(path):
+    """The task name of an issue file: its stem as a slug plus a short hash of its file name."""
+    return f"issue-{slugify(path.stem)}-{short_hash(path.name)}"  # the hash keeps long or look-alike stems apart
+
+
 def issue_task(root, existing, titles, path):
     """The task for one `decided` issue, or None when the issue is not decided."""
     text = path.read_text(encoding="utf-8")
     fm = parse_frontmatter(text) or {}
     if fm.get("status") != "decided":
         return None
-    name = f"issue-{slugify(path.stem)}-{short_hash(path.name)}"  # the hash keeps long or look-alike stems apart
+    name = issue_task_name(path)
     if name in existing:
         return Generated(name, "exists")
     ruling = RULING_RE.search(text)
-    if not ruling:
-        return Generated(name, f"skipped: no `primary: <tag>` or `rename: <folder>` line in {ISSUES_DIR}/{path.name}")
-    verb, target = ruling.group(1).lower(), ruling.group(2)
+    if ruling:
+        verb, target = ruling.group(1).lower(), ruling.group(2)
+    elif decision_text(text):
+        verb, target = "ruling", None  # a free-text ruling: the agent reads the Decision section
+    else:
+        return Generated(name, f"skipped: no `primary: <tag>` or `rename: <folder>` line and no `## Decision` "
+                               f"text in {ISSUES_DIR}/{path.name}")
     paper = fm.get("paper")
     folder = paper_folder(root, paper) if isinstance(paper, str) and paper else None
     if not folder:
@@ -976,6 +998,16 @@ def issue_task(root, existing, titles, path):
         todo = (f"Make `{target}` the Primary tag of `{base}/card.md`: the first entry of its `tags:` list. Move it "
                 "to the front if the card has it, add it there if not, and keep the other tags in their order. "
                 "The paper keeps its folder; the card has no `topic:` field.")
+    elif verb == "ruling":
+        # the two texts only so that `build.py lite` may rewrite them after a corrections.yaml change
+        allowed = [f"{base}/card.md", f"{base}/corrections.yaml", f"{base}/records.yaml",
+                   f"{base}/{folder}.lite.md", f"{base}/{folder}.si.lite.md"]
+        todo = ("The ruling is the text of the issue's `## Decision` section, in the user's own words. Carry it out "
+                f"by editing only the paper's `card.md`, `corrections.yaml` and `records.yaml`. Never edit a `.lite.md` "
+                f"by hand: after a `corrections.yaml` change run `python tools/base/build.py lite {folder}`, which "
+                "rewrites it. If the ruling needs anything else (another file, a tag added to tags.toml, a "
+                "synthesis page, a folder rename), or you cannot tell what it asks, change nothing and file an issue "
+                "that says why.")
     else:
         if (Path(root) / PAPERS_DIR / target).exists():
             return Generated(name, f"skipped: {PAPERS_DIR}/{target} exists already")
@@ -992,8 +1024,20 @@ def issue_task(root, existing, titles, path):
     return make_task(root, existing, name, folder, allowed, [done], 0, body)
 
 
-def generate_from_issues(root, existing, titles):
-    return [r for r in (issue_task(root, existing, titles, f) for f in issue_files(root)) if r]
+def generate_from_issues(root, existing, titles, only=None):
+    """The tasks of the decided issues; with ONLY (a list of issue files), of those files alone."""
+    files = issue_files(root) if only is None else only
+    return [r for r in (issue_task(root, existing, titles, f) for f in files) if r]
+
+
+def issue_file(root, value):
+    """The issue file a `--issue` value names: a path, or a file name (with or without .md) under issues/."""
+    folder = (Path(root) / ISSUES_DIR).resolve()
+    for candidate in (Path(value), Path(root) / value, folder / value, folder / f"{value}.md"):
+        if candidate.is_file() and candidate.suffix == ".md" and candidate.resolve().parent == folder \
+                and candidate.name.lower() != "readme.md":
+            return candidate.resolve()
+    raise UserError(f"no issue {value!r} in {ISSUES_DIR}/")
 
 
 def ingestion_body(pdf_name, relpath):
@@ -1169,14 +1213,21 @@ def generate_from_check(root, existing, titles):
     return results
 
 
-def generate(root):
+def generate(root, issues_only=False, issue=None):
     """Create the queued tasks (and open issues) that the base calls for, in ROOT's checkout. Skips what
-    exists, so it can be run again and again."""
+    exists, so it can be run again and again. ISSUES_ONLY: from the decided issues alone. ISSUE: from that
+    one issue file (a path, or a file name under issues/)."""
     root = Path(root)
     existing = {t.name for t in load_tasks(root)}
     titles = issue_titles(root)
-    results = generate_from_issues(root, existing, titles) + generate_from_pdfs(root, existing) \
-        + generate_from_check(root, existing, titles)
+    if issue is not None:
+        path = issue_file(root, issue)
+        results = generate_from_issues(root, existing, titles, [path]) \
+            or [Generated(issue_task_name(path), f"skipped: {ISSUES_DIR}/{path.name} is not decided")]
+        return print_generated(results)
+    results = generate_from_issues(root, existing, titles)
+    if not issues_only:
+        results += generate_from_pdfs(root, existing) + generate_from_check(root, existing, titles)
     return print_generated(results)
 
 
@@ -1299,7 +1350,10 @@ def main(argv):
     p.add_argument("--root", default=str(REPO_ROOT), help="repository root (default: this repository)")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("list", help="list tasks")
-    sub.add_parser("generate", help="create queued tasks (and open issues) from decided issues, loose PDFs and check.py failures")
+    gen = sub.add_parser("generate", help="create queued tasks (and open issues) from decided issues, loose PDFs and check.py failures")
+    which = gen.add_mutually_exclusive_group()
+    which.add_argument("--issues", action="store_true", help="from the decided issues only")
+    which.add_argument("--issue", metavar="FILE", help="from this one issue (a path, or a file name under issues/)")
     b = sub.add_parser("backfill", help="create queued tasks that extract records for the papers a synthesis question needs")
     b.add_argument("source", help="a synthesis page (path or name under synthesis/), or a question")
     b.add_argument("--paper", action="append", default=[], metavar="KEY",
@@ -1320,7 +1374,11 @@ def main(argv):
     if args.cmd == "list":
         return list_tasks(root)
     if args.cmd == "generate":
-        return generate(root)
+        try:
+            return generate(root, issues_only=args.issues, issue=args.issue)
+        except UserError as e:
+            print(f"error: {e}")
+            return 1
     if args.cmd == "backfill":
         return backfill(root, args.source, args.paper)
     if args.cmd in ("accept", "reject"):

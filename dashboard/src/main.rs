@@ -51,6 +51,10 @@ struct Args {
     /// --budget B` is appended. Its program also runs scan.py. Default: the CLI's ingest launcher.
     #[arg(long, default_value = "python tools/base/ingest.py")]
     ingest_launcher: String,
+    /// Command "Make task" and "Tasks from decided issues" run from the repository root, split on
+    /// white space; `--issue issues/<id>.md` or `--issues` is appended. Default: the CLI's generator.
+    #[arg(long, default_value = "python tools/base/tasks.py generate")]
+    generator: String,
 }
 
 /// The Ingest run launcher the tests' app uses (never started by them).
@@ -70,6 +74,8 @@ struct AppState {
     launcher: Arc<tasks::Launcher>,
     /// The launcher this server started last: a second Start is refused while it is alive.
     batch: Arc<tasks::BatchSlot>,
+    /// What "Make task" runs (the CLI's `tasks.py generate`; a stub in tests).
+    generator: Arc<tasks::Launcher>,
     /// What "Add papers" runs (`python tools/base/ingest.py`; `run <status> --budget B` is appended).
     ingest_launcher: Arc<tasks::Launcher>,
     /// The Ingest run launcher this server started last.
@@ -171,6 +177,63 @@ async fn save_ruling(
         Ok(Err(issues::RulingError::Io(m))) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
+}
+
+/// Mark a `decided` issue `done`: only its `status:` line changes, and nothing is committed.
+async fn mark_issue_done(State(st): State<AppState>, UrlPath(id): UrlPath<String>) -> Response {
+    let root = st.root.clone();
+    let lock = st.write_lock.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        issues::mark_done(&root, &id)
+    })
+    .await;
+    match res {
+        Ok(Ok(issue)) => Json(json!({ "issue": issue })).into_response(),
+        Ok(Err(issues::DoneError::NotFound)) => error(StatusCode::NOT_FOUND, "no such issue"),
+        Ok(Err(issues::DoneError::Conflict(m))) => error(StatusCode::CONFLICT, m),
+        Ok(Err(issues::DoneError::Io(m))) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+/// Run the generator with `args`, add the tasks it made or found to the Selection and answer
+/// `{results: [{name, outcome, reason?}]}`.
+async fn generate_tasks(st: AppState, args: Vec<String>) -> Response {
+    let root = st.root.clone();
+    let lock = st.write_lock.clone();
+    let generator = st.generator.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let results = tasks::run_generator(&root, &generator, &args)?;
+        tasks::select_generated(&root, &results)
+            .map_err(|e| format!("the tasks were generated, but the Selection could not be saved: {e}"))?;
+        Ok::<_, String>(results)
+    })
+    .await;
+    match res {
+        Ok(Ok(results)) => Json(json!({ "results": results })).into_response(),
+        Ok(Err(m)) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+/// Make the task of one issue (`tasks.py generate --issue issues/<id>.md`).
+async fn make_issue_task(State(st): State<AppState>, UrlPath(id): UrlPath<String>) -> Response {
+    let root = st.root.clone();
+    let known = {
+        let id = id.clone();
+        tokio::task::spawn_blocking(move || issues::exists(&root, &id)).await.unwrap_or(false)
+    };
+    if !known {
+        return error(StatusCode::NOT_FOUND, "no such issue");
+    }
+    generate_tasks(st, vec!["--issue".into(), format!("issues/{id}.md")]).await
+}
+
+/// Make the tasks of every decided issue (`tasks.py generate --issues`).
+async fn make_issue_tasks(State(st): State<AppState>) -> Response {
+    generate_tasks(st, vec!["--issues".into()]).await
 }
 
 /// The tasks, their statuses, and the saved Selection.
@@ -1067,12 +1130,23 @@ fn app_with(root: PathBuf, pdf_root: Option<PathBuf>) -> Router {
 /// A `pdf_root` is written to the root's test-machine settings file first.
 #[cfg(test)]
 fn app_with_launcher(root: PathBuf, pdf_root: Option<PathBuf>, launcher: tasks::Launcher) -> Router {
+    app_with_generator(root, pdf_root, launcher, tasks::Launcher::default_generator())
+}
+
+/// As `app_with_launcher`, with a stub for the generator behind "Make task" too.
+#[cfg(test)]
+fn app_with_generator(
+    root: PathBuf,
+    pdf_root: Option<PathBuf>,
+    launcher: tasks::Launcher,
+    generator: tasks::Launcher,
+) -> Router {
     if let Some(store) = pdf_root {
         let s = settings::Settings { pdf_store: Some(store.display().to_string()), ..Default::default() };
         settings::save(&root, TEST_MACHINE, &s).expect("write test settings");
     }
     let index = Arc::new(search::SearchIndex::build(&root));
-    router(root, TEST_MACHINE.into(), index, launcher, ingest_cli(), TEST_PORT)
+    router(root, TEST_MACHINE.into(), index, launcher, ingest_cli(), generator, TEST_PORT)
 }
 
 /// Is `host` (a `Host` header, or the authority of an `Origin`) this server: a loopback
@@ -1121,6 +1195,7 @@ fn router(
     index: Arc<search::SearchIndex>,
     launcher: tasks::Launcher,
     ingest_launcher: tasks::Launcher,
+    generator: tasks::Launcher,
     port: u16,
 ) -> Router {
     let build_script = root.join("tools").join("base").join("build.py");
@@ -1145,6 +1220,9 @@ fn router(
         .route("/api/issues", get(list_issues))
         .route("/api/issues/{id}", get(get_issue))
         .route("/api/issues/{id}/ruling", post(save_ruling))
+        .route("/api/issues/{id}/task", post(make_issue_task))
+        .route("/api/issues/{id}/done", post(mark_issue_done))
+        .route("/api/tasks/from-issues", post(make_issue_tasks))
         .route("/api/tasks", get(list_tasks))
         .route("/api/tasks/selection", put(save_selection))
         .route("/api/tasks/start", post(start_tasks))
@@ -1173,6 +1251,7 @@ fn router(
             search: index,
             launcher: Arc::new(launcher),
             batch: Arc::new(Mutex::new(None)),
+            generator: Arc::new(generator),
             ingest_launcher: Arc::new(ingest_launcher),
             ingest: Arc::new(Mutex::new(None)),
             write_lock: Arc::new(Mutex::new(())),
@@ -1235,7 +1314,11 @@ async fn main() {
         eprintln!("--ingest-launcher is empty");
         std::process::exit(2);
     };
-    let router = router(root, settings::machine_name(), index, launcher, ingest_launcher, args.port);
+    let Some(generator) = tasks::Launcher::parse(&args.generator) else {
+        eprintln!("--generator is empty");
+        std::process::exit(2);
+    };
+    let router = router(root, settings::machine_name(), index, launcher, ingest_launcher, generator, args.port);
     axum::serve(listener, router).await.expect("server");
 }
 
@@ -2922,6 +3005,185 @@ print(json.dumps({'args': sys.argv[1:], 'ok': True, 'state': 'accepted'}))
         let log = wait_for_log(&root, "stub finished");
         assert!(log.starts_with("earlier run\n"), "{log}");
         assert!(log.contains("stub args:"), "{log}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A stand-in for `tasks.py generate`: logs its arguments to `args.log` (beside the script),
+    /// creates `tasks/<name>.md` in its working directory for each `created <name>` line of
+    /// `out.txt`, prints `out.txt` and exits with the number in `code.txt` (0 when absent).
+    /// Returns the launcher and the folder holding those files.
+    fn stub_generator(name: &str, out: &str) -> (tasks::Launcher, PathBuf) {
+        let dir = tmp(name);
+        let script = dir.join("gen.py");
+        std::fs::write(
+            &script,
+            "import os, sys\n\
+             here = os.path.dirname(os.path.abspath(__file__))\n\
+             open(os.path.join(here, 'args.log'), 'a').write(' '.join(sys.argv[1:]) + '\\n')\n\
+             out = open(os.path.join(here, 'out.txt')).read()\n\
+             for line in out.splitlines():\n\
+             \x20   if line.startswith('created '):\n\
+             \x20       open(os.path.join('tasks', line[8:] + '.md'), 'w').write('---\\nstatus: queued\\npaper: P\\n---\\nbody\\n')\n\
+             sys.stdout.write(out)\n\
+             code = os.path.join(here, 'code.txt')\n\
+             sys.exit(int(open(code).read()) if os.path.exists(code) else 0)\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("out.txt"), out).unwrap();
+        (tasks::Launcher { program: "python".into(), args: vec![script.display().to_string()] }, dir)
+    }
+
+    fn post_empty(uri: &str) -> Request<Body> {
+        Request::post(uri).body(Body::empty()).unwrap()
+    }
+
+    async fn json_of(res: (StatusCode, Vec<u8>, axum::http::HeaderMap)) -> (StatusCode, Value) {
+        let v = serde_json::from_slice(&res.1).unwrap_or(Value::Null);
+        (res.0, v)
+    }
+
+    /// `fixture` (one open issue) plus a decided issue, in a git repo with a `tasks/` folder.
+    fn issue_task_repo(name: &str) -> PathBuf {
+        let root = fixture(name);
+        std::fs::create_dir_all(root.join("tasks")).unwrap();
+        std::fs::write(root.join("tasks/README.md"), "# Tasks\n").unwrap();
+        std::fs::write(
+            root.join("issues/2026-01-02_y.md"),
+            "---\nstatus: decided\npaper: 2099_T_p\n---\n# Y\n\nBody.\n\n## Decision\n\n**Ruling (user, 2026-01-03):** fix it\n",
+        )
+        .unwrap();
+        git_in(&root, &["init", "-q"]);
+        for (k, v) in [("user.name", "T"), ("user.email", "t@example.org"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")] {
+            git_in(&root, &["config", k, v]);
+        }
+        git_in(&root, &["add", "-A"]);
+        git_in(&root, &["commit", "-q", "-m", "init"]);
+        root
+    }
+
+    #[tokio::test]
+    async fn make_task_runs_the_generator_on_one_issue_and_selects_the_task() {
+        let root = issue_task_repo("api-make-task");
+        let name = issues::issue_task_name("2026-01-02_y");
+        let (generator, dir) = stub_generator("api-make-task-stub", &format!("created {name}\ngenerated 1 task(s), filed 0 issue(s); commit the new tasks before `run`\n"));
+        let r = || app_with_generator(root.clone(), None, tasks::Launcher::default_cli(), generator.clone());
+        let (st, v) = json_of(call(r(), post_empty("/api/issues/2026-01-02_y/task")).await).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(v, json!({ "results": [{ "name": name, "outcome": "created" }] }));
+        // the generator got the issue path, relative to the repository root it ran in
+        assert_eq!(std::fs::read_to_string(dir.join("args.log")).unwrap().trim(), "--issue issues/2026-01-02_y.md");
+        assert!(root.join(format!("tasks/{name}.md")).is_file());
+        // the task is in the Selection, and the issue reports it
+        let (_, v) = json_of(call(r(), Request::get("/api/tasks").body(Body::empty()).unwrap()).await).await;
+        assert_eq!(v["selection"], json!([name]));
+        let (_, v) = json_of(call(r(), Request::get("/api/issues/2026-01-02_y").body(Body::empty()).unwrap()).await).await;
+        assert_eq!(v["issue"]["task"], json!({ "name": name, "status": "queued" }));
+        let (_, v) = json_of(call(r(), Request::get("/api/issues").body(Body::empty()).unwrap()).await).await;
+        let task_of = |id: &str| v["issues"].as_array().unwrap().iter().find(|i| i["id"] == id).unwrap()["task"].clone();
+        assert_eq!(task_of("2026-01-02_y"), json!({ "name": name, "status": "queued" }));
+        assert!(task_of("2026-01-01_x").is_null());
+        // a second run finds it; the Selection keeps one entry
+        std::fs::write(dir.join("out.txt"), format!("exists {name}\ngenerated 0 task(s), filed 0 issue(s)\n")).unwrap();
+        let (st, v) = json_of(call(r(), post_empty("/api/issues/2026-01-02_y/task")).await).await;
+        assert_eq!((st, &v), (StatusCode::OK, &json!({ "results": [{ "name": name, "outcome": "exists" }] })));
+        assert_eq!(tasks::selection(&root), [name.clone()]);
+        // a skipped issue reports its reason and selects nothing
+        std::fs::write(dir.join("out.txt"), "skipped issue-z-000000: issues/2026-01-01_x.md is not decided\ngenerated 0 task(s), filed 0 issue(s)\n").unwrap();
+        let (st, v) = json_of(call(r(), post_empty("/api/issues/2026-01-01_x/task")).await).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(
+            v,
+            json!({ "results": [{ "name": "issue-z-000000", "outcome": "skipped", "reason": "issues/2026-01-01_x.md is not decided" }] })
+        );
+        assert_eq!(tasks::selection(&root), [name.clone()]);
+        // an unknown issue is a 404 and the generator does not run
+        let runs = std::fs::read_to_string(dir.join("args.log")).unwrap().lines().count();
+        for id in ["nope", "README"] {
+            let (st, _, _) = call(r(), post_empty(&format!("/api/issues/{id}/task"))).await;
+            assert_eq!(st, StatusCode::NOT_FOUND, "{id}");
+        }
+        assert_eq!(std::fs::read_to_string(dir.join("args.log")).unwrap().lines().count(), runs);
+        // nothing was committed
+        assert_eq!(git_in(&root, &["rev-list", "--count", "HEAD"]), "1");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn make_tasks_from_issues_runs_the_bulk_generator() {
+        let root = issue_task_repo("api-make-tasks");
+        std::fs::write(root.join("tasks/old.md"), task_doc("done", "P", 0)).unwrap();
+        let (generator, dir) = stub_generator(
+            "api-make-tasks-stub",
+            "created issue-new-111111\nexists old\nskipped issue-bad-222222: issues/bad.md has no ruling\ngenerated 1 task(s), filed 0 issue(s)\n",
+        );
+        let r = || app_with_generator(root.clone(), None, tasks::Launcher::default_cli(), generator.clone());
+        let (st, v) = json_of(call(r(), post_empty("/api/tasks/from-issues")).await).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(
+            v,
+            json!({ "results": [
+                { "name": "issue-new-111111", "outcome": "created" },
+                { "name": "old", "outcome": "exists" },
+                { "name": "issue-bad-222222", "outcome": "skipped", "reason": "issues/bad.md has no ruling" },
+            ] })
+        );
+        assert_eq!(std::fs::read_to_string(dir.join("args.log")).unwrap().trim(), "--issues");
+        // created and existing tasks are selected, the skipped one is not
+        assert_eq!(tasks::selection(&root), ["issue-new-111111", "old"]);
+        // a generator that fails is an error with its message, and the Selection is kept
+        std::fs::write(dir.join("out.txt"), "error: boom\n").unwrap();
+        std::fs::write(dir.join("code.txt"), "1").unwrap();
+        let (st, v) = json_of(call(r(), post_empty("/api/tasks/from-issues")).await).await;
+        assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(v["error"].as_str().unwrap().contains("error: boom"), "{v}");
+        assert_eq!(tasks::selection(&root), ["issue-new-111111", "old"]);
+        assert_eq!(git_in(&root, &["rev-list", "--count", "HEAD"]), "1");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn mark_done_changes_only_the_status_of_a_decided_issue() {
+        let root = issue_task_repo("api-mark-done");
+        let r = || app(root.clone());
+        let head = git_in(&root, &["rev-parse", "HEAD"]);
+        let before = std::fs::read_to_string(root.join("issues/2026-01-02_y.md")).unwrap();
+        let (st, v) = json_of(call(r(), post_empty("/api/issues/2026-01-02_y/done")).await).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(v["issue"]["status"], "done");
+        assert_eq!(v["issue"]["decision"], "**Ruling (user, 2026-01-03):** fix it");
+        let after = std::fs::read_to_string(root.join("issues/2026-01-02_y.md")).unwrap();
+        assert_eq!(after, before.replacen("status: decided", "status: done", 1));
+        // the working tree changed that one file; nothing is staged or committed
+        assert_eq!(git_in(&root, &["rev-parse", "HEAD"]), head);
+        assert_eq!(git_in(&root, &["diff", "--name-only"]), "issues/2026-01-02_y.md");
+        assert_eq!(git_in(&root, &["diff", "--cached", "--name-only"]), "");
+        // done, open and unknown issues are refused (409, 409, 404) and unchanged
+        let open = std::fs::read_to_string(root.join("issues/2026-01-01_x.md")).unwrap();
+        for (id, want) in [("2026-01-02_y", StatusCode::CONFLICT), ("2026-01-01_x", StatusCode::CONFLICT), ("nope", StatusCode::NOT_FOUND), ("README", StatusCode::NOT_FOUND)] {
+            let (st, _, _) = call(r(), post_empty(&format!("/api/issues/{id}/done"))).await;
+            assert_eq!(st, want, "{id}");
+        }
+        assert_eq!(std::fs::read_to_string(root.join("issues/2026-01-02_y.md")).unwrap(), after);
+        assert_eq!(std::fs::read_to_string(root.join("issues/2026-01-01_x.md")).unwrap(), open);
+        assert_eq!(git_in(&root, &["rev-parse", "HEAD"]), head);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn the_new_post_routes_keep_the_host_and_origin_guard() {
+        let root = issue_task_repo("api-make-guard");
+        let (generator, dir) = stub_generator("api-make-guard-stub", "created issue-g-000000\n");
+        let r = || app_with_generator(root.clone(), None, tasks::Launcher::default_cli(), generator.clone());
+        let before = std::fs::read_to_string(root.join("issues/2026-01-02_y.md")).unwrap();
+        for uri in ["/api/issues/2026-01-02_y/task", "/api/issues/2026-01-02_y/done", "/api/tasks/from-issues"] {
+            for (host, origin) in [("127.0.0.1:7878", "http://evil.example"), ("evil.example:7878", "http://127.0.0.1:7878")] {
+                let req = Request::post(uri).header("host", host).header("origin", origin).body(Body::empty()).unwrap();
+                let (st, _, _) = call(r(), req).await;
+                assert_eq!(st, StatusCode::FORBIDDEN, "{uri} {host} {origin}");
+            }
+        }
+        assert!(!dir.join("args.log").exists());
+        assert_eq!(std::fs::read_to_string(root.join("issues/2026-01-02_y.md")).unwrap(), before);
         let _ = std::fs::remove_dir_all(&root);
     }
 

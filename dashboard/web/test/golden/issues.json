@@ -20,6 +20,7 @@
         "decision": "**Ruling (user, 2099-01-03):** Keep it.",
         "id": "2099-01-02_cited_page",
         "paper": "Mathauthor_2098",
+        "raised_by": null,
         "severity": "warning",
         "status": "decided",
         "task": null,
@@ -30,9 +31,10 @@
         "decision": null,
         "id": "2099-01-03_unmarked",
         "paper": "2095_Nomarkers_paper",
+        "raised_by": "t1",
         "severity": "error",
         "status": "open",
-        "task": "t1",
+        "task": null,
         "title": "Nothing cited"
       },
       {
@@ -40,6 +42,7 @@
         "decision": null,
         "id": "2099-01-04_unknown_paper",
         "paper": "nope",
+        "raised_by": null,
         "severity": "error",
         "status": "open",
         "task": null,
@@ -50,6 +53,7 @@
         "decision": null,
         "id": "2099-01-07_fenced",
         "paper": "2098_Mathauthor_math_paper",
+        "raised_by": null,
         "severity": "error",
         "status": "open",
         "task": null,
@@ -60,6 +64,7 @@
         "decision": null,
         "id": "2099-01-09_page_zero",
         "paper": "Testauthor_2099",
+        "raised_by": null,
         "severity": "error",
         "status": "open",
         "task": null,
@@ -70,9 +75,10 @@
         "decision": null,
         "id": "example_issue",
         "paper": "2099_Testauthor_synthetic_paper",
+        "raised_by": "example_task",
         "severity": "error",
         "status": "open",
-        "task": "example_task",
+        "task": null,
         "title": "Example issue"
       }
     ]
