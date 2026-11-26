@@ -608,6 +608,12 @@ async fn crossref_test(State(st): State<AppState>) -> Response {
     crossref_call(st, "test").await
 }
 
+/// One uncached request to OpenAlex: whether the API key is set and accepted, with its daily budget
+/// (`openalex.py test --json`; never the key).
+async fn openalex_test(State(st): State<AppState>) -> Response {
+    sibling_json(st, "openalex.py", vec!["test".into(), "--json".into()], None).await
+}
+
 /// The tag list with, for each tag, its description and the cards that use it.
 async fn list_tags(State(st): State<AppState>) -> Response {
     let root = st.root.clone();
@@ -1067,6 +1073,7 @@ fn router(
         .route("/api/crossref", get(crossref_status))
         .route("/api/crossref/mailto", put(set_crossref_mailto))
         .route("/api/crossref/test", post(crossref_test))
+        .route("/api/openalex/test", post(openalex_test))
         .fallback(static_handler)
         .with_state(AppState {
             root: Arc::new(root),
@@ -2359,6 +2366,24 @@ flash = \"only\"
         assert_eq!(v["args"][0], "test");
         let (st, _) = send(&root, "PUT", "/api/crossref/mailto", Some(json!({ "value": "a@b.org", "x": 1 }))).await;
         assert!(st.is_client_error());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn openalex_test_runs_openalex_py_and_returns_its_json() {
+        let root = authors_fixture("api-openalex");
+        // a stand-in for openalex.py: it echoes its arguments (the real one asks the keyring and the network)
+        std::fs::write(
+            root.join("tools/base/openalex.py"),
+            "import sys, json
+print(json.dumps({'args': sys.argv[1:], 'ok': True, 'state': 'accepted'}))
+",
+        )
+        .unwrap();
+        let (st, v) = send(&root, "POST", "/api/openalex/test", None).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(v["args"], json!(["test", "--json"]));
+        assert_eq!(v["state"], "accepted");
         let _ = std::fs::remove_dir_all(&root);
     }
 

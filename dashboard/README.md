@@ -236,6 +236,14 @@ so the script reads the settings file this server edits; no response holds the k
   status, rate_limit, interval, concurrency, key_rejected, message}`, where `pool` is Crossref's `x-api-pool` header and
   `ok` means its leading word is the expected pool.
 
+The **Test connection** button also tests OpenAlex, and shows one result line per service:
+
+- `POST /api/openalex/test`: `openalex.py test --json`. It sends one uncached request and returns `{ok, state, key_set,
+  key_source, status, budget_usd, remaining_usd, resets_at, message}`. With a key it asks `/rate-limit`: `state` is
+  `accepted` (200, with the key's daily budget) or `rejected` (401). Without one it asks `/works` unauthenticated:
+  `no_key`, with the free budget OpenAlex shares among the clients of this IP address. Anything else is `failed`. `ok`
+  is true only for `accepted`; no response holds the key.
+
 ## Search
 
 The search runs from the Library's search box. At startup the server indexes `papers/*/*.lite.md` (including `*.si.lite.md`),
