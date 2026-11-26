@@ -76,7 +76,7 @@ The required `added:` field of a card (YYYY-MM-DD): the day the paper entered th
 _Avoid_: date, import date
 
 **Machine settings**:
-The tracked file `env/<COMPUTERNAME>/settings.toml` holding one desktop's PDF store path, PdfCraft executable path and default OCR cap; read by every tool, edited in the Dashboard's Settings view.
+The tracked file `env/<COMPUTERNAME>/settings.toml` holding one desktop's PDF store path, PdfCraft executable path, default OCR cap and Contact e-mail; read by every tool, edited in the Dashboard's Settings view.
 _Avoid_: config, env file, environment variable
 
 **Severity**:
@@ -116,5 +116,13 @@ The Mobile Dashboard's on-phone copy of the tracked files of `main` at one commi
 _Avoid_: cache, offline copy, mirror
 
 **API key**:
-A per-machine secret for an outside service (the OpenAlex API key, the Crossref Plus token, the Mistral key), stored in the OS keyring or an environment variable and never in a file of the repository; the Settings view shows only whether it is set.
+A per-machine secret for an outside service (the OpenAlex API key, the Crossref Metadata Plus API key, the Mistral key), stored in the OS keyring or an environment variable and never in a file of the repository; the Settings view shows only whether it is set.
 _Avoid_: token, secret, credential (in prose about this base)
+
+**Crossref pool**:
+One of the three tiers of the Crossref REST API (Public, Polite, Metadata Plus), which serve the same metadata at different rate limits; the base uses Metadata Plus when the Crossref API key is set, else Polite when a Contact e-mail is set, else Public.
+_Avoid_: tier, plan, access level
+
+**Contact e-mail**:
+The address sent to Crossref as the `mailto` query parameter to use the free Polite pool, with no account; `crossref_mailto` in the Machine settings, overridden by the `CROSSREF_MAILTO` environment variable. Not an API key: not secret, shown in the Settings view.
+_Avoid_: mailto (the parameter's name), polite e-mail, user e-mail

@@ -88,11 +88,17 @@ Done when every selected PDF is either converted or listed as failed.
 ## 4. Identify and deduplicate
 
 For each new or backfilled paper, find its DOI: first in `assets/ocr.json` /
-the first page of the `.lite.md`, else from Crossref by title
-(`https://api.crossref.org/works?query.bibliographic=<title>&rows=3`, accept only
-an exact title match). Fetch its BibTeX with
-`curl -sL -H "Accept: application/x-bibtex" https://doi.org/<DOI>`; it is only a
-source for the card's frontmatter (step 6), never pasted into `library.bib`.
+the first page of the `.lite.md`, else from Crossref by title with
+`python tools/base/crossref.py search "<title>"` (3 candidates as JSON; accept only
+an exact title match). `python tools/base/crossref.py work <DOI>` gives its
+journal, volume, issue, pages, publisher and URL, and
+`python tools/base/crossref.py bibtex <DOI>` its BibTeX; both are only a source
+for the card's frontmatter (step 6), never pasted into `library.bib`. The script
+is the base's one Crossref client (this machine's Contact e-mail or Metadata Plus
+key, backoff, 30-day cache). When it exits 3 the DOI is not on Crossref (a DataCite
+DOI): only then ask doi.org, with
+`curl -sL -H "Accept: application/x-bibtex" https://doi.org/<DOI>` (headless: WebFetch
+on `https://doi.org/<DOI>`, which reads the landing page).
 
 Search the `doi:` lines of `papers/*/card.md` and `library.bib` for the DOI.
 Already present → the PDF is a duplicate: move its new folder out of the base,
@@ -286,8 +292,10 @@ differences:
 - **Store** (steps 5 and 9.2): `python tools/base/ingest.py store <folder>` (`--si` for a
   supplement) moves the PDF and copies the OCR JSON, never overwriting; its output names any
   conflict, which goes into the card's `## OCR caveats`.
-- **DOI BibTeX** (step 4): fetch `https://doi.org/<DOI>` and the Crossref search with WebFetch;
-  curl is not available.
+- **DOI, BibTeX** (step 4): run `python tools/base/crossref.py search "<title>"`,
+  `python tools/base/crossref.py work <DOI>` and `python tools/base/crossref.py bibtex <DOI>` as
+  written (the allowed rules); WebFetch reaches only `https://doi.org/<DOI>`, for a DOI the script
+  reports not on Crossref (exit 3). curl is not available.
 - **Ambiguous topic** (step 6): pick the more likely topic, write the card, and file an open
   issue by writing `issues/<YYYY-MM-DD>_<slug>.md` by hand (format: `issues/README.md`,
   `status: open`, `paper: <Key>`), saying which topic was chosen and why it is doubtful.

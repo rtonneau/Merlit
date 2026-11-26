@@ -274,6 +274,9 @@ PDF and a copy of `assets/ocr.json` to the PDF store, writes the `card.md`
 (`topic:` decided from the title and abstract), runs `build.py index` and
 `build.py bib`, and ends with `tools/base/check.py`.
 Conversion costs Mistral credits, so run it only when the user asks for ingestion.
+Crossref lookups (a DOI from a title, a DOI's metadata or BibTeX) go through
+`python tools/base/crossref.py search|work|bibtex`, never WebFetch or curl to api.crossref.org;
+doi.org is asked only for a DOI the script reports not on Crossref (exit 3).
 
 Conversion scripts, in `tools/ocr/` (this repository's own copy; see `tools/ocr/README.md`):
 
@@ -330,16 +333,23 @@ one per paper. Format and rules: the `tools/base/authors.py` docstring.
 - `check.py` fails on malformed TOML, an unknown field, a name that is not normalised, an ORCID
   with a wrong form or checksum, an unknown source or a malformed e-mail. An entry no card uses
   is only a warning.
-- `python tools/base/authors.py fetch [--author NAME] [--json]` proposes ORCID, affiliation and
-  full name from OpenAlex and Crossref, looked up by each card's DOI (only the DOI and the API keys
-  below are sent). It writes nothing: a Crossref ORCID wins over an OpenAlex one, the affiliation comes from the
+- `python tools/base/authors.py fetch [--author NAME] [--json] [--no-cache]` proposes ORCID, affiliation and
+  full name from OpenAlex and Crossref, looked up by each card's DOI (only the DOI, the API keys and the
+  Contact e-mail below are sent). It writes nothing: a Crossref ORCID wins over an OpenAlex one, the affiliation comes from the
   author's most recent paper, and different ORCIDs for one name are reported as a conflict.
   OpenAlex ORCIDs can come from automatic matching, so check one before relying on it.
-- API keys (ADR 0005): an OpenAlex API key and a Crossref Plus token, both optional, live in the OS
+- API keys (ADR 0005): an OpenAlex API key and a Crossref Metadata Plus API key, both optional, live in the OS
   keyring (or the `OPENALEX_API_KEY` / `CROSSREF_PLUS_TOKEN` environment variables), never in a file of
   the repository. Set them in the Dashboard Settings view or with `python tools/base/apikeys.py set
   openalex|crossref` (the value is read from stdin); `apikeys.py status` shows which are set. Without
-  them `fetch` warns and runs unauthenticated.
+  the OpenAlex key `fetch` warns and asks OpenAlex unauthenticated.
+- Crossref (every request goes through `tools/base/crossref.py`): its pool is Metadata Plus with the
+  Crossref API key (header `crossref-api-key: Bearer <key>`), else the free Polite pool with a Contact
+  e-mail (no account; `crossref_mailto` in the machine settings, ADR 0006, or the `CROSSREF_MAILTO`
+  environment variable), else Public. All three serve the same metadata; Plus is never required. A
+  rejected key (HTTP 401) warns once and falls back. Answers are cached 30 days in `.scratch/cache/crossref/`.
+  `python tools/base/crossref.py status` shows the pool, `crossref.py test` checks it against Crossref's
+  `x-api-pool` header.
 - The Dashboard Authors view edits entries, renames or merges names (rewriting the cards'
   `authors:` lines) and reviews fetch proposals before writing them.
 

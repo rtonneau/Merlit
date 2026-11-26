@@ -105,7 +105,7 @@ def test_cli_set_reads_stdin_and_prints_status(kr, capsys):
     assert apikeys.main(["set", "crossref"], stdin=io.StringIO("tok-1\n")) == 0
     assert kr.store[("crossref", "api_key")] == "tok-1"
     out = capsys.readouterr().out
-    assert json.loads(out) == {"label": "Crossref Plus token", "env": "CROSSREF_PLUS_TOKEN", "set": True,
+    assert json.loads(out) == {"label": "Crossref Metadata Plus API key", "env": "CROSSREF_PLUS_TOKEN", "set": True,
                                "source": "keyring"}
     assert "tok-1" not in out
 

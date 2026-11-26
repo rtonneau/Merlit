@@ -36,6 +36,10 @@ pub struct Settings {
     /// The "Open with" entry used last: "pdfcraft", "system" or a viewer's name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_viewer: Option<String>,
+    /// The Contact e-mail sent to Crossref as `mailto` for its free Polite pool (ADR 0006); not a secret.
+    /// `CROSSREF_MAILTO` overrides it (read by tools/base/crossref.py).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crossref_mailto: Option<String>,
 }
 
 /// A PDF viewer the user added: shown under `name`, started as `exe <pdf>`.
@@ -71,6 +75,9 @@ impl Settings {
     }
     pub fn last_viewer(&self) -> Option<&str> {
         Self::text(&self.last_viewer)
+    }
+    pub fn crossref_mailto(&self) -> Option<&str> {
+        Self::text(&self.crossref_mailto)
     }
 }
 
@@ -135,6 +142,11 @@ pub fn validate(s: &Settings) -> Vec<(&'static str, String)> {
             out.push(("theme", format!("{theme} is not one of system, light, dark")));
         }
     }
+    if let Some(mailto) = s.crossref_mailto() {
+        if crate::authors::check_email(mailto).is_err() {
+            out.push(("crossref_mailto", format!("{mailto} is not an e-mail address of the form local@domain.tld")));
+        }
+    }
     out
 }
 
@@ -153,6 +165,7 @@ pub fn save(root: &Path, machine: &str, s: &Settings) -> Result<(), String> {
             .filter(|v| !v.name.is_empty() || !v.exe.is_empty())
             .collect(),
         last_viewer: Settings::text(&s.last_viewer).map(String::from),
+        crossref_mailto: Settings::text(&s.crossref_mailto).map(String::from),
     };
     let p = path(root, machine);
     let dir = p.parent().expect("settings path has a parent");
@@ -189,6 +202,7 @@ mod tests {
             theme: Some("dark".into()),
             viewers: vec![Viewer { name: " Acrobat ".into(), exe: r"C:\A\acro.exe".into() }],
             last_viewer: Some("Acrobat".into()),
+            crossref_mailto: Some(" me+lit@example.org ".into()),
         };
         save(&root, "PC", &s).unwrap();
         let back = load(&root, "PC").unwrap();
@@ -203,8 +217,23 @@ mod tests {
         assert_eq!(back.theme(), Some("dark"));
         assert_eq!(back.viewers, vec![Viewer { name: "Acrobat".into(), exe: r"C:\A\acro.exe".into() }]);
         assert_eq!(back.last_viewer(), Some("Acrobat"));
+        assert_eq!(back.crossref_mailto.as_deref(), Some("me+lit@example.org"));
         assert!(root.join("env/PC/settings.toml").is_file());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn crossref_mailto_is_optional_and_must_be_an_address() {
+        let mut s = Settings::default();
+        assert!(!toml::to_string(&s).unwrap().contains("crossref_mailto"));
+        for ok in ["me@example.org", "a+b@x.co.uk", "  "] {
+            s.crossref_mailto = Some(ok.into());
+            assert!(validate(&s).is_empty(), "{ok}");
+        }
+        for bad in ["me", "me@example", "me@.org", "a b@x.org", "a@b@x.org"] {
+            s.crossref_mailto = Some(bad.into());
+            assert_eq!(validate(&s)[0].0, "crossref_mailto", "{bad}");
+        }
     }
 
     #[test]
