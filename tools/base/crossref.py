@@ -38,7 +38,8 @@ Usage:
     python tools/base/crossref.py work <DOI> [--full]        the work's metadata as JSON (trimmed unless --full)
     python tools/base/crossref.py search <title> [--rows N]  candidate works for a title (default 3 rows)
     python tools/base/crossref.py bibtex <DOI>               the work's BibTeX
-Every command takes --no-cache and --root ROOT (default: this repository). Exit 0 ok, 1 error,
+Every command takes --no-cache, --root ROOT (default: this repository) and --machine NAME (whose
+machine settings to read; default: this computer, as settings.py). Exit 0 ok, 1 error,
 2 usage error, 3 the DOI is not on Crossref (try https://doi.org/<DOI>: DataCite DOIs are not on
 Crossref). `test` exits 1 when its report is not ok, except with --json, which always prints it.
 """
@@ -128,7 +129,7 @@ class Access:
         return f"Access(mode={self.mode!r}, mailto_source={self.mailto_source!r}, key_source={self.key_source!r})"
 
 
-def contact_email(root=REPO_ROOT, warn=None):
+def contact_email(root=REPO_ROOT, warn=None, machine=None):
     """(address, source) of the Contact e-mail: CROSSREF_MAILTO ("env"), else `crossref_mailto` of the
     machine settings ("settings"); ("", None) when neither holds a usable address. A malformed value is
     reported to `warn` (without repeating it) and the next source is tried."""
@@ -140,19 +141,19 @@ def contact_email(root=REPO_ROOT, warn=None):
         warn(f"WARNING the {MAILTO_ENV} environment variable is not an e-mail address of the form "
              "local@domain.tld: ignored")
     try:
-        value = str(settings_mod.load(root).get(MAILTO_SETTING) or "").strip()
+        value = str(settings_mod.load(root, machine).get(MAILTO_SETTING) or "").strip()
     except settings_mod.SettingsError as e:
         warn(f"WARNING {e}: no Contact e-mail from the machine settings")
         value = ""
     if value:
         if EMAIL_RE.fullmatch(value):
             return value, "settings"
-        warn(f"WARNING `{MAILTO_SETTING}` in {settings_mod.settings_path(root)} is not an e-mail address "
+        warn(f"WARNING `{MAILTO_SETTING}` in {settings_mod.settings_path(root, machine)} is not an e-mail address "
              "of the form local@domain.tld: ignored")
     return "", None
 
 
-def access(root=REPO_ROOT, warn=None):
+def access(root=REPO_ROOT, warn=None, machine=None):
     """The Access this machine is set up for: key from apikeys.lookup (environment, then keyring), Contact
     e-mail from contact_email. Warnings go to `warn` (default stderr) and are kept in `.warnings`."""
     notes = []
@@ -162,7 +163,7 @@ def access(root=REPO_ROOT, warn=None):
         (warn or _stderr)(message)
 
     key, key_source = apikeys.lookup(KEY_NAME)
-    mailto, mailto_source = contact_email(root, collect)
+    mailto, mailto_source = contact_email(root, collect, machine)
     return Access(key, key_source, mailto, mailto_source, notes)
 
 
@@ -513,6 +514,7 @@ def main(argv=None, client_factory=None):
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--no-cache", action="store_true", help="do not read or write the response cache")
     common.add_argument("--root", default=str(REPO_ROOT), help="the repository root (machine settings, cache)")
+    common.add_argument("--machine", default=None, help="whose machine settings to read (default: this computer)")
     parser = argparse.ArgumentParser(description="Crossref REST API access of the base (polite pool, cache).")
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("status", parents=[common], help="the pool in use, the Contact e-mail, the key's source")
@@ -534,10 +536,13 @@ def main(argv=None, client_factory=None):
         sys.stdout.reconfigure(encoding="utf-8")
     root = Path(args.root)
     if args.command == "status":
-        st = access(root).status()
+        st = access(root, machine=args.machine).status()
         print(json.dumps(st, ensure_ascii=False) if args.json else _status_text(st))
         return 0
-    client = (client_factory or Client)(root, cache=not args.no_cache)
+    if client_factory is None:
+        client = Client(root, config=access(root, machine=args.machine), cache=not args.no_cache)
+    else:
+        client = client_factory(root, cache=not args.no_cache)
     try:
         if args.command == "test":
             report = client.test()

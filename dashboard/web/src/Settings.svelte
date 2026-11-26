@@ -64,10 +64,70 @@
         : await keyCall('PUT', `/api/keys/${name}`, { value: keyInput[name] ?? '' });
       keys = { ...keys, [name]: d };
       keyInput = { ...keyInput, [name]: '' };
+      if (name === 'crossref') loadCrossref(); // the key decides the Crossref pool
     } catch (e) {
       keyError = { ...keyError, [name]: String(e.message || e) };
     } finally {
       keyBusy = '';
+    }
+  }
+
+  // Crossref access (tools/base/crossref.py): the pool is Metadata Plus with the API key, else Polite with a
+  // Contact e-mail (crossref_mailto in the machine settings, ADR 0006), else Public.
+  const POOL_TEXT = {
+    plus: 'Metadata Plus: the paid API key is sent with each request.',
+    polite: 'Polite: the Contact e-mail is sent with each request (free, no account).',
+    public: 'Public: no e-mail, no key. Set a Contact e-mail for the free Polite pool.',
+  };
+  let crossref = $state(null); // { mode, label, mailto, mailto_source, mailto_env, key_set, key_source, key_env, warnings }
+  let crossrefFailure = $state('');
+  let mailtoInput = $state('');
+  let mailtoBusy = $state(false);
+  let mailtoError = $state('');
+  let testBusy = $state(false);
+  let testReport = $state(null); // { ok, mode, label, pool, status, rate_limit, interval, concurrency, key_rejected, message }
+  let testError = $state('');
+
+  function showCrossref(d) {
+    crossref = d;
+    mailtoInput = d.mailto_source === 'settings' ? d.mailto : '';
+  }
+
+  function loadCrossref() {
+    crossrefFailure = '';
+    keyCall('GET', '/api/crossref')
+      .then(showCrossref)
+      .catch((e) => (crossrefFailure = String(e.message || e)));
+  }
+
+  $effect(() => {
+    loadCrossref();
+  });
+
+  async function saveMailto(clear) {
+    if (clear && !confirm('Remove the Contact e-mail? Crossref is then asked through its Public pool.')) return;
+    mailtoBusy = true;
+    mailtoError = '';
+    testReport = null;
+    try {
+      showCrossref(await keyCall('PUT', '/api/crossref/mailto', { value: clear ? '' : mailtoInput }));
+    } catch (e) {
+      mailtoError = String(e.message || e);
+    } finally {
+      mailtoBusy = false;
+    }
+  }
+
+  async function testConnection() {
+    testBusy = true;
+    testError = '';
+    testReport = null;
+    try {
+      testReport = await keyCall('POST', '/api/crossref/test');
+    } catch (e) {
+      testError = String(e.message || e);
+    } finally {
+      testBusy = false;
     }
   }
 
@@ -172,40 +232,112 @@
     </div>
   </div>
 
+  {#snippet keyField(name, label)}
+    {@const k = keys[name]}
+    <div class="flex flex-col gap-1.5">
+      <span class="font-medium text-slate-800 dark:text-slate-100">
+        {label ?? k.label}
+        {#if k.set}<span class="ok ml-2 font-normal">set ({k.source === 'env' ? `env var ${k.env}` : 'keyring'})</span>
+        {:else}<span class="ml-2 font-normal text-slate-500">not set</span>{/if}
+      </span>
+      {#if k.source === 'env'}
+        <small>Set by the environment variable <code>{k.env}</code>; unset it to manage the key here.</small>
+      {:else}
+        <div class="flex gap-2">
+          <input type="password" class="w-full font-mono" autocomplete="off" bind:value={keyInput[name]}
+            placeholder={k.set ? 'paste a new key to replace it' : 'paste the key'} />
+          <button class="btn shrink-0" disabled={keyBusy === name || !(keyInput[name] ?? '').trim()}
+            onclick={() => changeKey(name, false)}>{k.set ? 'Replace' : 'Save'}</button>
+          {#if k.set}
+            <button class="btn shrink-0" disabled={keyBusy === name} onclick={() => changeKey(name, true)}>Clear</button>
+          {/if}
+        </div>
+      {/if}
+      {#if keyError[name]}<p class="err">{keyError[name]}</p>{/if}
+    </div>
+  {/snippet}
+
   <div class="card mt-6 max-w-3xl p-6">
+    <h2 class="m-0 mb-2">External services</h2>
     <p class="mb-5 text-slate-600 dark:text-slate-300">
-      API keys, used by the Authors view's fetch. They are kept in this desktop's OS keyring, never in a file
-      of the repository; a key set by an environment variable is shown read-only. Both are optional.
+      What the Authors view's fetch and the paper ingestion send to OpenAlex and Crossref; all of it is optional.
+      API keys are kept in this desktop's OS keyring, never in a file of the repository; a value set by an
+      environment variable is shown read-only.
     </p>
     {#if keysFailure}
       <p class="err">Cannot load the API keys: {keysFailure}</p>
     {:else if !keys}
       <p>Loading...</p>
     {:else}
-      <div class="flex flex-col gap-5">
-        {#each Object.entries(keys) as [name, k] (name)}
-          <div class="flex flex-col gap-1.5">
-            <span class="font-medium text-slate-800 dark:text-slate-100">
-              {k.label}
-              {#if k.set}<span class="ok ml-2 font-normal">set ({k.source === 'env' ? `env var ${k.env}` : 'keyring'})</span>
-              {:else}<span class="ml-2 font-normal text-slate-500">not set</span>{/if}
-            </span>
-            {#if k.source === 'env'}
-              <small>Set by the environment variable <code>{k.env}</code>; unset it to manage the key here.</small>
-            {:else}
-              <div class="flex gap-2">
-                <input type="password" class="w-full font-mono" autocomplete="off" bind:value={keyInput[name]}
-                  placeholder={k.set ? 'paste a new key to replace it' : 'paste the key'} />
-                <button class="btn shrink-0" disabled={keyBusy === name || !(keyInput[name] ?? '').trim()}
-                  onclick={() => changeKey(name, false)}>{k.set ? 'Replace' : 'Save'}</button>
-                {#if k.set}
-                  <button class="btn shrink-0" disabled={keyBusy === name} onclick={() => changeKey(name, true)}>Clear</button>
-                {/if}
-              </div>
-            {/if}
-            {#if keyError[name]}<p class="err">{keyError[name]}</p>{/if}
+      <div class="flex flex-col gap-6">
+        {#if keys.openalex}
+          <div class="flex flex-col gap-3">
+            <h3 class="m-0 text-sm font-semibold text-slate-700 dark:text-slate-200">OpenAlex</h3>
+            {@render keyField('openalex')}
           </div>
-        {/each}
+        {/if}
+        <div class="flex flex-col gap-3">
+          <h3 class="m-0 flex items-center gap-2 text-sm font-semibold text-slate-700 dark:text-slate-200">
+            Crossref
+            {#if crossref}<span class="badge" title="The pool Crossref is asked through">{crossref.label} pool</span>{/if}
+          </h3>
+          <small>
+            Crossref serves the same metadata from three pools that differ only in their rate limits.
+            <strong>Polite</strong> access is free and needs no account: set a contact e-mail, which Crossref receives
+            with each request. <strong>Metadata Plus</strong> is a paid subscription, used when its API key is set;
+            it is never required. With neither, requests use the <strong>Public</strong> pool.
+          </small>
+          {#if crossrefFailure}
+            <p class="err">Cannot load the Crossref access: {crossrefFailure}</p>
+          {:else if crossref}
+            <p class="m-0 text-sm text-slate-600 dark:text-slate-300">In use: {POOL_TEXT[crossref.mode]}</p>
+            {#each crossref.warnings ?? [] as w}<p class="err">{w}</p>{/each}
+            <div class="flex flex-col gap-1.5">
+              <span class="font-medium text-slate-800 dark:text-slate-100">
+                Contact e-mail
+                {#if crossref.mailto}<span class="ok ml-2 font-normal">set ({crossref.mailto_source === 'env' ? `env var ${crossref.mailto_env}` : 'machine settings'})</span>
+                {:else}<span class="ml-2 font-normal text-slate-500">not set</span>{/if}
+              </span>
+              {#if crossref.mailto_source === 'env'}
+                <small>
+                  <code>{crossref.mailto}</code>, set by the environment variable <code>{crossref.mailto_env}</code>;
+                  unset it to manage the e-mail here.
+                </small>
+              {:else}
+                <div class="flex gap-2">
+                  <input type="email" class="w-full" autocomplete="email" bind:value={mailtoInput} placeholder="you@example.org" />
+                  <button class="btn shrink-0"
+                    disabled={mailtoBusy || !mailtoInput.trim() || mailtoInput.trim() === (crossref.mailto ?? '')}
+                    onclick={() => saveMailto(false)}>Save</button>
+                  {#if crossref.mailto}
+                    <button class="btn shrink-0" disabled={mailtoBusy} onclick={() => saveMailto(true)}>Clear</button>
+                  {/if}
+                </div>
+                <small>Saved as <code>crossref_mailto</code> in <code>{view.file}</code> (tracked; ADR 0006): it is not a secret.</small>
+              {/if}
+              {#if mailtoError}<p class="err">{mailtoError}</p>{/if}
+            </div>
+          {/if}
+          {#if keys.crossref}{@render keyField('crossref', 'Metadata Plus API key (optional, paid)')}{/if}
+          <div class="flex flex-col gap-1.5">
+            <div class="flex items-center gap-3">
+              <button class="btn w-fit" disabled={testBusy || !crossref} onclick={testConnection}>
+                {testBusy ? 'Testing...' : 'Test connection'}
+              </button>
+              <small>One request to Crossref; its <code>x-api-pool</code> header names the pool that answered.</small>
+            </div>
+            {#if testError}<p class="err">Test failed: {testError}</p>{/if}
+            {#if testReport}
+              <p class="{testReport.ok ? 'ok' : 'err'} m-0">{testReport.message}</p>
+              {#if testReport.rate_limit || testReport.concurrency}
+                <small>
+                  Rate limit {testReport.rate_limit ?? '?'} requests per {testReport.interval ?? '?'},
+                  {testReport.concurrency ?? '?'} at a time{testReport.status && testReport.status !== 200 ? ` (HTTP ${testReport.status})` : ''}.
+                </small>
+              {/if}
+            {/if}
+          </div>
+        </div>
       </div>
     {/if}
   </div>

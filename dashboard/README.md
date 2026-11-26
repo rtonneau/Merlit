@@ -192,7 +192,8 @@ saves a ruling: `status: open` becomes `decided` and a `## Decision` section is 
 
 `env/<MACHINE>/settings.toml` (MACHINE = `COMPUTERNAME` upper-cased; one tracked file per desktop, ADR 0002)
 holds `pdf_store`, `pdfcraft_exe`, `default_ocr_cap`, `ingest_budget_usd` (USD per PDF for an Ingest run's agent, default 3, 0 < x ≤ 100), the optional `theme` (`system` | `light` | `dark`; absent means
-`system`), `viewers` (extra "Open with" entries, `[[viewers]]` tables with `name` and `exe`) and `last_viewer`. It is read on every request, so an edit applies without
+`system`), `viewers` (extra "Open with" entries, `[[viewers]]` tables with `name` and `exe`), `last_viewer` and
+`crossref_mailto` (the Crossref Contact e-mail, below). It is read on every request, so an edit applies without
 a restart. The Settings view (gear icon) edits it; nothing is committed.
 
 - `GET /api/settings` (`machine`, `file`, `settings`, `problems` per field, `default_pdfcraft`).
@@ -200,20 +201,40 @@ a restart. The Settings view (gear icon) edits it; nothing is committed.
   that is not a folder with `papers/`, a PdfCraft path that is not a file, or a `theme` other than `system`, `light` or
   `dark`, or a viewer with no name, a built-in name (`pdfcraft`, `system`), a duplicate name or an `exe` that is not a
   file, is refused (422) and nothing is written. The PUT replaces the whole file, so a client must send `theme` and
-  `viewers` back (the Settings view does); a PUT without `last_viewer` keeps the stored one.
+  `viewers` back (the Settings view does); a PUT without `last_viewer` or `crossref_mailto` keeps the stored one, and a
+  malformed `crossref_mailto` is refused (422).
 
-### API keys
+### External services
 
-The Settings view's second card holds the API keys the Authors view's fetch sends: the OpenAlex API key and the
-Crossref Plus token, both optional. They are kept in the OS keyring by `tools/base/apikeys.py`, never in
-`settings.toml`, which is tracked (ADR 0005). The `OPENALEX_API_KEY` or `CROSSREF_PLUS_TOKEN` environment variable
-overrides the keyring, and a key that comes from one is shown read-only. The server runs `apikeys.py` and never
-returns a key value. A value goes to the script on stdin, never on its command line, and error texts are redacted.
+The Settings view's second card, **External services**, holds what the Authors view's fetch and the paper
+ingestion send to OpenAlex and Crossref, all of it optional.
+
+API keys: the OpenAlex API key and the Crossref Metadata Plus API key. They are kept in the OS keyring by
+`tools/base/apikeys.py`, never in `settings.toml`, which is tracked (ADR 0005). The `OPENALEX_API_KEY` or
+`CROSSREF_PLUS_TOKEN` environment variable overrides the keyring, and a key that comes from one is shown read-only.
+The server runs `apikeys.py` and never returns a key value. A value goes to the script on stdin, never on its
+command line, and error texts are redacted.
 
 - `GET /api/keys`: `{name: {label, env, set, source}}` for `openalex` and `crossref` (`source` is `env`, `keyring` or null).
 - `PUT /api/keys/{name}` with `{"value": "..."}`: stores the key and returns its status. An empty value is 422 and an
   unknown name is 404.
 - `DELETE /api/keys/{name}`: removes the key from the keyring and returns its status.
+
+Crossref: every Crossref request of the base goes through `tools/base/crossref.py`, which picks the pool from what is
+set. With the Metadata Plus key it uses **Metadata Plus** (paid). Otherwise, with a Contact e-mail, it uses **Polite**,
+which is free and needs no account. With neither it uses **Public**. All three serve the same metadata. The Contact
+e-mail is `crossref_mailto` in the machine settings (ADR 0006: tracked, not a secret); the `CROSSREF_MAILTO`
+environment variable overrides it and is then shown read-only. The card shows the pool in use, the e-mail, the Plus
+key control and a **Test connection** button. The routes run `crossref.py --json --root <root> --machine <machine>`,
+so the script reads the settings file this server edits; no response holds the key.
+
+- `GET /api/crossref`: `crossref.py status`, i.e. `{mode, label, mailto, mailto_source, mailto_env, key_set,
+  key_source, key_env, warnings}` (`mode` is `plus`, `polite` or `public`; `mailto_source` is `env`, `settings` or null).
+- `PUT /api/crossref/mailto` with `{"value": "..."}`: saves the Contact e-mail (an empty value removes it) and returns
+  the new status. An address not shaped `local@domain.tld` is 422 and nothing is written.
+- `POST /api/crossref/test`: `crossref.py test`. It sends one uncached request and returns `{mode, expected, pool, ok,
+  status, rate_limit, interval, concurrency, key_rejected, message}`, where `pool` is Crossref's `x-api-pool` header and
+  `ok` means its leading word is the expected pool.
 
 ## Search
 

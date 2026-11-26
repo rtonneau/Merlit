@@ -460,6 +460,16 @@ def test_cli_status_json(root, capsys):
     assert code == 0 and st["mode"] == "polite" and st["mailto_source"] == "settings"
 
 
+def test_cli_machine_names_the_settings_file(root, capsys):
+    d = root / "env" / "OTHER-PC"
+    d.mkdir(parents=True)
+    (d / "settings.toml").write_text('crossref_mailto = "other@example.org"\n', encoding="utf-8")
+    code, out, _, _ = run_cli(root, ["status", "--json", "--machine", "OTHER-PC"], capsys=capsys)
+    assert code == 0 and json.loads(out)["mailto"] == "other@example.org"
+    code, out, _, _ = run_cli(root, ["status", "--json"], capsys=capsys)  # this computer (TESTPC): none
+    assert json.loads(out)["mailto"] is None
+
+
 def test_cli_status_text_without_anything(root, capsys):
     code, out, _, _ = run_cli(root, ["status"], capsys=capsys)
     assert code == 0 and "Crossref pool: Public" in out and "not set" in out

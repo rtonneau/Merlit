@@ -493,14 +493,20 @@ const API_KEYS: [&str; 2] = ["openalex", "crossref"];
 /// Run `apikeys.py <args>` (with `input` on stdin when given) and return its JSON; an error text
 /// never holds `input`.
 async fn apikeys_call(st: AppState, args: Vec<String>, input: Option<String>) -> Response {
+    sibling_json(st, "apikeys.py", args, input).await
+}
+
+/// Run the sibling script `name` of build.py with `args` (and `input` on stdin when given) and return
+/// the JSON it prints; an error text never holds `input`.
+async fn sibling_json(st: AppState, name: &'static str, args: Vec<String>, input: Option<String>) -> Response {
     let secret = input.clone();
     let res = tokio::task::spawn_blocking(move || {
         let b = builder_of(&st);
         let out = match &input {
-            Some(v) => b.run_sibling_input("apikeys.py", &st.root, &args, v),
-            None => b.run_sibling("apikeys.py", &st.root, &args),
+            Some(v) => b.run_sibling_input(name, &st.root, &args, v),
+            None => b.run_sibling(name, &st.root, &args),
         }?;
-        serde_json::from_str::<Value>(&out).map_err(|e| format!("apikeys.py printed no JSON: {e}"))
+        serde_json::from_str::<Value>(&out).map_err(|e| format!("{name} printed no JSON: {e}"))
     })
     .await;
     let redact = |m: String| match secret.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -543,6 +549,63 @@ async fn clear_key(State(st): State<AppState>, UrlPath(name): UrlPath<String>) -
         return error(StatusCode::NOT_FOUND, format!("unknown API key {name}"));
     }
     apikeys_call(st, vec!["clear".into(), name], None).await
+}
+
+// ---- Crossref (tools/base/crossref.py owns the pool rule; ADR 0005, ADR 0006) ----
+
+/// Run `crossref.py <command> --json --root <root> --machine <machine>` (the settings file this app
+/// edits) and return its JSON.
+async fn crossref_call(st: AppState, command: &str) -> Response {
+    let args = vec![
+        command.to_string(),
+        "--json".into(),
+        "--root".into(),
+        st.root.display().to_string(),
+        "--machine".into(),
+        st.machine.to_string(),
+    ];
+    sibling_json(st, "crossref.py", args, None).await
+}
+
+/// The Crossref pool in use, the Contact e-mail and its source, whether the Metadata Plus key is set
+/// (`crossref.py status --json`; never the key).
+async fn crossref_status(State(st): State<AppState>) -> Response {
+    crossref_call(st, "status").await
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MailtoBody {
+    value: String,
+}
+
+/// Save (or, with an empty value, remove) the Contact e-mail, `crossref_mailto` of the machine
+/// settings, and return the new Crossref status; a malformed address is refused (422, nothing written).
+async fn set_crossref_mailto(State(st): State<AppState>, Json(body): Json<MailtoBody>) -> Response {
+    let value = body.value.trim().to_string();
+    if !value.is_empty() {
+        if let Err(m) = authors::check_email(&value) {
+            return error(StatusCode::UNPROCESSABLE_ENTITY, m);
+        }
+    }
+    {
+        let _guard = st.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut s = match settings::load(&st.root, &st.machine) {
+            Ok(s) => s,
+            Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e),
+        };
+        s.crossref_mailto = (!value.is_empty()).then_some(value);
+        if let Err(e) = settings::save(&st.root, &st.machine, &s) {
+            return error(StatusCode::INTERNAL_SERVER_ERROR, e);
+        }
+    }
+    crossref_call(st, "status").await
+}
+
+/// One uncached request to Crossref: the pool it answers from (`x-api-pool`) against the expected one
+/// (`crossref.py test --json`).
+async fn crossref_test(State(st): State<AppState>) -> Response {
+    crossref_call(st, "test").await
 }
 
 /// The tag list with, for each tag, its description and the cards that use it.
@@ -869,10 +932,13 @@ async fn save_settings(State(st): State<AppState>, Json(body): Json<settings::Se
         return (StatusCode::UNPROCESSABLE_ENTITY, Json(v)).into_response();
     }
     let _guard = st.write_lock.lock().unwrap_or_else(|e| e.into_inner());
-    // The Settings view does not send last_viewer: keep the stored one.
+    // The Settings form sends neither last_viewer nor crossref_mailto (the External services card saves
+    // that one through /api/crossref/mailto): keep the stored ones.
     let mut body = body;
-    if body.last_viewer.is_none() {
-        body.last_viewer = settings::load(&st.root, &st.machine).ok().and_then(|s| s.last_viewer);
+    if body.last_viewer.is_none() || body.crossref_mailto.is_none() {
+        let stored = settings::load(&st.root, &st.machine).unwrap_or_default();
+        body.last_viewer = body.last_viewer.or(stored.last_viewer);
+        body.crossref_mailto = body.crossref_mailto.or(stored.crossref_mailto);
     }
     match settings::save(&st.root, &st.machine, &body)
         .and_then(|_| settings::load(&st.root, &st.machine))
@@ -998,6 +1064,9 @@ fn router(
         .route("/api/settings", get(get_settings).put(save_settings))
         .route("/api/keys", get(list_keys))
         .route("/api/keys/{name}", put(set_key).delete(clear_key))
+        .route("/api/crossref", get(crossref_status))
+        .route("/api/crossref/mailto", put(set_crossref_mailto))
+        .route("/api/crossref/test", post(crossref_test))
         .fallback(static_handler)
         .with_state(AppState {
             root: Arc::new(root),
@@ -2242,6 +2311,54 @@ flash = \"only\"
         assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
         let msg = v["error"].as_str().unwrap();
         assert!(msg.contains("bad ***") && !msg.contains("s3cret-k"), "{msg}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn crossref_routes_run_crossref_py_and_save_the_contact_email() {
+        let root = authors_fixture("api-crossref");
+        // a stand-in for crossref.py: it echoes its arguments and the Contact e-mail of the settings file
+        // they name (the real one would ask the keyring and, for `test`, the network)
+        std::fs::write(
+            root.join("tools/base/crossref.py"),
+            "import sys, json, tomllib, pathlib\nargs = sys.argv[1:]\n\
+             root = pathlib.Path(args[args.index('--root') + 1])\nmachine = args[args.index('--machine') + 1]\n\
+             p = root / 'env' / machine / 'settings.toml'\n\
+             mailto = tomllib.loads(p.read_text(encoding='utf-8')).get('crossref_mailto') if p.is_file() else None\n\
+             print(json.dumps({'args': args, 'mailto': mailto}))\n",
+        )
+        .unwrap();
+        let (st, v) = send(&root, "GET", "/api/crossref", None).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        let root_arg = root.display().to_string();
+        assert_eq!(v["args"], json!(["status", "--json", "--root", root_arg, "--machine", TEST_MACHINE]));
+        assert!(v["mailto"].is_null());
+        // a malformed address is refused and nothing is written
+        let (st, v) = send(&root, "PUT", "/api/crossref/mailto", Some(json!({ "value": "not an address" }))).await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+        assert!(!settings::path(&root, TEST_MACHINE).exists());
+        let (st, v) = send(&root, "PUT", "/api/crossref/mailto", Some(json!({ "value": " me@example.org " }))).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(v["mailto"], "me@example.org");
+        // the Settings form's save carries no crossref_mailto: the stored one is kept
+        let (st, v) = send(&root, "PUT", "/api/settings", Some(json!({ "default_ocr_cap": 2 }))).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        let s = settings::load(&root, TEST_MACHINE).unwrap();
+        assert_eq!((s.crossref_mailto(), s.default_ocr_cap), (Some("me@example.org"), Some(2)));
+        // a malformed address through the Settings form is refused too
+        let (st, _) = send(&root, "PUT", "/api/settings", Some(json!({ "crossref_mailto": "nope" }))).await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+        // an empty value removes it, and keeps the rest
+        let (st, v) = send(&root, "PUT", "/api/crossref/mailto", Some(json!({ "value": "  " }))).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert!(v["mailto"].is_null());
+        let s = settings::load(&root, TEST_MACHINE).unwrap();
+        assert_eq!((s.crossref_mailto.as_deref(), s.default_ocr_cap), (None, Some(2)));
+        let (st, v) = send(&root, "POST", "/api/crossref/test", None).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(v["args"][0], "test");
+        let (st, _) = send(&root, "PUT", "/api/crossref/mailto", Some(json!({ "value": "a@b.org", "x": 1 }))).await;
+        assert!(st.is_client_error());
         let _ = std::fs::remove_dir_all(&root);
     }
 
