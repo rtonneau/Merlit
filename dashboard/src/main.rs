@@ -383,7 +383,7 @@ struct SiParam {
     si: bool,
 }
 
-/// The editable card metadata of one paper, with the allowed topics and tags.
+/// The editable card metadata of one paper, with the allowed tags.
 async fn get_paper_meta(State(st): State<AppState>, UrlPath(folder): UrlPath<String>) -> Response {
     let root = st.root.clone();
     match tokio::task::spawn_blocking(move || cardmeta::read(&root, &folder)).await {
@@ -1269,7 +1269,7 @@ mod tests {
         let root = tmp(name);
         let p = root.join("papers/2099_T_p");
         std::fs::create_dir_all(&p).unwrap();
-        std::fs::write(p.join("card.md"), "---\nkey: T_2099\ntitle: T\ntopic: UHDR\n---\n").unwrap();
+        std::fs::write(p.join("card.md"), "---\nkey: T_2099\ntitle: T\ntags: [flash]\n---\n").unwrap();
         std::fs::write(p.join("2099_T_p.lite.md"), "<!-- page 1 -->\n\nFirst.\n\n<!-- page 2 -->\n\nSecond.\n").unwrap();
         std::fs::create_dir_all(root.join("issues")).unwrap();
         std::fs::write(
@@ -1435,7 +1435,6 @@ mod tests {
             std::fs::write(p.join("card.md"), format!("---
 key: {k}
 title: Title of {k}
-topic: UHDR
 doi: {d}
 ---
 ")).unwrap();
@@ -1736,13 +1735,13 @@ doi: {d}
         copy_dir(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("tools/ocr"), &root.join("tools/ocr"));
         let dir = root.join("papers/2098_Otherauthor_second_paper");
         std::fs::create_dir_all(dir.join("assets")).unwrap();
-        let card = "---\r\nkey: Otherauthor_2098\r\ntitle: \"A second paper\"\r\nauthors: [Otherauthor A.]\r\nyear: 2098\r\nadded: 2026-11-24\r\ndoi: 10.0000/fixture.2098.001\r\ntopic: PFAS\r\ntags: [pfas, flash]   # keep me\r\ntype: article\r\n---\r\n\r\n## One-line summary\r\nSecond.\r\n";
+        let card = "---\r\nkey: Otherauthor_2098\r\ntitle: \"A second paper\"\r\nauthors: [Otherauthor A.]\r\nyear: 2098\r\nadded: 2026-11-24\r\ndoi: 10.0000/fixture.2098.001\r\ntags: [pfas, flash]   # keep me\r\ntype: article\r\n---\r\n\r\n## One-line summary\r\nSecond.\r\n";
         std::fs::write(dir.join("card.md"), card).unwrap();
         std::fs::write(dir.join("2098_Otherauthor_second_paper.lite.md"), "<!-- page 1 -->\nText.\n").unwrap();
         // a third card whose only tag is `thesis`
         let dir = root.join("papers/2097_Third_third_paper");
         std::fs::create_dir_all(dir.join("assets")).unwrap();
-        let card = "---\nkey: Third_2097\ntitle: \"A third paper\"\nauthors: [Third A.]\nyear: 2097\nadded: 2026-11-24\ndoi: 10.0000/fixture.2097.001\ntopic: PFAS\ntags: [thesis]\ntype: thesis\n---\n\nThird.\n";
+        let card = "---\nkey: Third_2097\ntitle: \"A third paper\"\nauthors: [Third A.]\nyear: 2097\nadded: 2026-11-24\ndoi: 10.0000/fixture.2097.001\ntags: [thesis]\ntype: thesis\n---\n\nThird.\n";
         std::fs::write(dir.join("card.md"), card).unwrap();
         std::fs::write(dir.join("2097_Third_third_paper.lite.md"), "<!-- page 1 -->\nText.\n").unwrap();
         root

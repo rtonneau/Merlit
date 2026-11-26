@@ -14,7 +14,6 @@ pub struct Paper {
     pub key: String,
     pub title: String,
     pub year: Option<i32>,
-    pub topic: String,
     pub tags: Vec<String>,
     /// `authors:` as the card writes them ("Surname I."), in card order.
     pub authors: Vec<String>,
@@ -49,7 +48,6 @@ pub fn parse_card(folder: &str, doc: &str) -> Result<Paper, String> {
     }
     let key = text(&fm, "key").ok_or("missing `key`")?;
     let title = text(&fm, "title").ok_or("missing `title`")?;
-    let topic = text(&fm, "topic").ok_or("missing `topic`")?;
     let year = match fm.get("year") {
         None => None,
         Some(Value::Text(y)) => Some(y.parse::<i32>().map_err(|_| format!("bad `year`: {y}"))?),
@@ -69,7 +67,6 @@ pub fn parse_card(folder: &str, doc: &str) -> Result<Paper, String> {
         key,
         title,
         year,
-        topic,
         tags,
         authors,
         added: text(&fm, "added"),
@@ -135,7 +132,6 @@ mod tests {
         let p = parse_card(folder, &fs::read_to_string(path).unwrap()).unwrap();
         assert_eq!(p.key, "Cui_2020");
         assert_eq!(p.year, Some(2020));
-        assert_eq!(p.topic, "PFAS");
         assert!(p.title.starts_with("Destruction of Per- and Polyfluoroalkyl"));
         assert_eq!(p.tags[0], "pfas");
         assert!(p.tags.contains(&"review".to_string()));
@@ -164,7 +160,7 @@ mod tests {
         fs::write(tmp.join("papers/bad/card.md"), "garbage").unwrap();
         fs::write(
             tmp.join("papers/ok/card.md"),
-            "---\nkey: A_1\ntitle: T\nyear: 2001\ntopic: UHDR\ntags: [flash]\n---\n",
+            "---\nkey: A_1\ntitle: T\nyear: 2001\ntags: [flash]\n---\n",
         )
         .unwrap();
         let lib = scan(&tmp);
@@ -288,7 +284,6 @@ mod detail_tests {
         fs::write(d.join("card.md"), "---
 key: T_2099
 title: T
-topic: UHDR
 ---
 # Card
 

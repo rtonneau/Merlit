@@ -8,7 +8,6 @@
   let errors = $state([]);
   let loading = $state(true);
   let failure = $state('');
-  let topic = $state('');
   let tag = $state('');
   let author = $state('');
   let year = $state('');
@@ -21,7 +20,6 @@
   // Close the paper, clear every other filter and the text, set the requested filter.
   function applyFilter(f) {
     open = null;
-    topic = '';
     year = '';
     q = '';
     tag = f.tag ?? '';
@@ -71,7 +69,6 @@
   });
 
   const uniq = (xs) => [...new Set(xs)].sort();
-  let topics = $derived(uniq(papers.map((p) => p.topic)));
   let tags = $derived(uniq(papers.flatMap((p) => p.tags)));
   let authorNames = $derived(uniq(papers.flatMap((p) => p.authors ?? [])));
   let years = $derived(uniq(papers.map((p) => p.year).filter((y) => y != null)));
@@ -80,7 +77,6 @@
   let shown = $derived(
     papers.filter(
       (p) =>
-        (!topic || p.topic === topic) &&
         (!tag || p.tags.includes(tag)) &&
         (!author || (p.authors ?? []).includes(author)) &&
         (!year || String(p.year) === year) &&
@@ -94,7 +90,7 @@
   );
   // Column sort: a header click sorts ascending, a second click descending. With no
   // column chosen the server's folder order stays. No year (or added date) sorts last; ties by key.
-  let sortBy = $state(''); // '' | 'key' | 'year' | 'added' | 'topic' | 'title'
+  let sortBy = $state(''); // '' | 'key' | 'year' | 'added' | 'title'
   let sortDir = $state(1); // 1 ascending, -1 descending
   function sortOn(col) {
     if (sortBy === col) sortDir = -sortDir;
@@ -123,7 +119,6 @@
     ['key', 'Key'],
     ['year', 'Year'],
     ['added', 'Added'],
-    ['topic', 'Topic'],
     ['title', 'Title'],
   ];
 
@@ -183,10 +178,6 @@
       />
     </div>
     <button class="btn" disabled={!q.trim() || busy} onclick={fullText}>{busy ? 'Searching...' : 'Full text'}</button>
-    <select bind:value={topic}>
-      <option value="">All topics</option>
-      {#each topics as t}<option value={t}>{t}</option>{/each}
-    </select>
     <select bind:value={tag}>
       <option value="">All tags</option>
       {#each tags as t}<option value={t}>{t}</option>{/each}
@@ -272,7 +263,6 @@
             <div class="flex flex-wrap items-baseline gap-x-2 gap-y-1">
               <span class="font-medium text-indigo-700 dark:text-indigo-300">{p.key}</span>
               {#if p.year != null}<small>{p.year}</small>{/if}
-              <span class="badge">{p.topic}</span>
             </div>
             <p class="mt-1 text-slate-800 dark:text-slate-200">{p.title}</p>
           </button>
@@ -311,7 +301,6 @@
             <td class="font-medium whitespace-nowrap text-indigo-700 dark:text-indigo-300">{p.key}</td>
             <td>{p.year ?? ''}</td>
             <td class="whitespace-nowrap tabular-nums">{p.added ?? ''}</td>
-            <td><span class="badge">{p.topic}</span></td>
             <td class="text-slate-800 dark:text-slate-200">{p.title}</td>
             <td><div class="flex flex-wrap gap-1">{#each p.tags as t}<button
                   type="button"

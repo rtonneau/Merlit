@@ -24,8 +24,6 @@ export function parseCard(folder, doc) {
   if (key === null) return { err: 'missing `key`' };
   const title = text(fm, 'title');
   if (title === null) return { err: 'missing `title`' };
-  const topic = text(fm, 'topic');
-  if (topic === null) return { err: 'missing `topic`' };
   let year = null;
   if (fm.has('year')) {
     const y = fm.get('year');
@@ -43,7 +41,7 @@ export function parseCard(folder, doc) {
   const a = fm.get('authors');
   const authors = Array.isArray(a) ? a.map(normalise) : [];
   return {
-    ok: { folder, key, title, year, topic, tags, authors, added: text(fm, 'added') },
+    ok: { folder, key, title, year, tags, authors, added: text(fm, 'added') },
   };
 }
 

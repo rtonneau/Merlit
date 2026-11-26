@@ -264,9 +264,9 @@ test('authors: surnames, initials and the full-name rule', () => {
   ]);
   const files = {
     'library.bib': '@article{K4, author={Tie, Bbb}}\n@article{K5, author={Tie, Aaa}}\n@article{K6, author={Tie, Ccccc}}\n',
-    'papers/a/card.md': '---\nkey: K4\ntitle: A\ntopic: UHDR\nauthors: [Tie T.]\n---\n',
-    'papers/b/card.md': '---\nkey: K5\ntitle: B\ntopic: UHDR\nauthors: [Tie T., Tie T.]\n---\n',
-    'papers/c/card.md': '---\nkey: K6\ntitle: C\ntopic: UHDR\nauthors: Tie T.\n---\n', // not a list: ignored
+    'papers/a/card.md': '---\nkey: K4\ntitle: A\nauthors: [Tie T.]\n---\n',
+    'papers/b/card.md': '---\nkey: K5\ntitle: B\nauthors: [Tie T., Tie T.]\n---\n',
+    'papers/c/card.md': '---\nkey: K6\ntitle: C\nauthors: Tie T.\n---\n', // not a list: ignored
     'authors.toml': '["Tie T."]\naffiliation = "Lab"\n["Zed Z."]\nfull_name = ""\n',
   };
   const list = authors.list(files);
