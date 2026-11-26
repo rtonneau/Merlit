@@ -210,6 +210,16 @@ impl Launcher {
         }
     }
 
+    /// The CLI's generator: `python tools/base/tasks.py generate` (the `--generator` default;
+    /// tests that never make a task use it as a placeholder).
+    #[cfg(test)]
+    pub fn default_generator() -> Launcher {
+        Launcher {
+            program: "python".into(),
+            args: vec!["tools/base/tasks.py".into(), "generate".into()],
+        }
+    }
+
     /// `program arg ...`, split on white space (no quoting); None when empty.
     pub fn parse(text: &str) -> Option<Launcher> {
         let mut parts = text.split_whitespace().map(str::to_string);
@@ -219,6 +229,96 @@ impl Launcher {
             args: parts.collect(),
         })
     }
+}
+
+// ---- Generator -------------------------------------------------------------
+
+/// One line of what `tasks.py generate` prints: `created <name>`, `exists <name>`,
+/// `issue filed <name>` or `skipped <name>: <reason>`.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Generated {
+    pub name: String,
+    /// `created`, `exists`, `skipped` or `issue filed`.
+    pub outcome: String,
+    /// Why it was skipped.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// The per-task lines of the generator's output; the summary line and anything else is ignored.
+pub fn parse_generated(stdout: &str) -> Vec<Generated> {
+    let made = |name: &str, outcome: &str, reason: Option<&str>| Generated {
+        name: name.trim().to_string(),
+        outcome: outcome.to_string(),
+        reason: reason.map(|r| r.trim().to_string()),
+    };
+    stdout
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            if let Some(name) = line.strip_prefix("issue filed ") {
+                Some(made(name, "issue filed", None))
+            } else if let Some(name) = line.strip_prefix("created ") {
+                Some(made(name, "created", None))
+            } else if let Some(name) = line.strip_prefix("exists ") {
+                Some(made(name, "exists", None))
+            } else {
+                let rest = line.strip_prefix("skipped ")?;
+                let (name, reason) = rest.split_once(": ")?;
+                Some(made(name, "skipped", Some(reason)))
+            }
+        })
+        .collect()
+}
+
+/// Run the generator (`launcher` with `extra` appended) from the repository root and parse its
+/// output. Err: it did not start, or it exited with a failure (its own message is returned).
+pub fn run_generator(root: &Path, launcher: &Launcher, extra: &[String]) -> Result<Vec<Generated>, String> {
+    let mut cmd = Command::new(&launcher.program);
+    cmd.args(&launcher.args)
+        .args(extra)
+        .current_dir(root)
+        .env("PYTHONIOENCODING", "utf-8")
+        .stdin(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let out = cmd
+        .output()
+        .map_err(|e| format!("cannot run `{}`: {e}", launcher.program))?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    if !out.status.success() {
+        let text = git_text(&out);
+        return Err(if text.is_empty() {
+            format!("the generator failed ({})", out.status)
+        } else {
+            text
+        });
+    }
+    Ok(parse_generated(&stdout))
+}
+
+/// Add the tasks the generator made or found (`created`, `exists`) to the saved Selection, after
+/// the ones already in it. Names with no task file are left out; the Selection is saved only
+/// when something was added. Returns the Selection.
+pub fn select_generated(root: &Path, results: &[Generated]) -> Result<Vec<String>, String> {
+    let known: Vec<String> = task_files(root).into_iter().map(|(n, _)| n).collect();
+    let current = selection(root);
+    let mut next: Vec<String> = current.iter().filter(|n| known.contains(n)).cloned().collect();
+    let mut added = false;
+    for r in results.iter().filter(|r| r.outcome == "created" || r.outcome == "exists") {
+        if known.contains(&r.name) && !next.contains(&r.name) {
+            next.push(r.name.clone());
+            added = true;
+        }
+    }
+    if !added {
+        return Ok(current);
+    }
+    save_selection(root, &next)?;
+    Ok(next)
 }
 
 // ---- Start -----------------------------------------------------------------
@@ -656,6 +756,47 @@ mod tests {
         // the body is never touched, and a file without the field is refused
         assert_eq!(with_status("---\npaper: P\n---\nstatus: x\n", "queued"), None);
         assert_eq!(with_status("status: x\n", "queued"), None);
+    }
+
+    #[test]
+    fn generator_output_is_parsed_line_by_line() {
+        let out = "created issue-a-111111\nexists issue-b-222222\nskipped issue-c-333333: issues/c.md is not decided\r\n\
+                   skipped weird name: reason: with colon\nissue filed Some title\nnoise\ngenerated 1 task(s), filed 1 issue(s)\n";
+        let g = |name: &str, outcome: &str, reason: Option<&str>| Generated {
+            name: name.into(),
+            outcome: outcome.into(),
+            reason: reason.map(Into::into),
+        };
+        assert_eq!(
+            parse_generated(out),
+            vec![
+                g("issue-a-111111", "created", None),
+                g("issue-b-222222", "exists", None),
+                g("issue-c-333333", "skipped", Some("issues/c.md is not decided")),
+                g("weird name", "skipped", Some("reason: with colon")),
+                g("Some title", "issue filed", None),
+            ]
+        );
+        assert!(parse_generated("generated 0 task(s), filed 0 issue(s)\n").is_empty());
+        assert!(parse_generated("error: no issue 'x' in issues/\n").is_empty());
+    }
+
+    #[test]
+    fn generated_tasks_join_the_selection_in_order() {
+        let root = std::env::temp_dir().join(format!("tasks-gensel-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("tasks")).unwrap();
+        for n in ["a", "b", "c"] {
+            fs::write(root.join("tasks").join(format!("{n}.md")), "---\nstatus: queued\n---\n").unwrap();
+        }
+        let r = |name: &str, outcome: &str| Generated { name: name.into(), outcome: outcome.into(), reason: None };
+        set_selection(&root, &["b".to_string()]).unwrap();
+        let sel = select_generated(&root, &[r("c", "created"), r("b", "exists"), r("a", "exists"), r("ghost", "created"), r("x", "skipped")]).unwrap();
+        assert_eq!(sel, ["b", "c", "a"]);
+        assert_eq!(selection(&root), ["b", "c", "a"]);
+        // nothing new: the saved Selection is left alone
+        assert_eq!(select_generated(&root, &[r("a", "exists")]).unwrap(), ["b", "c", "a"]);
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

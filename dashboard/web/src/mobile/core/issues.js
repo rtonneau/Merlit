@@ -78,7 +78,7 @@ export function parseIssue(id, doc) {
   if (status === null) return { err: 'missing `status`' };
   const paper = field(fm, 'paper');
   if (paper === null) return { err: 'missing `paper`' };
-  const task = field(fm, 'task');
+  const raisedBy = field(fm, 'task');
   const severity = field(fm, 'severity') ?? 'error';
   const [title, rest] = splitTitle(rest0);
   const [body, decision] = splitDecision(rest);
@@ -87,7 +87,9 @@ export function parseIssue(id, doc) {
       id,
       status,
       paper,
-      task,
+      raised_by: raisedBy,
+      // the task generated for the issue is known to the server only
+      task: null,
       severity,
       title: title ?? id,
       body: trim(body),

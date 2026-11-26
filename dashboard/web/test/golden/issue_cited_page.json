@@ -13,6 +13,7 @@
       "decision": "**Ruling (user, 2099-01-03):** Keep it.",
       "id": "2099-01-02_cited_page",
       "paper": "Mathauthor_2098",
+      "raised_by": null,
       "severity": "warning",
       "status": "decided",
       "task": null,

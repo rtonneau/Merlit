@@ -13,9 +13,10 @@
       "decision": null,
       "id": "2099-01-03_unmarked",
       "paper": "2095_Nomarkers_paper",
+      "raised_by": "t1",
       "severity": "error",
       "status": "open",
-      "task": "t1",
+      "task": null,
       "title": "Nothing cited"
     }
   },
