@@ -107,10 +107,16 @@ def test_missing_assets(root):
     assert any("assets" in e for e in errors)
 
 
-def test_unknown_topic(root):
-    edit_card(root, "topic: UHDR", "topic: NOPE")
+def test_obsolete_topic_field(root):
+    edit_card(root, "tags: [", "topic: UHDR\ntags: [")
     errors, _ = check.check(root)
-    assert any("card.md" in e and "unknown topic 'NOPE'" in e for e in errors)
+    assert any("card.md" in e and "obsolete field 'topic'" in e and "Primary tag" in e for e in errors)
+
+
+def test_empty_tags(root):
+    edit_card(root, "tags: [flash, radiolysis, review]", "tags: []")
+    errors, _ = check.check(root)
+    assert any("card.md" in e and "missing field 'tags'" in e for e in errors)
 
 
 def test_legacy_topic_folder(root):

@@ -38,7 +38,7 @@ def card(root, folder, key, year, doi, names):
     d.mkdir(parents=True)
     (d / "card.md").write_text(
         f"---\nkey: {key}\ntitle: T {key}\nauthors: [{', '.join(names)}]\nyear: {year}\n"
-        f"doi: {doi}\ntopic: PFAS\n---\n", encoding="utf-8")
+        f"doi: {doi}\n---\n", encoding="utf-8")
 
 
 def oa_author(name, orcid=None, insts=(), raw=()):

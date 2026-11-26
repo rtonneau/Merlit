@@ -1150,10 +1150,10 @@ def listing(repo):
 
 
 def break_the_card(repo):
-    """One failure of each kind: a missing field, a stale tag and a stale correction (mechanical), a bad topic."""
+    """One failure of each kind: a missing field, a stale tag and a stale correction (mechanical), an obsolete topic."""
     edit_card(repo, "doi: 10.0000/fixture.2099.001\n", "")
     edit_card(repo, "tags: [flash,", "tags: [bogus, flash,")
-    edit_card(repo, "topic: UHDR", "topic: Nope")
+    edit_card(repo, "tags: [bogus,", "topic: Nope\ntags: [bogus,")
     lite = repo / LITE
     lite.write_text(lite.read_text(encoding="utf-8").replace("Body text of", "Body tcxt of"), encoding="utf-8", newline="\n")
 
@@ -1174,15 +1174,15 @@ def test_failures_carry_their_paper_and_kind(repo):
     assert all(isinstance(e, str) and "\n" not in e for e in errors)  # still the messages check.py prints
 
 
-def test_generate_makes_a_task_from_a_decided_move(repo, capsys):
-    name = decided_issue(repo, "2026-03-01_move", "move: PFAS")
-    decided_issue(repo, "2026-03-01_open", "move: PFAS", status="open")
+def test_generate_makes_a_task_from_a_decided_primary(repo, capsys):
+    name = decided_issue(repo, "2026-03-01_move", "primary: pfas")
+    decided_issue(repo, "2026-03-01_open", "primary: pfas", status="open")
     vague = decided_issue(repo, "2026-03-01_vague", "Please look at it.")
     assert generate(repo, capsys) == {"created": [name], "exists": [], "skipped": [vague], "issue filed": []}
     fm, body = task_fields(repo, name)
     assert fm == {"status": "queued", "paper": PAPER, "allowed": [f"{GEN_PAPER}/card.md"],
                   "done": [f"python tools/base/check.py --paper {PAPER}"], "ocr_pages": "0"}
-    assert "topic: PFAS" in body and "issues/2026-03-01_move.md" in body and "What was found." in body
+    assert "Make `pfas` the Primary tag" in body and "issues/2026-03-01_move.md" in body and "What was found." in body
     assert check.task_errors(repo) == []
     assert listing(repo) == sorted(["a.md", "b.md", f"{name}.md"])
 
@@ -1195,7 +1195,7 @@ def test_generate_resolves_a_key_and_plans_a_rename(repo, capsys):
     assert "2099_Renamed_paper.lite.md" in body and check.task_errors(repo) == []
 
 
-@pytest.mark.parametrize("ruling,paper", [("move: Nowhere", PAPER), (f"rename: {PAPER}", PAPER), ("move: PFAS", "Missing_2000")])
+@pytest.mark.parametrize("ruling,paper", [("primary: nowhere", PAPER), (f"rename: {PAPER}", PAPER), ("primary: pfas", "Missing_2000"), ("move: pfas", PAPER)])
 def test_generate_skips_a_ruling_it_cannot_carry_out(repo, capsys, ruling, paper):
     name = decided_issue(repo, "2026-03-01_bad", ruling, paper=paper)
     assert generate(repo, capsys)["skipped"] == [name]
@@ -1287,7 +1287,7 @@ def test_a_paper_with_a_judgement_failure_gets_issues_and_no_fix_task(repo, caps
     assert result["created"] == [] and len(result["issue filed"]) == 4 and listing(repo) == ["a.md", "b.md"]
     texts = [f.read_text(encoding="utf-8") for f in new_issues(repo)]
     assert all(check.parse_frontmatter(x)["paper"] == PAPER and check.parse_frontmatter(x)["status"] == "open" for x in texts)
-    assert any("unknown topic 'Nope'" in x for x in texts) and any("missing field 'doi'" in x for x in texts)
+    assert any("obsolete field 'topic'" in x for x in texts) and any("missing field 'doi'" in x for x in texts)
     assert all("also has failures that need your judgement" in x for x in texts)
     assert any(f"# Check failure: card in {PAPER}" in x for x in texts) and check.issue_errors(repo) == []
     assert generate(repo, capsys)["issue filed"] == []  # they are open: no second round
@@ -1315,7 +1315,7 @@ def test_only_a_task_that_may_write_the_lite_text_may_run_build_lite(repo, capsy
 
 def test_generate_twice_creates_nothing_new(repo, capsys):
     break_mechanical(repo)
-    decided_issue(repo, "2026-03-01_move", "move: PFAS")
+    decided_issue(repo, "2026-03-01_move", "primary: pfas")
     (repo / "papers" / "x.pdf").write_bytes(b"/Type /Page /Type /Page")
     first = generate(repo, capsys)
     assert len(first["created"]) == 3 and first["issue filed"] == []
@@ -1435,7 +1435,7 @@ def test_check_py_paper_filter_keeps_the_default_output(repo, capsys):
     rc, full = run_check()
     assert rc == 1 and "missing field 'doi'" in full and "INDEX.md" in full
     rc, one = run_check("--paper", PAPER)
-    assert rc == 1 and "missing field 'doi'" in one and "INDEX.md" not in one and "unknown topic" in one
+    assert rc == 1 and "missing field 'doi'" in one and "INDEX.md" not in one and "obsolete field 'topic'" in one
     assert run_check("--paper", "Nope_2000")[0] == 2 and run_check("--paper")[0] == 2
 
 
@@ -1450,7 +1450,7 @@ def test_check_py_paper_filter_ignores_global_failures(repo, capsys):
 def test_generated_done_commands_check_only_their_paper(repo, capsys, monkeypatch):
     monkeypatch.setitem(sys.modules, "pypdfium2", None)
     break_mechanical(repo)
-    decided_issue(repo, "2026-03-01_move", "move: PFAS")
+    decided_issue(repo, "2026-03-01_move", "primary: pfas")
     decided_issue(repo, "2026-03-01_rename", "rename: 2099_Renamed_paper")
     (repo / "papers" / "x.pdf").write_bytes(b"/Type /Page")
     created = generate(repo, capsys)["created"]
@@ -1464,7 +1464,7 @@ def test_generated_done_commands_check_only_their_paper(repo, capsys, monkeypatc
 
 def test_issue_task_names_cannot_collide(repo, capsys):
     long = "2026-03-01_" + "x" * 60
-    names = [decided_issue(repo, stem, "move: PFAS") for stem in (f"{long}_one", f"{long}_two", "2026-03-01_a_b", "2026-03-01_a-b")]
+    names = [decided_issue(repo, stem, "primary: pfas") for stem in (f"{long}_one", f"{long}_two", "2026-03-01_a_b", "2026-03-01_a-b")]
     assert len(set(names)) == 4  # same slug up to its 60 characters, or the same after `_` -> `-`
     assert sorted(generate(repo, capsys)["created"]) == sorted(names)
     assert names[2] == f"issue-{tasks.slugify('2026-03-01_a_b')}-{tasks.short_hash('2026-03-01_a_b.md')}"
@@ -1528,7 +1528,7 @@ def test_check_paper_done_accepts_only_plain_folder_names():
 
 def test_a_decided_issue_about_an_unsafe_folder_makes_an_issue_not_a_task(repo, capsys):
     make_unsafe_folder(repo)
-    decided_issue(repo, "2026-03-01_move", "move: PFAS", paper=UNSAFE)
+    decided_issue(repo, "2026-03-01_move", "primary: pfas", paper=UNSAFE)
     result = generate(repo, capsys)
     assert not [n for n in result["created"] if n.startswith("issue-")]
     assert any("Cannot generate a task for issues/2026-03-01_move.md" in f.read_text(encoding="utf-8")
@@ -1632,7 +1632,7 @@ def test_check_py_new_ignores_a_folder_left_with_only_ignored_files(repo, capsys
 # ---- backfill: records for a synthesis question ----------------------------------------
 
 SECOND = "2099_Second_synthetic_paper"
-PAGE = "synthesis/UHDR_test-question.md"
+PAGE = "synthesis/flash_test-question.md"
 RECORDS = ("schema_version: 2\nrecords:\n  - id: Testauthor_2099#finding-1\n    type: finding\n    page: 2\n"
            "    statement: \"The fixture paper reports nothing.\"\n")
 
@@ -1650,7 +1650,7 @@ def add_second_paper(repo, with_records=False):
 
 
 def synthesis_page_text(*claims):
-    return ('---\ntopic: UHDR\nquestion: "Does the fixture\n  depend on dose rate?"\n---\n'.replace("\n  ", " ")
+    return ('---\ntag: flash\nquestion: "Does the fixture\n  depend on dose rate?"\n---\n'.replace("\n  ", " ")
             + "\n# Page\n\n" + "\n".join(claims) + "\n")
 
 
@@ -1675,7 +1675,7 @@ def test_backfill_makes_one_task_per_cited_paper_without_records(repo, capsys):
     add_second_paper(repo, with_records=True)
     write(repo, PAGE, synthesis_page_text("Claim [@Testauthor_2099, card].", "Another [@Second_2099#finding-1, unverified].",
                                           "Again [@Testauthor_2099, PDF p. 2].", "Ghost [@Missing_1999, card]."))
-    rc, out = backfill(repo, capsys, "UHDR_test-question")
+    rc, out = backfill(repo, capsys, "flash_test-question")
     name = records_name(PAPER)
     assert rc == 0 and out["created"] == [name]
     assert sorted(out["skipped"]) == sorted([records_name(SECOND), "Missing_1999"])  # has records; no such paper
@@ -1683,14 +1683,14 @@ def test_backfill_makes_one_task_per_cited_paper_without_records(repo, capsys):
     assert fm == {"status": "queued", "paper": PAPER, "allowed": [f"{GEN_PAPER}/records.yaml"],
                   "done": [f"python tools/base/records.py {GEN_PAPER}/records.yaml",
                            f"python tools/base/check.py --paper {PAPER}"], "ocr_pages": "0"}
-    assert "Does the fixture depend on dose rate?" in body and "synthesis/UHDR_test-question.md" in body
+    assert "Does the fixture depend on dose rate?" in body and "synthesis/flash_test-question.md" in body
     assert "key `Testauthor_2099`" in body and "Never set or change `verified`" in body
     assert check.task_errors(repo) == []
     task = tasks.Task(repo, repo / "tasks" / f"{name}.md")
     rules = tasks.allowed_tools(task)
     assert f"Edit({GEN_PAPER}/records.yaml)" in rules and tasks.OCR_RULE not in rules and not task.web
     assert "Bash(python tools/base/build.py db)" not in rules
-    assert backfill(repo, capsys, "UHDR_test-question")[1]["exists"] == [name]  # a rerun makes nothing new
+    assert backfill(repo, capsys, "flash_test-question")[1]["exists"] == [name]  # a rerun makes nothing new
     assert listing(repo) == sorted(["a.md", "b.md", f"{name}.md"])
 
 

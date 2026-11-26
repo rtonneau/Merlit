@@ -74,7 +74,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check as check_mod  # noqa: E402
 from check import (ISSUES_DIR, KIND_CARD_FIELD, KIND_CORRECTION_STALE, KIND_STALE_TAG, PAPERS_DIR, REPO_ROOT,  # noqa: E402
-                   TASKS_DIR, TOPICS, load_tag_table, parse_frontmatter, task_errors)
+                   TASKS_DIR, load_tag_table, parse_frontmatter, task_errors)
 from issues import file_issue, slugify  # noqa: E402
 
 REPORTS_DIR = "reports"
@@ -869,7 +869,7 @@ SYNTHESIS_DIR = check_mod.SYNTHESIS_DIR
 INGEST_SKILL = ".claude/skills/ingest-papers/SKILL.md"
 MECHANICAL = (KIND_CARD_FIELD, KIND_STALE_TAG, KIND_CORRECTION_STALE)  # fixable by an agent from the base itself
 SKIPPED_KINDS = ("generated",)  # INDEX.md / library.bib out of date: every task and `accept` regenerates them
-RULING_RE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(move|rename)[ \t]*:[ \t]*([\w.\-]+)[ \t]*$", re.I | re.M)
+RULING_RE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(primary|rename)[ \t]*:[ \t]*([\w.\-]+)[ \t]*$", re.I | re.M)
 PDF_PAGE_RE = re.compile(rb"/Type\s*/Page(?!s)\b")
 # A value of a task's frontmatter: the flat parser splits lists on commas and reads nothing else.
 FRONTMATTER_VALUE_RE = re.compile(r"[^,\[\]\r\n#]+")
@@ -952,7 +952,7 @@ def issue_task(root, existing, titles, path):
         return Generated(name, "exists")
     ruling = RULING_RE.search(text)
     if not ruling:
-        return Generated(name, f"skipped: no `move: <topic>` or `rename: <folder>` line in {ISSUES_DIR}/{path.name}")
+        return Generated(name, f"skipped: no `primary: <tag>` or `rename: <folder>` line in {ISSUES_DIR}/{path.name}")
     verb, target = ruling.group(1).lower(), ruling.group(2)
     paper = fm.get("paper")
     folder = paper_folder(root, paper) if isinstance(paper, str) and paper else None
@@ -965,12 +965,17 @@ def issue_task(root, existing, titles, path):
         done = check_paper_done(done_folder)
     except ValueError as e:
         return unsafe_folder_issue(root, titles, f"{ISSUES_DIR}/{path.name}", str(e))
-    if verb == "move":
-        if target not in TOPICS:
-            return Generated(name, f"skipped: `move: {target}` (want one of {', '.join(TOPICS)})")
+    if verb == "primary":
+        try:
+            known = load_tag_table(root)
+        except ValueError as e:
+            return Generated(name, f"skipped: {e}")
+        if target not in known:
+            return Generated(name, f"skipped: `primary: {target}` is not a tag of tags.toml")
         allowed = [f"{base}/card.md"]
-        todo = (f"Set `topic: {target}` in `{base}/card.md`. The paper keeps its folder. AGENTS.md says a paper "
-                "that touches the other topic carries that topic's tag (`flash` or `pfas`): adjust `tags:` to match.")
+        todo = (f"Make `{target}` the Primary tag of `{base}/card.md`: the first entry of its `tags:` list. Move it "
+                "to the front if the card has it, add it there if not, and keep the other tags in their order. "
+                "The paper keeps its folder; the card has no `topic:` field.")
     else:
         if (Path(root) / PAPERS_DIR / target).exists():
             return Generated(name, f"skipped: {PAPERS_DIR}/{target} exists already")
@@ -1010,7 +1015,7 @@ Follow `{INGEST_SKILL}` (and AGENTS.md), with these changes because you run unat
 - Step 5 (the PDF store) is not yours: the store is outside this worktree. Leave the PDF in `not_to_use/` and
   `assets/ocr.json` where they are (both gitignored); the user moves them to the store after accepting the batch.
 - Step 6: write `card.md`. Use only the tags of the AGENTS.md list and never edit AGENTS.md: when the paper needs a
-  tag the list lacks, file an issue. When the topic is genuinely ambiguous, file an issue instead of asking.
+  tag the list lacks, file an issue. When the Primary tag (the first tag) is genuinely doubtful, file an issue instead of asking.
 - Step 7 (records): write `records.yaml` as the skill says, unverified. Do not run `build.py db`: you may not, and the
   launcher rebuilds `records.sql` and `records.sqlite` itself.
 - Step 8: run `python tools/base/build.py index` and `python tools/base/build.py bib`, then `python tools/base/check.py --new`

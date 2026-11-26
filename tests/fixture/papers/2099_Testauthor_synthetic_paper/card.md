@@ -6,7 +6,6 @@ year: 2099
 added: 2026-11-23
 journal: "Journal of Fixtures"
 doi: 10.0000/fixture.2099.001
-topic: UHDR
 tags: [flash, radiolysis, review]
 type: article
 ---

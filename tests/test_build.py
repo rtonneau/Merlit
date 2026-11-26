@@ -35,7 +35,7 @@ def add_paper(root, folder, key, year, title="Second paper", doi="10.1/x"):
     (d / f"{folder}.lite.md").write_text("body\n", encoding="utf-8")
     (d / "card.md").write_text(
         f"---\nkey: {key}\ntitle: \"{title}\"\nauthors: [Other A.]\nyear: {year}\nadded: 2026-11-25\n"
-        f"journal: \"J. Test\"\ndoi: {doi}\ntopic: PFAS\ntags: [pfas]\ntype: article\n---\n",
+        f"journal: \"J. Test\"\ndoi: {doi}\ntags: [pfas]\ntype: article\n---\n",
         encoding="utf-8")
 
 

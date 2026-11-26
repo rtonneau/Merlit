@@ -27,7 +27,7 @@ records:
 """
 
 PAGE = """---
-topic: UHDR
+tag: flash
 question: "A test question"
 ---
 
@@ -44,7 +44,7 @@ def root(tmp_path):
     return dst
 
 
-def write(root, body, name="UHDR_test-question.md", raw=False):
+def write(root, body, name="flash_test-question.md", raw=False):
     f = root / "synthesis" / name
     f.write_text(body if raw else PAGE.format(body=body), encoding="utf-8")
     return f
@@ -106,17 +106,29 @@ def test_record_in_paper_without_records(root):
 def test_bad_name(root):
     write(root, "text", name="oxygen.md")
     assert any("bad name" in e for e in messages(root))
-    write(root, "text", name="PFAS_Bad_Slug.md")
-    assert any("PFAS_Bad_Slug.md: bad name" in e for e in messages(root))
+    write(root, "text", name="pfas_Bad_Slug.md")
+    assert any("pfas_Bad_Slug.md: bad name" in e for e in messages(root))
+    write(root, "text", name="UHDR_old-topic.md")
+    assert any("UHDR_old-topic.md: bad name" in e for e in messages(root))
+
+
+def test_prefix_must_be_a_tag(root):
+    write(root, "text", name="nope_a-question.md")
+    assert any("prefix 'nope' is not a tag" in e for e in messages(root))
+    write(root, "text", name="geant4-dna_a-question.md")
+    assert not any("geant4-dna_a-question.md: name prefix" in e for e in messages(root))
 
 
 def test_frontmatter_errors(root):
     write(root, "no frontmatter", raw=True)
     assert any("no frontmatter" in e for e in messages(root))
-    write(root, "---\ntopic: UHDR\n---\ntext\n", raw=True)
+    write(root, "---\ntag: flash\n---\ntext\n", raw=True)
     assert any("missing frontmatter field 'question'" in e for e in messages(root))
-    write(root, "---\ntopic: PFAS\nquestion: q\n---\ntext\n", raw=True)
+    write(root, "---\ntag: pfas\nquestion: q\n---\ntext\n", raw=True)
     assert any("does not match the file name prefix" in e for e in messages(root))
+    write(root, "---\ntopic: flash\nquestion: q\n---\ntext\n", raw=True)
+    msgs = messages(root)
+    assert any("obsolete field 'topic'" in e for e in msgs) and any("missing frontmatter field 'tag'" in e for e in msgs)
 
 
 def test_repository_pages_pass():
