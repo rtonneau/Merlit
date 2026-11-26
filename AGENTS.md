@@ -1,15 +1,18 @@
 # LiterArthur — research knowledge base
 
 Scientific papers converted from PDF to Markdown (Mistral OCR), used to answer
-questions, write text, extract simulation inputs, and compare studies. Two topics:
+questions, write text, extract simulation inputs, and compare studies. Its main subjects:
 
-- `UHDR` — ultra-high dose rate radiotherapy, the **FLASH** effect.
-- `PFAS` — UHDR / electron-beam degradation of per- and polyfluoroalkyl substances.
+- **UHDR**: ultra-high dose rate radiotherapy, the **FLASH** effect (tag `flash`).
+- **PFAS**: UHDR / electron-beam degradation of per- and polyfluoroalkyl substances (tag `pfas`).
+
+Other subjects come in as tags (for example `geant4-dna` for Geant4-DNA method papers).
 
 The layout is flat: every paper has one folder, `papers/<folder>/`, whatever its
-topic. The topic is the `topic:` field of its `card.md` (the primary topic), not a
-folder. A paper relevant to both topics carries the other topic's tag (`flash` or
-`pfas`) in its card's `tags:`; there is no cross-listing.
+subject. A paper's subject is its **Primary tag**: the first entry of the `tags:` list
+of its `card.md` (ADR 0007). Cards have no `topic:` field, and `check.py` rejects one.
+A paper relevant to other subjects carries their tags after the Primary tag; there is
+no cross-listing.
 
 The base is browsed with the Dashboard (`dashboard/`, local), and read on a phone with the
 read-only Mobile Dashboard, built and served by the Pi; both are documented in `dashboard/README.md`.
@@ -20,7 +23,7 @@ read-only Mobile Dashboard, built and served by the Pi; both are documented in `
 INDEX.md                      one row per paper; start every search here
 papers/
   <Year>_<Author>_<keywords>/   one folder per paper
-    card.md                   summary card (frontmatter incl. `topic:` and `added:`, the date it entered the base, findings, methods, numbers, known issues)
+    card.md                   summary card (frontmatter incl. `tags:`, Primary tag first, and `added:`, the date it entered the base, findings, methods, numbers, known issues)
     <stem>.lite.md            the paper's body text: the file to read
     <folder>.si.lite.md       optional: the paper's supplement (SI) text, with its own page markers
     corrections.yaml          optional: confirmed OCR errors (main text and SI), re-applied on every rebuild
@@ -96,7 +99,7 @@ store.
 
 Read in this order, stopping when the question is answered:
 
-1. `INDEX.md`: pick candidate papers by title, topic and tags.
+1. `INDEX.md`: pick candidate papers by title and tags (the first tag is the paper's subject).
 2. Their `card.md`: confirm relevance, locate the section that holds the answer.
 3. The `.lite.md`, at that section. Grep across `papers/*/*.lite.md` for terms the
    cards do not cover (a species, a rate constant, a dose-per-pulse value).
@@ -168,13 +171,13 @@ edited by hand. A `.lite.md` (and the `.si.lite.md`) changes only through
   or in `corrections.yaml`. Flag it in the card's `## Known issues` section: the
   quoted text, the PDF page, and why it is wrong. Cite it with that caveat.
 
-`notes/` file names: `YYYY-MM-DD_<topic>_<subject>.md`, each citing with `[@Key]`.
+`notes/` file names: `YYYY-MM-DD_<tag>_<subject>.md` (`<tag>` a tag of `tags.toml`, e.g. `flash`), each citing with `[@Key]`.
 
 The one other file an agent edits is a draft under review (`/review-draft`): it may insert `[@Key, proposed]` there and nothing else.
 
 ## Synthesis pages
 
-`synthesis/<TOPIC>_<question-slug>.md` answers one research question across papers and is
+`synthesis/<tag>_<question-slug>.md` (`<tag>` a tag of `tags.toml`) answers one research question across papers and is
 updated as the base grows (`notes/` keeps dated drafts). Agents write it; format, citation
 forms and rules are in `synthesis/README.md`. In short, cite with `[@Key#type-N]` (a record),
 `[@Key, PDF p. N]` (the paper's text) or `[@Key, card]`; a record without `verified` must be
@@ -188,7 +191,7 @@ missing or wrong unverified mark. When a paper or record changes, update the pag
 base. It resolves each `[@...]` citation with `python tools/base/review.py resolve|search`, judges the
 claim against its source, files one open issue per mismatch, sets `verified` on a record only after
 reading the PDF page render (then `build.py db`), and writes a report to
-`notes/YYYY-MM-DD_<topic>_review-<draft-stem>.md` with a cited related-work draft.
+`notes/YYYY-MM-DD_<tag>_review-<draft-stem>.md` with a cited related-work draft.
 For a sentence that needs a source it inserts `[@Key, proposed]` (or `[@Key#type-N, proposed]`) into the
 draft. `, proposed` is a suggestion, not a citation: the user accepts it by deleting `, proposed`, and
 `check.py` rejects it in `synthesis/` pages until then.
@@ -271,7 +274,7 @@ To convert and index them, follow `.claude/skills/ingest-papers/SKILL.md`
 (Claude: `/ingest-papers [path/to/file.pdf ...]`; default: every loose
 `papers/*.pdf`). The skill converts each PDF to `papers/<folder>/`, moves the
 PDF and a copy of `assets/ocr.json` to the PDF store, writes the `card.md`
-(`topic:` decided from the title and abstract), runs `build.py index` and
+(tags ordered with the Primary tag first, decided from the title and abstract), runs `build.py index` and
 `build.py bib`, and ends with `tools/base/check.py`.
 Conversion costs Mistral credits, so run it only when the user asks for ingestion.
 Crossref lookups (a DOI from a title, a DOI's metadata or BibTeX) go through
@@ -317,7 +320,9 @@ This folder is not a Geant4 project: the user's global Geant4 C++ and
 
 The tag list is `tags.toml` (a `[tags]` table, `name = "description"`). Use only
 tags from it in cards and `INDEX.md`; add a new tag there (by hand or in the
-Dashboard Tags view) before using it.
+Dashboard Tags view) before using it. The order of a card's `tags:` matters only for the
+first one, the Primary tag (the paper's subject); the Dashboard card editor sets it with ★
+and keeps the other tags sorted. A new subject is a new tag: no code change is needed.
 
 ## Authors
 

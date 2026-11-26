@@ -31,7 +31,7 @@ cargo run -- --port 8000 --root <path-to-repo>
 
 The Library lists `papers/*/card.md`. Its search box filters the table as you type (key, title, folder, tags, authors);
 Enter (or Full text) runs the full-text search below and lists the hits; a hit opens its paper at that page
-(the supplement for an SI hit). The Added column shows the card's `added:` date (when the paper entered the base). Clicking the Key, Year, Added, Topic or Title header sorts the table by that
+(the supplement for an SI hit). The Added column shows the card's `added:` date (when the paper entered the base). Clicking the Key, Year, Added or Title header sorts the table by that
 column (click again for descending; papers with no year or added date sort last). Clicking a row opens the paper view: the card (rendered Markdown, the default),
 the Text tab or the bibliography, next to the PDF (pdf.js) as one continuous scroll whose pages render as they come
 into view. The Text tab shows the whole `.lite.md` as one continuous rendered scroll too: Markdown, math with KaTeX
@@ -45,8 +45,9 @@ starts a viewer on the PDF, detached from the server: PdfCraft (`pdfcraft_exe`),
 association) or a viewer added in Settings (`viewers`). It defaults to the last one used (`last_viewer`, saved in
 the machine settings).
 
-**Edit** on the Card tab edits the card's metadata: every frontmatter field but `key` (shown read only), with a
-topic dropdown, tag checkboxes from the `tags.toml` list and the authors in one comma-separated line, laid out as name | control rows.
+**Edit** on the Card tab edits the card's metadata: every frontmatter field but `key` (shown read only), with
+tag checkboxes from the `tags.toml` list (the first tag is the Primary tag, marked ★; ☆ on another ticked tag makes
+it primary, and the other tags stay sorted after it; cards have no `topic:` field, ADR 0007) and the authors in one comma-separated line, laid out as name | control rows.
 **Save** sends only the changed fields; the server validates them as `check.py` does, rewrites only those lines of
 `card.md`, then runs `build.py index` and `build.py bib --card-wins <key> <changed fields>`, so the edit also wins over
 `library.bib`. Nothing is committed. On any failure the card, `INDEX.md` and `library.bib` are put back. A save is
@@ -54,8 +55,8 @@ refused while an Ingest run is live. When the year or the first author no longer
 through with a warning (the key is never renamed).
 
 - `GET /api/papers/<folder>/meta` (`folder`, `key`, `fields` (each a string, or a list for `authors` and `tags`),
-  the allowed `topics` and `tags`).
-- `PUT /api/papers/<folder>/meta` with the changed fields (`{"topic": "PFAS", "tags": [...]}`): returns `meta`,
+  the allowed `tags`).
+- `PUT /api/papers/<folder>/meta` with the changed fields (`{"tags": ["pfas", ...], "journal": "..."}`): returns `meta`,
   `changed`, `key_warning` (or null); 422 with `error` and `problems` (field -> message) for invalid values or `key`,
   409 while an Ingest run is live, 500 when the rebuild failed (everything put back), 404 for an unknown paper.
 - `GET /api/papers/<folder>` (`paper`, `card` body, `lite_file`, `pages`, `si_file`, `si_pages`).
@@ -68,7 +69,7 @@ through with a warning (the key is never renamed).
   `POST /api/papers/<folder>/pdfcraft` with `{"si": bool}` is the same with `viewer: "pdfcraft"`.
 - `GET /api/pdf/<folder>?si=true` streams the supplement, `not_to_use/<folder>.si.pdf`.
 
-The filters combine: topic, tag, author (the card's "Surname I." form) and year dropdowns, plus the text box. In the
+The filters combine: tag, author (the card's "Surname I." form) and year dropdowns, plus the text box. In the
 table, a tag badge is a button: a click shows the Library filtered by that tag. The paper view header lists the
 authors, each name a button, and its tag badges are buttons too. Clicking a tag or an author there (or in the table)
 closes the paper, clears the other filters and the text, and sets that one filter. `GET /api/papers` carries each
