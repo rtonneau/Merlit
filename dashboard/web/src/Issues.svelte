@@ -1,6 +1,7 @@
 <script>
   import PdfPage from './PdfPage.svelte';
   import { readOnly } from './mode.js';
+  import { isDecided, resultLines } from './taskResults.js';
 
   let { onchange = () => {} } = $props();
 
@@ -15,6 +16,9 @@
   let ruling = $state('');
   let saving = $state(false);
   let saveError = $state('');
+  let acting = $state(false);
+  let actionLines = $state([]);
+  let actionError = $state('');
 
   async function api(url, opts) {
     const r = await fetch(url, opts);
@@ -48,6 +52,8 @@
     detailFailure = '';
     ruling = '';
     saveError = '';
+    actionLines = [];
+    actionError = '';
     if (!id) return;
     api('/api/issues/' + encodeURIComponent(id))
       .then((d) => {
@@ -80,6 +86,24 @@
       saveError = String(e.message || e);
     } finally {
       saving = false;
+    }
+  }
+
+  async function act(kind) {
+    const id = selected;
+    acting = true;
+    actionError = '';
+    actionLines = [];
+    try {
+      const d = await api('/api/issues/' + encodeURIComponent(id) + '/' + kind, { method: 'POST' });
+      if (kind === 'task') actionLines = resultLines(d.results);
+      const [fresh] = await Promise.all([api('/api/issues/' + encodeURIComponent(id)), loadList()]);
+      if (selected === id) detail = fresh;
+      onchange();
+    } catch (e) {
+      actionError = String(e.message || e);
+    } finally {
+      acting = false;
     }
   }
 </script>
@@ -139,8 +163,19 @@
           <span class="badge {issue.status}">{issue.status}</span>
           <span class="badge {issue.severity}">{issue.severity}</span>
           paper <code>{issue.paper}</code>
-          {#if issue.task}task <code>{issue.task}</code>{/if}
+          {#if issue.raised_by}raised by <code>{issue.raised_by}</code>{/if}
+          {#if issue.task}task <code>{issue.task.name}</code> <span class="badge {issue.task.status}">{issue.task.status}</span>{/if}
         </p>
+        {#if !readOnly && isDecided(issue)}
+          <div class="mb-3">
+            {#if !issue.task}
+              <button class="btn btn-primary" disabled={acting} onclick={() => act('task')}>Make task</button>
+            {/if}
+            <button class="btn" disabled={acting} onclick={() => act('done')}>Mark done</button>
+            {#each actionLines as line}<p class="ok">{line}</p>{/each}
+            {#if actionError}<p class="err">{actionError}</p>{/if}
+          </div>
+        {/if}
         <pre class="text">{issue.body}</pre>
 
         {#if issue.decision}

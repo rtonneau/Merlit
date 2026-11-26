@@ -1,4 +1,6 @@
 <script>
+  import { resultLines } from './taskResults.js';
+
   let { onchange = () => {} } = $props();
   let tasks = $state([]);
   let errors = $state([]);
@@ -13,6 +15,9 @@
   let log = $state(null); // { file, date, text, size, truncated } or null
   let logFailure = $state('');
   let logBox;
+  let making = $state(false);
+  let makeLines = $state([]);
+  let makeError = $state('');
 
   async function api(url, opts) {
     const r = await fetch(url, opts);
@@ -57,6 +62,22 @@
 
   function toggle(name) {
     saveSelection(selection.includes(name) ? selection.filter((n) => n !== name) : [...selection, name]);
+  }
+
+  async function makeFromIssues() {
+    making = true;
+    makeError = '';
+    makeLines = [];
+    try {
+      const d = await api('/api/tasks/from-issues', { method: 'POST' });
+      makeLines = resultLines(d.results);
+      await load();
+      onchange();
+    } catch (e) {
+      makeError = String(e.message || e);
+    } finally {
+      making = false;
+    }
   }
 
   async function start() {
@@ -157,6 +178,12 @@
           {/each}
         </tbody>
       </table>
+      <div class="start">
+        <button class="btn" disabled={making} onclick={makeFromIssues}>Tasks from decided issues</button>
+        <small>Makes a task for each decided issue that has none, and adds them to the selection.</small>
+      </div>
+      {#if makeError}<p class="err">{makeError}</p>{/if}
+      {#each makeLines as line}<p class="ok">{line}</p>{/each}
       {#if saveError}<p class="err">Cannot save the selection: {saveError}</p>{/if}
 
       <div class="start">
