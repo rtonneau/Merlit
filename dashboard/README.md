@@ -170,12 +170,13 @@ committed. A run is refused while another run or a Batch started from this serve
 
 Every row has a bin icon: after a confirm, the PDF goes to the OS Recycle Bin (restorable from Explorer). Every upload is
 kept in the Upload record, `.scratch/dashboard/uploads.json` (`{"uploads": [{"pdf", "uploaded"}]}`, local time), and
-each scan first moves the recorded uploads older than 30 days that are still loose to the Recycle Bin, and names them.
+each scan the user asks for first moves the recorded uploads older than 30 days that are still loose to the Recycle Bin,
+and names them (an agent's scan, and a reload after an agent's action, never do).
 A PDF copied into `papers/` by hand is in no record and is never removed automatically; a PDF queued or processing in
 the live run is never removed (its bin is disabled).
 
 - `GET /api/ingest/scan` (`scan.py --json`: `rate`, `papers`, `supplements`, `backfill`; plus `budget`, `expired`: the
-  uploads just sent to the Recycle Bin, and `expire_warnings`).
+  uploads just sent to the Recycle Bin, and `expire_warnings`; with `?expire=false`, or the agent header, none are sent).
 - `POST /api/ingest/upload`, multipart: an optional `supplement_of` field (a paper folder), then `file` parts; each is
   saved under a cleaned name, never overwriting, and recorded in the Upload record (`saved`: paths, `errors`: `name`,
   `error`).
@@ -337,6 +338,113 @@ and `git push origin main`, with the machine's own git identity and credentials.
   is shown; resolve it by hand (`git pull --rebase`, then `python tools/base/build.py index`/`bib`/`db` for a
   generated file).
 - A failed push keeps the commit; the button then shows `↑1`, and the next Publish only pushes.
+
+## Dashboard link (agents)
+
+The Dashboard link lets an agent see and move the user's open Dashboard tab, search and read the base, and change it
+through the server ([ADR 0008](../.work/adr/0008-mcp-control-of-dashboard.md)). The agent's side is a stdio MCP server,
+`tools/base/dashboard_mcp.py` (standard library only), which calls this server and marks every request with the header
+`X-LiterArthur-Agent: 1`. It talks to `http://127.0.0.1:7878`; set `LITERARTHUR_DASHBOARD_URL` for another port (only
+an `http` URL of `127.0.0.1` or `localhost` with a port is accepted). It is a separate process, so its tools are there
+when the server is not running, and then say how to start it. It is registered through the dotfiles MCP manifest: the
+Hub-served entry `literarthur` runs a launcher that finds this repository through `DEV_DIR`.
+
+A Dashboard built before the link does not have it: stop the running one, rebuild with `./dashboard/install.ps1` and
+start it again (`-Run` starts it).
+
+**It is not a security boundary.** The header and the limits below only restrict what the MCP tools can do. The local
+API accepts any local program, as before: a request without the agent header is treated as the user's, so such a program
+can call every route, and can read a tab id from `/api/link/status` and accept a Confirm request itself.
+
+### In the tab
+
+The header always has the link button: **Agent link**, **Agent connected** (an agent called in the last 5 minutes) or
+**Agent paused**. It opens a panel with **Pause** / **Resume** and the activity list: the latest 50 entries (screen
+commands and screen reads, writes, Confirm requests and refusals), each with its outcome and reason. Other reads are not
+listed. The pause state and the list are held in memory, so a server restart un-pauses and empties the list.
+
+Screen tools and Confirm requests go to the target tab: the connected tab that had focus last. At most 4 tabs hold a
+live channel (a browser opens only about 6 connections to one server). With more tabs, the least recently focused one
+releases its channel and takes one again when it is focused or when one is free.
+
+### Tools
+
+| Group | Tools | What happens |
+| --- | --- | --- |
+| Link and screen state | `link_status`, `screen_read` (view, open paper and pages, filters, search, open issue, unsaved input, text highlighted in the paper view) | reads only |
+| Search and read | `search`, `list_papers`, `read_card`, `read_page`, `read_text`, `list_issues`, `read_issue`, `list_tasks`, `list_tags`, `list_authors`, `list_viewers`, `publish_status`, `ingest_scan`, `ingest_status` | reads only; no tab needed |
+| Screen | `screen_view`, `screen_filter`, `screen_search`, `screen_open_paper`, `screen_open_issue`, `screen_refresh` | moves the target tab at once |
+| Apply at once | `edit_card`, `edit_author`, `fetch_author_details` (asks OpenAlex and Crossref, writes nothing), `save_author_proposals`, `add_tag`, `describe_tag`, `make_issue_task`, `select_tasks`, `open_pdf` | runs without a click |
+| Confirm requests | `confirm_publish`, `confirm_ingest`, `confirm_batch`, `confirm_ruling`, `confirm_mark_done`, `confirm_tag_rename`, `confirm_tag_remove`, `confirm_author_rename` | runs only after the user's click |
+| Outcome | `confirm_outcome` | reads a Confirm request's state and result |
+
+No tool reads or changes the settings or API keys, uploads or removes a PDF, deletes an Author entry, makes the tasks
+of all decided issues at once, pauses or resumes, or accepts or rejects a Confirm request. An agent's ingest scan
+never sends old uploads to the Recycle Bin.
+
+A screen tool is refused with no tab and fails when the tab gives no answer within 20 s. A screen command that would
+discard unsaved input (the card edit form, the ruling box, the author panel, the Settings or Tags forms) is refused.
+
+**Apply at once.** These run the same server code as the Dashboard's own controls: the same checks and rebuilds,
+nothing committed. Each one is listed in the activity list. After a success the open tabs show a notice and load what
+changed. A view that holds unsaved input is not loaded again: the notice says it is out of date and offers **Reload**.
+
+**Confirm requests.** One waits or runs at a time, and asking needs a target tab. That tab shows a panel with what will
+run: for Publish the branch, commit subject and files; for an Ingest run the PDFs and the budget; for a Batch every
+task the launcher would run (the Selection and the tasks already queued at HEAD) and the OCR page cap; for a tag or
+author change the cards it changes; for a Ruling the issue and the agent's draft, which the user may edit; for Mark
+done the issue and its decision. Accepting runs the code of the Dashboard's own button, once. It takes a **mouse (or
+touch) click only**: Enter and Space do not accept and Escape does nothing, so a request cannot be accepted from the
+keyboard. The buttons take a click only 1.5 s after the panel appears or the window comes back. A request ends without
+running when it is rejected, after 10 minutes, on Pause, when its tab closes or loses its channel, or when what it
+showed has changed by the time it is accepted (`stale`). The agent reads the outcome with `confirm_outcome`; the server
+keeps the last 20 ended requests until it restarts.
+
+### Pause
+
+While paused, every agent request is refused with the reason, reads included; screen commands that wait end at once
+(they may or may not have run), and a Confirm request that waits is cancelled. Pause is checked **when a request
+arrives**: a write the server has already accepted still finishes (also one waiting for another write), an Author fetch
+already running still returns its answer, and a Confirm action the user has already accepted still finishes.
+
+### Other limits
+
+- What Publish's `git pull --rebase` takes in from `origin/main` is not shown in the Confirm panel.
+- The check that nothing changed since a Confirm request was asked holds off the Dashboard's own writes only. It cannot
+  exclude that another program (an editor, git, a shell, a sync client, an Ingest run's or a Batch's agents) changes a
+  file in the milliseconds between the check and the action. An Ingest run or a Batch also reads its files later, as it
+  runs.
+
+### Routes
+
+Every route is behind the Host / Origin guard (see Task stack). For a request with the agent header the server denies
+by default. Open to it are the GET routes that change nothing (health, papers and their files, PDFs, search, authors,
+tags, viewers, issues, tasks, Publish status, ingest scan and status), the writes behind the apply-at-once tools, and
+the agent routes below. The rest answers 403 with the reason (a protected action names the Confirm request it needs; a
+rename through `PUT /api/tags/{name}`, or a rename or merge through `PUT /api/authors/{name}`, is refused too). While
+paused an agent gets 423, and the tab-only routes still answer it 403. Errors are `{"error": "<reason>"}` (a body the
+server cannot read may get plain text). `src/link.rs` and `src/confirm.rs` document the bodies.
+
+Agent routes:
+
+- `GET /api/link/status`: `paused`, `agentConnected`, `agentRecentMs`, `tabs`, `freeChannels`, `target`, `activity`,
+  `changes`, `changesDroppedAt` and `confirm` (the request that waits or runs, or null). The tab reads it too.
+- `POST /api/link/command` with `{"command": "view" | "filter" | "search" | "open_paper" | "open_issue" | "refresh",
+  "args": {...}}`: `{tab, result}`; 409 refused, 423 paused (for any caller), 502 the tab failed or closed, 504 no
+  answer in time.
+- `GET /api/link/screen`: `{tab, screen}`, with the same errors.
+- `POST /api/link/confirm` with `{"action": "publish" | "ingest" | "batch" | "ruling" | "done" | "tag_rename" |
+  "tag_remove" | "author_rename", ...}`: the request, `pending`, with its `preview`.
+- `GET /api/link/confirm/{id}`: the request now; `state` is `pending`, `running`, `done` (with `result`), `failed`,
+  `rejected`, `expired`, `stale` or `cancelled` (with `reason`).
+
+Tab-only routes:
+
+- `GET /api/link/events?focusedAt=<ms>`: the tab's channel (Server-Sent Events `hello`, `state`, `command`, `confirm`
+  and `release`).
+- `POST /api/link/tabs/{id}/focus`, and `POST /api/link/tabs/{id}/result` (the tab's answer to a command).
+- `POST /api/link/pause` and `POST /api/link/resume`.
+- `POST /api/link/confirm/{id}/accept` (`{tab, text?}`) and `POST /api/link/confirm/{id}/reject`.
 
 ## Mobile Dashboard
 

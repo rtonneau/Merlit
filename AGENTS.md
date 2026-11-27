@@ -117,6 +117,18 @@ Read in this order, stopping when the question is answered:
 `assets/references.md` / `references.bib` hold a paper's *cited* works (its
 bibliography), not the paper itself; use them to follow a citation trail.
 
+## Dashboard link
+
+When the user asks about what is on their screen, to be shown something in the Dashboard, or
+for a Dashboard action, use the Dashboard's MCP tools (`tools/base/dashboard_mcp.py`; server
+`literarthur` in mcp-hub) and start with `link_status`; otherwise read the files as above.
+Writes over the link follow the same rules as editing files (Writing into the base, Records,
+Issues, Tags, Authors). Some apply at once, so make them only when the task calls for them; the
+server rebuilds the generated files and commits nothing. A `confirm_*` tool only asks: nothing
+runs until the user clicks in the tab, so read `confirm_outcome` before saying it was done.
+Never get around a refusal or a pause by calling the Dashboard's API or doing the action
+another way. Details and limits: `dashboard/README.md`, Dashboard link.
+
 ## Citing
 
 - Cite every claim as `[@Key]` with the file and section, e.g.
