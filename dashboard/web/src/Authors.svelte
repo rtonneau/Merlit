@@ -8,7 +8,8 @@
   import { loadAuthorInfo } from './authorInfo.svelte.js';
   import { readOnly } from './mode.js';
 
-  let { onfilter = () => {}, onopen = () => {} } = $props();
+  // views: the registry of the agent's screen commands (screen.js; desktop only).
+  let { onfilter = () => {}, onopen = () => {}, views = null } = $props();
 
   let authors = $state([]); // [AuthorInfo]: { name, full_name, orcid, affiliation, email, used, count, papers, ... }
   let loading = $state(true);
@@ -50,12 +51,16 @@
 
   const url = (name) => '/api/authors/' + encodeURIComponent(name);
 
+  async function fetchAuthors() {
+    const r = await api('/api/authors');
+    if (!r.ok) throw new Error((r.data && r.data.error) || 'HTTP ' + r.status);
+    return r.data.authors;
+  }
+
+  let firstLoad;
   $effect(() => {
-    api('/api/authors')
-      .then((r) => {
-        if (!r.ok) throw new Error((r.data && r.data.error) || 'HTTP ' + r.status);
-        authors = r.data.authors;
-      })
+    firstLoad = fetchAuthors()
+      .then((list) => (authors = list))
       .catch((e) => (failure = String(e.message || e)))
       .finally(() => (loading = false));
   });
@@ -96,6 +101,8 @@
   ];
 
   let current = $derived(authors.find((a) => a.name === editing) ?? null);
+  // Is the review on screen? Fetch all's shows at the top of the view, one author's in that panel only.
+  let reviewShown = $derived(!!review && (review.scope === null || review.scope === current?.name));
   const formOf = (a) => ({ name: a.name, full_name: a.full_name ?? '', orcid: a.orcid ?? '', affiliation: a.affiliation ?? '', email: a.email ?? '' });
   let dirty = $derived(current ? FIELDS.some((f) => form[f].trim() !== (formOf(current)[f] ?? '')) : false);
 
@@ -183,8 +190,12 @@
     reviewErr = '';
     error = '';
     notice = '';
+    // The panel that asked may have closed, or gone to another author, by the time of the answer:
+    // nothing would show it, so it is dropped.
+    const panelGone = () => name !== null && editing !== name;
     try {
       const r = await send('POST', '/api/authors/fetch', name ? { author: name } : undefined);
+      if (panelGone()) return;
       if (!r.ok) throw new Error((r.data && r.data.error) || 'HTTP ' + r.status);
       review = {
         scope: name ?? null,
@@ -194,6 +205,7 @@
         checked: r.data.proposals.map(() => true),
       };
     } catch (e) {
+      if (panelGone()) return;
       if (name) reviewErr = String(e.message || e);
       else error = String(e.message || e);
     } finally {
@@ -228,6 +240,53 @@
       busy = false;
     }
   }
+
+  const controls = {
+    ready: () => firstLoad,
+    state: () => ({}),
+    unsaved() {
+      if (current && dirty) return `the author panel of ${current.name} has unsaved changes`;
+      // A fetch and its proposals count only while there is a place on screen for them.
+      const running = fetching === 'all' || (!!current && fetching === current.name);
+      if (running || (reviewShown && review.proposals.length)) {
+        return 'an author fetch is running, or its proposals wait for Accept or Cancel';
+      }
+      return null;
+    },
+    // Loads the list again; the panel keeps what was typed in it.
+    async refresh(check) {
+      const list = await fetchAuthors();
+      check();
+      const before = current;
+      const after = editing ? list.find((a) => a.name === editing) : null;
+      if (before && !after) {
+        // What would go with the panel.
+        const held = dirty
+          ? 'unsaved changes'
+          : fetching === before.name
+            ? 'a running author fetch'
+            : review?.scope === before.name && review.proposals.length
+              ? 'fetched proposals waiting for Accept or Cancel'
+              : '';
+        if (held) {
+          const why = `the author panel of ${before.name} has ${held}, and the author is no longer in the list`;
+          throw Object.assign(new Error('it would discard unsaved input: ' + why), { refused: true });
+        }
+      }
+      if (before && after) {
+        // A field not typed in follows the new data, so that Save does not put the old value back.
+        const was = formOf(before);
+        const is = formOf(after);
+        // Spaces alone are not an edit (Save trims): such a field follows a value that changed.
+        const follows = (f) => form[f] === was[f] || (form[f].trim() === was[f] && is[f] !== was[f]);
+        form = Object.fromEntries(FIELDS.map((f) => [f, follows(f) ? is[f] : form[f]]));
+      } else if (editing && !after) closePanel();
+      authors = list;
+      failure = '';
+      loadAuthorInfo();
+    },
+  };
+  $effect(() => views?.register('authors', controls));
 
   const papersText = (ps) => (ps ?? []).map((p) => p?.key ?? p).join(', ');
   let nChecked = $derived(review ? review.checked.filter(Boolean).length : 0);

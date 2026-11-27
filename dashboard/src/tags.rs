@@ -180,12 +180,36 @@ fn load_strict(root: &Path) -> Result<Vec<(String, String)>, TagError> {
     Ok(out)
 }
 
-/// One card whose `tags:` line changes: its path, the new text, who it is, its new tag list.
+/// One card whose `tags:` line changes: its path, the new text, who it is, its new tag list, and
+/// its text before the change.
 struct CardEdit {
     path: PathBuf,
     bytes: Vec<u8>,
     who: CardRef,
     tags: Vec<String>,
+    before: Vec<u8>,
+}
+
+/// What a rename or a removal would write, without writing it (a Confirm request shows it and
+/// checks it again before it runs): the cards whose `tags:` line changes, and the current bytes of
+/// `tags.toml` and of those cards (None: the file is missing).
+#[derive(Debug)]
+pub struct Planned {
+    pub cards: Vec<CardRef>,
+    pub files: Vec<(PathBuf, Option<Vec<u8>>)>,
+}
+
+/// The tag list a write leaves and its card edits.
+type Plan = (Vec<(String, String)>, Vec<CardEdit>);
+
+fn planned(root: &Path, cards: Vec<CardEdit>) -> Planned {
+    let mut files = vec![(root.join(FILE), fs::read(root.join(FILE)).ok())];
+    let mut refs = vec![];
+    for c in cards {
+        files.push((c.path, Some(c.before)));
+        refs.push(c.who);
+    }
+    Planned { cards: refs, files }
 }
 
 /// The cards whose tag list `f` changes (`None` keeps it), in folder order, each rewritten on its
@@ -198,8 +222,8 @@ fn plan_cards(root: &Path, f: impl Fn(&[String]) -> Option<Vec<String>>) -> Resu
     for dir in dirs {
         let folder = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let path = dir.join("card.md");
-        let bytes = fs::read(&path).map_err(|e| TagError::Failed(format!("cannot read {folder}/card.md: {e}")))?;
-        let Ok(doc) = String::from_utf8(bytes) else { continue };
+        let before = fs::read(&path).map_err(|e| TagError::Failed(format!("cannot read {folder}/card.md: {e}")))?;
+        let Ok(doc) = String::from_utf8(before.clone()) else { continue };
         let (fm, body) = frontmatter::parse(&doc);
         let Some(Value::List(old)) = fm.get("tags") else { continue };
         let Some(new) = f(old) else { continue };
@@ -216,7 +240,7 @@ fn plan_cards(root: &Path, f: impl Fn(&[String]) -> Option<Vec<String>>) -> Resu
             Some(Value::Text(k)) => k.clone(),
             _ => String::new(),
         };
-        out.push(CardEdit { path, bytes: new_doc.into_bytes(), who: CardRef { key, folder }, tags: new });
+        out.push(CardEdit { path, bytes: new_doc.into_bytes(), who: CardRef { key, folder }, tags: new, before });
     }
     Ok(out)
 }
@@ -267,16 +291,49 @@ pub fn add(root: &Path, builder: &Builder, live: bool, name: &str, description: 
     commit(root, builder, &tags, vec![])
 }
 
+/// The new name an edit of the tag `name` that asks for `requested` gives it: a rename.
+pub fn new_name<'a>(name: &str, requested: Option<&'a str>) -> Option<&'a str> {
+    requested.map(str::trim).filter(|n| *n != name)
+}
+
 /// Change the description of a tag, rename it (every card using it is rewritten), or both.
 pub fn update(
     root: &Path,
     builder: &Builder,
     live: bool,
     name: &str,
-    new_name: Option<&str>,
+    requested: Option<&str>,
     description: Option<&str>,
 ) -> Result<Written, TagError> {
     guard(live)?;
+    let (tags, cards) = plan_update(root, name, requested, description)?;
+    commit(root, builder, &tags, cards)
+}
+
+/// What a rename of `name` to `new` would write, refused as `update` would refuse it.
+pub fn preview_rename(root: &Path, live: bool, name: &str, new: &str) -> Result<Planned, TagError> {
+    guard(live)?;
+    if new_name(name, Some(new)).is_none() {
+        return Err(TagError::Invalid(format!("'{name}' is the name of the tag already: nothing to rename")));
+    }
+    let (_, cards) = plan_update(root, name, Some(new), None)?;
+    Ok(planned(root, cards))
+}
+
+/// What a removal of `name` would write, refused as `remove` would refuse it.
+pub fn preview_remove(root: &Path, live: bool, name: &str) -> Result<Planned, TagError> {
+    guard(live)?;
+    let (_, cards) = plan_remove(root, name)?;
+    Ok(planned(root, cards))
+}
+
+/// The tag list and the card edits of `update`.
+fn plan_update(
+    root: &Path,
+    name: &str,
+    requested: Option<&str>,
+    description: Option<&str>,
+) -> Result<Plan, TagError> {
     let mut tags = load_strict(root)?;
     let at = tags.iter().position(|(n, _)| n == name).ok_or(TagError::NotFound)?;
     if let Some(d) = description {
@@ -285,7 +342,7 @@ pub fn update(
         tags[at].1 = d.to_string();
     }
     let mut cards = vec![];
-    if let Some(new) = new_name.map(str::trim).filter(|n| *n != name) {
+    if let Some(new) = new_name(name, requested) {
         check_name(new)?;
         if tags.iter().any(|(n, _)| n == new) {
             return Err(TagError::Conflict(format!("the tag '{new}' exists already; a rename cannot merge two tags")));
@@ -304,13 +361,19 @@ pub fn update(
             })
         })?;
     }
-    commit(root, builder, &tags, cards)
+    Ok((tags, cards))
 }
 
 /// Remove a tag from the list and strip it from every card that uses it. Refused (nothing written)
 /// when a card would be left with no tag or the list would be empty.
 pub fn remove(root: &Path, builder: &Builder, live: bool, name: &str) -> Result<Written, TagError> {
     guard(live)?;
+    let (tags, cards) = plan_remove(root, name)?;
+    commit(root, builder, &tags, cards)
+}
+
+/// The tag list and the card edits of `remove`.
+fn plan_remove(root: &Path, name: &str) -> Result<Plan, TagError> {
     let mut tags = load_strict(root)?;
     let at = tags.iter().position(|(n, _)| n == name).ok_or(TagError::NotFound)?;
     if tags.len() == 1 {
@@ -329,7 +392,7 @@ pub fn remove(root: &Path, builder: &Builder, live: bool, name: &str) -> Result<
             blocked.join(", ")
         )));
     }
-    commit(root, builder, &tags, cards)
+    Ok((tags, cards))
 }
 
 #[cfg(test)]

@@ -181,18 +181,9 @@ pub struct Started {
     pub warnings: Vec<String>,
 }
 
-/// Write the status file of the chosen PDFs and launch `<launcher> run <status> --budget B`.
-/// Refused while an Ingest run or a Batch started from this server is live, or while the
-/// launcher's lock file exists.
-pub fn start(
-    root: &Path,
-    launcher: &Launcher,
-    pdfs: &[String],
-    budget: f64,
-    ingest: &BatchSlot,
-    batch: &BatchSlot,
-    stamp: &str,
-) -> Result<Started, IngestError> {
+/// What `start` refuses before it writes anything (nothing chosen, a run or a Batch live, the lock
+/// file, a path that is not a Loose PDF), else the queued entry of each chosen PDF.
+pub fn check_start(root: &Path, pdfs: &[String], ingest: &BatchSlot, batch: &BatchSlot) -> Result<Vec<Value>, IngestError> {
     if pdfs.is_empty() {
         return Err(IngestError::Invalid("no PDF is selected".into()));
     }
@@ -208,7 +199,22 @@ pub fn start(
             "{STATE_DIR}/{LOCK_NAME} exists: an Ingest run is live (started elsewhere). If none is, delete that file."
         )));
     }
-    let entries = pdfs.iter().map(|p| entry(root, p)).collect::<Result<Vec<_>, _>>()?;
+    pdfs.iter().map(|p| entry(root, p)).collect()
+}
+
+/// Write the status file of the chosen PDFs and launch `<launcher> run <status> --budget B`.
+/// Refused while an Ingest run or a Batch started from this server is live, or while the
+/// launcher's lock file exists.
+pub fn start(
+    root: &Path,
+    launcher: &Launcher,
+    pdfs: &[String],
+    budget: f64,
+    ingest: &BatchSlot,
+    batch: &BatchSlot,
+    stamp: &str,
+) -> Result<Started, IngestError> {
+    let entries = check_start(root, pdfs, ingest, batch)?;
     let rel = format!("{STATE_DIR}/ingest-{stamp}.json");
     let log = format!("{STATE_DIR}/ingest-{stamp}.log");
     if root.join(&rel).exists() {

@@ -102,10 +102,10 @@ pub struct Change {
 }
 
 impl Change {
-    fn is_new(&self) -> bool {
+    pub fn is_new(&self) -> bool {
         self.index == '?' || self.index == 'A'
     }
-    fn is_deleted(&self) -> bool {
+    pub fn is_deleted(&self) -> bool {
         self.index == 'D' || self.worktree == 'D'
     }
 }
@@ -131,12 +131,21 @@ pub fn changes(root: &Path) -> Result<Vec<Change>, PublishError> {
         .collect())
 }
 
-fn branch(root: &Path) -> Result<String, PublishError> {
+pub fn branch(root: &Path) -> Result<String, PublishError> {
     ok(root, &["rev-parse", "--abbrev-ref", "HEAD"], "cannot read the branch")
 }
 
+/// The commit HEAD names; empty when there is none yet.
+pub fn head(root: &Path) -> String {
+    git(root, &["rev-parse", "--verify", "--quiet", "HEAD"])
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default()
+}
+
 /// Commits of HEAD that `origin/main` lacks (0 when there is no `origin/main` yet).
-fn ahead(root: &Path) -> usize {
+pub fn ahead(root: &Path) -> usize {
     git(root, &["rev-list", "--count", "origin/main..HEAD"])
         .ok()
         .filter(|o| o.status.success())
@@ -290,12 +299,21 @@ pub fn message(changes: &[Change], card: impl Fn(&str) -> CardInfo) -> String {
     }
 }
 
-/// Commit the scope's changes on `main` (when there are any), take in `origin/main` and push.
-pub fn publish(root: &Path) -> Result<Published, PublishError> {
+/// The refusal when there is nothing to commit and nothing to push.
+pub const NOTHING: &str = "nothing to publish";
+
+/// The checked-out branch, refused unless it is `BRANCH`.
+pub fn on_branch(root: &Path) -> Result<String, PublishError> {
     let b = branch(root)?;
     if b != BRANCH {
         return Err(PublishError::Conflict(format!("Publish works on {BRANCH} only; the checkout is on {b}")));
     }
+    Ok(b)
+}
+
+/// Commit the scope's changes on `main` (when there are any), take in `origin/main` and push.
+pub fn publish(root: &Path) -> Result<Published, PublishError> {
+    on_branch(root)?;
     let list = changes(root)?;
     let mut commit = None;
     let mut subject = None;
@@ -322,7 +340,7 @@ pub fn publish(root: &Path) -> Result<Published, PublishError> {
         commit = Some(ok(root, &["rev-parse", "--short", "HEAD"], "cannot read the commit")?);
         subject = msg.lines().next().map(str::to_string);
     } else if ahead(root) == 0 {
-        return Err(PublishError::Invalid("nothing to publish".into()));
+        return Err(PublishError::Invalid(NOTHING.into()));
     }
     let kept = |c: &Option<String>| match c {
         Some(h) => format!("Committed {h} locally; "),

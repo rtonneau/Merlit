@@ -1,7 +1,8 @@
 <script>
   import { resultLines } from './taskResults.js';
 
-  let { onchange = () => {} } = $props();
+  // views: the registry of the agent's screen commands (screen.js; desktop only).
+  let { onchange = () => {}, views = null } = $props();
   let tasks = $state([]);
   let errors = $state([]);
   let selection = $state([]); // task names, saved on the server at every tick
@@ -29,12 +30,19 @@
     return data;
   }
 
+  // The saves of the Selection started and still on their way: a list asked for around one may
+  // hold the Selection from before it, so that one is not taken.
+  let saves = 0;
+  let unanswered = 0;
+
   async function load() {
+    const sent = saves;
+    const during = unanswered > 0;
     try {
       const d = await api('/api/tasks');
       tasks = d.tasks;
       errors = d.errors;
-      selection = d.selection;
+      if (!during && saves === sent) selection = d.selection;
       failure = '';
     } catch (e) {
       failure = String(e.message || e);
@@ -47,6 +55,8 @@
     const before = selection;
     selection = next;
     saveError = '';
+    saves++;
+    unanswered++;
     try {
       const d = await api('/api/tasks/selection', {
         method: 'PUT',
@@ -57,6 +67,8 @@
     } catch (e) {
       selection = before;
       saveError = String(e.message || e);
+    } finally {
+      unanswered--;
     }
   }
 
@@ -114,8 +126,21 @@
     }
   }
 
+  let firstLoad;
+  const controls = {
+    ready: () => firstLoad,
+    state: () => ({}),
+    // The Selection is saved at every tick; nothing here waits to be saved.
+    async refresh(check) {
+      check();
+      await Promise.all([load(), loadLog()]);
+      if (failure) throw new Error('cannot load the tasks: ' + failure);
+    },
+  };
+  $effect(() => views?.register('tasks', controls));
+
   $effect(() => {
-    load();
+    firstLoad = load();
     loadLog();
     fetch('/api/settings')
       .then((r) => (r.ok ? r.json() : null))

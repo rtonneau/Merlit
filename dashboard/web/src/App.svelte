@@ -1,4 +1,5 @@
 <script>
+  import { tick } from 'svelte';
   import Library from './Library.svelte';
   import Issues from './Issues.svelte';
   import Tasks from './Tasks.svelte';
@@ -6,13 +7,23 @@
   import Tags from './Tags.svelte';
   import Authors from './Authors.svelte';
   import { loadTagInfo } from './tagInfo.svelte.js';
+  import { loadAuthorInfo } from './authorInfo.svelte.js';
   import { applyTheme } from './theme.js';
+  import { oneUse } from './oneUse.js';
   import { publishButton } from './publish.js';
+  import LinkBadge from './LinkBadge.svelte';
+  import ConfirmDialog from './ConfirmDialog.svelte';
+  import { INITIAL, startLink } from './link.js';
+  import { createScreen, createViews } from './screen.js';
+  import { readOnly } from './mode.js';
 
   let current = $state('Library');
   let root = $state('');
   let home = $state(0); // bumped by the Library button: closes an open paper, clears every filter
   let add = $state(0); // bumped by the Add papers button: opens the Add papers panel
+  // That click itself, which allows one scan that sends old uploads to the Recycle Bin. Only the
+  // button marks it: `add` stays above 0, and the agent's screen commands can remount the panel.
+  const addClick = oneUse();
   let issues = $state(null); // { open, errors } or null while unknown
   let queued = $state(null);
   let filterRequest = $state(null); // { tag } or { author }, plus a counter n: the Library shows that filter only
@@ -22,6 +33,80 @@
   let publishing = $state(false);
   let published = $state(null); // { ok, text }: the last Publish result, shown under the header
   let pub = $derived(publishButton(publish, publishing));
+  let linkState = $state.raw(INITIAL); // the Dashboard link (link.js)
+  let link = null;
+  // The notice of what the agent changed, newest first: { id, text }.
+  let notes = $state.raw([]);
+  let noted = 0;
+  const NOTES_MAX = 5;
+  let outdated = $state.raw(null); // what on screen is older than such a change: { view, paper, reason }
+  // The agent's Confirm request this tab shows (link.js), and the id of one the server ended.
+  let confirmRequest = $state.raw(null);
+  let confirmEnded = $state(null);
+
+  // The agent's screen commands act through the controls the mounted views register here.
+  const views = createViews();
+  const screen = createScreen({
+    views,
+    app: {
+      view: () => current,
+      go,
+      show,
+      refresh() {
+        refreshCounts();
+        loadTagInfo();
+        loadAuthorInfo();
+      },
+      dropAddClick: () => addClick.take(),
+    },
+    flush: tick,
+    fetch: (url) => fetch(url),
+    selection: () => window.getSelection(),
+    pane: () => document.querySelector('main [data-pane]'),
+  });
+
+  $effect(() => {
+    link = startLink({
+      onChange: (s) => (linkState = s),
+      onCommand: ({ name, args }, check) => screen.run(name, args, check),
+      onWrites: agentChanged,
+      // Shown in a panel of its own: the views below and their input stay as they are.
+      onConfirm: (request) => {
+        confirmEnded = null;
+        confirmRequest = request;
+      },
+      onConfirmEnded: (id) => (confirmEnded = id),
+    });
+    return () => link.stop();
+  });
+
+  // The agent changed the base: say what, and load again what is on screen of it.
+  async function agentChanged(writes, missed) {
+    const texts = writes.map((w) => w.what).reverse();
+    if (missed) texts.push('more changes than can be listed here');
+    notes = [...texts.map((text) => ({ id: ++noted, text })), ...notes].slice(0, NOTES_MAX);
+    outdated = await screen.written(writes, missed);
+  }
+
+  async function reloadOutdated() {
+    outdated = await screen.written([], true);
+  }
+
+  function dismissNotes() {
+    notes = [];
+    outdated = null;
+  }
+
+  // A view that is switched to loads anew, so nothing of it is out of date.
+  function switchTo(view) {
+    if (view !== current) leaveOutdated();
+    current = view;
+  }
+
+  function leaveOutdated() {
+    screen.forget();
+    outdated = null;
+  }
 
   async function json(url) {
     const r = await fetch(url);
@@ -74,12 +159,25 @@
   function go(view) {
     if (view === 'Add papers') {
       add++;
+      addClick.mark();
       view = 'Library';
     }
-    if (view === 'Library') home++;
+    if (view === 'Library') {
+      home++;
+      if (outdated?.paper) leaveOutdated(); // the button closes the paper
+    }
     filterRequest = null;
     openRequest = null;
-    current = view;
+    switchTo(view);
+    refreshCounts();
+  }
+
+  // A screen command switches views without the nav button's reset of the Library, and with no
+  // earlier request of the Authors view left to apply again.
+  function show(view) {
+    filterRequest = null;
+    openRequest = null;
+    switchTo(view);
     refreshCounts();
   }
 
@@ -106,14 +204,14 @@
   // The Authors view opens the Library filtered by one author.
   function showLibraryFiltered(f) {
     filterRequest = { ...f, n: ++filterCount };
-    current = 'Library';
+    switchTo('Library');
   }
 
   // The Authors view opens a paper of an author in the Library.
   function showLibraryPaper(folder) {
     filterRequest = null;
     openRequest = { folder, n: ++filterCount };
-    current = 'Library';
+    switchTo('Library');
   }
 
   const tab = 'inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors';
@@ -163,6 +261,9 @@
           title="scan, upload and ingest PDFs (Library panel)"
           onclick={() => go('Add papers')}>Add papers</button>
       </nav>
+      {#if !readOnly}
+        <LinkBadge link={linkState} onpause={() => link.pause()} onresume={() => link.resume()} />
+      {/if}
       <button
         class="{tab} {pub.disabled
           ? 'cursor-not-allowed text-slate-400 dark:text-slate-500'
@@ -193,22 +294,50 @@
         <button class="text-slate-500 hover:text-slate-800 dark:hover:text-slate-200" aria-label="Dismiss" onclick={() => (published = null)}>✕</button>
       </div>
     {/if}
+    {#if notes.length || outdated}
+      <div role="status" class="mx-auto flex max-w-[110rem] items-start gap-3 px-6 pb-3 text-sm">
+        <div class="min-w-0 flex-1">
+          {#each notes as note (note.id)}
+            <p class="break-words text-violet-700 dark:text-violet-300">Agent: {note.text}</p>
+          {/each}
+          {#if outdated}
+            <p class="font-medium break-words text-amber-700 dark:text-amber-400">
+              The {outdated.view} view is out of date: {outdated.reason}.
+              <button class="cursor-pointer underline" onclick={reloadOutdated}>Reload</button>
+            </p>
+          {/if}
+        </div>
+        <button class="text-slate-500 hover:text-slate-800 dark:hover:text-slate-200" aria-label="Dismiss the agent notice" onclick={dismissNotes}>✕</button>
+      </div>
+    {/if}
   </header>
 
   <main class="mx-auto max-w-[110rem] px-6 py-6">
     <h1 class="mb-4">{current}</h1>
     {#if current === 'Library'}
-      <Library {home} {add} {filterRequest} {openRequest} />
+      <Library {home} {add} {addClick} {filterRequest} {openRequest} {views} />
     {:else if current === 'Issues'}
-      <Issues onchange={refreshCounts} />
+      <Issues onchange={refreshCounts} {views} />
     {:else if current === 'Tasks'}
-      <Tasks onchange={refreshCounts} />
+      <Tasks onchange={refreshCounts} {views} />
     {:else if current === 'Tags'}
-      <Tags />
+      <Tags {views} />
     {:else if current === 'Authors'}
-      <Authors onfilter={showLibraryFiltered} onopen={showLibraryPaper} />
+      <Authors onfilter={showLibraryFiltered} onopen={showLibraryPaper} {views} />
     {:else}
-      <Settings />
+      <Settings {views} />
     {/if}
   </main>
+
+  {#if !readOnly && confirmRequest}
+    {#key confirmRequest.id}
+      <ConfirmDialog
+        request={confirmRequest}
+        gone={confirmEnded === confirmRequest.id}
+        accept={(request, text) => link.accept(request, text)}
+        reject={(request) => link.reject(request)}
+        read={(id) => link.read(id)}
+        onclose={() => (confirmRequest = null)} />
+    {/key}
+  {/if}
 </div>

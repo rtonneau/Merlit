@@ -35,7 +35,8 @@
 
   // The page whose block crosses a line a third of the way down the pane.
   function onscroll() {
-    if (!blocks.length || wrap.scrollTop === lockTop) return;
+    // A scroll event still on its way when the pane is removed finds no `wrap`.
+    if (!wrap || !blocks.length || wrap.scrollTop === lockTop) return;
     lockTop = -1;
     const line = wrap.scrollTop + wrap.clientHeight / 3;
     let n = blocks[0].page;
