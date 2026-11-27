@@ -206,6 +206,11 @@ pub fn exists(root: &Path, id: &str) -> bool {
     issue_files(root).iter().any(|(i, _)| i == id)
 }
 
+/// The file of the issue `id`, as `decide` and `mark_done` find it.
+pub fn issue_path(root: &Path, id: &str) -> Option<PathBuf> {
+    issue_files(root).into_iter().find(|(i, _)| i == id).map(|(_, p)| p)
+}
+
 // ---- The task made for an issue ---------------------------------------------
 
 /// Python's `slugify` of `tools/base/issues.py`: lower case, runs of anything but `a-z0-9`
@@ -457,9 +462,8 @@ pub fn pdf_path_of(root: &Path, pdf_root: &Path, folder: &str, si: bool) -> Resu
     }
 }
 
-/// The issue text after a ruling: `status: open` becomes `decided` and a
-/// `## Decision` section is appended; every other byte is unchanged.
-pub fn apply_ruling(doc: &str, ruling: &str, today: &str) -> Result<String, String> {
+/// Can `ruling` be the text of a ruling: not empty, and with no `## Decision` line?
+pub fn check_ruling(ruling: &str) -> Result<(), String> {
     let ruling = ruling.trim();
     if ruling.is_empty() {
         return Err("the ruling is empty".into());
@@ -467,6 +471,14 @@ pub fn apply_ruling(doc: &str, ruling: &str, today: &str) -> Result<String, Stri
     if ruling.lines().any(|l| l.trim_end() == DECISION_HEADING) {
         return Err(format!("the ruling must not contain a `{DECISION_HEADING}` line"));
     }
+    Ok(())
+}
+
+/// The issue text after a ruling: `status: open` becomes `decided` and a
+/// `## Decision` section is appended; every other byte is unchanged.
+pub fn apply_ruling(doc: &str, ruling: &str, today: &str) -> Result<String, String> {
+    check_ruling(ruling)?;
+    let ruling = ruling.trim();
     let (fm, rest) = frontmatter::parse(doc);
     if fm.is_empty() {
         return Err("the issue has no frontmatter".into());

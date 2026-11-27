@@ -43,6 +43,15 @@
 //! Routes added to `routes` go in one of three groups: agent-facing (refused to agents while
 //! paused), the screen routes (refused to everyone while paused, by `Link::dispatch`) or tab-only
 //! (refused to agents). Those three apply their own rules (`AgentRule::OwnRules`).
+//!
+//! **Confirm requests** (`confirm.rs` says what each kind shows and does). An agent asks for a
+//! protected action with `POST /api/link/confirm`; the target tab gets a `confirm` event with what
+//! it will do and shows it. Only that tab's accept (`POST /api/link/confirm/{id}/accept`, tab-only)
+//! runs it, once: the step from `pending` to `running` is taken under this module's lock. One
+//! request waits at a time. It ends without running when the user rejects it, when it expires
+//! (`CONFIRM_TIMEOUT`), when the link is paused, when its tab closes or loses its channel, or
+//! (confirm.rs) when what it showed has changed. The state carries the one that waits or runs
+//! (`confirm`), and `GET /api/link/confirm/{id}` gives any of the last `CONFIRMS_KEPT`.
 
 use std::collections::{HashMap, VecDeque};
 use std::convert::Infallible;
@@ -90,10 +99,16 @@ const COMMAND_BODY_MAX: usize = 16 * 1024;
 /// the whole list.
 const ACTION_MAX: usize = 200;
 const DETAIL_MAX: usize = 500;
+/// Longest summary of a Confirm request: its activity entry (`confirm: <summary>`) is never cut.
+pub const SUMMARY_MAX: usize = ACTION_MAX - "confirm: ".len();
 /// The command that reads the screen (`GET /api/link/screen`).
 const READ_SCREEN: &str = "state";
 /// Agent changes the state carries for the tabs; the oldest go first.
 const CHANGES_MAX: usize = 20;
+/// How long a Confirm request waits for the user's answer.
+pub const CONFIRM_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// Ended Confirm requests kept, so that the agent can read their outcome.
+const CONFIRMS_KEPT: usize = 20;
 
 pub const NO_TAB_REASON: &str =
     "no Dashboard tab is connected; the user must open the Dashboard in a browser";
@@ -115,6 +130,16 @@ pub const AUTHOR_REMOVAL_REASON: &str =
     "an agent cannot delete an Author entry; the user can do it in the Dashboard's Authors view";
 pub const BULK_TASKS_REASON: &str = "an agent makes the task of one decided issue at a time \
     (POST /api/issues/{id}/task); only the user makes those of all decided issues";
+pub const CONFIRM_BUSY_REASON: &str = "another Confirm request waits for the user's answer or \
+    runs; read its outcome (GET /api/link/confirm/<id>) and ask again when it has ended";
+pub const CONFIRM_TAB_GONE_REASON: &str =
+    "the Dashboard tab that showed it closed or lost its channel; nothing ran";
+pub const CONFIRM_PAUSED_REASON: &str = "the user paused the Dashboard link; nothing ran";
+pub const CONFIRM_REJECTED_REASON: &str = "the user rejected it; nothing ran";
+pub const CONFIRM_RUNNING_REASON: &str = "the user has accepted it already and it runs";
+pub const CONFIRM_OTHER_TAB_REASON: &str =
+    "this Confirm request is shown in another Dashboard tab; only that tab can answer it";
+pub const CONFIRM_UNKNOWN_REASON: &str = "no such Confirm request";
 
 /// The refusal of an action that a Confirm request is for.
 macro_rules! needs_confirm {
@@ -158,12 +183,98 @@ pub struct Change {
     pub at: u64,
     /// What the agent did.
     pub what: String,
-    /// The views that show what changed.
+    /// The views that show what changed ("Ingest": the run status of the Library's Add papers
+    /// panel, after a confirmed Ingest run).
     pub views: &'static [&'static str],
     /// The folder of the one paper that changed.
     pub paper: Option<String>,
+    /// The folders of several papers that changed (a confirmed tag or author change).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub papers: Vec<String>,
     /// The viewer "Open with" starts with may have changed.
     pub viewers: bool,
+}
+
+/// Where a Confirm request is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ConfirmState {
+    /// Shown in its tab; waits for the user's answer.
+    Pending,
+    /// The user accepted it; it is checked again and runs.
+    Running,
+    /// It ran; `result` is what the action answered.
+    Done,
+    /// It ran and failed; `reason` is the error.
+    Failed,
+    Rejected,
+    Expired,
+    /// What it showed has changed since it was asked: it did not run.
+    Stale,
+    /// Paused, or its tab closed or lost its channel: it did not run.
+    Cancelled,
+}
+
+impl ConfirmState {
+    fn word(self) -> &'static str {
+        match self {
+            ConfirmState::Pending => "pending",
+            ConfirmState::Running => "running",
+            ConfirmState::Done => "done",
+            ConfirmState::Failed => "failed",
+            ConfirmState::Rejected => "rejected",
+            ConfirmState::Expired => "expired",
+            ConfirmState::Stale => "stale",
+            ConfirmState::Cancelled => "cancelled",
+        }
+    }
+}
+
+/// One Confirm request, as the agent reads it and its tab shows it.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Confirm {
+    pub id: String,
+    /// The kind (`confirm::Request::action`).
+    pub action: &'static str,
+    /// One line: what it does.
+    pub summary: String,
+    /// The tab it is shown in: the only one that may answer it.
+    pub tab: String,
+    pub state: ConfirmState,
+    /// Why it ended without running, or the error it failed with; empty otherwise.
+    pub reason: String,
+    /// What the action answered, once done; null otherwise.
+    pub result: Value,
+    /// Ms since 1970.
+    pub created_at: u64,
+    pub expires_at: u64,
+    /// 0 until it ends.
+    pub ended_at: u64,
+    /// What the tab shows (confirm.rs).
+    pub preview: Value,
+    /// What runs, fixed when it was asked, and the fingerprint of what it showed.
+    #[serde(skip)]
+    pub plan: Arc<crate::confirm::Plan>,
+}
+
+/// The Confirm request that waits or runs, as the state carries it (without what it shows).
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfirmSummary {
+    pub id: String,
+    pub action: &'static str,
+    pub summary: String,
+    pub tab: String,
+    pub state: ConfirmState,
+    pub expires_at: u64,
+}
+
+/// What a confirmed action changed, for the tabs (`Change`).
+pub struct Changed {
+    pub what: String,
+    pub views: &'static [&'static str],
+    pub papers: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -195,6 +306,8 @@ pub struct Status {
     pub changes: Vec<Change>,
     /// `at` of the newest change no longer in `changes`; 0 when none was dropped.
     pub changes_dropped_at: u64,
+    /// The Confirm request that waits for the user or runs; null when none.
+    pub confirm: Option<ConfirmSummary>,
 }
 
 struct Tab {
@@ -238,12 +351,12 @@ struct Pending {
     reply: oneshot::Sender<TabReply>,
 }
 
-/// Why a command has no result.
+/// Why a command (or a Confirm request) has no result.
 #[derive(Debug)]
-struct CommandError {
-    status: StatusCode,
+pub(crate) struct CommandError {
+    pub(crate) status: StatusCode,
     outcome: Outcome,
-    reason: String,
+    pub(crate) reason: String,
 }
 
 impl CommandError {
@@ -274,6 +387,12 @@ struct Inner {
     commands: u64,
     /// By command id.
     pending: HashMap<u64, Pending>,
+    /// Confirm requests ever made.
+    confirms: u64,
+    /// The Confirm request that waits or runs.
+    confirm: Option<Confirm>,
+    /// The latest ended ones, newest first.
+    ended: VecDeque<Confirm>,
 }
 
 impl Inner {
@@ -296,6 +415,14 @@ impl Inner {
             activity: self.activity.iter().cloned().collect(),
             changes: self.changes.iter().cloned().collect(),
             changes_dropped_at: self.changes_dropped_at,
+            confirm: self.confirm.as_ref().map(|c| ConfirmSummary {
+                id: c.id.clone(),
+                action: c.action,
+                summary: c.summary.clone(),
+                tab: c.tab.clone(),
+                state: c.state,
+                expires_at: c.expires_at,
+            }),
         }
     }
 
@@ -308,22 +435,29 @@ impl Inner {
         event("state", &json!(self.status(Instant::now())))
     }
 
-    /// Send the current state to every connected tab, and drop those that cannot take it.
+    /// Send the current state to every connected tab, and drop those that cannot take it. A tab
+    /// dropped this way ends its Confirm request, which the others are told of too.
     fn broadcast(&mut self) {
-        if self.tabs.is_empty() {
-            return;
-        }
-        let state = self.state_event();
-        let mut dropped = Vec::new();
-        self.tabs.retain(|tab| {
-            let kept = tab.send(state.clone());
-            if !kept {
-                dropped.push(tab.id.clone());
+        loop {
+            if self.tabs.is_empty() {
+                return;
             }
-            kept
-        });
-        for tab in dropped {
-            self.drop_pending(&tab);
+            let state = self.state_event();
+            let mut dropped = Vec::new();
+            self.tabs.retain(|tab| {
+                let kept = tab.send(state.clone());
+                if !kept {
+                    dropped.push(tab.id.clone());
+                }
+                kept
+            });
+            let mut ended = false;
+            for tab in dropped {
+                ended |= self.tab_gone(&tab);
+            }
+            if !ended {
+                return;
+            }
         }
     }
 
@@ -335,6 +469,77 @@ impl Inner {
     /// Stop waiting for a tab that is gone: its commands fail at once.
     fn drop_pending(&mut self, tab: &str) {
         self.pending.retain(|_, p| p.tab != tab);
+    }
+
+    /// A tab is no longer listed: its commands fail, its Confirm request ends. True when one ended.
+    fn tab_gone(&mut self, tab: &str) -> bool {
+        self.drop_pending(tab);
+        self.cancel_confirm_of(tab)
+    }
+
+    /// The tab lost its channel: a Confirm request it shows and the user has not accepted ends.
+    fn cancel_confirm_of(&mut self, tab: &str) -> bool {
+        let shown = self.confirm.as_ref().is_some_and(|c| c.tab == tab && c.state == ConfirmState::Pending);
+        if shown {
+            self.end_confirm(ConfirmState::Cancelled, CONFIRM_TAB_GONE_REASON.into(), Value::Null);
+        }
+        shown
+    }
+
+    /// End the Confirm request that waits or runs, list it, and keep it for the agent to read.
+    fn end_confirm(&mut self, state: ConfirmState, reason: String, result: Value) -> Option<Confirm> {
+        let mut c = self.confirm.take()?;
+        c.state = state;
+        c.reason = reason;
+        c.result = result;
+        c.ended_at = epoch_ms();
+        let outcome = match state {
+            ConfirmState::Done => Outcome::Ok,
+            ConfirmState::Failed => Outcome::Failed,
+            _ => Outcome::Refused,
+        };
+        let detail = if c.reason.is_empty() { state.word().to_string() } else { format!("{}: {}", state.word(), c.reason) };
+        self.list(activity(format!("confirm: {}", c.summary), outcome, detail));
+        self.ended.push_front(c.clone());
+        self.ended.truncate(CONFIRMS_KEPT);
+        Some(c)
+    }
+
+    /// The waiting Confirm request expires once its time has passed. True when it did.
+    fn expire_due(&mut self, now: u64, minutes: f32) -> bool {
+        let due = self.confirm.as_ref().is_some_and(|c| c.state == ConfirmState::Pending && now >= c.expires_at);
+        if due {
+            let reason = format!("the user did not answer within {minutes} min; nothing ran");
+            self.end_confirm(ConfirmState::Expired, reason, Value::Null);
+        }
+        due
+    }
+
+    /// Why the Confirm request `id` cannot be answered now: it has ended, or there is none.
+    fn not_waiting(&self, id: &str) -> (StatusCode, String) {
+        if let Some(c) = self.confirm.as_ref().filter(|c| c.id == id) {
+            return match c.state {
+                ConfirmState::Running => (StatusCode::CONFLICT, CONFIRM_RUNNING_REASON.into()),
+                _ => (StatusCode::CONFLICT, format!("this Confirm request is {}", c.state.word())),
+            };
+        }
+        match self.ended.iter().find(|c| c.id == id) {
+            Some(c) => (StatusCode::CONFLICT, format!("this Confirm request has ended: {}", c.state.word())),
+            None => (StatusCode::NOT_FOUND, CONFIRM_UNKNOWN_REASON.into()),
+        }
+    }
+
+    /// Add an agent change to the state, for the tabs.
+    #[allow(clippy::too_many_arguments)]
+    fn change(&mut self, what: String, views: &'static [&'static str], paper: Option<String>, papers: Vec<String>, viewers: bool) {
+        self.changed_at = epoch_ms().max(self.changed_at + 1);
+        let change = Change { at: self.changed_at, what: bounded(what, DETAIL_MAX), views, paper, papers, viewers };
+        self.changes.push_back(change);
+        while self.changes.len() > CHANGES_MAX {
+            if let Some(dropped) = self.changes.pop_front() {
+                self.changes_dropped_at = dropped.at;
+            }
+        }
     }
 }
 
@@ -349,20 +554,41 @@ pub struct Link {
     run: u128,
     /// How long a command waits for its answer.
     timeout: Duration,
+    /// How long a Confirm request waits for the user.
+    confirm_timeout: Duration,
 }
 
 impl Link {
     pub fn new() -> Self {
         let run = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
-        Link { inner: Mutex::default(), run, timeout: COMMAND_TIMEOUT }
+        Link { inner: Mutex::default(), run, timeout: COMMAND_TIMEOUT, confirm_timeout: CONFIRM_TIMEOUT }
+    }
+
+    /// A link whose Confirm requests wait only `wait` (tests).
+    #[cfg(test)]
+    pub fn with_confirm_timeout(wait: Duration) -> Self {
+        Link { confirm_timeout: wait, ..Link::new() }
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// The lock, with a waiting Confirm request whose time has passed ended (and told).
+    fn lock_current(&self) -> MutexGuard<'_, Inner> {
+        let mut inner = self.lock();
+        if inner.expire_due(epoch_ms(), self.confirm_minutes()) {
+            inner.broadcast();
+        }
+        inner
+    }
+
+    fn confirm_minutes(&self) -> f32 {
+        self.confirm_timeout.as_secs_f32() / 60.0
+    }
+
     pub fn status(&self) -> Status {
-        self.lock().status(Instant::now())
+        self.lock_current().status(Instant::now())
     }
 
     pub fn paused(&self) -> bool {
@@ -385,9 +611,157 @@ impl Link {
                 // The agent may have stopped waiting.
                 let _ = pending.reply.send(reply);
             }
+            // A request the user has accepted runs on: the click was the user's.
+            if inner.confirm.as_ref().is_some_and(|c| c.state == ConfirmState::Pending) {
+                inner.end_confirm(ConfirmState::Cancelled, CONFIRM_PAUSED_REASON.into(), Value::Null);
+            }
         }
         inner.broadcast();
         inner.status(Instant::now())
+    }
+
+    // ---- Confirm requests ----
+
+    /// Why no Confirm request can be made now (paused, one waits or runs, no tab), or None.
+    fn confirm_refusal(inner: &Inner) -> Option<CommandError> {
+        if inner.paused {
+            Some(CommandError::refused(StatusCode::LOCKED, PAUSED_REASON))
+        } else if inner.confirm.is_some() {
+            Some(CommandError::refused(StatusCode::CONFLICT, CONFIRM_BUSY_REASON))
+        } else if inner.tabs.is_empty() {
+            Some(CommandError::refused(StatusCode::CONFLICT, NO_TAB_REASON))
+        } else {
+            None
+        }
+    }
+
+    /// Ok when a Confirm request could be made now (checked again when it is made).
+    pub(crate) fn can_confirm(&self) -> Result<(), CommandError> {
+        Self::confirm_refusal(&self.lock_current()).map_or(Ok(()), Err)
+    }
+
+    /// Show a Confirm request in the target tab. The checks, the choice of the tab and the send
+    /// are one step, as for a command.
+    pub(crate) fn open_confirm(
+        &self,
+        plan: Arc<crate::confirm::Plan>,
+        action: &'static str,
+        summary: String,
+        preview: Value,
+    ) -> Result<Confirm, CommandError> {
+        let mut inner = self.lock_current();
+        if let Some(refusal) = Self::confirm_refusal(&inner) {
+            return Err(refusal);
+        }
+        let Some(tab) = inner.target().map(|t| t.id.clone()) else {
+            return Err(CommandError::refused(StatusCode::CONFLICT, NO_TAB_REASON));
+        };
+        inner.confirms += 1;
+        let now = epoch_ms();
+        let confirm = Confirm {
+            id: format!("confirm-{:x}-{}", self.run, inner.confirms),
+            action,
+            summary: bounded(summary, SUMMARY_MAX),
+            tab: tab.clone(),
+            state: ConfirmState::Pending,
+            reason: String::new(),
+            result: Value::Null,
+            created_at: now,
+            expires_at: now + self.confirm_timeout.as_millis() as u64,
+            ended_at: 0,
+            preview,
+            plan,
+        };
+        if !inner.target().is_some_and(|t| t.send(event("confirm", &json!(confirm)))) {
+            inner.tabs.retain(|t| t.id != tab);
+            inner.tab_gone(&tab);
+            inner.broadcast();
+            return Err(CommandError::failed(StatusCode::BAD_GATEWAY, TAB_STUCK_REASON));
+        }
+        let entry = activity(
+            format!("confirm: {}", confirm.summary),
+            Outcome::Ok,
+            "asked; it runs only when the user accepts it in the Dashboard".into(),
+        );
+        inner.list(entry);
+        inner.confirm = Some(confirm.clone());
+        inner.broadcast();
+        Ok(confirm)
+    }
+
+    pub(crate) fn confirm_timeout(&self) -> Duration {
+        self.confirm_timeout
+    }
+
+    /// The Confirm request `id`, waiting, running or one of the last that ended.
+    pub fn confirm(&self, id: &str) -> Option<Confirm> {
+        let inner = self.lock_current();
+        inner.confirm.iter().chain(inner.ended.iter()).find(|c| c.id == id).cloned()
+    }
+
+    /// The user accepted the Confirm request `id` in the tab `tab`: it goes from pending to
+    /// running, once. Err: why it cannot (it is not pending, or another tab shows it).
+    pub(crate) fn take_confirm(&self, id: &str, tab: &str) -> Result<Confirm, (StatusCode, String)> {
+        let mut inner = self.lock_current();
+        let waiting = inner.confirm.as_ref().is_some_and(|c| c.id == id && c.state == ConfirmState::Pending);
+        if !waiting {
+            return Err(inner.not_waiting(id));
+        }
+        // A pause or a lost channel would have ended it: the tab is still connected, unpaused.
+        let confirm = inner.confirm.as_mut().filter(|c| c.tab == tab);
+        let Some(confirm) = confirm else {
+            return Err((StatusCode::CONFLICT, CONFIRM_OTHER_TAB_REASON.into()));
+        };
+        confirm.state = ConfirmState::Running;
+        let taken = confirm.clone();
+        inner.broadcast();
+        Ok(taken)
+    }
+
+    /// The user rejected the Confirm request `id` in the tab `tab`.
+    pub(crate) fn reject_confirm(&self, id: &str, tab: &str) -> Result<Confirm, (StatusCode, String)> {
+        let mut inner = self.lock_current();
+        let waiting = inner.confirm.as_ref().is_some_and(|c| c.id == id && c.state == ConfirmState::Pending);
+        if !waiting {
+            return Err(inner.not_waiting(id));
+        }
+        if inner.confirm.as_ref().is_some_and(|c| c.tab != tab) {
+            return Err((StatusCode::CONFLICT, CONFIRM_OTHER_TAB_REASON.into()));
+        }
+        let ended = inner.end_confirm(ConfirmState::Rejected, CONFIRM_REJECTED_REASON.into(), Value::Null);
+        inner.broadcast();
+        ended.ok_or((StatusCode::INTERNAL_SERVER_ERROR, "the request vanished".into()))
+    }
+
+    /// The running Confirm request `id` has ended; with `changed`, the tabs learn what changed.
+    pub(crate) fn finish_confirm(
+        &self,
+        id: &str,
+        state: ConfirmState,
+        reason: String,
+        result: Value,
+        changed: Option<Changed>,
+    ) -> Option<Confirm> {
+        let mut inner = self.lock();
+        if !inner.confirm.as_ref().is_some_and(|c| c.id == id && c.state == ConfirmState::Running) {
+            return None;
+        }
+        let ended = inner.end_confirm(state, reason, result);
+        if let Some(c) = changed {
+            inner.change(c.what, c.views, None, c.papers, false);
+        }
+        inner.broadcast();
+        ended
+    }
+
+    /// The time of the Confirm request `id` is up: it expires if it still waits.
+    pub(crate) fn expire_confirm(&self, id: &str) {
+        let mut inner = self.lock();
+        if inner.confirm.as_ref().is_some_and(|c| c.id == id && c.state == ConfirmState::Pending) {
+            let reason = format!("the user did not answer within {} min; nothing ran", self.confirm_minutes());
+            inner.end_confirm(ConfirmState::Expired, reason, Value::Null);
+            inner.broadcast();
+        }
     }
 
     /// An agent sent a request.
@@ -411,20 +785,7 @@ impl Link {
         let entry = activity(action, Outcome::Ok, note);
         let mut inner = self.lock();
         inner.list(entry);
-        inner.changed_at = epoch_ms().max(inner.changed_at + 1);
-        let change = Change {
-            at: inner.changed_at,
-            what: bounded(what, DETAIL_MAX),
-            views: write.views,
-            paper,
-            viewers: write.viewers,
-        };
-        inner.changes.push_back(change);
-        while inner.changes.len() > CHANGES_MAX {
-            if let Some(dropped) = inner.changes.pop_front() {
-                inner.changes_dropped_at = dropped.at;
-            }
-        }
+        inner.change(what, write.views, paper, Vec::new(), write.viewers);
         inner.broadcast();
     }
 
@@ -444,6 +805,9 @@ impl Link {
             let oldest = (0..inner.tabs.len()).min_by_key(|&i| inner.tabs[i].recency());
             let Some(oldest) = oldest else { break };
             let released = inner.tabs.remove(oldest);
+            // It may still answer the commands it holds, but no Confirm request: none can be
+            // accepted in a tab the server cannot reach.
+            inner.cancel_confirm_of(&released.id);
             // A tab released as it connects has had no state yet.
             released.send(inner.state_event());
             released.send(event("release", &json!({})));
@@ -473,7 +837,7 @@ impl Link {
         // A released tab is no longer listed here, and may still answer a command it got before
         // the release: only a listed tab's commands fail now.
         if inner.tabs.len() != before {
-            inner.drop_pending(id);
+            inner.tab_gone(id);
             inner.broadcast();
         }
     }
@@ -506,7 +870,7 @@ impl Link {
         if !inner.target().is_some_and(|t| t.send(sent)) {
             // The command is lost: end the channel, so the tab starts again.
             inner.tabs.retain(|t| t.id != tab);
-            inner.drop_pending(&tab);
+            inner.tab_gone(&tab);
             inner.broadcast();
             return Err(CommandError::failed(StatusCode::BAD_GATEWAY, TAB_STUCK_REASON));
         }
@@ -618,7 +982,7 @@ fn refuse(link: &Link, req: &Request, status: StatusCode, reason: &str) -> Respo
 }
 
 /// Agent-facing link routes: closed to agents while paused.
-async fn refuse_while_paused(State(link): State<Arc<Link>>, req: Request, next: Next) -> Response {
+pub(crate) async fn refuse_while_paused(State(link): State<Arc<Link>>, req: Request, next: Next) -> Response {
     if is_agent(req.headers()) && link.paused() {
         return refuse(&link, &req, StatusCode::LOCKED, PAUSED_REASON);
     }
@@ -626,7 +990,7 @@ async fn refuse_while_paused(State(link): State<Arc<Link>>, req: Request, next: 
 }
 
 /// The tab's own routes: closed to agents.
-async fn tab_only(State(link): State<Arc<Link>>, req: Request, next: Next) -> Response {
+pub(crate) async fn tab_only(State(link): State<Arc<Link>>, req: Request, next: Next) -> Response {
     if is_agent(req.headers()) {
         return refuse(&link, &req, StatusCode::FORBIDDEN, TAB_ONLY_REASON);
     }
@@ -730,14 +1094,19 @@ fn agent_rule(method: &Method, route: Option<&str>) -> AgentRule {
         ("POST", "/api/issues/{id}/task") => Write(&MAKE_TASK),
         ("PUT", "/api/tasks/selection") => Write(&SAVE_SELECTION),
 
-        ("GET", "/api/link/status" | "/api/link/screen" | "/api/link/events")
+        // A Confirm request is asked and read by the agent (agent-facing), and answered by the tab
+        // only (confirm.rs).
+        ("GET", "/api/link/status" | "/api/link/screen" | "/api/link/events" | "/api/link/confirm/{id}")
         | (
             "POST",
             "/api/link/command"
             | "/api/link/pause"
             | "/api/link/resume"
             | "/api/link/tabs/{id}/focus"
-            | "/api/link/tabs/{id}/result",
+            | "/api/link/tabs/{id}/result"
+            | "/api/link/confirm"
+            | "/api/link/confirm/{id}/accept"
+            | "/api/link/confirm/{id}/reject",
         ) => OwnRules,
 
         ("POST", "/api/publish") => Closed(PUBLISH_REASON),
@@ -823,8 +1192,20 @@ async fn list_write(
     Response::from_parts(parts, Body::from(bytes))
 }
 
+/// `res` with the reason it gives when it is an error answer (empty for a success).
+pub(crate) async fn with_reason(res: Response) -> (Response, String) {
+    if res.status().is_success() {
+        return (res, String::new());
+    }
+    let (parts, body) = res.into_parts();
+    // An error answer is held in memory already.
+    let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap_or_default();
+    let reason = error_text(&bytes);
+    (Response::from_parts(parts, Body::from(bytes)), reason)
+}
+
 /// The reason an error answer gives: its `error` with the per-field `problems`, else its text.
-fn error_text(body: &[u8]) -> String {
+pub(crate) fn error_text(body: &[u8]) -> String {
     let Ok(answer) = serde_json::from_slice::<Value>(body) else {
         return String::from_utf8_lossy(body).into_owned();
     };
@@ -977,7 +1358,7 @@ pub fn routes(link: Arc<Link>) -> Router {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use axum::body::Body;
     use axum::http::{header, request::Builder, Method};
@@ -991,18 +1372,18 @@ mod tests {
         crate::app(PathBuf::from("/no/such/root"))
     }
 
-    async fn send(app: &Router, req: Request<Body>) -> (StatusCode, Value) {
+    pub(crate) async fn send(app: &Router, req: Request<Body>) -> (StatusCode, Value) {
         let res = app.clone().oneshot(req).await.unwrap();
         let status = res.status();
         let bytes = res.into_body().collect().await.unwrap().to_bytes();
         (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
     }
 
-    fn get_(uri: &str) -> Request<Body> {
+    pub(crate) fn get_(uri: &str) -> Request<Body> {
         Request::get(uri).body(Body::empty()).unwrap()
     }
 
-    fn post_(uri: &str) -> Request<Body> {
+    pub(crate) fn post_(uri: &str) -> Request<Body> {
         Request::post(uri).body(Body::empty()).unwrap()
     }
 
@@ -1017,7 +1398,7 @@ mod tests {
             .unwrap()
     }
 
-    async fn status_of(app: &Router) -> Value {
+    pub(crate) async fn status_of(app: &Router) -> Value {
         let (st, v) = send(app, get_("/api/link/status")).await;
         assert_eq!(st, StatusCode::OK);
         v
@@ -1028,15 +1409,15 @@ mod tests {
     }
 
     /// A tab's open channel, as the server serves it. Dropping it closes the tab.
-    struct Channel {
+    pub(crate) struct Channel {
         body: Body,
         buffered: String,
-        id: String,
+        pub(crate) id: String,
     }
 
     impl Channel {
         /// The next event as (name, data), or None when the server ended the stream.
-        async fn next(&mut self) -> Option<(String, Value)> {
+        pub(crate) async fn next(&mut self) -> Option<(String, Value)> {
             loop {
                 if let Some(end) = self.buffered.find("\n\n") {
                     let block: String = self.buffered.drain(..end + 2).collect();
@@ -1052,7 +1433,7 @@ mod tests {
         }
 
         /// Read up to the next event called `name`.
-        async fn until(&mut self, name: &str) -> Value {
+        pub(crate) async fn until(&mut self, name: &str) -> Value {
             loop {
                 let (event, data) = self.next().await.unwrap_or_else(|| panic!("stream ended before {name}"));
                 if event == name {
@@ -1063,7 +1444,7 @@ mod tests {
     }
 
     /// Open a channel; its first event must be `hello`.
-    async fn open_tab(app: &Router, focused_at: u64) -> Channel {
+    pub(crate) async fn open_tab(app: &Router, focused_at: u64) -> Channel {
         let res = app.clone().oneshot(get_(&format!("/api/link/events?focusedAt={focused_at}"))).await.unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(res.headers()[header::CONTENT_TYPE], "text/event-stream");
@@ -1312,13 +1693,13 @@ mod tests {
     }
 
     /// Send a request in the background, as an agent waiting for its command does.
-    fn waiting(app: &Router, req: Request<Body>) -> tokio::task::JoinHandle<(StatusCode, Value)> {
+    pub(crate) fn waiting(app: &Router, req: Request<Body>) -> tokio::task::JoinHandle<(StatusCode, Value)> {
         let app = app.clone();
         tokio::spawn(async move { send(&app, req).await })
     }
 
     /// The answer of a request that must not stay waiting.
-    async fn soon(request: tokio::task::JoinHandle<(StatusCode, Value)>) -> (StatusCode, Value) {
+    pub(crate) async fn soon(request: tokio::task::JoinHandle<(StatusCode, Value)>) -> (StatusCode, Value) {
         tokio::time::timeout(Duration::from_secs(5), request).await.expect("an answer").unwrap()
     }
 
@@ -1605,7 +1986,7 @@ mod tests {
     /// A base on which the Dashboard's writes work, in git, with a stand-in for every script the
     /// server runs: build.py does nothing, and those that would reach the OS keyring or an
     /// outside service only leave a `.ran` file.
-    fn base(name: &str) -> PathBuf {
+    pub(crate) fn base(name: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!("literarthur-link-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let put = |rel: &str, text: &str| {
@@ -1666,7 +2047,7 @@ mod tests {
     }
 
     /// Every file of the base, but git's and Python's own.
-    fn snapshot(root: &std::path::Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    pub(crate) fn snapshot(root: &std::path::Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
         let mut files = std::collections::BTreeMap::new();
         let mut dirs = vec![root.to_path_buf()];
         while let Some(dir) = dirs.pop() {
@@ -1684,7 +2065,7 @@ mod tests {
         files
     }
 
-    fn raw_(method: &str, uri: &str, content_type: &str, body: &str, by_agent: bool) -> Request<Body> {
+    pub(crate) fn raw_(method: &str, uri: &str, content_type: &str, body: &str, by_agent: bool) -> Request<Body> {
         let mut builder = Request::builder().method(method).uri(uri);
         if !content_type.is_empty() {
             builder = builder.header(header::CONTENT_TYPE, content_type);
@@ -1695,7 +2076,7 @@ mod tests {
         builder.body(Body::from(body.to_string())).unwrap()
     }
 
-    fn json_(method: &str, uri: &str, body: Option<Value>, by_agent: bool) -> Request<Body> {
+    pub(crate) fn json_(method: &str, uri: &str, body: Option<Value>, by_agent: bool) -> Request<Body> {
         match body {
             Some(body) => raw_(method, uri, "application/json", &body.to_string(), by_agent),
             None => raw_(method, uri, "", "", by_agent),
@@ -1801,6 +2182,11 @@ mod tests {
             row("POST", "/api/link/tabs/{id}/result", "/api/link/tabs/x/result", Some(json!({ "command": 1, "ok": true })), TabOnly),
             row("POST", "/api/link/pause", "/api/link/pause", None, TabOnly),
             row("POST", "/api/link/resume", "/api/link/resume", None, TabOnly),
+            // with no tab, a Confirm request is refused before anything is read
+            row("POST", "/api/link/confirm", "/api/link/confirm", Some(json!({ "action": "publish" })), OfLink(409)),
+            get("/api/link/confirm/{id}", "/api/link/confirm/none", OfLink(404)),
+            row("POST", "/api/link/confirm/{id}/accept", "/api/link/confirm/x/accept", Some(json!({ "tab": "x" })), TabOnly),
+            row("POST", "/api/link/confirm/{id}/reject", "/api/link/confirm/x/reject", Some(json!({ "tab": "x" })), TabOnly),
         ]
     }
 
@@ -1829,8 +2215,8 @@ mod tests {
     /// Every `(method, route)` the app registers, as its source says: `.route("..", get(..)..)`.
     fn registered() -> std::collections::BTreeSet<(String, String)> {
         let mut found = std::collections::BTreeSet::new();
-        for source in [include_str!("main.rs"), include_str!("link.rs")] {
-            let code = &source[..source.find("\nmod tests {").expect("the tests module")];
+        for source in [include_str!("main.rs"), include_str!("link.rs"), include_str!("confirm.rs")] {
+            let code = &source[..source.find("mod tests {").expect("the tests module")];
             for call in code.split(".route(").skip(1) {
                 let mut depth = 1;
                 let (end, _) = call
@@ -1966,7 +2352,9 @@ mod tests {
         let s = status_of(&app).await;
         assert!(s["changes"].as_array().unwrap().is_empty());
         assert_eq!(s["agentConnected"], false);
-        assert!(s["activity"].as_array().unwrap().iter().all(|a| a["action"].as_str().unwrap().starts_with("screen: ")));
+        // the link's own routes list what they refuse, whoever asks
+        let own = |a: &Value| ["screen: ", "confirm: "].iter().any(|p| a["action"].as_str().unwrap().starts_with(p));
+        assert!(s["activity"].as_array().unwrap().iter().all(own));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -2331,6 +2719,10 @@ mod tests {
             (Method::POST, "/api/link/command"),
             (Method::GET, "/api/link/screen"),
             (Method::POST, "/api/link/tabs/x/result"),
+            (Method::POST, "/api/link/confirm"),
+            (Method::GET, "/api/link/confirm/x"),
+            (Method::POST, "/api/link/confirm/x/accept"),
+            (Method::POST, "/api/link/confirm/x/reject"),
         ];
         for (method, uri) in routes {
             for (name, value) in [

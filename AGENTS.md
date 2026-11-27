@@ -300,7 +300,9 @@ Conversion scripts, in `tools/ocr/` (this repository's own copy; see `tools/ocr/
 When an agent finds a problem it must not settle itself (an error in the paper,
 a doubtful correction), it files an issue in `issues/` with `file_issue` from
 `tools/base/issues.py`, always with status `open`. Only the user sets
-`decided`; an agent never does. Format: `issues/README.md`.
+`decided`; an agent never does. Over the Dashboard link an agent may draft a Ruling
+as a Confirm request: the user may confirm it in the Dashboard, editing it first if
+they wish, and only that click marks the issue `decided`. Format: `issues/README.md`.
 
 ## Searching many papers
 

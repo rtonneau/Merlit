@@ -12,6 +12,7 @@
   import { oneUse } from './oneUse.js';
   import { publishButton } from './publish.js';
   import LinkBadge from './LinkBadge.svelte';
+  import ConfirmDialog from './ConfirmDialog.svelte';
   import { INITIAL, startLink } from './link.js';
   import { createScreen, createViews } from './screen.js';
   import { readOnly } from './mode.js';
@@ -39,6 +40,9 @@
   let noted = 0;
   const NOTES_MAX = 5;
   let outdated = $state.raw(null); // what on screen is older than such a change: { view, paper, reason }
+  // The agent's Confirm request this tab shows (link.js), and the id of one the server ended.
+  let confirmRequest = $state.raw(null);
+  let confirmEnded = $state(null);
 
   // The agent's screen commands act through the controls the mounted views register here.
   const views = createViews();
@@ -66,6 +70,12 @@
       onChange: (s) => (linkState = s),
       onCommand: ({ name, args }, check) => screen.run(name, args, check),
       onWrites: agentChanged,
+      // Shown in a panel of its own: the views below and their input stay as they are.
+      onConfirm: (request) => {
+        confirmEnded = null;
+        confirmRequest = request;
+      },
+      onConfirmEnded: (id) => (confirmEnded = id),
     });
     return () => link.stop();
   });
@@ -318,4 +328,16 @@
       <Settings {views} />
     {/if}
   </main>
+
+  {#if !readOnly && confirmRequest}
+    {#key confirmRequest.id}
+      <ConfirmDialog
+        request={confirmRequest}
+        gone={confirmEnded === confirmRequest.id}
+        accept={(request, text) => link.accept(request, text)}
+        reject={(request) => link.reject(request)}
+        read={(id) => link.read(id)}
+        onclose={() => (confirmRequest = null)} />
+    {/key}
+  {/if}
 </div>

@@ -649,6 +649,35 @@ test('a paper without unsaved input is loaded again when its own card changed, k
   assert.deepEqual(d.options.paper, { text: false });
 });
 
+test('a confirmed change of several cards reloads the open paper when it is one of them', async () => {
+  const d = await dashboard().start();
+  await d.userOpens('2099_A_one');
+  d.log.length = 0;
+  const renamed = (papers) => wrote(['Library', 'Tags'], { papers });
+  await d.screen.written([renamed(['2098_B_two'])]);
+  assert.deepEqual(d.log, [APP, ['refresh', 'library']]);
+  d.log.length = 0;
+  assert.equal(await d.screen.written([renamed(['2098_B_two', '2099_A_one'])]), null);
+  assert.deepEqual(d.log, [APP, ['refresh', 'library'], ['refresh', 'paper']]);
+  // unless it holds unsaved input
+  d.paper.dirty = true;
+  d.log.length = 0;
+  const stale = await d.screen.written([renamed(['2099_A_one'])]);
+  assert.deepEqual([stale.view, stale.paper], ['Library', '2099_A_one']);
+  assert.equal(d.paper.dirty, true);
+});
+
+test('a confirmed Ingest run makes the Add papers panel read the run status, and scan nothing', async () => {
+  const d = await dashboard().start();
+  d.views.register('ingest', { status: async () => d.log.push(['status', 'ingest']) });
+  await d.screen.written([wrote(['Tags'])]);
+  assert.deepEqual(d.log, [APP]);
+  d.log.length = 0;
+  await d.screen.written([wrote(['Library', 'Ingest'])]);
+  assert.deepEqual(d.log, [APP, ['refresh', 'library'], ['status', 'ingest']]);
+  assert.deepEqual(d.options.library, { ingest: false }, 'no scan');
+});
+
 test("a change of the viewer used last reloads the open paper's viewers, also under unsaved input", async () => {
   const d = await dashboard().start();
   await d.userOpens('2099_A_one', { dirty: true });

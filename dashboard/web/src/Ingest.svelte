@@ -91,6 +91,8 @@
       const [failed] = await Promise.all([rescan(false), refreshStatus()]);
       if (failed) throw new Error('cannot scan for loose PDFs: ' + failed);
     },
+    // After an Ingest run the user confirmed: the run's status only (a live run is then polled).
+    status: () => refreshStatus(),
   };
   $effect(() => views?.register('ingest', controls));
 

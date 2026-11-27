@@ -733,11 +733,30 @@ fn merge_entries(from: &Entry, target: &Entry) -> (Entry, Vec<MergeField>, Vec<M
     (merged, fields, conflicts)
 }
 
-/// One card whose `authors:` line changes.
+/// One card whose `authors:` line changes, with its text before the change.
 struct CardEdit {
     path: PathBuf,
     bytes: Vec<u8>,
     who: CardRef,
+    before: Vec<u8>,
+}
+
+/// What an author rename or merge would write, without writing it (a Confirm request shows it and
+/// checks it again before it runs): the cards whose `authors:` line changes, what a merge keeps,
+/// and the current bytes of authors.toml and of those cards (None: the file is missing).
+#[derive(Debug)]
+pub struct Planned {
+    pub cards: Vec<CardRef>,
+    pub merge: Option<MergePreview>,
+    pub files: Vec<(PathBuf, Option<Vec<u8>>)>,
+}
+
+/// What `update` writes: the details, the card edits, the name shown after, what a merge keeps.
+struct UpdatePlan {
+    details: BTreeMap<String, Entry>,
+    edits: Vec<CardEdit>,
+    shown: String,
+    merge: Option<MergePreview>,
 }
 
 /// The cards listing `old` (names compared whitespace-collapsed), rewritten on their `authors:`
@@ -750,8 +769,8 @@ fn plan_cards(root: &Path, old: &str, new: &str) -> Result<Vec<CardEdit>, Author
     for dir in dirs {
         let folder = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let path = dir.join("card.md");
-        let bytes = fs::read(&path).map_err(|e| AuthorError::Failed(format!("cannot read {folder}/card.md: {e}")))?;
-        let Ok(doc) = String::from_utf8(bytes) else { continue };
+        let before = fs::read(&path).map_err(|e| AuthorError::Failed(format!("cannot read {folder}/card.md: {e}")))?;
+        let Ok(doc) = String::from_utf8(before.clone()) else { continue };
         let (fm, body) = frontmatter::parse(&doc);
         let Some(Value::List(names)) = fm.get("authors") else { continue };
         if !names.iter().any(|n| normalise(n) == old) {
@@ -772,7 +791,7 @@ fn plan_cards(root: &Path, old: &str, new: &str) -> Result<Vec<CardEdit>, Author
             Some(Value::Text(k)) => k.clone(),
             _ => String::new(),
         };
-        out.push(CardEdit { path, bytes: new_doc.into_bytes(), who: CardRef { key, folder } });
+        out.push(CardEdit { path, bytes: new_doc.into_bytes(), who: CardRef { key, folder }, before });
     }
     Ok(out)
 }
@@ -826,6 +845,31 @@ fn commit(
 /// the merge. A changed ORCID or affiliation gets the source `manual`.
 pub fn update(root: &Path, builder: &Builder, live: bool, name: &str, body: &Update) -> Result<Written, AuthorError> {
     guard(live)?;
+    let plan = plan_update(root, name, body)?;
+    commit(root, builder, &plan.details, plan.edits, Some(&plan.shown))
+}
+
+/// What renaming `name` to `new` (a merge with `merge` when `new` exists) would write, refused as
+/// `update` would refuse it. A name that is the author's own already is refused: nothing to rename.
+pub fn preview_rename(root: &Path, live: bool, name: &str, new: &str, merge: bool) -> Result<Planned, AuthorError> {
+    guard(live)?;
+    let body = Update { name: Some(new.to_string()), merge, ..Update::default() };
+    if body.new_name(name).is_none() {
+        let why = format!("'{}' is the name of the author already: nothing to rename", normalise(name));
+        return Err(AuthorError::Invalid(vec![("name".into(), why)]));
+    }
+    let plan = plan_update(root, name, &body)?;
+    let mut files = vec![(root.join(FILE), fs::read(root.join(FILE)).ok())];
+    let mut cards = vec![];
+    for c in plan.edits {
+        files.push((c.path, Some(c.before)));
+        cards.push(c.who);
+    }
+    Ok(Planned { cards, merge: plan.merge, files })
+}
+
+/// The details and card edits of `update`.
+fn plan_update(root: &Path, name: &str, body: &Update) -> Result<UpdatePlan, AuthorError> {
     let name = normalise(name);
     let mut details = load_strict(root)?;
     let cards = card_authors(root);
@@ -875,29 +919,32 @@ pub fn update(root: &Path, builder: &Builder, live: bool, name: &str, body: &Upd
         } else {
             details.insert(name.clone(), entry);
         }
-        return commit(root, builder, &details, vec![], Some(&name));
+        return Ok(UpdatePlan { details, edits: vec![], shown: name, merge: None });
     };
     let edits = plan_cards(root, &name, &new)?;
+    let mut merge = None;
     if known(&new) {
         let target = details.get(&new).cloned().unwrap_or_default();
         let (merged, fields, conflicts) = merge_entries(&entry, &target);
-        if !conflicts.is_empty() || !body.merge {
-            return Err(AuthorError::Merge(Box::new(MergePreview {
-                from: name,
-                into: new,
-                can_merge: conflicts.is_empty(),
-                conflicts,
-                fields,
-                cards: edits.into_iter().map(|c| c.who).collect(),
-            })));
+        let preview = MergePreview {
+            from: name.clone(),
+            into: new.clone(),
+            can_merge: conflicts.is_empty(),
+            conflicts,
+            fields,
+            cards: edits.iter().map(|c| c.who.clone()).collect(),
+        };
+        if !preview.can_merge || !body.merge {
+            return Err(AuthorError::Merge(Box::new(preview)));
         }
+        merge = Some(preview);
         entry = merged;
     }
     details.remove(&name);
     if !entry.is_empty() {
         details.insert(new.clone(), entry);
     }
-    commit(root, builder, &details, edits, Some(&new))
+    Ok(UpdatePlan { details, edits, shown: new, merge })
 }
 
 /// Remove the details of `name` from authors.toml; refused while a card lists the name.

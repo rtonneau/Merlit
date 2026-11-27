@@ -15,9 +15,18 @@
 // `{command, ok: false, refused, error}`.
 //
 // The state, on a channel or from a status request, also lists the agent's latest changes to the
-// base (`changes`, oldest first: `{at, what, views, paper, viewers}`; `changesDroppedAt`: the
-// newest no longer listed). `onWrites(writes, missed)` gets those this tab has not taken yet,
+// base (`changes`, oldest first: `{at, what, views, paper, papers?, viewers}`; `changesDroppedAt`:
+// the newest no longer listed). `onWrites(writes, missed)` gets those this tab has not taken yet,
 // each once, in order with the commands: it shows them and loads again what is on screen.
+//
+// Confirm requests (src/confirm.rs): the channel brings `confirm` with the whole request
+// (`{id, action, summary, tab, state, expiresAt, preview, ...}`) to the one tab that shows it;
+// `onConfirm(request)` gets it. The state's `confirm` is the request that waits or runs
+// (`{id, action, summary, tab, state, expiresAt}`, without the preview), or null; the first state
+// that no longer carries the shown request calls `onConfirmEnded(id)` (it expired, the link was
+// paused, the channel was lost, or it was answered). Only the user's click answers one:
+// `accept(request, text)` and `reject(request)` post the id of the tab it was shown in. Nothing
+// here answers a request by itself, and no command can.
 //
 // The Mobile Dashboard (`readOnly`) opens no channel.
 
@@ -40,9 +49,17 @@ export const INITIAL = Object.freeze({
   paused: false,
   agentConnected: false,
   activity: [],
+  confirm: null, // the Confirm request that waits or runs, as the state carries it
 });
 
 const none = () => {};
+
+/** The answer of the server to a request of the tab, or an error with its reason and status. */
+async function answerOf(r) {
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(body.error ?? 'HTTP ' + r.status), { status: r.status });
+  return body;
+}
 
 /**
  * Open the link and keep it open. `onChange(state)` gets every new state (see `INITIAL`).
@@ -51,13 +68,18 @@ const none = () => {};
  * on (paused, too late, channel lost). An error with `refused: true` means it would not run it.
  * `onWrites(writes, missed)` takes the agent's changes (see above; `missed`: some are no longer
  * listed). What it returns is waited for before the next command.
- * Returns `{ pause, resume, stop }`; pause and resume reject with the server's reason.
+ * `onConfirm(request)` takes a Confirm request this tab is to show, `onConfirmEnded(id)` learns
+ * that the server no longer has it waiting or running.
+ * Returns `{ pause, resume, accept, reject, read, stop }`; each rejects with the server's reason
+ * (an error with its HTTP `status`, none when the server was not reached).
  * The other options exist for the tests.
  */
 export function startLink({
   onChange = none,
   onCommand = null,
   onWrites = null,
+  onConfirm = null,
+  onConfirmEnded = none,
   readOnly = buildReadOnly,
   EventSource = globalThis.EventSource,
   fetch = globalThis.fetch,
@@ -68,7 +90,12 @@ export function startLink({
   retryMs = RETRY_MS,
   pollMs = POLL_MS,
 } = {}) {
-  if (readOnly) return { pause: async () => {}, resume: async () => {}, stop: none };
+  if (readOnly) {
+    const nothing = async () => {
+      throw new Error('the Mobile Dashboard has no Dashboard link');
+    };
+    return { pause: async () => {}, resume: async () => {}, accept: nothing, reject: nothing, read: nothing, stop: none };
+  }
 
   let state = { ...INITIAL };
   let source = null; // the channel
@@ -85,6 +112,7 @@ export function startLink({
   let queue = Promise.resolve(); // ends when what was last put in it has: commands and changes
   // The `at` of the latest change taken. What changed before the tab started is in what it loads.
   let taken = now();
+  let showing = null; // the id of the Confirm request this tab shows, while the state carries it
 
   function publish(patch) {
     state = { ...state, ...patch };
@@ -100,7 +128,19 @@ export function startLink({
     if (status.agentRecentMs > 0) {
       expiry = timers.setTimeout(() => publish({ agentConnected: false }), status.agentRecentMs);
     }
-    publish({ paused: status.paused, agentConnected: status.agentConnected, activity: status.activity });
+    publish({
+      paused: status.paused,
+      agentConnected: status.agentConnected,
+      activity: status.activity,
+      confirm: status.confirm ?? null,
+    });
+    // A state comes after the `confirm` event it follows on the channel: one without the shown
+    // request means the server ended it.
+    if (showing !== null && status.confirm?.id !== showing) {
+      const ended = showing;
+      showing = null;
+      onConfirmEnded(ended);
+    }
     take(status);
   }
 
@@ -200,6 +240,13 @@ export function startLink({
       apply(JSON.parse(e.data));
     });
     on('command', (e) => receive(JSON.parse(e.data)));
+    on('confirm', (e) => {
+      const request = JSON.parse(e.data);
+      // Shown only in the tab it was sent to, under the id it has now.
+      if (!onConfirm || request.tab !== id) return;
+      showing = request.id;
+      onConfirm(request);
+    });
     on('release', () => {
       close();
       // The state sent just before stays valid; `look` keeps it current.
@@ -322,6 +369,18 @@ export function startLink({
     }
   }
 
+  /** The user's answer to a Confirm request this tab shows: `verb` is accept or reject. */
+  async function answerConfirm(request, verb, text) {
+    const body = { tab: request.tab };
+    if (text !== undefined) body.text = text;
+    const r = await fetch(`/api/link/confirm/${encodeURIComponent(request.id)}/${verb}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    return answerOf(r);
+  }
+
   window.addEventListener('focus', focused);
   document.addEventListener('visibilitychange', shown);
   connect();
@@ -329,6 +388,11 @@ export function startLink({
   return {
     pause: () => post('/api/link/pause'),
     resume: () => post('/api/link/resume'),
+    /** Run the request: resolves to it as it ended (done, failed or stale). */
+    accept: (request, text) => answerConfirm(request, 'accept', text),
+    reject: (request) => answerConfirm(request, 'reject'),
+    /** The request as the server has it now. */
+    read: async (requestId) => answerOf(await fetch(`/api/link/confirm/${encodeURIComponent(requestId)}`)),
     stop() {
       stopped = true;
       timers.clearTimeout(retry);

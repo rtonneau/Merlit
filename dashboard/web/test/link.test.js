@@ -19,7 +19,7 @@ function target(extra = {}) {
 }
 
 /** A tab: its fake browser, the channels it opened, the requests it sent and its states. */
-function tab({ focused = false, readOnly = false, reply = () => ({ status: 204, body: null }), onCommand, onWrites } = {}) {
+function tab({ focused = false, readOnly = false, reply = () => ({ status: 204, body: null }), onCommand, onWrites, onConfirm, onConfirmEnded } = {}) {
   const t = { channels: [], requests: [], states: [], pending: [], clock: 1000, hasFocus: focused };
   class FakeEventSource {
     constructor(url) {
@@ -67,6 +67,8 @@ function tab({ focused = false, readOnly = false, reply = () => ({ status: 204, 
     onChange: (s) => t.states.push(s),
     onCommand,
     onWrites,
+    onConfirm,
+    onConfirmEnded,
   });
   t.last = () => t.channels.at(-1);
   t.state = () => t.states.at(-1);
@@ -704,4 +706,91 @@ test('the answer to a pause hands on its changes too', async () => {
   await t.link.pause();
   await settle();
   assert.deepEqual(calls, [[[1500], false]]);
+});
+
+// Confirm requests.
+const asked = (id, tab = 'tab-1') => ({ id, action: 'done', summary: 'Mark done issue x', tab, state: 'pending', expiresAt: 601000, preview: { issue: { id: 'x' } } });
+const summary = (id, state = 'pending') => ({ id, action: 'done', summary: 'Mark done issue x', tab: 'tab-1', state, expiresAt: 601000 });
+
+/** A tab with a channel that notes the Confirm requests it is to show, and those that ended. */
+function confirming(options = {}) {
+  const shown = [];
+  const ended = [];
+  const t = commanded(null, { onConfirm: (r) => shown.push(r), onConfirmEnded: (id) => ended.push(id), ...options });
+  return Object.assign(t, { shown, ended });
+}
+
+test('a Confirm request is shown only in the tab it was sent to, and the state says it waits', () => {
+  const t = confirming();
+  t.last().send('confirm', asked('c-1', 'tab-2'));
+  assert.deepEqual(t.shown, [], 'sent to another tab');
+  t.last().send('confirm', asked('c-1'));
+  assert.deepEqual(t.shown, [asked('c-1')]);
+  t.last().send('state', status({ confirm: summary('c-1') }));
+  assert.deepEqual(t.state().confirm, summary('c-1'));
+  t.last().send('state', status({ confirm: summary('c-1', 'running') }));
+  assert.deepEqual(t.ended, []);
+  // nothing is answered by itself
+  assert.deepEqual(t.requests, []);
+});
+
+test('the first state without the shown request says it ended', () => {
+  const t = confirming();
+  // a state from before the request does not end it
+  t.last().send('state', status());
+  t.last().send('confirm', asked('c-1'));
+  t.last().send('state', status({ confirm: summary('c-1') }));
+  t.last().send('state', status());
+  t.last().send('state', status());
+  assert.deepEqual(t.ended, ['c-1']);
+  assert.equal(t.state().confirm, null);
+  // a newer request that takes its place ends the one shown before
+  t.last().send('confirm', asked('c-2'));
+  t.last().send('state', status({ confirm: summary('c-3') }));
+  assert.deepEqual(t.ended, ['c-1', 'c-2']);
+});
+
+test('a request the tab no longer has a channel for ends with the next state', () => {
+  const t = confirming();
+  t.last().send('confirm', asked('c-1'));
+  t.last().fire('error');
+  t.run(RETRY_MS);
+  t.last().send('hello', { id: 'tab-2' });
+  assert.deepEqual(t.ended, []);
+  t.last().send('state', status());
+  assert.deepEqual(t.ended, ['c-1']);
+});
+
+test('accept and reject post the id of the tab it was shown in, and the text only when given', async () => {
+  const t = confirming({ reply: () => ({ status: 200, body: { id: 'c-1', state: 'done' } }) });
+  t.last().send('confirm', asked('c-1'));
+  assert.deepEqual(await t.link.accept(t.shown[0], 'my ruling'), { id: 'c-1', state: 'done' });
+  await t.link.accept(t.shown[0]);
+  await t.link.reject(t.shown[0]);
+  const read = await t.link.read('c-1');
+  assert.equal(read.state, 'done');
+  const sent = t.requests.map((r) => [r.url, r.method, r.body && JSON.parse(r.body)]);
+  assert.deepEqual(sent, [
+    ['/api/link/confirm/c-1/accept', 'POST', { tab: 'tab-1', text: 'my ruling' }],
+    ['/api/link/confirm/c-1/accept', 'POST', { tab: 'tab-1' }],
+    ['/api/link/confirm/c-1/reject', 'POST', { tab: 'tab-1' }],
+    ['/api/link/confirm/c-1', undefined, undefined],
+  ]);
+  // the tab's answers are never marked as an agent's
+  assert.ok(t.requests.every((r) => !Object.keys(r.headers).some((h) => h.toLowerCase().includes('agent'))));
+});
+
+test('a refused answer rejects with the reason and the status', async () => {
+  const t = confirming({ reply: () => ({ status: 409, body: { error: 'this Confirm request has ended: expired' } }) });
+  t.last().send('confirm', asked('c-1'));
+  await assert.rejects(t.link.accept(t.shown[0]), (e) => e.status === 409 && /ended: expired/.test(e.message));
+});
+
+test('the Mobile Dashboard shows and answers no Confirm request', async () => {
+  const t = tab({ readOnly: true, onConfirm: () => assert.fail('shown') });
+  await assert.rejects(t.link.accept(asked('c-1')));
+  await assert.rejects(t.link.reject(asked('c-1')));
+  await assert.rejects(t.link.read('c-1'));
+  assert.deepEqual(t.requests, []);
+  assert.equal(t.channels.length, 0);
 });

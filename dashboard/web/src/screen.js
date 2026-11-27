@@ -2,7 +2,8 @@
 // (ADR 0008). link.js receives the commands and answers them; the server side is src/link.rs.
 //
 // The views that are mounted register their controls here (`createViews`): `library`, `paper`
-// (the open paper), `ingest` (the Library's Add papers panel, refreshed with it), `issues`,
+// (the open paper), `ingest` (the Library's Add papers panel, refreshed with it; its `status`
+// reads the run's status only, after a confirmed Ingest run: change view "Ingest"), `issues`,
 // `tasks`, `tags`, `authors`, `settings`. Only the desktop App makes a registry, so in the Mobile
 // Dashboard the views register nothing.
 //
@@ -387,8 +388,12 @@ export function createScreen({ views, app, flush, fetch, selection = () => null,
           if (app.view() !== view) throw moved();
         };
         await controls.refresh(check, { ingest: false });
+        // A confirmed Ingest run: the panel reads the run's status again, which scans nothing.
+        if (all || writes.some((w) => w.views.includes('Ingest'))) await views.get('ingest')?.status?.();
         const open = views.get('paper');
-        if (open && (all || outdated?.paper === open.folder || writes.some((w) => w.paper === open.folder))) {
+        // `papers`: the cards a confirmed tag or author change rewrote.
+        const changedIt = (w) => w.paper === open.folder || (w.papers ?? []).includes(open.folder);
+        if (open && (all || outdated?.paper === open.folder || writes.some(changedIt))) {
           paper = open.folder;
           const keep = untouched(view, 'paper', open);
           keep();

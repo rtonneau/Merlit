@@ -1,6 +1,7 @@
 mod authors;
 mod cardmeta;
 mod citations;
+mod confirm;
 mod frontmatter;
 #[cfg(test)]
 mod golden;
@@ -93,6 +94,20 @@ fn error(status: StatusCode, msg: impl Into<String>) -> Response {
     (status, Json(json!({ "error": msg.into() }))).into_response()
 }
 
+/// Run `op` with the write lock held, in a blocking thread.
+///
+/// The `*_locked` functions below expect that lock to be held. Each is the whole of what one of
+/// the Dashboard's protected buttons does, checks included: the button's handler and a Confirm
+/// request the user accepted (confirm.rs) both run it, so the two behave the same.
+async fn locked(st: AppState, op: impl FnOnce(&AppState) -> Response + Send + 'static) -> Response {
+    tokio::task::spawn_blocking(move || {
+        let _guard = st.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        op(&st)
+    })
+    .await
+    .unwrap_or_else(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
 async fn health(State(st): State<AppState>) -> Json<Value> {
     Json(json!({ "status": "ok", "root": st.root.display().to_string() }))
 }
@@ -158,44 +173,38 @@ struct Ruling {
     text: String,
 }
 
+/// Save a ruling on an open issue (the write lock held: see `locked`).
+fn ruling_locked(st: &AppState, id: &str, text: &str, today: &str) -> Response {
+    match issues::decide(&st.root, id, text, today) {
+        Ok(issue) => Json(json!({ "issue": issue })).into_response(),
+        Err(issues::RulingError::NotFound) => error(StatusCode::NOT_FOUND, "no such issue"),
+        Err(issues::RulingError::Invalid(m)) => error(StatusCode::UNPROCESSABLE_ENTITY, m),
+        Err(issues::RulingError::Io(m)) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
+    }
+}
+
 async fn save_ruling(
     State(st): State<AppState>,
     UrlPath(id): UrlPath<String>,
     Json(ruling): Json<Ruling>,
 ) -> Response {
-    let root = st.root.clone();
-    let lock = st.write_lock.clone();
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-    let res = tokio::task::spawn_blocking(move || {
-        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-        issues::decide(&root, &id, &ruling.text, &today)
-    })
-    .await;
-    match res {
-        Ok(Ok(issue)) => Json(json!({ "issue": issue })).into_response(),
-        Ok(Err(issues::RulingError::NotFound)) => error(StatusCode::NOT_FOUND, "no such issue"),
-        Ok(Err(issues::RulingError::Invalid(m))) => error(StatusCode::UNPROCESSABLE_ENTITY, m),
-        Ok(Err(issues::RulingError::Io(m))) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
-        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    locked(st, move |st| ruling_locked(st, &id, &ruling.text, &today)).await
+}
+
+/// Mark a `decided` issue `done` (the write lock held: see `locked`).
+fn done_locked(st: &AppState, id: &str) -> Response {
+    match issues::mark_done(&st.root, id) {
+        Ok(issue) => Json(json!({ "issue": issue })).into_response(),
+        Err(issues::DoneError::NotFound) => error(StatusCode::NOT_FOUND, "no such issue"),
+        Err(issues::DoneError::Conflict(m)) => error(StatusCode::CONFLICT, m),
+        Err(issues::DoneError::Io(m)) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
     }
 }
 
 /// Mark a `decided` issue `done`: only its `status:` line changes, and nothing is committed.
 async fn mark_issue_done(State(st): State<AppState>, UrlPath(id): UrlPath<String>) -> Response {
-    let root = st.root.clone();
-    let lock = st.write_lock.clone();
-    let res = tokio::task::spawn_blocking(move || {
-        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-        issues::mark_done(&root, &id)
-    })
-    .await;
-    match res {
-        Ok(Ok(issue)) => Json(json!({ "issue": issue })).into_response(),
-        Ok(Err(issues::DoneError::NotFound)) => error(StatusCode::NOT_FOUND, "no such issue"),
-        Ok(Err(issues::DoneError::Conflict(m))) => error(StatusCode::CONFLICT, m),
-        Ok(Err(issues::DoneError::Io(m))) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
-        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-    }
+    locked(st, move |st| done_locked(st, &id)).await
 }
 
 /// Run the generator with `args`, add the tasks it made or found to the Selection and answer
@@ -300,24 +309,30 @@ async fn publish_status(State(st): State<AppState>) -> Response {
     }
 }
 
+pub(crate) const PUBLISH_BUSY: &str = "an Ingest run or a Batch is live; publish when it ends";
+
+/// The answer to a refused or failed Publish (or to its preview).
+fn publish_error(e: publish::PublishError) -> Response {
+    match e {
+        publish::PublishError::Invalid(m) => error(StatusCode::UNPROCESSABLE_ENTITY, m),
+        publish::PublishError::Conflict(m) => error(StatusCode::CONFLICT, m),
+    }
+}
+
+/// Publish (the write lock held: see `locked`).
+fn publish_locked(st: &AppState) -> Response {
+    if publish_busy(st) {
+        return error(StatusCode::CONFLICT, PUBLISH_BUSY);
+    }
+    match publish::publish(&st.root) {
+        Ok(p) => Json(p).into_response(),
+        Err(e) => publish_error(e),
+    }
+}
+
 /// Commit the base content and push it to origin/main (see `publish::publish`).
 async fn publish_now(State(st): State<AppState>) -> Response {
-    if publish_busy(&st) {
-        return error(StatusCode::CONFLICT, "an Ingest run or a Batch is live; publish when it ends");
-    }
-    let root = st.root.clone();
-    let lock = st.write_lock.clone();
-    let res = tokio::task::spawn_blocking(move || {
-        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-        publish::publish(&root)
-    })
-    .await;
-    match res {
-        Ok(Ok(p)) => Json(p).into_response(),
-        Ok(Err(publish::PublishError::Invalid(m))) => error(StatusCode::UNPROCESSABLE_ENTITY, m),
-        Ok(Err(publish::PublishError::Conflict(m))) => error(StatusCode::CONFLICT, m),
-        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-    }
+    locked(st, publish_locked).await
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -327,27 +342,31 @@ struct StartBody {
     ocr_cap: u32,
 }
 
-async fn start_tasks(State(st): State<AppState>, Json(body): Json<StartBody>) -> Response {
+pub(crate) const BATCH_INGEST_LIVE: &str = "an Ingest run is live; start the Batch when it ends";
+
+/// Start a Batch of the Selection (the write lock held: see `locked`).
+fn start_tasks_locked(st: &AppState, ocr_cap: u32, today: &str) -> Response {
     if tasks::slot_alive(&st.ingest) {
-        return error(StatusCode::CONFLICT, "an Ingest run is live; start the Batch when it ends");
+        return error(StatusCode::CONFLICT, BATCH_INGEST_LIVE);
     }
-    let root = st.root.clone();
-    let lock = st.write_lock.clone();
-    let launcher = st.launcher.clone();
-    let batch = st.batch.clone();
+    match tasks::start(&st.root, &st.launcher, today, ocr_cap, &st.batch) {
+        Ok(started) => Json(started).into_response(),
+        Err(e) => start_error(e),
+    }
+}
+
+/// The answer to a refused or failed Start (or to the preview of one).
+fn start_error(e: tasks::StartError) -> Response {
+    match e {
+        tasks::StartError::Invalid(m) => error(StatusCode::UNPROCESSABLE_ENTITY, m),
+        tasks::StartError::Conflict(m) => error(StatusCode::CONFLICT, m),
+        tasks::StartError::Io(m) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
+    }
+}
+
+async fn start_tasks(State(st): State<AppState>, Json(body): Json<StartBody>) -> Response {
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-    let res = tokio::task::spawn_blocking(move || {
-        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-        tasks::start(&root, &launcher, &today, body.ocr_cap, &batch)
-    })
-    .await;
-    match res {
-        Ok(Ok(started)) => Json(started).into_response(),
-        Ok(Err(tasks::StartError::Invalid(m))) => error(StatusCode::UNPROCESSABLE_ENTITY, m),
-        Ok(Err(tasks::StartError::Conflict(m))) => error(StatusCode::CONFLICT, m),
-        Ok(Err(tasks::StartError::Io(m))) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
-        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-    }
+    locked(st, move |st| start_tasks_locked(st, body.ocr_cap, &today)).await
 }
 
 fn ingest_error(e: ingest::IngestError) -> Response {
@@ -472,23 +491,21 @@ struct IngestStartBody {
     pdfs: Vec<String>,
 }
 
+/// Start an Ingest run of `pdfs` with `budget` per PDF (the write lock held: see `locked`).
+fn ingest_start_locked(st: &AppState, pdfs: &[String], budget: f64, stamp: &str) -> Response {
+    match ingest::start(&st.root, &st.ingest_launcher, pdfs, budget, &st.ingest, &st.batch, stamp) {
+        Ok(started) => Json(started).into_response(),
+        Err(e) => ingest_error(e),
+    }
+}
+
 async fn ingest_start(State(st): State<AppState>, Json(body): Json<IngestStartBody>) -> Response {
     let budget = match settings::load(&st.root, &st.machine) {
         Ok(s) => s.ingest_budget(),
         Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
-    let st2 = st.clone();
-    let res = tokio::task::spawn_blocking(move || {
-        let _guard = st2.write_lock.lock().unwrap_or_else(|e| e.into_inner());
-        ingest::start(&st2.root, &st2.ingest_launcher, &body.pdfs, budget, &st2.ingest, &st2.batch, &stamp)
-    })
-    .await;
-    match res {
-        Ok(Ok(started)) => Json(started).into_response(),
-        Ok(Err(e)) => ingest_error(e),
-        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-    }
+    locked(st, move |st| ingest_start_locked(st, &body.pdfs, budget, &stamp)).await
 }
 
 /// The newest Ingest run: its status file, whether it is live, and its log tail.
@@ -572,27 +589,17 @@ async fn list_authors(State(st): State<AppState>) -> Response {
     }
 }
 
-/// Run one authors write under the write lock, then answer with its outcome.
-async fn author_write(
-    st: AppState,
-    op: impl FnOnce(&Path, &cardmeta::Builder, bool) -> Result<authors::Written, authors::AuthorError> + Send + 'static,
-) -> Response {
-    let res = tokio::task::spawn_blocking(move || {
-        let _guard = st.write_lock.lock().unwrap_or_else(|e| e.into_inner());
-        let live = ingest::is_live(&st.root, &st.ingest);
-        op(&st.root, &builder_of(&st), live)
-    })
-    .await;
-    match res {
-        Ok(Ok(w)) => Json(w).into_response(),
-        Ok(Err(authors::AuthorError::NotFound)) => error(StatusCode::NOT_FOUND, "no such author"),
-        Ok(Err(authors::AuthorError::Invalid(p))) => {
+/// The answer to a refused or failed authors write (or to the preview of one).
+fn author_error(e: authors::AuthorError) -> Response {
+    match e {
+        authors::AuthorError::NotFound => error(StatusCode::NOT_FOUND, "no such author"),
+        authors::AuthorError::Invalid(p) => {
             let problems: serde_json::Map<String, Value> = p.into_iter().map(|(k, v)| (k, json!(v))).collect();
             (StatusCode::BAD_REQUEST, Json(json!({ "error": "some fields are not valid", "problems": problems })))
                 .into_response()
         }
-        Ok(Err(authors::AuthorError::Conflict(m))) => error(StatusCode::CONFLICT, m),
-        Ok(Err(authors::AuthorError::Merge(preview))) => {
+        authors::AuthorError::Conflict(m) => error(StatusCode::CONFLICT, m),
+        authors::AuthorError::Merge(preview) => {
             let msg = if preview.can_merge {
                 format!("'{}' exists already; confirm the merge of '{}' into it", preview.into, preview.from)
             } else {
@@ -605,10 +612,29 @@ async fn author_write(
             };
             (StatusCode::CONFLICT, Json(json!({ "error": msg, "merge": preview }))).into_response()
         }
-        Ok(Err(authors::AuthorError::Unreadable(m))) => error(StatusCode::UNPROCESSABLE_ENTITY, m),
-        Ok(Err(authors::AuthorError::Failed(m))) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
-        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        authors::AuthorError::Unreadable(m) => error(StatusCode::UNPROCESSABLE_ENTITY, m),
+        authors::AuthorError::Failed(m) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
     }
+}
+
+/// Run one authors write (the write lock held: see `locked`) and answer with its outcome.
+fn author_locked(
+    st: &AppState,
+    op: impl FnOnce(&Path, &cardmeta::Builder, bool) -> Result<authors::Written, authors::AuthorError>,
+) -> Response {
+    let live = ingest::is_live(&st.root, &st.ingest);
+    match op(&st.root, &builder_of(st), live) {
+        Ok(w) => Json(w).into_response(),
+        Err(e) => author_error(e),
+    }
+}
+
+/// Run one authors write under the write lock, then answer with its outcome.
+async fn author_write(
+    st: AppState,
+    op: impl FnOnce(&Path, &cardmeta::Builder, bool) -> Result<authors::Written, authors::AuthorError> + Send + 'static,
+) -> Response {
+    locked(st, move |st| author_locked(st, op)).await
 }
 
 fn builder_of(st: &AppState) -> cardmeta::Builder {
@@ -827,30 +853,36 @@ struct TagBody {
     description: Option<String>,
 }
 
+/// The answer to a refused or failed tag write (or to the preview of one).
+fn tag_error(e: tags::TagError) -> Response {
+    match e {
+        tags::TagError::NotFound => error(StatusCode::NOT_FOUND, "no such tag"),
+        tags::TagError::Invalid(m) => error(StatusCode::UNPROCESSABLE_ENTITY, m),
+        tags::TagError::Conflict(m) => error(StatusCode::CONFLICT, m),
+        tags::TagError::Failed(m) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
+    }
+}
+
+/// Run one tag write (the write lock held: see `locked`) and answer with its outcome.
+fn tag_locked(
+    st: &AppState,
+    op: impl FnOnce(&Path, &cardmeta::Builder, bool) -> Result<tags::Written, tags::TagError>,
+    ok: StatusCode,
+) -> Response {
+    let live = ingest::is_live(&st.root, &st.ingest);
+    match op(&st.root, &builder_of(st), live) {
+        Ok(w) => (ok, Json(w)).into_response(),
+        Err(e) => tag_error(e),
+    }
+}
+
 /// Run one tag write under the write lock, then answer with its outcome.
 async fn tag_write(
     st: AppState,
     op: impl FnOnce(&Path, &cardmeta::Builder, bool) -> Result<tags::Written, tags::TagError> + Send + 'static,
     ok: StatusCode,
 ) -> Response {
-    let res = tokio::task::spawn_blocking(move || {
-        let _guard = st.write_lock.lock().unwrap_or_else(|e| e.into_inner());
-        let live = ingest::is_live(&st.root, &st.ingest);
-        let builder = cardmeta::Builder {
-            python: st.ingest_launcher.program.clone(),
-            script: st.build_script.as_ref().clone(),
-        };
-        op(&st.root, &builder, live)
-    })
-    .await;
-    match res {
-        Ok(Ok(w)) => (ok, Json(w)).into_response(),
-        Ok(Err(tags::TagError::NotFound)) => error(StatusCode::NOT_FOUND, "no such tag"),
-        Ok(Err(tags::TagError::Invalid(m))) => error(StatusCode::UNPROCESSABLE_ENTITY, m),
-        Ok(Err(tags::TagError::Conflict(m))) => error(StatusCode::CONFLICT, m),
-        Ok(Err(tags::TagError::Failed(m))) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
-        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-    }
+    locked(st, move |st| tag_locked(st, op, ok)).await
 }
 
 /// Add a tag (kebab-case, new) with an optional description.
@@ -1201,7 +1233,22 @@ fn app_with_generator(
         settings::save(&root, TEST_MACHINE, &s).expect("write test settings");
     }
     let index = Arc::new(search::SearchIndex::build(&root));
-    router(root, TEST_MACHINE.into(), index, launcher, ingest_cli(), generator, TEST_PORT)
+    let link = Arc::new(link::Link::new());
+    router(root, TEST_MACHINE.into(), index, launcher, ingest_cli(), generator, TEST_PORT, link)
+}
+
+/// The app on `root` with its launchers and its link given (stubs, and a link whose Confirm
+/// requests wait as long as the test needs).
+#[cfg(test)]
+fn app_with_link(
+    root: PathBuf,
+    launcher: tasks::Launcher,
+    ingest_launcher: tasks::Launcher,
+    generator: tasks::Launcher,
+    link: Arc<link::Link>,
+) -> Router {
+    let index = Arc::new(search::SearchIndex::build(&root));
+    router(root, TEST_MACHINE.into(), index, launcher, ingest_launcher, generator, TEST_PORT, link)
 }
 
 /// Is `host` (a `Host` header, or the authority of an `Origin`) this server: a loopback
@@ -1244,6 +1291,7 @@ async fn guard_origin(
     next.run(req).await
 }
 
+#[allow(clippy::too_many_arguments)]
 fn router(
     root: PathBuf,
     machine: String,
@@ -1252,9 +1300,22 @@ fn router(
     ingest_launcher: tasks::Launcher,
     generator: tasks::Launcher,
     port: u16,
+    link: Arc<link::Link>,
 ) -> Router {
     let build_script = root.join("tools").join("base").join("build.py");
-    let link = Arc::new(link::Link::new());
+    let state = AppState {
+        root: Arc::new(root),
+        machine: Arc::new(machine),
+        search: index,
+        launcher: Arc::new(launcher),
+        batch: Arc::new(Mutex::new(None)),
+        generator: Arc::new(generator),
+        ingest_launcher: Arc::new(ingest_launcher),
+        ingest: Arc::new(Mutex::new(None)),
+        write_lock: Arc::new(Mutex::new(())),
+        build_script: Arc::new(build_script),
+        remover: ingest::REMOVER,
+    };
     Router::new()
         .route("/api/health", get(health))
         .route("/api/papers", get(list_papers))
@@ -1301,20 +1362,9 @@ fn router(
         .route("/api/crossref/test", post(crossref_test))
         .route("/api/openalex/test", post(openalex_test))
         .fallback(static_handler)
-        .with_state(AppState {
-            root: Arc::new(root),
-            machine: Arc::new(machine),
-            search: index,
-            launcher: Arc::new(launcher),
-            batch: Arc::new(Mutex::new(None)),
-            generator: Arc::new(generator),
-            ingest_launcher: Arc::new(ingest_launcher),
-            ingest: Arc::new(Mutex::new(None)),
-            write_lock: Arc::new(Mutex::new(())),
-            build_script: Arc::new(build_script),
-            remover: ingest::REMOVER,
-        })
+        .with_state(state.clone())
         .merge(link::routes(link.clone()))
+        .merge(confirm::routes(state, link.clone()))
         // Over every route above: what an agent's request may do. Other requests pass.
         .layer(axum::middleware::from_fn_with_state(link.clone(), link::agent_gate))
         .layer(axum::middleware::from_fn_with_state(link, link::note_agent))
@@ -1379,7 +1429,8 @@ async fn main() {
         eprintln!("--generator is empty");
         std::process::exit(2);
     };
-    let router = router(root, settings::machine_name(), index, launcher, ingest_launcher, generator, args.port);
+    let link = Arc::new(link::Link::new());
+    let router = router(root, settings::machine_name(), index, launcher, ingest_launcher, generator, args.port, link);
     axum::serve(listener, router).await.expect("server");
 }
 
