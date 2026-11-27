@@ -2,7 +2,7 @@
 
 Usage: mistral-ocr PDF [PDF ...] [-o PARENT] [--no-lite] [--pages SPEC] [--model NAME]
                    [--no-resolve] [--no-rename] [--keywords N] [--from-json [PATH]]
-                   [--force] [--dry-run] [--no-cache] [--no-color]
+                   [--force] [--allow-duplicate] [--dry-run] [--no-cache] [--no-color]
        mistral-ocr --si PDF [PDF ...] [--pages SPEC] [--model NAME] [--from-json [PATH]]
                    [--force] [--dry-run] [--no-color]
 
@@ -68,6 +68,16 @@ assets/ocr.si.json; run that command afterwards when corrections.yaml has SI
 corrections. A folder that already holds assets/ocr.si.json is left alone unless
 --force (which replaces only the SI files). No references, no Crossref, no rename.
 
+Duplicate guard: in a papers/ folder that holds cards, a full conversion first OCRs pages 1-3
+only and compares the paper's own DOI and its titles with the cards (rules of
+tools/base/dedup.py), and their text with the converted folders that have no card yet (most runs
+of 5 words shared). A match stops there: only those
+pages are billed, nothing is written, the PDF stays, and the exit code is 3 (--allow-duplicate
+converts it anyway). Otherwise only the remaining pages are OCR'd, from the same upload, and the
+two responses are joined into one (the second one's figure numbers continue the first's), so no
+page is billed twice. No guard with --pages, --from-json, --si or --allow-duplicate; when the
+page count cannot be read locally (pypdfium2) it is skipped with a warning.
+
 Nothing is billed until every check passes: the PDF is a real PDF within
 Mistral's 50 MiB limit, the output folder takes a probe as deep as the deepest
 output path, and Mistral accepts the API key (a free call). The paid OCR
@@ -106,6 +116,7 @@ import mistralkey  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "base"))
 import crossref  # noqa: E402  (tools/base/crossref.py: every Crossref request of the base)
+import dedup  # noqa: E402  (tools/base/dedup.py: is this paper already in the base?)
 
 DEFAULT_MODEL = "mistral-ocr-latest"
 PAGES = re.compile(r"^\d+(-\d+)?(,\d+(-\d+)?)*$")
@@ -127,7 +138,12 @@ REFS_LINK = "assets/references.md"
 ORIGINALS = "not_to_use"  # DIR/not_to_use/ keeps the PDF and the full markdown out of the way
 DOI = re.compile(r"\b(10\.\d{4,9}/[^\s\]\[<>\"'{}]+)", re.I)
 WORD = re.compile(r"[a-z0-9]{3,}")
-STEM_MAX = 60  # the stem appears twice in a path (folder and file): stay under MAX_PATH
+PROBE_PAGES = 3  # pages OCR'd before the duplicate guard decides about the rest
+EXIT_DUPLICATE = 3
+SAME_TEXT_MIN = 50       # fewer 5-word runs say too little about two texts
+SAME_TEXT_SHARE = 0.6    # of the shorter text's runs found in the other: the same paper
+OCR_ID = re.compile(r"^((?:img|tbl)-)(\d+)(\.\w+)$")
+STEM_MAX = 60 # the stem appears twice in a path (folder and file): stay under MAX_PATH
 KEYWORDS_MAX = 5
 STOPWORDS = frozenset("""
 a an the of on in at to for and or with by from under into onto over via as its their is are be
@@ -307,8 +323,11 @@ def save_response(pdf, raw, folder):
 
 # ---------------------------------------------------------------- OCR call
 
-def run_ocr(client, pdf, model, pages, ui):
-    """Upload PDF, run OCR, delete the upload; return the response as a dict."""
+def run_ocr(client, pdf, model, pages, ui, guard=None):
+    """Upload PDF, run OCR, delete the upload; return the response as a dict.
+
+    guard = (total page count, check): OCR the first PROBE_PAGES, call check(response), which
+    raises Duplicate to stop, then OCR the remaining pages and join the two responses."""
     with ui.status(f"Uploading {pdf.name} to Mistral…"):
         try:
             with pdf.open("rb") as content:
@@ -319,31 +338,88 @@ def run_ocr(client, pdf, model, pages, ui):
             raise ValueError(api_error(err)) from None
     ui.ok(f"Uploaded {pdf.name} ({human_size(pdf.stat().st_size)})")
     try:
-        with ui.status(f"Running OCR ({model})… this can take a minute"):
-            request = dict(
-                model=model,
-                document={"type": "file", "file_id": uploaded.id},
-                include_image_base64=True,
-                extract_header=True,
-                extract_footer=True,
-            )
-            if pages:
-                request["pages"] = pages
-            try:
-                result = client.ocr.process(**request)
-            except Exception:
-                raise ValueError("Mistral OCR failed. Check the model name, page range and PDF.") from None
-        try:
-            data = json.loads(result.model_dump_json(by_alias=True))
-        except (AttributeError, TypeError, ValueError):
-            raise ValueError("Mistral returned an unreadable OCR response.") from None
+        if guard is None:
+            return request_ocr(client, uploaded.id, model, pages, ui)
+        total, check = guard
+        first = list(range(min(PROBE_PAGES, total)))
+        data = request_ocr(client, uploaded.id, model, first, ui)
+        check(data)
+        if total > len(first):
+            data = merge_responses(data, request_ocr(client, uploaded.id, model,
+                                                     list(range(len(first), total)), ui))
+        return data
     finally:
         try:
             client.files.delete(file_id=uploaded.id)
         except Exception:
             ui.warn(f"Could not delete the uploaded file {uploaded.id} from Mistral; remove it in Mistral Studio.")
+
+
+def request_ocr(client, file_id, model, pages, ui):
+    """One OCR request on an uploaded file: all its pages, or `pages` (list or spec)."""
+    with ui.status(f"Running OCR ({model})… this can take a minute"):
+        request = dict(
+            model=model,
+            document={"type": "file", "file_id": file_id},
+            include_image_base64=True,
+            extract_header=True,
+            extract_footer=True,
+        )
+        if pages:
+            request["pages"] = pages
+        try:
+            result = client.ocr.process(**request)
+        except Exception:
+            raise ValueError("Mistral OCR failed. Check the model name, page range and PDF.") from None
+    try:
+        data = json.loads(result.model_dump_json(by_alias=True))
+    except (AttributeError, TypeError, ValueError):
+        raise ValueError("Mistral returned an unreadable OCR response.") from None
     ui.ok(f"OCR done: {len(data.get('pages') or [])} page(s)")
     return data
+
+
+def page_ids(page):
+    return [str(item.get("id") or "") for kind in ("images", "tables") for item in page.get(kind) or []]
+
+
+def replace_ids(value, pattern, names):
+    """value with every old id replaced, in all its strings, in one pass."""
+    if isinstance(value, str):
+        return pattern.sub(lambda m: names[m.group(0)], value)
+    if isinstance(value, list):
+        return [replace_ids(v, pattern, names) for v in value]
+    if isinstance(value, dict):  # an image's base64 payload holds no id
+        return {k: v if k == "image_base64" else replace_ids(v, pattern, names) for k, v in value.items()}
+    return value
+
+
+def merge_responses(first, rest):
+    """One response from two requests on the same PDF.
+
+    Mistral numbers figures and tables from 0 in each response, so the second's numbers are
+    moved after the first's, as in a single response."""
+    following = {}
+    for page in first.get("pages") or []:
+        for match in filter(None, map(OCR_ID.match, page_ids(page))):
+            prefix = match.group(1)
+            following[prefix] = max(following.get(prefix, 0), int(match.group(2)) + 1)
+    pages = []
+    for page in rest.get("pages") or []:
+        names = {}
+        for match in filter(None, map(OCR_ID.match, page_ids(page))):
+            prefix, number, suffix = match.groups()
+            names[match.group(0)] = f"{prefix}{int(number) + following.get(prefix, 0)}{suffix}"
+        if names:
+            pattern = re.compile(r"(?<![\w-])(?:" + "|".join(map(re.escape, names)) + r")(?!\w)")
+            page = replace_ids(page, pattern, names)
+        pages.append(page)
+    merged = {**first, "pages": (first.get("pages") or []) + pages}
+    usage, more = first.get("usage_info") or {}, rest.get("usage_info") or {}
+    if usage:
+        merged["usage_info"] = {**usage, "pages_processed": (usage.get("pages_processed") or 0)
+                                + (more.get("pages_processed") or 0)}
+    return merged
 
 
 # ---------------------------------------------------------------- conversion
@@ -762,6 +838,102 @@ def paper_identity(doc, online=True):
     return ocr_identity(text)
 
 
+# ---------------------------------------------------------------- duplicate guard
+
+class Duplicate(Exception):
+    """The first pages match a paper already in the base: [(dedup.Record, reason)] and pages billed."""
+
+    def __init__(self, hits, billed):
+        super().__init__("; ".join(dedup.describe(*hit) for hit in hits))
+        self.billed = billed
+
+
+def probe_identity(doc):
+    """(the paper's own DOI or None, candidate titles) from the OCR of its first pages: the DOI on
+    page 1, and every heading before a reference list (a cover page can come before the title)."""
+    titles = []
+    for page in doc.get("pages") or []:
+        lines = (page.get("markdown") or "").splitlines()
+        for number, line in enumerate(lines):
+            if REF_HEADING.match(line.strip()):
+                break
+            heading = HEADING.match(line)
+            if heading:
+                text = heading.group(1)
+                for more in lines[number + 1:number + 4]:  # a long title wrapped inside **bold**
+                    if text.count("**") % 2 == 0 or not more.strip():
+                        break
+                    text = f"{text.rstrip()} {more.strip()}"
+                titles.append(text.strip(" *_#"))
+    identity = ocr_identity(first_page_text(doc))
+    if identity:
+        titles.append(identity[0])
+    return find_doi(first_page_text(doc)), titles
+
+
+def known_papers(papers, exclude):
+    """The Records of the cards; `exclude` is the output folder."""
+    return [r for r in dedup.base_records(papers) if exclude is None or r.folder != exclude.name]
+
+
+def shingles(doc):
+    """The runs of 5 words in the text of a response's first pages."""
+    text = " ".join(p.get("markdown") or "" for p in (doc.get("pages") or [])[:PROBE_PAGES])
+    words = WORD.findall(text.lower())
+    return {tuple(words[i:i + 5]) for i in range(len(words) - 4)}
+
+
+def same_text_as(papers, exclude, doc):
+    """[(Record, reason)] for the converted folders with no card yet (from earlier in this batch)
+    whose first pages hold the same text. Their headings are not compared: journal cover pages
+    share ads and boilerplate headings between different papers."""
+    mine, found = shingles(doc), []
+    for ocr in sorted(Path(papers).glob("*/assets/ocr.json")):
+        folder = ocr.parent.parent
+        if (folder / "card.md").is_file() or (exclude is not None and folder.name == exclude.name):
+            continue
+        try:
+            theirs = shingles(json.loads(ocr.read_text(encoding="utf-8")))
+        except (OSError, ValueError, AttributeError, TypeError):
+            continue
+        smaller = min(len(mine), len(theirs))
+        if smaller >= SAME_TEXT_MIN and len(mine & theirs) / smaller >= SAME_TEXT_SHARE:
+            found.append((dedup.Record(None, folder.name, "", None), "same text on its first pages"))
+    return found
+
+
+def guarded(out, args):
+    """True for a full conversion into a papers/ folder that holds cards."""
+    return not args.allow_duplicate and not args.pages and any(out.parent.glob("*/card.md"))
+
+
+def duplicate_guard(pdf, out, args, ui):
+    """(page count, check) for run_ocr when this conversion is guarded, else None."""
+    if not guarded(out, args):
+        return None
+    try:
+        total = dedup.pdf_page_count(pdf)
+    except dedup.NoText as reason:
+        ui.warn(f"Duplicate check before the full OCR skipped: {reason}.")
+        return None
+
+    def check(doc):
+        records = known_papers(out.parent, out)
+        doi, titles = probe_identity(doc)
+        found = dedup.match_identity(doi, titles, records)
+        if not found and doi:  # the title as Crossref has it, when the OCR's headings miss it
+            identity = paper_identity(doc)
+            if identity:
+                found = dedup.match_identity(doi, [identity[0]], records)
+        found += same_text_as(out.parent, out, doc)
+        if found:
+            unique = list({(r.key, r.folder): (r, why) for r, why in found}.values())
+            raise Duplicate(unique, len(doc.get("pages") or []))
+        ui.ok("No duplicate in the base from the first pages")
+
+    return total, check
+
+
 # ---------------------------------------------------------------- output
 
 def human_size(n):
@@ -993,6 +1165,8 @@ def parse_args(argv):
                              "(default PATH: DIR/assets/ocr.json; an explicit PATH needs a single PDF)")
     parser.add_argument("--force", action="store_true",
                         help="replace an existing output folder (it is moved to DIR.bak.<timestamp>)")
+    parser.add_argument("--allow-duplicate", action="store_true",
+                        help="convert even when the paper looks already in the base (no first-pages check)")
     parser.add_argument("--no-rename", action="store_true",
                         help="keep the PDF name (default: rename it, the output folder and the markdown "
                              "to <year>_<Author>_<keywords>)")
@@ -1078,10 +1252,10 @@ def main(argv=None) -> int:
             if batch:
                 ui.error(f"Batch stopped: {len(pdfs) - i} PDF(s) not converted.")
             return 130
-        code = max(code, result)
+        code = result if result == 1 or code == 0 else code  # a failure outranks a duplicate
     if batch:
         count = {s: sum(1 for _, status, _ in results if status == s)
-                 for s in ("converted", "previewed", "already done", "failed")}
+                 for s in ("converted", "previewed", "already done", "duplicate", "failed")}
         title = ", ".join(f"{n} {s}" for s, n in count.items() if n or s in ("converted", "failed"))
         ui.summary(f"Batch: {title}",
                    [(name, status + (f": {detail}" if detail else "")) for name, status, detail in results])
@@ -1154,6 +1328,9 @@ def convert_one(pdf, args, ui, get_client):
         elif args.dry_run:
             ui.plan(f"Would upload {pdf.name} ({human_size(pdf.stat().st_size)}) to Mistral and run {args.model}"
                     + (f" on pages {args.pages}" if args.pages else ""))
+            if guarded(out, args):
+                ui.plan(f"Would OCR the first {PROBE_PAGES} pages first, and stop there if the paper "
+                        "is already in the base")
             if not args.no_resolve:
                 ui.plan("Would look the references up on Crossref")
             ui.plan("Would check the output folder is writable and the API key is accepted, "
@@ -1176,7 +1353,8 @@ def convert_one(pdf, args, ui, get_client):
         else:
             folders = {out.parent, pdf.parent}  # the PDF leaves its folder for DIR/not_to_use/
             check_writable(sorted(folders), max(len(out.name), len(pdf.stem), STEM_MAX), ui)
-            doc = run_ocr(get_client(), pdf, args.model, args.pages and args.pages.replace(" ", ""), ui)
+            doc = run_ocr(get_client(), pdf, args.model, args.pages and args.pages.replace(" ", ""), ui,
+                          guard=duplicate_guard(pdf, out, args, ui))
             raw = json.dumps(doc, indent=2, ensure_ascii=False)
             # Never inside DIR: with --force, DIR is backed up before the cache is cleared.
             cache = save_response(pdf, raw, out.parent if pdf.is_relative_to(out) else pdf.parent)
@@ -1185,6 +1363,11 @@ def convert_one(pdf, args, ui, get_client):
             return "converted", detail, 0
         detail = finish(pdf, out, args, ui, doc, raw)
         return ("previewed" if args.dry_run else "converted"), detail, 0
+    except Duplicate as found:
+        ui.warn(f"Duplicate: {pdf.name} is {found}. Stopped after the first pages: {found.billed} "
+                "page(s) billed, nothing written, the PDF is left where it is. If it is another "
+                "paper or edition, run again with --allow-duplicate.")
+        return "duplicate", str(found), EXIT_DUPLICATE
     except (OSError, ValueError) as error:
         ui.error(str(error))
         recovery()

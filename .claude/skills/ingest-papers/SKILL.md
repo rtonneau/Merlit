@@ -43,14 +43,22 @@ a supplement row is never converted as a paper. Mistral bills OCR per processed 
 
 The backfill list needs no OCR (steps 4, 6, 7 and 8 only).
 
+Before anything is paid for, the script checks each loose paper against the base: a
+byte-identical PDF in the PDF store, its first DOI or a card title on page 1, and the other
+loose PDFs. A match shows as `DUPLICATE?` in the note column, and the checks that could not
+run are listed under the table. It is a likely duplicate, not a proof: an identical file is
+certain; for a DOI or title match, read the card and page 1 before saying so.
+
 Show the user the table as printed, the backfill list, and any notes
-(path too long, over 50 MiB, unknown page count). Nothing found → say so and stop.
+(`DUPLICATE?`, path too long, over 50 MiB, unknown page count), with the "Not checked"
+lines. Nothing found → say so and stop.
 
 ## 2. Go / no-go
 
 Ask the user (Claude: `AskUserQuestion`) one question with these choices:
 
-- **Go: all**: convert every PDF in the table (give the total pages and USD).
+- **Go: all**: convert every PDF in the table (give the total pages and USD). Rows
+  flagged `DUPLICATE?` are left out unless the user asks for them (give the totals without them).
 - **Select**: the user names the row numbers to convert (via Other / free text).
 - **Backfill only**: no conversion; cards and indexes for the backfill list.
 - **No-go**: stop, nothing written.
@@ -83,7 +91,14 @@ Convert only the selected rows, passing each PDF by its path:
 4. Read the final table. Note every failed PDF and its error for the report;
    carry on with the rest.
 
-Done when every selected PDF is either converted or listed as failed.
+**Duplicate guard.** A full conversion first OCRs pages 1-3 and compares the paper's DOI and
+titles with the base. On a match the script stops for that PDF (status `duplicate`, exit
+code 3): only those pages are billed, nothing is written and the PDF stays in `papers/`.
+List it in the report with the matching card. Pass `--allow-duplicate` only when the user
+says to convert it (a row they selected although it was flagged `DUPLICATE?`, or another
+edition); never add it on your own judgment.
+
+Done when every selected PDF is either converted, stopped as a duplicate or listed as failed.
 
 ## 4. Identify and deduplicate
 
@@ -100,7 +115,13 @@ DOI): only then ask doi.org, with
 `curl -sL -H "Accept: application/x-bibtex" https://doi.org/<DOI>` (headless: WebFetch
 on `https://doi.org/<DOI>`, which reads the landing page).
 
-Search the `doi:` lines of `papers/*/card.md` and `library.bib` for the DOI.
+Search the `doi:` lines of `papers/*/card.md` and `library.bib` for the DOI, **and always
+their `title:` lines for the title** (ignore case, accents and punctuation; search a few
+distinctive title words, then compare): theses, reports and old papers often have no DOI,
+and a preprint's DOI differs from the published one. The same DOI, or the same title by the
+same first author, means the paper is already present; a likely but doubtful case (another
+edition, preprint against published) is the user's decision. A citekey that is already taken
+is a reason to compare the two papers before adding a suffix.
 Already present → the PDF is a duplicate: move its new folder out of the base,
 to `.scratch/duplicates/<folder>/` (gitignored, outside the check), with its PDF
 still inside; put nothing in the PDF store and write no card. List both folders
@@ -271,7 +292,8 @@ supplementary data held only in that format.
 
 Print a table (add a Supplements table: SI PDF → folder, pages, status): PDF → folder, key, tags (Primary tag first), records (count), status (converted / backfilled /
 duplicate / store conflict / failed + error / not selected). Add the pages billed: the sum of
-`usage_info.pages_processed` in the new `assets/ocr.json` files, next to the
+`usage_info.pages_processed` in the new `assets/ocr.json` files, plus the pages the converter
+reports for each duplicate it stopped, next to the
 estimate from step 1. Then list OCR caveats found, any new tags added and the
 check result.
 
@@ -283,6 +305,8 @@ answer a question. Follow steps 3 to 7 (step 9 for a supplement) for that PDF on
 differences:
 
 - **No analysis, no go / no-go** (steps 1, 2): the entry is the user's selection; convert it.
+  Never pass `--allow-duplicate`. When the converter exits 3 (duplicate guard), no folder
+  exists: run `mark ... --state duplicate --error "duplicate of <folder it names>"` and stop.
 - **Report each step** with `python tools/base/ingest.py mark <status> <index> --step "<what>"`:
   at least `ocr`, `identify`, `store`, `card`, `records`. Once the folder exists under its final
   name, pass `--folder <folder>` too. On a failure you cannot get past, run
