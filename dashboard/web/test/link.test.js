@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { POLL_MS, RETRY_MS, startLink } from '../src/link.js';
+import { POLL_MS, REPLY_MARGIN_MS, RETRY_MS, startLink } from '../src/link.js';
 
 function target(extra = {}) {
   const listeners = new Map();
@@ -19,7 +19,7 @@ function target(extra = {}) {
 }
 
 /** A tab: its fake browser, the channels it opened, the requests it sent and its states. */
-function tab({ focused = false, readOnly = false, reply = () => ({ status: 204, body: null }) } = {}) {
+function tab({ focused = false, readOnly = false, reply = () => ({ status: 204, body: null }), onCommand } = {}) {
   const t = { channels: [], requests: [], states: [], pending: [], clock: 1000, hasFocus: focused };
   class FakeEventSource {
     constructor(url) {
@@ -65,6 +65,7 @@ function tab({ focused = false, readOnly = false, reply = () => ({ status: 204, 
     timers,
     now: () => t.clock,
     onChange: (s) => t.states.push(s),
+    onCommand,
   });
   t.last = () => t.channels.at(-1);
   t.state = () => t.states.at(-1);
@@ -375,4 +376,226 @@ test('stop closes the channel and ends the retries and the focus reports', async
   assert.equal(t.channels.length, 1);
   assert.equal(t.channels[0].closed, true);
   assert.deepEqual(t.requests, []);
+});
+
+// Screen commands. The tab's clock starts at 1000 and the server waits 20 s.
+const BUDGET = 20000 - REPLY_MARGIN_MS;
+const command = (id, name = 'view', args = {}) => ({ id, name, args, expiresAt: 21000 });
+
+/** A tab with a channel whose commands run `onCommand`; `answers()` are the bodies it posted. */
+function commanded(onCommand, options = {}) {
+  const t = tab({ onCommand, ...options });
+  t.last().send('hello', { id: 'tab-1' });
+  t.answers = () =>
+    t.requests.filter((r) => r.url.endsWith('/result')).map((r) => JSON.parse(r.body));
+  return t;
+}
+
+/** A command handler whose every call waits until the test ends it. */
+function held() {
+  const calls = [];
+  const handler = (cmd, check) =>
+    new Promise((resolve, reject) => calls.push({ cmd, check, resolve, reject }));
+  return { calls, handler };
+}
+
+test('a command is run and its result sent back as the answer of this tab', async () => {
+  const seen = [];
+  const t = commanded(async (cmd, check) => {
+    check();
+    seen.push(cmd);
+    return { screen: { view: 'Issues' } };
+  });
+  t.last().send('command', command(7, 'view', { view: 'Issues' }));
+  await settle();
+  assert.deepEqual(seen, [{ id: 7, name: 'view', args: { view: 'Issues' } }]);
+  assert.equal(t.requests.length, 1);
+  assert.equal(t.requests[0].url, '/api/link/tabs/tab-1/result');
+  assert.equal(t.requests[0].method, 'POST');
+  assert.ok(!Object.keys(t.requests[0].headers).some((h) => h.toLowerCase().includes('agent')));
+  assert.deepEqual(t.answers(), [{ command: 7, ok: true, result: { screen: { view: 'Issues' } } }]);
+  assert.deepEqual(t.pending, [], 'no timer is left');
+});
+
+test('the answer tells a refusal from a failure', async () => {
+  const t = commanded(async (cmd) => {
+    if (cmd.name === 'no') throw Object.assign(new Error('unknown view "x"'), { refused: true });
+    throw new Error('HTTP 500');
+  });
+  t.last().send('command', command(1, 'no'));
+  t.last().send('command', command(2, 'broken'));
+  await settle();
+  assert.deepEqual(t.answers(), [
+    { command: 1, ok: false, refused: true, error: 'unknown view "x"' },
+    { command: 2, ok: false, refused: false, error: 'HTTP 500' },
+  ]);
+});
+
+test('commands run one at a time, in the order received', async () => {
+  const { calls, handler } = held();
+  const t = commanded(handler);
+  t.last().send('command', command(1));
+  t.last().send('command', command(2));
+  await settle();
+  assert.equal(calls.length, 1, 'the second waits');
+  calls[0].resolve('first');
+  await settle();
+  assert.equal(calls.length, 2);
+  calls[1].resolve('second');
+  await settle();
+  assert.deepEqual(t.answers().map((a) => [a.command, a.result]), [[1, 'first'], [2, 'second']]);
+});
+
+test('a command that does not end in time is answered, may change nothing more, and frees the next', async () => {
+  const { calls, handler } = held();
+  const t = commanded(handler);
+  t.last().send('command', command(1));
+  t.last().send('command', command(2));
+  await settle();
+  calls[0].check();
+  t.run(BUDGET);
+  await settle();
+  assert.equal(t.answers().length, 1);
+  assert.equal(t.answers()[0].ok, false);
+  assert.match(t.answers()[0].error, /could not finish the command in time/);
+  assert.throws(() => calls[0].check(), /in time/);
+  assert.equal(calls.length, 2);
+  calls[0].resolve('too late');
+  calls[1].resolve('done');
+  await settle();
+  assert.deepEqual(t.answers().map((a) => [a.command, a.ok]), [[1, false], [2, true]]);
+});
+
+test('a command whose time passed while it waited in the queue is not run', async () => {
+  const { calls, handler } = held();
+  const t = commanded(handler);
+  t.last().send('command', command(1));
+  t.last().send('command', command(2));
+  await settle();
+  t.clock += BUDGET; // the tab was slow
+  assert.throws(() => calls[0].check(), /in time/);
+  calls[0].resolve('first');
+  await settle();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(t.answers().map((a) => [a.command, a.ok]), [[1, true], [2, false]]);
+});
+
+test('after a pause a command changes nothing more, and a queued one is not run', async () => {
+  const { calls, handler } = held();
+  const t = commanded(handler);
+  t.last().send('command', command(1));
+  t.last().send('command', command(2));
+  await settle();
+  t.last().send('state', status({ paused: true }));
+  assert.throws(() => calls[0].check(), (e) => e.refused === true && /paused/.test(e.message));
+  calls[0].reject(new Error('stopped'));
+  await settle();
+  assert.equal(calls.length, 1);
+  assert.equal(t.answers()[1].refused, true);
+});
+
+test('the commands of a broken channel stop and are not answered', async () => {
+  const { calls, handler } = held();
+  const t = commanded(handler);
+  t.last().send('command', command(1));
+  t.last().send('command', command(2));
+  await settle();
+  t.last().fire('error'); // the server has given up on them
+  t.run(RETRY_MS);
+  t.last().send('hello', { id: 'tab-2' });
+  assert.throws(() => calls[0].check(), /lost its channel/);
+  calls[0].resolve('late');
+  await settle();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(t.answers(), []);
+  // a command of the new channel is answered under the new id
+  t.last().send('command', command(3));
+  await settle();
+  calls[1].resolve('new');
+  await settle();
+  assert.equal(t.requests.at(-1).url, '/api/link/tabs/tab-2/result');
+});
+
+test('a released tab still answers the command it got, under the id it had', async () => {
+  const { calls, handler } = held();
+  const t = commanded(handler);
+  t.last().send('command', command(1));
+  t.last().send('release', {});
+  await settle();
+  calls[0].check();
+  calls[0].resolve('done');
+  await settle();
+  assert.equal(t.requests.at(-1).url, '/api/link/tabs/tab-1/result');
+});
+
+test('a stopped link answers nothing', async () => {
+  const { calls, handler } = held();
+  const t = commanded(handler);
+  t.last().send('command', command(1));
+  await settle();
+  t.link.stop();
+  assert.throws(() => calls[0].check());
+  calls[0].resolve('done');
+  await settle();
+  assert.deepEqual(t.requests, []);
+});
+
+test('an answer the server does not take holds up no later command', async () => {
+  const t = commanded(async () => 'ok', {
+    reply: () => {
+      throw new TypeError('fetch failed');
+    },
+  });
+  t.last().send('command', command(1));
+  t.last().send('command', command(2));
+  await settle();
+  assert.deepEqual(t.answers().map((a) => a.command), [1, 2]);
+});
+
+test('a command the tab reads after it has expired is not run', async () => {
+  const { calls, handler } = held();
+  const t = commanded(handler);
+  t.clock = 60000; // the page was blocked while the command waited on the channel
+  t.last().send('command', command(1));
+  await settle();
+  assert.equal(calls.length, 0);
+  assert.equal(t.answers()[0].ok, false);
+  assert.match(t.answers()[0].error, /in time/);
+});
+
+test('a pause ends the commands the tab holds for good, even after a resume', async () => {
+  const { calls, handler } = held();
+  const t = commanded(handler);
+  t.last().send('command', command(1));
+  t.last().send('command', command(2));
+  await settle();
+  t.last().send('state', status({ paused: true }));
+  t.last().send('state', status({ paused: false })); // resumed before the command went on
+  assert.equal(t.state().paused, false);
+  assert.throws(() => calls[0].check(), (e) => e.refused === true && /paused/.test(e.message));
+  calls[0].reject(new Error('stopped'));
+  await settle();
+  assert.equal(calls.length, 1, 'the queued command is not run');
+  assert.deepEqual(t.answers().map((a) => [a.command, a.ok]), [[1, false], [2, false]]);
+  assert.equal(t.answers()[1].refused, true);
+  // a command sent after the resume runs
+  t.last().send('command', command(3));
+  await settle();
+  assert.equal(calls.length, 2);
+  calls[1].check();
+});
+
+test("the answers of the tab's own pause and resume end the commands it holds too", async () => {
+  const { calls, handler } = held();
+  const t = commanded(handler, {
+    reply: (url) =>
+      url.endsWith('/result') ? { status: 204, body: null } : { status: 200, body: status({ paused: url.endsWith('/pause') }) },
+  });
+  t.last().send('command', command(1));
+  await settle();
+  t.last().send('release', {}); // no channel brings states any more
+  await t.link.pause();
+  await t.link.resume();
+  assert.equal(t.state().paused, false);
+  assert.throws(() => calls[0].check(), /paused/);
 });

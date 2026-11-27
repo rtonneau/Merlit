@@ -12,10 +12,11 @@
   let author = $state('');
   let year = $state('');
   let q = $state('');
-  let open = $state(null); // { folder, page, si } of the paper view
+  let open = $state(null); // { folder, page, si, tab? } of the paper view
   // home, add: bumped by the top-nav Library and Add papers buttons. filterRequest: { tag } or
   // { author } plus a counter n, from the Authors view.
-  let { home = 0, add = 0, filterRequest = null, openRequest = null } = $props();
+  // views: the registry of the agent's screen commands (screen.js; desktop only).
+  let { home = 0, add = 0, addClick = null, filterRequest = null, openRequest = null, views = null } = $props();
 
   // Close the paper, clear every other filter and the text, set the requested filter.
   function applyFilter(f) {
@@ -50,22 +51,29 @@
   let busy = $state(false);
   let seq = 0;
 
+  async function fetchPapers() {
+    const r = await fetch('/api/papers');
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.json();
+  }
+
+  function takePapers(d) {
+    papers = d.papers;
+    errors = d.errors;
+    failure = '';
+    loading = false;
+  }
+
   function loadPapers() {
-    return fetch('/api/papers')
-      .then((r) => {
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        return r.json();
-      })
-      .then((d) => {
-        papers = d.papers;
-        errors = d.errors;
-      })
+    return fetchPapers()
+      .then(takePapers)
       .catch((e) => (failure = String(e)))
       .finally(() => (loading = false));
   }
 
+  let firstLoad;
   $effect(() => {
-    loadPapers();
+    firstLoad = loadPapers();
   });
 
   const uniq = (xs) => [...new Set(xs)].sort();
@@ -130,9 +138,10 @@
     if (result && result.query !== q.trim()) result = null;
   });
 
+  // Returns the result shown, { error }, or null when a later search replaced this one.
   async function fullText() {
     const query = q.trim();
-    if (!query) return;
+    if (!query) return null;
     const mine = ++seq;
     busy = true;
     searchFailure = '';
@@ -140,13 +149,58 @@
       const r = await fetch('/api/search?q=' + encodeURIComponent(query));
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const d = await r.json();
-      if (mine === seq) result = { ...d, query };
+      if (mine !== seq) return null;
+      result = { ...d, query };
+      return d;
     } catch (e) {
-      if (mine === seq) searchFailure = String(e);
+      if (mine !== seq) return null;
+      searchFailure = String(e);
+      return { error: searchFailure };
     } finally {
       if (mine === seq) busy = false;
     }
   }
+
+  const controls = {
+    // The first load has ended (a failed one shows in the view).
+    ready: () => firstLoad,
+    state: () => ({
+      folder: open?.folder ?? null,
+      filters: { tag, author, year, text: q },
+      search: result ? { text: result.query, total: result.total, shown: result.hits.length } : null,
+    }),
+    take: takePapers,
+    // Closes an open paper and sets the filters given.
+    setFilters(f) {
+      open = null;
+      tag = f.tag ?? tag;
+      author = f.author ?? author;
+      year = f.year ?? year;
+      q = f.text ?? q;
+    },
+    async search(text) {
+      open = null;
+      q = text;
+      const found = await fullText();
+      if (!found) throw new Error('another search replaced this one before it ended');
+      if (found.error) throw new Error('the search failed: ' + found.error);
+      return found;
+    },
+    openPaper(to) {
+      open = to;
+    },
+    async refresh(check) {
+      const d = await fetchPapers();
+      check();
+      takePapers(d);
+      if (result) {
+        const found = await fullText();
+        if (found?.error) throw new Error('the search failed: ' + found.error);
+      }
+      await views?.get('ingest')?.refresh(check);
+    },
+  };
+  $effect(() => views?.register('library', controls));
 
   const kindLabel = { lite: 'text', si: 'supplement', card: 'card', note: 'note' };
 
@@ -158,14 +212,14 @@
 
 {#if open}
   {#key open.folder}
-    <Paper folder={open.folder} page={open.page} si={open.si} onclose={() => (open = null)} onsaved={loadPapers} onfilter={applyFilter} onopen={(f) => (open = { folder: f, page: 1, si: false })} />
+    <Paper folder={open.folder} page={open.page} si={open.si} tab={open.tab} {views} onclose={() => (open = null)} onsaved={loadPapers} onfilter={applyFilter} onopen={(f) => (open = { folder: f, page: 1, si: false })} />
   {/key}
 {:else if loading}
   <p>Loading...</p>
 {:else if failure}
   <p class="err">Cannot load papers: {failure}</p>
 {:else}
-  {#if !readOnly}<Ingest {papers} reveal={add} ondone={loadPapers} />{/if}
+  {#if !readOnly}<Ingest {papers} reveal={add} click={addClick} ondone={loadPapers} {views} />{/if}
   <div class="card mb-4 flex flex-wrap items-center gap-3 p-3">
     <div class="relative flex-1 {readOnly ? 'min-w-full sm:min-w-[20rem]' : 'min-w-[20rem]'}">
       <svg class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-slate-400 dark:text-slate-500" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M9 3.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11ZM2 9a7 7 0 1 1 12.45 4.39l3.08 3.08a.75.75 0 1 1-1.06 1.06l-3.08-3.08A7 7 0 0 1 2 9Z" clip-rule="evenodd" /></svg>
@@ -181,6 +235,8 @@
     <select bind:value={tag}>
       <option value="">All tags</option>
       {#each tags as t}<option value={t}>{t}</option>{/each}
+      <!-- A tag of the tag list that no paper has, set by a screen command. -->
+      {#if tag && !tags.includes(tag)}<option value={tag}>{tag}</option>{/if}
     </select>
     <select bind:value={author}>
       <option value="">All authors</option>

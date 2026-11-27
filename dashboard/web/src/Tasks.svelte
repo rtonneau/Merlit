@@ -1,7 +1,8 @@
 <script>
   import { resultLines } from './taskResults.js';
 
-  let { onchange = () => {} } = $props();
+  // views: the registry of the agent's screen commands (screen.js; desktop only).
+  let { onchange = () => {}, views = null } = $props();
   let tasks = $state([]);
   let errors = $state([]);
   let selection = $state([]); // task names, saved on the server at every tick
@@ -114,8 +115,21 @@
     }
   }
 
+  let firstLoad;
+  const controls = {
+    ready: () => firstLoad,
+    state: () => ({}),
+    // The Selection is saved at every tick; nothing here waits to be saved.
+    async refresh(check) {
+      check();
+      await Promise.all([load(), loadLog()]);
+      if (failure) throw new Error('cannot load the tasks: ' + failure);
+    },
+  };
+  $effect(() => views?.register('tasks', controls));
+
   $effect(() => {
-    load();
+    firstLoad = load();
     loadLog();
     fetch('/api/settings')
       .then((r) => (r.ok ? r.json() : null))

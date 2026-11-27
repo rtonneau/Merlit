@@ -9,6 +9,11 @@
 // which keeps what it shows current, and takes a channel once one is free (other tabs closed,
 // or the server restarted). It asks for none while all are taken, so it pushes no tab out.
 //
+// The channel also brings the agent's screen commands (`command`: `{id, name, args, expiresAt}`).
+// `onCommand` runs them (screen.js), one at a time, and the tab answers with
+// `POST /api/link/tabs/<tab id>/result`: `{command, ok: true, result}`, or
+// `{command, ok: false, refused, error}`.
+//
 // The Mobile Dashboard (`readOnly`) opens no channel.
 
 import { readOnly as buildReadOnly } from './mode.js';
@@ -17,6 +22,8 @@ import { readOnly as buildReadOnly } from './mode.js';
 export const RETRY_MS = 2000;
 /** How often a released tab asks whether a channel is free (and what the state is). */
 export const POLL_MS = 5000;
+/** How long before a command expires the tab gives up on it, so that its answer arrives. */
+export const REPLY_MARGIN_MS = 2000;
 
 /** The state before the first `state` event. `online`: this tab holds a channel. */
 export const INITIAL = Object.freeze({
@@ -32,11 +39,15 @@ const none = () => {};
 
 /**
  * Open the link and keep it open. `onChange(state)` gets every new state (see `INITIAL`).
+ * `onCommand({id, name, args}, check)` runs a screen command and resolves to its result; it
+ * calls `check()` right before it changes the screen, which throws once the command must not go
+ * on (paused, too late, channel lost). An error with `refused: true` means it would not run it.
  * Returns `{ pause, resume, stop }`; pause and resume reject with the server's reason.
  * The other options exist for the tests.
  */
 export function startLink({
   onChange = none,
+  onCommand = null,
   readOnly = buildReadOnly,
   EventSource = globalThis.EventSource,
   fetch = globalThis.fetch,
@@ -60,6 +71,8 @@ export function startLink({
   let commands = 0; // pause and resume answers applied
   let channels = 0; // channels opened
   let stopped = false;
+  const jobs = new Set(); // commands received and not yet answered
+  let queue = Promise.resolve(); // ends when the last command received has
 
   function publish(patch) {
     state = { ...state, ...patch };
@@ -69,6 +82,8 @@ export function startLink({
   /** Take over a status of the server. */
   function apply(status) {
     if (stopped) return;
+    // A pause ends the commands the tab holds, for good: a later resume does not bring them back.
+    if (status.paused) for (const job of jobs) job.cancelled = true;
     timers.clearTimeout(expiry);
     if (status.agentRecentMs > 0) {
       expiry = timers.setTimeout(() => publish({ agentConnected: false }), status.agentRecentMs);
@@ -83,6 +98,8 @@ export function startLink({
   }
 
   function offline() {
+    // The server has given up on the commands of a channel that broke.
+    for (const job of jobs) job.lost = true;
     close();
     timers.clearTimeout(expiry);
     publish({ online: false, released: false, unreachable: false, agentConnected: false });
@@ -147,6 +164,7 @@ export function startLink({
       states++;
       apply(JSON.parse(e.data));
     });
+    on('command', (e) => receive(JSON.parse(e.data)));
     on('release', () => {
       close();
       // The state sent just before stays valid; `look` keeps it current.
@@ -164,6 +182,64 @@ export function startLink({
       offline();
       later();
     });
+  }
+
+  function receive(command) {
+    const job = {
+      command,
+      tab: id,
+      // The server's expiry time (same machine, same clock), so a command read late is not run.
+      deadline: command.expiresAt - REPLY_MARGIN_MS,
+      over: false,
+      lost: false,
+      cancelled: false, // by a pause
+    };
+    jobs.add(job);
+    // In the order received, so that two commands never move the screen at once.
+    queue = queue.then(() => perform(job));
+  }
+
+  async function perform(job) {
+    const tooLate = () => new Error('the tab could not finish the command in time; it stops here');
+    const check = () => {
+      if (stopped || job.lost) throw new Error('the tab lost its channel while the command ran');
+      if (job.cancelled || state.paused) {
+        throw Object.assign(new Error('the user paused the Dashboard link'), { refused: true });
+      }
+      if (job.over || now() >= job.deadline) throw tooLate();
+    };
+    let timer = null;
+    let reply;
+    try {
+      check();
+      if (!onCommand) throw new Error('this tab runs no commands');
+      const late = new Promise((_, reject) => {
+        timer = timers.setTimeout(() => {
+          job.over = true;
+          reject(tooLate());
+        }, job.deadline - now());
+      });
+      const { id: commandId, name, args } = job.command;
+      reply = { ok: true, result: await Promise.race([onCommand({ id: commandId, name, args }, check), late]) };
+    } catch (e) {
+      reply = { ok: false, refused: e?.refused === true, error: String(e?.message ?? e) };
+    }
+    timers.clearTimeout(timer);
+    jobs.delete(job);
+    // Not awaited: a slow answer holds up no command.
+    if (!stopped && !job.lost) answer(job, reply);
+  }
+
+  async function answer(job, reply) {
+    try {
+      await fetch(`/api/link/tabs/${encodeURIComponent(job.tab)}/result`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ command: job.command.id, ...reply }),
+      });
+    } catch {
+      // The server is gone, and the agent's request with it.
+    }
   }
 
   /** Tell the server when this tab last had focus. */

@@ -1,7 +1,10 @@
 <script>
+  import { untrack } from 'svelte';
   // Add papers: scan for loose PDFs and supplements, upload PDFs, start an Ingest run on the
   // ticked rows, and follow its progress (status file polled while the run is live).
-  let { papers = [], reveal = 0, ondone } = $props(); // reveal: bumped to open the panel
+  // views: the registry of the agent's screen commands (screen.js; desktop only).
+  // reveal: bumped to open the panel; click: the user's click behind it (oneUse.js)
+  let { papers = [], reveal = 0, click = null, ondone, views = null } = $props();
 
   let open = $state(false);
   let scan = $state(null); // { rate, papers, supplements, backfill, budget }
@@ -21,21 +24,31 @@
   let removing = $state(''); // the pdf being sent to the Recycle Bin
   let removeErr = $state('');
 
-  async function rescan() {
+  let lastScan; // the latest scan, which may still be on its way
+  // expire: false for a scan the user did not ask for (it then removes no old upload).
+  function rescan(expire = true) {
+    lastScan = scanNow(expire);
+    return lastScan;
+  }
+
+  // Returns why this scan failed, or ''.
+  async function scanNow(expire) {
     scanning = true;
     scanFailure = '';
+    let failed = '';
     try {
-      const r = await fetch('/api/ingest/scan');
+      const r = await fetch('/api/ingest/scan' + (expire ? '' : '?expire=false'));
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
       scan = d;
       const all = new Set([...d.papers, ...d.supplements].map((x) => x.pdf));
       picked = Object.fromEntries(Object.entries(picked).filter(([k, v]) => v && all.has(k)));
     } catch (e) {
-      scanFailure = String(e.message || e);
+      failed = scanFailure = String(e.message || e);
     } finally {
       scanning = false;
     }
+    return failed;
   }
 
   async function refreshStatus() {
@@ -65,11 +78,26 @@
     return () => clearInterval(t);
   });
   $effect(() => {
-    if (open && !scan && !scanning) rescan();
+    // Only the scan the user's Add papers click asks for removes old uploads.
+    if (open && !scan && !scanning) rescan(click?.take() ?? false);
   });
+  // The Library's refresh: an open panel scans again and reads the run's status. The ticked rows
+  // that are still there stay ticked.
+  const controls = {
+    async refresh(check) {
+      if (!open) return;
+      await lastScan; // a scan already on its way may predate what changed
+      check();
+      const [failed] = await Promise.all([rescan(false), refreshStatus()]);
+      if (failed) throw new Error('cannot scan for loose PDFs: ' + failed);
+    },
+  };
+  $effect(() => views?.register('ingest', controls));
+
   let panel;
   $effect(() => {
     if (!reveal) return;
+    if (untrack(() => scan)) click?.take();
     open = true;
     panel?.scrollIntoView({ block: 'start' });
   });
@@ -219,7 +247,7 @@
         <button class="btn ml-auto" onclick={() => (open = false)}>Close</button>
       </div>
       <div class="flex flex-wrap items-center gap-3">
-        <button class="btn" onclick={rescan} disabled={scanning}>{scanning ? 'Scanning...' : 'Scan papers/'}</button>
+        <button class="btn" onclick={() => rescan()} disabled={scanning}>{scanning ? 'Scanning...' : 'Scan papers/'}</button>
         <label class="flex items-center gap-2 text-sm">
           Upload as
           <select bind:value={target} class="max-w-[22rem]">

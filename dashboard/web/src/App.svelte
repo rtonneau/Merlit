@@ -1,4 +1,5 @@
 <script>
+  import { tick } from 'svelte';
   import Library from './Library.svelte';
   import Issues from './Issues.svelte';
   import Tasks from './Tasks.svelte';
@@ -6,16 +7,22 @@
   import Tags from './Tags.svelte';
   import Authors from './Authors.svelte';
   import { loadTagInfo } from './tagInfo.svelte.js';
+  import { loadAuthorInfo } from './authorInfo.svelte.js';
   import { applyTheme } from './theme.js';
+  import { oneUse } from './oneUse.js';
   import { publishButton } from './publish.js';
   import LinkBadge from './LinkBadge.svelte';
   import { INITIAL, startLink } from './link.js';
+  import { createScreen, createViews } from './screen.js';
   import { readOnly } from './mode.js';
 
   let current = $state('Library');
   let root = $state('');
   let home = $state(0); // bumped by the Library button: closes an open paper, clears every filter
   let add = $state(0); // bumped by the Add papers button: opens the Add papers panel
+  // That click itself, which allows one scan that sends old uploads to the Recycle Bin. Only the
+  // button marks it: `add` stays above 0, and the agent's screen commands can remount the panel.
+  const addClick = oneUse();
   let issues = $state(null); // { open, errors } or null while unknown
   let queued = $state(null);
   let filterRequest = $state(null); // { tag } or { author }, plus a counter n: the Library shows that filter only
@@ -28,8 +35,31 @@
   let linkState = $state.raw(INITIAL); // the Dashboard link (link.js)
   let link = null;
 
+  // The agent's screen commands act through the controls the mounted views register here.
+  const views = createViews();
+  const screen = createScreen({
+    views,
+    app: {
+      view: () => current,
+      go,
+      show,
+      refresh() {
+        refreshCounts();
+        loadTagInfo();
+        loadAuthorInfo();
+      },
+    },
+    flush: tick,
+    fetch: (url) => fetch(url),
+    selection: () => window.getSelection(),
+    pane: () => document.querySelector('main [data-pane]'),
+  });
+
   $effect(() => {
-    link = startLink({ onChange: (s) => (linkState = s) });
+    link = startLink({
+      onChange: (s) => (linkState = s),
+      onCommand: ({ name, args }, check) => screen.run(name, args, check),
+    });
     return () => link.stop();
   });
 
@@ -84,9 +114,19 @@
   function go(view) {
     if (view === 'Add papers') {
       add++;
+      addClick.mark();
       view = 'Library';
     }
     if (view === 'Library') home++;
+    filterRequest = null;
+    openRequest = null;
+    current = view;
+    refreshCounts();
+  }
+
+  // A screen command switches views without the nav button's reset of the Library, and with no
+  // earlier request of the Authors view left to apply again.
+  function show(view) {
     filterRequest = null;
     openRequest = null;
     current = view;
@@ -211,17 +251,17 @@
   <main class="mx-auto max-w-[110rem] px-6 py-6">
     <h1 class="mb-4">{current}</h1>
     {#if current === 'Library'}
-      <Library {home} {add} {filterRequest} {openRequest} />
+      <Library {home} {add} {addClick} {filterRequest} {openRequest} {views} />
     {:else if current === 'Issues'}
-      <Issues onchange={refreshCounts} />
+      <Issues onchange={refreshCounts} {views} />
     {:else if current === 'Tasks'}
-      <Tasks onchange={refreshCounts} />
+      <Tasks onchange={refreshCounts} {views} />
     {:else if current === 'Tags'}
-      <Tags />
+      <Tags {views} />
     {:else if current === 'Authors'}
-      <Authors onfilter={showLibraryFiltered} onopen={showLibraryPaper} />
+      <Authors onfilter={showLibraryFiltered} onopen={showLibraryPaper} {views} />
     {:else}
-      <Settings />
+      <Settings {views} />
     {/if}
   </main>
 </div>

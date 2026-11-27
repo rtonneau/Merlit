@@ -1,7 +1,10 @@
 <script>
   import { applyTheme } from './theme.js';
   // This desktop's machine settings, env/<MACHINE>/settings.toml (ADR 0002).
+  // views: the registry of the agent's screen commands (screen.js; desktop only).
+  let { views = null } = $props();
   let view = $state(null); // { machine, file, settings, problems, default_pdfcraft }
+  let filled = ''; // the form as last filled from the server, to tell what is typed and not saved
   let form = $state({ pdf_store: '', pdfcraft_exe: '', default_ocr_cap: 0, ingest_budget_usd: 3, theme: 'system', viewers: [] });
   let failure = $state('');
   let saving = $state(false);
@@ -18,10 +21,12 @@
       theme: v.settings.theme ?? 'system',
       viewers: (v.settings.viewers ?? []).map((x) => ({ ...x })),
     };
+    filled = JSON.stringify(form);
   }
 
+  let firstLoad;
   $effect(() => {
-    fetch('/api/settings')
+    firstLoad = fetch('/api/settings')
       .then(async (r) => {
         const d = await r.json();
         if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
@@ -172,6 +177,48 @@
       saving = false;
     }
   }
+
+  function typedAndNotSaved() {
+    if (!view) return false;
+    const savedMailto = crossref?.mailto_source === 'settings' ? crossref.mailto : '';
+    return (
+      saving ||
+      mailtoBusy ||
+      !!keyBusy ||
+      JSON.stringify(form) !== filled ||
+      Object.values(keyInput).some((v) => (v ?? '').trim()) ||
+      (!!crossref && mailtoInput.trim() !== savedMailto)
+    );
+  }
+
+  const controls = {
+    ready: () => firstLoad,
+    state: () => ({}),
+    unsaved: () => (typedAndNotSaved() ? 'the Settings view has unsaved input' : null),
+    // Loads the settings again, unless something typed here is not saved.
+    async refresh(check) {
+      const keepInput = () => {
+        check();
+        if (typedAndNotSaved()) {
+          const why = 'the Settings view has unsaved input';
+          throw Object.assign(new Error('it would discard unsaved input: ' + why), { refused: true });
+        }
+      };
+      keepInput();
+      const [s, k, c] = await Promise.allSettled([
+        keyCall('GET', '/api/settings'),
+        keyCall('GET', '/api/keys'),
+        keyCall('GET', '/api/crossref'),
+      ]);
+      if (s.status === 'rejected') throw s.reason;
+      keepInput();
+      fill(s.value);
+      failure = '';
+      if (k.status === 'fulfilled') keys = k.value;
+      if (c.status === 'fulfilled') showCrossref(c.value);
+    },
+  };
+  $effect(() => views?.register('settings', controls));
 </script>
 
 {#if failure}

@@ -1,9 +1,11 @@
 <script>
+  import { tick } from 'svelte';
   import PdfPage from './PdfPage.svelte';
   import { readOnly } from './mode.js';
   import { isDecided, resultLines } from './taskResults.js';
 
-  let { onchange = () => {} } = $props();
+  // views: the registry of the agent's screen commands (screen.js; desktop only).
+  let { onchange = () => {}, views = null } = $props();
 
   let issues = $state([]);
   let errors = $state([]);
@@ -42,10 +44,12 @@
     }
   }
 
+  let firstLoad;
   $effect(() => {
-    loadList();
+    firstLoad = loadList();
   });
 
+  let detailLoad; // ends when the selected issue has loaded, or failed to
   $effect(() => {
     const id = selected;
     detail = null;
@@ -55,7 +59,7 @@
     actionLines = [];
     actionError = '';
     if (!id) return;
-    api('/api/issues/' + encodeURIComponent(id))
+    detailLoad = api('/api/issues/' + encodeURIComponent(id))
       .then((d) => {
         if (selected === id) detail = d;
       })
@@ -63,6 +67,50 @@
         if (selected === id) detailFailure = String(e.message || e);
       });
   });
+
+  function takeList(d) {
+    issues = d.issues;
+    errors = d.errors;
+    failure = '';
+    loading = false;
+  }
+
+  const controls = {
+    ready: () => firstLoad,
+    state: () => ({ issue: selected }),
+    unsaved: () => (selected && ruling.trim() ? `the ruling box of issue ${selected} has unsaved text` : null),
+    // `check` is the command's: it guards the second load of an issue that had failed to load.
+    async open(id, list, check) {
+      takeList(list);
+      // So that the list shows the issue.
+      if (status && list.issues.find((i) => i.id === id)?.status !== status) status = '';
+      if (selected !== id) selected = id;
+      else if (detailFailure) await controls.refresh(check);
+      await tick(); // the effect above starts to load it
+      await detailLoad;
+      if (selected === id && detailFailure) throw new Error('cannot load the issue: ' + detailFailure);
+    },
+    // Loads the list and the selected issue again; the ruling box keeps its text.
+    async refresh(check) {
+      const id = selected;
+      const [list, fresh] = await Promise.all([
+        api('/api/issues'),
+        id ? api('/api/issues/' + encodeURIComponent(id)).catch((e) => ({ error: String(e.message || e) })) : null,
+      ]);
+      check();
+      const current = id && selected === id;
+      // The box is there only for an open issue without a decision.
+      if (current && ruling.trim() && (fresh.error || fresh.issue.decision || fresh.issue.status !== 'open')) {
+        const why = `the ruling box of issue ${id} has unsaved text, and the issue can no longer take it`;
+        throw Object.assign(new Error('it would discard unsaved input: ' + why), { refused: true });
+      }
+      takeList(list);
+      if (!current) return;
+      detailFailure = fresh.error ?? '';
+      detail = fresh.error ? null : fresh;
+    },
+  };
+  $effect(() => views?.register('issues', controls));
 
   let shown = $derived(issues.filter((i) => !status || i.status === status));
   let counts = $derived(

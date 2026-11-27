@@ -12,7 +12,8 @@
   const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const md = new Marked({ gfm: true, renderer: { html: (tok) => esc(tok.text) } });
 
-  let { folder, page: startPage = 1, si: startSi = false, onclose, onsaved = () => {}, onfilter = () => {}, onopen = () => {} } = $props();
+  // views: the registry of the agent's screen commands (screen.js; desktop only).
+  let { folder, page: startPage = 1, si: startSi = false, tab: startTab = 'card', views = null, onclose, onsaved = () => {}, onfilter = () => {}, onopen = () => {} } = $props();
 
   let detail = $state(null);
   let failure = $state('');
@@ -23,7 +24,8 @@
   // Keep synced: each pane follows the other. On by default; the last choice is remembered.
   // Read-only (Mobile Dashboard): no PDF pane, so the page toolbar always drives the text.
   let synced = $state(readOnly || localStorage.getItem('paperSync') !== 'off');
-  let tab = $state('card'); // 'card' | 'text' | 'refs'
+  let tab = $state(startTab); // 'card' | 'text' | 'refs'
+  let textRev = $state(0); // bumped by a screen command's refresh: the text pane loads again
   let openMsg = $state('');
   let openErr = $state('');
   let viewers = $state([]); // [{ id, label, available }] of the "Open with" menu
@@ -71,18 +73,22 @@
       .catch(() => {});
   });
 
+  async function fetchDetail(f) {
+    const r = await fetch('/api/papers/' + encodeURIComponent(f));
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+    return d;
+  }
+
   function loadDetail(f) {
-    return fetch('/api/papers/' + encodeURIComponent(f))
-      .then(async (r) => {
-        const d = await r.json();
-        if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
-        detail = d;
-      })
+    return fetchDetail(f)
+      .then((d) => (detail = d))
       .catch((e) => (failure = String(e.message || e)));
   }
 
+  let firstLoad;
   $effect(() => {
-    loadDetail(folder);
+    firstLoad = loadDetail(folder);
   });
 
   // Card metadata editor (Card tab, Edit): GET/PUT /api/papers/<folder>/meta.
@@ -120,13 +126,19 @@
     }
   }
 
-  async function saveEdit() {
-    const body = {};
+  // What Save would send: the fields of the form that differ from the card.
+  function changedFields() {
+    const changed = {};
     for (const [k, v] of Object.entries(form)) {
       const nv = fromForm(k, v);
       const old = LISTS.includes(k) ? meta.fields[k] || [] : meta.fields[k] ?? '';
-      if (!same(nv, old)) body[k] = nv;
+      if (!same(nv, old)) changed[k] = nv;
     }
+    return changed;
+  }
+
+  async function saveEdit() {
+    const body = changedFields();
     if (!Object.keys(body).length) {
       meta = null;
       return;
@@ -236,6 +248,41 @@
     else if (e.key === 'ArrowLeft' || e.key === 'PageUp') setPage(page - 1);
     else if (e.key === 'Escape') menu ? (menu = false) : onclose();
   }
+
+  const controls = {
+    get folder() {
+      return folder;
+    },
+    async ready() {
+      await firstLoad;
+      if (failure) throw new Error('cannot load the paper: ' + failure);
+    },
+    state: () => ({ folder, key: detail?.paper.key ?? null, tab, si, page, textPage }),
+    unsaved: () =>
+      meta && (saving || Object.keys(changedFields()).length)
+        ? `the card edit form of ${meta.key} has unsaved changes`
+        : null,
+    // Moves the paper on screen; the card edit form keeps what is typed in it.
+    show({ tab: toTab, si: toSi, page: toPage }) {
+      if (toSi !== undefined) switchText(toSi);
+      if (toTab) tab = toTab;
+      if (toPage !== undefined) {
+        setPage(toPage);
+        textPage = page;
+      }
+    },
+    // Loads the paper and its text again; the card edit form is left alone.
+    async refresh(check) {
+      await firstLoad;
+      const d = await fetchDetail(folder);
+      check();
+      detail = d;
+      failure = '';
+      if (si && !d.si_file) switchText(false);
+      textRev++;
+    },
+  };
+  $effect(() => views?.register('paper', controls));
 
   const tabBtn = 'rounded-md px-3 py-1 text-sm font-medium';
 </script>
@@ -395,8 +442,9 @@
         {#if editErr}<p class="err">{editErr}</p>{/if}
         {#if keyWarning}<p class="warn">{keyWarning}</p>{/if}
         {#if editMsg}<small class="text-emerald-700 dark:text-emerald-300">{editMsg}</small>{/if}
-        <div class="md max-h-[80vh] overflow-auto">{@html md.parse(detail.card)}</div>
+        <div class="md max-h-[80vh] overflow-auto" data-pane="card">{@html md.parse(detail.card)}</div>
       {:else if tab === 'refs'}
+        <div data-pane="bibliography">
         <small class="font-mono">assets/references.md</small>
         <div class="mt-2 grid gap-1 text-sm">
           <p>
@@ -420,8 +468,13 @@
         {:else}
           <p class="warn mt-2">No bibliography for this paper (no assets/references.md).</p>
         {/if}
+        </div>
       {:else}
-        <TextScroll {folder} {si} page={textPage} onvisible={textScrolled} />
+        <div data-pane="text">
+          {#key textRev}
+            <TextScroll {folder} {si} page={textPage} onvisible={textScrolled} />
+          {/key}
+        </div>
       {/if}
     </section>
     {#if !readOnly}

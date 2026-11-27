@@ -347,10 +347,23 @@ fn ingest_error(e: ingest::IngestError) -> Response {
 /// The scan table of loose PDFs and supplements, with the per-PDF agent budget. First, uploads older
 /// than `ingest::UPLOAD_EXPIRY_DAYS` go to the Recycle Bin: `expired` lists them, `expire_warnings`
 /// what could not be removed (or a malformed Upload record).
-async fn ingest_scan(State(st): State<AppState>) -> Response {
+#[derive(serde::Deserialize)]
+struct ScanParams {
+    expire: Option<bool>,
+}
+
+async fn ingest_scan(
+    State(st): State<AppState>,
+    axum::extract::Query(p): axum::extract::Query<ScanParams>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    // Only the user's own scans send old uploads to the Recycle Bin: an agent removes no PDF.
+    let expire = p.expire.unwrap_or(true) && !link::is_agent(&headers);
     let budget = settings::load(&st.root, &st.machine).map(|s| s.ingest_budget()).unwrap_or(settings::DEFAULT_INGEST_BUDGET);
     let res = tokio::task::spawn_blocking(move || {
-        let expired = {
+        let expired = if !expire {
+            ingest::Expired { removed: Vec::new(), warnings: Vec::new() }
+        } else {
             let _guard = st.write_lock.lock().unwrap_or_else(|e| e.into_inner());
             let busy = ingest::busy_pdfs(&st.root, &st.ingest);
             let now = chrono::Local::now().naive_local();
@@ -2546,6 +2559,28 @@ flash = \"only\"
         assert_eq!(v["args"][0], "test");
         let (st, _) = send(&root, "PUT", "/api/crossref/mailto", Some(json!({ "value": "a@b.org", "x": 1 }))).await;
         assert!(st.is_client_error());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn an_agent_scan_or_a_scan_without_expiry_removes_no_old_upload() {
+        let root = fixture("ingest-no-expiry");
+        std::fs::create_dir_all(root.join(".scratch/dashboard")).unwrap();
+        std::fs::write(root.join("papers/old.pdf"), "%PDF-1.7 x").unwrap();
+        std::fs::write(
+            root.join(".scratch/dashboard/uploads.json"),
+            r#"{"uploads": [{"pdf": "papers/old.pdf", "uploaded": "2000-01-01T00:00:00"}]}"#,
+        )
+        .unwrap();
+        // the scan itself may fail here (no scan.py): the expiry runs before it
+        let _ = send(&root, "GET", "/api/ingest/scan?expire=false", None).await;
+        assert!(root.join("papers/old.pdf").is_file());
+        let req = Request::get("/api/ingest/scan").header(link::AGENT_HEADER, "1").body(Body::empty()).unwrap();
+        let _ = call(app(root.clone()), req).await;
+        assert!(root.join("papers/old.pdf").is_file());
+        // the user's own scan still expires it (into the test bin)
+        let _ = send(&root, "GET", "/api/ingest/scan", None).await;
+        assert!(!root.join("papers/old.pdf").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 

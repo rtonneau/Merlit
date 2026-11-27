@@ -6,7 +6,8 @@
   import { loadTagInfo } from './tagInfo.svelte.js';
   import { readOnly } from './mode.js';
 
-  let { onchange = () => {}, onfilter = () => {} } = $props();
+  // views: the registry of the agent's screen commands (screen.js; desktop only).
+  let { onchange = () => {}, onfilter = () => {}, views = null } = $props();
 
   let tags = $state([]); // [{ name, description, count, cards: [{ key, folder }] }]
   let tagsOf = $state({}); // folder -> the card's tags (for "left without a tag")
@@ -54,8 +55,9 @@
     }
   }
 
+  let firstLoad;
   $effect(() => {
-    load();
+    firstLoad = load();
   });
 
   // One write: show what it did, refresh the tooltips and the nav counts.
@@ -117,6 +119,34 @@
   async function remove(t) {
     if (await write('DELETE', url(t.name), null, `Removed ${t.name}.`)) removing = null;
   }
+
+  const renameTyped = () => renaming !== null && renameTo.trim() !== renaming;
+
+  const controls = {
+    ready: () => firstLoad,
+    state: () => ({}),
+    unsaved: () =>
+      busy || addName.trim() || addDescription.trim() || renameTyped() || tags.some(dirty)
+        ? 'the Tags view has unsaved input'
+        : null,
+    // Loads the list again; descriptions being typed stay.
+    async refresh(check) {
+      const [list, papers] = await Promise.all([api('/api/tags'), api('/api/papers')]);
+      check();
+      const typed = tags.filter(dirty).map((t) => [t.name, drafts[t.name]]);
+      const kept = new Set(list.tags.map((t) => t.name));
+      if (typed.some(([name]) => !kept.has(name)) || (renameTyped() && !kept.has(renaming))) {
+        const why = 'the Tags view has unsaved input for a tag that is no longer in the list';
+        throw Object.assign(new Error('it would discard unsaved input: ' + why), { refused: true });
+      }
+      fill(list.tags);
+      for (const [name, text] of typed) drafts[name] = text;
+      tagsOf = Object.fromEntries(papers.papers.map((p) => [p.folder, p.tags]));
+      failure = '';
+      loading = false;
+    },
+  };
+  $effect(() => views?.register('tags', controls));
 
   let target = $derived(tags.find((t) => t.name === removing));
   // The cards that would have no tag at all once the tag is gone: the server refuses the removal.
