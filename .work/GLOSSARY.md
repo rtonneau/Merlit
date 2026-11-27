@@ -60,7 +60,7 @@ A record whose value was read off a figure curve with WebPlotDigitizer. Its `fig
 _Avoid_: estimated value, curve record
 
 **Dashboard**:
-The local web app (Rust backend, Svelte frontend, bound to 127.0.0.1) for viewing the base; it writes only a Ruling on an Issue and its `done` status, the Tasks it makes from decided Issues (through `tasks.py generate`), the task Selection, uploaded PDFs (and the Upload record; a Loose PDF it removes goes to the OS Recycle Bin), Ingest runs, card metadata, the Tag list with the `tags:` line of the cards a tag rename or removal touches, and Author details in `authors.toml` with the `authors:` line of the cards an author rename touches (each then rebuilds INDEX.md, library.bib or records.sql as needed, without committing).
+The local web app (Rust backend, Svelte frontend, bound to 127.0.0.1) for viewing and maintaining the base, used by the user and, over the Dashboard link, by an agent; it writes only a Ruling on an Issue and its `done` status, the Tasks it makes from decided Issues (through `tasks.py generate`), the task Selection, on Start the `queued` status of the selected tasks (committed before the Batch), uploaded PDFs (and the Upload record; a Loose PDF it removes goes to the OS Recycle Bin), Ingest runs, card metadata, the Tag list with the `tags:` line of the cards a tag rename or removal touches, Author details in `authors.toml` with the `authors:` line of the cards an author rename touches, the Machine settings, API keys (in the OS keyring) and Publish (base edits rebuild INDEX.md, library.bib or records.sql as needed; only Start and Publish commit).
 _Avoid_: UI, front end, viewer
 
 **Ruling**:
@@ -148,9 +148,9 @@ The Dashboard's one-click commit and push to `origin/main` of every uncommitted 
 _Avoid_: sync (that is the Mobile Dashboard's download), commit, upload
 
 **Dashboard link**:
-The connection that lets an agent, through the Dashboard's MCP tools, see and move the user's open Dashboard tab and change the base through it; the user can pause it, and each thing the agent did is listed in its activity list.
+The connection that lets an agent, through the Dashboard's MCP tools, see and move the user's open Dashboard tab and change the base through it; the user can pause it, and its activity list shows the agent's screen commands and screen reads, writes, Confirm requests and refusals.
 _Avoid_: remote control, MCP control, agent mode
 
 **Confirm request**:
-An action an agent asks for over the Dashboard link that runs only when the user clicks to confirm it in the tab: Publish, starting an Ingest run or a Batch, a Ruling, Mark done, and a tag or author change that touches several cards.
+An action an agent asks for over the Dashboard link that runs only when the user clicks to confirm it in the tab: Publish, starting an Ingest run or a Batch, a Ruling, Mark done, a tag rename or removal, and an author rename or merge.
 _Avoid_: approval, permission prompt
