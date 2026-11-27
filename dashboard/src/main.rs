@@ -6,6 +6,7 @@ mod frontmatter;
 mod golden;
 mod ingest;
 mod issues;
+mod link;
 mod papers;
 mod publish;
 mod search;
@@ -1199,6 +1200,7 @@ fn router(
     port: u16,
 ) -> Router {
     let build_script = root.join("tools").join("base").join("build.py");
+    let link = Arc::new(link::Link::new());
     Router::new()
         .route("/api/health", get(health))
         .route("/api/papers", get(list_papers))
@@ -1258,6 +1260,9 @@ fn router(
             build_script: Arc::new(build_script),
             remover: ingest::REMOVER,
         })
+        .merge(link::routes(link.clone()))
+        .layer(axum::middleware::from_fn_with_state(link, link::note_agent))
+        // Added last, so it runs first and covers every route above.
         .layer(axum::middleware::from_fn_with_state(port, guard_origin))
 }
 

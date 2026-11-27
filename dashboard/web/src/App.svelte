@@ -8,6 +8,9 @@
   import { loadTagInfo } from './tagInfo.svelte.js';
   import { applyTheme } from './theme.js';
   import { publishButton } from './publish.js';
+  import LinkBadge from './LinkBadge.svelte';
+  import { INITIAL, startLink } from './link.js';
+  import { readOnly } from './mode.js';
 
   let current = $state('Library');
   let root = $state('');
@@ -22,6 +25,13 @@
   let publishing = $state(false);
   let published = $state(null); // { ok, text }: the last Publish result, shown under the header
   let pub = $derived(publishButton(publish, publishing));
+  let linkState = $state.raw(INITIAL); // the Dashboard link (link.js)
+  let link = null;
+
+  $effect(() => {
+    link = startLink({ onChange: (s) => (linkState = s) });
+    return () => link.stop();
+  });
 
   async function json(url) {
     const r = await fetch(url);
@@ -163,6 +173,9 @@
           title="scan, upload and ingest PDFs (Library panel)"
           onclick={() => go('Add papers')}>Add papers</button>
       </nav>
+      {#if !readOnly}
+        <LinkBadge link={linkState} onpause={() => link.pause()} onresume={() => link.resume()} />
+      {/if}
       <button
         class="{tab} {pub.disabled
           ? 'cursor-not-allowed text-slate-400 dark:text-slate-500'
