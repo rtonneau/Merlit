@@ -146,3 +146,11 @@ _Avoid_: upload log, upload history
 **Publish**:
 The Dashboard's one-click commit and push to `origin/main` of every uncommitted change to the base content (papers, issues, synthesis, notes, generated files, tags.toml, authors.toml; never code or `env/`), with a commit message generated from what changed; the phone then gets it by Sync.
 _Avoid_: sync (that is the Mobile Dashboard's download), commit, upload
+
+**Dashboard link**:
+The connection that lets an agent, through the Dashboard's MCP tools, see and move the user's open Dashboard tab and change the base through it; the user can pause it, and each thing the agent did is listed in its activity list.
+_Avoid_: remote control, MCP control, agent mode
+
+**Confirm request**:
+An action an agent asks for over the Dashboard link that runs only when the user clicks to confirm it in the tab: Publish, starting an Ingest run or a Batch, a Ruling, Mark done, and a tag or author change that touches several cards.
+_Avoid_: approval, permission prompt
