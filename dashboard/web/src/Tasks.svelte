@@ -30,12 +30,19 @@
     return data;
   }
 
+  // The saves of the Selection started and still on their way: a list asked for around one may
+  // hold the Selection from before it, so that one is not taken.
+  let saves = 0;
+  let unanswered = 0;
+
   async function load() {
+    const sent = saves;
+    const during = unanswered > 0;
     try {
       const d = await api('/api/tasks');
       tasks = d.tasks;
       errors = d.errors;
-      selection = d.selection;
+      if (!during && saves === sent) selection = d.selection;
       failure = '';
     } catch (e) {
       failure = String(e.message || e);
@@ -48,6 +55,8 @@
     const before = selection;
     selection = next;
     saveError = '';
+    saves++;
+    unanswered++;
     try {
       const d = await api('/api/tasks/selection', {
         method: 'PUT',
@@ -58,6 +67,8 @@
     } catch (e) {
       selection = before;
       saveError = String(e.message || e);
+    } finally {
+      unanswered--;
     }
   }
 

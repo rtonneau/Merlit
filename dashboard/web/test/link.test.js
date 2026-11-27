@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { POLL_MS, REPLY_MARGIN_MS, RETRY_MS, startLink } from '../src/link.js';
+import { POLL_MS, REPLY_MARGIN_MS, RETRY_MS, WRITES_WAIT_MS, startLink } from '../src/link.js';
 
 function target(extra = {}) {
   const listeners = new Map();
@@ -19,7 +19,7 @@ function target(extra = {}) {
 }
 
 /** A tab: its fake browser, the channels it opened, the requests it sent and its states. */
-function tab({ focused = false, readOnly = false, reply = () => ({ status: 204, body: null }), onCommand } = {}) {
+function tab({ focused = false, readOnly = false, reply = () => ({ status: 204, body: null }), onCommand, onWrites } = {}) {
   const t = { channels: [], requests: [], states: [], pending: [], clock: 1000, hasFocus: focused };
   class FakeEventSource {
     constructor(url) {
@@ -66,6 +66,7 @@ function tab({ focused = false, readOnly = false, reply = () => ({ status: 204, 
     now: () => t.clock,
     onChange: (s) => t.states.push(s),
     onCommand,
+    onWrites,
   });
   t.last = () => t.channels.at(-1);
   t.state = () => t.states.at(-1);
@@ -79,8 +80,9 @@ function tab({ focused = false, readOnly = false, reply = () => ({ status: 204, 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 const status = (patch = {}) => ({ paused: false, agentConnected: false, agentRecentMs: 0, tabs: [], freeChannels: 3, target: null, activity: [], ...patch });
 /** A tab whose requests get `server.status`, or fail while `server.down`. */
-function releasedTab(server) {
+function releasedTab(server, options = {}) {
   const t = tab({
+    ...options,
     reply: (url) => {
       if (server.down) throw new TypeError('fetch failed');
       return { status: 200, body: url.endsWith('/pause') ? status({ paused: true, freeChannels: 0 }) : server.status };
@@ -598,4 +600,108 @@ test("the answers of the tab's own pause and resume end the commands it holds to
   await t.link.resume();
   assert.equal(t.state().paused, false);
   assert.throws(() => calls[0].check(), /paused/);
+});
+
+// The agent's changes to the base, which the state lists. The tab's clock starts at 1000.
+const change = (at) => ({ at, what: 'add tag: x', views: ['Tags'], paper: null, viewers: false });
+
+/** The `at` of the changes handed to the tab's `onWrites`, call by call, and `missed`. */
+function taking() {
+  const calls = [];
+  return { calls, onWrites: (writes, missed) => calls.push([writes.map((w) => w.at), missed]) };
+}
+
+test('the tab takes each change of the agent once, and none from before it started', async () => {
+  const { calls, onWrites } = taking();
+  const t = commanded(null, { onWrites });
+  t.last().send('state', status({ changes: [change(900), change(1000)] }));
+  await settle();
+  assert.deepEqual(calls, []);
+  const state = status({ changes: [change(900), change(1500), change(1600)] });
+  t.last().send('state', state);
+  t.last().send('state', state);
+  await settle();
+  assert.deepEqual(calls, [[[1500, 1600], false]]);
+  // a new channel brings the state again, with what is new in it
+  t.last().fire('error');
+  t.run(RETRY_MS);
+  t.last().send('state', status({ changes: [change(1600), change(1700)] }));
+  await settle();
+  assert.deepEqual(calls.slice(1), [[[1700], false]]);
+  assert.deepEqual(t.pending.filter((p) => p.ms === WRITES_WAIT_MS), [], 'no timer is left');
+});
+
+test('changes the state no longer lists are reported as missed, once', async () => {
+  const { calls, onWrites } = taking();
+  const t = commanded(null, { onWrites });
+  t.last().send('state', status({ changesDroppedAt: 900 }));
+  await settle();
+  assert.deepEqual(calls, [], 'dropped before the tab started');
+  const state = status({ changes: [change(2000)], changesDroppedAt: 1900 });
+  t.last().send('state', state);
+  t.last().send('state', state);
+  await settle();
+  assert.deepEqual(calls, [[[2000], true]]);
+});
+
+test('a released tab takes the changes from its status requests', async () => {
+  const { calls, onWrites } = taking();
+  const server = { status: status({ freeChannels: 0, changes: [change(1500)] }) };
+  const t = releasedTab(server, { onWrites });
+  await t.poll();
+  await t.poll();
+  assert.deepEqual(calls, [[[1500], false]]);
+});
+
+test('the screen loads again after a change before a later command runs', async () => {
+  const order = [];
+  let loaded;
+  const t = commanded(async () => order.push('command'), {
+    onWrites: () =>
+      new Promise((resolve) => {
+        loaded = () => {
+          order.push('loaded');
+          resolve();
+        };
+      }),
+  });
+  t.last().send('state', status({ changes: [change(1500)] }));
+  t.last().send('command', command(1));
+  await settle();
+  assert.deepEqual(order, [], 'the command waits');
+  loaded();
+  await settle();
+  assert.deepEqual(order, ['loaded', 'command']);
+});
+
+test('a load that does not end, or fails, holds up no command for good', async () => {
+  const hangs = () => new Promise(() => {});
+  const rejects = () => Promise.reject(new Error('HTTP 500'));
+  const throws = () => {
+    throw new Error('broken');
+  };
+  for (const onWrites of [hangs, rejects, throws]) {
+    const ran = [];
+    const t = commanded(async (cmd) => ran.push(cmd.id), { onWrites });
+    t.last().send('state', status({ changes: [change(1500)] }));
+    t.last().send('command', command(1));
+    await settle();
+    if (onWrites === hangs) {
+      assert.deepEqual(ran, []);
+      t.run(WRITES_WAIT_MS);
+      await settle();
+    }
+    assert.deepEqual(ran, [1], onWrites.toString());
+  }
+});
+
+test('the answer to a pause hands on its changes too', async () => {
+  const { calls, onWrites } = taking();
+  const t = commanded(null, {
+    onWrites,
+    reply: () => ({ status: 200, body: status({ paused: true, changes: [change(1500)] }) }),
+  });
+  await t.link.pause();
+  await settle();
+  assert.deepEqual(calls, [[[1500], false]]);
 });

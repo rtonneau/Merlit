@@ -28,6 +28,14 @@ function dashboard({ view = 'Library' } = {}) {
     paper: null,
     issues: null,
     other: null, // the state of any other view
+    options: {}, // what the last `refresh` of a view was given besides `check`
+    dropped: 0, // Add papers clicks forgotten
+  };
+  const reload = async (name, check, options) => {
+    await d.during?.('refresh ' + name);
+    check?.();
+    d.options[name] = options;
+    d.log.push(['refresh', name]);
   };
   const out = new Map(); // name -> [state it controls, unregister]
 
@@ -54,7 +62,7 @@ function dashboard({ view = 'Library' } = {}) {
         d.log.push(['openPaper', to]);
         s.open = to;
       },
-      refresh: async () => d.log.push(['refresh', 'library']),
+      refresh: (check, options) => reload('library', check, options),
     };
   }
 
@@ -73,7 +81,8 @@ function dashboard({ view = 'Library' } = {}) {
         if (tab) s.tab = tab;
         if (page !== undefined) s.page = s.textPage = page;
       },
-      refresh: async () => d.log.push(['refresh', 'paper']),
+      refresh: (check, options) => reload('paper', check, options),
+      reloadViewers: () => d.log.push(['viewers']),
     };
   }
 
@@ -88,7 +97,7 @@ function dashboard({ view = 'Library' } = {}) {
         if (s.issue !== id) s.ruling = '';
         s.issue = id;
       },
-      refresh: async () => d.log.push(['refresh', 'issues']),
+      refresh: (check) => reload('issues', check),
     };
   }
 
@@ -97,9 +106,10 @@ function dashboard({ view = 'Library' } = {}) {
       ready: async () => {},
       state: () => ({}),
       unsaved: () => s.unsaved,
-      refresh: async () => {
+      refresh: async (check) => {
         if (s.refreshRefusal) throw refused(s.refreshRefusal);
-        d.log.push(['refresh', name]);
+        if (s.refreshFailure) throw new Error(s.refreshFailure);
+        await reload(name, check);
       },
     };
   }
@@ -158,6 +168,7 @@ function dashboard({ view = 'Library' } = {}) {
       d.view = v;
     },
     refresh: () => d.log.push(['refresh', 'app']),
+    dropAddClick: () => d.dropped++,
   };
 
   const replies = {
@@ -518,4 +529,165 @@ test('a view registered later is not removed by the one before it', () => {
   first();
   assert.equal(views.get('paper'), 'two');
   assert.equal(views.get('issues'), null);
+});
+
+// After the agent changed the base.
+const wrote = (views, extra = {}) => ({ at: 1, what: 'x', views, paper: null, viewers: false, ...extra });
+const cardSaved = (folder) => wrote(['Library', 'Tags', 'Authors'], { paper: folder });
+const APP = ['refresh', 'app'];
+
+test('after a change the view on screen is loaded again only when it shows what changed', async () => {
+  for (const view of ['Issues', 'Tasks', 'Tags', 'Authors']) {
+    const d = await dashboard({ view }).start();
+    assert.equal(await d.screen.written([wrote(['Tags'])]), null);
+    assert.deepEqual(d.log, view === 'Tags' ? [APP, ['refresh', 'tags']] : [APP], view);
+    d.log.length = 0;
+    await d.screen.written([], true); // some changes are missing: all may have changed
+    assert.deepEqual(d.log, [APP, ['refresh', view.toLowerCase()]], view);
+    assert.equal(d.view, view);
+  }
+  // the Library: the list without the Add papers panel, which no change touches
+  const d = await dashboard().start();
+  await d.screen.written([wrote(['Tags'])]);
+  assert.deepEqual(d.log, [APP]);
+  d.log.length = 0;
+  await d.screen.written([cardSaved('2099_A_one')]);
+  assert.deepEqual(d.log, [APP, ['refresh', 'library']]);
+  assert.deepEqual(d.options.library, { ingest: false });
+  // the Settings view shows nothing an agent can change
+  const settings = await dashboard({ view: 'Settings' }).start();
+  assert.equal(await settings.screen.written([cardSaved('2099_A_one')], true), null);
+  assert.deepEqual(settings.log, [APP]);
+});
+
+test('a view with unsaved input is left as it is and reported out of date', async () => {
+  for (const view of ['Issues', 'Tags', 'Authors']) {
+    const d = await dashboard({ view }).start();
+    if (view === 'Issues') {
+      await d.run('open_issue', { issue: 'first' });
+      d.issues.ruling = 'keep both';
+    } else d.other.unsaved = `the ${view} view has typed text`;
+    d.log.length = 0;
+    const stale = await d.screen.written([wrote([view])]);
+    assert.equal(stale.view, view);
+    assert.match(stale.reason, view === 'Issues' ? /ruling box of issue first/ : /has typed text/);
+    assert.match(stale.reason, /it was left as it is/);
+    assert.deepEqual(d.log, [APP]);
+    // a change it does not show leaves it out of date while the input is there
+    assert.deepEqual(await d.screen.written([wrote([])]), stale);
+    if (view === 'Issues') {
+      assert.equal(d.issues.ruling, 'keep both');
+      d.issues.ruling = ''; // saved or cancelled
+    } else d.other.unsaved = null;
+    // once it is gone, any change loads the view again, and so does Reload (`all`)
+    d.log.length = 0;
+    assert.equal(await d.screen.written(view === 'Tags' ? [] : [wrote([])], view === 'Tags'), null);
+    assert.deepEqual(d.log, [APP, ['refresh', view.toLowerCase()]]);
+    d.log.length = 0;
+    await d.screen.written([wrote([])]);
+    assert.deepEqual(d.log, [APP], 'and then no longer');
+  }
+});
+
+test('input typed while the new data is on its way stops it from being applied', async () => {
+  const d = await dashboard({ view: 'Issues' }).start();
+  await d.run('open_issue', { issue: 'first' });
+  d.log.length = 0;
+  d.during = (what) => {
+    if (what === 'refresh issues') d.issues.ruling = 'just typed';
+  };
+  const stale = await d.screen.written([wrote(['Issues'])]);
+  assert.match(stale.reason, /ruling box of issue first/);
+  assert.deepEqual(d.log, [APP]);
+  // the same for a card edit typed while the paper loads
+  const p = await dashboard().start();
+  await p.userOpens('2099_A_one');
+  p.log.length = 0;
+  p.during = (what) => {
+    if (what === 'refresh paper') p.paper.dirty = true;
+  };
+  const paper = await p.screen.written([cardSaved('2099_A_one')]);
+  assert.equal(paper.paper, '2099_A_one');
+  assert.deepEqual(p.log, [APP, ['refresh', 'library']]);
+});
+
+test('under a paper with unsaved input the Library list is loaded again and the paper is not', async () => {
+  const d = await dashboard().start();
+  await d.userOpens('2099_A_one', { dirty: true });
+  d.log.length = 0;
+  const stale = await d.screen.written([cardSaved('2099_A_one')]);
+  assert.deepEqual([stale.view, stale.paper], ['Library', '2099_A_one']);
+  assert.match(stale.reason, /card edit form of A_2099 has unsaved changes; it was left as it is/);
+  assert.deepEqual(d.log, [APP, ['refresh', 'library']]);
+  assert.equal(d.paper.dirty, true);
+  // another paper's change does not make this one current again
+  assert.deepEqual(await d.screen.written([cardSaved('2098_B_two')]), stale);
+  // once the user has saved or cancelled, the next change loads the paper, whatever it shows
+  d.paper.dirty = false;
+  d.log.length = 0;
+  assert.equal(await d.screen.written([wrote(['Tags'])]), null);
+  assert.deepEqual(d.log, [APP, ['refresh', 'library'], ['refresh', 'paper']]);
+  // once it is closed, nothing on screen is out of date
+  d.paper.dirty = true;
+  assert.notEqual(await d.screen.written([cardSaved('2099_A_one')]), null);
+  d.library.open = null;
+  await d.flush();
+  d.log.length = 0;
+  assert.equal(await d.screen.written([wrote(['Tags'])]), null);
+  assert.deepEqual(d.log, [APP]);
+});
+
+test('a paper without unsaved input is loaded again when its own card changed, keeping its text', async () => {
+  const d = await dashboard().start();
+  await d.userOpens('2099_A_one');
+  d.log.length = 0;
+  await d.screen.written([cardSaved('2098_B_two')]);
+  assert.deepEqual(d.log, [APP, ['refresh', 'library']]);
+  d.log.length = 0;
+  assert.equal(await d.screen.written([cardSaved('2098_B_two'), cardSaved('2099_A_one')]), null);
+  assert.deepEqual(d.log, [APP, ['refresh', 'library'], ['refresh', 'paper']]);
+  assert.deepEqual(d.options.paper, { text: false });
+});
+
+test("a change of the viewer used last reloads the open paper's viewers, also under unsaved input", async () => {
+  const d = await dashboard().start();
+  await d.userOpens('2099_A_one', { dirty: true });
+  d.log.length = 0;
+  assert.equal(await d.screen.written([wrote([], { viewers: true })]), null);
+  assert.deepEqual(d.log, [APP, ['viewers']]);
+});
+
+test('a view that cannot be loaded again is reported until the user goes elsewhere', async () => {
+  const d = await dashboard({ view: 'Tags' }).start();
+  d.other.refreshFailure = 'HTTP 500';
+  const stale = await d.screen.written([wrote(['Tags'])]);
+  assert.deepEqual(stale, { view: 'Tags', paper: null, reason: 'it could not be loaded again: HTTP 500' });
+  d.screen.forget();
+  assert.equal(await d.screen.written([wrote([])]), null);
+  // also without being told: what left the screen is loaded anew when it comes back
+  await d.screen.written([wrote(['Tags'])]);
+  d.view = 'Tasks';
+  await d.flush();
+  assert.equal(await d.screen.written([wrote([])]), null);
+});
+
+test('a view left while it loads again is not reported', async () => {
+  const d = await dashboard({ view: 'Issues' }).start();
+  d.during = async (what) => {
+    if (what !== 'refresh issues') return;
+    d.view = 'Tags';
+    await d.flush();
+  };
+  assert.equal(await d.screen.written([wrote(['Issues'])]), null);
+});
+
+test('what the agent does forgets a pending Add papers click, so that no scan removes old uploads', async () => {
+  const d = await dashboard().start();
+  await d.screen.written([wrote([])]);
+  assert.equal(d.dropped, 1);
+  await d.run('refresh');
+  await d.run('view', { view: 'Library' });
+  assert.equal(d.dropped, 3);
+  await d.run('state'); // reading moves nothing
+  assert.equal(d.dropped, 3);
 });

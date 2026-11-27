@@ -61,8 +61,7 @@
     loadAuthorInfo();
   });
 
-  $effect(() => {
-    if (readOnly) return; // no Open with on the Mobile Dashboard
+  function loadViewers() {
     fetch('/api/viewers')
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
@@ -71,6 +70,11 @@
         chosen = d.last;
       })
       .catch(() => {});
+  }
+
+  $effect(() => {
+    if (readOnly) return; // no Open with on the Mobile Dashboard
+    loadViewers();
   });
 
   async function fetchDetail(f) {
@@ -110,15 +114,20 @@
     k === 'authors' ? v.split(/[\n,]/).map((a) => a.trim()).filter(Boolean) : k === 'tags' ? v : v.trim();
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
+  async function fetchMeta() {
+    const r = await fetch(`/api/papers/${encodeURIComponent(folder)}/meta`);
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+    return d;
+  }
+
   async function startEdit() {
     editErr = '';
     editMsg = '';
     keyWarning = '';
     problems = {};
     try {
-      const r = await fetch(`/api/papers/${encodeURIComponent(folder)}/meta`);
-      const d = await r.json();
-      if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+      const d = await fetchMeta();
       meta = d;
       form = toForm(d.fields);
     } catch (e) {
@@ -271,15 +280,23 @@
         textPage = page;
       }
     },
-    // Loads the paper and its text again; the card edit form is left alone.
-    async refresh(check) {
+    reloadViewers: () => loadViewers(),
+    // Loads the paper and its text again (`text: false`: the card alone, so that the text pane
+    // stays where it is). A card edit form with input is left alone; one with nothing typed in
+    // it follows the new card.
+    async refresh(check, { text = true } = {}) {
       await firstLoad;
-      const d = await fetchDetail(folder);
+      const editing = meta;
+      const [d, m] = await Promise.all([fetchDetail(folder), editing ? fetchMeta() : null]);
       check();
       detail = d;
       failure = '';
+      if (m && meta === editing && !saving && same(form, toForm(editing.fields))) {
+        meta = m;
+        form = toForm(m.fields);
+      }
       if (si && !d.si_file) switchText(false);
-      textRev++;
+      if (text) textRev++;
     },
   };
   $effect(() => views?.register('paper', controls));

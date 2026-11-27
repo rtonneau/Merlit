@@ -14,6 +14,11 @@
 // `POST /api/link/tabs/<tab id>/result`: `{command, ok: true, result}`, or
 // `{command, ok: false, refused, error}`.
 //
+// The state, on a channel or from a status request, also lists the agent's latest changes to the
+// base (`changes`, oldest first: `{at, what, views, paper, viewers}`; `changesDroppedAt`: the
+// newest no longer listed). `onWrites(writes, missed)` gets those this tab has not taken yet,
+// each once, in order with the commands: it shows them and loads again what is on screen.
+//
 // The Mobile Dashboard (`readOnly`) opens no channel.
 
 import { readOnly as buildReadOnly } from './mode.js';
@@ -24,6 +29,8 @@ export const RETRY_MS = 2000;
 export const POLL_MS = 5000;
 /** How long before a command expires the tab gives up on it, so that its answer arrives. */
 export const REPLY_MARGIN_MS = 2000;
+/** The longest the commands wait for the screen to load again after an agent's change. */
+export const WRITES_WAIT_MS = 10000;
 
 /** The state before the first `state` event. `online`: this tab holds a channel. */
 export const INITIAL = Object.freeze({
@@ -42,12 +49,15 @@ const none = () => {};
  * `onCommand({id, name, args}, check)` runs a screen command and resolves to its result; it
  * calls `check()` right before it changes the screen, which throws once the command must not go
  * on (paused, too late, channel lost). An error with `refused: true` means it would not run it.
+ * `onWrites(writes, missed)` takes the agent's changes (see above; `missed`: some are no longer
+ * listed). What it returns is waited for before the next command.
  * Returns `{ pause, resume, stop }`; pause and resume reject with the server's reason.
  * The other options exist for the tests.
  */
 export function startLink({
   onChange = none,
   onCommand = null,
+  onWrites = null,
   readOnly = buildReadOnly,
   EventSource = globalThis.EventSource,
   fetch = globalThis.fetch,
@@ -72,7 +82,9 @@ export function startLink({
   let channels = 0; // channels opened
   let stopped = false;
   const jobs = new Set(); // commands received and not yet answered
-  let queue = Promise.resolve(); // ends when the last command received has
+  let queue = Promise.resolve(); // ends when what was last put in it has: commands and changes
+  // The `at` of the latest change taken. What changed before the tab started is in what it loads.
+  let taken = now();
 
   function publish(patch) {
     state = { ...state, ...patch };
@@ -89,6 +101,29 @@ export function startLink({
       expiry = timers.setTimeout(() => publish({ agentConnected: false }), status.agentRecentMs);
     }
     publish({ paused: status.paused, agentConnected: status.agentConnected, activity: status.activity });
+    take(status);
+  }
+
+  /** Hand on the agent's changes this tab has not taken yet. */
+  function take({ changes = [], changesDroppedAt = 0 }) {
+    const writes = changes.filter((c) => c.at > taken);
+    const missed = changesDroppedAt > taken;
+    if (!writes.length && !missed) return;
+    taken = Math.max(taken, changesDroppedAt, ...writes.map((c) => c.at));
+    // In order with the commands, so that one sent after a change sees what it changed.
+    if (onWrites) queue = queue.then(() => within(WRITES_WAIT_MS, () => onWrites(writes, missed)));
+  }
+
+  /** Resolves when `work` has ended, or failed, or after `ms`: it holds up nothing for good. */
+  function within(ms, work) {
+    return new Promise((resolve) => {
+      const timer = timers.setTimeout(resolve, ms);
+      const done = () => {
+        timers.clearTimeout(timer);
+        resolve();
+      };
+      new Promise((ended) => ended(work())).then(done, done);
+    });
   }
 
   function close() {

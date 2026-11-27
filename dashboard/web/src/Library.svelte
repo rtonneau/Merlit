@@ -189,7 +189,8 @@
     openPaper(to) {
       open = to;
     },
-    async refresh(check) {
+    // `ingest: false`: without the Add papers panel (after an agent's change, which adds no PDF).
+    async refresh(check, { ingest = true } = {}) {
       const d = await fetchPapers();
       check();
       takePapers(d);
@@ -197,7 +198,7 @@
         const found = await fullText();
         if (found?.error) throw new Error('the search failed: ' + found.error);
       }
-      await views?.get('ingest')?.refresh(check);
+      if (ingest) await views?.get('ingest')?.refresh(check);
     },
   };
   $effect(() => views?.register('library', controls));

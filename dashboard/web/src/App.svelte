@@ -34,6 +34,11 @@
   let pub = $derived(publishButton(publish, publishing));
   let linkState = $state.raw(INITIAL); // the Dashboard link (link.js)
   let link = null;
+  // The notice of what the agent changed, newest first: { id, text }.
+  let notes = $state.raw([]);
+  let noted = 0;
+  const NOTES_MAX = 5;
+  let outdated = $state.raw(null); // what on screen is older than such a change: { view, paper, reason }
 
   // The agent's screen commands act through the controls the mounted views register here.
   const views = createViews();
@@ -48,6 +53,7 @@
         loadTagInfo();
         loadAuthorInfo();
       },
+      dropAddClick: () => addClick.take(),
     },
     flush: tick,
     fetch: (url) => fetch(url),
@@ -59,9 +65,38 @@
     link = startLink({
       onChange: (s) => (linkState = s),
       onCommand: ({ name, args }, check) => screen.run(name, args, check),
+      onWrites: agentChanged,
     });
     return () => link.stop();
   });
+
+  // The agent changed the base: say what, and load again what is on screen of it.
+  async function agentChanged(writes, missed) {
+    const texts = writes.map((w) => w.what).reverse();
+    if (missed) texts.push('more changes than can be listed here');
+    notes = [...texts.map((text) => ({ id: ++noted, text })), ...notes].slice(0, NOTES_MAX);
+    outdated = await screen.written(writes, missed);
+  }
+
+  async function reloadOutdated() {
+    outdated = await screen.written([], true);
+  }
+
+  function dismissNotes() {
+    notes = [];
+    outdated = null;
+  }
+
+  // A view that is switched to loads anew, so nothing of it is out of date.
+  function switchTo(view) {
+    if (view !== current) leaveOutdated();
+    current = view;
+  }
+
+  function leaveOutdated() {
+    screen.forget();
+    outdated = null;
+  }
 
   async function json(url) {
     const r = await fetch(url);
@@ -117,10 +152,13 @@
       addClick.mark();
       view = 'Library';
     }
-    if (view === 'Library') home++;
+    if (view === 'Library') {
+      home++;
+      if (outdated?.paper) leaveOutdated(); // the button closes the paper
+    }
     filterRequest = null;
     openRequest = null;
-    current = view;
+    switchTo(view);
     refreshCounts();
   }
 
@@ -129,7 +167,7 @@
   function show(view) {
     filterRequest = null;
     openRequest = null;
-    current = view;
+    switchTo(view);
     refreshCounts();
   }
 
@@ -156,14 +194,14 @@
   // The Authors view opens the Library filtered by one author.
   function showLibraryFiltered(f) {
     filterRequest = { ...f, n: ++filterCount };
-    current = 'Library';
+    switchTo('Library');
   }
 
   // The Authors view opens a paper of an author in the Library.
   function showLibraryPaper(folder) {
     filterRequest = null;
     openRequest = { folder, n: ++filterCount };
-    current = 'Library';
+    switchTo('Library');
   }
 
   const tab = 'inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors';
@@ -244,6 +282,22 @@
           : 'text-rose-700 dark:text-rose-400'}">
         <pre class="flex-1 whitespace-pre-wrap font-sans">{published.text}</pre>
         <button class="text-slate-500 hover:text-slate-800 dark:hover:text-slate-200" aria-label="Dismiss" onclick={() => (published = null)}>✕</button>
+      </div>
+    {/if}
+    {#if notes.length || outdated}
+      <div role="status" class="mx-auto flex max-w-[110rem] items-start gap-3 px-6 pb-3 text-sm">
+        <div class="min-w-0 flex-1">
+          {#each notes as note (note.id)}
+            <p class="break-words text-violet-700 dark:text-violet-300">Agent: {note.text}</p>
+          {/each}
+          {#if outdated}
+            <p class="font-medium break-words text-amber-700 dark:text-amber-400">
+              The {outdated.view} view is out of date: {outdated.reason}.
+              <button class="cursor-pointer underline" onclick={reloadOutdated}>Reload</button>
+            </p>
+          {/if}
+        </div>
+        <button class="text-slate-500 hover:text-slate-800 dark:hover:text-slate-200" aria-label="Dismiss the agent notice" onclick={dismissNotes}>✕</button>
       </div>
     {/if}
   </header>

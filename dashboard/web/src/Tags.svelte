@@ -133,7 +133,13 @@
     async refresh(check) {
       const [list, papers] = await Promise.all([api('/api/tags'), api('/api/papers')]);
       check();
-      const typed = tags.filter(dirty).map((t) => [t.name, drafts[t.name]]);
+      // Anything typed stays. Spaces alone are not an edit: they give way to a description that changed.
+      const now = new Map(list.tags.map((t) => [t.name, t.description]));
+      const spacesOnly = (t) =>
+        (drafts[t.name] ?? '').trim() === t.description && now.has(t.name) && now.get(t.name) !== t.description;
+      const typed = tags
+        .filter((t) => (drafts[t.name] ?? '') !== t.description && !spacesOnly(t))
+        .map((t) => [t.name, drafts[t.name]]);
       const kept = new Set(list.tags.map((t) => t.name));
       if (typed.some(([name]) => !kept.has(name)) || (renameTyped() && !kept.has(renaming))) {
         const why = 'the Tags view has unsaved input for a tag that is no longer in the list';

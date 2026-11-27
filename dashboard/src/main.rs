@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex};
 use axum::{
     body::Body,
     extract::{DefaultBodyLimit, Multipart, Path as UrlPath, State},
-    http::{header, StatusCode, Uri},
+    http::{header, HeaderMap, StatusCode, Uri},
     response::{IntoResponse, Response},
     routing::{get, post, put},
     Json, Router,
@@ -213,7 +213,18 @@ async fn generate_tasks(st: AppState, args: Vec<String>) -> Response {
     })
     .await;
     match res {
-        Ok(Ok(results)) => Json(json!({ "results": results })).into_response(),
+        Ok(Ok(results)) => {
+            let note = results
+                .iter()
+                .map(|r| match &r.reason {
+                    Some(why) => format!("{}: {} ({why})", r.name, r.outcome),
+                    None => format!("{}: {}", r.name, r.outcome),
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let note = if note.is_empty() { "no task made".to_string() } else { note };
+            link::noted(Json(json!({ "results": results })).into_response(), note)
+        }
         Ok(Err(m)) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
@@ -259,7 +270,10 @@ async fn save_selection(State(st): State<AppState>, Json(body): Json<SelectionBo
     })
     .await;
     match res {
-        Ok(Ok(selection)) => Json(json!({ "selection": selection })).into_response(),
+        Ok(Ok(selection)) => {
+            let note = if selection.is_empty() { "nothing selected".to_string() } else { selection.join(", ") };
+            link::noted(Json(json!({ "selection": selection })).into_response(), note)
+        }
         Ok(Err(tasks::SelectionError::Invalid(m))) => error(StatusCode::UNPROCESSABLE_ENTITY, m),
         Ok(Err(tasks::SelectionError::Io(m))) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
@@ -529,7 +543,14 @@ async fn save_paper_meta(
     })
     .await;
     match res {
-        Ok(Ok(saved)) => Json(saved).into_response(),
+        Ok(Ok(saved)) => {
+            let note = if saved.changed.is_empty() {
+                "nothing changed".to_string()
+            } else {
+                format!("changed {}", saved.changed.join(", "))
+            };
+            link::noted(Json(saved).into_response(), note)
+        }
         Ok(Err(cardmeta::MetaError::NotFound)) => error(StatusCode::NOT_FOUND, "no such paper"),
         Ok(Err(cardmeta::MetaError::Invalid(p))) => {
             let problems: serde_json::Map<String, Value> = p.into_iter().map(|(k, v)| (k, json!(v))).collect();
@@ -595,12 +616,16 @@ fn builder_of(st: &AppState) -> cardmeta::Builder {
 }
 
 /// Save an author's details; with a new `name` rename it (the cards using it are rewritten) or, onto an
-/// existing author and with `merge: true`, merge it.
+/// existing author and with `merge: true`, merge it. An agent may only save details.
 async fn edit_author(
     State(st): State<AppState>,
     UrlPath(name): UrlPath<String>,
+    headers: HeaderMap,
     Json(body): Json<authors::Update>,
 ) -> Response {
+    if link::is_agent(&headers) && (body.merge || body.new_name(&name).is_some()) {
+        return error(StatusCode::FORBIDDEN, link::AUTHOR_RENAME_REASON);
+    }
     author_write(st, move |root, b, live| authors::update(root, b, live, &name, &body)).await
 }
 
@@ -625,17 +650,19 @@ async fn fetch_authors(State(st): State<AppState>, body: axum::body::Bytes) -> R
             Err(e) => return error(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()),
         }
     };
+    let author = body.author.as_deref().map(str::trim).filter(|a| !a.is_empty()).map(str::to_string);
+    let note = format!("{}, nothing written", author.as_deref().unwrap_or("all authors"));
     let res = tokio::task::spawn_blocking(move || {
         let mut args: Vec<String> = vec!["fetch".into(), "--json".into(), "--root".into(), st.root.display().to_string()];
-        if let Some(a) = body.author.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
-            args.extend(["--author".into(), a.to_string()]);
+        if let Some(a) = author {
+            args.extend(["--author".into(), a]);
         }
         let out = builder_of(&st).run_sibling("authors.py", &st.root, &args)?;
         serde_json::from_str::<Value>(&out).map_err(|e| format!("authors.py fetch printed no JSON: {e}"))
     })
     .await;
     match res {
-        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Ok(v)) => link::noted(Json(v).into_response(), note),
         Ok(Err(m)) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
@@ -649,7 +676,9 @@ struct AcceptBody {
 
 /// Write the accepted proposals of a fetch (name, field, proposed, source) into authors.toml.
 async fn accept_authors(State(st): State<AppState>, Json(body): Json<AcceptBody>) -> Response {
-    author_write(st, move |root, b, live| authors::accept(root, b, live, &body.proposals)).await
+    let note = body.proposals.iter().map(|p| format!("{} of {}", p.field, p.name)).collect::<Vec<_>>().join(", ");
+    let res = author_write(st, move |root, b, live| authors::accept(root, b, live, &body.proposals)).await;
+    link::noted(res, note)
 }
 
 // ---- API keys (ADR 0005): kept by tools/base/apikeys.py in the OS keyring, never sent back ----
@@ -830,11 +859,22 @@ async fn add_tag(State(st): State<AppState>, Json(body): Json<TagBody>) -> Respo
         return error(StatusCode::UNPROCESSABLE_ENTITY, "the tag needs a name");
     };
     let desc = body.description.unwrap_or_default();
-    tag_write(st, move |root, b, live| tags::add(root, b, live, &name, &desc), StatusCode::CREATED).await
+    let note = name.trim().to_string();
+    let res = tag_write(st, move |root, b, live| tags::add(root, b, live, &name, &desc), StatusCode::CREATED).await;
+    link::noted(res, note)
 }
 
-/// Edit a tag's description and/or rename it (the cards using it are rewritten).
-async fn edit_tag(State(st): State<AppState>, UrlPath(name): UrlPath<String>, Json(body): Json<TagBody>) -> Response {
+/// Edit a tag's description and/or rename it (the cards using it are rewritten). An agent may only
+/// edit the description.
+async fn edit_tag(
+    State(st): State<AppState>,
+    UrlPath(name): UrlPath<String>,
+    headers: HeaderMap,
+    Json(body): Json<TagBody>,
+) -> Response {
+    if link::is_agent(&headers) && tags::new_name(&name, body.name.as_deref()).is_some() {
+        return error(StatusCode::FORBIDDEN, link::TAG_RENAME_REASON);
+    }
     tag_write(
         st,
         move |root, b, live| tags::update(root, b, live, &name, body.name.as_deref(), body.description.as_deref()),
@@ -1011,12 +1051,13 @@ async fn open_with(
             let _ = settings::save(&st.root, &st.machine, &now);
         }
     }
-    Json(json!({
+    let note = format!("{}with {label}", if p.si { "supplement, " } else { "" });
+    let res = Json(json!({
         "opened": path.file_name().map(|n| n.to_string_lossy().into_owned()),
         "viewer": viewer,
         "label": label,
-    }))
-    .into_response()
+    }));
+    link::noted(res.into_response(), note)
 }
 
 /// The former PdfCraft-only endpoint, kept as an alias of `open` with `viewer: "pdfcraft"`.
@@ -1274,6 +1315,8 @@ fn router(
             remover: ingest::REMOVER,
         })
         .merge(link::routes(link.clone()))
+        // Over every route above: what an agent's request may do. Other requests pass.
+        .layer(axum::middleware::from_fn_with_state(link.clone(), link::agent_gate))
         .layer(axum::middleware::from_fn_with_state(link, link::note_agent))
         // Added last, so it runs first and covers every route above.
         .layer(axum::middleware::from_fn_with_state(port, guard_origin))

@@ -675,6 +675,14 @@ pub struct Update {
     pub merge: bool,
 }
 
+impl Update {
+    /// The new name this save gives the author `name`: a rename, or a merge when it exists.
+    pub fn new_name(&self, name: &str) -> Option<String> {
+        let current = normalise(name);
+        self.name.as_deref().map(normalise).filter(|n| *n != current)
+    }
+}
+
 /// One accepted proposal of `authors.py fetch` (extra fields of the proposal are ignored).
 #[derive(Debug, serde::Deserialize)]
 pub struct Accepted {
@@ -852,7 +860,7 @@ pub fn update(root: &Path, builder: &Builder, live: bool, name: &str, body: &Upd
             entry.set(&format!("{field}_source"), if v.is_empty() { String::new() } else { "manual".into() });
         }
     }
-    let new_name = body.name.as_deref().map(normalise).filter(|n| *n != name);
+    let new_name = body.new_name(&name);
     if let Some(n) = &new_name {
         if let Err(p) = check_name(n) {
             problems.push(("name".into(), p));

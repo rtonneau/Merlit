@@ -267,13 +267,18 @@ pub fn add(root: &Path, builder: &Builder, live: bool, name: &str, description: 
     commit(root, builder, &tags, vec![])
 }
 
+/// The new name an edit of the tag `name` that asks for `requested` gives it: a rename.
+pub fn new_name<'a>(name: &str, requested: Option<&'a str>) -> Option<&'a str> {
+    requested.map(str::trim).filter(|n| *n != name)
+}
+
 /// Change the description of a tag, rename it (every card using it is rewritten), or both.
 pub fn update(
     root: &Path,
     builder: &Builder,
     live: bool,
     name: &str,
-    new_name: Option<&str>,
+    requested: Option<&str>,
     description: Option<&str>,
 ) -> Result<Written, TagError> {
     guard(live)?;
@@ -285,7 +290,7 @@ pub fn update(
         tags[at].1 = d.to_string();
     }
     let mut cards = vec![];
-    if let Some(new) = new_name.map(str::trim).filter(|n| *n != name) {
+    if let Some(new) = new_name(name, requested) {
         check_name(new)?;
         if tags.iter().any(|(n, _)| n == new) {
             return Err(TagError::Conflict(format!("the tag '{new}' exists already; a rename cannot merge two tags")));

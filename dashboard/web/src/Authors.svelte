@@ -277,7 +277,9 @@
         // A field not typed in follows the new data, so that Save does not put the old value back.
         const was = formOf(before);
         const is = formOf(after);
-        form = Object.fromEntries(FIELDS.map((f) => [f, form[f].trim() === was[f] ? is[f] : form[f]]));
+        // Spaces alone are not an edit (Save trims): such a field follows a value that changed.
+        const follows = (f) => form[f] === was[f] || (form[f].trim() === was[f] && is[f] !== was[f]);
+        form = Object.fromEntries(FIELDS.map((f) => [f, follows(f) ? is[f] : form[f]]));
       } else if (editing && !after) closePanel();
       authors = list;
       failure = '';

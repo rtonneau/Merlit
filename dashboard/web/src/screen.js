@@ -27,6 +27,10 @@
 // without when it tried and could not. `check()` throws once the command is no longer wanted
 // (paused, too late, channel lost); it is called right before the screen changes, together with
 // the unsaved-input test and with no `await` between them and the change.
+//
+// After the agent changed the base (link.js, `onWrites`), `written` loads again what the view on
+// screen shows of it, through the same `refresh` controls. It never discards input: a view that
+// holds unsaved input is left as it is, and is reported as out of date.
 
 export const VIEWS = ['Library', 'Issues', 'Tasks', 'Tags', 'Authors', 'Settings'];
 /** Most characters of highlighted text a screen read returns. */
@@ -104,9 +108,11 @@ const moved = () =>
 
 /**
  * `app`: `view()` (the current view), `go(view)` (the nav button), `show(view)` (switch without
- * resetting the view) and `refresh()` (the header's counts and tooltips). `flush` applies the
- * pending changes to the page (Svelte's `tick`). `selection` and `pane` give the browser's
- * selection and the pane whose highlighted text may be read.
+ * resetting the view), `refresh()` (the header's counts and tooltips) and `dropAddClick()`
+ * (forget an Add papers click whose scan has not run, so that nothing the agent does leads to the
+ * scan that removes old uploads). `flush` applies the pending changes to the page (Svelte's
+ * `tick`). `selection` and `pane` give the browser's selection and the pane whose highlighted
+ * text may be read.
  */
 export function createScreen({ views, app, flush, fetch, selection = () => null, pane = () => null }) {
   async function get(url) {
@@ -340,13 +346,85 @@ export function createScreen({ views, app, flush, fetch, selection = () => null,
     },
   };
 
+  /** What on screen is older than a change of the agent, and why: `{view, paper, reason}`. */
+  let outdated = null;
+
+  const openFolder = () => (app.view() === 'Library' ? (views.get('paper')?.folder ?? null) : null);
+
+  /** A `check` for a `refresh` after a change: the same view, holding no unsaved input. */
+  const untouched = (view, name, controls) => () => {
+    if (app.view() !== view || views.get(name) !== controls) throw moved();
+    const why = controls.unsaved?.();
+    if (why) throw refused(`${why}; it was left as it is. Save or cancel that input, then reload`);
+  };
+
+  async function written(writes, all = false) {
+    app.dropAddClick?.();
+    app.refresh(); // the header's counts and the tooltips, which hold no input
+    const view = app.view();
+    // What was out of date and has left the screen is loaded anew when it comes back.
+    if (outdated && (outdated.view !== view || (outdated.paper && outdated.paper !== openFolder()))) {
+      outdated = null;
+    }
+    if (all || writes.some((w) => w.viewers)) views.get('paper')?.reloadViewers?.();
+    // What is still out of date is tried again with every change: the input may be gone.
+    // The Settings view shows nothing an agent can change.
+    if (view === 'Settings' || !(all || outdated || writes.some((w) => w.views.includes(view)))) return outdated;
+    const name = view.toLowerCase();
+    // A view that is only now being mounted loads the new data itself.
+    if (!views.get(name)) return outdated;
+    let paper = null; // the folder of the paper being loaded again
+    try {
+      const controls = await ready(name);
+      if (view !== 'Library') {
+        const check = untouched(view, name, controls);
+        check();
+        await controls.refresh(check);
+      } else {
+        // The list holds no input: it is loaded again, also under a paper that does. The Add
+        // papers panel is left alone, as an agent changes no loose PDF.
+        const check = () => {
+          if (app.view() !== view) throw moved();
+        };
+        await controls.refresh(check, { ingest: false });
+        const open = views.get('paper');
+        if (open && (all || outdated?.paper === open.folder || writes.some((w) => w.paper === open.folder))) {
+          paper = open.folder;
+          const keep = untouched(view, 'paper', open);
+          keep();
+          await open.refresh(keep, { text: false }); // an agent changes no paper's text
+        }
+      }
+      outdated = null;
+    } catch (e) {
+      if (app.view() !== view || (paper && openFolder() !== paper)) {
+        outdated = null;
+      } else {
+        const reason = e?.refused ? e.message : `it could not be loaded again: ${e?.message ?? e}`;
+        outdated = { view, paper: paper ?? outdated?.paper ?? null, reason };
+      }
+    }
+    return outdated;
+  }
+
   return {
     /** Run one command; see the head of this file. */
     async run(name, args = {}, check = () => {}) {
       if (!Object.hasOwn(commands, name)) {
         throw refused(`unknown command "${name}"; the commands are ${Object.keys(commands).join(', ')}`);
       }
+      if (name !== 'state') app.dropAddClick?.();
       return commands[name](args ?? {}, check);
+    },
+    /**
+     * The agent changed the base: `writes` are the link's changes, `all` says some are missing
+     * from them, so that everything counts as changed. Loads again what is on screen of it, and
+     * resolves to what is out of date, `{view, paper, reason}`, or null.
+     */
+    written,
+    /** The user went elsewhere, which loads anew. */
+    forget() {
+      outdated = null;
     },
   };
 }

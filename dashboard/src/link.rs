@@ -29,11 +29,20 @@
 //!   bad arguments), 423 (paused), 502 (the tab failed or closed) or 504 (no answer in time). A
 //!   body that is not of the shape above gets 400, 413, 415 or 422.
 //!
-//! An agent marks its requests with the header `X-LiterArthur-Agent: 1` (any value counts). This
-//! is not a security boundary: it only limits what the link's tools can do. Routes added to
-//! `routes` go in one of three groups: agent-facing (refused to agents while paused), the screen
-//! routes (refused to everyone while paused, by `Link::dispatch`) or tab-only (refused to
-//! agents).
+//! **Agent requests.** An agent marks its requests with the header `X-LiterArthur-Agent: 1` (any
+//! value counts). This is not a security boundary: it only limits what the link's tools can do.
+//! `agent_gate` covers every route of the app and denies by default: `agent_rule` lists what is
+//! open, by method and by the route the router matched, so a route added later is closed to agents
+//! until it is listed there. While paused an agent is refused everything, reads included (423;
+//! the tab-only routes stay 403). The writes that apply at once are listed in the activity list,
+//! done or not, and after a successful one the state tells every tab what changed (`changes`), so
+//! it can load that again. Anything else is refused (403), naming the Confirm request where one
+//! applies. Two of the open routes also rename: their handlers refuse that form to agents, from
+//! the body as they themselves read it (`TAG_RENAME_REASON`, `AUTHOR_RENAME_REASON`).
+//!
+//! Routes added to `routes` go in one of three groups: agent-facing (refused to agents while
+//! paused), the screen routes (refused to everyone while paused, by `Link::dispatch`) or tab-only
+//! (refused to agents). Those three apply their own rules (`AgentRule::OwnRules`).
 
 use std::collections::{HashMap, VecDeque};
 use std::convert::Infallible;
@@ -43,8 +52,12 @@ use std::task::{Context, Poll};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::{
-    extract::{rejection::JsonRejection, DefaultBodyLimit, Path as UrlPath, Query, Request, State},
-    http::{HeaderMap, StatusCode},
+    body::Body,
+    extract::{
+        rejection::JsonRejection, DefaultBodyLimit, FromRequestParts, MatchedPath, Path as UrlPath, Query,
+        RawPathParams, Request, State,
+    },
+    http::{HeaderMap, Method, StatusCode},
     middleware::{from_fn_with_state, Next},
     response::{
         sse::{Event, KeepAlive, Sse},
@@ -79,6 +92,8 @@ const ACTION_MAX: usize = 200;
 const DETAIL_MAX: usize = 500;
 /// The command that reads the screen (`GET /api/link/screen`).
 const READ_SCREEN: &str = "state";
+/// Agent changes the state carries for the tabs; the oldest go first.
+const CHANGES_MAX: usize = 20;
 
 pub const NO_TAB_REASON: &str =
     "no Dashboard tab is connected; the user must open the Dashboard in a browser";
@@ -91,6 +106,30 @@ pub const PAUSED_MEANWHILE_REASON: &str = "the user paused the Dashboard link be
 pub const PAUSED_REASON: &str =
     "the user paused the Dashboard link; it works again after they click Resume in the Dashboard";
 pub const TAB_ONLY_REASON: &str = "only the Dashboard tab may do this; an agent request is refused";
+pub const NOT_OPEN_REASON: &str = "this is not open to agents; the user can do it in the Dashboard";
+pub const SETTINGS_REASON: &str = "settings and API keys are not open to agents, to read or to \
+    change; the user uses the Dashboard's Settings view";
+pub const PDF_FILES_REASON: &str =
+    "agents cannot add or remove PDFs; the user does it in the Library's Add papers panel";
+pub const AUTHOR_REMOVAL_REASON: &str =
+    "an agent cannot delete an Author entry; the user can do it in the Dashboard's Authors view";
+pub const BULK_TASKS_REASON: &str = "an agent makes the task of one decided issue at a time \
+    (POST /api/issues/{id}/task); only the user makes those of all decided issues";
+
+/// The refusal of an action that a Confirm request is for.
+macro_rules! needs_confirm {
+    ($what:literal) => {
+        concat!($what, " needs a Confirm request: it runs only after the user confirms it in the Dashboard")
+    };
+}
+pub const PUBLISH_REASON: &str = needs_confirm!("Publish");
+pub const INGEST_REASON: &str = needs_confirm!("starting an Ingest run");
+pub const BATCH_REASON: &str = needs_confirm!("starting a Batch");
+pub const RULING_REASON: &str = needs_confirm!("a Ruling");
+pub const MARK_DONE_REASON: &str = needs_confirm!("Mark done");
+pub const TAG_RENAME_REASON: &str = needs_confirm!("a tag rename");
+pub const TAG_REMOVAL_REASON: &str = needs_confirm!("a tag removal");
+pub const AUTHOR_RENAME_REASON: &str = needs_confirm!("an author rename or merge");
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -109,6 +148,22 @@ pub struct Activity {
     pub outcome: Outcome,
     /// Why it was refused or failed; may be empty.
     pub detail: String,
+}
+
+/// A change an agent made, for the tabs to show and to load again what it changed.
+#[derive(Clone, Debug, Serialize)]
+pub struct Change {
+    /// When, in ms since 1970 on the clock the tabs read too; each later than the one before, so
+    /// a tab knows which ones it has not taken.
+    pub at: u64,
+    /// What the agent did.
+    pub what: String,
+    /// The views that show what changed.
+    pub views: &'static [&'static str],
+    /// The folder of the one paper that changed.
+    pub paper: Option<String>,
+    /// The viewer "Open with" starts with may have changed.
+    pub viewers: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -136,6 +191,10 @@ pub struct Status {
     pub target: Option<String>,
     /// Newest first.
     pub activity: Vec<Activity>,
+    /// The agent's latest changes, oldest first.
+    pub changes: Vec<Change>,
+    /// `at` of the newest change no longer in `changes`; 0 when none was dropped.
+    pub changes_dropped_at: u64,
 }
 
 struct Tab {
@@ -206,6 +265,11 @@ struct Inner {
     agent_seen: Option<Instant>,
     /// Newest first.
     activity: VecDeque<Activity>,
+    /// Oldest first.
+    changes: VecDeque<Change>,
+    /// `at` of the latest change.
+    changed_at: u64,
+    changes_dropped_at: u64,
     /// Commands ever sent.
     commands: u64,
     /// By command id.
@@ -230,7 +294,14 @@ impl Inner {
             free_channels: MAX_CHANNELS.saturating_sub(self.tabs.len()),
             target: self.target().map(|t| t.id.clone()),
             activity: self.activity.iter().cloned().collect(),
+            changes: self.changes.iter().cloned().collect(),
+            changes_dropped_at: self.changes_dropped_at,
         }
+    }
+
+    fn list(&mut self, entry: Activity) {
+        self.activity.push_front(entry);
+        self.activity.truncate(ACTIVITY_MAX);
     }
 
     fn state_event(&self) -> Event {
@@ -328,15 +399,32 @@ impl Link {
 
     /// Add an entry to the activity list.
     pub fn record(&self, action: impl Into<String>, outcome: Outcome, detail: impl Into<String>) {
-        let entry = Activity {
-            time: chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false),
-            action: bounded(action.into(), ACTION_MAX),
-            outcome,
-            detail: bounded(detail.into(), DETAIL_MAX),
-        };
+        let entry = activity(action.into(), outcome, detail.into());
         let mut inner = self.lock();
-        inner.activity.push_front(entry);
-        inner.activity.truncate(ACTIVITY_MAX);
+        inner.list(entry);
+        inner.broadcast();
+    }
+
+    /// List a write the agent made, and tell the tabs what it changed, in one state.
+    fn wrote(&self, write: &AgentWrite, action: String, note: String, paper: Option<String>) {
+        let what = if note.is_empty() { action.clone() } else { format!("{action}: {note}") };
+        let entry = activity(action, Outcome::Ok, note);
+        let mut inner = self.lock();
+        inner.list(entry);
+        inner.changed_at = epoch_ms().max(inner.changed_at + 1);
+        let change = Change {
+            at: inner.changed_at,
+            what: bounded(what, DETAIL_MAX),
+            views: write.views,
+            paper,
+            viewers: write.viewers,
+        };
+        inner.changes.push_back(change);
+        while inner.changes.len() > CHANGES_MAX {
+            if let Some(dropped) = inner.changes.pop_front() {
+                inner.changes_dropped_at = dropped.at;
+            }
+        }
         inner.broadcast();
     }
 
@@ -463,6 +551,16 @@ impl Link {
     }
 }
 
+/// An activity entry of now.
+fn activity(action: String, outcome: Outcome, detail: String) -> Activity {
+    Activity {
+        time: chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false),
+        action: bounded(action, ACTION_MAX),
+        outcome,
+        detail: bounded(detail, DETAIL_MAX),
+    }
+}
+
 /// Milliseconds since 1970.
 fn epoch_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
@@ -534,6 +632,220 @@ async fn tab_only(State(link): State<Arc<Link>>, req: Request, next: Next) -> Re
     }
     next.run(req).await
 }
+
+// ---- What an agent may do ----
+
+/// A write an agent may make at once.
+#[derive(Debug, PartialEq)]
+struct AgentWrite {
+    /// What the activity list calls it, before the route's first parameter (when it has one).
+    action: &'static str,
+    /// The views that show what it changes.
+    views: &'static [&'static str],
+    /// The route's first parameter is the folder of the one paper whose data it changes.
+    paper: bool,
+    /// It may change the viewer "Open with" starts with.
+    viewers: bool,
+}
+
+impl AgentWrite {
+    const fn of(action: &'static str, views: &'static [&'static str]) -> Self {
+        AgentWrite { action, views, paper: false, viewers: false }
+    }
+}
+
+const SAVE_CARD: AgentWrite =
+    AgentWrite { paper: true, ..AgentWrite::of("save card", &["Library", "Tags", "Authors"]) };
+const OPEN_PDF: AgentWrite = AgentWrite { viewers: true, ..AgentWrite::of("open PDF", &[]) };
+const EDIT_AUTHOR: AgentWrite = AgentWrite::of("edit author", &["Authors"]);
+const ACCEPT_PROPOSALS: AgentWrite = AgentWrite::of("accept author proposals", &["Authors"]);
+/// It writes nothing in the base.
+const FETCH_AUTHORS: AgentWrite = AgentWrite::of("author fetch", &[]);
+const ADD_TAG: AgentWrite = AgentWrite::of("add tag", &["Tags"]);
+const DESCRIBE_TAG: AgentWrite = AgentWrite::of("edit tag", &["Tags"]);
+const MAKE_TASK: AgentWrite = AgentWrite::of("make task for issue", &["Issues", "Tasks"]);
+const SAVE_SELECTION: AgentWrite = AgentWrite::of("save task selection", &["Tasks"]);
+
+#[derive(Debug, PartialEq)]
+enum AgentRule {
+    /// A read that changes nothing.
+    Read,
+    /// A change that applies at once: listed, and the open tabs are told.
+    Write(&'static AgentWrite),
+    /// A route of the link, which applies its own rules (see `routes`).
+    OwnRules,
+    /// Closed to agents, with the reason.
+    Closed(&'static str),
+}
+
+/// Routes, with all below them, that hold settings or API keys.
+const SETTINGS_ROUTES: [&str; 4] = ["/api/settings", "/api/keys", "/api/crossref", "/api/openalex"];
+
+/// What an agent may do with `method` on `route`, the template the router matched (None: no
+/// route, so the front end's files or a 404). Whatever is not listed is closed. A GET listed here
+/// must change nothing when an agent sends it (the ingest scan removes no old upload then).
+fn agent_rule(method: &Method, route: Option<&str>) -> AgentRule {
+    use AgentRule::{Closed, OwnRules, Read, Write};
+    // HEAD runs the GET handler.
+    let method = if method == Method::HEAD { "GET" } else { method.as_str() };
+    let Some(route) = route else {
+        return if method == "GET" { Read } else { Closed(NOT_OPEN_REASON) };
+    };
+    let under = |top: &str| route.strip_prefix(top).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+    if SETTINGS_ROUTES.iter().any(|top| under(top)) {
+        return Closed(SETTINGS_REASON);
+    }
+    match (method, route) {
+        (
+            "GET",
+            "/api/health"
+            | "/api/papers"
+            | "/api/papers/{folder}"
+            | "/api/papers/{folder}/meta"
+            | "/api/papers/{folder}/page"
+            | "/api/papers/{folder}/text"
+            | "/api/papers/{folder}/assets/{file}"
+            | "/api/pdf/{folder}"
+            | "/api/search"
+            | "/api/authors"
+            | "/api/tags"
+            | "/api/viewers"
+            | "/api/issues"
+            | "/api/issues/{id}"
+            | "/api/tasks"
+            | "/api/tasks/log"
+            | "/api/publish"
+            | "/api/ingest/scan"
+            | "/api/ingest/status",
+        ) => Read,
+
+        ("PUT", "/api/papers/{folder}/meta") => Write(&SAVE_CARD),
+        // The viewer is one of the configured ones, and agents cannot change the settings.
+        ("POST", "/api/papers/{folder}/open" | "/api/papers/{folder}/pdfcraft") => Write(&OPEN_PDF),
+        ("PUT", "/api/authors/{name}") => Write(&EDIT_AUTHOR),
+        ("POST", "/api/authors/accept") => Write(&ACCEPT_PROPOSALS),
+        ("POST", "/api/authors/fetch") => Write(&FETCH_AUTHORS),
+        ("POST", "/api/tags") => Write(&ADD_TAG),
+        ("PUT", "/api/tags/{name}") => Write(&DESCRIBE_TAG),
+        ("POST", "/api/issues/{id}/task") => Write(&MAKE_TASK),
+        ("PUT", "/api/tasks/selection") => Write(&SAVE_SELECTION),
+
+        ("GET", "/api/link/status" | "/api/link/screen" | "/api/link/events")
+        | (
+            "POST",
+            "/api/link/command"
+            | "/api/link/pause"
+            | "/api/link/resume"
+            | "/api/link/tabs/{id}/focus"
+            | "/api/link/tabs/{id}/result",
+        ) => OwnRules,
+
+        ("POST", "/api/publish") => Closed(PUBLISH_REASON),
+        ("POST", "/api/ingest/start") => Closed(INGEST_REASON),
+        ("POST", "/api/tasks/start") => Closed(BATCH_REASON),
+        ("POST", "/api/issues/{id}/ruling") => Closed(RULING_REASON),
+        ("POST", "/api/issues/{id}/done") => Closed(MARK_DONE_REASON),
+        ("DELETE", "/api/tags/{name}") => Closed(TAG_REMOVAL_REASON),
+        ("DELETE", "/api/authors/{name}") => Closed(AUTHOR_REMOVAL_REASON),
+        ("POST", "/api/tasks/from-issues") => Closed(BULK_TASKS_REASON),
+        ("POST", "/api/ingest/upload" | "/api/ingest/remove") => Closed(PDF_FILES_REASON),
+        _ => Closed(NOT_OPEN_REASON),
+    }
+}
+
+/// Layer over every route, inside `note_agent`: applies `agent_rule` to an agent's request.
+/// Other requests pass as they are.
+pub async fn agent_gate(State(link): State<Arc<Link>>, req: Request, next: Next) -> Response {
+    if !is_agent(req.headers()) {
+        return next.run(req).await;
+    }
+    let rule = agent_rule(req.method(), req.extensions().get::<MatchedPath>().map(MatchedPath::as_str));
+    if rule == AgentRule::OwnRules {
+        return next.run(req).await;
+    }
+    if link.paused() {
+        return refuse(&link, &req, StatusCode::LOCKED, PAUSED_REASON);
+    }
+    match rule {
+        AgentRule::Closed(reason) => refuse(&link, &req, StatusCode::FORBIDDEN, reason),
+        AgentRule::Write(write) => run_write(link, write, req, next).await,
+        AgentRule::Read | AgentRule::OwnRules => next.run(req).await,
+    }
+}
+
+/// Run an agent's write and list it. In a task of its own: it runs to its end, is listed and
+/// reaches the tabs also when the agent stops waiting for the answer.
+async fn run_write(link: Arc<Link>, write: &'static AgentWrite, req: Request, next: Next) -> Response {
+    let (mut parts, body) = req.into_parts();
+    // The path as the router read it (percent-decoded), as the handler gets it.
+    let target = RawPathParams::from_request_parts(&mut parts, &())
+        .await
+        .ok()
+        .and_then(|params| params.iter().next().map(|(_, value)| value.to_string()));
+    let req = Request::from_parts(parts, body);
+    let action = match &target {
+        Some(target) => format!("{} {target}", write.action),
+        None => write.action.to_string(),
+    };
+    let task = tokio::spawn({
+        let (link, action) = (link.clone(), action.clone());
+        async move {
+            let res = next.run(req).await;
+            list_write(&link, write, action, target, res).await
+        }
+    });
+    task.await.unwrap_or_else(|e| {
+        link.record(action, Outcome::Failed, e.to_string());
+        crate::error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+    })
+}
+
+/// List the write that was answered with `res`; the answer goes on unchanged.
+async fn list_write(
+    link: &Link,
+    write: &AgentWrite,
+    action: String,
+    target: Option<String>,
+    res: Response,
+) -> Response {
+    let status = res.status();
+    if status.is_success() {
+        let note = res.extensions().get::<WriteNote>().map(|n| n.0.clone()).unwrap_or_default();
+        link.wrote(write, action, note, target.filter(|_| write.paper));
+        return res;
+    }
+    let (parts, body) = res.into_parts();
+    // An error answer is held in memory already.
+    let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap_or_default();
+    // A handler answers 403 to refuse this form of the write (a rename or a merge).
+    let outcome = if status == StatusCode::FORBIDDEN { Outcome::Refused } else { Outcome::Failed };
+    link.record(action, outcome, error_text(&bytes));
+    Response::from_parts(parts, Body::from(bytes))
+}
+
+/// The reason an error answer gives: its `error` with the per-field `problems`, else its text.
+fn error_text(body: &[u8]) -> String {
+    let Ok(answer) = serde_json::from_slice::<Value>(body) else {
+        return String::from_utf8_lossy(body).into_owned();
+    };
+    let mut text = answer["error"].as_str().unwrap_or_default().to_string();
+    for (field, why) in answer["problems"].as_object().into_iter().flatten() {
+        text.push_str(&format!("; {field}: {}", why.as_str().unwrap_or_default()));
+    }
+    text
+}
+
+#[derive(Clone)]
+struct WriteNote(String);
+
+/// `res` with a line about what its handler did, for the activity entry and the tabs' notice when
+/// an agent made the write. It is not sent to the client.
+pub fn noted(mut res: Response, note: impl Into<String>) -> Response {
+    res.extensions_mut().insert(WriteNote(note.into()));
+    res
+}
+
+// ---- The link's routes ----
 
 async fn status(State(link): State<Arc<Link>>) -> Json<Status> {
     Json(link.status())
@@ -610,6 +922,8 @@ async fn command(
 ) -> Response {
     let Json(body) = match body {
         Ok(body) => body,
+        // While paused the answer to any command is the pause.
+        Err(_) if link.paused() => return crate::error(StatusCode::LOCKED, PAUSED_REASON),
         Err(e) => return crate::error(e.status(), e.body_text()),
     };
     let args = Value::Object(body.args);
@@ -643,7 +957,8 @@ async fn command_result(
     }
 }
 
-/// The `/api/link/*` routes. The caller adds the Host / Origin guard and `note_agent`.
+/// The `/api/link/*` routes. The caller adds the Host / Origin guard, `note_agent` and
+/// `agent_gate`.
 pub fn routes(link: Arc<Link>) -> Router {
     let agent_facing = Router::new()
         .route("/api/link/status", get(status))
@@ -1283,6 +1598,665 @@ mod tests {
             assert_eq!(st, status);
             assert!(v["error"].is_string(), "{v}");
         }
+    }
+
+    // ---- What an agent may do ----
+
+    /// A base on which the Dashboard's writes work, in git, with a stand-in for every script the
+    /// server runs: build.py does nothing, and those that would reach the OS keyring or an
+    /// outside service only leave a `.ran` file.
+    fn base(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("literarthur-link-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let put = |rel: &str, text: &str| {
+            let path = root.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        let card = |key: &str, year: u32, authors: &str, tags: &str| {
+            format!(
+                "---\nkey: {key}\ntitle: A paper\nauthors: [{authors}]\nyear: {year}\nadded: 2026-11-20\ndoi: 10.0000/{key}\ntags: [{tags}]\ntype: article\n---\n\nBody.\n"
+            )
+        };
+        put("papers/2099_T_p/card.md", &card("T_2099", 2099, "Author A., Other B.", "flash, pfas"));
+        put("papers/2099_T_p/2099_T_p.lite.md", "<!-- page 1 -->\n\nFirst.\n");
+        put("papers/2099_T_p/assets/a.txt", "a");
+        put("papers/2098_U_q/card.md", &card("U_2098", 2098, "Author A.", "flash"));
+        put("papers/loose.pdf", "%PDF-1.7 x");
+        put("tags.toml", "[tags]\nflash = \"\"\npfas = \"\"\nspare = \"\"\n");
+        put("authors.toml", "[\"Gone G.\"]\nemail = \"g@example.org\"\n");
+        put("issues/open.md", "---\nstatus: open\npaper: 2099_T_p\n---\n# Open\n\nSee PDF p. 1.\n");
+        put("issues/decided.md", "---\nstatus: decided\npaper: 2099_T_p\n---\n# Decided\n\n## Decision\n\nDo it.\n");
+        put("tasks/t1.md", "---\nstatus: done\npaper: 2099_T_p\n---\nbody\n");
+        put(".scratch/dashboard/selection.json", "{\"tasks\": [\"t1\"]}\n");
+        put("tools/base/build.py", "");
+        put("tools/base/authors.py", "print('{\"proposals\": [], \"conflicts\": [], \"errors\": []}')\n");
+        put(".claude/skills/ingest-papers/scan.py", "print('{\"papers\": [], \"supplements\": [], \"backfill\": []}')\n");
+        for script in ["apikeys", "crossref", "openalex"] {
+            put(
+                &format!("tools/base/{script}.py"),
+                "import pathlib\npathlib.Path(__file__).with_suffix('.ran').write_text('x')\nprint('{}')\n",
+            );
+        }
+        put("tools/generate.py", "print('exists t1')\n");
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["config", "user.name", "T"],
+            &["config", "user.email", "t@example.org"],
+            &["config", "commit.gpgsign", "false"],
+            &["config", "core.autocrlf", "false"],
+            &["config", "core.hooksPath", "no-hooks"],
+            &["add", "-A"],
+            &["commit", "-q", "-m", "init"],
+        ] {
+            let out = std::process::Command::new("git").arg("-C").arg(&root).args(args).output().unwrap();
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        }
+        root
+    }
+
+    /// The app on `base`, whose generator is a stub. Start's launcher is no program at all.
+    fn app_on(root: &std::path::Path) -> Router {
+        let launcher = crate::tasks::Launcher { program: "no-such-batch-launcher".into(), args: vec![] };
+        let generator = crate::tasks::Launcher {
+            program: "python".into(),
+            args: vec![root.join("tools/generate.py").display().to_string()],
+        };
+        crate::app_with_generator(root.to_path_buf(), None, launcher, generator)
+    }
+
+    /// Every file of the base, but git's and Python's own.
+    fn snapshot(root: &std::path::Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+        let mut files = std::collections::BTreeMap::new();
+        let mut dirs = vec![root.to_path_buf()];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if entry.path().is_dir() {
+                    if name != ".git" && name != "__pycache__" {
+                        dirs.push(entry.path());
+                    }
+                } else {
+                    files.insert(entry.path(), std::fs::read(entry.path()).unwrap());
+                }
+            }
+        }
+        files
+    }
+
+    fn raw_(method: &str, uri: &str, content_type: &str, body: &str, by_agent: bool) -> Request<Body> {
+        let mut builder = Request::builder().method(method).uri(uri);
+        if !content_type.is_empty() {
+            builder = builder.header(header::CONTENT_TYPE, content_type);
+        }
+        if by_agent {
+            builder = builder.header("X-LiterArthur-Agent", "1");
+        }
+        builder.body(Body::from(body.to_string())).unwrap()
+    }
+
+    fn json_(method: &str, uri: &str, body: Option<Value>, by_agent: bool) -> Request<Body> {
+        match body {
+            Some(body) => raw_(method, uri, "application/json", &body.to_string(), by_agent),
+            None => raw_(method, uri, "", "", by_agent),
+        }
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Open {
+        /// A read: the handler answers with this status.
+        Read(u16),
+        /// A write that applies at once: the handler answers with this status.
+        Write(u16),
+        /// A route of the link open to agents; with no tab it answers with this status.
+        Link(u16),
+        TabOnly,
+        Closed(&'static str),
+    }
+
+    struct Row {
+        method: &'static str,
+        /// The route as the app registers it; "" for a request no route takes.
+        route: &'static str,
+        uri: &'static str,
+        body: Option<Value>,
+        open: Open,
+    }
+
+    impl Row {
+        fn request(&self, by_agent: bool) -> Request<Body> {
+            if self.route == "/api/ingest/upload" {
+                let form = "--XX\r\nContent-Disposition: form-data; name=\"file\"; filename=\"new.pdf\"\r\n\r\n%PDF-1.7 y\r\n--XX--\r\n";
+                return raw_(self.method, self.uri, "multipart/form-data; boundary=XX", form, by_agent);
+            }
+            json_(self.method, self.uri, self.body.clone(), by_agent)
+        }
+    }
+
+    fn row(method: &'static str, route: &'static str, uri: &'static str, body: Option<Value>, open: Open) -> Row {
+        Row { method, route, uri, body, open }
+    }
+
+    /// Every route of the app, with a request that would work if let through.
+    fn every_route() -> Vec<Row> {
+        use Open::{Closed, Link as OfLink, Read, TabOnly, Write};
+        let get = |route, uri, open| row("GET", route, uri, None, open);
+        let accept = json!({ "proposals": [{ "name": "Author A.", "field": "affiliation", "proposed": "X", "source": "manual" }] });
+        vec![
+            get("/api/health", "/api/health", Read(200)),
+            get("/api/papers", "/api/papers", Read(200)),
+            get("/api/papers/{folder}", "/api/papers/2099_T_p", Read(200)),
+            get("/api/papers/{folder}/meta", "/api/papers/2099_T_p/meta", Read(200)),
+            row("PUT", "/api/papers/{folder}/meta", "/api/papers/2099_T_p/meta", Some(json!({ "title": "Saved" })), Write(200)),
+            get("/api/papers/{folder}/page", "/api/papers/2099_T_p/page?page=1", Read(200)),
+            get("/api/papers/{folder}/text", "/api/papers/2099_T_p/text", Read(200)),
+            get("/api/papers/{folder}/assets/{file}", "/api/papers/2099_T_p/assets/a.txt", Read(200)),
+            // no PdfCraft is set up, and a viewer must be a configured one: nothing is started
+            row("POST", "/api/papers/{folder}/pdfcraft", "/api/papers/2099_T_p/pdfcraft", Some(json!({})), Write(503)),
+            row("POST", "/api/papers/{folder}/open", "/api/papers/2099_T_p/open", Some(json!({ "viewer": "calc.exe" })), Write(404)),
+            get("/api/authors", "/api/authors", Read(200)),
+            row("POST", "/api/authors/fetch", "/api/authors/fetch", None, Write(200)),
+            row("POST", "/api/authors/accept", "/api/authors/accept", Some(accept), Write(200)),
+            row("PUT", "/api/authors/{name}", "/api/authors/Author%20A.", Some(json!({ "email": "a@example.org" })), Write(200)),
+            row("DELETE", "/api/authors/{name}", "/api/authors/Gone%20G.", None, Closed(AUTHOR_REMOVAL_REASON)),
+            get("/api/tags", "/api/tags", Read(200)),
+            row("POST", "/api/tags", "/api/tags", Some(json!({ "name": "new-tag" })), Write(201)),
+            row("PUT", "/api/tags/{name}", "/api/tags/pfas", Some(json!({ "description": "d" })), Write(200)),
+            row("DELETE", "/api/tags/{name}", "/api/tags/spare", None, Closed(TAG_REMOVAL_REASON)),
+            get("/api/viewers", "/api/viewers", Read(200)),
+            get("/api/search", "/api/search?q=First", Read(200)),
+            get("/api/issues", "/api/issues", Read(200)),
+            get("/api/issues/{id}", "/api/issues/open", Read(200)),
+            row("POST", "/api/issues/{id}/ruling", "/api/issues/open/ruling", Some(json!({ "text": "yes" })), Closed(RULING_REASON)),
+            row("POST", "/api/issues/{id}/task", "/api/issues/decided/task", None, Write(200)),
+            row("POST", "/api/issues/{id}/done", "/api/issues/decided/done", None, Closed(MARK_DONE_REASON)),
+            row("POST", "/api/tasks/from-issues", "/api/tasks/from-issues", None, Closed(BULK_TASKS_REASON)),
+            get("/api/tasks", "/api/tasks", Read(200)),
+            row("PUT", "/api/tasks/selection", "/api/tasks/selection", Some(json!({ "tasks": [] })), Write(200)),
+            row("POST", "/api/tasks/start", "/api/tasks/start", Some(json!({ "ocr_cap": 0 })), Closed(BATCH_REASON)),
+            get("/api/tasks/log", "/api/tasks/log", Read(200)),
+            get("/api/publish", "/api/publish", Read(200)),
+            row("POST", "/api/publish", "/api/publish", None, Closed(PUBLISH_REASON)),
+            get("/api/ingest/scan", "/api/ingest/scan", Read(200)),
+            row("POST", "/api/ingest/upload", "/api/ingest/upload", None, Closed(PDF_FILES_REASON)),
+            row("POST", "/api/ingest/remove", "/api/ingest/remove", Some(json!({ "pdf": "papers/loose.pdf" })), Closed(PDF_FILES_REASON)),
+            row("POST", "/api/ingest/start", "/api/ingest/start", Some(json!({ "pdfs": ["papers/loose.pdf"] })), Closed(INGEST_REASON)),
+            get("/api/ingest/status", "/api/ingest/status", Read(200)),
+            // no PDF store is set up
+            get("/api/pdf/{folder}", "/api/pdf/2099_T_p", Read(503)),
+            get("/api/settings", "/api/settings", Closed(SETTINGS_REASON)),
+            row("PUT", "/api/settings", "/api/settings", Some(json!({ "theme": "dark" })), Closed(SETTINGS_REASON)),
+            get("/api/keys", "/api/keys", Closed(SETTINGS_REASON)),
+            row("PUT", "/api/keys/{name}", "/api/keys/openalex", Some(json!({ "value": "k" })), Closed(SETTINGS_REASON)),
+            row("DELETE", "/api/keys/{name}", "/api/keys/crossref", None, Closed(SETTINGS_REASON)),
+            get("/api/crossref", "/api/crossref", Closed(SETTINGS_REASON)),
+            row("PUT", "/api/crossref/mailto", "/api/crossref/mailto", Some(json!({ "value": "a@example.org" })), Closed(SETTINGS_REASON)),
+            row("POST", "/api/crossref/test", "/api/crossref/test", None, Closed(SETTINGS_REASON)),
+            row("POST", "/api/openalex/test", "/api/openalex/test", None, Closed(SETTINGS_REASON)),
+            get("/api/link/status", "/api/link/status", OfLink(200)),
+            get("/api/link/screen", "/api/link/screen", OfLink(409)),
+            row("POST", "/api/link/command", "/api/link/command", Some(json!({ "command": "refresh" })), OfLink(409)),
+            get("/api/link/events", "/api/link/events", TabOnly),
+            row("POST", "/api/link/tabs/{id}/focus", "/api/link/tabs/x/focus", Some(json!({ "at": 1 })), TabOnly),
+            row("POST", "/api/link/tabs/{id}/result", "/api/link/tabs/x/result", Some(json!({ "command": 1, "ok": true })), TabOnly),
+            row("POST", "/api/link/pause", "/api/link/pause", None, TabOnly),
+            row("POST", "/api/link/resume", "/api/link/resume", None, TabOnly),
+        ]
+    }
+
+    /// Other ways to ask: paths no route takes, and methods a route does not have.
+    fn other_requests() -> Vec<Row> {
+        use Open::{Closed, Read};
+        let other = |method, uri, open| row(method, "", uri, None, open);
+        vec![
+            other("GET", "/", Read(200)),
+            other("GET", "/api/nope", Read(404)),
+            // not the settings route, so not the settings either
+            other("GET", "/api/settings/", Read(404)),
+            other("GET", "/api/%73ettings", Read(404)),
+            other("POST", "/api/publish/", Closed(NOT_OPEN_REASON)),
+            other("PUT", "/api/tags/pfas/", Closed(NOT_OPEN_REASON)),
+            other("PUT", "/api/%73ettings", Closed(NOT_OPEN_REASON)),
+            other("DELETE", "/api/later", Closed(NOT_OPEN_REASON)),
+            other("PATCH", "/api/settings", Closed(SETTINGS_REASON)),
+            other("DELETE", "/api/papers/2099_T_p", Closed(NOT_OPEN_REASON)),
+            other("GET", "/api/authors/Author%20A.", Closed(NOT_OPEN_REASON)),
+            other("OPTIONS", "/api/papers", Closed(NOT_OPEN_REASON)),
+            other("POST", "/api/link/status", Closed(NOT_OPEN_REASON)),
+        ]
+    }
+
+    /// Every `(method, route)` the app registers, as its source says: `.route("..", get(..)..)`.
+    fn registered() -> std::collections::BTreeSet<(String, String)> {
+        let mut found = std::collections::BTreeSet::new();
+        for source in [include_str!("main.rs"), include_str!("link.rs")] {
+            let code = &source[..source.find("\nmod tests {").expect("the tests module")];
+            for call in code.split(".route(").skip(1) {
+                let mut depth = 1;
+                let (end, _) = call
+                    .char_indices()
+                    .find(|&(_, c)| {
+                        depth += match c {
+                            '(' => 1,
+                            ')' => -1,
+                            _ => 0,
+                        };
+                        depth == 0
+                    })
+                    .unwrap();
+                let (path, handlers) = call[..end].split_once(',').unwrap();
+                for method in ["get", "post", "put", "patch", "delete"] {
+                    let opens = format!("{method}(");
+                    let word = |c: char| c.is_alphanumeric() || c == '_';
+                    if handlers.match_indices(&opens).any(|(at, _)| !handlers[..at].ends_with(word)) {
+                        found.insert((method.to_uppercase(), path.trim().trim_matches('"').to_string()));
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn the_route_table_names_every_registered_route() {
+        let table: std::collections::BTreeSet<(String, String)> =
+            every_route().iter().map(|r| (r.method.to_string(), r.route.to_string())).collect();
+        assert_eq!(table.len(), every_route().len(), "no route twice");
+        assert!(table.len() > 50);
+        assert_eq!(registered(), table);
+    }
+
+    #[tokio::test]
+    async fn an_agent_request_to_every_route_is_allowed_or_refused_as_listed() {
+        // the refused ones first, on a base on which each would change or run something
+        let root = base("closed");
+        let app = app_on(&root);
+        let before = snapshot(&root);
+        let rows = every_route().into_iter().chain(other_requests());
+        let (closed, open): (Vec<Row>, Vec<Row>) =
+            rows.partition(|r| matches!(r.open, Open::Closed(_) | Open::TabOnly));
+        for r in &closed {
+            let reason = match r.open {
+                Open::Closed(reason) => reason,
+                _ => TAB_ONLY_REASON,
+            };
+            let (st, v) = send(&app, r.request(true)).await;
+            assert_eq!(st, StatusCode::FORBIDDEN, "{} {}: {v}", r.method, r.uri);
+            assert_eq!(v["error"], reason, "{} {}", r.method, r.uri);
+            let listed = status_of(&app).await["activity"][0].clone();
+            assert_eq!(listed["action"], format!("{} {}", r.method, r.uri.split('?').next().unwrap()));
+            assert_eq!((&listed["outcome"], &listed["detail"]), (&json!("refused"), &json!(reason)));
+        }
+        // HEAD runs the GET handler, so it follows the GET rule (its answer has no body)
+        let (st, _) = send(&app, raw_("HEAD", "/api/settings", "", "", true)).await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        assert_eq!(snapshot(&root), before, "a refused request changed or ran something");
+        assert_eq!(status_of(&app).await["paused"], false);
+        assert!(status_of(&app).await["changes"].as_array().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+
+        let root = base("open");
+        let app = app_on(&root);
+        for r in &open {
+            let (status, listed_writes) = match r.open {
+                Open::Read(status) | Open::Link(status) => (status, false),
+                Open::Write(status) => (status, true),
+                Open::Closed(_) | Open::TabOnly => unreachable!(),
+            };
+            let before = status_of(&app).await["activity"].as_array().unwrap().len();
+            let (st, v) = send(&app, r.request(true)).await;
+            assert_eq!(st.as_u16(), status, "{} {}: {v}", r.method, r.uri);
+            let after = status_of(&app).await["activity"].as_array().unwrap().len();
+            if listed_writes {
+                assert_eq!(after, before + 1, "{} {} is listed", r.method, r.uri);
+            } else if matches!(r.open, Open::Read(_)) {
+                assert_eq!(after, before, "{} {} is a read", r.method, r.uri);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn while_paused_every_agent_request_is_refused_reads_included() {
+        let root = base("paused");
+        let app = app_on(&root);
+        send(&app, post_("/api/link/pause")).await;
+        let before = snapshot(&root);
+        for r in every_route().into_iter().chain(other_requests()) {
+            let (status, reason) = match r.open {
+                Open::TabOnly => (StatusCode::FORBIDDEN, TAB_ONLY_REASON),
+                _ => (StatusCode::LOCKED, PAUSED_REASON),
+            };
+            let (st, v) = send(&app, r.request(true)).await;
+            assert_eq!(st, status, "{} {}: {v}", r.method, r.uri);
+            assert_eq!(v["error"], reason, "{} {}", r.method, r.uri);
+            assert_eq!(status_of(&app).await["activity"][0]["outcome"], "refused", "{} {}", r.method, r.uri);
+        }
+        let (st, _) = send(&app, raw_("HEAD", "/api/papers", "", "", true)).await;
+        assert_eq!(st, StatusCode::LOCKED);
+        // also a command the server cannot read
+        let (st, v) = send(&app, raw_("POST", "/api/link/command", "application/json", "{", true)).await;
+        assert_eq!((st, &v["error"]), (StatusCode::LOCKED, &json!(PAUSED_REASON)));
+        assert_eq!(snapshot(&root), before);
+        // the pause is for agents: the user's own requests go on
+        let (st, _) = send(&app, json_("POST", "/api/tags", Some(json!({ "name": "by-user" })), false)).await;
+        assert_eq!(st, StatusCode::CREATED);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn without_the_header_no_agent_rule_applies() {
+        let root = base("unmarked");
+        let app = app_on(&root);
+        let refusals = [
+            NOT_OPEN_REASON, SETTINGS_REASON, PDF_FILES_REASON, AUTHOR_REMOVAL_REASON, BULK_TASKS_REASON,
+            PUBLISH_REASON, INGEST_REASON, BATCH_REASON, RULING_REASON, MARK_DONE_REASON, TAG_RENAME_REASON,
+            TAG_REMOVAL_REASON, AUTHOR_RENAME_REASON, TAB_ONLY_REASON,
+        ];
+        for r in every_route() {
+            // the channel never ends, and these two wait for a tab that is not there
+            if r.route == "/api/link/events" {
+                continue;
+            }
+            let (st, v) = send(&app, r.request(false)).await;
+            assert_ne!(st, StatusCode::LOCKED, "{} {}: {v}", r.method, r.uri);
+            let error = v["error"].as_str().unwrap_or_default();
+            assert!(!refusals.contains(&error), "{} {}: {error}", r.method, r.uri);
+        }
+        let s = status_of(&app).await;
+        assert!(s["changes"].as_array().unwrap().is_empty());
+        assert_eq!(s["agentConnected"], false);
+        assert!(s["activity"].as_array().unwrap().iter().all(|a| a["action"].as_str().unwrap().starts_with("screen: ")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_route_that_is_not_listed_is_closed_to_agents() {
+        let methods = [Method::GET, Method::HEAD, Method::POST, Method::PUT, Method::PATCH, Method::DELETE];
+        for method in &methods {
+            for route in ["/api/later", "/api/link/later", "/api/papers/{folder}/later", "/api/settings-later"] {
+                assert_eq!(agent_rule(method, Some(route)), AgentRule::Closed(NOT_OPEN_REASON), "{method} {route}");
+            }
+            for route in ["/api/settings/later", "/api/keys/{name}/later", "/api/crossref/later"] {
+                assert_eq!(agent_rule(method, Some(route)), AgentRule::Closed(SETTINGS_REASON), "{method} {route}");
+            }
+        }
+        for reason in [
+            PUBLISH_REASON, INGEST_REASON, BATCH_REASON, RULING_REASON, MARK_DONE_REASON, TAG_RENAME_REASON,
+            TAG_REMOVAL_REASON, AUTHOR_RENAME_REASON,
+        ] {
+            assert!(reason.contains("Confirm request"), "{reason}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_gate_covers_a_route_added_later() {
+        let link = Arc::new(Link::new());
+        let app = Router::new()
+            .route("/api/later", get(|| async { "ran" }).post(|| async { "ran" }))
+            .layer(from_fn_with_state(link, agent_gate));
+        for method in ["GET", "POST"] {
+            let (st, v) = send(&app, raw_(method, "/api/later", "", "", true)).await;
+            assert_eq!((st, &v["error"]), (StatusCode::FORBIDDEN, &json!(NOT_OPEN_REASON)), "{method}");
+            assert_eq!(send(&app, raw_(method, "/api/later", "", "", false)).await.0, StatusCode::OK);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_agent_cannot_rename_or_merge_however_the_request_is_written() {
+        const JSON: &str = "application/json";
+        let root = base("renames");
+        let app = app_on(&root);
+        let before = snapshot(&root);
+        let (tag, author) = ("/api/tags/pfas", "/api/authors/Author%20A.");
+        for (uri, body) in [
+            (tag, r#"{"name":"renamed"}"#),
+            (tag, r#"{"description":"d","name":"renamed"}"#),
+            // the handlers also read their body from an array of the fields
+            (tag, r#"["renamed",null]"#),
+            ("/api/tags/pf%61s", r#"{"name":"pf%61s"}"#),
+            (tag, r#"{"name":""}"#),
+            (author, r#"{"name":"New N."}"#),
+            (author, r#"{"name":"Other B.","merge":true}"#),
+            (author, r#"{"merge":true}"#),
+            (author, r#"["New N.",null,null,null,null,false]"#),
+            (author, r#"{"name":""}"#),
+        ] {
+            let (reason, action) = match uri {
+                u if u == author => (AUTHOR_RENAME_REASON, "edit author Author A."),
+                _ => (TAG_RENAME_REASON, "edit tag pfas"),
+            };
+            let (st, v) = send(&app, raw_("PUT", uri, JSON, body, true)).await;
+            assert_eq!((st, &v["error"]), (StatusCode::FORBIDDEN, &json!(reason)), "{uri} {body}");
+            let listed = status_of(&app).await["activity"][0].clone();
+            assert_eq!(
+                (&listed["action"], &listed["outcome"], &listed["detail"]),
+                (&json!(action), &json!("refused"), &json!(reason)),
+                "{uri} {body}"
+            );
+        }
+        // what the handlers cannot read changes nothing either
+        for (uri, content_type, body, status) in [
+            (tag, JSON, r#"{"name":"pfas","name":"renamed"}"#, 422),
+            (author, JSON, r#"{"name":"Author A.","name":"New N."}"#, 422),
+            (tag, JSON, r#"{"name":"renamed","other":1}"#, 422),
+            (tag, "text/plain", r#"{"name":"renamed"}"#, 415),
+            (author, JSON, "{", 400),
+        ] {
+            let (st, _) = send(&app, raw_("PUT", uri, content_type, body, true)).await;
+            assert_eq!(st.as_u16(), status, "{uri} {body}");
+            assert_eq!(status_of(&app).await["activity"][0]["outcome"], "failed", "{uri} {body}");
+        }
+        assert_eq!(snapshot(&root), before);
+        assert!(status_of(&app).await["changes"].as_array().unwrap().is_empty());
+
+        // the same name, as the handlers read it, is no rename
+        let same_tag = json!({ "name": " pfas ", "description": "d" });
+        let (st, v) = send(&app, json_("PUT", "/api/tags/pf%61s", Some(same_tag), true)).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        let same_author = json!({ "name": " Author   A. ", "email": "a@example.org" });
+        let (st, v) = send(&app, json_("PUT", author, Some(same_author), true)).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert!(v["changed"].as_array().unwrap().is_empty(), "no card rewritten: {v}");
+
+        // without the header the array forms rename, so they were real forms of a rename
+        let (st, v) = send(&app, raw_("PUT", tag, JSON, r#"["renamed",null]"#, false)).await;
+        assert_eq!((st, v["changed"].as_array().map(Vec::len)), (StatusCode::OK, Some(1)), "{v}");
+        let (st, v) = send(&app, raw_("PUT", author, JSON, r#"["New N.",null,null,null,null,false]"#, false)).await;
+        assert_eq!((st, v["changed"].as_array().map(Vec::len)), (StatusCode::OK, Some(2)), "{v}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn an_agents_write_is_listed_and_told_to_the_tabs_which_may_be_none() {
+        let root = base("writes");
+        let app = app_on(&root);
+        // no tab: the write works all the same
+        let add = || json_("POST", "/api/tags", Some(json!({ "name": "from-agent" })), true);
+        assert_eq!(send(&app, add()).await.0, StatusCode::CREATED);
+        assert!(std::fs::read_to_string(root.join("tags.toml")).unwrap().contains("from-agent"));
+        let s = status_of(&app).await;
+        let entry = &s["activity"][0];
+        assert_eq!(
+            (&entry["action"], &entry["outcome"], &entry["detail"]),
+            (&json!("add tag"), &json!("ok"), &json!("from-agent"))
+        );
+        let first = s["changes"][0].clone();
+        assert_eq!(
+            first,
+            json!({ "at": first["at"], "what": "add tag: from-agent", "views": ["Tags"], "paper": null, "viewers": false })
+        );
+        assert_eq!(s["changesDroppedAt"], 0);
+
+        // each write: what it lists, and what it tells the tabs
+        let mut tabs = [open_tab(&app, 1).await, open_tab(&app, 2).await];
+        let accept = json!({ "proposals": [{ "name": "Author A.", "field": "affiliation", "proposed": "X", "source": "manual" }] });
+        /// Method, URI, body; the listed action and detail; the views and paper the tabs are told.
+        type Told = (&'static str, &'static str, Option<Value>, &'static str, &'static str, Value, Value);
+        let writes: [Told; 7] = [
+            ("PUT", "/api/papers/2099_T_p/meta", Some(json!({ "title": "Saved" })), "save card 2099_T_p",
+             "changed title", json!(["Library", "Tags", "Authors"]), json!("2099_T_p")),
+            ("PUT", "/api/authors/Author%20A.", Some(json!({ "email": "a@example.org" })), "edit author Author A.",
+             "", json!(["Authors"]), Value::Null),
+            ("POST", "/api/authors/accept", Some(accept), "accept author proposals",
+             "affiliation of Author A.", json!(["Authors"]), Value::Null),
+            ("POST", "/api/authors/fetch", Some(json!({ "author": "Author A." })), "author fetch",
+             "Author A., nothing written", json!([]), Value::Null),
+            ("PUT", "/api/tags/pfas", Some(json!({ "description": "d" })), "edit tag pfas",
+             "", json!(["Tags"]), Value::Null),
+            ("POST", "/api/issues/decided/task", None, "make task for issue decided",
+             "t1: exists", json!(["Issues", "Tasks"]), Value::Null),
+            ("PUT", "/api/tasks/selection", Some(json!({ "tasks": ["t1"] })), "save task selection",
+             "t1", json!(["Tasks"]), Value::Null),
+        ];
+        let mut last = first["at"].as_u64().unwrap();
+        for (n, (method, uri, body, action, detail, views, paper)) in writes.into_iter().enumerate() {
+            let (st, v) = send(&app, json_(method, uri, body, true)).await;
+            assert_eq!(st, StatusCode::OK, "{uri}: {v}");
+            for tab in &mut tabs {
+                // the state that lists the write is the one that tells of the change
+                let state = loop {
+                    let state = tab.until("state").await;
+                    if state["changes"].as_array().unwrap().len() == n + 2 {
+                        break state;
+                    }
+                };
+                let entry = &state["activity"][0];
+                assert_eq!(
+                    (&entry["action"], &entry["outcome"], &entry["detail"]),
+                    (&json!(action), &json!("ok"), &json!(detail))
+                );
+                let change = &state["changes"][n + 1];
+                let what = if detail.is_empty() { action.to_string() } else { format!("{action}: {detail}") };
+                assert_eq!(
+                    *change,
+                    json!({ "at": change["at"], "what": what, "views": views, "paper": paper, "viewers": false })
+                );
+                assert!(change["at"].as_u64().unwrap() > last);
+            }
+            last = status_of(&app).await["changes"][n + 1]["at"].as_u64().unwrap();
+        }
+
+        // a failed write is listed with its reason, tells of no change, and is answered as ever
+        for (method, uri, body, action, reason) in [
+            ("POST", "/api/tags", json!({ "name": "from-agent" }), "add tag", "exists already"),
+            ("PUT", "/api/papers/2099_T_p/meta", json!({ "year": "x" }), "save card 2099_T_p", "not valid; year: "),
+            ("POST", "/api/papers/2099_T_p/open", json!({ "viewer": "nope" }), "open PDF 2099_T_p", "no viewer named nope"),
+            ("PUT", "/api/authors/Nobody%20N.", json!({}), "edit author Nobody N.", "no such author"),
+            ("POST", "/api/issues/nope/task", json!({}), "make task for issue nope", "no such issue"),
+            // the extractor's own answer is not JSON
+            ("PUT", "/api/tasks/selection", json!({ "task": [] }), "save task selection", "missing field `tasks`"),
+        ] {
+            let (st, v) = send(&app, json_(method, uri, Some(body.clone()), true)).await;
+            assert!(st.is_client_error(), "{uri}: {st}");
+            assert_eq!(send(&app, json_(method, uri, Some(body), false)).await, (st, v), "{uri}");
+            let s = status_of(&app).await;
+            let entry = &s["activity"][0];
+            assert_eq!((&entry["action"], &entry["outcome"]), (&json!(action), &json!("failed")), "{uri}");
+            assert!(entry["detail"].as_str().unwrap().contains(reason), "{uri}: {entry}");
+            assert_eq!(s["changes"].as_array().unwrap().len(), 8);
+        }
+
+        // the user's own writes are neither listed nor told
+        let listed = status_of(&app).await["activity"].clone();
+        let by_user = json_("POST", "/api/tags", Some(json!({ "name": "by-user" })), false);
+        assert_eq!(send(&app, by_user).await.0, StatusCode::CREATED);
+        let s = status_of(&app).await;
+        assert_eq!(s["activity"], listed);
+        assert_eq!(s["changes"].as_array().unwrap().len(), 8);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn an_agent_opens_a_pdf_with_a_configured_viewer_and_the_tabs_learn_the_default() {
+        let root = base("open-pdf");
+        let store = root.join("store");
+        let dir = store.join("papers/2099_T_p/not_to_use");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("2099_T_p.pdf"), b"%PDF-1.7").unwrap();
+        // a viewer that does nothing
+        let viewer = if cfg!(windows) {
+            let stub = root.join("viewer.cmd");
+            std::fs::write(&stub, "@exit /b 0\r\n").unwrap();
+            stub
+        } else {
+            PathBuf::from("/bin/true")
+        };
+        let settings = crate::settings::Settings {
+            pdf_store: Some(store.display().to_string()),
+            viewers: vec![crate::settings::Viewer { name: "Stub".into(), exe: viewer.display().to_string() }],
+            ..Default::default()
+        };
+        crate::settings::save(&root, crate::TEST_MACHINE, &settings).unwrap();
+        let app = app_on(&root);
+        // only a configured viewer's name is taken: no path, and no other field
+        let by_path = json!({ "viewer": viewer.display().to_string(), "exe": viewer.display().to_string() });
+        let (st, _) = send(&app, json_("POST", "/api/papers/2099_T_p/open", Some(by_path), true)).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        let (st, v) = send(&app, json_("POST", "/api/papers/2099_T_p/open", Some(json!({ "viewer": "Stub" })), true)).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        let s = status_of(&app).await;
+        assert_eq!(s["activity"][0]["detail"], "with Stub");
+        let change = &s["changes"][0];
+        assert_eq!(
+            *change,
+            json!({ "at": change["at"], "what": "open PDF 2099_T_p: with Stub", "views": [], "paper": null, "viewers": true })
+        );
+        // the settings hold the viewer used last, and nothing else changed
+        let after = crate::settings::load(&root, crate::TEST_MACHINE).unwrap();
+        assert_eq!(after, crate::settings::Settings { last_viewer: Some("Stub".into()), ..settings });
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_write_is_listed_and_told_when_the_agent_stops_waiting() {
+        let root = base("abandoned");
+        // a rebuild that says it has started, then waits for the test
+        std::fs::write(
+            root.join("tools/base/build.py"),
+            "import pathlib, time\nhere = pathlib.Path(__file__).parent\n(here / 'started').write_text('x')\n\
+             end = time.time() + 30\nwhile not (here / 'go').exists() and time.time() < end:\n    time.sleep(0.02)\n",
+        )
+        .unwrap();
+        let app = app_on(&root);
+        let request = waiting(&app, json_("POST", "/api/tags", Some(json!({ "name": "left-alone" })), true));
+        let until = |what: &'static str, done: Box<dyn Fn() -> bool + Send>| {
+            tokio::task::spawn_blocking(move || {
+                let deadline = Instant::now() + Duration::from_secs(20);
+                while !done() {
+                    assert!(Instant::now() < deadline, "{what}");
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            })
+        };
+        let started = root.join("tools/base/started");
+        until("the rebuild did not start", Box::new(move || started.exists())).await.unwrap();
+        request.abort();
+        assert!(request.await.unwrap_err().is_cancelled());
+        assert!(status_of(&app).await["activity"].as_array().unwrap().is_empty());
+        std::fs::write(root.join("tools/base/go"), "x").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while status_of(&app).await["changes"].as_array().unwrap().is_empty() {
+            assert!(Instant::now() < deadline, "not told");
+            tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_millis(20))).await.unwrap();
+        }
+        let s = status_of(&app).await;
+        assert_eq!(s["activity"][0]["action"], "add tag");
+        assert_eq!(s["activity"][0]["outcome"], "ok");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_state_keeps_the_latest_changes_and_says_what_it_dropped() {
+        let link = Link::new();
+        for n in 0..CHANGES_MAX + 3 {
+            link.wrote(&ADD_TAG, "add tag".into(), n.to_string(), None);
+        }
+        let status = link.status();
+        assert_eq!(status.changes.len(), CHANGES_MAX);
+        assert_eq!(status.changes[0].what, "add tag: 3");
+        assert!(status.changes.windows(2).all(|w| w[0].at < w[1].at));
+        assert!(status.changes_dropped_at > 0 && status.changes_dropped_at < status.changes[0].at);
     }
 
     #[test]
