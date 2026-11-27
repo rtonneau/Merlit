@@ -69,8 +69,9 @@ corrections. A folder that already holds assets/ocr.si.json is left alone unless
 --force (which replaces only the SI files). No references, no Crossref, no rename.
 
 Duplicate guard: in a papers/ folder that holds cards, a full conversion first OCRs pages 1-3
-only and compares the paper's own DOI and its titles with the cards (and with converted folders
-that have no card yet), with the rules of tools/base/dedup.py. A match stops there: only those
+only and compares the paper's own DOI and its titles with the cards (rules of
+tools/base/dedup.py), and their text with the converted folders that have no card yet (most runs
+of 5 words shared). A match stops there: only those
 pages are billed, nothing is written, the PDF stays, and the exit code is 3 (--allow-duplicate
 converts it anyway). Otherwise only the remaining pages are OCR'd, from the same upload, and the
 two responses are joined into one (the second one's figure numbers continue the first's), so no
@@ -139,6 +140,8 @@ DOI = re.compile(r"\b(10\.\d{4,9}/[^\s\]\[<>\"'{}]+)", re.I)
 WORD = re.compile(r"[a-z0-9]{3,}")
 PROBE_PAGES = 3  # pages OCR'd before the duplicate guard decides about the rest
 EXIT_DUPLICATE = 3
+SAME_TEXT_MIN = 50       # fewer 5-word runs say too little about two texts
+SAME_TEXT_SHARE = 0.6    # of the shorter text's runs found in the other: the same paper
 OCR_ID = re.compile(r"^((?:img|tbl)-)(\d+)(\.\w+)$")
 STEM_MAX = 60 # the stem appears twice in a path (folder and file): stay under MAX_PATH
 KEYWORDS_MAX = 5
@@ -869,20 +872,34 @@ def probe_identity(doc):
 
 
 def known_papers(papers, exclude):
-    """The Records to compare with: every card, and every converted folder with no card yet (one
-    from earlier in this batch), read from its assets/ocr.json. `exclude` is the output folder."""
-    records = dedup.base_records(papers)
+    """The Records of the cards; `exclude` is the output folder."""
+    return [r for r in dedup.base_records(papers) if exclude is None or r.folder != exclude.name]
+
+
+def shingles(doc):
+    """The runs of 5 words in the text of a response's first pages."""
+    text = " ".join(p.get("markdown") or "" for p in (doc.get("pages") or [])[:PROBE_PAGES])
+    words = WORD.findall(text.lower())
+    return {tuple(words[i:i + 5]) for i in range(len(words) - 4)}
+
+
+def same_text_as(papers, exclude, doc):
+    """[(Record, reason)] for the converted folders with no card yet (from earlier in this batch)
+    whose first pages hold the same text. Their headings are not compared: journal cover pages
+    share ads and boilerplate headings between different papers."""
+    mine, found = shingles(doc), []
     for ocr in sorted(Path(papers).glob("*/assets/ocr.json")):
         folder = ocr.parent.parent
-        if (folder / "card.md").is_file():
+        if (folder / "card.md").is_file() or (exclude is not None and folder.name == exclude.name):
             continue
         try:
-            doc = json.loads(ocr.read_text(encoding="utf-8"))
-            doi, titles = probe_identity({"pages": (doc.get("pages") or [])[:PROBE_PAGES]})
+            theirs = shingles(json.loads(ocr.read_text(encoding="utf-8")))
         except (OSError, ValueError, AttributeError, TypeError):
             continue
-        records += [dedup.Record(None, folder.name, title, dedup.clean_doi(doi)) for title in titles or [""]]
-    return [r for r in records if exclude is None or r.folder != exclude.name]
+        smaller = min(len(mine), len(theirs))
+        if smaller >= SAME_TEXT_MIN and len(mine & theirs) / smaller >= SAME_TEXT_SHARE:
+            found.append((dedup.Record(None, folder.name, "", None), "same text on its first pages"))
+    return found
 
 
 def guarded(out, args):
@@ -908,6 +925,7 @@ def duplicate_guard(pdf, out, args, ui):
             identity = paper_identity(doc)
             if identity:
                 found = dedup.match_identity(doi, [identity[0]], records)
+        found += same_text_as(out.parent, out, doc)
         if found:
             unique = list({(r.key, r.folder): (r, why) for r, why in found}.values())
             raise Duplicate(unique, len(doc.get("pages") or []))

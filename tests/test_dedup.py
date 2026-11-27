@@ -77,14 +77,37 @@ def test_identity_match_needs_the_whole_title(root):
     assert dedup.match_identity(None, ["Kinetic Model of Perfluoroalkyl Substances"], records) == []
 
 
-def test_folder_without_card_is_read_from_its_ocr_json(root):
+def body(topic, n=120):
+    return " ".join(f"{topic}{i}" for i in range(n))
+
+
+AD = """# 2023 Radformation Developer Summit
+
+Join us this year"""
+
+
+def uncarded(root, markdowns):
     d = root / "papers" / "2024_New_paper" / "assets"
     d.mkdir(parents=True)
-    (d / "ocr.json").write_text(json.dumps(doc(["# A brand new paper about radiolysis yields\n\nA. Bee"])),
-                                encoding="utf-8")
-    records = converter.known_papers(root / "papers", exclude=None)
-    assert dedup.match_identity(None, ["A brand new paper about radiolysis yields"], records)[0][0].folder \
-        == "2024_New_paper"
+    (d / "ocr.json").write_text(json.dumps(doc(markdowns)), encoding="utf-8")
+
+
+def test_same_text_as_a_folder_without_card_is_a_duplicate(root):
+    uncarded(root, [body("alpha"), body("beta")])
+    other_download = doc(["Downloaded by someone else " + body("alpha"), body("beta")])
+    [(record, why)] = converter.same_text_as(root / "papers", None, other_download)
+    assert (record.folder, record.key, why) == ("2024_New_paper", None, "same text on its first pages")
+
+
+def test_a_shared_cover_page_heading_is_not_a_duplicate(root):
+    """Two IOP papers share an ad heading on their cover pages: they are different papers."""
+    uncarded(root, [AD, body("alpha")])
+    assert converter.same_text_as(root / "papers", None, doc([AD, body("gamma")])) == []
+
+
+def test_the_output_folder_is_not_compared_with_itself(root):
+    uncarded(root, [body("alpha")])
+    assert converter.same_text_as(root / "papers", root / "papers" / "2024_New_paper", doc([body("alpha")])) == []
 
 
 def test_identical_to_a_stored_pdf(root, tmp_path):
