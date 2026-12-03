@@ -126,7 +126,7 @@ const stubs = {
 };
 
 /** `<papers>/<folder>/<action>`: the actions that write, or launch a program. */
-const BLOCKED_PAPER_ACTIONS = new Set(['meta', 'open', 'pdfcraft']);
+const BLOCKED_PAPER_ACTIONS = new Set(['meta', 'open', 'pdfcraft', 'reveal']);
 
 const readOnly = () => errorResponse(403, READ_ONLY_MESSAGE);
 

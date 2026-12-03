@@ -251,6 +251,20 @@
     }
   }
 
+  async function revealFolder() {
+    menu = false;
+    openMsg = '';
+    openErr = '';
+    try {
+      const r = await fetch(`/api/papers/${encodeURIComponent(folder)}/reveal`, { method: 'POST' });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+      openMsg = `Opened folder ${d.opened}`;
+    } catch (e) {
+      openErr = String(e.message || e);
+    }
+  }
+
   function onkey(e) {
     if (e.target.closest('input, textarea, select')) return;
     if (e.key === 'ArrowRight' || e.key === 'PageDown') setPage(page + 1);
@@ -363,6 +377,7 @@
     </label>
     <div class="ml-auto flex items-center gap-2">
       {#if openMsg}<small class="text-emerald-700 dark:text-emerald-300">{openMsg}</small>{/if}
+      <button class="btn" onclick={revealFolder} title="Open the paper's folder (card, markdown text, assets) in the file explorer">Open folder</button>
       <div class="relative flex" data-openwith>
         <button class="btn btn-primary rounded-r-none" onclick={() => openWith(chosen)} title="Open the PDF with {chosenLabel}">Open with {chosenLabel}</button>
         <button class="btn btn-primary rounded-l-none border-l border-white/30 px-2" aria-label="Choose the viewer" aria-expanded={menu} onclick={() => (menu = !menu)}>▾</button>

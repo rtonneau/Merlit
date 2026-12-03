@@ -67,6 +67,8 @@ through with a warning (the key is never renamed).
 - `POST /api/papers/<folder>/open` with `{"si": bool, "viewer": "pdfcraft" | "system" | <name>}` (503 when the
   viewer or the store is not configured, 404 for an unknown viewer); records `last_viewer`.
   `POST /api/papers/<folder>/pdfcraft` with `{"si": bool}` is the same with `viewer: "pdfcraft"`.
+- `POST /api/papers/<folder>/reveal` opens `papers/<folder>/` (card, markdown text, assets) in the OS file
+  explorer (404 for an unknown paper). The paper view's **Open folder** button calls it; closed to agents.
 - `GET /api/pdf/<folder>?si=true` streams the supplement, `not_to_use/<folder>.si.pdf`.
 
 The filters combine: tag, author (the card's "Surname I." form) and year dropdowns, plus the text box. In the

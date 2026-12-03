@@ -1092,6 +1092,21 @@ async fn open_with(
     link::noted(res.into_response(), note)
 }
 
+/// Open a paper's folder (`papers/<folder>/`, where its markdown lives) in the file manager.
+async fn reveal_folder(State(st): State<AppState>, UrlPath(folder): UrlPath<String>) -> Response {
+    if !issues::safe_name(&folder) {
+        return error(StatusCode::NOT_FOUND, "no such paper");
+    }
+    let dir = st.root.join("papers").join(&folder);
+    if !dir.join("card.md").is_file() {
+        return error(StatusCode::NOT_FOUND, "no such paper");
+    }
+    if let Err(e) = tasks::open_default(&dir) {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, format!("cannot open the folder: {e}"));
+    }
+    link::noted(Json(json!({ "opened": folder })).into_response(), "folder".to_string())
+}
+
 /// The former PdfCraft-only endpoint, kept as an alias of `open` with `viewer: "pdfcraft"`.
 async fn open_in_pdfcraft(
     st: State<AppState>,
@@ -1326,6 +1341,7 @@ fn router(
         .route("/api/papers/{folder}/assets/{file}", get(get_paper_asset))
         .route("/api/papers/{folder}/pdfcraft", post(open_in_pdfcraft))
         .route("/api/papers/{folder}/open", post(open_with))
+        .route("/api/papers/{folder}/reveal", post(reveal_folder))
         .route("/api/authors", get(list_authors))
         .route("/api/authors/fetch", post(fetch_authors))
         .route("/api/authors/accept", post(accept_authors))

@@ -2135,6 +2135,8 @@ pub(crate) mod tests {
             // no PdfCraft is set up, and a viewer must be a configured one: nothing is started
             row("POST", "/api/papers/{folder}/pdfcraft", "/api/papers/2099_T_p/pdfcraft", Some(json!({})), Write(503)),
             row("POST", "/api/papers/{folder}/open", "/api/papers/2099_T_p/open", Some(json!({ "viewer": "calc.exe" })), Write(404)),
+            // opens a folder on the user's desktop: not open to agents
+            row("POST", "/api/papers/{folder}/reveal", "/api/papers/2099_T_p/reveal", None, Closed(NOT_OPEN_REASON)),
             get("/api/authors", "/api/authors", Read(200)),
             row("POST", "/api/authors/fetch", "/api/authors/fetch", None, Write(200)),
             row("POST", "/api/authors/accept", "/api/authors/accept", Some(accept), Write(200)),
