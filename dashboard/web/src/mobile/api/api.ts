@@ -14,21 +14,17 @@
 // Accept, Tasks, Ingest, PDFs), answer 403: the Mobile Dashboard is read-only. `GET /api/settings`, `/api/tasks` and `/api/viewers` answer empty
 // stubs so the shared views that call them on load do not fail.
 //
-// The read core is moving from `mobile/core/*.js` to the wasm build of crates/core (worker/wasm.ts).
-// The domains already moved (papers, paper, page, text, tags, authors, issues: `usesCore`) are
-// answered by a `ReadCore`, a wasm
-// `Core` built from the Snapshot's files by the `CoreLoader` given to `createService`: one per
-// loaded Snapshot, built at the first request that needs it, freed when a Sync replaces the
-// Snapshot. When it cannot be built (the wasm missing or refusing to load) those routes answer 503
+// Every read route of the core (papers, paper, page, text, search, tags, authors, issues: `usesCore`)
+// is answered by a `ReadCore`, the wasm build of crates/core (worker/wasm.ts): a `Core` built from
+// the Snapshot's files by the `CoreLoader` given to `createService`, one per loaded Snapshot, built
+// at the first request that needs it, freed when a Sync replaces the Snapshot. Its search index is
+// built at the first search and kept for the next ones, so a new Snapshot (a new Core) rebuilds it.
+// When the core cannot be built (the wasm missing or refusing to load) those routes answer 503
 // `{error}` naming the cause, never a wrong or empty body; the other routes are not affected.
 
-import type { FileMap } from '../core/files.js';
-import { isFile } from '../core/files.js';
-import * as search from '../core/search.js';
-import type { SearchIndex } from '../core/search.js';
-import { isControl, parseU32 } from '../core/text.js';
-import type { Manifest, Snapshot } from '../snapshot/index.js';
+import type { FileMap, Manifest, Snapshot } from '../snapshot/index.js';
 import type { Core } from '../worker/wasm.js';
+import { isControl, parseU32, parseUsizeClamped } from './text.js';
 
 /** One answer: the status, the headers and the body (text for JSON, bytes for an asset). */
 export interface ApiResponse {
@@ -38,19 +34,18 @@ export interface ApiResponse {
 }
 
 /** The part of the wasm `Core` the service calls: grows as domains move over. */
-export type ReadCore = Pick<Core, 'papers' | 'paper' | 'page' | 'text' | 'tags' | 'authors' | 'issues' | 'issue' | 'free'>;
+export type ReadCore = Pick<Core, 'papers' | 'paper' | 'page' | 'text' | 'search' | 'tags' | 'authors' | 'issues' | 'issue' | 'free'>;
 
 /** Builds the read core over the files of a Snapshot (worker/wasm.ts `loadCore` + `coreFromFiles`). */
 export type CoreLoader = (files: FileMap) => Promise<ReadCore>;
 
 /**
- * A loaded Snapshot: its files, its manifest (null: none yet), the search index, built on first
- * use, and the wasm read core (null until the first request of a `CORE_AREAS` route built it).
+ * A loaded Snapshot: its files, its manifest (null: none yet) and the wasm read core (null until
+ * the first request of a route that needs it built it).
  */
 export interface ServiceState {
   files: FileMap;
   manifest: Manifest | null;
-  index: () => SearchIndex;
   core: ReadCore | null;
 }
 
@@ -185,7 +180,11 @@ const BLOCKED_PAPER_ACTIONS = new Set(['meta', 'open', 'pdfcraft', 'reveal']);
 const readOnly = (): ApiResponse => errorResponse(403, READ_ONLY_MESSAGE);
 
 /** The `/api/<area>` lists answered by the wasm core besides papers and issues (`/api/<area>`). */
-const CORE_AREAS = new Set(['tags', 'authors']);
+const CORE_AREAS = new Set(['tags', 'authors', 'search']);
+
+/** The query of `/api/search`. */
+/** `limit` of `/api/search` is a `usize` on the server: values above u32 are valid there. */
+const SEARCH_PARAMS = { q: TEXT, limit: { parse: parseUsizeClamped } satisfies ParamSpec<number> };
 
 /** The query of `/api/papers/<folder>/page`. */
 const PAGE_PARAMS = { page: { required: true, ...U32 }, si: BOOL };
@@ -194,7 +193,7 @@ const TEXT_PARAMS = { si: BOOL };
 
 /**
  * True when answering this request needs the wasm core (`ensureCore` before `respond`): a read of
- * a list, a paper, its page or its text, or an issue, with a query that parses (a bad one is a
+ * a list, a paper, its page or its text, a search, or an issue, with a query that parses (a bad one is a
  * 400 from `respond`, with or without the core).
  */
 export function usesCore(method: string, target: string): boolean {
@@ -202,7 +201,10 @@ export function usesCore(method: string, target: string): boolean {
   if (verb !== 'GET' && verb !== 'HEAD') return false;
   const { segments: s, query } = parseTarget(target);
   if (s[0] !== 'api') return false;
-  if (s.length === 2) return CORE_AREAS.has(s[1]) || s[1] === 'papers' || s[1] === 'issues';
+  if (s.length === 2) {
+    if (s[1] === 'search') return 'values' in params(query, SEARCH_PARAMS);
+    return CORE_AREAS.has(s[1]) || s[1] === 'papers' || s[1] === 'issues';
+  }
   if (s.length === 3) return s[1] === 'papers' || s[1] === 'issues';
   if (s[1] === 'papers' && s.length === 4 && s[3] === 'page') return 'values' in params(query, PAGE_PARAMS);
   if (s[1] === 'papers' && s.length === 4 && s[3] === 'text') return 'values' in params(query, TEXT_PARAMS);
@@ -230,8 +232,7 @@ function fromCore<T>(
 }
 
 /**
- * Answer one request over a loaded state `{files, manifest, index}` (`index` is a function
- * returning the search index, built on first use). `manifest` may be null: no Snapshot yet.
+ * Answer one request over a loaded state `{files, manifest, core}`. `manifest` may be null: no Snapshot yet.
  */
 export function respond(state: ServiceState, method: string, target: string): ApiResponse {
   const verb = method.toUpperCase();
@@ -283,10 +284,10 @@ export function respond(state: ServiceState, method: string, target: string): Ap
   }
 
   if (area === 'search' && s.length === 2) {
-    const p = params(query, { q: TEXT, limit: U32 });
+    const p = params(query, SEARCH_PARAMS);
     if ('error' in p) return badRequest(p.error);
-    const limit = Math.min(p.values.limit ?? search.SEARCH_LIMIT, search.SEARCH_LIMIT_MAX);
-    return jsonResponse(200, search.search(state.index(), p.values.q ?? '', limit));
+    // `limit` is a valid u32 here (parseUsizeClamped): the core defaults it to 50 and caps it at 500
+    return fromCore(state, (c) => c.search(p.values.q ?? '', p.values.limit));
   }
 
   if (area === 'tags' && s.length === 2) return fromCore(state, (c) => c.tags());
@@ -312,7 +313,7 @@ export function safeName(name: string): boolean {
 export function assetPath(files: FileMap, folder: string, file: string): string | null {
   if (!safeName(folder) || !safeName(file)) return null;
   const path = `papers/${folder}/assets/${file}`;
-  return isFile(files, path) ? path : null;
+  return Object.prototype.hasOwnProperty.call(files, path) ? path : null;
 }
 
 function asset(files: FileMap, folder: string, file: string): ApiResponse {
@@ -348,12 +349,10 @@ export function createService(snapshot: Snapshot, loadCore: CoreLoader): Service
       const files = await snapshot.files();
       const after = await snapshot.manifest();
       if (attempt >= 3 || sameSnapshot(before, after)) {
-        let index: SearchIndex | null = null;
         const old = state;
         state = {
           files,
           manifest: after,
-          index: () => (index ??= search.buildIndex(files)),
           core: null,
         };
         old?.core?.free(); // the new state builds its own at its first core request

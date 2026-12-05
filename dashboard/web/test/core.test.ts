@@ -1,12 +1,10 @@
-// The golden JSON replayed against the wasm read core (crates/wasm), next to the JS core.
+// The golden JSON replayed against the wasm read core (crates/wasm).
 //
 // `golden/<case>.json` holds `{request, status, body}` for one request, written by the real router
-// on `tests/fixture` plus `test/fixture-extra` (dashboard/src/golden.rs; core.test.js replays the
-// same files against the JS core). Here the same corpus is loaded into a file map, the wasm `Core`
-// is built from it as the service worker will build it (worker/wasm.ts `coreFromFiles`), and every
-// case must give the server's body, and `undefined` where the server answered 404. Search is
-// still answered by the JS core too (ticket 12 moves it): its JS answer is checked against the same
-// body, so the two cores agree case by case. Every other route is wasm only (tickets 10 and 11).
+// on `tests/fixture` plus `test/fixture-extra` (dashboard/src/golden.rs). Here the same corpus is
+// loaded into a file map, the wasm `Core` is built from it as the service worker builds it
+// (worker/wasm.ts `coreFromFiles`), and every case must give the server's body, and `undefined`
+// where the server answered 404. api.test.ts replays the same cases through the service.
 //
 // Needs `npm run build:wasm` first: the glue and the module are generated, not committed.
 
@@ -16,8 +14,7 @@ import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, test } from 'vitest';
 
-import type { FileMap } from '../src/mobile/core/files.js';
-import * as search from '../src/mobile/core/search.js';
+import type { FileMap } from '../src/mobile/snapshot/index.js';
 import { Core, coreFromFiles, loadCore } from '../src/mobile/worker/wasm.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -38,7 +35,6 @@ function loadInto(map: FileMap, dir: string, base = dir): FileMap {
 
 /** tests/fixture with test/fixture-extra laid over it: the corpus the goldens were made on. */
 const files = loadInto(loadInto({}, FIXTURE), EXTRA);
-const jsIndex = search.buildIndex(files);
 
 let core: Core;
 
@@ -82,39 +78,28 @@ function answer(body: unknown, unreadable = false): Answer {
 
 const isError = (body: unknown): boolean => typeof body === 'object' && body !== null && 'error' in body;
 
-/** One read request answered by the wasm core (`wasm`) and, for search, by the JS core (`js`: the wasm answer repeated elsewhere). */
-function route(request: string): { wasm: Answer; js: Answer } {
+/** One read request answered by the wasm core. */
+function route(request: string): Answer {
   const { s, params } = parse(request);
   const si = params.get('si') === 'true';
   const folder = s[2] ?? '';
-  const both = (wasm: () => unknown, js: () => unknown, paper = false): { wasm: Answer; js: Answer } => {
-    const w = wasm();
-    const j = js();
-    return { wasm: answer(w, paper && isError(w)), js: answer(j, paper && isError(j)) };
-  };
-  const none = { wasm: answer(undefined), js: answer(undefined) };
-  if (s[0] !== 'api') return none;
-  if (s[1] === 'papers' && s.length === 2) return both(() => core.papers(), () => core.papers());
-  if (s[1] === 'papers' && s.length === 3) return both(() => core.paper(folder), () => core.paper(folder), true);
-  if (s[1] === 'papers' && s.length === 4 && s[3] === 'page') {
-    const page = Number(params.get('page'));
-    return both(() => core.page(folder, si, page), () => core.page(folder, si, page));
+  if (s[0] !== 'api') return answer(undefined);
+  if (s[1] === 'papers' && s.length === 2) return answer(core.papers());
+  if (s[1] === 'papers' && s.length === 3) {
+    const paper = core.paper(folder);
+    return answer(paper, isError(paper));
   }
-  if (s[1] === 'papers' && s.length === 4 && s[3] === 'text') {
-    return both(() => core.text(folder, si), () => core.text(folder, si));
-  }
+  if (s[1] === 'papers' && s.length === 4 && s[3] === 'page') return answer(core.page(folder, si, Number(params.get('page'))));
+  if (s[1] === 'papers' && s.length === 4 && s[3] === 'text') return answer(core.text(folder, si));
   if (s[1] === 'search' && s.length === 2) {
-    const q = params.get('q') ?? '';
     const limit = params.has('limit') ? Number(params.get('limit')) : undefined;
-    const jsLimit = Math.min(limit ?? search.SEARCH_LIMIT, search.SEARCH_LIMIT_MAX);
-    return both(() => core.search(q, limit), () => search.search(jsIndex, q, jsLimit));
+    return answer(core.search(params.get('q') ?? '', limit));
   }
-  // papers, tags, authors and issues moved to the wasm core: the JS core no longer answers them (`js` repeats the wasm answer)
-  if (s[1] === 'tags' && s.length === 2) return both(() => core.tags(), () => core.tags());
-  if (s[1] === 'authors' && s.length === 2) return both(() => core.authors(), () => core.authors());
-  if (s[1] === 'issues' && s.length === 2) return both(() => core.issues(), () => core.issues());
-  if (s[1] === 'issues' && s.length === 3) return both(() => core.issue(folder), () => core.issue(folder));
-  return none;
+  if (s[1] === 'tags' && s.length === 2) return answer(core.tags());
+  if (s[1] === 'authors' && s.length === 2) return answer(core.authors());
+  if (s[1] === 'issues' && s.length === 2) return answer(core.issues());
+  if (s[1] === 'issues' && s.length === 3) return answer(core.issue(folder));
+  return answer(undefined);
 }
 
 interface Golden {
@@ -134,16 +119,32 @@ test('there are golden files, with hits, misses and errors among them', () => {
 });
 
 for (const name of goldenFiles) {
-  test(`golden ${name.slice(0, -'.json'.length)} (wasm and JS)`, () => {
+  test(`golden ${name.slice(0, -'.json'.length)}`, () => {
     const g = JSON.parse(readFileSync(join(GOLDEN, name), 'utf8')) as Golden;
-    const { wasm, js } = route(g.request);
-    const expected = g.status === 404 ? undefined : g.body;
-    assert.equal(wasm.status, g.status, `${g.request}: wasm status`);
-    assert.deepEqual(wasm.body, expected, `${g.request}: wasm body`);
-    assert.equal(js.status, g.status, `${g.request}: JS status`);
-    assert.deepEqual(js.body, expected, `${g.request}: JS body`);
+    const got = route(g.request);
+    assert.equal(got.status, g.status, `${g.request}: status`);
+    assert.deepEqual(got.body, g.status === 404 ? undefined : g.body, `${g.request}: body`);
   });
 }
+
+test('search: whitespace and case are ignored, a micro sign equals Greek mu (from the JS core tests)', () => {
+  const total = (q: string): number => core.search(q).total;
+  assert.ok(total('2 µm') > 0);
+  assert.equal(total('2µm'), total('2 µm'));
+  assert.equal(total('2 μm'), total('2 µm'));
+  assert.equal(total('MYLAR'), total('mylar'));
+  assert.equal(total('   '), 0);
+});
+
+test('search: the offset of a hit is a UTF-8 byte offset (from the JS core tests)', () => {
+  const hit = core.search('zebra').hits[0];
+  const note = files[hit.file];
+  assert.equal(typeof note, 'string');
+  const start = (note as string).indexOf('zebra');
+  assert.ok(start > 0);
+  assert.equal(hit.offset, Buffer.byteLength((note as string).slice(0, start), 'utf8'));
+  assert.notEqual(hit.offset, start); // the note has two-byte and four-byte characters before it
+});
 
 test('the wasm core matches paths exactly, case included', () => {
   const folder = '2099_Testauthor_synthetic_paper';

@@ -2,12 +2,12 @@
 //
 //   install     precaches the app shell (the files named by the build, below), past the HTTP cache
 //   fetch       `/api/*` -> api.ts over the Snapshot in IndexedDB; the rest cache-first
-//   message     `{type: 'snapshot-changed'}` from the page after a Sync -> rebuild the index;
+//   message     `{type: 'snapshot-changed'}` from the page after a Sync -> rebuild the state (and the wasm core, with its search index);
 //               `{type: 'claim'}` from an uncontrolled page (hard reload) -> take control of it;
 //               `{type: 'wasm-check'}` -> load the wasm read core from `/core.wasm` (shell cache
 //               first) and call it once, answering on the passed port (wasm.ts `wasmCheck`).
-//               Besides, `/api/tags` and `/api/authors` are answered by the wasm core, built at
-//               their first request after a (re)load of the Snapshot (api.ts); the rest by the JS core.
+//               Besides, every read route of the core (papers, paper, page, text, search, tags, authors,
+//               issues) is answered by the wasm core, built at its first request after a (re)load of the Snapshot (api.ts).
 //
 // The worker may be stopped and woken at any time with nothing in memory, so the Snapshot is
 // loaded from IndexedDB at the first `/api` request (api.ts `createService`), never at install.

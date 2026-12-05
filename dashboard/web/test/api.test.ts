@@ -1,5 +1,5 @@
 // Tests of the Mobile Dashboard's `/api` (src/mobile/api/api.ts) on `tests/fixture` plus
-// `test/fixture-extra`, the corpus of the golden JSON the Rust server wrote (see core.test.js).
+// `test/fixture-extra`, the corpus of the golden JSON the Rust server wrote (see core.test.ts).
 //
 // The corpus goes through a real Snapshot (in-memory storage) and the service, so what is
 // tested is what the service worker runs, minus the `Response` wrapper of sw.js.
@@ -14,11 +14,10 @@ import { fileURLToPath } from 'node:url';
 
 import { assetPath, contentType, createService, isApiRequest, parseTarget, READ_ONLY_MESSAGE, respond, safeName } from '../src/mobile/api/index.js';
 import type { ApiResponse, CoreLoader, ServiceState } from '../src/mobile/api/index.js';
-import type { FileMap } from '../src/mobile/core/files.js';
-import type { Detail as PaperDetail, Library } from '../src/generated/api.js';
-import type { SearchIndex, SearchResult } from '../src/mobile/core/search.js';
+import type { Detail as PaperDetail, Library, SearchResult } from '../src/generated/api.js';
+import { parseU32, parseUsizeClamped } from '../src/mobile/api/text.js';
 import { createMemoryStorage, createSnapshot } from '../src/mobile/snapshot/index.js';
-import type { Manifest, Snapshot } from '../src/mobile/snapshot/index.js';
+import type { FileMap, Manifest, Snapshot } from '../src/mobile/snapshot/index.js';
 import { loadWasmCore } from '../src/mobile/worker/wasm.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -359,28 +358,23 @@ test('parseTarget and isApiRequest', () => {
   assert.equal(isApiRequest('/api'), false);
 });
 
-test('respond is synchronous over a loaded state and builds the search index once', () => {
-  let built = 0;
-  const state: ServiceState = {
-    files: corpus,
-    manifest: null,
-    core: null,
-    index: (() => {
-      let ix: SearchIndex | null = null;
-      return () => {
-        if (ix === null) {
-          built++;
-          ix = { docs: new Map() };
-        }
-        return ix;
-      };
-    })(),
-  };
-  assert.equal(respond(state, 'GET', '/api/search?q=a').status, 200);
-  assert.equal(respond(state, 'GET', '/api/search?q=b').status, 200);
-  assert.equal(built, 1);
-  assert.equal(respond(state, 'GET', '/api/health').status, 200);
-  assert.equal(built, 1);
+test('parseUsizeClamped follows str::parse::<usize>, clamped to u32', () => {
+  assert.equal(parseUsizeClamped('42'), 42);
+  assert.equal(parseUsizeClamped('+7'), 7);
+  assert.equal(parseUsizeClamped('4294967296'), 4294967295);
+  assert.equal(parseUsizeClamped('18446744073709551615'), 4294967295);
+  for (const bad of ['18446744073709551616', '-1', '', 'NaN', '1.5', ' 1']) assert.equal(parseUsizeClamped(bad), null, bad);
+});
+
+test('parseU32 follows str::parse::<u32>', () => {
+  assert.equal(parseU32('42'), 42);
+  assert.equal(parseU32('+7'), 7);
+  assert.equal(parseU32('-1'), null);
+  assert.equal(parseU32(''), null);
+  assert.equal(parseU32('4294967296'), null);
+  assert.equal(parseU32('4294967295'), 4294967295);
+  assert.equal(parseU32('1 2'), null);
+  assert.equal(parseU32('NaN'), null);
 });
 
 // ---- the service: lazy load, rebuild on a new commit --------------------------------------
@@ -506,6 +500,7 @@ function countingLoader() {
       text: () => undefined,
       issues: () => ({ issues: [], errors: [] }),
       issue: () => undefined,
+      search: () => ({ query: '', total: 0, indexed_files: 0, hits: [] }),
       tags: () => ({ tags: [{ name: `n${String(n)}`, description: '', count: 0, cards: [] }] }),
       authors: () => ({ authors: [] }),
       free: () => {
@@ -521,12 +516,12 @@ test('core: one wasm core per Snapshot, built at the first core request only', a
   const { calls, loader } = countingLoader();
   const svc = createService(snapshot, loader);
   await svc.handle('GET', '/api/health');
-  await svc.handle('GET', '/api/search?q=a');
+  await svc.handle('GET', '/api/search?limit=-1'); // a 400 before the core is needed
   await svc.handle('GET', `/api/papers/${FOLDER}/assets/img-0.jpeg`);
   await svc.handle('GET', `/api/papers/${FOLDER}/page?page=x`); // a 400 before the core is needed
   await svc.handle('GET', `/api/papers/${FOLDER}/meta`);
   await svc.handle('GET', '/api/issues/example/ruling');
-  assert.equal(calls.built, 0); // the JS-answered routes, the refusals and the bad queries do not build it
+  assert.equal(calls.built, 0); // the health and asset routes, the refusals and the bad queries do not build it
   await Promise.all([svc.handle('GET', '/api/tags'), svc.handle('GET', '/api/authors'), svc.handle('GET', '/api/tags')]);
   await svc.handle('GET', '/api/tags');
   assert.equal(calls.built, 1);
@@ -581,6 +576,7 @@ test('core: when the wasm cannot be loaded the core routes answer 503 and the ot
     `/api/papers/${FOLDER}/text?si=true`,
     '/api/issues',
     '/api/issues/example',
+    '/api/search?q=a',
   ];
   for (const route of routes) {
     const r = await svc.handle('GET', route);
@@ -589,17 +585,17 @@ test('core: when the wasm cannot be loaded the core routes answer 503 and the ot
     assert.match(body<{ error: string }>(r).error, /read core \(wasm\) cannot be loaded: core\.wasm is not in the shell cache/);
   }
   assert.equal((await svc.handle('GET', '/api/health')).status, 200);
-  assert.equal((await svc.handle('GET', '/api/search?q=a')).status, 200);
   assert.equal((await svc.handle('GET', `/api/papers/${FOLDER}/assets/nope.png`)).status, 404);
   assert.equal((await svc.handle('GET', '/api/tags/flash')).status, 403); // refused before the core is needed
   assert.equal((await svc.handle('GET', `/api/papers/${FOLDER}/page?page=x`)).status, 400); // a bad query too
+  assert.equal((await svc.handle('GET', '/api/search?limit=-1')).status, 400);
   fail = false;
   assert.equal((await svc.handle('GET', '/api/tags')).status, 200);
   assert.equal((await svc.handle('GET', '/api/papers')).status, 200);
 });
 
 test('core: respond with no core loaded answers 503, and a throwing core call answers 500', () => {
-  const state: ServiceState = { files: {}, manifest: null, index: () => ({ docs: new Map() }), core: null };
+  const state: ServiceState = { files: {}, manifest: null, core: null };
   for (const route of ['/api/tags', '/api/papers', `/api/papers/${FOLDER}`, '/api/issues/x']) assert.equal(respond(state, 'GET', route).status, 503, route);
   state.core = {
     papers: () => {
@@ -610,6 +606,7 @@ test('core: respond with no core loaded answers 503, and a throwing core call an
     text: () => undefined,
     issues: () => ({ issues: [], errors: [] }),
     issue: () => undefined,
+    search: () => ({ query: '', total: 0, indexed_files: 0, hits: [] }),
     tags: () => {
       throw new Error('boom');
     },
@@ -640,7 +637,7 @@ test('core: respond with no core loaded answers 503, and a throwing core call an
 
 test('core: u32 page numbers reach the core as the server parses them, and a bad one never does', async () => {
   const seen: number[] = [];
-  const state: ServiceState = { files: {}, manifest: null, index: () => ({ docs: new Map() }), core: null };
+  const state: ServiceState = { files: {}, manifest: null, core: null };
   state.core = {
     papers: () => ({ papers: [], errors: [] }),
     paper: () => undefined,
@@ -651,6 +648,7 @@ test('core: u32 page numbers reach the core as the server parses them, and a bad
     text: () => undefined,
     issues: () => ({ issues: [], errors: [] }),
     issue: () => undefined,
+    search: () => ({ query: '', total: 0, indexed_files: 0, hits: [] }),
     tags: () => ({ tags: [] }),
     authors: () => ({ authors: [] }),
     free: () => {},
@@ -664,4 +662,62 @@ test('core: u32 page numbers reach the core as the server parses them, and a bad
   const real = await plainService.handle('GET', `/api/papers/${FOLDER}/page?page=4294967295`);
   assert.equal(real.status, 404);
   assert.deepEqual(body(real), { error: 'no text for page 4294967295' });
+});
+
+test('search: q and limit reach the core as the server reads them (u32, no coercion of -1 or NaN)', async () => {
+  const seen: [string, number | undefined][] = [];
+  const state: ServiceState = { files: {}, manifest: null, core: null };
+  state.core = {
+    papers: () => ({ papers: [], errors: [] }),
+    paper: () => undefined,
+    page: () => undefined,
+    text: () => undefined,
+    issues: () => ({ issues: [], errors: [] }),
+    issue: () => undefined,
+    search: (q, limit) => {
+      seen.push([q, limit ?? undefined]);
+      return { query: q, total: 0, indexed_files: 0, hits: [] };
+    },
+    tags: () => ({ tags: [] }),
+    authors: () => ({ authors: [] }),
+    free: () => {},
+  };
+  for (const t of ['', '?q=', '?q=a+b%20c&limit=0', '?limit=%2B7', '?q=x&limit=4294967295', '?q=y&limit=18446744073709551615', '?other=1']) respond(state, 'GET', `/api/search${t}`);
+  for (const limit of ['-1', '18446744073709551616', 'NaN', 'abc', '1.5', '']) {
+    const r = respond(state, 'GET', `/api/search?q=a&limit=${limit}`);
+    assert.equal(r.status, 400, limit);
+    assert.match(body<{ error: string }>(r).error, /^Failed to deserialize query string/);
+  }
+  assert.equal(respond(state, 'GET', '/api/search?q=a&q=b').status, 400); // a repeated field
+  assert.deepEqual(seen, [
+    ['', undefined],
+    ['', undefined],
+    ['a b c', 0],
+    ['', 7],
+    ['x', 4294967295],
+    ['y', 4294967295], // above u32: valid for the server's usize, clamped
+    ['', undefined],
+  ]);
+  // the real core: the largest u32 is capped at 500 like the server, 0 gives no hit but the same total
+  const big = body<SearchResult>(await plainService.handle('GET', '/api/search?q=a&limit=4294967295'));
+  const none = body<SearchResult>(await plainService.handle('GET', '/api/search?q=a&limit=0'));
+  assert.ok(big.hits.length > 0 && big.hits.length <= 500);
+  assert.deepEqual([none.hits.length, none.total], [0, big.total]);
+  assert.deepEqual(body<SearchResult>(await plainService.handle('GET', '/api/search')).hits, []); // an empty query finds nothing
+});
+
+test('search: the index lives with the Core of a Snapshot, is kept across queries and rebuilt on snapshot-changed', async () => {
+  const { storage, snapshot } = await snapshotOf({ 'notes/a.md': 'one zebra' }, 'c1');
+  const svc = serviceOf(snapshot);
+  const total = async (q: string) => body<SearchResult>(await svc.handle('GET', `/api/search?q=${q}`)).total;
+  assert.equal(await total('zebra'), 1);
+  assert.equal(await total('zebra'), 1); // the same Core answers the next query
+  // a Sync adds a note: the page posts snapshot-changed, which is `refresh()`
+  const next = ((await storage.getManifest()) as Manifest).files;
+  await storage.putBlob('sha:b', enc.encode('two zebras'));
+  next['notes/b.md'] = 'sha:b';
+  await storage.putManifest({ commit: 'c2', date: 'd', syncedAt: '2026-11-25T12:00:00Z', files: next });
+  assert.equal(await total('zebra'), 1); // before the message the worker still answers from c1
+  assert.equal(await svc.refresh(), true);
+  assert.equal(await total('zebra'), 2);
 });

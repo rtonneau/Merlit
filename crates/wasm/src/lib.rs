@@ -7,8 +7,8 @@
 //! that route, as the Core crate's generated (tsify) type: the same JSON, built by the same code.
 //! A method returns `undefined` where the server answers 404.
 //!
-//! Paths are matched exactly, case included (a [`MemSource`]), as the JS core matches the keys of
-//! its file map; the desktop disk on Windows is case-insensitive, which no golden case relies on.
+//! Paths are matched exactly, case included (a [`MemSource`]), as the Snapshot's file map did in the
+//! JavaScript core it replaced; the desktop disk on Windows is case-insensitive, which no golden case relies on.
 //!
 //! The logic lives in [`Base`], plain Rust, so the native tests run it; [`Core`] only converts its
 //! answers to JS values.

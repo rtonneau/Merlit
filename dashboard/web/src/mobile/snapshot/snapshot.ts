@@ -13,11 +13,17 @@
 //   clear()                           everything above, for Sign out
 //
 // The manifest is `{commit, date, syncedAt, files: {path: blobSha}}`. `files()` of a Snapshot
-// returns the file map the read core takes (`core/files.js`): `{path: text}`, with the binary
+// returns the file map the read core takes (`FileMap`): `{path: text}`, with the binary
 // assets (figures) as `Uint8Array`.
 
-import type { FileMap } from '../core/files.js';
 import type { SyncResult } from '../sync/sync.js';
+
+/**
+ * The tracked files of the base: path (relative to the root, `/` separators) to content. A text
+ * file is a string; the binary assets (figures) of a Snapshot are `Uint8Array`. The read core
+ * only opens text files.
+ */
+export type FileMap = Record<string, string | Uint8Array<ArrayBuffer>>;
 
 /** The record naming the Snapshot: the commit, and the git blob SHA of every file. */
 export interface Manifest {

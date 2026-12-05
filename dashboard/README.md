@@ -469,11 +469,11 @@ The Snapshot holds only what these views read (`isSnapshotPath` in `web/src/mobi
 the root `AGENTS.md`, `tags.toml`, `authors.toml` and `library.bib` (the full names of the
 authors). Never `not_to_use/`, `records.*`, `INDEX.md` or a PDF. The answers come from
 the wasm read core (`crates/wasm`, see [Wasm read core](#wasm-read-core)) for the papers, paper, page,
-text, tags, authors and issues routes (the figures of a paper are served by `api.ts` from the Snapshot),
-and `web/src/mobile/core/`, what is left of a JavaScript port of the server's read side (search), until
-it moves over; both are held to the server by the golden JSON
-of `src/golden.rs` (`GOLDEN_UPDATE=1 cargo test golden` regenerates it; `web/test/core.test.js` and
-`web/test/core-wasm.test.ts` replay it). The app code
+text, search, tags, authors and issues routes (the figures of a paper are served by `api.ts` from the Snapshot);
+the core is held to the server by the golden JSON
+of `src/golden.rs` (`GOLDEN_UPDATE=1 cargo test golden` regenerates it; `web/test/core.test.ts` and
+`web/test/api.test.ts` replay it). The search index is part of the wasm `Core` of a Snapshot: built at the
+first search, kept for the next queries, and rebuilt with the `Core` when a Sync switches the Snapshot. The app code
 is built and served by the Raspberry Pi on the tailnet, at
 `https://<pi>.<tailnet>.ts.net/` (HTTPS from `tailscale serve`, tailnet only). The
 desktop Dashboard does not change and stays on 127.0.0.1. ADR 0003
@@ -482,8 +482,7 @@ desktop Dashboard does not change and stays on 127.0.0.1. ADR 0003
 The app is the second build of `web/`: `npm run build:mobile` writes `web/dist-mobile/` (entry
 `web/mobile.html`, build config `web/vite.mobile.config.ts`, code in `web/src/mobile/`: TypeScript in
 the folders `api/`, `snapshot/`, `sync/`, `token/` and `worker/` (the service worker `sw.ts`, the shell
-list, the page-side start-up, the wasm loader `wasm.ts`), and `core/`, the rest of the JavaScript core (search and its helpers), with a `.d.ts`
-file next to each module). `build:mobile` first runs `npm run build:wasm`, which builds the wasm read
+list, the page-side start-up, the wasm loader `wasm.ts`); there is no JavaScript core any more). `build:mobile` first runs `npm run build:wasm`, which builds the wasm read
 core (see [Wasm read core](#wasm-read-core)); the app then ships it as `dist-mobile/core.wasm`. The Pi
 scripts are in `mobile/pi/`.
 
@@ -697,7 +696,7 @@ route, each answering the server's body as the core's generated type: `papers()`
 (`Detail`, or `{error}` for the server's 422), `page(folder, si, page)`, `text(folder, si)`,
 `search(q, limit?)` (default 50, capped at 500; the index is built at the first search), `tags()`,
 `authors()`, `issues()` and `issue(id)`. A method returns `undefined` where the server answers 404. Paths
-match exactly, case included, as the JS core's file map does (the desktop disk on Windows does not care
+match exactly, case included, as the Snapshot's file map does (the desktop disk on Windows does not care
 about case). The values cross to JS through serde_json and `JSON.parse` (tsify's `json` feature), so they
 are the JSON the server sends.
 
@@ -740,7 +739,6 @@ c.port1.onmessage = (e) => console.log(e.data);
 r.active.postMessage({ type: 'wasm-check' }, [c.port2]);
 ```
 
-`web/test/core-wasm.test.ts` replays every golden case of `src/golden.rs` against the wasm `Core` built
-from the golden corpus, next to the JS core for the search routes it still answers (each must give the
-server's body); `web/test/api.test.ts` replays them through the service with the real wasm; `web/test/sw.test.ts`
+`web/test/core.test.ts` replays every golden case of `src/golden.rs` against the wasm `Core` built
+from the golden corpus (each must give the server's body); `web/test/api.test.ts` replays them through the service with the real wasm; `web/test/sw.test.ts`
 checks the worker's wasm check against the shell cache.
