@@ -4,7 +4,7 @@
 // Run with `npm test` (node --test).
 
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'vitest';
 
 import { CLAIM, NAVIGATION_FALLBACK, precacheRequests, shellUrls } from '../src/mobile/shell.js';
 import { INSTALL_TIMEOUT, NOT_CONTROLLED, workerReady } from '../src/mobile/worker-ready.js';

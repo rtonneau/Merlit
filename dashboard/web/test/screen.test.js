@@ -5,7 +5,7 @@
 // Run with `npm test` (node --test).
 
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'vitest';
 
 import { SELECTION_MAX, VIEWS, createScreen, createViews, highlighted, refused } from '../src/screen.js';
 

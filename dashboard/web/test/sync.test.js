@@ -6,7 +6,7 @@
 
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { test } from 'node:test';
+import { test } from 'vitest';
 
 import { createMemoryStorage, createSnapshot, isSnapshotPath } from '../src/mobile/snapshot.js';
 import { sync } from '../src/mobile/sync.js';

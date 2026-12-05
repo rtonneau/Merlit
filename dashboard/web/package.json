@@ -12,7 +12,10 @@
     "preview": "vite preview",
     "build:mobile": "vite build -c vite.mobile.config.js",
     "preview:mobile": "vite preview -c vite.mobile.config.js --port 4174",
-    "test": "node --test \"test/*.test.js\""
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit && svelte-check --tsconfig ./tsconfig.json",
+    "lint": "eslint .",
+    "test:watch": "vitest"
   },
   "dependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.2",
@@ -22,7 +25,17 @@
     "vite": "^8.3.8"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@tailwindcss/vite": "^4.3.5",
-    "tailwindcss": "^4.3.5"
+    "@types/node": "^26.6.11",
+    "eslint": "^10.16.0",
+    "eslint-plugin-svelte": "^3.24.1",
+    "jiti": "^2.7.0",
+    "svelte-check": "^4.7.9",
+    "svelte-eslint-parser": "^1.13.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.1.2"
   }
 }

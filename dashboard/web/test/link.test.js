@@ -4,7 +4,7 @@
 // Run with `npm test` (node --test).
 
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'vitest';
 
 import { POLL_MS, REPLY_MARGIN_MS, RETRY_MS, WRITES_WAIT_MS, startLink } from '../src/link.js';
 

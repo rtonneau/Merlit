@@ -5,7 +5,7 @@
 // Run with `npm test` (node --test; each test file runs in its own process).
 
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'vitest';
 
 const SHELL = ['/', '/assets/mobile-x.js', '/manifest.webmanifest'];
 const ORIGIN = 'https://pi.example.ts.net';
