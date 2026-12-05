@@ -7,8 +7,8 @@
 // URL; the Node tests pass the file's bytes.
 //
 // The worker builds one `Core` per loaded Snapshot (api.ts `createService`, given `loadWasmCore`)
-// and answers the routes of the domains already moved to it from it (tags, authors); the JS core
-// (`mobile/core`) still answers the others. The page may also post `{type: 'wasm-check'}`
+// and answers the routes of the domains already moved to it from it (papers, issues, tags,
+// authors); the JS core (`mobile/core`) still answers search. The page may also post `{type: 'wasm-check'}`
 // (`wasmCheck`) to prove the worker can instantiate the module.
 
 import init, { Core } from '../../generated/wasm/literarthur_wasm.js';

@@ -468,9 +468,10 @@ The Snapshot holds only what these views read (`isSnapshotPath` in `web/src/mobi
 `ocr*.json` (figures, `references.md` and `references.bib`), `issues/*.md`, `notes/*.md`, and at
 the root `AGENTS.md`, `tags.toml`, `authors.toml` and `library.bib` (the full names of the
 authors). Never `not_to_use/`, `records.*`, `INDEX.md` or a PDF. The answers come from
-the wasm read core (`crates/wasm`, see [Wasm read core](#wasm-read-core)) for the tags and authors
-routes, and `web/src/mobile/core/`, a JavaScript port of the server's read side (papers, citations,
-issues, search), for the others while they move over; both are held to the server by the golden JSON
+the wasm read core (`crates/wasm`, see [Wasm read core](#wasm-read-core)) for the papers, paper, page,
+text, tags, authors and issues routes (the figures of a paper are served by `api.ts` from the Snapshot),
+and `web/src/mobile/core/`, what is left of a JavaScript port of the server's read side (search), until
+it moves over; both are held to the server by the golden JSON
 of `src/golden.rs` (`GOLDEN_UPDATE=1 cargo test golden` regenerates it; `web/test/core.test.js` and
 `web/test/core-wasm.test.ts` replay it). The app code
 is built and served by the Raspberry Pi on the tailnet, at
@@ -481,7 +482,7 @@ desktop Dashboard does not change and stays on 127.0.0.1. ADR 0003
 The app is the second build of `web/`: `npm run build:mobile` writes `web/dist-mobile/` (entry
 `web/mobile.html`, build config `web/vite.mobile.config.ts`, code in `web/src/mobile/`: TypeScript in
 the folders `api/`, `snapshot/`, `sync/`, `token/` and `worker/` (the service worker `sw.ts`, the shell
-list, the page-side start-up, the wasm loader `wasm.ts`), and `core/`, still JavaScript, with a `.d.ts`
+list, the page-side start-up, the wasm loader `wasm.ts`), and `core/`, the rest of the JavaScript core (search and its helpers), with a `.d.ts`
 file next to each module). `build:mobile` first runs `npm run build:wasm`, which builds the wasm read
 core (see [Wasm read core](#wasm-read-core)); the app then ships it as `dist-mobile/core.wasm`. The Pi
 scripts are in `mobile/pi/`.
@@ -721,10 +722,12 @@ fetched after a deploy could be a newer one). A cache miss is an error, not a fe
 Routing (`web/src/mobile/api/api.ts`): `createService(snapshot, loadCore)` keeps one wasm `Core` per loaded
 Snapshot, built from the file map (`coreFromFiles`: text files as UTF-8, a binary file such as a figure as an
 empty file, since the core only reads text and the figures are served from the file map) by the first
-request that needs it, and freed when a Sync (`snapshot-changed`) replaces the Snapshot. `/api/tags` and
-`/api/authors` (`CORE_AREAS`) are answered from it; the other routes still by the JS core, one domain
-moving over per ticket. The answers, errors included (403 for the editors, 404, 400), are the JS core's.
-When the wasm cannot be loaded (not in the shell cache, or the module refuses to instantiate) those routes
+request that needs it, and freed when a Sync (`snapshot-changed`) replaces the Snapshot. `/api/papers`, `/api/papers/<folder>`
+(`{error}` as a 422 for an unreadable card), `.../page`, `.../text`, `/api/issues`, `/api/issues/<id>`,
+`/api/tags` and `/api/authors` (`usesCore`) are answered from it; `search` is still answered by the JS
+core, one domain moving over per ticket. `api.ts` itself refuses the editors (403), reads the query
+(`page` and `si`: a bad one is a 400 whether or not the wasm loads) and gives the 404 messages; the
+core gives the bodies. When the wasm cannot be loaded (not in the shell cache, or the module refuses to instantiate) those routes
 answer `503 {error: "The read core (wasm) cannot be loaded: <cause>"}`, a call that throws answers
 `500 {error: "The read core (wasm) failed: <cause>"}`; no other route is affected, and the next request
 retries the load. The page may also post `{type: 'wasm-check'}` with a `MessagePort`: the worker answers
@@ -738,6 +741,6 @@ r.active.postMessage({ type: 'wasm-check' }, [c.port2]);
 ```
 
 `web/test/core-wasm.test.ts` replays every golden case of `src/golden.rs` against the wasm `Core` built
-from the golden corpus, next to the JS core for the domains it still answers (each must give the server's
-body); `web/test/api.test.ts` replays them through the service with the real wasm; `web/test/sw.test.ts`
+from the golden corpus, next to the JS core for the search routes it still answers (each must give the
+server's body); `web/test/api.test.ts` replays them through the service with the real wasm; `web/test/sw.test.ts`
 checks the worker's wasm check against the shell cache.

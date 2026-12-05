@@ -315,6 +315,33 @@ mod tests {
     }
 
     #[test]
+    fn doi_and_title_edge_cases() {
+        // ported from the deleted JS core tests (mobile/core citations.js)
+        assert_eq!(normalise_doi("https://doi.org/doi:10.5/A*"), "10.5/a");
+        assert_eq!(normalise_title("a&amp;b"), "ab");
+        assert_eq!(find_dois("10.12345/abc\u{201d}def and 10.12345/q<r>"), vec!["10.12345/abc", "10.12345/q"]);
+        assert!(find_dois("a10.1234/x, .10.1234/y, 10.123/short, 10.1234/").is_empty());
+    }
+
+    #[test]
+    fn bib_block_edge_cases() {
+        // a lowercase longer than its letter (İ) shifts the bib fields after it: they are missed
+        let shifted = parse_entries("<a id=\"ref-1\"></a>x", Some("% [1]\n@a{k, author={İİİ}, title={After}, doi={10.1/after}}\n"));
+        assert_eq!((shifted.len(), shifted[0].n), (1, 1));
+        assert!(shifted[0].dois.is_empty() && shifted[0].bib_title.is_none());
+        assert_eq!(shifted[0].text, "x");
+        let plain = parse_entries(
+            "<a id=\"ref-007\"></a>z<a id=\"ref-\"></a>",
+            Some("% [7]\n@a{k, TITLE=\"Quoted title\", DoI = \"10.6666/x.y\"}\n"),
+        );
+        assert_eq!(plain.len(), 1);
+        assert_eq!(plain[0].n, 7);
+        assert_eq!(plain[0].dois, vec!["10.6666/x.y"]);
+        assert_eq!(plain[0].text, "zaidrefa");
+        assert_eq!(plain[0].bib_title.as_deref(), Some("quotedtitle"));
+    }
+
+    #[test]
     fn entries_carry_dois_text_and_bib() {
         let e = parse_entries(MD, Some(BIB));
         assert_eq!(e.iter().map(|e| e.n).collect::<Vec<_>>(), vec![1, 2, 3]);

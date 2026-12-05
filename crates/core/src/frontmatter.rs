@@ -108,6 +108,15 @@ mod tests {
     }
 
     #[test]
+    fn quotes_comments_and_inline_lists() {
+        // ported from the deleted JS core test (mobile/core frontmatter.js)
+        let (fm, body) = parse("---\ntitle: \"A: b\"   # c\ntags: [x, \"y\"]\n---\nrest\n");
+        assert_eq!(fm["title"], Value::Text("A: b".into()));
+        assert_eq!(fm["tags"], Value::List(vec!["x".into(), "y".into()]));
+        assert_eq!(body, "rest\n");
+    }
+
+    #[test]
     fn no_frontmatter() {
         let (fm, body) = parse("just text\n");
         assert!(fm.is_empty());

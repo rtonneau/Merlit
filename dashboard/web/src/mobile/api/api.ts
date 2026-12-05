@@ -8,25 +8,25 @@
 //   respond(state, method, target)   one answer, synchronous, over a loaded `state`
 //   createService(snapshot)          loads the Snapshot lazily, rebuilds when its commit changes
 //
-// Read routes: the ones of the read core (papers, page, text, search, tags, authors, issues) plus
-// the assets of a paper and `/api/health`. Every other method, and the routes that write or
+// Read routes: the ones of the read core (papers, paper, page, text, search, tags, authors, issues)
+// plus the assets of a paper and `/api/health`. Every other method, and the routes that write or
 // launch something (card metadata, Open with, rulings, tag and author edits, author Fetch and
 // Accept, Tasks, Ingest, PDFs), answer 403: the Mobile Dashboard is read-only. `GET /api/settings`, `/api/tasks` and `/api/viewers` answer empty
 // stubs so the shared views that call them on load do not fail.
 //
 // The read core is moving from `mobile/core/*.js` to the wasm build of crates/core (worker/wasm.ts).
-// The domains already moved (tags, authors: `CORE_AREAS`) are answered by a `ReadCore`, a wasm
+// The domains already moved (papers, paper, page, text, tags, authors, issues: `usesCore`) are
+// answered by a `ReadCore`, a wasm
 // `Core` built from the Snapshot's files by the `CoreLoader` given to `createService`: one per
 // loaded Snapshot, built at the first request that needs it, freed when a Sync replaces the
 // Snapshot. When it cannot be built (the wasm missing or refusing to load) those routes answer 503
 // `{error}` naming the cause, never a wrong or empty body; the other routes are not affected.
 
 import type { FileMap } from '../core/files.js';
-import * as issues from '../core/issues.js';
-import * as papers from '../core/papers.js';
+import { isFile } from '../core/files.js';
 import * as search from '../core/search.js';
 import type { SearchIndex } from '../core/search.js';
-import { parseU32 } from '../core/text.js';
+import { isControl, parseU32 } from '../core/text.js';
 import type { Manifest, Snapshot } from '../snapshot/index.js';
 import type { Core } from '../worker/wasm.js';
 
@@ -38,7 +38,7 @@ export interface ApiResponse {
 }
 
 /** The part of the wasm `Core` the service calls: grows as domains move over. */
-export type ReadCore = Pick<Core, 'tags' | 'authors' | 'free'>;
+export type ReadCore = Pick<Core, 'papers' | 'paper' | 'page' | 'text' | 'tags' | 'authors' | 'issues' | 'issue' | 'free'>;
 
 /** Builds the read core over the files of a Snapshot (worker/wasm.ts `loadCore` + `coreFromFiles`). */
 export type CoreLoader = (files: FileMap) => Promise<ReadCore>;
@@ -184,21 +184,46 @@ const BLOCKED_PAPER_ACTIONS = new Set(['meta', 'open', 'pdfcraft', 'reveal']);
 
 const readOnly = (): ApiResponse => errorResponse(403, READ_ONLY_MESSAGE);
 
-/** The `/api/<area>` routes (the list itself, `/api/<area>`) answered by the wasm core. */
+/** The `/api/<area>` lists answered by the wasm core besides papers and issues (`/api/<area>`). */
 const CORE_AREAS = new Set(['tags', 'authors']);
 
-/** True when answering this request needs the wasm core (`ensureCore` before `respond`). */
+/** The query of `/api/papers/<folder>/page`. */
+const PAGE_PARAMS = { page: { required: true, ...U32 }, si: BOOL };
+/** The query of `/api/papers/<folder>/text`. */
+const TEXT_PARAMS = { si: BOOL };
+
+/**
+ * True when answering this request needs the wasm core (`ensureCore` before `respond`): a read of
+ * a list, a paper, its page or its text, or an issue, with a query that parses (a bad one is a
+ * 400 from `respond`, with or without the core).
+ */
 export function usesCore(method: string, target: string): boolean {
   const verb = method.toUpperCase();
-  const { segments: s } = parseTarget(target);
-  return (verb === 'GET' || verb === 'HEAD') && s[0] === 'api' && s.length === 2 && CORE_AREAS.has(s[1]);
+  if (verb !== 'GET' && verb !== 'HEAD') return false;
+  const { segments: s, query } = parseTarget(target);
+  if (s[0] !== 'api') return false;
+  if (s.length === 2) return CORE_AREAS.has(s[1]) || s[1] === 'papers' || s[1] === 'issues';
+  if (s.length === 3) return s[1] === 'papers' || s[1] === 'issues';
+  if (s[1] === 'papers' && s.length === 4 && s[3] === 'page') return 'values' in params(query, PAGE_PARAMS);
+  if (s[1] === 'papers' && s.length === 4 && s[3] === 'text') return 'values' in params(query, TEXT_PARAMS);
+  return false;
 }
 
-/** A 200 JSON answer from a call of the wasm core; a missing core or a failed call is a 5xx `{error}`. */
-function fromCore(state: ServiceState, call: (core: ReadCore) => unknown): ApiResponse {
+/**
+ * An answer from a call of the wasm core: 200 JSON, or 404 `{error: missing}` when the core found
+ * nothing (undefined); `status` may pick another code for a body (the 422 of an unreadable card).
+ * A missing core or a failed call is a 5xx `{error}`.
+ */
+function fromCore<T>(
+  state: ServiceState,
+  call: (core: ReadCore) => T | undefined,
+  missing = 'not found',
+  status: (body: T) => number = () => 200,
+): ApiResponse {
   if (state.core === null) return errorResponse(503, 'The read core (wasm) is not loaded');
   try {
-    return jsonResponse(200, call(state.core));
+    const body = call(state.core);
+    return body === undefined ? errorResponse(404, missing) : jsonResponse(status(body), body);
   } catch (e) {
     return errorResponse(500, `The read core (wasm) failed: ${e instanceof Error ? e.message : String(e)}`);
   }
@@ -241,24 +266,18 @@ export function respond(state: ServiceState, method: string, target: string): Ap
   if (area === 'viewers' && s.length === 2) return jsonResponse(200, stubs.viewers);
 
   if (area === 'papers') {
-    if (s.length === 2) return jsonResponse(200, papers.scan(files));
-    if (s.length === 3) {
-      const body = papers.getPaper(files, s[2]);
-      if (body === null) return errorResponse(404, 'no such paper');
-      return jsonResponse('error' in body ? 422 : 200, body);
-    }
+    if (s.length === 2) return fromCore(state, (c) => c.papers());
+    if (s.length === 3) return fromCore(state, (c) => c.paper(s[2]), 'no such paper', (b) => ('error' in b ? 422 : 200));
     if (s.length === 4 && s[3] === 'page') {
-      const p = params(query, { page: { required: true, ...U32 }, si: BOOL });
+      const p = params(query, PAGE_PARAMS);
       if ('error' in p) return badRequest(p.error);
       const page = p.values.page as number; // required: present when there is no error
-      const body = papers.getPaperPage(files, s[2], p.values.si ?? false, page);
-      return body === null ? errorResponse(404, `no text for page ${String(page)}`) : jsonResponse(200, body);
+      return fromCore(state, (c) => c.page(s[2], p.values.si ?? false, page), `no text for page ${String(page)}`);
     }
     if (s.length === 4 && s[3] === 'text') {
-      const p = params(query, { si: BOOL });
+      const p = params(query, TEXT_PARAMS);
       if ('error' in p) return badRequest(p.error);
-      const body = papers.getPaperText(files, s[2], p.values.si ?? false);
-      return body === null ? errorResponse(404, 'no such text') : jsonResponse(200, body);
+      return fromCore(state, (c) => c.text(s[2], p.values.si ?? false), 'no such text');
     }
     if (s.length === 5 && s[3] === 'assets') return asset(files, s[2], s[4]);
   }
@@ -273,17 +292,31 @@ export function respond(state: ServiceState, method: string, target: string): Ap
   if (area === 'tags' && s.length === 2) return fromCore(state, (c) => c.tags());
   if (area === 'authors' && s.length === 2) return fromCore(state, (c) => c.authors());
 
-  if (area === 'issues' && s.length === 2) return jsonResponse(200, issues.list(files));
-  if (area === 'issues' && s.length === 3) {
-    const body = issues.getIssue(files, s[2]);
-    return body === null ? errorResponse(404, 'no such issue') : jsonResponse(200, body);
-  }
+  if (area === 'issues' && s.length === 2) return fromCore(state, (c) => c.issues());
+  if (area === 'issues' && s.length === 3) return fromCore(state, (c) => c.issue(s[2]), 'no such issue');
 
   return errorResponse(404, 'not found');
 }
 
+/**
+ * A name that is a single plain path component: no separators, no `..`, no drive prefix, no
+ * control character (the Core crate's `issues::safe_name`).
+ */
+export function safeName(name: string): boolean {
+  if (name === '' || name.startsWith('.') || /[/\\:]/.test(name)) return false;
+  for (const ch of name) if (isControl(ch)) return false;
+  return true;
+}
+
+/** A file directly under `papers/<folder>/assets/`: its path in the map; null when either name is not plain or it is not there. */
+export function assetPath(files: FileMap, folder: string, file: string): string | null {
+  if (!safeName(folder) || !safeName(file)) return null;
+  const path = `papers/${folder}/assets/${file}`;
+  return isFile(files, path) ? path : null;
+}
+
 function asset(files: FileMap, folder: string, file: string): ApiResponse {
-  const path = papers.assetPath(files, folder, file);
+  const path = assetPath(files, folder, file);
   if (path === null) return errorResponse(404, 'no such asset');
   const data = files[path];
   return {

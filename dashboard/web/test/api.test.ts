@@ -12,10 +12,10 @@ import { dirname, join, relative, sep } from 'node:path';
 import { test } from 'vitest';
 import { fileURLToPath } from 'node:url';
 
-import { contentType, createService, isApiRequest, parseTarget, READ_ONLY_MESSAGE, respond } from '../src/mobile/api/index.js';
+import { assetPath, contentType, createService, isApiRequest, parseTarget, READ_ONLY_MESSAGE, respond, safeName } from '../src/mobile/api/index.js';
 import type { ApiResponse, CoreLoader, ServiceState } from '../src/mobile/api/index.js';
 import type { FileMap } from '../src/mobile/core/files.js';
-import type { PaperDetail, Library } from '../src/mobile/core/papers.js';
+import type { Detail as PaperDetail, Library } from '../src/generated/api.js';
 import type { SearchIndex, SearchResult } from '../src/mobile/core/search.js';
 import { createMemoryStorage, createSnapshot } from '../src/mobile/snapshot/index.js';
 import type { Manifest, Snapshot } from '../src/mobile/snapshot/index.js';
@@ -274,6 +274,23 @@ test('assets: a missing file, a missing paper, a path trick and a hidden file ar
   }
 });
 
+test('assetPath: plain names only, and only files in the map', () => {
+  const folder = '2099_Testauthor_synthetic_paper';
+  const asset = Object.keys(corpus).find((k) => k.startsWith(`papers/${folder}/assets/`));
+  assert.ok(asset, 'the fixture has an asset');
+  const name = asset.slice(asset.lastIndexOf('/') + 1);
+  assert.equal(assetPath(corpus, folder, name), asset);
+  for (const bad of ['..', '../card.md', '..\\card.md', '.hidden', '', 'img-9.nope']) {
+    assert.equal(assetPath(corpus, folder, bad), null, bad);
+  }
+  assert.equal(assetPath(corpus, '..', name), null);
+});
+
+test('safeName: a single plain path component', () => {
+  assert.equal(safeName('2099_T_p'), true);
+  for (const bad of ['', '.x', 'a/b', 'a\\b', 'C:x', 'a\u0007b']) assert.equal(safeName(bad), false, bad);
+});
+
 test('contentType: by extension, case-insensitive, octet-stream when unknown', () => {
   assert.equal(contentType('A.JPEG'), 'image/jpeg');
   assert.equal(contentType('x.svg'), 'image/svg+xml');
@@ -362,7 +379,7 @@ test('respond is synchronous over a loaded state and builds the search index onc
   assert.equal(respond(state, 'GET', '/api/search?q=a').status, 200);
   assert.equal(respond(state, 'GET', '/api/search?q=b').status, 200);
   assert.equal(built, 1);
-  assert.equal(respond(state, 'GET', '/api/papers').status, 200);
+  assert.equal(respond(state, 'GET', '/api/health').status, 200);
   assert.equal(built, 1);
 });
 
@@ -474,7 +491,7 @@ test('service: a request that arrives during a load waits for it', async () => {
   await refreshing;
 });
 
-// ---- the wasm core behind tags and authors -------------------------------------------------
+// ---- the wasm core behind papers, issues, tags and authors ---------------------------------
 
 /** A core loader that counts its builds and the cores freed, answering fixed tags and authors. */
 function countingLoader() {
@@ -483,6 +500,12 @@ function countingLoader() {
     calls.built++;
     const n = Object.keys(files).length;
     return Promise.resolve({
+      papers: () => ({ papers: [], errors: [] }),
+      paper: () => undefined,
+      page: () => undefined,
+      text: () => undefined,
+      issues: () => ({ issues: [], errors: [] }),
+      issue: () => undefined,
       tags: () => ({ tags: [{ name: `n${String(n)}`, description: '', count: 0, cards: [] }] }),
       authors: () => ({ authors: [] }),
       free: () => {
@@ -493,13 +516,17 @@ function countingLoader() {
   return { calls, loader };
 }
 
-test('core: one wasm core per Snapshot, built at the first tags or authors request only', async () => {
+test('core: one wasm core per Snapshot, built at the first core request only', async () => {
   const { storage, snapshot } = await snapshotOf(corpus, 'c1');
   const { calls, loader } = countingLoader();
   const svc = createService(snapshot, loader);
-  await svc.handle('GET', '/api/papers');
+  await svc.handle('GET', '/api/health');
   await svc.handle('GET', '/api/search?q=a');
-  assert.equal(calls.built, 0); // the JS-answered routes do not build it
+  await svc.handle('GET', `/api/papers/${FOLDER}/assets/img-0.jpeg`);
+  await svc.handle('GET', `/api/papers/${FOLDER}/page?page=x`); // a 400 before the core is needed
+  await svc.handle('GET', `/api/papers/${FOLDER}/meta`);
+  await svc.handle('GET', '/api/issues/example/ruling');
+  assert.equal(calls.built, 0); // the JS-answered routes, the refusals and the bad queries do not build it
   await Promise.all([svc.handle('GET', '/api/tags'), svc.handle('GET', '/api/authors'), svc.handle('GET', '/api/tags')]);
   await svc.handle('GET', '/api/tags');
   assert.equal(calls.built, 1);
@@ -541,33 +568,100 @@ test('core: a Sync during the build of a core frees it and answers from the new 
   assert.equal(calls.freed, 1); // the stale one
 });
 
-test('core: when the wasm cannot be loaded tags and authors answer 503 and the other routes work; the next request retries', async () => {
+test('core: when the wasm cannot be loaded the core routes answer 503 and the other routes work; the next request retries', async () => {
   const { snapshot } = await snapshotOf(corpus);
   let fail = true;
   const svc = createService(snapshot, (files) => (fail ? Promise.reject(new Error('core.wasm is not in the shell cache')) : nodeCore(files)));
-  for (const route of ['/api/tags', '/api/authors']) {
+  const routes = [
+    '/api/tags',
+    '/api/authors',
+    '/api/papers',
+    `/api/papers/${FOLDER}`,
+    `/api/papers/${FOLDER}/page?page=1`,
+    `/api/papers/${FOLDER}/text?si=true`,
+    '/api/issues',
+    '/api/issues/example',
+  ];
+  for (const route of routes) {
     const r = await svc.handle('GET', route);
     assert.equal(r.status, 503, route);
     assert.equal(r.headers['content-type'], 'application/json');
     assert.match(body<{ error: string }>(r).error, /read core \(wasm\) cannot be loaded: core\.wasm is not in the shell cache/);
   }
-  assert.equal((await svc.handle('GET', '/api/papers')).status, 200);
+  assert.equal((await svc.handle('GET', '/api/health')).status, 200);
+  assert.equal((await svc.handle('GET', '/api/search?q=a')).status, 200);
+  assert.equal((await svc.handle('GET', `/api/papers/${FOLDER}/assets/nope.png`)).status, 404);
   assert.equal((await svc.handle('GET', '/api/tags/flash')).status, 403); // refused before the core is needed
+  assert.equal((await svc.handle('GET', `/api/papers/${FOLDER}/page?page=x`)).status, 400); // a bad query too
   fail = false;
   assert.equal((await svc.handle('GET', '/api/tags')).status, 200);
+  assert.equal((await svc.handle('GET', '/api/papers')).status, 200);
 });
 
 test('core: respond with no core loaded answers 503, and a throwing core call answers 500', () => {
   const state: ServiceState = { files: {}, manifest: null, index: () => ({ docs: new Map() }), core: null };
-  assert.equal(respond(state, 'GET', '/api/tags').status, 503);
+  for (const route of ['/api/tags', '/api/papers', `/api/papers/${FOLDER}`, '/api/issues/x']) assert.equal(respond(state, 'GET', route).status, 503, route);
   state.core = {
+    papers: () => {
+      throw new Error('boom');
+    },
+    paper: () => undefined,
+    page: () => undefined,
+    text: () => undefined,
+    issues: () => ({ issues: [], errors: [] }),
+    issue: () => undefined,
     tags: () => {
       throw new Error('boom');
     },
     authors: () => ({ authors: [] }),
     free: () => {},
   };
-  const r = respond(state, 'GET', '/api/tags');
-  assert.equal(r.status, 500);
-  assert.match(body<{ error: string }>(r).error, /boom/);
+  for (const route of ['/api/tags', '/api/papers']) {
+    const r = respond(state, 'GET', route);
+    assert.equal(r.status, 500, route);
+    assert.match(body<{ error: string }>(r).error, /boom/);
+  }
+  // an unreadable card is a 422 with its `{error}`; a missing paper, page, text and issue are 404 with the server's messages
+  state.core.paper = () => ({ error: 'cannot read the card: x' });
+  assert.equal(respond(state, 'GET', `/api/papers/${FOLDER}`).status, 422);
+  const missing: [string, string][] = [
+    [`/api/papers/${FOLDER}`, 'no such paper'],
+    [`/api/papers/${FOLDER}/page?page=7`, 'no text for page 7'],
+    [`/api/papers/${FOLDER}/text`, 'no such text'],
+    ['/api/issues/x', 'no such issue'],
+  ];
+  state.core.paper = () => undefined;
+  for (const [route, message] of missing) {
+    const r = respond(state, 'GET', route);
+    assert.equal(r.status, 404, route);
+    assert.deepEqual(body(r), { error: message }, route);
+  }
+});
+
+test('core: u32 page numbers reach the core as the server parses them, and a bad one never does', async () => {
+  const seen: number[] = [];
+  const state: ServiceState = { files: {}, manifest: null, index: () => ({ docs: new Map() }), core: null };
+  state.core = {
+    papers: () => ({ papers: [], errors: [] }),
+    paper: () => undefined,
+    page: (_f, _si, page) => {
+      seen.push(page);
+      return undefined;
+    },
+    text: () => undefined,
+    issues: () => ({ issues: [], errors: [] }),
+    issue: () => undefined,
+    tags: () => ({ tags: [] }),
+    authors: () => ({ authors: [] }),
+    free: () => {},
+  };
+  for (const page of ['0', '%2B7', '4294967295']) respond(state, 'GET', `/api/papers/${FOLDER}/page?page=${page}`);
+  for (const page of ['-1', '4294967296', 'NaN', '1.5', '']) {
+    assert.equal(respond(state, 'GET', `/api/papers/${FOLDER}/page?page=${page}`).status, 400, page);
+  }
+  assert.deepEqual(seen, [0, 7, 4294967295]);
+  // the real core: the largest u32 is a 404 like any page past the end, not a trap
+  const real = await plainService.handle('GET', `/api/papers/${FOLDER}/page?page=4294967295`);
+  assert.equal(real.status, 404);
+  assert.deepEqual(body(real), { error: 'no text for page 4294967295' });
 });

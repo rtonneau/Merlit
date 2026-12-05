@@ -442,6 +442,7 @@ mod tests {
         assert_eq!(cited_page("SI p. 5 only"), None);
         assert_eq!(cited_page("PDF p. none, later PDF p. 9"), Some(9));
         assert_eq!(cited_page("nothing"), None);
+        assert_eq!(cited_page("PDF p. 0 then PDF p.2"), Some(2));
     }
 
     #[test]
@@ -493,7 +494,7 @@ mod tests {
     #[test]
     fn safe_names() {
         assert!(safe_name("2020_Gao_Kinetic"));
-        for bad in ["", "..", ".", "a/b", "a\\b", "../x", "C:x", ".hidden", "a\0b"] {
+        for bad in ["", "..", ".", "a/b", "a\\b", "../x", "C:x", ".hidden", "a\0b", "a\u{7}b"] {
             assert!(!safe_name(bad), "{bad:?}");
         }
     }

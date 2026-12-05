@@ -1,6 +1,6 @@
 //! Golden JSON of the read endpoints, shared with the offline JS core.
 //!
-//! The mobile dashboard (`web/src/mobile/core/`) answers the same read requests from a
+//! The mobile dashboard (the wasm core, `crates/wasm`; `web/src/mobile/core/` for search) answers the same read requests from a
 //! snapshot of the base. This test asks the real router for each case below on
 //! `tests/fixture` plus `web/test/fixture-extra` (files the fixture does not hold: math,
 //! unicode, broken cards, more issues, citations, tags.toml, authors.toml and library.bib,

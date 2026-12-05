@@ -4,9 +4,9 @@
 // on `tests/fixture` plus `test/fixture-extra` (dashboard/src/golden.rs; core.test.js replays the
 // same files against the JS core). Here the same corpus is loaded into a file map, the wasm `Core`
 // is built from it as the service worker will build it (worker/wasm.ts `coreFromFiles`), and every
-// case must give the server's body, and `undefined` where the server answered 404. For the domains
-// still answered by the JS core the JS answer is checked against the same body, so the two cores
-// agree case by case (tags and authors are wasm only: ticket 10).
+// case must give the server's body, and `undefined` where the server answered 404. Search is
+// still answered by the JS core too (ticket 12 moves it): its JS answer is checked against the same
+// body, so the two cores agree case by case. Every other route is wasm only (tickets 10 and 11).
 //
 // Needs `npm run build:wasm` first: the glue and the module are generated, not committed.
 
@@ -17,8 +17,6 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, test } from 'vitest';
 
 import type { FileMap } from '../src/mobile/core/files.js';
-import * as issues from '../src/mobile/core/issues.js';
-import * as papers from '../src/mobile/core/papers.js';
 import * as search from '../src/mobile/core/search.js';
 import { Core, coreFromFiles, loadCore } from '../src/mobile/worker/wasm.js';
 
@@ -84,7 +82,7 @@ function answer(body: unknown, unreadable = false): Answer {
 
 const isError = (body: unknown): boolean => typeof body === 'object' && body !== null && 'error' in body;
 
-/** One read request answered by the wasm core (`wasm`) and by the JS core (`js`). */
+/** One read request answered by the wasm core (`wasm`) and, for search, by the JS core (`js`: the wasm answer repeated elsewhere). */
 function route(request: string): { wasm: Answer; js: Answer } {
   const { s, params } = parse(request);
   const si = params.get('si') === 'true';
@@ -96,14 +94,14 @@ function route(request: string): { wasm: Answer; js: Answer } {
   };
   const none = { wasm: answer(undefined), js: answer(undefined) };
   if (s[0] !== 'api') return none;
-  if (s[1] === 'papers' && s.length === 2) return both(() => core.papers(), () => papers.scan(files));
-  if (s[1] === 'papers' && s.length === 3) return both(() => core.paper(folder), () => papers.getPaper(files, folder), true);
+  if (s[1] === 'papers' && s.length === 2) return both(() => core.papers(), () => core.papers());
+  if (s[1] === 'papers' && s.length === 3) return both(() => core.paper(folder), () => core.paper(folder), true);
   if (s[1] === 'papers' && s.length === 4 && s[3] === 'page') {
     const page = Number(params.get('page'));
-    return both(() => core.page(folder, si, page), () => papers.getPaperPage(files, folder, si, page));
+    return both(() => core.page(folder, si, page), () => core.page(folder, si, page));
   }
   if (s[1] === 'papers' && s.length === 4 && s[3] === 'text') {
-    return both(() => core.text(folder, si), () => papers.getPaperText(files, folder, si));
+    return both(() => core.text(folder, si), () => core.text(folder, si));
   }
   if (s[1] === 'search' && s.length === 2) {
     const q = params.get('q') ?? '';
@@ -111,11 +109,11 @@ function route(request: string): { wasm: Answer; js: Answer } {
     const jsLimit = Math.min(limit ?? search.SEARCH_LIMIT, search.SEARCH_LIMIT_MAX);
     return both(() => core.search(q, limit), () => search.search(jsIndex, q, jsLimit));
   }
-  // tags and authors moved to the wasm core: the JS core no longer answers them (`js` repeats the wasm answer)
+  // papers, tags, authors and issues moved to the wasm core: the JS core no longer answers them (`js` repeats the wasm answer)
   if (s[1] === 'tags' && s.length === 2) return both(() => core.tags(), () => core.tags());
   if (s[1] === 'authors' && s.length === 2) return both(() => core.authors(), () => core.authors());
-  if (s[1] === 'issues' && s.length === 2) return both(() => core.issues(), () => issues.list(files));
-  if (s[1] === 'issues' && s.length === 3) return both(() => core.issue(folder), () => issues.getIssue(files, folder));
+  if (s[1] === 'issues' && s.length === 2) return both(() => core.issues(), () => core.issues());
+  if (s[1] === 'issues' && s.length === 3) return both(() => core.issue(folder), () => core.issue(folder));
   return none;
 }
 
@@ -147,11 +145,10 @@ for (const name of goldenFiles) {
   });
 }
 
-test('the wasm core matches paths exactly, case included, as the JS core does', () => {
+test('the wasm core matches paths exactly, case included', () => {
   const folder = '2099_Testauthor_synthetic_paper';
   assert.notEqual(core.paper(folder), undefined);
   assert.equal(core.paper(folder.toUpperCase()), undefined);
-  assert.equal(papers.getPaper(files, folder.toUpperCase()), null);
 });
 
 test('inserting a file rebuilds the search index at the next search', () => {
