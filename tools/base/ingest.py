@@ -58,7 +58,7 @@ BASH_RULES = (
     "Bash(python -I .claude/skills/ingest-papers/scan.py *)",
     "Bash(python tools/ocr/mistral-ocr.py *)",
     "Bash(literarthur settings)",
-    "Bash(python tools/base/page.py *)",
+    "Bash(literarthur page *)",
     "Bash(python tools/base/check.py)", "Bash(python tools/base/check.py *)",
     f"Bash({INGEST} mark *)", f"Bash({INGEST} store *)", f"Bash({INGEST} duplicate *)",
 ) + tasks_mod.CROSSREF_RULES  # Crossref through the shared client (tools/base/crossref.py), not WebFetch

@@ -120,11 +120,11 @@ Read in this order, stopping when the question is answered:
    cards do not cover (a species, a rate constant, a dose-per-pulse value).
 4. The PDF, only to verify an OCR-garbled equation, table or figure value. It is in
    the PDF store, at the same relative path: `<pdf_store>/papers/<folder>/not_to_use/<stem>.pdf`.
-   `python tools/base/page.py <Key> <page> [--png]` prints that path and the PDF page
+   `literarthur page <Key> <page> [--png]` prints that path and the PDF page
    index (1-based, as in the page markers); `--png` also renders the page to a PNG in the
-   OS temp directory and prints its path (needs `pip install -r tools/requirements.txt`).
+   OS temp directory and prints its path (rendered by the command itself, pure Rust).
    For the supplement, the file is `not_to_use/<stem>.si.pdf` and the command takes
-   `--si` (`page.py <Key> <page> --si`): the page is then an SI PDF page index, as in
+   `--si` (`literarthur page <Key> <page> --si`): the page is then an SI PDF page index, as in
    the markers of `<folder>.si.lite.md`.
 
 `assets/references.md` / `references.bib` hold a paper's *cited* works (its

@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
-use literarthur_cli::{find_root, hooks, issue, settings};
+use literarthur_cli::{find_root, hooks, issue, page, settings};
 
 #[derive(Parser)]
 #[command(name = "literarthur", version, about = "The LiterArthur knowledge-base tool")]
@@ -34,6 +34,19 @@ enum Command {
     Issue {
         #[command(subcommand)]
         action: IssueCommand,
+    },
+    /// Locate one page of a paper's PDF in the PDF store; with --png, render it to the temp directory
+    Page {
+        /// The paper's key from its card (e.g. Chappuis_2024)
+        key: String,
+        /// The PDF page index, 1-based (as in the `<!-- page N -->` markers)
+        page: u32,
+        /// Also render the page to a PNG in the OS temp directory
+        #[arg(long)]
+        png: bool,
+        /// The page is of the paper's supplement PDF
+        #[arg(long)]
+        si: bool,
     },
     /// Install the git pre-commit hook that runs the base check
     InstallHooks {
@@ -115,6 +128,9 @@ fn run(cli: &Cli) -> Result<(), String> {
                 today: a.today.as_deref(),
             };
             println!("{}", issue::file(&root, &new)?.display());
+        }
+        Command::Page { key, page, png, si } => {
+            print!("{}", page::run(&root, &settings::machine_name(), key, *page, *png, *si)?.report());
         }
         Command::InstallHooks { force } => println!("installed {}", hooks::install(&root, *force)?.display()),
     }

@@ -312,7 +312,7 @@ def test_bash_rules_exclude_dangerous_scripts(repo, command):
 def test_bash_rules_include_the_checks_and_ocr_only_for_ocr_tasks(repo):
     task = tasks.load_tasks(repo)[0]
     for command in ("python tools/base/check.py", "python tools/base/check.py /x", "python tools/base/build.py index",
-                    "python tools/base/build.py bib", "python tools/base/page.py Chappuis_2024 3 --png"):
+                    "python tools/base/build.py bib", "literarthur page Chappuis_2024 3 --png"):
         assert matches(command, bash_patterns(task)), command
     (repo / "tasks" / "a.md").write_text(task_text(9), encoding="utf-8", newline="\n")
     ocr = tasks.load_tasks(repo)[0]

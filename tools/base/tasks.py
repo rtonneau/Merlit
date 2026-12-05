@@ -136,7 +136,7 @@ READ_TOOLS = ("Read", "Glob", "Grep")
 BASH_RULES = (
     "Bash(python tools/base/check.py)", "Bash(python tools/base/check.py *)",
     "Bash(python tools/base/build.py index)", "Bash(python tools/base/build.py bib)",
-    "Bash(python tools/base/page.py *)",
+    "Bash(literarthur page *)",
 )
 OCR_RULE = "Bash(python tools/ocr/mistral-ocr.py *)"  # only for tasks with ocr_pages > 0
 # Crossref is reached through tools/base/crossref.py (the shared client: Contact e-mail, Metadata Plus key,
