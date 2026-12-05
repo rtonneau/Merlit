@@ -45,8 +45,20 @@ records.sql                   the same database as sorted SQL text (generated)
 
 `python tools/base/check.py` validates this layout, every card and every synthesis page. A git
 pre-commit hook runs it before each commit; install it once per clone with
-`python tools/base/install-hooks.py`. The check reads only the repository, never
+`literarthur install-hooks`. The check reads only the repository, never
 the PDF store.
+
+## The `literarthur` command
+
+`literarthur` (Rust, `crates/cli`) is replacing the Python tools one ticket at a time; so far
+`literarthur settings` (print the machine settings), `literarthur issue file` (file an open issue,
+see Issues) and `literarthur install-hooks [--force]` (the git pre-commit hook). Install it once per
+machine with `dashboard/install.ps1` (it runs `cargo install --path crates/cli`), which puts it on
+`PATH`; commands find the repository from the working directory, or from `--root <path>`. A caller
+that cannot find the command stops with an error naming that step: `tools/base/tasks.py` looks at
+`$LITERARTHUR_BIN`, then `PATH`, then `target/release|debug` of this repository. Tests use the
+binary cargo built (`CARGO_BIN_EXE_literarthur`). The Dashboard server links the same `settings`
+module and does not run the command.
 
 ## Page markers
 
@@ -87,9 +99,10 @@ corrections marked `source: si`, and reports it on its own line (`<folder> (SI)`
 PDFs live only in the PDF store, a OneDrive folder outside this repository. Its
 path differs per desktop and is the `pdf_store` value of the **machine settings**,
 `env/<MACHINE>/settings.toml` (MACHINE = the computer name upper-cased, `$env:COMPUTERNAME`;
-one tracked file per desktop, ADR 0002; `python tools/base/settings.py` prints the file and
+one tracked file per desktop, ADR 0002; `literarthur settings` prints the file and
 its values). Edit it in the dashboard's Settings view (gear icon) or by hand; tools read it
-through `tools/base/settings.py`, never from an environment variable. Below, `<pdf_store>`
+through `tools/base/settings.py` (Python) or the CLI crate's `settings` module (Rust: the `literarthur`
+command and the Dashboard server), never from an environment variable. Below, `<pdf_store>`
 stands for that path. The store mirrors this repository's `papers/` folder
 (`<pdf_store>/papers/<folder>/`) and also holds a backup copy of each
 `assets/ocr.json` (and of `assets/ocr.si.json`). A supplement PDF is kept there as
@@ -310,8 +323,8 @@ Conversion scripts, in `tools/ocr/` (this repository's own copy; see `tools/ocr/
 ## Issues
 
 When an agent finds a problem it must not settle itself (an error in the paper,
-a doubtful correction), it files an issue in `issues/` with `file_issue` from
-`tools/base/issues.py`, always with status `open`. Only the user sets
+a doubtful correction), it files an issue in `issues/` with `literarthur issue file`
+(`--paper`, `--title`, `--body` or `--body-file -`; see `issues/README.md`), always with status `open`. Only the user sets
 `decided`; an agent never does. Over the Dashboard link an agent may draft a Ruling
 as a Confirm request: the user may confirm it in the Dashboard, editing it first if
 they wish, and only that click marks the issue `decided`. Format: `issues/README.md`.

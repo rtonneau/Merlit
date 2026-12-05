@@ -29,7 +29,7 @@ Guardrail, after each task's commit: every changed path must match the task's
 `allowed` globs (or be the task file, INDEX.md, library.bib or a new issues/*.md);
 then each `done` command must exit 0 in the worktree and leave it clean, and check.py must pass.
 Any failure resets the commit, marks the task `failed` with the reason in the
-report, and files an issue (issues.file_issue). An agent that files an issue and
+report, and files an issue (`literarthur issue file`, through file_issue). An agent that files an issue and
 changes no content is recorded `failed` (stopped by agent), its issue kept.
 
 The batch ends with
@@ -76,7 +76,46 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check as check_mod  # noqa: E402
 from check import (ISSUES_DIR, KIND_CARD_FIELD, KIND_CORRECTION_STALE, KIND_STALE_TAG, PAPERS_DIR, REPO_ROOT,  # noqa: E402
                    TASKS_DIR, load_tag_table, parse_frontmatter, task_errors)
-from issues import file_issue, slugify  # noqa: E402
+
+INSTALL_HINT = "run dashboard/install.ps1 (it runs `cargo install --path crates/cli`), or set LITERARTHUR_BIN"
+
+
+def literarthur_bin():
+    """The `literarthur` command: $LITERARTHUR_BIN, else `literarthur` on PATH (after
+    `cargo install --path crates/cli`), else this repository's cargo build. RuntimeError naming
+    the install step when there is none."""
+    found = os.environ.get("LITERARTHUR_BIN") or shutil.which("literarthur")
+    if not found:
+        exe = "literarthur.exe" if os.name == "nt" else "literarthur"
+        for profile in ("release", "debug"):
+            built = REPO_ROOT / "target" / profile / exe
+            if built.is_file():
+                found = str(built)
+                break
+    if not found:
+        raise RuntimeError(f"the `literarthur` command is not installed: {INSTALL_HINT}")
+    return found
+
+
+def slugify(title):
+    """The slug `literarthur issue file` gives a title (it is also the base of task names)."""
+    slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:60].strip("-")
+    return slug or "issue"
+
+
+def file_issue(root, paper, task, title, body, today=None, severity="error"):
+    """File an open issue through `literarthur issue file` (format: issues/README.md); returns its
+    path. ValueError when the command refuses the input."""
+    cmd = [literarthur_bin(), "--root", str(root), "issue", "file", "--paper", paper, "--title", title,
+           "--body-file", "-", "--severity", severity]
+    if task:
+        cmd += ["--task", task]
+    if today:
+        cmd += ["--today", today]
+    r = subprocess.run(cmd, input=(body or "").encode("utf-8"), capture_output=True)
+    if r.returncode != 0:
+        raise ValueError(r.stderr.decode("utf-8", "replace").strip().removeprefix("literarthur: "))
+    return Path(r.stdout.decode("utf-8").strip())
 
 REPORTS_DIR = "reports"
 WORKTREES_DIR = ".scratch/worktrees"
@@ -91,7 +130,7 @@ IS_WINDOWS = os.name == "nt"
 ISSUE_GLOB = "issues/*.md"
 READ_TOOLS = ("Read", "Glob", "Grep")
 # Explicit Bash rules, never a wildcard over tools/base/: flatten.py writes to the PDF store,
-# install-hooks.py rewrites the shared git hook, tasks.py would launch a batch, `build.py lite`
+# `literarthur install-hooks` rewrites the shared git hook, tasks.py would launch a batch, `build.py lite`
 # rewrites papers, and a bare `*` would let `..` leave the folder. build.py gets no argument:
 # its ROOT argument could write INDEX.md elsewhere.
 BASH_RULES = (

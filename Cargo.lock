@@ -591,6 +591,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
+name = "literarthur-cli"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "clap",
+ "literarthur-core",
+ "serde",
+ "toml",
+ "tsify",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "literarthur-core"
 version = "0.1.0"
 dependencies = [
@@ -609,6 +622,7 @@ dependencies = [
  "clap",
  "futures-core",
  "http-body-util",
+ "literarthur-cli",
  "literarthur-core",
  "mime_guess",
  "notify",

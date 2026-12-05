@@ -17,7 +17,8 @@ Edit it in the Dashboard's Settings view (gear icon) or by hand. Every tool read
 it through this module; apart from CROSSREF_MAILTO there is no environment-variable
 fallback.
 
-Usage: python tools/base/settings.py   prints the file path and its values.
+Usage: `literarthur settings` prints the file path and its values (the Rust command, `crates/cli`);
+`python tools/base/settings.py` still does while Python tools import this module.
 """
 
 import os

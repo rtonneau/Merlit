@@ -34,7 +34,6 @@ def set_store(root, store):
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(f"pdf_store = '{Path(store).as_posix()}'\n", encoding="utf-8")
-hooks = load("install_hooks", "install-hooks.py")
 
 FIXTURE = TESTS / "fixture"
 PAPER_A = "2099_Testauthor_synthetic_paper"
@@ -291,59 +290,7 @@ def test_repo_move_uses_git_mv_and_carries_untracked_files(legacy, tmp_path):
     assert (base / "INDEX.md").is_file()
 
 
-# --- install-hooks.py ---------------------------------------------------
-
-
-@pytest.mark.skipif(GIT is None, reason="git not available")
-def test_install_hook_writes_marked_executable_hook(tmp_path):
-    subprocess.run([GIT, "-C", str(tmp_path), "init", "-q"], check=True)
-    path = hooks.install(tmp_path)
-    assert path.name == "pre-commit" and path.parent.name == "hooks" and path.is_file()
-    text = path.read_text(encoding="utf-8")
-    assert hooks.MARKER in text and "tools/base/check.py" in text
-    assert "\r" not in text
-    assert hooks.install(tmp_path) == path  # re-running replaces our own hook
-
-
-@pytest.mark.skipif(GIT is None, reason="git not available")
-def test_install_hook_refuses_a_foreign_hook_without_force(tmp_path):
-    subprocess.run([GIT, "-C", str(tmp_path), "init", "-q"], check=True)
-    foreign = tmp_path / ".git" / "hooks" / "pre-commit"
-    foreign.parent.mkdir(exist_ok=True)
-    foreign.write_text("#!/bin/sh\necho mine\n", encoding="utf-8")
-    with pytest.raises(SystemExit):
-        hooks.install(tmp_path)
-    assert "echo mine" in foreign.read_text(encoding="utf-8")
-    hooks.install(tmp_path, force=True)
-    assert hooks.MARKER in foreign.read_text(encoding="utf-8")
-
-
-@pytest.mark.skipif(GIT is None or shutil.which("python") is None, reason="git or python not on PATH")
-def test_hook_blocks_a_commit_that_breaks_the_base(tmp_path):
-    repo = tmp_path / "repo"
-    shutil.copytree(FIXTURE, repo, ignore=shutil.ignore_patterns("ocr.json", "ocr.si.json"))
-    (repo / "tools" / "base").mkdir(parents=True)
-    for tool in ("check.py", "build.py", "records.py", "settings.py", "authors.py"):
-        shutil.copy(BASE_TOOLS / tool, repo / "tools" / "base" / tool)
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-
-    def git(*a, check=True):
-        return subprocess.run(
-            [GIT, "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t",
-             "-c", "commit.gpgsign=false", *a],
-            capture_output=True, text=True, env=env, check=check)
-
-    git("init", "-q")
-    hooks.install(repo)
-    git("add", "-A")
-    assert git("commit", "-q", "-m", "ok", check=False).returncode == 0
-
-    card = repo / "papers" / PAPER_A / "card.md"
-    card.write_bytes(card.read_bytes().replace(b"[flash, radiolysis, review]", b"[notatag]"))
-    git("add", "-A")
-    bad = git("commit", "-q", "-m", "bad", check=False)
-    assert bad.returncode != 0 and "notatag" in bad.stdout + bad.stderr
-    assert git("commit", "-q", "--no-verify", "-m", "forced", check=False).returncode == 0
+# install-hooks moved to the `literarthur` CLI: its tests are in crates/cli (hooks.rs, tests/cli.rs).
 
 
 def test_refused_rename_never_copies(legacy, tmp_path, monkeypatch):

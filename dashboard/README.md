@@ -16,6 +16,12 @@ cd ../.. && cargo build                            # workspace root; embeds web/
 
 Build the front end before `cargo build`: the binary embeds `web/dist`.
 
+`install.ps1` also installs the `literarthur` command (`cargo install --path crates/cli --locked --force`,
+into `~/.cargo/bin`, which must be on `PATH`). The server does not run it: it links the CLI crate's
+`settings` module (`crates/cli/src/settings.rs`; `dashboard/src/settings.rs` re-exports it and adds the
+validation). Skills and the Python tools call `literarthur` from `PATH` and stop with an error naming
+`install.ps1` when it is missing. Cargo tests use the binary they built (`CARGO_BIN_EXE_literarthur`).
+
 ## Run
 
 ```bash

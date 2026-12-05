@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["dashboard", "crates/core", "crates/wasm"]
+members = ["dashboard", "crates/core", "crates/wasm", "crates/cli"]
 
 # The Mobile Dashboard's wasm (`npm run build:wasm`): small over fast, one codegen unit, LTO.
 [profile.wasm-release]

@@ -210,9 +210,9 @@ pub fn issue_file(src: &dyn FileSource, id: &str) -> Option<String> {
 
 // ---- The task made for an issue ---------------------------------------------
 
-/// Python's `slugify` of `tools/base/issues.py`: lower case, runs of anything but `a-z0-9`
+/// The slug of an issue title (what `literarthur issue file` names the file by, and the former Python `slugify`): lower case, runs of anything but `a-z0-9`
 /// become one `-`, cut to 60 characters, no `-` at either end; `issue` when nothing is left.
-pub(crate) fn slugify(title: &str) -> String {
+pub fn slugify(title: &str) -> String {
     let mut slug = String::new();
     for c in title.to_lowercase().chars() {
         if c.is_ascii_lowercase() || c.is_ascii_digit() {

@@ -6,7 +6,8 @@
   1. (optional, -Pull) git pull --ff-only in the repository.
   2. npm install + npm run build in dashboard/web (writes web/dist).
   3. cargo build --release (embeds web/dist in target/release/literarthur-dashboard.exe).
-  4. (optional, -Run) start the built binary with --root <repo>.
+  4. cargo install --path crates/cli (the `literarthur` command, on PATH via ~/.cargo/bin).
+  5. (optional, -Run) start the built binary with --root <repo>.
 
   Start batches from the built binary, not `cargo run` (see README, Task stack).
 
@@ -51,6 +52,8 @@ try {
     } finally { Pop-Location }
 
     Invoke-Step 'cargo build --release' { cargo build --release -p literarthur-dashboard }
+
+    Invoke-Step 'cargo install literarthur' { cargo install --path crates/cli --locked --force }
 
     Write-Host "Built: $exe" -ForegroundColor Green
 

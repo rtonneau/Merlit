@@ -141,7 +141,7 @@ loose PDFs left in `papers/` are the failed ones and those the user left out of
 the selection.
 
 PDFs live only in the PDF store (`AGENTS.md`, "PDF store"; `pdf_store` in
-`env/<MACHINE>/settings.toml`, printed by `python tools/base/settings.py`; unset → stop
+`env/<MACHINE>/settings.toml`, printed by `literarthur settings`; unset → stop
 and ask). Per new folder, with the same relative path in the store:
 
 1. Move `papers/<folder>/not_to_use/<stem>.pdf` to

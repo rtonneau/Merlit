@@ -81,13 +81,13 @@ supports it: mismatch. Do not edit the draft for the suggestion.
 **Each mismatch** gets one open issue, one per mismatch (never one per review):
 
 ```
-python -I -c "import sys; sys.path.insert(0, 'tools/base'); from pathlib import Path; import issues; print(issues.file_issue(Path('.'), '<Key>', None, '<short title>', '<body>'))"
+literarthur issue file --paper <Key> --title "<short title>" --body-file -   # body on standard input
 ```
 
 `paper` is the card key. `title` names the claim in a few words. The `body` gives
 the draft path and line, the claim sentence, the citation, what the source says
-(quote it) with the PDF page, and why it does not match. Quote safely (use a
-heredoc or a Python script file in `.scratch/` when the body holds quotes). Agents
+(quote it) with the PDF page, and why it does not match. Quote safely (pipe a
+heredoc into the command when the body holds quotes). Agents
 file `open` issues only; never set `decided`. For a citation with an unknown key
 use the key as written. Collect each issue's path for the report.
 

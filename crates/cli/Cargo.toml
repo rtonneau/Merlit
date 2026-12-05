@@ -1,0 +1,29 @@
+[package]
+name = "literarthur-cli"
+version = "0.1.0"
+edition = "2021"
+description = "The `literarthur` command-line tool of the LiterArthur knowledge base, and the I/O modules the Dashboard server shares"
+publish = false
+
+# Installed with `cargo install --path crates/cli` (dashboard/install.ps1 does it): the `literarthur`
+# binary. The library holds the file-system modules (machine settings, issue files, git hook) that
+# the Dashboard server shares; the core stays free of file-system access.
+[lib]
+name = "literarthur_cli"
+
+[[bin]]
+name = "literarthur"
+path = "src/main.rs"
+
+[dependencies]
+literarthur-core = { path = "../core" }
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+toml = { version = "0.9", features = ["preserve_order"] }
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+# Feature `ts`: the Dashboard's generated TypeScript types (test build only) cover `Settings`.
+tsify = { version = "0.5.8", optional = true }
+wasm-bindgen = { version = "0.2.130", optional = true }
+
+[features]
+ts = ["dep:tsify", "dep:wasm-bindgen"]
