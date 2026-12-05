@@ -26,7 +26,7 @@ $ErrorActionPreference = 'Stop'
 $dashboard = $PSScriptRoot
 $repo = Split-Path $dashboard -Parent
 $web = Join-Path $dashboard 'web'
-$exe = Join-Path $dashboard 'target/release/literarthur-dashboard.exe'
+$exe = Join-Path $repo 'target/release/literarthur-dashboard.exe'
 
 function Invoke-Step([string]$Label, [scriptblock]$Body) {
     Write-Host "==> $Label" -ForegroundColor Cyan
@@ -50,10 +50,7 @@ try {
         Invoke-Step 'npm run build' { npm run build }
     } finally { Pop-Location }
 
-    Push-Location $dashboard
-    try {
-        Invoke-Step 'cargo build --release' { cargo build --release }
-    } finally { Pop-Location }
+    Invoke-Step 'cargo build --release' { cargo build --release -p literarthur-dashboard }
 
     Write-Host "Built: $exe" -ForegroundColor Green
 

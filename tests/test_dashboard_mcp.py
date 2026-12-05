@@ -2,7 +2,7 @@
 
 The bridge runs as a subprocess and is driven over stdio, against a fake Dashboard server (an
 http.server on a free loopback port). The smoke test runs it against a real Dashboard server binary
-(dashboard/target/debug or release, or LITERARTHUR_DASHBOARD_BIN) on a temporary copy of the Fixture
+(target/debug or release at the repo root, or LITERARTHUR_DASHBOARD_BIN) on a temporary copy of the Fixture
 base, on a free port with stub launchers. No test reaches the user's Dashboard on port 7878, the
 network, a viewer, a Publish, a Batch or an Ingest run.
 """
@@ -831,7 +831,7 @@ def dashboard_binary():
         return Path(env)
     exe = "literarthur-dashboard" + (".exe" if os.name == "nt" else "")
     for profile in ("debug", "release"):
-        p = REPO / "dashboard" / "target" / profile / exe
+        p = REPO / "target" / profile / exe
         if p.is_file():
             return p
     return None
@@ -851,7 +851,7 @@ def plain(port, method, path):
 def test_smoke_against_a_real_dashboard_server(tmp_path):
     exe = dashboard_binary()
     if exe is None:
-        pytest.skip("no Dashboard server binary: run cargo build in dashboard/ (or set LITERARTHUR_DASHBOARD_BIN)")
+        pytest.skip("no Dashboard server binary: run cargo build at the repo root (or set LITERARTHUR_DASHBOARD_BIN)")
     if " " in sys.executable:
         pytest.skip("the stub launchers need a Python path without spaces")
     base = tmp_path / "base"

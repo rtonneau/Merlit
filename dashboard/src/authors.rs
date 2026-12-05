@@ -95,7 +95,7 @@ fn is_initials(token: &str) -> bool {
         }
     }
     // two or more "X." pairs
-    c.len() >= 4 && c.len() % 2 == 0 && c.chunks(2).all(|p| p[0].is_alphabetic() && p[1] == '.')
+    c.len() >= 4 && c.len().is_multiple_of(2) && c.chunks(2).all(|p| p[0].is_alphabetic() && p[1] == '.')
 }
 
 /// 'da Silva G.' -> 'da Silva': the card name without its trailing initials.

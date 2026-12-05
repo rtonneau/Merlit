@@ -71,8 +71,8 @@ pub fn strip(src: &str) -> Stripped {
         let n = c.len_utf8();
         let line_start = i == 0 || b[i - 1] == b'\n';
 
-        if rest.starts_with("<!--") {
-            if let Some(p) = rest[4..].find("-->") {
+        if let Some(after) = rest.strip_prefix("<!--") {
+            if let Some(p) = after.find("-->") {
                 i += 4 + p + 3;
                 continue;
             }
@@ -103,7 +103,7 @@ pub fn strip(src: &str) -> Stripped {
                 if k > i && k < src.len() {
                     let ch = src[k..].chars().next().unwrap();
                     let after = src[k + ch.len_utf8()..].chars().next();
-                    if ch.is_alphabetic() && after.map_or(true, |a| !a.is_alphanumeric()) {
+                    if ch.is_alphabetic() && after.is_none_or(|a| !a.is_alphanumeric()) {
                         i = k;
                     }
                 }
@@ -116,10 +116,10 @@ pub fn strip(src: &str) -> Stripped {
             '_' => {
                 let prev = src[..i].chars().next_back();
                 let next = src[i + n..].chars().next();
-                let opening = prev.map_or(true, |p| !p.is_alphanumeric())
-                    && next.map_or(false, |x| !x.is_whitespace() && x != '_');
-                let closing = prev.map_or(false, |p| !p.is_whitespace() && p != '_')
-                    && next.map_or(true, |x| !x.is_alphanumeric());
+                let opening = prev.is_none_or(|p| !p.is_alphanumeric())
+                    && next.is_some_and(|x| !x.is_whitespace() && x != '_');
+                let closing = prev.is_some_and(|p| !p.is_whitespace() && p != '_')
+                    && next.is_none_or(|x| !x.is_alphanumeric());
                 if !(opening || closing) {
                     out.push(c, i, i + n);
                 }
@@ -157,21 +157,20 @@ fn image_len(rest: &str) -> Option<usize> {
 /// The math span starting at byte `i` of `src`: `(content start, content end, end of span)`.
 fn math_span(src: &str, i: usize) -> Option<(usize, usize, usize)> {
     let rest = &src[i..];
-    if rest.starts_with("\\(") {
-        let p = rest[2..].find("\\)")?;
+    if let Some(body) = rest.strip_prefix("\\(") {
+        let p = body.find("\\)")?;
         return Some((i + 2, i + 2 + p, i + 2 + p + 2));
     }
-    if rest.starts_with("\\[") {
-        let p = rest[2..].find("\\]")?;
+    if let Some(body) = rest.strip_prefix("\\[") {
+        let p = body.find("\\]")?;
         return Some((i + 2, i + 2 + p, i + 2 + p + 2));
     }
-    if rest.starts_with("$$") {
-        let p = rest[2..].find("$$")?;
+    if let Some(body) = rest.strip_prefix("$$") {
+        let p = body.find("$$")?;
         return Some((i + 2, i + 2 + p, i + 2 + p + 2));
     }
-    if rest.starts_with('$') {
+    if let Some(body) = rest.strip_prefix('$') {
         // inline: the next `$` of the same paragraph
-        let body = &rest[1..];
         let para_end = body.find("\n\n").unwrap_or(body.len());
         let p = body[..para_end].find('$')?;
         if p == 0 {

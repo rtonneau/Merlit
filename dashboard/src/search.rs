@@ -121,7 +121,7 @@ fn make_doc(kind: Kind, paper: Option<String>, text: String) -> Doc {
             continue;
         }
         let n = fold(*c, &mut key);
-        spans.extend(std::iter::repeat(*sp).take(n));
+        spans.extend(std::iter::repeat_n(*sp, n));
     }
     let markers = parse_markers(&text);
     Doc {

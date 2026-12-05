@@ -11,7 +11,7 @@ By hand:
 
 ```bash
 cd dashboard/web && npm install && npm run build   # writes web/dist
-cd .. && cargo build                               # embeds web/dist
+cd ../.. && cargo build                            # workspace root; embeds web/dist
 ```
 
 Build the front end before `cargo build`: the binary embeds `web/dist`.
@@ -19,9 +19,8 @@ Build the front end before `cargo build`: the binary embeds `web/dist`.
 ## Run
 
 ```bash
-cd dashboard
-cargo run -- --root ..            # http://127.0.0.1:7878
-cargo run -- --port 8000 --root <path-to-repo>
+cargo run -p literarthur-dashboard -- --root .            # http://127.0.0.1:7878
+cargo run -p literarthur-dashboard -- --port 8000 --root <path-to-repo>
 ```
 
 `--port` defaults to 7878; `--root` defaults to the current directory.
@@ -614,5 +613,5 @@ service worker.
 ## Test
 
 ```bash
-cd dashboard && cargo test
+cargo test --workspace
 ```

@@ -985,6 +985,7 @@ async fn get_paper_asset(
 }
 
 /// The PDF path of a paper in the PDF store, or the error response.
+#[allow(clippy::result_large_err)] // the error is an axum response, returned as is
 fn store_pdf(st: &AppState, folder: &str, si: bool) -> Result<PathBuf, Response> {
     let pdf_root = settings::load(&st.root, &st.machine)
         .map_err(|e| error(StatusCode::SERVICE_UNAVAILABLE, e))?
@@ -3236,7 +3237,7 @@ print(json.dumps({'args': sys.argv[1:], 'ok': True, 'state': 'accepted'}))
         std::fs::write(dir.join("out.txt"), format!("exists {name}\ngenerated 0 task(s), filed 0 issue(s)\n")).unwrap();
         let (st, v) = json_of(call(r(), post_empty("/api/issues/2026-01-02_y/task")).await).await;
         assert_eq!((st, &v), (StatusCode::OK, &json!({ "results": [{ "name": name, "outcome": "exists" }] })));
-        assert_eq!(tasks::selection(&root), [name.clone()]);
+        assert_eq!(tasks::selection(&root), std::slice::from_ref(&name));
         // a skipped issue reports its reason and selects nothing
         std::fs::write(dir.join("out.txt"), "skipped issue-z-000000: issues/2026-01-01_x.md is not decided\ngenerated 0 task(s), filed 0 issue(s)\n").unwrap();
         let (st, v) = json_of(call(r(), post_empty("/api/issues/2026-01-01_x/task")).await).await;
@@ -3245,7 +3246,7 @@ print(json.dumps({'args': sys.argv[1:], 'ok': True, 'state': 'accepted'}))
             v,
             json!({ "results": [{ "name": "issue-z-000000", "outcome": "skipped", "reason": "issues/2026-01-01_x.md is not decided" }] })
         );
-        assert_eq!(tasks::selection(&root), [name.clone()]);
+        assert_eq!(tasks::selection(&root), std::slice::from_ref(&name));
         // an unknown issue is a 404 and the generator does not run
         let runs = std::fs::read_to_string(dir.join("args.log")).unwrap().lines().count();
         for id in ["nope", "README"] {

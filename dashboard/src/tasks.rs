@@ -1062,6 +1062,61 @@ pub fn latest_log(root: &Path) -> Option<LogTail> {
     })
 }
 
+/// Open `file` with the operating system's default application, detached.
+pub fn open_default(file: &std::path::Path) -> std::io::Result<()> {
+    use std::process::{Command, Stdio};
+    #[cfg(windows)]
+    let mut cmd = {
+        // `start` resolves the file association; the empty string is its window title.
+        let mut c = Command::new("cmd");
+        c.arg("/C").arg("start").arg("").arg(file);
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = Command::new("open");
+        c.arg(file);
+        c
+    };
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    let mut cmd = {
+        let mut c = Command::new("xdg-open");
+        c.arg(file);
+        c
+    };
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.spawn().map(|_| ())
+}
+
+/// Start a desktop program on one file, detached from this server (it outlives it), with no
+/// output kept. On Windows: its own process group and, when the job allows it, breakaway from
+/// the job of `cargo run` (as `spawn_detached`).
+pub fn spawn_gui(exe: &std::path::Path, file: &std::path::Path) -> std::io::Result<()> {
+    use std::process::{Command, Stdio};
+    let mut cmd = Command::new(exe);
+    cmd.arg(file).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+        if cmd.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB).spawn().is_ok() {
+            return Ok(());
+        }
+        cmd.creation_flags(CREATE_NEW_PROCESS_GROUP).spawn().map(|_| ())
+    }
+    #[cfg(not(windows))]
+    {
+        cmd.spawn().map(|_| ())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1419,60 +1474,5 @@ print(json.dumps({"code": code, "rows": [[r["name"], r["status"], r["note"]] for
         let t = latest_log(&root).unwrap();
         assert_eq!((t.text.as_str(), t.truncated), ("short\n", false));
         let _ = fs::remove_dir_all(&root);
-    }
-}
-
-/// Start a desktop program on one file, detached from this server (it outlives it), with no
-/// output kept. On Windows: its own process group and, when the job allows it, breakaway from
-/// the job of `cargo run` (as `spawn_detached`).
-/// Open `file` with the operating system's default application, detached.
-pub fn open_default(file: &std::path::Path) -> std::io::Result<()> {
-    use std::process::{Command, Stdio};
-    #[cfg(windows)]
-    let mut cmd = {
-        // `start` resolves the file association; the empty string is its window title.
-        let mut c = Command::new("cmd");
-        c.arg("/C").arg("start").arg("").arg(file);
-        c
-    };
-    #[cfg(target_os = "macos")]
-    let mut cmd = {
-        let mut c = Command::new("open");
-        c.arg(file);
-        c
-    };
-    #[cfg(all(not(windows), not(target_os = "macos")))]
-    let mut cmd = {
-        let mut c = Command::new("xdg-open");
-        c.arg(file);
-        c
-    };
-    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    cmd.spawn().map(|_| ())
-}
-
-pub fn spawn_gui(exe: &std::path::Path, file: &std::path::Path) -> std::io::Result<()> {
-    use std::process::{Command, Stdio};
-    let mut cmd = Command::new(exe);
-    cmd.arg(file).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
-        if cmd.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB).spawn().is_ok() {
-            return Ok(());
-        }
-        cmd.creation_flags(CREATE_NEW_PROCESS_GROUP).spawn().map(|_| ())
-    }
-    #[cfg(not(windows))]
-    {
-        cmd.spawn().map(|_| ())
     }
 }
