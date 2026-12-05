@@ -52,7 +52,8 @@ the PDF store.
 
 `literarthur` (Rust, `crates/cli`) is replacing the Python tools one ticket at a time; so far
 `literarthur settings` (print the machine settings), `literarthur issue file` (file an open issue,
-see Issues) and `literarthur install-hooks [--force]` (the git pre-commit hook). Install it once per
+see Issues), `literarthur page` (a PDF page, see Reading a question), `literarthur review extract|resolve|search`
+(the draft-review helper, see Reviewing a draft) and `literarthur install-hooks [--force]` (the git pre-commit hook). Install it once per
 machine with `dashboard/install.ps1` (it runs `cargo install --path crates/cli`), which puts it on
 `PATH`; commands find the repository from the working directory, or from `--root <path>`. A caller
 that cannot find the command stops with an error naming that step: `tools/base/tasks.py` looks at
@@ -215,7 +216,7 @@ missing or wrong unverified mark. When a paper or record changes, update the pag
 ## Reviewing a draft
 
 `/review-draft <path.md>` (`.claude/skills/review-draft/SKILL.md`) checks any Markdown draft against the
-base. It resolves each `[@...]` citation with `python tools/base/review.py resolve|search`, judges the
+base. It resolves each `[@...]` citation with `literarthur review resolve|search`, judges the
 claim against its source, files one open issue per mismatch, sets `verified` on a record only after
 reading the PDF page render (then `build.py db`), and writes a report to
 `notes/YYYY-MM-DD_<tag>_review-<draft-stem>.md` with a cited related-work draft.

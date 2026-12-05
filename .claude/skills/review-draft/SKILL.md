@@ -21,14 +21,14 @@ its prose, accept a proposal, or convert units.
 ## 1. Resolve the citations
 
 ```
-python tools/base/review.py resolve <draft.md> > .scratch/review-resolve.json
+literarthur review resolve <draft.md> > .scratch/review-resolve.json
 ```
 
 (`.scratch/` is gitignored; create it when missing.) Each entry has `raw`, `key`,
 `record`, `suffix`, `line`, `sentence`, plus `folder`, `card`, `page`, `page_text`,
 `record_data` (value, unit, conditions, `verified`) and `errors` (malformed
-citation, unknown key, unknown record, missing page). Details: the docstring of
-`tools/base/review.py`. A citation with `errors` is a mismatch (step 3); fix
+citation, unknown key, unknown record, missing page). Details: the header of
+`crates/cli/src/review.rs` (`literarthur review --help` lists the commands). A citation with `errors` is a mismatch (step 3); fix
 nothing in the draft for it.
 
 ## 2. Judge each claim
@@ -98,8 +98,9 @@ citation and need one (not definitions, the draft's own results, or its
 reasoning). For each:
 
 1. Pick 2 to 5 distinctive terms (species, quantity, method, condition values).
-2. `python tools/base/review.py search <terms...> [--limit N]` returns candidate
-   `records` (from `records.sqlite`) and `cards`, ranked by terms matched.
+2. `literarthur review search <terms...> [--limit N]` returns candidate
+   `records` (from the papers' `records.yaml`) and `cards`, ranked by terms matched.
+   A term that starts with `-` follows `--`.
 3. Read the best candidates' card lines and `.lite.md` page; choose the paper only
    if its text supports the sentence. Nothing supports it → leave the sentence
    alone and list it as "no candidate found".
@@ -114,7 +115,7 @@ The user accepts a proposal by deleting `, proposed`. Warn in the report that
 
 Draft a related-work passage on the draft's subject, only from the base:
 
-- numbers from records: `python tools/base/review.py search <terms...>` lists
+- numbers from records: `literarthur review search <terms...>` lists
   records with their `verified` state (re-read it after step 3). Cite
   `[@Key#type-N]` when verified, `[@Key#type-N, unverified]` when not.
 - framing from cards and `synthesis/` pages: `[@Key, card]`, `[@Key, PDF p. N]`.

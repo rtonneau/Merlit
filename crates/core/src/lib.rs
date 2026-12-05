@@ -9,6 +9,9 @@
 //! - [`frontmatter::parse`]: the `---` block of a card, issue or task;
 //! - [`strip::strip`]: Markdown and LaTeX markup to plain text, with a map back to the original;
 //! - [`papers`]: `scan` (the Library), `detail`, `page` and `full_text` (the paper view);
+//! - [`citation_ref`]: the `[@...]` citation grammar (`extract`, `parse`, `classify`, page markers);
+//! - [`records`]: the read-only `records.yaml` parser (`parse`, `Doc::find`);
+//! - [`pytext`]: Python-compatible `strip` / `splitlines` for parsers ported from Python;
 //! - [`citations`]: `base_papers` and `for_paper` (citations inside the base);
 //! - [`tags`]: `load` and `list` (`tags.toml` and the cards using each tag);
 //! - [`authors`]: `list` and `load` (the Author entries and `authors.toml`);
@@ -17,10 +20,13 @@
 
 pub mod api;
 pub mod authors;
+pub mod citation_ref;
 pub mod citations;
 pub mod frontmatter;
 pub mod issues;
 pub mod papers;
+pub mod pytext;
+pub mod records;
 pub mod search;
 pub mod source;
 pub mod strip;

@@ -5,6 +5,7 @@
 pub mod hooks;
 pub mod issue;
 pub mod page;
+pub mod review;
 pub mod settings;
 
 use std::path::{Path, PathBuf};

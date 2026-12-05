@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
-use literarthur_cli::{find_root, hooks, issue, page, settings};
+use literarthur_cli::{find_root, hooks, issue, page, review, settings};
 
 #[derive(Parser)]
 #[command(name = "literarthur", version, about = "The LiterArthur knowledge-base tool")]
@@ -48,11 +48,39 @@ enum Command {
         #[arg(long)]
         si: bool,
     },
+    /// The `[@...]` citations of a draft and the candidates for a claim (the /review-draft skill); prints JSON
+    Review {
+        #[command(subcommand)]
+        action: ReviewCommand,
+    },
     /// Install the git pre-commit hook that runs the base check
     InstallHooks {
         /// Replace a pre-commit hook this command did not write
         #[arg(long)]
         force: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum ReviewCommand {
+    /// The citations of a draft: raw, key, record, suffix, line, sentence
+    Extract {
+        /// The Markdown draft (it may live anywhere)
+        draft: PathBuf,
+    },
+    /// The citations of a draft with their sources in the base (folder, card, page text, record, errors)
+    Resolve {
+        /// The Markdown draft (it may live anywhere)
+        draft: PathBuf,
+    },
+    /// Candidate records and cards for a claim, by case-insensitive substring match
+    Search {
+        /// The terms to look for (a term that starts with `-` follows `--`; a negative number needs none)
+        #[arg(required = true, num_args = 1.., allow_negative_numbers = true)]
+        terms: Vec<String>,
+        /// The most hits kept in each list
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
     },
 }
 
@@ -110,7 +138,33 @@ fn body_of(a: &FileArgs) -> Result<String, String> {
     }
 }
 
-fn run(cli: &Cli) -> Result<(), String> {
+/// A failed command: the message and the exit code (1; 2 for a usage error such as a missing draft).
+struct Failure {
+    message: String,
+    code: u8,
+}
+
+impl From<String> for Failure {
+    fn from(message: String) -> Failure {
+        Failure { message, code: 1 }
+    }
+}
+
+/// A draft file, read as `Path.read_text()` did.
+fn draft_text(draft: &std::path::Path) -> Result<String, Failure> {
+    if !draft.is_file() {
+        return Err(Failure { message: format!("no draft file {}", draft.display()), code: 2 });
+    }
+    let bytes = std::fs::read(draft).map_err(|e| format!("cannot read {}: {e}", draft.display()))?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn run(cli: &Cli) -> Result<(), Failure> {
+    // `review extract` reads only the draft; no repository needed.
+    if let Command::Review { action: ReviewCommand::Extract { draft } } = &cli.command {
+        println!("{}", review::extract(&draft_text(draft)?).dump());
+        return Ok(());
+    }
     let root = root_of(cli)?;
     match &cli.command {
         Command::Settings { machine } => {
@@ -132,6 +186,14 @@ fn run(cli: &Cli) -> Result<(), String> {
         Command::Page { key, page, png, si } => {
             print!("{}", page::run(&root, &settings::machine_name(), key, *page, *png, *si)?.report());
         }
+        Command::Review { action } => {
+            let json = match action {
+                ReviewCommand::Extract { .. } => unreachable!("handled above"),
+                ReviewCommand::Resolve { draft } => review::resolve(&draft_text(draft)?, &root),
+                ReviewCommand::Search { terms, limit } => review::search(terms, &root, *limit),
+            };
+            println!("{}", json.dump());
+        }
         Command::InstallHooks { force } => println!("installed {}", hooks::install(&root, *force)?.display()),
     }
     Ok(())
@@ -142,8 +204,8 @@ fn main() -> ExitCode {
     match run(&cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("literarthur: {e}");
-            ExitCode::from(1)
+            eprintln!("literarthur: {}", e.message);
+            ExitCode::from(e.code)
         }
     }
 }

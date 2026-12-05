@@ -926,6 +926,7 @@ dependencies = [
  "hayro",
  "literarthur-core",
  "serde",
+ "serde_json",
  "toml",
  "tsify",
  "wasm-bindgen",
