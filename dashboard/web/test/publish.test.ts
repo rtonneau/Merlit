@@ -1,8 +1,8 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
-import { publishButton } from '../src/publish.js';
+import { publishButton, type PublishStatus } from '../src/publish.js';
 
-const main = (files, ahead, busy = false) => ({ branch: 'main', files, ahead, busy });
+const main = (files: number, ahead: number, busy = false): PublishStatus => ({ branch: 'main', files, ahead, busy });
 
 test('the label counts changed files and unpushed commits', () => {
   assert.equal(publishButton(main(3, 0)).label, 'Publish (3)');

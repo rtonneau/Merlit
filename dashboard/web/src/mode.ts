@@ -4,5 +4,4 @@
 // and false in the desktop Dashboard, which defines nothing. In read-only mode the shared
 // views hide what writes or launches (Edit, Open with, rulings, Add papers) and the PDF panes.
 
-/* global __READ_ONLY__ */
-export const readOnly = typeof __READ_ONLY__ !== 'undefined' && __READ_ONLY__ === true;
+export const readOnly: boolean = typeof __READ_ONLY__ !== 'undefined' && __READ_ONLY__;
