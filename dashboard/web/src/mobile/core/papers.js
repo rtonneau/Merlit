@@ -4,12 +4,14 @@
 //
 // A `Result` is `{ok: value}` or `{err: message}`; an `Option` is the value or null.
 
-import { normalise } from './authors.js';
 import * as citations from './citations.js';
 import * as frontmatter from './frontmatter.js';
 import { dirNames, isFile, readText } from './files.js';
 import { litePath, pageText, safeName } from './issues.js';
-import { compare, lines, parseI32, parseU32, trim } from './text.js';
+import { compare, lines, parseI32, parseU32, splitWhitespace, trim } from './text.js';
+
+/** A card author as the database stores it: trimmed, inner white space collapsed (authors.rs `normalise`). */
+const normalise = (name) => splitWhitespace(name).join(' ');
 
 function text(fm, name) {
   const v = fm.get(name);

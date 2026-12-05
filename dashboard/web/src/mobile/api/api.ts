@@ -13,16 +13,22 @@
 // launch something (card metadata, Open with, rulings, tag and author edits, author Fetch and
 // Accept, Tasks, Ingest, PDFs), answer 403: the Mobile Dashboard is read-only. `GET /api/settings`, `/api/tasks` and `/api/viewers` answer empty
 // stubs so the shared views that call them on load do not fail.
+//
+// The read core is moving from `mobile/core/*.js` to the wasm build of crates/core (worker/wasm.ts).
+// The domains already moved (tags, authors: `CORE_AREAS`) are answered by a `ReadCore`, a wasm
+// `Core` built from the Snapshot's files by the `CoreLoader` given to `createService`: one per
+// loaded Snapshot, built at the first request that needs it, freed when a Sync replaces the
+// Snapshot. When it cannot be built (the wasm missing or refusing to load) those routes answer 503
+// `{error}` naming the cause, never a wrong or empty body; the other routes are not affected.
 
-import * as authors from '../core/authors.js';
 import type { FileMap } from '../core/files.js';
 import * as issues from '../core/issues.js';
 import * as papers from '../core/papers.js';
 import * as search from '../core/search.js';
 import type { SearchIndex } from '../core/search.js';
-import * as tags from '../core/tags.js';
 import { parseU32 } from '../core/text.js';
 import type { Manifest, Snapshot } from '../snapshot/index.js';
+import type { Core } from '../worker/wasm.js';
 
 /** One answer: the status, the headers and the body (text for JSON, bytes for an asset). */
 export interface ApiResponse {
@@ -31,11 +37,21 @@ export interface ApiResponse {
   body: string | Uint8Array<ArrayBuffer>;
 }
 
-/** A loaded Snapshot: its files, its manifest (null: none yet) and the search index, built on first use. */
+/** The part of the wasm `Core` the service calls: grows as domains move over. */
+export type ReadCore = Pick<Core, 'tags' | 'authors' | 'free'>;
+
+/** Builds the read core over the files of a Snapshot (worker/wasm.ts `loadCore` + `coreFromFiles`). */
+export type CoreLoader = (files: FileMap) => Promise<ReadCore>;
+
+/**
+ * A loaded Snapshot: its files, its manifest (null: none yet), the search index, built on first
+ * use, and the wasm read core (null until the first request of a `CORE_AREAS` route built it).
+ */
 export interface ServiceState {
   files: FileMap;
   manifest: Manifest | null;
   index: () => SearchIndex;
+  core: ReadCore | null;
 }
 
 /** The service over a Snapshot. */
@@ -168,6 +184,26 @@ const BLOCKED_PAPER_ACTIONS = new Set(['meta', 'open', 'pdfcraft', 'reveal']);
 
 const readOnly = (): ApiResponse => errorResponse(403, READ_ONLY_MESSAGE);
 
+/** The `/api/<area>` routes (the list itself, `/api/<area>`) answered by the wasm core. */
+const CORE_AREAS = new Set(['tags', 'authors']);
+
+/** True when answering this request needs the wasm core (`ensureCore` before `respond`). */
+export function usesCore(method: string, target: string): boolean {
+  const verb = method.toUpperCase();
+  const { segments: s } = parseTarget(target);
+  return (verb === 'GET' || verb === 'HEAD') && s[0] === 'api' && s.length === 2 && CORE_AREAS.has(s[1]);
+}
+
+/** A 200 JSON answer from a call of the wasm core; a missing core or a failed call is a 5xx `{error}`. */
+function fromCore(state: ServiceState, call: (core: ReadCore) => unknown): ApiResponse {
+  if (state.core === null) return errorResponse(503, 'The read core (wasm) is not loaded');
+  try {
+    return jsonResponse(200, call(state.core));
+  } catch (e) {
+    return errorResponse(500, `The read core (wasm) failed: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
 /**
  * Answer one request over a loaded state `{files, manifest, index}` (`index` is a function
  * returning the search index, built on first use). `manifest` may be null: no Snapshot yet.
@@ -234,8 +270,8 @@ export function respond(state: ServiceState, method: string, target: string): Ap
     return jsonResponse(200, search.search(state.index(), p.values.q ?? '', limit));
   }
 
-  if (area === 'tags' && s.length === 2) return jsonResponse(200, tags.getTags(files));
-  if (area === 'authors' && s.length === 2) return jsonResponse(200, authors.getAuthors(files));
+  if (area === 'tags' && s.length === 2) return fromCore(state, (c) => c.tags());
+  if (area === 'authors' && s.length === 2) return fromCore(state, (c) => c.authors());
 
   if (area === 'issues' && s.length === 2) return jsonResponse(200, issues.list(files));
   if (area === 'issues' && s.length === 3) {
@@ -261,11 +297,12 @@ function asset(files: FileMap, folder: string, file: string): ApiResponse {
  * The service over a Snapshot (`createSnapshot(storage)`): a worker may be woken with nothing in
  * memory, so the Snapshot is loaded from the storage at the first request and again whenever
  * `refresh()` finds a new commit. Loads never overlap: a `refresh` during a load runs after it.
+ * `loadCore` builds the wasm read core of a loaded state, when a request first needs it.
  *
  *   handle(method, target)  -> Promise<{status, headers, body}>
  *   refresh()               -> Promise<boolean>   true when the state was rebuilt
  */
-export function createService(snapshot: Snapshot): Service {
+export function createService(snapshot: Snapshot, loadCore: CoreLoader): Service {
   let state: ServiceState | null = null;
   let loading: Promise<unknown> = Promise.resolve();
 
@@ -279,11 +316,14 @@ export function createService(snapshot: Snapshot): Service {
       const after = await snapshot.manifest();
       if (attempt >= 3 || sameSnapshot(before, after)) {
         let index: SearchIndex | null = null;
+        const old = state;
         state = {
           files,
           manifest: after,
           index: () => (index ??= search.buildIndex(files)),
+          core: null,
         };
+        old?.core?.free(); // the new state builds its own at its first core request
         return;
       }
     }
@@ -304,15 +344,53 @@ export function createService(snapshot: Snapshot): Service {
       return true;
     });
 
-  return {
-    refresh,
-    async handle(method, target) {
+  /** The core builds in flight, by state: a request that arrives during a build waits for the same one. */
+  const building = new WeakMap<ServiceState, Promise<void>>();
+
+  /** Build the wasm core of `st` once; a failed build is forgotten, so the next request retries. */
+  function ensureCore(st: ServiceState): Promise<void> {
+    if (st.core !== null) return Promise.resolve();
+    let build = building.get(st);
+    if (build === undefined) {
+      build = loadCore(st.files).then(
+        (core) => {
+          building.delete(st);
+          if (state === st) st.core = core;
+          else core.free(); // a Sync replaced the state while the core was built: it is not needed
+        },
+        (e: unknown) => {
+          building.delete(st);
+          throw e;
+        },
+      );
+      building.set(st, build);
+    }
+    return build;
+  }
+
+  async function handle(method: string, target: string): Promise<ApiResponse> {
+    let st: ServiceState;
+    try {
+      if (state === null) await refresh();
+      st = state as ServiceState; // set by `refresh` above, or it threw
+    } catch (e) {
+      return errorResponse(503, `The Snapshot cannot be read: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    if (usesCore(method, target)) {
       try {
-        if (state === null) await refresh();
-        return respond(state as ServiceState, method, target); // set by `refresh` above, or it threw
+        await ensureCore(st);
       } catch (e) {
-        return errorResponse(503, `The Snapshot cannot be read: ${e instanceof Error ? e.message : String(e)}`);
+        return errorResponse(503, `The read core (wasm) cannot be loaded: ${e instanceof Error ? e.message : String(e)}`);
       }
-    },
-  };
+      // a Sync replaced the state during the build: answer from the new one, which builds its own core
+      if (state !== st) return handle(method, target);
+    }
+    try {
+      return respond(st, method, target);
+    } catch (e) {
+      return errorResponse(503, `The Snapshot cannot be read: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  return { refresh, handle };
 }

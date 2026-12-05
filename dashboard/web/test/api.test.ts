@@ -7,23 +7,35 @@
 // Run with `npm test` (node --test).
 
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { test } from 'vitest';
 import { fileURLToPath } from 'node:url';
 
 import { contentType, createService, isApiRequest, parseTarget, READ_ONLY_MESSAGE, respond } from '../src/mobile/api/index.js';
-import type { ApiResponse, ServiceState } from '../src/mobile/api/index.js';
+import type { ApiResponse, CoreLoader, ServiceState } from '../src/mobile/api/index.js';
 import type { FileMap } from '../src/mobile/core/files.js';
 import type { PaperDetail, Library } from '../src/mobile/core/papers.js';
 import type { SearchIndex, SearchResult } from '../src/mobile/core/search.js';
 import { createMemoryStorage, createSnapshot } from '../src/mobile/snapshot/index.js';
 import type { Manifest, Snapshot } from '../src/mobile/snapshot/index.js';
+import { loadWasmCore } from '../src/mobile/worker/wasm.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FIXTURE = join(here, '..', '..', '..', 'tests', 'fixture');
 const EXTRA = join(here, 'fixture-extra');
 const GOLDEN = join(here, 'golden');
+
+const WASM = join(here, '..', 'src', 'generated', 'wasm', 'literarthur_wasm_bg.wasm');
+
+/** The worker's core loader, with the module read from the build output (`npm run build:wasm`). */
+const nodeCore: CoreLoader = (files) => {
+  assert.ok(existsSync(WASM), `${WASM} is missing: run \`npm run build:wasm\` first`);
+  return loadWasmCore(() => Promise.resolve(readFileSync(WASM)), files);
+};
+
+/** The service over a Snapshot, with the real wasm core. */
+const serviceOf = (snapshot: Snapshot) => createService(snapshot, nodeCore);
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -69,8 +81,8 @@ async function snapshotOf(files: FileMap, commit = 'c1', syncedAt = '2026-11-25T
 const body = <T = Record<string, unknown>>(r: ApiResponse): T => JSON.parse(typeof r.body === 'string' ? r.body : dec.decode(r.body)) as T;
 
 const plain = await snapshotOf(corpus);
-const plainService = createService(plain.snapshot);
-const withAssets = createService((await snapshotOf({ ...corpus, ...assets })).snapshot);
+const plainService = serviceOf(plain.snapshot);
+const withAssets = serviceOf((await snapshotOf({ ...corpus, ...assets })).snapshot);
 
 // ---- the read endpoints match the Rust server's golden JSON -------------------------------
 
@@ -112,7 +124,7 @@ test('health names the mode, the commit and the sync time of the Snapshot', asyn
 });
 
 test('health with no Snapshot stored answers nulls, and the library is empty', async () => {
-  const svc = createService(createSnapshot(createMemoryStorage()));
+  const svc = serviceOf(createSnapshot(createMemoryStorage()));
   assert.deepEqual(body(await svc.handle('GET', '/api/health')), {
     status: 'ok',
     mode: 'mobile',
@@ -208,7 +220,7 @@ test('tags and authors come from the Snapshot root files, and are empty without 
 
   const dropped = ['tags.toml', 'authors.toml', 'library.bib'];
   const bare = Object.fromEntries(Object.entries(corpus).filter(([f]) => !dropped.includes(f)));
-  const svc = createService((await snapshotOf(bare)).snapshot);
+  const svc = serviceOf((await snapshotOf(bare)).snapshot);
   assert.deepEqual(body(await svc.handle('GET', '/api/tags')), { tags: [] });
   const names = body<{ authors: Author[] }>(await svc.handle('GET', '/api/authors')).authors;
   assert.ok(names.length > 0); // the card names stay
@@ -335,6 +347,7 @@ test('respond is synchronous over a loaded state and builds the search index onc
   const state: ServiceState = {
     files: corpus,
     manifest: null,
+    core: null,
     index: (() => {
       let ix: SearchIndex | null = null;
       return () => {
@@ -374,7 +387,7 @@ function counted(snapshot: Snapshot) {
 test('service: nothing is read before the first request, then once for many', async () => {
   const { snapshot } = await snapshotOf(corpus);
   const c = counted(snapshot);
-  const svc = createService(c);
+  const svc = serviceOf(c);
   assert.equal(c.calls.files, 0);
   await Promise.all([svc.handle('GET', '/api/papers'), svc.handle('GET', '/api/issues'), svc.handle('GET', '/api/health')]);
   await svc.handle('GET', '/api/search?q=mylar');
@@ -390,7 +403,7 @@ interface Health {
 test('service: refresh rebuilds when the commit changes, and only then', async () => {
   const { storage, snapshot } = await snapshotOf(corpus, 'c1');
   const c = counted(snapshot);
-  const svc = createService(c);
+  const svc = serviceOf(c);
   const before = body<Library>(await svc.handle('GET', '/api/papers'));
   assert.equal(body<Health>(await svc.handle('GET', '/api/health')).commit, 'c1');
 
@@ -420,7 +433,7 @@ test('service: refresh rebuilds when the commit changes, and only then', async (
 
 test('service: a sign out (the Snapshot cleared) empties the answers on refresh', async () => {
   const { storage, snapshot } = await snapshotOf(corpus);
-  const svc = createService(snapshot);
+  const svc = serviceOf(snapshot);
   assert.ok(body<Library>(await svc.handle('GET', '/api/papers')).papers.length > 0);
   await storage.clear();
   assert.equal(await svc.refresh(), true);
@@ -434,7 +447,7 @@ test('service: an incomplete Snapshot is a 503, and it recovers when the storage
   const sha = ((await storage.getManifest()) as Manifest).files[path];
   const blob = (await storage.getBlob(sha)) as Uint8Array<ArrayBuffer>;
   await storage.deleteBlob(sha);
-  const svc = createService(snapshot);
+  const svc = serviceOf(snapshot);
   const r = await svc.handle('GET', '/api/papers');
   assert.equal(r.status, 503);
   assert.match(body<{ error: string }>(r).error, /Snapshot/);
@@ -453,10 +466,108 @@ test('service: a request that arrives during a load waits for it', async () => {
       return snapshot.files();
     },
   };
-  const svc = createService(slow);
+  const svc = serviceOf(slow);
   const pending = svc.handle('GET', '/api/health');
   const refreshing = svc.refresh();
   release();
   assert.equal((await pending).status, 200);
   await refreshing;
+});
+
+// ---- the wasm core behind tags and authors -------------------------------------------------
+
+/** A core loader that counts its builds and the cores freed, answering fixed tags and authors. */
+function countingLoader() {
+  const calls = { built: 0, freed: 0 };
+  const loader: CoreLoader = (files) => {
+    calls.built++;
+    const n = Object.keys(files).length;
+    return Promise.resolve({
+      tags: () => ({ tags: [{ name: `n${String(n)}`, description: '', count: 0, cards: [] }] }),
+      authors: () => ({ authors: [] }),
+      free: () => {
+        calls.freed++;
+      },
+    });
+  };
+  return { calls, loader };
+}
+
+test('core: one wasm core per Snapshot, built at the first tags or authors request only', async () => {
+  const { storage, snapshot } = await snapshotOf(corpus, 'c1');
+  const { calls, loader } = countingLoader();
+  const svc = createService(snapshot, loader);
+  await svc.handle('GET', '/api/papers');
+  await svc.handle('GET', '/api/search?q=a');
+  assert.equal(calls.built, 0); // the JS-answered routes do not build it
+  await Promise.all([svc.handle('GET', '/api/tags'), svc.handle('GET', '/api/authors'), svc.handle('GET', '/api/tags')]);
+  await svc.handle('GET', '/api/tags');
+  assert.equal(calls.built, 1);
+  assert.equal(await svc.refresh(), false); // same commit: the core stays
+  assert.deepEqual([calls.built, calls.freed], [1, 0]);
+
+  const next = ((await storage.getManifest()) as Manifest).files;
+  await storage.putBlob('sha:new', enc.encode('x'));
+  next['notes/new.md'] = 'sha:new';
+  await storage.putManifest({ commit: 'c2', date: 'd', syncedAt: '2026-11-25T12:00:00Z', files: next });
+  assert.equal(await svc.refresh(), true);
+  assert.deepEqual([calls.built, calls.freed], [1, 1]); // the old core is freed at the swap
+  const r = await svc.handle('GET', '/api/tags');
+  assert.deepEqual([calls.built, calls.freed], [2, 1]);
+  assert.equal(body<{ tags: { name: string }[] }>(r).tags[0].name, `n${String(Object.keys(next).length)}`); // built from the new files
+});
+
+test('core: a Sync during the build of a core frees it and answers from the new Snapshot', async () => {
+  const { storage, snapshot } = await snapshotOf(corpus, 'c1');
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const { calls, loader } = countingLoader();
+  const svc = createService(snapshot, async (files) => {
+    await gate;
+    return loader(files);
+  });
+  const pending = svc.handle('GET', '/api/tags');
+  await svc.handle('GET', '/api/health'); // loads the state
+  const next = ((await storage.getManifest()) as Manifest).files;
+  await storage.putBlob('sha:new', enc.encode('x'));
+  next['notes/new.md'] = 'sha:new';
+  await storage.putManifest({ commit: 'c2', date: 'd', syncedAt: '2026-11-25T12:00:00Z', files: next });
+  assert.equal(await svc.refresh(), true);
+  release();
+  const r = await pending;
+  assert.equal(r.status, 200);
+  assert.equal(body<{ tags: { name: string }[] }>(r).tags[0].name, `n${String(Object.keys(next).length)}`);
+  assert.equal(calls.built, 2);
+  assert.equal(calls.freed, 1); // the stale one
+});
+
+test('core: when the wasm cannot be loaded tags and authors answer 503 and the other routes work; the next request retries', async () => {
+  const { snapshot } = await snapshotOf(corpus);
+  let fail = true;
+  const svc = createService(snapshot, (files) => (fail ? Promise.reject(new Error('core.wasm is not in the shell cache')) : nodeCore(files)));
+  for (const route of ['/api/tags', '/api/authors']) {
+    const r = await svc.handle('GET', route);
+    assert.equal(r.status, 503, route);
+    assert.equal(r.headers['content-type'], 'application/json');
+    assert.match(body<{ error: string }>(r).error, /read core \(wasm\) cannot be loaded: core\.wasm is not in the shell cache/);
+  }
+  assert.equal((await svc.handle('GET', '/api/papers')).status, 200);
+  assert.equal((await svc.handle('GET', '/api/tags/flash')).status, 403); // refused before the core is needed
+  fail = false;
+  assert.equal((await svc.handle('GET', '/api/tags')).status, 200);
+});
+
+test('core: respond with no core loaded answers 503, and a throwing core call answers 500', () => {
+  const state: ServiceState = { files: {}, manifest: null, index: () => ({ docs: new Map() }), core: null };
+  assert.equal(respond(state, 'GET', '/api/tags').status, 503);
+  state.core = {
+    tags: () => {
+      throw new Error('boom');
+    },
+    authors: () => ({ authors: [] }),
+    free: () => {},
+  };
+  const r = respond(state, 'GET', '/api/tags');
+  assert.equal(r.status, 500);
+  assert.match(body<{ error: string }>(r).error, /boom/);
 });

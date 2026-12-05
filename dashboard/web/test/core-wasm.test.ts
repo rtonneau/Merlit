@@ -4,8 +4,9 @@
 // on `tests/fixture` plus `test/fixture-extra` (dashboard/src/golden.rs; core.test.js replays the
 // same files against the JS core). Here the same corpus is loaded into a file map, the wasm `Core`
 // is built from it as the service worker will build it (worker/wasm.ts `coreFromFiles`), and every
-// case must give the server's body, and `undefined` where the server answered 404. The JS core's
-// answer to each case is checked against the same body, so the two cores agree case by case.
+// case must give the server's body, and `undefined` where the server answered 404. For the domains
+// still answered by the JS core the JS answer is checked against the same body, so the two cores
+// agree case by case (tags and authors are wasm only: ticket 10).
 //
 // Needs `npm run build:wasm` first: the glue and the module are generated, not committed.
 
@@ -15,12 +16,10 @@ import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, test } from 'vitest';
 
-import * as authors from '../src/mobile/core/authors.js';
 import type { FileMap } from '../src/mobile/core/files.js';
 import * as issues from '../src/mobile/core/issues.js';
 import * as papers from '../src/mobile/core/papers.js';
 import * as search from '../src/mobile/core/search.js';
-import * as tags from '../src/mobile/core/tags.js';
 import { Core, coreFromFiles, loadCore } from '../src/mobile/worker/wasm.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -112,8 +111,9 @@ function route(request: string): { wasm: Answer; js: Answer } {
     const jsLimit = Math.min(limit ?? search.SEARCH_LIMIT, search.SEARCH_LIMIT_MAX);
     return both(() => core.search(q, limit), () => search.search(jsIndex, q, jsLimit));
   }
-  if (s[1] === 'tags' && s.length === 2) return both(() => core.tags(), () => tags.getTags(files));
-  if (s[1] === 'authors' && s.length === 2) return both(() => core.authors(), () => authors.getAuthors(files));
+  // tags and authors moved to the wasm core: the JS core no longer answers them (`js` repeats the wasm answer)
+  if (s[1] === 'tags' && s.length === 2) return both(() => core.tags(), () => core.tags());
+  if (s[1] === 'authors' && s.length === 2) return both(() => core.authors(), () => core.authors());
   if (s[1] === 'issues' && s.length === 2) return both(() => core.issues(), () => issues.list(files));
   if (s[1] === 'issues' && s.length === 3) return both(() => core.issue(folder), () => issues.getIssue(files, folder));
   return none;
@@ -165,4 +165,57 @@ test('inserting a file rebuilds the search index at the next search', () => {
   } finally {
     c.free();
   }
+});
+
+test('coreFromFiles keeps the path of a binary file but not its bytes', () => {
+  const c = coreFromFiles({
+    'papers/2099_A/card.md': '---\nkey: A_2099\ntitle: Alpha\n---\n',
+    'papers/2099_A/assets/img-0.jpeg': new Uint8Array([0xff, 0xd8, 0xff, 0xe0]),
+  });
+  try {
+    assert.equal(c.papers().papers.length, 1);
+  } finally {
+    c.free();
+  }
+});
+
+/** The tags of a tags.toml text (`[name, description]`), through the wasm core. */
+function tagsOf(toml: string): [string, string][] {
+  const c = coreFromFiles({ 'tags.toml': toml });
+  try {
+    return c.tags().tags.map((t) => [t.name, t.description]);
+  } finally {
+    c.free();
+  }
+}
+
+test('tags.toml as the toml crate reads it, a malformed one gives no tags (from the JS core tests)', () => {
+  assert.deepEqual(tagsOf('\ufeff[tags]\na = "x"\n'), [['a', 'x']]); // a BOM is skipped
+  assert.deepEqual(tagsOf("tags = {\n  a = \"x\", # c\n  b = 'y',\n}\n"), [['a', 'x'], ['b', 'y']]); // TOML 1.1 inline table
+  assert.deepEqual(tagsOf('[tags]\na = "\\e\\x41 \\u00e9"\n'), [['a', '\x1bA é']]); // TOML 1.1 escapes
+  assert.deepEqual(tagsOf('[tags]\nb = "1"\nBad_Name = "x"\na = "2"\n'), [['b', '1'], ['a', '2']]); // file order, kebab-case only
+  for (const bad of ['[tags]\na = "x"\na = "y"\n', '[tags]\na = 2023-02-29\n', 'tags = "not a table"\n']) {
+    assert.deepEqual(tagsOf(bad), [], JSON.stringify(bad));
+  }
+  assert.deepEqual(tagsOf(''), []);
+});
+
+test('authors: a tie in full-name length takes the first, an empty authors.toml entry is dropped, a malformed file adds no details', () => {
+  const base: FileMap = {
+    'library.bib': '@article{K4, author={Tie, Bbb}}\n@article{K5, author={Tie, Aaa}}\n@article{K6, author={Tie, Ccccc}}\n',
+    'papers/a/card.md': '---\nkey: K4\ntitle: A\nauthors: ["  Tie \u00a0 T. "]\n---\n', // white space is normalised
+    'papers/b/card.md': '---\nkey: K5\ntitle: B\nauthors: [Tie T., Tie T.]\n---\n',
+    'papers/c/card.md': '---\nkey: K6\ntitle: C\nauthors: Tie T.\n---\n', // not a list: ignored
+    'authors.toml': '["Tie T."]\naffiliation = "Lab"\n["Zed Z."]\nfull_name = ""\n',
+  };
+  const rows = (f: FileMap) => {
+    const c = coreFromFiles(f);
+    try {
+      return c.authors().authors.map((a) => [a.name, a.full_name, a.count, a.affiliation, a.used]);
+    } finally {
+      c.free();
+    }
+  };
+  assert.deepEqual(rows(base), [['Tie T.', 'Tie, Aaa', 2, 'Lab', true]]);
+  assert.equal(rows({ ...base, 'authors.toml': 'not toml [' })[0][3], null);
 });

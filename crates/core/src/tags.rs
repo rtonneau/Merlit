@@ -91,6 +91,59 @@ mod tests {
         }
     }
 
+    /// The `(name, description)` pairs of a tags.toml text.
+    fn load_text(text: &str) -> Vec<(String, String)> {
+        load(&MemSource::from_iter([(FILE, text)]))
+    }
+
+    fn pairs(v: &[(&str, &str)]) -> Vec<(String, String)> {
+        v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
+    }
+
+    #[test]
+    fn what_tags_toml_may_hold_as_the_toml_crate_reads_it() {
+        assert_eq!(load_text("\u{feff}[tags]\na = \"x\"\n"), pairs(&[("a", "x")])); // a BOM is skipped
+        // TOML 1.1: an inline table over several lines with a trailing comma, and the new escapes
+        assert_eq!(load_text("tags = {\n  a = \"x\", # c\n  b = 'y',\n}\n"), pairs(&[("a", "x"), ("b", "y")]));
+        assert_eq!(load_text("[tags]\na = \"\\e\\x41 \\u00e9\"\n"), pairs(&[("a", "\x1bA é")]));
+        assert_eq!(load_text("[tags]\na = \"\"\"\\
+   x \\
+
+  y\"\"\"\n"), pairs(&[("a", "x y")]));
+        // a value that is not a string is an empty description
+        assert_eq!(
+            load_text("[tags]\na = [1, \"x\"]\nb = 2024-02-29\nc = 23:59\nd = \"ok\"\n"),
+            pairs(&[("a", ""), ("b", ""), ("c", ""), ("d", "ok")])
+        );
+        assert_eq!(load_text("[tags]\nb = \"1\"\nBad_Name = \"x\"\na = \"2\"\n"), pairs(&[("b", "1"), ("a", "2")])); // file order
+        for bad in [
+            "[tags]\na = \"x\"\na = \"y\"\n",       // duplicate key
+            "[tags]\na = \"x\"\n[tags]\n",          // table defined twice
+            "[[tags]]\na = \"x\"\n",                // an array of tables is no table
+            "tags = { a = \"x\" }\n[tags.b]\n",     // an inline table is closed
+            "a.b = 1\n[a]\n[tags]\nx = \"y\"\n",    // a dotted-key table defined again
+            "[tags]\na = \"bad \\q\"\n",
+            "[tags]\na = 2023-02-29\n",             // no such day
+            "[tags]\na = 9223372036854775808\n",    // out of the i64 range
+            "[tags]\na = \"x\" # bad \u{1} comment\n",
+            "[tags]\n\u{3b1} = \"x\"\n",
+            "tags = \"not a table\"\n",
+        ] {
+            assert!(load_text(bad).is_empty(), "{bad:?}");
+        }
+        assert_eq!(load_text("[a.b]\n[a]\nc = 1\n[tags]\nx = \"y\"\n"), pairs(&[("x", "y")]));
+    }
+
+    #[test]
+    fn kebab_case_names() {
+        for ok in ["flash", "dose-per-pulse", "a1", "2d"] {
+            assert!(is_kebab(ok), "{ok}");
+        }
+        for bad in ["", "Flash", "a_b", "-a", "a-", "a--b", "a b", "é"] {
+            assert!(!is_kebab(bad), "{bad}");
+        }
+    }
+
     #[test]
     fn list_carries_the_cards_using_each_tag() {
         let src: MemSource = [

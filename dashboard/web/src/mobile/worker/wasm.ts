@@ -6,8 +6,10 @@
 // passes the bytes of `/core.wasm` (shell.ts `CORE_WASM_FILE`), read from its shell cache by that
 // URL; the Node tests pass the file's bytes.
 //
-// Until the mobile core's domains move over to it, the JS core still answers `/api`;
-// the worker loads the wasm only when the page posts `{type: 'wasm-check'}` (`wasmCheck`).
+// The worker builds one `Core` per loaded Snapshot (api.ts `createService`, given `loadWasmCore`)
+// and answers the routes of the domains already moved to it from it (tags, authors); the JS core
+// (`mobile/core`) still answers the others. The page may also post `{type: 'wasm-check'}`
+// (`wasmCheck`) to prove the worker can instantiate the module.
 
 import init, { Core } from '../../generated/wasm/literarthur_wasm.js';
 import type { FileMap } from '../core/files.js';
@@ -32,14 +34,26 @@ export async function loadCore(bytes: () => Promise<BufferSource>): Promise<void
   await loading;
 }
 
-/** A core over the files of a Snapshot: text files as UTF-8, the binary assets as bytes. Free it with `free()`. */
+/**
+ * A core over the files of a Snapshot: text files as UTF-8; a binary file (a figure, ~18 MB in the
+ * base) as an empty file. The Core only reads text (its `read_text` / `read_utf8`), but it lists
+ * folders and tests that a file exists, so the path stays and the bytes are not copied into wasm
+ * memory. A paper's figures are served by api.ts from the file map, not by the Core. Free it with `free()`.
+ */
 export function coreFromFiles(files: FileMap): Core {
   const core = new Core();
+  const none = new Uint8Array(0);
   for (const [path, data] of Object.entries(files)) {
     if (typeof data === 'string') core.insertText(path, data);
-    else core.insertBytes(path, data);
+    else core.insertBytes(path, none);
   }
   return core;
+}
+
+/** The api.ts `CoreLoader` of the worker: load the module with `bytes` (once), then build the core. */
+export async function loadWasmCore(bytes: () => Promise<BufferSource>, files: FileMap): Promise<Core> {
+  await loadCore(bytes);
+  return coreFromFiles(files);
 }
 
 /** What the worker answers to `{type: 'wasm-check'}`. */

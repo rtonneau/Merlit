@@ -491,6 +491,43 @@ mod tests {
     }
 
     #[test]
+    fn initials_folding_and_bib_names() {
+        assert_eq!(normalise("  van der Berg \u{a0} J. "), "van der Berg J.");
+        for ok in ["J.", "J", "J.-P.", "J-P", "A.B."] {
+            assert!(is_initials(ok), "{ok}");
+        }
+        for bad in ["Jo", "AB.", "J.P", "JP.", ""] {
+            assert!(!is_initials(bad), "{bad}");
+        }
+        assert_eq!(card_surname("J."), "J.");
+        assert_eq!(fold("Ünal-Øster {ß}"), "unalosterss");
+        let got = bib_authors("{Smith, John and {de la Cruz}, Ana and Jane Doe and others}");
+        let want = [("Smith", "Smith, John"), ("de la Cruz", "de la Cruz, Ana"), ("Doe", "Jane Doe")];
+        assert_eq!(got, want.map(|(a, b)| (a.to_string(), b.to_string())));
+    }
+
+    #[test]
+    fn a_tie_in_full_name_length_takes_the_first_and_an_empty_entry_is_dropped() {
+        let src: MemSource = [
+            ("library.bib", "@article{K4, author={Tie, Bbb}}\n@article{K5, author={Tie, Aaa}}\n@article{K6, author={Tie, Ccccc}}\n"),
+            ("papers/a/card.md", "---\nkey: K4\ntitle: A\nauthors: [Tie T.]\n---\n"),
+            ("papers/b/card.md", "---\nkey: K5\ntitle: B\nauthors: [Tie T., Tie T.]\n---\n"),
+            ("papers/c/card.md", "---\nkey: K6\ntitle: C\nauthors: Tie T.\n---\n"), // not a list: ignored
+            (FILE, "[\"Tie T.\"]\naffiliation = \"Lab\"\n[\"Zed Z.\"]\nfull_name = \"\"\n"),
+        ]
+        .into_iter()
+        .collect();
+        let l = list(&src);
+        assert_eq!(l.len(), 1);
+        let a = &l[0];
+        assert_eq!((a.name.as_str(), a.full_name.as_deref(), a.count, a.affiliation.as_deref(), a.used), ("Tie T.", Some("Tie, Aaa"), 2, Some("Lab"), true));
+        // a malformed authors.toml: no details
+        let mut broken = src.clone();
+        broken.insert(FILE, "not toml [");
+        assert_eq!(list(&broken)[0].affiliation, None);
+    }
+
+    #[test]
     fn full_name_by_position_and_longest_wins() {
         let mut src = MemSource::new();
         for (folder, key, authors) in [

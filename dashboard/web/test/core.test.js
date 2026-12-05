@@ -14,7 +14,6 @@ import { dirname, join, relative, sep } from 'node:path';
 import { test } from 'vitest';
 import { fileURLToPath } from 'node:url';
 
-import * as authors from '../src/mobile/core/authors.js';
 import * as citations from '../src/mobile/core/citations.js';
 import * as issues from '../src/mobile/core/issues.js';
 import * as papers from '../src/mobile/core/papers.js';
@@ -22,8 +21,6 @@ import * as search from '../src/mobile/core/search.js';
 import * as text from '../src/mobile/core/text.js';
 import * as frontmatter from '../src/mobile/core/frontmatter.js';
 import * as strip from '../src/mobile/core/strip.js';
-import * as tags from '../src/mobile/core/tags.js';
-import * as toml from '../src/mobile/core/toml.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FIXTURE = join(here, '..', '..', '..', 'tests', 'fixture');
@@ -86,8 +83,6 @@ function route(request) {
       : search.SEARCH_LIMIT;
     return { status: 200, body: search.search(index, params.get('q') ?? '', limit) };
   }
-  if (s[1] === 'tags' && s.length === 2) return { status: 200, body: tags.getTags(files) };
-  if (s[1] === 'authors' && s.length === 2) return { status: 200, body: authors.getAuthors(files) };
   if (s[1] === 'issues' && s.length === 2) return { status: 200, body: issues.list(files) };
   if (s[1] === 'issues' && s.length === 3) {
     const body = issues.getIssue(files, s[2]);
@@ -96,7 +91,12 @@ function route(request) {
   return { status: 404, body: null };
 }
 
-const goldenFiles = readdirSync(GOLDEN).filter((n) => n.endsWith('.json')).sort();
+// The tags and authors routes moved to the wasm core: their golden cases are replayed by core-wasm.test.ts.
+const MOVED = /^\/api\/(tags|authors)(\?|$)/;
+const goldenFiles = readdirSync(GOLDEN)
+  .filter((n) => n.endsWith('.json'))
+  .filter((n) => !MOVED.test(JSON.parse(readFileSync(join(GOLDEN, n), 'utf8')).request))
+  .sort();
 
 test('there are golden files, with hits, misses and errors among them', () => {
   assert.ok(goldenFiles.length > 60, `${goldenFiles.length} golden files`);
@@ -197,41 +197,7 @@ test('issues: citedPage and safeName', () => {
   for (const bad of ['', '.x', 'a/b', 'a\\b', 'C:x', 'a\u0007b']) assert.equal(issues.safeName(bad), false, bad);
 });
 
-// The expectations below were checked against the Rust functions (tags::load, authors::load and
-// list, citations::parse_entries) with a throwaway cross-check, 98 inputs in all.
-
-test('toml: what tags.toml may hold, read as the toml crate reads it', () => {
-  const load = (t) => tags.load({ 'tags.toml': t });
-  assert.deepEqual(load('\ufeff[tags]\na = "x"\n'), [['a', 'x']]); // a BOM is skipped
-  assert.deepEqual(load("tags = {\n  a = \"x\", # c\n  b = 'y',\n}\n"), [['a', 'x'], ['b', 'y']]); // TOML 1.1 inline table
-  assert.deepEqual(load('[tags]\na = "\\e\\x41 \\u00e9"\n'), [['a', '\x1bA é']]); // TOML 1.1 escapes
-  assert.deepEqual(load('[tags]\na = """\\\n   x \\\n\n  y"""\n'), [['a', 'x y']]);
-  assert.deepEqual(load('[tags]\na = [1, "x"]\nb = 2024-02-29\nc = 23:59\nd = "ok"\n'), [['a', ''], ['b', ''], ['c', ''], ['d', 'ok']]);
-  assert.deepEqual(load('[tags]\nb = "1"\nBad_Name = "x"\na = "2"\n'), [['b', '1'], ['a', '2']]); // file order
-  for (const bad of [
-    '[tags]\na = "x"\na = "y"\n', // duplicate key
-    '[tags]\na = "x"\n[tags]\n', // table defined twice
-    '[[tags]]\na = "x"\n', // an array of tables is no table
-    'tags = { a = "x" }\n[tags.b]\n', // an inline table is closed
-    'a.b = 1\n[a]\n[tags]\nx = "y"\n', // a dotted-key table defined again
-    '[tags]\na = "bad \\q"\n',
-    '[tags]\na = 2023-02-29\n', // no such day
-    '[tags]\na = 9223372036854775808\n', // out of the i64 range
-    '[tags]\na = "x" # bad \u0001 comment\n',
-    '[tags]\nα = "x"\n',
-    'tags = "not a table"\n',
-  ]) {
-    assert.deepEqual(load(bad), [], JSON.stringify(bad));
-  }
-  assert.deepEqual(load('[a.b]\n[a]\nc = 1\n[tags]\nx = "y"\n'), [['x', 'y']]);
-  assert.deepEqual(tags.load({}), []);
-  assert.equal(toml.isTable(toml.parse('x = {}').ok.get('x')), true);
-});
-
-test('tags: kebab-case names', () => {
-  for (const ok of ['flash', 'dose-per-pulse', 'a1', '2d']) assert.equal(tags.isKebab(ok), true, ok);
-  for (const bad of ['', 'Flash', 'a_b', '-a', 'a-', 'a--b', 'a b', 'é']) assert.equal(tags.isKebab(bad), false, bad);
-});
+// The expectations below were checked against the Rust functions (citations::parse_entries) with a throwaway cross-check.
 
 test('citations: DOIs, titles and the references.bib blocks', () => {
   assert.equal(citations.normaliseDoi('https://doi.org/10.1021/ACS.est.9b05565.'), '10.1021/acs.est.9b05565');
@@ -248,31 +214,4 @@ test('citations: DOIs, titles and the references.bib blocks', () => {
   assert.deepEqual(shifted, [{ n: 1, dois: [], text: 'x', bibTitle: null }]);
   const plain = citations.parseEntries('<a id="ref-007"></a>z<a id="ref-"></a>', '% [7]\n@a{k, TITLE="Quoted title", DoI = "10.6666/x.y"}\n');
   assert.deepEqual(plain, [{ n: 7, dois: ['10.6666/x.y'], text: 'zaidrefa', bibTitle: 'quotedtitle' }]);
-});
-
-test('authors: surnames, initials and the full-name rule', () => {
-  assert.equal(authors.normalise('  van der Berg \u00a0 J. '), 'van der Berg J.');
-  for (const ok of ['J.', 'J', 'J.-P.', 'J-P', 'A.B.']) assert.equal(authors.isInitials(ok), true, ok);
-  for (const bad of ['Jo', 'AB.', 'J.P', 'JP.', '']) assert.equal(authors.isInitials(bad), false, bad);
-  assert.equal(authors.cardSurname('da Silva G.'), 'da Silva');
-  assert.equal(authors.cardSurname('J.'), 'J.');
-  assert.equal(authors.fold('Ünal-Øster {ß}'), 'unalosterss');
-  assert.deepEqual(authors.bibAuthors('{Smith, John and {de la Cruz}, Ana and Jane Doe and others}'), [
-    ['Smith', 'Smith, John'],
-    ['de la Cruz', 'de la Cruz, Ana'],
-    ['Doe', 'Jane Doe'],
-  ]);
-  const files = {
-    'library.bib': '@article{K4, author={Tie, Bbb}}\n@article{K5, author={Tie, Aaa}}\n@article{K6, author={Tie, Ccccc}}\n',
-    'papers/a/card.md': '---\nkey: K4\ntitle: A\nauthors: [Tie T.]\n---\n',
-    'papers/b/card.md': '---\nkey: K5\ntitle: B\nauthors: [Tie T., Tie T.]\n---\n',
-    'papers/c/card.md': '---\nkey: K6\ntitle: C\nauthors: Tie T.\n---\n', // not a list: ignored
-    'authors.toml': '["Tie T."]\naffiliation = "Lab"\n["Zed Z."]\nfull_name = ""\n',
-  };
-  const list = authors.list(files);
-  assert.deepEqual(
-    list.map((a) => [a.name, a.full_name, a.count, a.affiliation, a.used]),
-    [['Tie T.', 'Tie, Aaa', 2, 'Lab', true]], // a tie in length: the first in order; an empty entry is dropped
-  );
-  assert.deepEqual(authors.list({ ...files, 'authors.toml': 'not toml [' })[0].affiliation, null);
 });

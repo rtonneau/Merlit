@@ -6,7 +6,8 @@
 //               `{type: 'claim'}` from an uncontrolled page (hard reload) -> take control of it;
 //               `{type: 'wasm-check'}` -> load the wasm read core from `/core.wasm` (shell cache
 //               first) and call it once, answering on the passed port (wasm.ts `wasmCheck`).
-//               The JS core still answers `/api`: nothing else loads the wasm yet.
+//               Besides, `/api/tags` and `/api/authors` are answered by the wasm core, built at
+//               their first request after a (re)load of the Snapshot (api.ts); the rest by the JS core.
 //
 // The worker may be stopped and woken at any time with nothing in memory, so the Snapshot is
 // loaded from IndexedDB at the first `/api` request (api.ts `createService`), never at install.
@@ -21,7 +22,7 @@ import { createService, isApiRequest, SNAPSHOT_CHANGED } from '../api/index.js';
 import { createSnapshot, createIndexedDbStorage } from '../snapshot/index.js';
 import { errorMessageSafe } from '../../shared/errors.js';
 import { CLAIM, NAVIGATION_FALLBACK, precacheRequests, WASM_CHECK } from './shell.js';
-import { wasmCheck } from './wasm.js';
+import { CORE_WASM_URL, loadWasmCore, wasmCheck } from './wasm.js';
 
 // `self` is typed Window & typeof globalThis (the DOM lib comes first); in the worker it is the worker scope.
 const sw = self as unknown as ServiceWorkerGlobalScope;
@@ -30,8 +31,6 @@ const SHELL_FILES = typeof __SHELL_FILES__ === 'undefined' ? [] : __SHELL_FILES_
 const SHELL_VERSION = typeof __SHELL_VERSION__ === 'undefined' ? 'dev' : __SHELL_VERSION__;
 const CACHE_PREFIX = 'literarthur-shell-';
 const CACHE_NAME = CACHE_PREFIX + SHELL_VERSION;
-
-const service = createService(createSnapshot(createIndexedDbStorage()));
 
 sw.addEventListener('install', (event) => {
   event.waitUntil(
@@ -64,15 +63,23 @@ async function fromShell(request: Request): Promise<Response> {
 }
 
 /**
- * The bytes of a shell file by its URL: from the shell cache, else the network. A worker's own
- * `fetch` does not pass through its fetch handler, so the cache is asked here.
+ * The bytes of a shell file by its URL, from this worker's shell cache only. A worker's own
+ * `fetch` does not pass through its fetch handler, so the cache is asked here. There is no network
+ * fallback: the wasm module must be the one built with this worker's JS glue, and a file fetched
+ * after a deploy could be a newer one. A miss (the cache evicted) is an error, and the routes that
+ * need the wasm answer 503 until the worker is replaced by the next deploy's.
  */
 async function shellBytes(url: string): Promise<ArrayBuffer> {
   const cache = await caches.open(CACHE_NAME);
-  const response = (await cache.match(url)) ?? (await fetch(url));
+  const response = await cache.match(url);
+  if (!response) throw new Error(`${url} is not in the shell cache ${CACHE_NAME}; reload the app to update it`);
   if (!response.ok) throw new Error(`${url}: HTTP ${String(response.status)}`);
   return response.arrayBuffer();
 }
+
+const service = createService(createSnapshot(createIndexedDbStorage()), (files) =>
+  loadWasmCore(() => shellBytes(CORE_WASM_URL), files),
+);
 
 sw.addEventListener('fetch', (event) => {
   const { request } = event;

@@ -102,10 +102,11 @@ async function wasmCheckReply(): Promise<unknown> {
   return reply;
 }
 
-test('a wasm check with no core.wasm in the shell cache or the network answers ok: false', async () => {
-  const reply = (await wasmCheckReply()) as { ok: boolean; url: string };
+test('a wasm check with no core.wasm in the shell cache answers ok: false, and never goes to the network', async () => {
+  const reply = (await wasmCheckReply()) as { ok: boolean; url: string; error: string };
   assert.equal(reply.ok, false);
   assert.equal(reply.url, '/core.wasm');
+  assert.match(reply.error, /not in the shell cache/);
 });
 
 test('a wasm check loads /core.wasm from the shell cache by its URL and calls the core', async () => {
