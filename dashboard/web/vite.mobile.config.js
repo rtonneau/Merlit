@@ -16,7 +16,7 @@ import { readdirSync, readFileSync, renameSync, existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, defineConfig } from 'vite';
-import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { svelte, vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import tailwindcss from '@tailwindcss/vite';
 import { shellUrls, WORKER_FILE } from './src/mobile/shell.js';
 
@@ -85,7 +85,7 @@ function mobileShell() {
 }
 
 export default defineConfig({
-  plugins: [tailwindcss(), svelte(), mobileShell()],
+  plugins: [tailwindcss(), svelte({ preprocess: vitePreprocess() }), mobileShell()],
   define: {
     __READ_ONLY__: 'true',
   },

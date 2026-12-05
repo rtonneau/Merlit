@@ -1,89 +1,114 @@
-<script>
+<script lang="ts">
   // The tag list (tags.toml): describe, add, rename and remove tags. A rename or a removal also
   // rewrites the `tags:` line of every card that uses the tag; nothing is committed.
   // Read-only (Mobile Dashboard): the list and the descriptions only, no editor; a tag opens the
   // Library filtered by it (`onfilter`), a card per tag below md.
-  import { loadTagInfo } from './tagInfo.svelte.js';
-  import { readOnly } from './mode.js';
+  import { loadTagInfo } from '../tagInfo.svelte.js';
+  import { readOnly } from '../mode.js';
+  import { errorText } from '../shared/errors.js';
+  import type { LibraryFilter } from '../shared/types.js';
+  import type { Check, PapersList, ViewControls, Views } from '../screen/index.js';
 
   // views: the registry of the agent's screen commands (src/screen; desktop only).
-  let { onchange = () => {}, onfilter = () => {}, views = null } = $props();
+  interface Props {
+    onchange?: () => unknown;
+    onfilter?: (filter: LibraryFilter) => void;
+    views?: Views | null;
+  }
+  let { onchange = () => {}, onfilter = () => {}, views = null }: Props = $props();
 
-  let tags = $state([]); // [{ name, description, count, cards: [{ key, folder }] }]
-  let tagsOf = $state({}); // folder -> the card's tags (for "left without a tag")
+  /** A tag of tags.toml, with the cards that use it (src/tags.rs). */
+  interface Tag {
+    name: string;
+    description: string;
+    count: number;
+    cards: { key: string; folder: string }[];
+  }
+
+  /** What a write returns: the new list and the cards it rewrote. */
+  interface TagsWrite {
+    tags: Tag[];
+    changed: string[];
+  }
+
+  let tags = $state<Tag[]>([]); // [{ name, description, count, cards: [{ key, folder }] }]
+  let tagsOf = $state<Partial<Record<string, string[]>>>({}); // folder -> the card's tags (for "left without a tag")
   let loading = $state(true);
   let failure = $state('');
   let busy = $state(false);
   let error = $state('');
   let notice = $state('');
 
-  let drafts = $state({}); // name -> description being typed
+  let drafts = $state<Partial<Record<string, string>>>({}); // name -> description being typed
   let addName = $state('');
   let addDescription = $state('');
-  let renaming = $state(null); // the tag being renamed
+  let renaming = $state<string | null>(null); // the tag being renamed
   let renameTo = $state('');
-  let removing = $state(null); // the tag a Remove is awaiting confirmation for
+  let removing = $state<string | null>(null); // the tag a Remove is awaiting confirmation for
 
-  async function api(url, opts) {
+  async function api<T>(url: string, opts?: RequestInit): Promise<T> {
     const r = await fetch(url, opts);
-    let data = null;
+    let data: unknown = null;
     try {
       data = await r.json();
-    } catch {}
-    if (!r.ok) throw new Error((data && data.error) || 'HTTP ' + r.status);
-    return data;
+    } catch {
+      // not JSON: the HTTP status says what went wrong
+    }
+    const body = data as { error?: string } | null;
+    if (!r.ok) throw new Error((body && body.error) || 'HTTP ' + String(r.status));
+    return data as T;
   }
 
-  const send = (method, url, body) =>
-    api(url, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  const send = <T,>(method: string, url: string, body: object | null) =>
+    api<T>(url, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
 
-  function fill(list) {
+  function fill(list: Tag[]) {
     tags = list;
     drafts = Object.fromEntries(list.map((t) => [t.name, t.description]));
   }
 
   async function load() {
     try {
-      fill((await api('/api/tags')).tags);
-      const d = await api('/api/papers');
+      fill((await api<{ tags: Tag[] }>('/api/tags')).tags);
+      const d = await api<PapersList>('/api/papers');
       tagsOf = Object.fromEntries(d.papers.map((p) => [p.folder, p.tags]));
       failure = '';
     } catch (e) {
-      failure = String(e.message || e);
+      failure = errorText(e);
     } finally {
       loading = false;
     }
   }
 
-  let firstLoad;
+  let firstLoad: Promise<void> | undefined;
   $effect(() => {
     firstLoad = load();
   });
 
   // One write: show what it did, refresh the tooltips and the nav counts.
-  async function write(method, url, body, done) {
+  async function write(method: string, url: string, body: object | null, done: string) {
     busy = true;
     error = '';
     notice = '';
     try {
-      const w = await send(method, url, body);
+      const w = await send<TagsWrite>(method, url, body);
       fill(w.tags);
-      const d = await api('/api/papers');
+      const d = await api<PapersList>('/api/papers');
       tagsOf = Object.fromEntries(d.papers.map((p) => [p.folder, p.tags]));
       const n = w.changed.length;
-      notice = done + (n ? ` ${n} card${n === 1 ? '' : 's'} rewritten.` : '');
-      loadTagInfo();
+      notice = done + (n ? ` ${String(n)} card${n === 1 ? '' : 's'} rewritten.` : '');
+      void loadTagInfo();
       onchange();
       return true;
     } catch (e) {
-      error = String(e.message || e);
+      error = errorText(e);
       return false;
     } finally {
       busy = false;
     }
   }
 
-  const url = (name) => '/api/tags/' + encodeURIComponent(name);
+  const url = (name: string) => '/api/tags/' + encodeURIComponent(name);
 
   async function add() {
     if (await write('POST', '/api/tags', { name: addName.trim(), description: addDescription.trim() }, `Added ${addName.trim()}.`)) {
@@ -92,17 +117,18 @@
     }
   }
 
-  const dirty = (t) => (drafts[t.name] ?? '').trim() !== t.description;
+  const dirty = (t: Tag) => (drafts[t.name] ?? '').trim() !== t.description;
 
-  const saveDescription = (t) => write('PUT', url(t.name), { description: drafts[t.name].trim() }, `Saved the description of ${t.name}.`);
+  // The Save button shows for a tag whose description box is filled from the list.
+  const saveDescription = (t: Tag) => write('PUT', url(t.name), { description: (drafts[t.name] as string).trim() }, `Saved the description of ${t.name}.`);
 
-  function startRename(t) {
+  function startRename(t: Tag) {
     removing = null;
     renaming = t.name;
     renameTo = t.name;
   }
 
-  async function rename(t) {
+  async function rename(t: Tag) {
     const to = renameTo.trim();
     if (!to || to === t.name) {
       renaming = null;
@@ -111,37 +137,38 @@
     if (await write('PUT', url(t.name), { name: to }, `Renamed ${t.name} to ${to}.`)) renaming = null;
   }
 
-  function startRemove(t) {
+  function startRemove(t: Tag) {
     renaming = null;
     removing = t.name;
   }
 
-  async function remove(t) {
+  async function remove(t: Tag) {
     if (await write('DELETE', url(t.name), null, `Removed ${t.name}.`)) removing = null;
   }
 
   const renameTyped = () => renaming !== null && renameTo.trim() !== renaming;
 
-  const controls = {
-    ready: () => firstLoad,
+  const controls: ViewControls & { state(): Record<string, never> } = {
+    ready: () => firstLoad as Promise<void>,
     state: () => ({}),
     unsaved: () =>
       busy || addName.trim() || addDescription.trim() || renameTyped() || tags.some(dirty)
         ? 'the Tags view has unsaved input'
         : null,
     // Loads the list again; descriptions being typed stay.
-    async refresh(check) {
-      const [list, papers] = await Promise.all([api('/api/tags'), api('/api/papers')]);
+    async refresh(check: Check) {
+      const [list, papers] = await Promise.all([api<{ tags: Tag[] }>('/api/tags'), api<PapersList>('/api/papers')]);
       check();
       // Anything typed stays. Spaces alone are not an edit: they give way to a description that changed.
       const now = new Map(list.tags.map((t) => [t.name, t.description]));
-      const spacesOnly = (t) =>
+      const spacesOnly = (t: Tag) =>
         (drafts[t.name] ?? '').trim() === t.description && now.has(t.name) && now.get(t.name) !== t.description;
       const typed = tags
         .filter((t) => (drafts[t.name] ?? '') !== t.description && !spacesOnly(t))
-        .map((t) => [t.name, drafts[t.name]]);
+        .map((t): [string, string | undefined] => [t.name, drafts[t.name]]);
       const kept = new Set(list.tags.map((t) => t.name));
-      if (typed.some(([name]) => !kept.has(name)) || (renameTyped() && !kept.has(renaming))) {
+      // renameTyped() holds only while a tag is being renamed.
+      if (typed.some(([name]) => !kept.has(name)) || (renameTyped() && !kept.has(renaming as string))) {
         const why = 'the Tags view has unsaved input for a tag that is no longer in the list';
         throw Object.assign(new Error('it would discard unsaved input: ' + why), { refused: true });
       }
@@ -180,7 +207,7 @@
             type="button"
             class="badge cursor-pointer hover:ring-indigo-400 dark:hover:ring-indigo-400"
             title="Show the {t.name} papers"
-            onclick={() => onfilter({ tag: t.name })}>{t.name}</button>
+            onclick={() => { onfilter({ tag: t.name }); }}>{t.name}</button>
           <small class="ml-auto tabular-nums">{t.count} card{t.count === 1 ? '' : 's'}</small>
         </div>
         {#if t.description}<p class="text-sm text-slate-700 dark:text-slate-300">{t.description}</p>{/if}
@@ -206,7 +233,7 @@
                 type="button"
                 class="badge cursor-pointer hover:ring-indigo-400 dark:hover:ring-indigo-400"
                 title="Show the {t.name} papers"
-                onclick={() => onfilter({ tag: t.name })}>{t.name}</button>
+                onclick={() => { onfilter({ tag: t.name }); }}>{t.name}</button>
             </td>
             <td class="whitespace-pre-wrap">{t.description}</td>
             <td class="tabular-nums" title={t.cards.map((c) => c.key).join(', ')}>{t.count}</td>
@@ -231,7 +258,7 @@
     class="card mb-4 flex flex-wrap items-center gap-3 p-4"
     onsubmit={(e) => {
       e.preventDefault();
-      add();
+      void add();
     }}>
     <span class="font-medium text-slate-800 dark:text-slate-100">Add a tag</span>
     <input type="text" class="w-56 font-mono" bind:value={addName} placeholder="kebab-case-name" aria-label="New tag name" />
@@ -258,7 +285,7 @@
                   class="flex gap-1"
                   onsubmit={(e) => {
                     e.preventDefault();
-                    rename(t);
+                    void rename(t);
                   }}>
                   <input type="text" class="w-40 font-mono" bind:value={renameTo} aria-label="New name of {t.name}" />
                   <button class="btn btn-primary" type="submit" disabled={busy}>Rename</button>
@@ -273,7 +300,7 @@
                 class="flex gap-2"
                 onsubmit={(e) => {
                   e.preventDefault();
-                  saveDescription(t);
+                  void saveDescription(t);
                 }}>
                 <input type="text" class="w-full" bind:value={drafts[t.name]} placeholder="no description" aria-label="Description of {t.name}" />
                 {#if dirty(t)}
@@ -285,8 +312,8 @@
             <td class="tabular-nums" title={t.cards.map((c) => c.key).join(', ')}>{t.count}</td>
             <td>
               <div class="flex justify-end gap-2">
-                <button class="btn" disabled={busy} onclick={() => startRename(t)}>Rename</button>
-                <button class="btn" disabled={busy} onclick={() => startRemove(t)}>Remove</button>
+                <button class="btn" disabled={busy} onclick={() => { startRename(t); }}>Rename</button>
+                <button class="btn" disabled={busy} onclick={() => { startRemove(t); }}>Remove</button>
               </div>
             </td>
           </tr>
@@ -294,7 +321,7 @@
             <tr>
               <td colspan="4" class="bg-amber-50 dark:bg-amber-950/30">
                 <p class="font-medium text-slate-900 dark:text-slate-100">
-                  Remove <span class="badge">{t.name}</span> from the tag list{t.count ? ` and from ${t.count} card${t.count === 1 ? '' : 's'}` : ''}?
+                  Remove <span class="badge">{t.name}</span> from the tag list{t.count ? ` and from ${String(t.count)} card${t.count === 1 ? '' : 's'}` : ''}?
                 </p>
                 {#if t.cards.length}
                   <p class="mt-1 text-slate-600 dark:text-slate-300">These cards change (only their <code>tags:</code> line):</p>
@@ -315,7 +342,7 @@
                   </p>
                 {/if}
                 <div class="my-2 flex gap-2">
-                  <button class="btn btn-primary" disabled={busy || blocked} onclick={() => remove(t)}>Remove the tag</button>
+                  <button class="btn btn-primary" disabled={busy || blocked} onclick={() => { void remove(t); }}>Remove the tag</button>
                   <button class="btn" onclick={() => (removing = null)}>Cancel</button>
                 </div>
               </td>

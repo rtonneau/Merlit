@@ -1,11 +1,41 @@
-<script>
+<script lang="ts">
   import { tick, untrack } from 'svelte';
+  import { errorText } from './errors.js';
   // A paper's PDF as a continuous, scrollable stack of pages, rendered with the vendored
   // pdf.js (/pdfjs/). A page is drawn only when it nears the viewport. `page` is the page
   // to scroll to; `onvisible(n)` reports the page the reader has scrolled to.
-  let { folder, page = 1, si = false, ontotal = () => {}, onvisible = () => {} } = $props();
+  interface Props {
+    folder: string;
+    page?: number;
+    si?: boolean;
+    ontotal?: (count: number) => void;
+    onvisible?: (page: number) => void;
+  }
+  let { folder, page = 1, si = false, ontotal = () => {}, onvisible = () => {} }: Props = $props();
 
-  let wrap;
+  // The part of the vendored pdf.js (an untyped module loaded by URL) this view uses.
+  interface PdfViewport {
+    width: number;
+    height: number;
+  }
+  interface PdfPageProxy {
+    getViewport(options: { scale: number }): PdfViewport;
+    render(options: { canvas: HTMLCanvasElement; viewport: PdfViewport }): { promise: Promise<void> };
+  }
+  interface PdfDocument {
+    numPages: number;
+    getPage(n: number): Promise<PdfPageProxy>;
+  }
+  interface PdfLoadingTask {
+    promise: Promise<PdfDocument>;
+    destroy(): Promise<void>;
+  }
+  interface PdfJs {
+    GlobalWorkerOptions: { workerSrc: string };
+    getDocument(options: { data: Uint8Array; wasmUrl: string; standardFontDataUrl: string }): PdfLoadingTask;
+  }
+
+  let wrap: HTMLDivElement | undefined;
   let status = $state('Loading PDF...');
   let failure = $state('');
   let count = $state(0); // pages of the loaded document
@@ -13,28 +43,31 @@
 
   const SCALE = 1.4;
   const PDFJS = '/pdfjs/pdf.min.mjs';
-  let lib; // pdf.js module, loaded once
-  let doc = null; // { key, task, pdf }; pdf.js 6 frees a document through its loading task
+  let lib: PdfJs | undefined; // pdf.js module, loaded once
+  let doc: { key: string; task: PdfLoadingTask; pdf: PdfDocument } | null = null; // pdf.js 6 frees a document through its loading task
   let token = 0; // newest load wins
-  let rendered = new Set(); // page numbers drawn for the current document
-  let observer; // renders pages as they near the viewport
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping only, never read by the markup
+  let rendered = new Set<number>(); // page numbers drawn for the current document
+  let observer: IntersectionObserver | undefined; // renders pages as they near the viewport
   let current = 0; // the page last reported through onvisible (not reactive on purpose)
 
-  async function load(folderName, isSi) {
+  async function load(folderName: string, isSi: boolean): Promise<PdfDocument> {
     const key = folderName + (isSi ? '#si' : '');
     if (doc && doc.key === key) return doc.pdf;
-    if (doc) doc.task.destroy();
+    if (doc) void doc.task.destroy();
     doc = null;
     if (!lib) {
-      lib = await import(/* @vite-ignore */ PDFJS);
+      lib = (await import(/* @vite-ignore */ PDFJS)) as PdfJs;
       lib.GlobalWorkerOptions.workerSrc = '/pdfjs/pdf.worker.min.mjs';
     }
     const res = await fetch('/api/pdf/' + encodeURIComponent(folderName) + (isSi ? '?si=true' : ''));
     if (!res.ok) {
-      let msg = 'HTTP ' + res.status;
+      let msg = 'HTTP ' + String(res.status);
       try {
-        msg = (await res.json()).error || msg;
-      } catch {}
+        msg = ((await res.json()) as { error?: string }).error || msg;
+      } catch {
+        // not JSON: the HTTP status stays the message
+      }
       throw new Error(msg);
     }
     const data = new Uint8Array(await res.arrayBuffer());
@@ -48,10 +81,10 @@
     return pdf;
   }
 
-  async function draw(n, mine) {
+  async function draw(n: number, mine: number) {
     if (rendered.has(n) || !doc) return;
     rendered.add(n);
-    const box = wrap?.querySelector(`[data-page="${n}"]`);
+    const box = wrap?.querySelector<HTMLElement>(`[data-page="${String(n)}"]`);
     if (!box) return;
     try {
       const pg = await doc.pdf.getPage(n);
@@ -62,34 +95,38 @@
       canvas.height = viewport.height;
       await pg.render({ canvas, viewport }).promise;
       if (mine !== token) return;
-      box.style.aspectRatio = `${viewport.width} / ${viewport.height}`;
+      box.style.aspectRatio = `${String(viewport.width)} / ${String(viewport.height)}`;
       box.replaceChildren(canvas);
     } catch (e) {
       rendered.delete(n);
-      if (mine === token) box.textContent = `Cannot render page ${n}: ${e.message || e}`;
+      if (mine === token) box.textContent = `Cannot render page ${String(n)}: ${errorText(e)}`;
     }
   }
 
-  function scrollTo(n) {
-    const box = wrap?.querySelector(`[data-page="${n}"]`);
+  function scrollTo(n: number) {
+    const box = wrap?.querySelector<HTMLElement>(`[data-page="${String(n)}"]`);
     if (!box) return;
+    // The box was found inside `wrap`, so it is there.
+    const pane = wrap as HTMLDivElement;
     current = n;
     // Instant: a smooth scroll would report the pages it passes and pull `page` back.
-    wrap.scrollTop = box.offsetTop - wrap.offsetTop;
+    pane.scrollTop = box.offsetTop - pane.offsetTop;
   }
 
   // The page whose box crosses a line a third of the way down the pane.
   function onscroll() {
     if (!count) return;
-    const line = wrap.scrollTop + wrap.clientHeight / 3;
+    // Bound while mounted: scroll events come from it.
+    const pane = wrap as HTMLDivElement;
+    const line = pane.scrollTop + pane.clientHeight / 3;
     let n = 1;
-    for (const box of wrap.querySelectorAll('[data-page]')) {
-      if (box.offsetTop - wrap.offsetTop > line) break;
+    for (const box of pane.querySelectorAll<HTMLElement>('[data-page]')) {
+      if (box.offsetTop - pane.offsetTop > line) break;
       n = Number(box.dataset.page);
     }
     if (n !== current) {
       current = n;
-      status = `Page ${n} of ${count}`;
+      status = `Page ${String(n)} of ${String(count)}`;
       onvisible(n);
     }
   }
@@ -98,7 +135,7 @@
   $effect(() => () => {
     token++;
     observer?.disconnect();
-    if (doc) doc.task.destroy();
+    if (doc) void doc.task.destroy();
     doc = null;
   });
 
@@ -112,7 +149,7 @@
     count = 0;
     rendered = new Set();
     observer?.disconnect();
-    (async () => {
+    void (async () => {
       try {
         const pdf = await load(f, s);
         if (mine !== token) return;
@@ -125,18 +162,19 @@
         if (mine !== token) return;
         observer = new IntersectionObserver(
           (entries) => {
-            for (const e of entries) if (e.isIntersecting) draw(Number(e.target.dataset.page), mine);
+            for (const e of entries) if (e.isIntersecting) void draw(Number((e.target as HTMLElement).dataset.page), mine);
           },
           { root: wrap, rootMargin: '600px 0px' }
         );
-        for (const box of wrap.querySelectorAll('[data-page]')) observer.observe(box);
+        // Laid out by the tick above (this load is still the newest, so the view is mounted).
+        for (const box of (wrap as HTMLDivElement).querySelectorAll('[data-page]')) observer.observe(box);
         const want = untrack(() => page);
         const target = Math.min(Math.max(want, 1), count);
         scrollTo(target);
-        status = want > count ? `Page ${want} is past the end; showing page ${target} of ${count}` : `Page ${target} of ${count}`;
+        status = want > count ? `Page ${String(want)} is past the end; showing page ${String(target)} of ${String(count)}` : `Page ${String(target)} of ${String(count)}`;
         onvisible(target);
       } catch (e) {
-        if (mine === token) failure = String(e.message || e);
+        if (mine === token) failure = errorText(e);
       }
     })();
   });
@@ -155,7 +193,7 @@
   <small>{status}</small>
 {/if}
 <div class="wrap" class:hidden={!!failure} bind:this={wrap} {onscroll}>
-  {#each { length: count } as _, i}
+  {#each { length: count }, i (i)}
     <div class="pg" data-page={i + 1} style="aspect-ratio: 1 / {ratio}"></div>
   {/each}
 </div>

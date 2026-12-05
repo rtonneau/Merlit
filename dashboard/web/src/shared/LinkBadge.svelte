@@ -1,13 +1,21 @@
-<script>
+<script lang="ts">
+  import type { LinkState } from '../link/index.js';
+  import { errorMessage } from './errors.js';
+
   // The header's Dashboard link control: a badge when an agent has called recently, and a panel
   // with Pause / Resume and the activity list. The button is always there, so that Pause can be
   // reached before any agent calls. `link` is the state of src/link.
-  let { link, onpause, onresume } = $props();
+  interface Props {
+    link: LinkState;
+    onpause: () => Promise<void>;
+    onresume: () => Promise<void>;
+  }
+  let { link, onpause, onresume }: Props = $props();
 
   let open = $state(false);
   let busy = $state(false);
   let failed = $state('');
-  let box; // the button and its panel: a click outside closes the panel
+  let box: HTMLDivElement; // the button and its panel: a click outside closes the panel
 
   let label = $derived(link.paused ? 'Agent paused' : link.agentConnected ? 'Agent connected' : 'Agent link');
   let status = $derived(
@@ -24,7 +32,7 @@
         ? 'More recently used tabs hold the channels. This tab takes one when focused or when one is free; until then it refreshes every few seconds.'
         : 'This tab is not connected to the server; it retries by itself.',
   );
-  const colour = { ok: 'text-emerald-700 dark:text-emerald-400', refused: 'text-amber-700 dark:text-amber-400', failed: 'text-rose-700 dark:text-rose-400' };
+  const colour: Record<string, string> = { ok: 'text-emerald-700 dark:text-emerald-400', refused: 'text-amber-700 dark:text-amber-400', failed: 'text-rose-700 dark:text-rose-400' };
 
   async function toggle() {
     busy = true;
@@ -33,16 +41,16 @@
     try {
       await (pausing ? onpause() : onresume());
     } catch (e) {
-      failed = `${pausing ? 'Pause' : 'Resume'} failed: ${e.message ?? e}`;
+      failed = `${pausing ? 'Pause' : 'Resume'} failed: ${errorMessage(e)}`;
     }
     busy = false;
   }
 
-  function outside(e) {
-    if (open && !box.contains(e.target)) open = false;
+  function outside(e: PointerEvent) {
+    if (open && !box.contains(e.target as Node | null)) open = false;
   }
 
-  function escape(e) {
+  function escape(e: KeyboardEvent) {
     if (e.key === 'Escape') open = false;
   }
 </script>
@@ -86,7 +94,7 @@
         <p class="mt-1 text-slate-500 dark:text-slate-400">Nothing yet.</p>
       {:else}
         <ul class="mt-1 max-h-72 list-none pl-0 divide-y divide-slate-100 overflow-y-auto dark:divide-slate-800">
-          {#each link.activity as a}
+          {#each link.activity as a, i (i)}
             <li class="py-1.5">
               <div class="flex items-baseline gap-2">
                 <time class="font-mono text-xs text-slate-500 dark:text-slate-400" datetime={a.time} title={a.time}>{new Date(a.time).toLocaleTimeString()}</time>

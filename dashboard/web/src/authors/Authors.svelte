@@ -1,21 +1,107 @@
-<script>
+<script lang="ts">
   // The authors of the base (/api/authors: cards plus authors.toml): sortable list; a click on an author
   // opens the Library filtered by that author. Edit opens a side panel to change the details, rename,
   // merge or delete an entry and to fetch proposals from OpenAlex/Crossref; Fetch all reviews proposals
   // for every author. Nothing is committed.
   // Read-only (Mobile Dashboard): the list only, with the ORCID and affiliation columns (a card
   // per author below md); no Edit, panel, Fetch or Accept.
-  import { loadAuthorInfo } from './authorInfo.svelte.js';
-  import { readOnly } from './mode.js';
+  import { loadAuthorInfo } from '../authorInfo.svelte.js';
+  import { readOnly } from '../mode.js';
+  import { errorText } from '../shared/errors.js';
+  import type { LibraryFilter } from '../shared/types.js';
+  import type { Check, ViewControls, Views } from '../screen/index.js';
 
   // views: the registry of the agent's screen commands (src/screen; desktop only).
-  let { onfilter = () => {}, onopen = () => {}, views = null } = $props();
+  interface Props {
+    onfilter?: (filter: LibraryFilter) => void;
+    onopen?: (folder: string) => void;
+    views?: Views | null;
+  }
+  let { onfilter = () => {}, onopen = () => {}, views = null }: Props = $props();
 
-  let authors = $state([]); // [AuthorInfo]: { name, full_name, orcid, affiliation, email, used, count, papers, ... }
+  /** An author of `GET /api/authors` (src/authors.rs). */
+  interface Author {
+    name: string;
+    full_name?: string | null;
+    orcid?: string | null;
+    orcid_source?: string | null;
+    affiliation?: string | null;
+    affiliation_source?: string | null;
+    email?: string | null;
+    used: boolean;
+    count: number;
+    papers: { key: string; folder: string }[];
+  }
+
+  type Field = 'name' | 'full_name' | 'orcid' | 'affiliation' | 'email';
+  type Form = Record<Field, string>;
+  type SortCol = 'name' | 'full_name' | 'orcid' | 'affiliation' | 'count';
+
+  /** A proposal of a Fetch (tools/base/authors.py fetch). */
+  interface Proposal {
+    name: string;
+    field: string;
+    proposed: string;
+    source: string;
+    current?: string | null;
+    paper?: string | null;
+  }
+
+  /** A paper of a conflict: its key (an object with a key is read too). */
+  type PaperRef = string | { key?: string | null } | null;
+
+  /** One name with different ORCIDs on different papers. */
+  interface Conflict {
+    name: string;
+    orcids?: { orcid: string; source?: string | null; papers?: PaperRef[] | null }[] | null;
+  }
+
+  /** The review of a Fetch: scope null (all) or a name, and a tick per proposal. */
+  interface Review {
+    scope: string | null;
+    proposals: Proposal[];
+    conflicts: Conflict[];
+    errors: { doi: string; message: string }[];
+    checked: boolean[];
+  }
+
+  /** One field of a merge: both values and what the merge keeps. */
+  interface MergeField {
+    field: string;
+    from?: string | null;
+    into?: string | null;
+    result?: string | null;
+  }
+
+  /** The 409 `merge` object of a rename onto an existing name. */
+  interface MergePreview {
+    from: string;
+    into: string;
+    can_merge: boolean;
+    conflicts?: MergeField[] | null;
+    fields?: MergeField[] | null;
+    cards?: { key: string; folder: string }[] | null;
+  }
+
+  /** What a write answers: the new list, the entry it left (if any) and the cards it rewrote. */
+  interface Write {
+    authors: Author[];
+    author?: Author | null;
+    changed: string[];
+  }
+
+  /** The JSON of an answer, as far as the view reads it before telling which answer it is. */
+  interface Body {
+    error?: string;
+    merge?: MergePreview | null;
+    problems?: Partial<Record<string, string>> | null;
+  }
+
+  let authors = $state<Author[]>([]); // [AuthorInfo]: { name, full_name, orcid, affiliation, email, used, count, papers, ... }
   let loading = $state(true);
   let failure = $state('');
   let q = $state('');
-  let sortBy = $state('name'); // 'name' | 'full_name' | 'orcid' | 'affiliation' | 'count'
+  let sortBy = $state<SortCol>('name'); // 'name' | 'full_name' | 'orcid' | 'affiliation' | 'count'
   let sortDir = $state(1);
 
   let busy = $state(false);
@@ -23,49 +109,51 @@
   let error = $state(''); // a failure outside the panel (Fetch all, Accept of a Fetch all)
 
   // The panel
-  let editing = $state(null); // the name of the entry being edited, or null (panel closed)
-  let form = $state({ name: '', full_name: '', orcid: '', affiliation: '', email: '' });
-  let problems = $state({});
+  let editing = $state<string | null>(null); // the name of the entry being edited, or null (panel closed)
+  let form = $state<Form>({ name: '', full_name: '', orcid: '', affiliation: '', email: '' });
+  let problems = $state<Partial<Record<string, string>>>({});
   let panelErr = $state('');
-  let mergePreview = $state(null); // the 409 `merge` object awaiting confirmation
+  let mergePreview = $state<MergePreview | null>(null); // the 409 `merge` object awaiting confirmation
   let deleting = $state(false);
 
   // The review of a Fetch: { scope: null (all) | name, proposals, conflicts, errors, checked: [bool] }
-  let review = $state(null);
-  let fetching = $state(null); // null | 'all' | name
+  let review = $state<Review | null>(null);
+  let fetching = $state<string | null>(null); // null | 'all' | name
   let reviewErr = $state('');
 
-  const FIELDS = ['name', 'full_name', 'orcid', 'affiliation', 'email'];
+  const FIELDS: Field[] = ['name', 'full_name', 'orcid', 'affiliation', 'email'];
 
-  async function api(url, opts) {
+  async function api(url: string, opts?: RequestInit) {
     const r = await fetch(url, opts);
-    let data = null;
+    let data: unknown = null;
     try {
       data = await r.json();
-    } catch {}
-    return { status: r.status, ok: r.ok, data };
+    } catch {
+      // not JSON: the HTTP status says what went wrong
+    }
+    return { status: r.status, ok: r.ok, data: data as Body | null };
   }
 
-  const send = (method, url, body) =>
+  const send = (method: string, url: string, body?: object) =>
     api(url, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
 
-  const url = (name) => '/api/authors/' + encodeURIComponent(name);
+  const url = (name: string) => '/api/authors/' + encodeURIComponent(name);
 
   async function fetchAuthors() {
     const r = await api('/api/authors');
-    if (!r.ok) throw new Error((r.data && r.data.error) || 'HTTP ' + r.status);
-    return r.data.authors;
+    if (!r.ok) throw new Error((r.data && r.data.error) || 'HTTP ' + String(r.status));
+    return (r.data as { authors: Author[] }).authors;
   }
 
-  let firstLoad;
+  let firstLoad: Promise<unknown> | undefined;
   $effect(() => {
     firstLoad = fetchAuthors()
       .then((list) => (authors = list))
-      .catch((e) => (failure = String(e.message || e)))
+      .catch((e: unknown) => (failure = errorText(e)))
       .finally(() => (loading = false));
   });
 
-  function sortOn(col) {
+  function sortOn(col: SortCol) {
     if (sortBy === col) sortDir = -sortDir;
     else {
       sortBy = col;
@@ -73,7 +161,7 @@
     }
   }
 
-  const byText = (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true });
+  const byText = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true });
   let needle = $derived(q.trim().toLowerCase());
   let shown = $derived(
     authors.filter(
@@ -82,17 +170,18 @@
   );
   let sorted = $derived(
     [...shown].sort((a, b) => {
+      const col = sortBy;
       let c;
-      if (sortBy === 'count') c = (a.count - b.count) * sortDir;
-      else if (sortBy === 'name') c = byText(a.name, b.name) * sortDir;
-      else if (!a[sortBy] || !b[sortBy]) {
+      if (col === 'count') c = (a.count - b.count) * sortDir;
+      else if (col === 'name') c = byText(a.name, b.name) * sortDir;
+      else if (!a[col] || !b[col]) {
         // an unknown value sorts last, whatever the direction
-        c = a[sortBy] ? -1 : b[sortBy] ? 1 : 0;
-      } else c = byText(a[sortBy], b[sortBy]) * sortDir;
+        c = a[col] ? -1 : b[col] ? 1 : 0;
+      } else c = byText(a[col], b[col]) * sortDir;
       return c || byText(a.name, b.name);
     })
   );
-  const cols = [
+  const cols: [SortCol, string][] = [
     ['name', 'Author'],
     ['full_name', 'Full name'],
     ['orcid', 'ORCID'],
@@ -103,10 +192,11 @@
   let current = $derived(authors.find((a) => a.name === editing) ?? null);
   // Is the review on screen? Fetch all's shows at the top of the view, one author's in that panel only.
   let reviewShown = $derived(!!review && (review.scope === null || review.scope === current?.name));
-  const formOf = (a) => ({ name: a.name, full_name: a.full_name ?? '', orcid: a.orcid ?? '', affiliation: a.affiliation ?? '', email: a.email ?? '' });
-  let dirty = $derived(current ? FIELDS.some((f) => form[f].trim() !== (formOf(current)[f] ?? '')) : false);
+  const formOf = (a: Author): Form => ({ name: a.name, full_name: a.full_name ?? '', orcid: a.orcid ?? '', affiliation: a.affiliation ?? '', email: a.email ?? '' });
+  // formOf gives a string for every field.
+  let dirty = $derived(current ? FIELDS.some((f) => form[f].trim() !== formOf(current)[f]) : false);
 
-  function edit(a) {
+  function edit(a: Author) {
     editing = a.name;
     form = formOf(a);
     problems = {};
@@ -124,9 +214,9 @@
   }
 
   // Take a write's result: the new list, the panel on the entry the write returned.
-  function applyWrite(w, message) {
+  function applyWrite(w: Write, message: string) {
     authors = w.authors;
-    loadAuthorInfo();
+    void loadAuthorInfo();
     notice = message;
     if (w.author && editing) {
       editing = w.author.name;
@@ -137,8 +227,8 @@
   async function save(merge = false) {
     const a = current;
     if (!a) return;
-    const body = {};
-    for (const f of FIELDS) if (form[f].trim() !== (formOf(a)[f] ?? '')) body[f] = form[f].trim();
+    const body: Partial<Form> & { merge?: boolean } = {};
+    for (const f of FIELDS) if (form[f].trim() !== formOf(a)[f]) body[f] = form[f].trim();
     if (!Object.keys(body).length) return;
     if (merge) body.merge = true;
     busy = true;
@@ -148,18 +238,21 @@
     try {
       const r = await send('PUT', url(a.name), body);
       if (r.ok) {
-        const n = r.data.changed.length;
+        const w = r.data as unknown as Write;
+        const n = w.changed.length;
         mergePreview = null;
-        applyWrite(r.data, `Saved ${body.name ?? a.name}.` + (n ? ` ${n} card${n === 1 ? '' : 's'} rewritten.` : ''));
+        applyWrite(w, `Saved ${body.name ?? a.name}.` + (n ? ` ${String(n)} card${n === 1 ? '' : 's'} rewritten.` : ''));
       } else if (r.status === 409 && r.data?.merge) {
         mergePreview = r.data.merge;
-        panelErr = r.data.merge.can_merge ? '' : r.data.error;
+        // A 409 always carries its error.
+        panelErr = r.data.merge.can_merge ? '' : (r.data.error as string);
       } else if (r.status === 400 && r.data?.problems) {
         problems = r.data.problems;
-        panelErr = r.data.error;
-      } else panelErr = (r.data && r.data.error) || 'HTTP ' + r.status;
+        // A 400 always carries its error.
+        panelErr = r.data.error as string;
+      } else panelErr = (r.data && r.data.error) || 'HTTP ' + String(r.status);
     } catch (e) {
-      panelErr = String(e.message || e);
+      panelErr = errorText(e);
     } finally {
       busy = false;
     }
@@ -174,17 +267,17 @@
       const r = await send('DELETE', url(a.name));
       if (r.ok) {
         deleting = false;
-        applyWrite(r.data, `Removed ${a.name} from authors.toml.`);
-      } else panelErr = (r.data && r.data.error) || 'HTTP ' + r.status;
+        applyWrite(r.data as unknown as Write, `Removed ${a.name} from authors.toml.`);
+      } else panelErr = (r.data && r.data.error) || 'HTTP ' + String(r.status);
     } catch (e) {
-      panelErr = String(e.message || e);
+      panelErr = errorText(e);
     } finally {
       busy = false;
     }
   }
 
   // Fetch proposals for one author (name) or for all (null): OpenAlex and Crossref, a few seconds.
-  async function fetchProposals(name) {
+  async function fetchProposals(name: string | null) {
     fetching = name ?? 'all';
     review = null;
     reviewErr = '';
@@ -196,26 +289,29 @@
     try {
       const r = await send('POST', '/api/authors/fetch', name ? { author: name } : undefined);
       if (panelGone()) return;
-      if (!r.ok) throw new Error((r.data && r.data.error) || 'HTTP ' + r.status);
+      if (!r.ok) throw new Error((r.data && r.data.error) || 'HTTP ' + String(r.status));
+      const d = r.data as unknown as { proposals: Proposal[]; conflicts?: Conflict[] | null; errors?: Review['errors'] | null };
       review = {
         scope: name ?? null,
-        proposals: r.data.proposals,
-        conflicts: r.data.conflicts ?? [],
-        errors: r.data.errors ?? [],
-        checked: r.data.proposals.map(() => true),
+        proposals: d.proposals,
+        conflicts: d.conflicts ?? [],
+        errors: d.errors ?? [],
+        checked: d.proposals.map(() => true),
       };
     } catch (e) {
       if (panelGone()) return;
-      if (name) reviewErr = String(e.message || e);
-      else error = String(e.message || e);
+      if (name) reviewErr = errorText(e);
+      else error = errorText(e);
     } finally {
       fetching = null;
     }
   }
 
   async function accept() {
-    const rows = review.proposals
-      .filter((_, i) => review.checked[i])
+    // Accept shows inside the review.
+    const rv = review as Review;
+    const rows = rv.proposals
+      .filter((_, i) => rv.checked[i])
       .map((p) => ({ name: p.name, field: p.field, proposed: p.proposed, source: p.source }));
     if (!rows.length) return;
     busy = true;
@@ -223,38 +319,39 @@
     try {
       const r = await send('POST', '/api/authors/accept', { proposals: rows });
       if (!r.ok) {
-        const pr = r.data?.problems ? Object.entries(r.data.problems).map(([k, v]) => `${k}: ${v}`).join('\n') : '';
-        throw new Error(((r.data && r.data.error) || 'HTTP ' + r.status) + (pr ? '\n' + pr : ''));
+        const pr = r.data?.problems ? Object.entries(r.data.problems).map(([k, v]) => `${k}: ${String(v)}`).join('\n') : '';
+        throw new Error(((r.data && r.data.error) || 'HTTP ' + String(r.status)) + (pr ? '\n' + pr : ''));
       }
       review = null;
-      authors = r.data.authors;
-      loadAuthorInfo();
-      notice = `Accepted ${rows.length} proposal${rows.length === 1 ? '' : 's'}.`;
+      authors = (r.data as unknown as { authors: Author[] }).authors;
+      void loadAuthorInfo();
+      notice = `Accepted ${String(rows.length)} proposal${rows.length === 1 ? '' : 's'}.`;
       if (editing) {
         const cur = authors.find((a) => a.name === editing);
         if (cur) form = formOf(cur);
       }
     } catch (e) {
-      reviewErr = String(e.message || e);
+      reviewErr = errorText(e);
     } finally {
       busy = false;
     }
   }
 
-  const controls = {
-    ready: () => firstLoad,
+  const controls: ViewControls & { state(): Record<string, never> } = {
+    ready: () => firstLoad as Promise<void>,
     state: () => ({}),
     unsaved() {
       if (current && dirty) return `the author panel of ${current.name} has unsaved changes`;
       // A fetch and its proposals count only while there is a place on screen for them.
       const running = fetching === 'all' || (!!current && fetching === current.name);
-      if (running || (reviewShown && review.proposals.length)) {
+      // reviewShown holds only while there is a review.
+      if (running || (reviewShown && (review as Review).proposals.length)) {
         return 'an author fetch is running, or its proposals wait for Accept or Cancel';
       }
       return null;
     },
     // Loads the list again; the panel keeps what was typed in it.
-    async refresh(check) {
+    async refresh(check: Check) {
       const list = await fetchAuthors();
       check();
       const before = current;
@@ -278,21 +375,22 @@
         const was = formOf(before);
         const is = formOf(after);
         // Spaces alone are not an edit (Save trims): such a field follows a value that changed.
-        const follows = (f) => form[f] === was[f] || (form[f].trim() === was[f] && is[f] !== was[f]);
-        form = Object.fromEntries(FIELDS.map((f) => [f, follows(f) ? is[f] : form[f]]));
+        const follows = (f: Field) => form[f] === was[f] || (form[f].trim() === was[f] && is[f] !== was[f]);
+        form = Object.fromEntries(FIELDS.map((f) => [f, follows(f) ? is[f] : form[f]])) as Form;
       } else if (editing && !after) closePanel();
       authors = list;
       failure = '';
-      loadAuthorInfo();
+      void loadAuthorInfo();
     },
   };
   $effect(() => views?.register('authors', controls));
 
-  const papersText = (ps) => (ps ?? []).map((p) => p?.key ?? p).join(', ');
+  // eslint-disable-next-line @typescript-eslint/no-base-to-string -- authors.py sends keys (strings); the fallback is kept as it was
+  const papersText = (ps: PaperRef[] | null | undefined) => (ps ?? []).map((p) => (p as { key?: string | null } | null)?.key ?? p).join(', ');
   let nChecked = $derived(review ? review.checked.filter(Boolean).length : 0);
-  const labels = { name: 'Name', full_name: 'Full name', orcid: 'ORCID', affiliation: 'Affiliation', email: 'E-mail' };
+  const labels: Partial<Record<string, string>> = { name: 'Name', full_name: 'Full name', orcid: 'ORCID', affiliation: 'Affiliation', email: 'E-mail' };
 
-  function onkey(e) {
+  function onkey(e: KeyboardEvent) {
     if (e.key === 'Escape' && editing) closePanel();
   }
 </script>
@@ -306,7 +404,7 @@
         <div class="warn">
           <p class="font-medium">Conflicts (no proposal made for these)</p>
           <ul>
-            {#each review.conflicts as c}
+            {#each review.conflicts as c, i (i)}
               <li>
                 <code>{c.name}</code>:
                 {#if c.orcids}{c.orcids.map((o) => `${o.orcid} (${o.source ?? ''}${o.papers ? ': ' + papersText(o.papers) : ''})`).join(' / ')}{:else}{JSON.stringify(c)}{/if}
@@ -318,7 +416,7 @@
       {#if review.errors.length}
         <div class="err">
           <p class="font-medium">Errors</p>
-          <ul>{#each review.errors as e}<li><code>{e.doi}</code> {e.message}</li>{/each}</ul>
+          <ul>{#each review.errors as e, i (i)}<li><code>{e.doi}</code> {e.message}</li>{/each}</ul>
         </div>
       {/if}
       {#if review.proposals.length}
@@ -330,7 +428,7 @@
               </tr>
             </thead>
             <tbody>
-              {#each review.proposals as p, i}
+              {#each review.proposals as p, i (i)}
                 <tr>
                   <td><input type="checkbox" bind:checked={review.checked[i]} aria-label="Accept {p.field} of {p.name}" /></td>
                   <td class="whitespace-nowrap">{p.name}</td>
@@ -365,7 +463,7 @@
     <input type="search" class="{readOnly ? 'min-w-full sm:min-w-[20rem]' : 'min-w-[20rem]'} flex-1" placeholder="Filter by name, full name, ORCID or affiliation" aria-label="Filter authors" bind:value={q} />
     <small>{shown.length} of {authors.length} authors</small>
     {#if !readOnly}
-    <button class="btn" disabled={busy || fetching !== null} onclick={() => fetchProposals(null)}>
+    <button class="btn" disabled={busy || fetching !== null} onclick={() => { void fetchProposals(null); }}>
       {fetching === 'all' ? 'Fetching...' : 'Fetch all'}
     </button>
     {/if}
@@ -391,10 +489,10 @@
         value="{sortBy}:{sortDir}"
         onchange={(e) => {
           const [col, dir] = e.currentTarget.value.split(':');
-          sortBy = col;
+          sortBy = col as SortCol;
           sortDir = Number(dir) || 1;
         }}>
-        {#each cols as [col, label]}
+        {#each cols as [col, label], i (i)}
           <option value="{col}:1">{label} ▲</option>
           <option value="{col}:-1">{label} ▼</option>
         {/each}
@@ -408,7 +506,7 @@
               type="button"
               class="cursor-pointer font-medium hover:underline {a.used ? 'text-indigo-700 dark:text-indigo-300' : 'text-slate-500 dark:text-slate-400'}"
               title="Show the papers of {a.name} in the Library"
-              onclick={() => onfilter({ author: a.name })}>{a.name}</button>
+              onclick={() => { onfilter({ author: a.name }); }}>{a.name}</button>
             {#if !a.used}<span class="badge" title="In authors.toml, but no card has this author">unused</span>{/if}
             <small class="ml-auto tabular-nums">{a.count} paper{a.count === 1 ? '' : 's'}</small>
           </div>
@@ -422,7 +520,7 @@
           {#if a.papers.length}
             <div class="flex flex-wrap gap-x-2 text-sm">
               {#each a.papers as p (p.folder)}
-                <button type="button" class="cursor-pointer text-indigo-700 hover:underline dark:text-indigo-300" title="Open {p.folder}" onclick={() => onopen(p.folder)}>{p.key}</button>
+                <button type="button" class="cursor-pointer text-indigo-700 hover:underline dark:text-indigo-300" title="Open {p.folder}" onclick={() => { onopen(p.folder); }}>{p.key}</button>
               {/each}
             </div>
           {/if}
@@ -438,13 +536,13 @@
       <table>
         <thead>
           <tr>
-            {#each cols as [col, label]}
+            {#each cols as [col, label], i (i)}
               <th aria-sort={sortBy === col ? (sortDir > 0 ? 'ascending' : 'descending') : 'none'}>
                 <button
                   type="button"
                   class="inline-flex cursor-pointer items-center gap-1 uppercase tracking-wide hover:text-indigo-700 dark:hover:text-indigo-300"
                   title="Sort by {label}"
-                  onclick={() => sortOn(col)}>
+                  onclick={() => { sortOn(col); }}>
                   {label}<span class="w-3 text-[0.7em]">{sortBy === col ? (sortDir > 0 ? '▲' : '▼') : ''}</span>
                 </button>
               </th>
@@ -460,7 +558,7 @@
                   type="button"
                   class="cursor-pointer font-medium hover:underline {a.used ? 'text-indigo-700 dark:text-indigo-300' : 'text-slate-500 dark:text-slate-400'}"
                   title="Show the papers of {a.name} in the Library"
-                  onclick={() => onfilter({ author: a.name })}>{a.name}</button>
+                  onclick={() => { onfilter({ author: a.name }); }}>{a.name}</button>
                 {#if !a.used}<span class="badge ml-1" title="In authors.toml, but no card has this author">unused</span>{/if}
               </td>
               <td>{a.full_name ?? ''}</td>
@@ -471,7 +569,7 @@
               </td>
               <td title={a.affiliation_source ? 'source: ' + a.affiliation_source : undefined}>{a.affiliation ?? ''}</td>
               <td class="tabular-nums" title={a.papers.map((p) => p.key).join(', ')}>{a.count}</td>
-              {#if !readOnly}<td><button class="btn" onclick={() => edit(a)} aria-label="Edit {a.name}">Edit</button></td>{/if}
+              {#if !readOnly}<td><button class="btn" onclick={() => { edit(a); }} aria-label="Edit {a.name}">Edit</button></td>{/if}
             </tr>
           {:else}
             <tr><td colspan={readOnly ? 5 : 6}>No author matches.</td></tr>
@@ -492,9 +590,9 @@
           class="grid grid-cols-[6.5rem_1fr] items-start gap-x-3 gap-y-2 text-sm"
           onsubmit={(e) => {
             e.preventDefault();
-            save();
+            void save();
           }}>
-          {#each FIELDS as f}
+          {#each FIELDS as f, i (i)}
             <label for="a-{f}" class="block pt-1">{labels[f]}</label>
             <div class="flex flex-col">
               <input id="a-{f}" type="text" class="w-full" bind:value={form[f]} placeholder={f === 'orcid' ? '0000-0000-0000-0000' : ''} />
@@ -515,7 +613,7 @@
                 <table class="mt-2 text-xs">
                   <thead><tr><th>Field</th><th>From</th><th>Into</th><th>Result</th></tr></thead>
                   <tbody>
-                    {#each mergePreview.fields as m}
+                    {#each mergePreview.fields as m, i (i)}
                       <tr><td>{labels[m.field] ?? m.field}</td><td>{m.from ?? ''}</td><td>{m.into ?? ''}</td><td class="font-medium">{m.result ?? ''}</td></tr>
                     {/each}
                   </tbody>
@@ -527,11 +625,11 @@
                   {#each mergePreview.cards as c (c.folder)}<li><code>{c.key}</code></li>{/each}
                 </ul>
               {/if}
-              {#each mergePreview.conflicts ?? [] as c}
+              {#each mergePreview.conflicts ?? [] as c, i (i)}
                 <p class="err mt-2">Different {labels[c.field] ?? c.field}: {c.from} / {c.into}. They cannot be merged.</p>
               {/each}
               <div class="mt-2 flex gap-2">
-                <button type="button" class="btn btn-primary" disabled={busy || !mergePreview.can_merge} onclick={() => save(true)}>Merge</button>
+                <button type="button" class="btn btn-primary" disabled={busy || !mergePreview.can_merge} onclick={() => { void save(true); }}>Merge</button>
                 <button type="button" class="btn" onclick={() => (mergePreview = null)}>Cancel</button>
               </div>
             </div>
@@ -539,7 +637,7 @@
 
           <div class="col-span-2 flex flex-wrap gap-2">
             <button class="btn btn-primary" disabled={busy || !dirty}>{busy ? 'Saving...' : 'Save'}</button>
-            <button type="button" class="btn" disabled={busy || fetching !== null} onclick={() => fetchProposals(current.name)}>
+            <button type="button" class="btn" disabled={busy || fetching !== null} onclick={() => { void fetchProposals(current.name); }}>
               {fetching === current.name ? 'Fetching...' : 'Fetch'}
             </button>
             {#if !current.used}
@@ -572,7 +670,7 @@
           <ul class="max-h-56 overflow-auto">
             {#each current.papers as p (p.folder)}
               <li>
-                <button type="button" class="cursor-pointer text-indigo-700 hover:underline dark:text-indigo-300" title="Open {p.folder}" onclick={() => onopen(p.folder)}>{p.key}</button>
+                <button type="button" class="cursor-pointer text-indigo-700 hover:underline dark:text-indigo-300" title="Open {p.folder}" onclick={() => { onopen(p.folder); }}>{p.key}</button>
               </li>
             {/each}
           </ul>

@@ -1,33 +1,78 @@
-<script>
-  import { resultLines } from './taskResults.js';
+<script lang="ts">
+  import { resultLines, type TaskResult } from '../taskResults.js';
+  import { errorText } from '../shared/errors.js';
+  import type { Check, ViewControls, Views } from '../screen/index.js';
 
   // views: the registry of the agent's screen commands (src/screen; desktop only).
-  let { onchange = () => {}, views = null } = $props();
-  let tasks = $state([]);
-  let errors = $state([]);
-  let selection = $state([]); // task names, saved on the server at every tick
+  interface Props {
+    onchange?: () => unknown;
+    views?: Views | null;
+  }
+  let { onchange = () => {}, views = null }: Props = $props();
+
+  /** A task file of tasks/ (src/tasks.rs). */
+  interface Task {
+    name: string;
+    status: string;
+    paper: string;
+    ocr_pages?: number | null;
+    batch_running: string[];
+  }
+
+  /** `GET /api/tasks` (and the Selection a save returns). */
+  interface TasksResponse {
+    tasks: Task[];
+    errors: { name: string; error: string }[];
+    selection: string[];
+  }
+
+  /** `GET /api/tasks/log`: the last batch's log, or null. */
+  interface BatchLog {
+    file: string;
+    date: string;
+    text: string;
+    size: number;
+    truncated: boolean;
+  }
+
+  /** `POST /api/tasks/start`. */
+  interface Started {
+    tasks: string[];
+    commit?: string | null;
+    log: string;
+    warnings: string[];
+  }
+
+  let tasks = $state<Task[]>([]);
+  let errors = $state<TasksResponse['errors']>([]);
+  let selection = $state<string[]>([]); // task names, saved on the server at every tick
   let loading = $state(true);
   let failure = $state('');
   let saveError = $state('');
   let starting = $state(false);
   let startError = $state('');
-  let started = $state(null);
-  let ocrCap = $state(0);
-  let log = $state(null); // { file, date, text, size, truncated } or null
+  let started = $state<Started | null>(null);
+  // A number input: null while it is empty.
+  let ocrCap = $state<number | null>(0);
+  let log = $state<BatchLog | null>(null); // { file, date, text, size, truncated } or null
   let logFailure = $state('');
-  let logBox;
+  // Bound to the log's <pre>; read only after a load, outside any effect.
+  let logBox = $state<HTMLPreElement>();
   let making = $state(false);
-  let makeLines = $state([]);
+  let makeLines = $state<string[]>([]);
   let makeError = $state('');
 
-  async function api(url, opts) {
+  async function api<T>(url: string, opts?: RequestInit): Promise<T> {
     const r = await fetch(url, opts);
-    let data = null;
+    let data: unknown = null;
     try {
       data = await r.json();
-    } catch {}
-    if (!r.ok) throw new Error((data && data.error) || 'HTTP ' + r.status);
-    return data;
+    } catch {
+      // not JSON: the HTTP status says what went wrong
+    }
+    const body = data as { error?: string } | null;
+    if (!r.ok) throw new Error((body && body.error) || 'HTTP ' + String(r.status));
+    return data as T;
   }
 
   // The saves of the Selection started and still on their way: a list asked for around one may
@@ -39,26 +84,26 @@
     const sent = saves;
     const during = unanswered > 0;
     try {
-      const d = await api('/api/tasks');
+      const d = await api<TasksResponse>('/api/tasks');
       tasks = d.tasks;
       errors = d.errors;
       if (!during && saves === sent) selection = d.selection;
       failure = '';
     } catch (e) {
-      failure = String(e.message || e);
+      failure = errorText(e);
     } finally {
       loading = false;
     }
   }
 
-  async function saveSelection(next) {
+  async function saveSelection(next: string[]) {
     const before = selection;
     selection = next;
     saveError = '';
     saves++;
     unanswered++;
     try {
-      const d = await api('/api/tasks/selection', {
+      const d = await api<{ selection: string[] }>('/api/tasks/selection', {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ tasks: next }),
@@ -66,14 +111,14 @@
       selection = d.selection;
     } catch (e) {
       selection = before;
-      saveError = String(e.message || e);
+      saveError = errorText(e);
     } finally {
       unanswered--;
     }
   }
 
-  function toggle(name) {
-    saveSelection(selection.includes(name) ? selection.filter((n) => n !== name) : [...selection, name]);
+  function toggle(name: string) {
+    void saveSelection(selection.includes(name) ? selection.filter((n) => n !== name) : [...selection, name]);
   }
 
   async function makeFromIssues() {
@@ -81,12 +126,12 @@
     makeError = '';
     makeLines = [];
     try {
-      const d = await api('/api/tasks/from-issues', { method: 'POST' });
+      const d = await api<{ results?: TaskResult[] | null }>('/api/tasks/from-issues', { method: 'POST' });
       makeLines = resultLines(d.results);
       await load();
       onchange();
     } catch (e) {
-      makeError = String(e.message || e);
+      makeError = errorText(e);
     } finally {
       making = false;
     }
@@ -97,7 +142,7 @@
     startError = '';
     started = null;
     try {
-      started = await api('/api/tasks/start', {
+      started = await api<Started>('/api/tasks/start', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ ocr_cap: Number(ocrCap) || 0 }),
@@ -105,7 +150,7 @@
       await Promise.all([load(), loadLog()]);
       onchange();
     } catch (e) {
-      startError = String(e.message || e);
+      startError = errorText(e);
     } finally {
       starting = false;
     }
@@ -113,25 +158,27 @@
 
   async function loadLog() {
     try {
-      const d = await api('/api/tasks/log');
+      const d = await api<{ log: BatchLog | null }>('/api/tasks/log');
       const grew = !log || !d.log || d.log.text !== log.text;
       log = d.log;
       logFailure = '';
       if (grew && logBox) {
         // keep the newest lines in view
-        queueMicrotask(() => logBox && (logBox.scrollTop = logBox.scrollHeight));
+        queueMicrotask(() => {
+          if (logBox) logBox.scrollTop = logBox.scrollHeight;
+        });
       }
     } catch (e) {
-      logFailure = String(e.message || e);
+      logFailure = errorText(e);
     }
   }
 
-  let firstLoad;
-  const controls = {
-    ready: () => firstLoad,
+  let firstLoad: Promise<void> | undefined;
+  const controls: ViewControls & { state(): Record<string, never> } = {
+    ready: () => firstLoad as Promise<void>,
     state: () => ({}),
     // The Selection is saved at every tick; nothing here waits to be saved.
-    async refresh(check) {
+    async refresh(check: Check) {
       check();
       await Promise.all([load(), loadLog()]);
       if (failure) throw new Error('cannot load the tasks: ' + failure);
@@ -141,17 +188,21 @@
 
   $effect(() => {
     firstLoad = load();
-    loadLog();
+    void loadLog();
     fetch('/api/settings')
-      .then((r) => (r.ok ? r.json() : null))
+      .then((r) => (r.ok ? (r.json() as Promise<{ settings: { default_ocr_cap?: number | null } }>) : null))
       .then((d) => d && d.settings.default_ocr_cap != null && (ocrCap = d.settings.default_ocr_cap))
       .catch(() => {});
-    const timer = setInterval(loadLog, 2000);
-    return () => clearInterval(timer);
+    const timer = setInterval(() => {
+      void loadLog();
+    }, 2000);
+    return () => {
+      clearInterval(timer);
+    };
   });
 
   // The status of a task being run is written in the batch worktree, not in this checkout.
-  const isRunning = (t) => t.status === 'running' || t.batch_running.length > 0;
+  const isRunning = (t: Task) => t.status === 'running' || t.batch_running.length > 0;
 
   let chosen = $derived(tasks.filter((t) => selection.includes(t.name)));
   let ocrPages = $derived(chosen.reduce((n, t) => n + (t.ocr_pages ?? 0), 0));
@@ -167,7 +218,7 @@
       {#if errors.length}
         <div class="err">
           <strong>{errors.length} task file(s) could not be read:</strong>
-          <ul>{#each errors as e}<li><code>{e.name}</code>: {e.error}</li>{/each}</ul>
+          <ul>{#each errors as e, i (i)}<li><code>{e.name}</code>: {e.error}</li>{/each}</ul>
         </div>
       {/if}
       <table>
@@ -183,7 +234,7 @@
                   checked={selection.includes(t.name)}
                   disabled={isRunning(t) && !selection.includes(t.name)}
                   title={isRunning(t) ? 'running: cannot be queued again (untick it to start the others)' : ''}
-                  onchange={() => toggle(t.name)}
+                  onchange={() => { toggle(t.name); }}
                 />
               </td>
               <td><code>{t.name}</code></td>
@@ -208,7 +259,7 @@
         <small>Makes a task for each decided issue that has none, and adds them to the selection.</small>
       </div>
       {#if makeError}<p class="err">{makeError}</p>{/if}
-      {#each makeLines as line}<p class="ok">{line}</p>{/each}
+      {#each makeLines as line, i (i)}<p class="ok">{line}</p>{/each}
       {#if saveError}<p class="err">Cannot save the selection: {saveError}</p>{/if}
 
       <div class="start">
@@ -220,7 +271,7 @@
         </label>
         <small>
           Sets the selected tasks to queued, commits those files only, then runs the batch launcher in the background.
-          {#if ocrPages > ocrCap}
+          {#if ocrPages > (ocrCap as number)}
             Selected tasks declare {ocrPages} OCR pages: the launcher skips those that do not fit the cap (0 spends no Mistral credits).
           {/if}
         </small>
@@ -231,7 +282,7 @@
           Started {started.tasks.length} task(s){started.commit ? `, commit ${started.commit}` : ' (already queued and committed)'}.
           The batch keeps running if this server stops; its log is <code>{started.log}</code>.
         </p>
-        {#each started.warnings as w}<p class="warn">Warning: {w}</p>{/each}
+        {#each started.warnings as w, i (i)}<p class="warn">Warning: {w}</p>{/each}
       {/if}
     </section>
 

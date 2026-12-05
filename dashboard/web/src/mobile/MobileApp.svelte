@@ -9,10 +9,10 @@
   // A tag or author clicked in Tags, Authors or a paper filters the Library, and a paper link
   // opens that paper in the Library, as App.svelte does on the desktop.
   import { onMount } from 'svelte';
-  import Library from '../Library.svelte';
-  import Issues from '../Issues.svelte';
-  import Tags from '../Tags.svelte';
-  import Authors from '../Authors.svelte';
+  import { Library } from '../library/index.js';
+  import { Issues } from '../issues/index.js';
+  import { Tags } from '../tags/index.js';
+  import { Authors } from '../authors/index.js';
   import { loadTagInfo } from '../tagInfo.svelte.js';
   import SignIn from './SignIn.svelte';
   import { applyTheme } from '../theme.js';

@@ -1,30 +1,88 @@
-<script>
+<script lang="ts">
   import { untrack } from 'svelte';
+  import type { OneUse } from '../oneUse.js';
+  import type { Check, IngestControls, Views } from '../screen/index.js';
+  import { errorText } from '../shared/errors.js';
   // Add papers: scan for loose PDFs and supplements, upload PDFs, start an Ingest run on the
   // ticked rows, and follow its progress (status file polled while the run is live).
   // views: the registry of the agent's screen commands (src/screen; desktop only).
-  // reveal: bumped to open the panel; click: the user's click behind it (oneUse.js)
-  let { papers = [], reveal = 0, click = null, ondone, views = null } = $props();
+  // reveal: bumped to open the panel; click: the user's click behind it (oneUse.ts)
+  interface Props {
+    papers?: { folder: string; key: string }[];
+    reveal?: number;
+    click?: OneUse | null;
+    ondone?: () => unknown;
+    views?: Views | null;
+  }
+  let { papers = [], reveal = 0, click = null, ondone, views = null }: Props = $props();
+
+  /** A loose PDF or supplement the scan found (src/ingest.rs). */
+  interface ScanRow {
+    pdf: string;
+    name: string;
+    folder: string;
+    pages?: number | null;
+    mib: number;
+    usd?: number | null;
+    note: string;
+  }
+
+  /** `GET /api/ingest/scan`. */
+  interface Scan {
+    rate: number;
+    papers: ScanRow[];
+    supplements: ScanRow[];
+    backfill: string[];
+    budget: number;
+    expired?: string[] | null;
+    expire_warnings?: string[] | null;
+    error?: string;
+  }
+
+  /** One PDF of an Ingest run. */
+  interface RunEntry {
+    pdf: string;
+    state: string;
+    kind: string;
+    folder?: string | null;
+    target?: string | null;
+    step?: string | null;
+    error?: string | null;
+  }
+
+  /** `GET /api/ingest/status`. */
+  interface Status {
+    run?: {
+      entries?: RunEntry[] | null;
+      started: string;
+      log: string;
+      final?: { ok: boolean; output: string } | null;
+    } | null;
+    file?: string;
+    live: boolean;
+    log?: string | null;
+  }
 
   let open = $state(false);
-  let scan = $state(null); // { rate, papers, supplements, backfill, budget }
+  let scan = $state<Scan | null>(null); // { rate, papers, supplements, backfill, budget }
   let scanFailure = $state('');
   let scanning = $state(false);
-  let picked = $state({}); // pdf path -> true
+  let picked = $state<Partial<Record<string, boolean>>>({}); // pdf path -> true
   let target = $state(''); // '' = new paper, else a paper folder (upload as its supplement)
   let uploadMsg = $state('');
-  let uploadErrors = $state([]);
+  let uploadErrors = $state<{ name: string; error: string }[]>([]);
   let uploading = $state(false);
   let dragging = $state(false);
   let startErr = $state('');
   let starting = $state(false);
-  let status = $state(null); // { run, file, live, log }
-  let doneSeen = new Set();
+  let status = $state<Status | null>(null); // { run, file, live, log }
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping only, never read by the markup
+  let doneSeen = new Set<string>();
   let showLog = $state(false);
   let removing = $state(''); // the pdf being sent to the Recycle Bin
   let removeErr = $state('');
 
-  let lastScan; // the latest scan, which may still be on its way
+  let lastScan: Promise<string> | undefined; // the latest scan, which may still be on its way
   // expire: false for a scan the user did not ask for (it then removes no old upload).
   function rescan(expire = true) {
     lastScan = scanNow(expire);
@@ -32,19 +90,19 @@
   }
 
   // Returns why this scan failed, or ''.
-  async function scanNow(expire) {
+  async function scanNow(expire: boolean) {
     scanning = true;
     scanFailure = '';
     let failed = '';
     try {
       const r = await fetch('/api/ingest/scan' + (expire ? '' : '?expire=false'));
-      const d = await r.json();
-      if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+      const d = (await r.json()) as Scan;
+      if (!r.ok) throw new Error(d.error || 'HTTP ' + String(r.status));
       scan = d;
       const all = new Set([...d.papers, ...d.supplements].map((x) => x.pdf));
       picked = Object.fromEntries(Object.entries(picked).filter(([k, v]) => v && all.has(k)));
     } catch (e) {
-      failed = scanFailure = String(e.message || e);
+      failed = scanFailure = errorText(e);
     } finally {
       scanning = false;
     }
@@ -55,36 +113,42 @@
     try {
       const r = await fetch('/api/ingest/status');
       if (!r.ok) return;
-      const d = await r.json();
+      const d = (await r.json()) as Status;
       status = d;
       const done = (d.run?.entries ?? []).filter((e) => e.state === 'done').map((e) => e.pdf);
       if (done.some((p) => !doneSeen.has(p))) {
         done.forEach((p) => doneSeen.add(p));
         ondone?.();
       }
-    } catch {}
+    } catch {
+      // no status to show: the last one stays
+    }
   }
 
   // Poll every 3 s while a run is live; once on load to show the last run.
   $effect(() => {
-    refreshStatus().then(() => {
+    void refreshStatus().then(() => {
       for (const e of status?.run?.entries ?? []) if (e.state === 'done') doneSeen.add(e.pdf);
       if (status?.live) open = true;
     });
   });
   $effect(() => {
     if (!status?.live) return;
-    const t = setInterval(refreshStatus, 3000);
-    return () => clearInterval(t);
+    const t = setInterval(() => {
+      void refreshStatus();
+    }, 3000);
+    return () => {
+      clearInterval(t);
+    };
   });
   $effect(() => {
     // Only the scan the user's Add papers click asks for removes old uploads.
-    if (open && !scan && !scanning) rescan(click?.take() ?? false);
+    if (open && !scan && !scanning) void rescan(click?.take() ?? false);
   });
   // The Library's refresh: an open panel scans again and reads the run's status. The ticked rows
   // that are still there stay ticked.
-  const controls = {
-    async refresh(check) {
+  const controls: IngestControls = {
+    async refresh(check: Check) {
       if (!open) return;
       await lastScan; // a scan already on its way may predate what changed
       check();
@@ -96,7 +160,7 @@
   };
   $effect(() => views?.register('ingest', controls));
 
-  let panel;
+  let panel: HTMLDivElement | undefined;
   $effect(() => {
     if (!reveal) return;
     if (untrack(() => scan)) click?.take();
@@ -104,8 +168,8 @@
     panel?.scrollIntoView({ block: 'start' });
   });
 
-  async function upload(files) {
-    const pdfs = [...files];
+  async function upload(files: FileList | null | undefined) {
+    const pdfs = [...(files as FileList)];
     if (!pdfs.length) return;
     uploading = true;
     uploadMsg = '';
@@ -115,21 +179,21 @@
     for (const f of pdfs) form.append('file', f, f.name);
     try {
       const r = await fetch('/api/ingest/upload', { method: 'POST', body: form });
-      const d = await r.json();
-      if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+      const d = (await r.json()) as { errors: { name: string; error: string }[]; saved: string[]; error?: string };
+      if (!r.ok) throw new Error(d.error || 'HTTP ' + String(r.status));
       uploadErrors = d.errors;
-      uploadMsg = d.saved.length ? `Added ${d.saved.length} PDF(s)` : '';
+      uploadMsg = d.saved.length ? `Added ${String(d.saved.length)} PDF(s)` : '';
       for (const p of d.saved) picked[p] = true;
       await rescan();
     } catch (e) {
-      uploadErrors = [{ name: '', error: String(e.message || e) }];
+      uploadErrors = [{ name: '', error: errorText(e) }];
     } finally {
       uploading = false;
     }
   }
 
   // The bin of a row: the PDF goes to the OS Recycle Bin (restorable from Explorer).
-  async function remove(r) {
+  async function remove(r: ScanRow) {
     if (!confirm(`Move ${r.name} to the Recycle Bin? It is not converted yet, so this is its only copy here.`)) return;
     removing = r.pdf;
     removeErr = '';
@@ -139,12 +203,13 @@
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ pdf: r.pdf }),
       });
-      const d = await res.json();
-      if (!res.ok) throw new Error(d.error || 'HTTP ' + res.status);
+      const d = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(d.error || 'HTTP ' + String(res.status));
+      // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- the row's key in the tick map
       delete picked[r.pdf];
       await rescan();
     } catch (e) {
-      removeErr = `${r.name}: ${String(e.message || e)}`;
+      removeErr = `${r.name}: ${errorText(e)}`;
     } finally {
       removing = '';
     }
@@ -165,20 +230,20 @@
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ pdfs: chosen.map((r) => r.pdf) }),
       });
-      const d = await r.json();
-      if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+      const d = (await r.json()) as { warnings?: string[] | null; error?: string };
+      if (!r.ok) throw new Error(d.error || 'HTTP ' + String(r.status));
       if (d.warnings?.length) startErr = d.warnings.join('; ');
       picked = {};
       doneSeen = new Set();
       await refreshStatus();
     } catch (e) {
-      startErr = String(e.message || e);
+      startErr = errorText(e);
     } finally {
       starting = false;
     }
   }
 
-  const groups = [
+  const groups: [string, string][] = [
     ['processing', 'Processing'],
     ['queued', 'To come'],
     ['done', 'Done'],
@@ -186,7 +251,7 @@
     ['failed', 'Failed'],
     ['interrupted', 'Interrupted'],
   ];
-  const tone = {
+  const tone: Record<string, string> = {
     processing: 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900/50 dark:text-indigo-200',
     queued: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300',
     done: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200',
@@ -197,11 +262,11 @@
   let entries = $derived(status?.run?.entries ?? []);
   // PDFs of the live run: not removable (the server refuses them too).
   let busy = $derived(new Set(status?.live ? entries.filter((e) => e.state === 'queued' || e.state === 'processing').map((e) => e.pdf) : []));
-  let counts = $derived(Object.fromEntries(groups.map(([k]) => [k, entries.filter((e) => e.state === k).length])));
-  const short = (p) => p.split('/').pop();
+  let counts = $derived<Record<string, number>>(Object.fromEntries(groups.map(([k]) => [k, entries.filter((e) => e.state === k).length])));
+  const short = (p: string) => p.split('/').pop();
 </script>
 
-{#snippet table(title, list)}
+{#snippet table(title: string, list: ScanRow[])}
   {#if list.length}
     <h3 class="mt-3 mb-1 text-sm font-semibold text-slate-700 dark:text-slate-200">{title}</h3>
     <table class="w-full text-sm">
@@ -260,7 +325,7 @@
         <label class="btn cursor-pointer">
           {uploading ? 'Uploading...' : 'Choose PDFs...'}
           <input type="file" accept="application/pdf,.pdf" multiple class="hidden" disabled={uploading}
-            onchange={(e) => { upload(e.currentTarget.files); e.currentTarget.value = ''; }} />
+            onchange={(e) => { void upload(e.currentTarget.files); e.currentTarget.value = ''; }} />
         </label>
         {#if uploadMsg}<small class="text-emerald-700 dark:text-emerald-300">{uploadMsg}</small>{/if}
       </div>
@@ -270,10 +335,10 @@
         class="mt-3 rounded-lg border-2 border-dashed p-4 text-center text-sm {dragging ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/40' : 'border-slate-300 text-slate-500 dark:border-slate-700 dark:text-slate-400'}"
         ondragover={(e) => { e.preventDefault(); dragging = true; }}
         ondragleave={() => (dragging = false)}
-        ondrop={(e) => { e.preventDefault(); dragging = false; upload(e.dataTransfer.files); }}>
+        ondrop={(e) => { e.preventDefault(); dragging = false; void upload((e.dataTransfer as DataTransfer).files); }}>
         Drop PDFs here ({target ? 'supplement of the chosen paper' : 'new papers'})
       </div>
-      {#each uploadErrors as u}<p class="err mt-1">{u.name ? u.name + ': ' : ''}{u.error}</p>{/each}
+      {#each uploadErrors as u, i (i)}<p class="err mt-1">{u.name ? u.name + ': ' : ''}{u.error}</p>{/each}
 
       {#if scanFailure}
         <p class="err mt-3">Cannot scan: {scanFailure}</p>
@@ -284,7 +349,7 @@
         {#if scan.expired?.length}
           <p class="warn mt-3">Moved to the Recycle Bin (uploaded over 30 days ago, never converted): {scan.expired.map(short).join(', ')}</p>
         {/if}
-        {#each scan.expire_warnings ?? [] as w}<p class="err mt-2">{w}</p>{/each}
+        {#each scan.expire_warnings ?? [] as w, i (i)}<p class="err mt-2">{w}</p>{/each}
         {@render table('Loose papers', scan.papers)}
         {@render table('Supplements (converted into their paper folder)', scan.supplements)}
         {#if scan.backfill.length}
@@ -293,7 +358,7 @@
         {#if rows.length}
           <div class="mt-3 flex flex-wrap items-center gap-3 border-t border-slate-200 pt-3 dark:border-slate-700">
             <span class="text-sm">
-              {chosen.length} selected: {chosenPages} pages, about USD {chosenUsd.toFixed(2)} of OCR at USD {scan.rate} / 1000 pages{unknown ? ` (${unknown} with unknown page count)` : ''},
+              {chosen.length} selected: {chosenPages} pages, about USD {chosenUsd.toFixed(2)} of OCR at USD {scan.rate} / 1000 pages{unknown ? ` (${String(unknown)} with unknown page count)` : ''},
               plus at most USD {scan.budget} of agent per PDF (USD {(scan.budget * chosen.length).toFixed(2)} in all).
             </span>
             <button class="btn btn-primary ml-auto" disabled={!chosen.length || starting || status?.live} onclick={convert}
@@ -310,12 +375,12 @@
             <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-200">
               {status.live ? 'Ingest run in progress' : 'Last Ingest run'} <small class="font-normal">started {status.run.started}</small>
             </h3>
-            {#each groups as [k, label]}
+            {#each groups as [k, label], i (i)}
               {#if counts[k]}<span class="rounded-full px-2 text-xs {tone[k]}">{label} {counts[k]}</span>{/if}
             {/each}
             <button class="btn ml-auto" onclick={() => (showLog = !showLog)}>{showLog ? 'Hide log' : 'Show log'}</button>
           </div>
-          {#each groups as [k, label]}
+          {#each groups as [k, label], i (i)}
             {#if counts[k]}
               <h4 class="mt-2 text-xs font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400">{label}</h4>
               <ul class="list-none p-0">

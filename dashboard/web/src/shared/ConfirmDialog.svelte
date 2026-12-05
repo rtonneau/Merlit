@@ -1,4 +1,4 @@
-<script>
+<script lang="ts">
   // The panel of one Confirm request (ADR 0008): what the agent asks to run, and the user's
   // Reject / accept buttons. The rules of the accept are in src/confirm; the server runs nothing
   // without it (src/confirm.rs). Everything the agent wrote is shown as plain text, never as HTML.
@@ -9,18 +9,68 @@
   // `gone`: the server no longer has it waiting (src/link `onConfirmEnded`).
   // `accept(request, text)`, `reject(request)`, `read(id)`: the link module's. `onclose()`: dismiss.
   import { untrack } from 'svelte';
-  import { ARM_MS, MARGIN_MS, acceptGuard, acceptLabel, countdown, draftStats, outcome, size, statusClass, title, visible } from './confirm/index.js';
+  import { ARM_MS, MARGIN_MS, acceptGuard, acceptLabel, countdown, draftStats, outcome, size, statusClass, title, visible, type ConfirmRequest } from '../confirm/index.js';
+  import { errorMessage } from './errors.js';
 
-  let { request, gone = false, accept, reject, read, onclose } = $props();
+  interface Props {
+    request: ConfirmRequest;
+    gone?: boolean;
+    accept: (request: ConfirmRequest, text?: string) => Promise<ConfirmRequest>;
+    reject: (request: ConfirmRequest) => Promise<ConfirmRequest>;
+    read: (id: string) => Promise<ConfirmRequest>;
+    onclose: () => void;
+  }
+  let { request, gone = false, accept, reject, read, onclose }: Props = $props();
+
+  /** The issue a Ruling or a Done request shows. */
+  interface IssuePreview {
+    id?: string;
+    status?: string;
+    title?: string;
+    paper?: string;
+    body?: string;
+    decision?: string;
+  }
+
+  /** What the panel reads of a request's preview, for every action (src/confirm.rs previews). */
+  interface Preview {
+    // publish
+    branch?: string;
+    ahead?: number;
+    subject?: string;
+    files?: { change: string; path: string }[];
+    // ingest
+    pdfs?: { pdf: string; kind: string; target?: string; bytes: number }[];
+    budget?: number;
+    budgetTotal?: number;
+    // batch
+    from?: string;
+    head?: string;
+    tasks?: { name: string; paper: string; status: string; selected: boolean; runs: boolean; skip?: string; ocr_pages: number }[];
+    ocr_cap?: number;
+    ocr_pages?: number;
+    ocr_pages_total?: number;
+    // ruling, done
+    issue?: IssuePreview;
+    draft?: string;
+    // tag_rename, tag_remove, author_rename
+    tag?: string;
+    author?: string;
+    name?: string;
+    merge?: { from: string; into: string; fields?: { field: string; from?: string; into?: string; result?: string }[] };
+    cards?: { key?: string; folder: string }[];
+  }
 
   const shown = untrack(() => request);
   const guard = acceptGuard({ expiresAt: shown.expiresAt });
   const ruling = shown.action === 'ruling';
-  let text = $state(ruling ? (shown.preview?.draft ?? '') : '');
+  // The server's preview for this action: the fields above.
+  const preview = shown.preview as Preview | undefined;
+  let text = $state(ruling ? (preview?.draft ?? '') : '');
   // asking | sending (this tab's answer is on its way) | running (accepted; its end is awaited)
   // | ended
   let phase = $state('asking');
-  let ended = $state(null); // the request as it ended
+  let ended = $state<ConfirmRequest | null>(null); // the request as it ended
   let problem = $state(''); // why the last answer did not go through
   let now = $state(Date.now());
   let armed = $state(false);
@@ -28,7 +78,8 @@
   let late = $derived(now >= shown.expiresAt - MARGIN_MS);
   let result = $derived(outcome(ended));
   let canAccept = $derived(phase === 'asking' && armed && !late && (!ruling || text.trim() !== ''));
-  let p = $derived(shown.preview ?? {});
+  let p = $derived<Preview>(preview ?? {});
+  const noIssue: IssuePreview = {};
 
   $effect(() => {
     const tick = setInterval(() => {
@@ -40,7 +91,9 @@
       guard.rearm();
       armed = false;
     };
-    const visible = () => document.visibilityState === 'visible' && back();
+    const visible = () => {
+      if (document.visibilityState === 'visible') back();
+    };
     window.addEventListener('focus', back);
     document.addEventListener('visibilitychange', visible);
     return () => {
@@ -51,7 +104,7 @@
   });
 
   /** Waiting again for the user's answer, with why the last one did not go through. */
-  function askAgain(why) {
+  function askAgain(why: string) {
     problem = why;
     guard.failed();
     armed = false;
@@ -60,11 +113,11 @@
 
   /** Show where the request is, as the server has it: ended, running, or still waiting. */
   async function settle(why = '') {
-    let view = null;
+    let view: ConfirmRequest | null = null;
     try {
       view = await read(shown.id);
     } catch (e) {
-      why = why || String(e.message ?? e);
+      why = why || errorMessage(e);
     }
     if (view && view.state !== 'pending' && view.state !== 'running') {
       ended = view;
@@ -83,25 +136,30 @@
   // end): unless this tab's own answer is on its way, which brings the outcome itself.
   $effect(() => {
     const at = untrack(() => phase);
-    if (gone && (at === 'asking' || at === 'running')) settle();
+    if (gone && (at === 'asking' || at === 'running')) void settle();
   });
 
-  async function answer(send) {
+  async function answering(send: () => Promise<ConfirmRequest>) {
     phase = 'sending';
     problem = '';
     try {
       ended = await send();
       phase = 'ended';
     } catch (e) {
-      const why = String(e.message ?? e);
+      const why = errorMessage(e);
       // A text the server refuses: it still waits, for a text it takes.
-      if (e.status === 422) askAgain(why);
+      if ((e as { status?: number }).status === 422) askAgain(why);
       // It no longer waits, or the answer was lost: ask the server where it is.
       else await settle(why);
     }
   }
 
-  function onAccept(e) {
+  /** Send an answer; `answering` shows how it went, so nothing here waits for it. */
+  function answer(send: () => Promise<ConfirmRequest>) {
+    void answering(send);
+  }
+
+  function onAccept(e: MouseEvent) {
     if (!canAccept || !guard.click(e)) return;
     answer(() => accept(shown, ruling ? text : undefined));
   }
@@ -111,23 +169,25 @@
     answer(() => reject(shown));
   }
 
-  const kind = (pdf) => (pdf.kind === 'si' ? `supplement of ${v(pdf.target)}` : 'new paper');
-  const mergeFields = { full_name: 'Full name', orcid: 'ORCID', affiliation: 'Affiliation', email: 'E-mail' };
+  const kind = (pdf: { kind: string; target?: string }) => (pdf.kind === 'si' ? `supplement of ${v(pdf.target)}` : 'new paper');
+  const mergeFields: Partial<Record<string, string>> = { full_name: 'Full name', orcid: 'ORCID', affiliation: 'Affiliation', email: 'E-mail' };
   // Text from the agent or a file, as shown: hidden and control characters as their codes.
-  function v(t) {
+  function v(t: string | number | null | undefined) {
     return visible(t);
   }
-  function lines(t) {
+  function lines(t: string | number | null | undefined) {
     return visible(t, { multiline: true });
   }
 
   // The draft box grows with the text, so that all of it shows (the panel's body scrolls).
-  let box = $state(null);
+  let box = $state<HTMLTextAreaElement | null>(null);
   let stats = $derived(draftStats(text));
   $effect(() => {
+    // eslint-disable-next-line @typescript-eslint/no-meaningless-void-operator -- reads `text`, so that the effect runs again when it changes
     void text;
     if (!box) return;
     box.style.height = 'auto';
+    // eslint-disable-next-line @typescript-eslint/restrict-template-expressions -- a number of px; test/confirm.test.ts checks this line as written
     box.style.height = `${box.scrollHeight + 2}px`;
   });
 </script>
@@ -150,14 +210,14 @@
       {#if p.subject}<p class="mt-1">Commit message: <span class="font-medium">{v(p.subject)}</span></p>{/if}
       {#if p.files?.length}
         <ul class="mt-2 max-h-64 list-none overflow-y-auto rounded-md border border-slate-200 pl-0 font-mono text-xs dark:border-slate-700">
-          {#each p.files as f}
+          {#each p.files as f, i (i)}
             <li class="flex gap-2 px-2 py-0.5"><span class="w-14 shrink-0 text-slate-500">{v(f.change)}</span><span class="break-all">{v(f.path)}</span></li>
           {/each}
         </ul>
       {/if}
     {:else if shown.action === 'ingest'}
       <ul class="list-none space-y-1 pl-0">
-        {#each p.pdfs ?? [] as pdf}
+        {#each p.pdfs ?? [] as pdf, i (i)}
           <li class="flex gap-2"><code class="break-all">{v(pdf.pdf)}</code><span class="text-slate-500">{kind(pdf)}, {size(pdf.bytes)}</span></li>
         {/each}
       </ul>
@@ -170,7 +230,7 @@
       <table class="mt-2 w-full text-left">
         <thead class="text-slate-500"><tr><th>Task</th><th>Paper</th><th>Now</th><th>Why it runs</th><th class="text-right">OCR pages</th></tr></thead>
         <tbody>
-          {#each p.tasks ?? [] as t}
+          {#each p.tasks ?? [] as t, i (i)}
             <tr class={t.runs ? '' : 'text-slate-400'} data-batch-task={t.name}>
               <td><code>{v(t.name)}</code></td>
               <td>{v(t.paper)}</td>
@@ -187,7 +247,7 @@
         A skipped task stays queued; an invalid task file (one the base check rejects) spends no OCR page.
       </p>
     {:else if shown.action === 'ruling' || shown.action === 'done'}
-      {@const issue = p.issue ?? {}}
+      {@const issue = p.issue ?? noIssue}
       <p><span class="badge {statusClass(issue.status)}">{v(issue.status)}</span> <span class="font-medium"><bdi>{v(issue.title)}</bdi></span></p>
       <p class="mt-0.5 text-slate-500">issue <code>{v(issue.id)}</code>, paper <code>{v(issue.paper)}</code></p>
       <pre class="text mt-2 max-h-none">{lines(issue.body)}</pre>
@@ -201,7 +261,7 @@
           bind:value={text}
           disabled={phase !== 'asking'}></textarea>
         <p class="text-xs text-slate-500" data-draft-stats>
-          {stats.lines} line(s), {stats.chars} character(s){stats.blank ? `, ${stats.blank} of the lines blank` : ''}; all of it is shown above.
+          {stats.lines} line(s), {stats.chars} character(s){stats.blank ? `, ${String(stats.blank)} of the lines blank` : ''}; all of it is shown above.
           Saved as your ruling, with this text as you leave it. The issue becomes decided; nothing is committed.
         </p>
       {:else}
@@ -223,7 +283,7 @@
         <table class="mt-2 w-full text-left text-xs">
           <thead class="text-slate-500"><tr><th></th><th>{v(p.merge.from)}</th><th>{v(p.merge.into)}</th><th>Kept</th></tr></thead>
           <tbody>
-            {#each p.merge.fields ?? [] as m}
+            {#each p.merge.fields ?? [] as m, i (i)}
               <tr><td class="text-slate-500">{mergeFields[m.field] ?? v(m.field)}</td><td>{v(m.from)}</td><td>{v(m.into)}</td><td class="font-medium">{v(m.result)}</td></tr>
             {/each}
           </tbody>
@@ -232,7 +292,7 @@
       <p class="mt-2">{(p.cards ?? []).length} card(s) change{shown.action === 'tag_remove' ? ' (the tag is taken off them)' : ''}:</p>
       {#if (p.cards ?? []).length}
         <ul class="mt-1 max-h-48 list-none overflow-y-auto rounded-md border border-slate-200 pl-0 text-xs dark:border-slate-700">
-          {#each p.cards as c}<li class="px-2 py-0.5"><code>{v(c.key || c.folder)}</code> <span class="text-slate-500">{v(c.folder)}</span></li>{/each}
+          {#each p.cards as c, i (i)}<li class="px-2 py-0.5"><code>{v(c.key || c.folder)}</code> <span class="text-slate-500">{v(c.folder)}</span></li>{/each}
         </ul>
       {/if}
       <p class="mt-2 text-xs text-slate-500">INDEX.md and library.bib are rebuilt; nothing is committed.</p>
@@ -253,8 +313,12 @@
           class="btn btn-primary"
           data-accept
           disabled={!canAccept}
-          onpointerdown={(e) => guard.press(e)}
-          onpointercancel={() => guard.cancel()}
+          onpointerdown={(e) => {
+            guard.press(e);
+          }}
+          onpointercancel={() => {
+            guard.cancel();
+          }}
           onclick={onAccept}>{acceptLabel(shown)}</button>
         <button type="button" class="btn" data-reject disabled={phase !== 'asking' || !armed} onclick={onReject}>Reject</button>
         <span class="ml-auto text-xs text-slate-500">

@@ -83,9 +83,12 @@ export interface LibraryFilters {
 /** One hit of a full-text search, as the server sends it. */
 export interface SearchHit {
   file: string;
-  paper: string;
+  /** Null for a note (src/search.rs `Hit`). */
+  paper: string | null;
   kind: string;
   page: number | null;
+  /** Byte offset of the match in the file. */
+  offset: number;
   before: string;
   matched: string;
   after: string;
@@ -116,7 +119,9 @@ export interface IssuesControls extends ViewControls {
   open(id: string, list: IssuesList, check: Check): Promise<void>;
 }
 
-export interface IngestControls extends ViewControls {
+/** The Add papers panel: refreshed with the Library, never waited on by itself (no `ready`). */
+export interface IngestControls extends Omit<ViewControls, 'ready'> {
+  ready?(): Promise<void>;
   status?(): Promise<unknown>;
 }
 
@@ -204,7 +209,7 @@ export interface Views {
 
 /** The controls of the mounted views, by name. */
 export function createViews(): Views {
-  const mounted = new Map<string, ViewControls>();
+  const mounted = new Map<string, ViewRegistry[keyof ViewRegistry]>();
   return {
     /** Returns the function that takes them out again. */
     register(name, controls) {
@@ -294,7 +299,7 @@ export function createScreen({
   }
 
   /** The controls of a view that must be mounted, once its data is there. */
-  async function ready<N extends keyof ViewRegistry>(name: N): Promise<ViewRegistry[N]> {
+  async function ready<N extends Exclude<keyof ViewRegistry, 'ingest'>>(name: N): Promise<ViewRegistry[N]> {
     const controls = views.get(name);
     if (!controls) throw moved();
     await controls.ready();

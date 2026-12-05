@@ -1,17 +1,107 @@
-<script>
-  import { applyTheme } from './theme.js';
+<script lang="ts">
+  import { applyTheme } from '../theme.js';
+  import { errorText } from '../shared/errors.js';
+  import type { Check, ViewControls, Views } from '../screen/index.js';
   // This desktop's machine settings, env/<MACHINE>/settings.toml (ADR 0002).
   // views: the registry of the agent's screen commands (src/screen; desktop only).
-  let { views = null } = $props();
-  let view = $state(null); // { machine, file, settings, problems, default_pdfcraft }
+  interface Props {
+    views?: Views | null;
+  }
+  let { views = null }: Props = $props();
+
+  /** A PDF viewer of the "Open with" menu. */
+  interface Viewer {
+    name: string;
+    exe: string;
+  }
+
+  /** The machine settings as saved (src/settings.rs); an unset value may be absent. */
+  interface Settings {
+    pdf_store?: string | null;
+    pdfcraft_exe?: string | null;
+    default_ocr_cap?: number | null;
+    ingest_budget_usd?: number | null;
+    theme?: string | null;
+    viewers?: Viewer[] | null;
+  }
+
+  /** `GET /api/settings`. */
+  interface SettingsView {
+    machine: string;
+    file: string;
+    settings: Settings;
+    problems: Partial<Record<string, string>>;
+    default_pdfcraft: string;
+  }
+
+  /** What `PUT /api/settings` answers: the view, or an error with the problems. */
+  type SaveAnswer = Omit<SettingsView, 'settings' | 'problems'> & {
+    settings?: Settings;
+    problems?: Partial<Record<string, string>>;
+    error?: string;
+  };
+
+  /** An API key's state (tools/base/apikeys.py status); never its value. */
+  interface KeyInfo {
+    label: string;
+    env: string;
+    set: boolean;
+    source?: string | null;
+  }
+  type KeyMap = Partial<Record<string, KeyInfo>>;
+
+  /** The Crossref access (tools/base/crossref.py, Access.status). */
+  interface Crossref {
+    mode: string;
+    label: string;
+    mailto?: string | null;
+    mailto_source?: string | null;
+    mailto_env: string;
+    key_set: boolean;
+    key_source?: string | null;
+    key_env: string;
+    warnings?: string[] | null;
+  }
+
+  /** The Crossref connection test (crossref.py, Client.test). */
+  interface CrossrefTest {
+    ok: boolean;
+    message: string;
+    status?: number | null;
+    rate_limit?: string | null;
+    interval?: string | null;
+    concurrency?: string | null;
+  }
+
+  /** The OpenAlex connection test (tools/base/openalex.py). */
+  interface OpenAlexTest {
+    ok: boolean;
+    state: string;
+    message: string;
+  }
+
+  /** The form; a number input holds null while it is empty. */
+  interface Form {
+    pdf_store: string;
+    pdfcraft_exe: string;
+    default_ocr_cap: number | null;
+    ingest_budget_usd: number | null;
+    theme: string;
+    viewers: Viewer[];
+  }
+
+  // A rejection reason as text: its message, else the reason itself.
+  const reasonText = (r: unknown) => String((r as { message?: unknown } | null | undefined)?.message || r);
+
+  let view = $state<SettingsView | null>(null); // { machine, file, settings, problems, default_pdfcraft }
   let filled = ''; // the form as last filled from the server, to tell what is typed and not saved
-  let form = $state({ pdf_store: '', pdfcraft_exe: '', default_ocr_cap: 0, ingest_budget_usd: 3, theme: 'system', viewers: [] });
+  let form = $state<Form>({ pdf_store: '', pdfcraft_exe: '', default_ocr_cap: 0, ingest_budget_usd: 3, theme: 'system', viewers: [] });
   let failure = $state('');
   let saving = $state(false);
   let saveError = $state('');
   let saved = $state(false);
 
-  function fill(v) {
+  function fill(v: SettingsView) {
     view = v;
     form = {
       pdf_store: v.settings.pdf_store ?? '',
@@ -24,55 +114,56 @@
     filled = JSON.stringify(form);
   }
 
-  let firstLoad;
+  let firstLoad: Promise<unknown> | undefined;
   $effect(() => {
     firstLoad = fetch('/api/settings')
       .then(async (r) => {
-        const d = await r.json();
-        if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+        const d = (await r.json()) as SettingsView & { error?: string };
+        if (!r.ok) throw new Error(d.error || 'HTTP ' + String(r.status));
         fill(d);
       })
-      .catch((e) => (failure = String(e.message || e)));
+      .catch((e: unknown) => (failure = errorText(e)));
   });
 
   // API keys (ADR 0005): kept in the OS keyring by tools/base/apikeys.py; the server never sends a value.
-  let keys = $state(null); // { name: { label, env, set, source } }
+  let keys = $state<KeyMap | null>(null); // { name: { label, env, set, source } }
   let keysFailure = $state('');
-  let keyInput = $state({});
+  let keyInput = $state<Partial<Record<string, string>>>({});
   let keyBusy = $state('');
-  let keyError = $state({});
+  let keyError = $state<Partial<Record<string, string>>>({});
 
-  async function keyCall(method, url, body) {
+  async function keyCall<T>(method: string, url: string, body?: object): Promise<T> {
     const r = await fetch(url, body === undefined ? { method } : {
       method,
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
     });
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+    const d = (await r.json()) as T & { error?: string };
+    if (!r.ok) throw new Error(d.error || 'HTTP ' + String(r.status));
     return d;
   }
 
   $effect(() => {
-    keyCall('GET', '/api/keys')
+    keyCall<KeyMap>('GET', '/api/keys')
       .then((d) => (keys = d))
-      .catch((e) => (keysFailure = String(e.message || e)));
+      .catch((e: unknown) => (keysFailure = errorText(e)));
   });
 
-  async function changeKey(name, clear) {
-    if (clear && !confirm(`Remove the ${keys[name].label} from the OS keyring?`)) return;
+  // Called from a key's field, which shows only for a key of the list.
+  async function changeKey(name: string, clear: boolean) {
+    if (clear && !confirm(`Remove the ${((keys as KeyMap)[name] as KeyInfo).label} from the OS keyring?`)) return;
     keyBusy = name;
     keyError = { ...keyError, [name]: '' };
     try {
       const d = clear
-        ? await keyCall('DELETE', `/api/keys/${name}`)
-        : await keyCall('PUT', `/api/keys/${name}`, { value: keyInput[name] ?? '' });
+        ? await keyCall<KeyInfo>('DELETE', `/api/keys/${name}`)
+        : await keyCall<KeyInfo>('PUT', `/api/keys/${name}`, { value: keyInput[name] ?? '' });
       keys = { ...keys, [name]: d };
       keyInput = { ...keyInput, [name]: '' };
       if (name === 'crossref') loadCrossref(); // the key decides the Crossref pool
       if (name === 'openalex') oaReport = null; // the last test no longer describes the key
     } catch (e) {
-      keyError = { ...keyError, [name]: String(e.message || e) };
+      keyError = { ...keyError, [name]: errorText(e) };
     } finally {
       keyBusy = '';
     }
@@ -80,52 +171,53 @@
 
   // Crossref access (tools/base/crossref.py): the pool is Metadata Plus with the API key, else Polite with a
   // Contact e-mail (crossref_mailto in the machine settings, ADR 0006), else Public.
-  const POOL_TEXT = {
+  const POOL_TEXT: Partial<Record<string, string>> = {
     plus: 'Metadata Plus: the paid API key is sent with each request.',
     polite: 'Polite: the Contact e-mail is sent with each request (free, no account).',
     public: 'Public: no e-mail, no key. Set a Contact e-mail for the free Polite pool.',
   };
-  let crossref = $state(null); // { mode, label, mailto, mailto_source, mailto_env, key_set, key_source, key_env, warnings }
+  let crossref = $state<Crossref | null>(null); // { mode, label, mailto, mailto_source, mailto_env, key_set, key_source, key_env, warnings }
   let crossrefFailure = $state('');
   let mailtoInput = $state('');
   let mailtoBusy = $state(false);
   let mailtoError = $state('');
   let testBusy = $state(false);
-  let testReport = $state(null); // { ok, mode, label, pool, status, rate_limit, interval, concurrency, key_rejected, message }
+  let testReport = $state<CrossrefTest | null>(null); // { ok, mode, label, pool, status, rate_limit, interval, concurrency, key_rejected, message }
   let testError = $state('');
 
-  function showCrossref(d) {
+  function showCrossref(d: Crossref) {
     crossref = d;
-    mailtoInput = d.mailto_source === 'settings' ? d.mailto : '';
+    // The settings are the source only when they hold an e-mail.
+    mailtoInput = d.mailto_source === 'settings' ? (d.mailto as string) : '';
   }
 
   function loadCrossref() {
     crossrefFailure = '';
-    keyCall('GET', '/api/crossref')
+    keyCall<Crossref>('GET', '/api/crossref')
       .then(showCrossref)
-      .catch((e) => (crossrefFailure = String(e.message || e)));
+      .catch((e: unknown) => (crossrefFailure = errorText(e)));
   }
 
   $effect(() => {
     loadCrossref();
   });
 
-  async function saveMailto(clear) {
+  async function saveMailto(clear: boolean) {
     if (clear && !confirm('Remove the Contact e-mail? Crossref is then asked through its Public pool.')) return;
     mailtoBusy = true;
     mailtoError = '';
     testReport = null;
     try {
-      showCrossref(await keyCall('PUT', '/api/crossref/mailto', { value: clear ? '' : mailtoInput }));
+      showCrossref(await keyCall<Crossref>('PUT', '/api/crossref/mailto', { value: clear ? '' : mailtoInput }));
     } catch (e) {
-      mailtoError = String(e.message || e);
+      mailtoError = errorText(e);
     } finally {
       mailtoBusy = false;
     }
   }
 
   // OpenAlex (tools/base/openalex.py): whether the API key is set and accepted.
-  let oaReport = $state(null); // { ok, state, key_set, key_source, status, budget_usd, remaining_usd, resets_at, message }
+  let oaReport = $state<OpenAlexTest | null>(null); // { ok, state, key_set, key_source, status, budget_usd, remaining_usd, resets_at, message }
   let oaError = $state('');
 
   // Test connection: one request to each service, side by side; one failing does not hide the other.
@@ -136,13 +228,13 @@
     oaError = '';
     oaReport = null;
     const [cr, oa] = await Promise.allSettled([
-      keyCall('POST', '/api/crossref/test'),
-      keyCall('POST', '/api/openalex/test'),
+      keyCall<CrossrefTest>('POST', '/api/crossref/test'),
+      keyCall<OpenAlexTest>('POST', '/api/openalex/test'),
     ]);
     if (cr.status === 'fulfilled') testReport = cr.value;
-    else testError = String(cr.reason?.message || cr.reason);
+    else testError = reasonText(cr.reason);
     if (oa.status === 'fulfilled') oaReport = oa.value;
-    else oaError = String(oa.reason?.message || oa.reason);
+    else oaError = reasonText(oa.reason);
     testBusy = false;
   }
 
@@ -163,16 +255,18 @@
           viewers: form.viewers,
         }),
       });
-      const d = await r.json();
+      const d = (await r.json()) as SaveAnswer;
       if (!r.ok) {
-        if (d.problems) view = { ...view, problems: d.problems };
-        throw new Error(d.error || 'HTTP ' + r.status);
+        // Save shows once the settings have loaded.
+        if (d.problems) view = { ...(view as SettingsView), problems: d.problems };
+        throw new Error(d.error || 'HTTP ' + String(r.status));
       }
-      fill(d);
+      // A saved answer is the full view.
+      fill(d as SettingsView);
       applyTheme(d.settings?.theme);
       saved = true;
     } catch (e) {
-      saveError = String(e.message || e);
+      saveError = errorText(e);
     } finally {
       saving = false;
     }
@@ -191,12 +285,12 @@
     );
   }
 
-  const controls = {
-    ready: () => firstLoad,
+  const controls: ViewControls & { state(): Record<string, never> } = {
+    ready: () => firstLoad as Promise<void>,
     state: () => ({}),
     unsaved: () => (typedAndNotSaved() ? 'the Settings view has unsaved input' : null),
     // Loads the settings again, unless something typed here is not saved.
-    async refresh(check) {
+    async refresh(check: Check) {
       const keepInput = () => {
         check();
         if (typedAndNotSaved()) {
@@ -206,9 +300,9 @@
       };
       keepInput();
       const [s, k, c] = await Promise.allSettled([
-        keyCall('GET', '/api/settings'),
-        keyCall('GET', '/api/keys'),
-        keyCall('GET', '/api/crossref'),
+        keyCall<SettingsView>('GET', '/api/settings'),
+        keyCall<KeyMap>('GET', '/api/keys'),
+        keyCall<Crossref>('GET', '/api/crossref'),
       ]);
       if (s.status === 'rejected') throw s.reason;
       keepInput();
@@ -242,7 +336,7 @@
         <div class="flex gap-2">
           <input type="text" class="w-full font-mono" bind:value={form.pdfcraft_exe} placeholder={view.default_pdfcraft} />
           {#if !form.pdfcraft_exe}
-            <button class="btn shrink-0" onclick={() => (form.pdfcraft_exe = view.default_pdfcraft)}>Use default</button>
+            <button class="btn shrink-0" onclick={() => (form.pdfcraft_exe = (view as SettingsView).default_pdfcraft)}>Use default</button>
           {/if}
         </div>
         {#if view.problems.pdfcraft_exe}<p class="err">{view.problems.pdfcraft_exe}</p>{/if}
@@ -250,7 +344,7 @@
       <div class="flex flex-col gap-1.5">
         <span class="font-medium text-slate-800 dark:text-slate-100">Other PDF viewers</span>
         <small>Listed in the paper view's "Open with" menu, next to PdfCraft and the system default.</small>
-        {#each form.viewers as v, i}
+        {#each form.viewers as v, i (i)}
           <div class="flex gap-2">
             <input type="text" class="w-40" bind:value={v.name} placeholder="name, e.g. Acrobat" />
             <input type="text" class="w-full font-mono" bind:value={v.exe} placeholder="C:\Program Files\Adobe\Acrobat DC\Acrobat\Acrobat.exe" />
@@ -289,8 +383,8 @@
     </div>
   </div>
 
-  {#snippet keyField(name, label)}
-    {@const k = keys[name]}
+  {#snippet keyField(name: string, label?: string)}
+    {@const k = (keys as KeyMap)[name] as KeyInfo}
     <div class="flex flex-col gap-1.5">
       <span class="font-medium text-slate-800 dark:text-slate-100">
         {label ?? k.label}
@@ -304,9 +398,9 @@
           <input type="password" class="w-full font-mono" autocomplete="off" bind:value={keyInput[name]}
             placeholder={k.set ? 'paste a new key to replace it' : 'paste the key'} />
           <button class="btn shrink-0" disabled={keyBusy === name || !(keyInput[name] ?? '').trim()}
-            onclick={() => changeKey(name, false)}>{k.set ? 'Replace' : 'Save'}</button>
+            onclick={() => { void changeKey(name, false); }}>{k.set ? 'Replace' : 'Save'}</button>
           {#if k.set}
-            <button class="btn shrink-0" disabled={keyBusy === name} onclick={() => changeKey(name, true)}>Clear</button>
+            <button class="btn shrink-0" disabled={keyBusy === name} onclick={() => { void changeKey(name, true); }}>Clear</button>
           {/if}
         </div>
       {/if}
@@ -348,7 +442,7 @@
             <p class="err">Cannot load the Crossref access: {crossrefFailure}</p>
           {:else if crossref}
             <p class="m-0 text-sm text-slate-600 dark:text-slate-300">In use: {POOL_TEXT[crossref.mode]}</p>
-            {#each crossref.warnings ?? [] as w}<p class="err">{w}</p>{/each}
+            {#each crossref.warnings ?? [] as w, i (i)}<p class="err">{w}</p>{/each}
             <div class="flex flex-col gap-1.5">
               <span class="font-medium text-slate-800 dark:text-slate-100">
                 Contact e-mail
@@ -365,9 +459,9 @@
                   <input type="email" class="w-full" autocomplete="email" bind:value={mailtoInput} placeholder="you@example.org" />
                   <button class="btn shrink-0"
                     disabled={mailtoBusy || !mailtoInput.trim() || mailtoInput.trim() === (crossref.mailto ?? '')}
-                    onclick={() => saveMailto(false)}>Save</button>
+                    onclick={() => { void saveMailto(false); }}>Save</button>
                   {#if crossref.mailto}
-                    <button class="btn shrink-0" disabled={mailtoBusy} onclick={() => saveMailto(true)}>Clear</button>
+                    <button class="btn shrink-0" disabled={mailtoBusy} onclick={() => { void saveMailto(true); }}>Clear</button>
                   {/if}
                 </div>
                 <small>Saved as <code>crossref_mailto</code> in <code>{view.file}</code> (tracked; ADR 0006): it is not a secret.</small>
@@ -393,7 +487,7 @@
             {#if testReport.rate_limit || testReport.concurrency}
               <small>
                 Rate limit {testReport.rate_limit ?? '?'} requests per {testReport.interval ?? '?'},
-                {testReport.concurrency ?? '?'} at a time{testReport.status && testReport.status !== 200 ? ` (HTTP ${testReport.status})` : ''}.
+                {testReport.concurrency ?? '?'} at a time{testReport.status && testReport.status !== 200 ? ` (HTTP ${String(testReport.status)})` : ''}.
               </small>
             {/if}
           {/if}

@@ -1,25 +1,47 @@
-<script>
-  import Paper from './Paper.svelte';
-  import Ingest from './Ingest.svelte';
-  import { tagTitle } from './tagInfo.svelte.js';
-  import { readOnly } from './mode.js';
+<script lang="ts">
+  import Paper from '../paper/Paper.svelte';
+  import Ingest from '../ingest/Ingest.svelte';
+  import { tagTitle } from '../tagInfo.svelte.js';
+  import { readOnly } from '../mode.js';
+  import type { OneUse } from '../oneUse.js';
+  import type { LibraryFilter, FilterRequest, OpenRequest } from '../shared/types.js';
+  import type { Check, LibraryControls, PaperEntry, PapersList, SearchHit, Views } from '../screen/index.js';
 
-  let papers = $state([]);
-  let errors = $state([]);
+  /** A paper of the list (`GET /api/papers`, src/papers.rs `Paper`). */
+  type LibraryPaper = PaperEntry & { title: string; added?: string | null };
+
+  /** `GET /api/search`. */
+  interface SearchResponse {
+    query: string;
+    total: number;
+    indexed_files: number;
+    hits: SearchHit[];
+  }
+
+  let papers = $state<LibraryPaper[]>([]);
+  let errors = $state<PapersList['errors']>([]);
   let loading = $state(true);
   let failure = $state('');
   let tag = $state('');
   let author = $state('');
   let year = $state('');
   let q = $state('');
-  let open = $state(null); // { folder, page, si, tab? } of the paper view
+  let open = $state<{ folder: string; page: number; si: boolean; tab?: string } | null>(null); // the paper view
   // home, add: bumped by the top-nav Library and Add papers buttons. filterRequest: { tag } or
   // { author } plus a counter n, from the Authors view.
   // views: the registry of the agent's screen commands (src/screen; desktop only).
-  let { home = 0, add = 0, addClick = null, filterRequest = null, openRequest = null, views = null } = $props();
+  interface Props {
+    home?: number;
+    add?: number;
+    addClick?: OneUse | null;
+    filterRequest?: FilterRequest | null;
+    openRequest?: OpenRequest | null;
+    views?: Views | null;
+  }
+  let { home = 0, add = 0, addClick = null, filterRequest = null, openRequest = null, views = null }: Props = $props();
 
   // Close the paper, clear every other filter and the text, set the requested filter.
-  function applyFilter(f) {
+  function applyFilter(f: LibraryFilter) {
     open = null;
     year = '';
     q = '';
@@ -39,26 +61,27 @@
   // The Library button goes back to the full Library: it closes a paper and clears every filter and
   // the text. Only a change of `home` does: the effects run in order at mount, and this one must not
   // undo a filter `filterRequest` set or close a paper `openRequest` just opened.
-  let lastHome; // undefined until the first run, which only records the value seen at mount
+  let lastHome: number | undefined; // undefined until the first run, which only records the value seen at mount
   $effect(() => {
     if (lastHome !== undefined && home !== lastHome) applyFilter({});
     lastHome = home;
   });
 
   // Full-text search (Enter): { query, total, indexed_files, hits }
-  let result = $state(null);
+  let result = $state<SearchResponse | null>(null);
   let searchFailure = $state('');
   let busy = $state(false);
   let seq = 0;
 
-  async function fetchPapers() {
+  async function fetchPapers(): Promise<PapersList> {
     const r = await fetch('/api/papers');
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    return r.json();
+    if (!r.ok) throw new Error('HTTP ' + String(r.status));
+    return r.json() as Promise<PapersList>;
   }
 
-  function takePapers(d) {
-    papers = d.papers;
+  function takePapers(d: PapersList) {
+    // The server's papers carry a title and an added date too (src/papers.rs `Paper`).
+    papers = d.papers as LibraryPaper[];
     errors = d.errors;
     failure = '';
     loading = false;
@@ -67,16 +90,16 @@
   function loadPapers() {
     return fetchPapers()
       .then(takePapers)
-      .catch((e) => (failure = String(e)))
+      .catch((e: unknown) => (failure = String(e)))
       .finally(() => (loading = false));
   }
 
-  let firstLoad;
+  let firstLoad: Promise<unknown> | undefined;
   $effect(() => {
     firstLoad = loadPapers();
   });
 
-  const uniq = (xs) => [...new Set(xs)].sort();
+  const uniq = <T,>(xs: T[]) => [...new Set(xs)].sort();
   let tags = $derived(uniq(papers.flatMap((p) => p.tags)));
   let authorNames = $derived(uniq(papers.flatMap((p) => p.authors ?? [])));
   let years = $derived(uniq(papers.map((p) => p.year).filter((y) => y != null)));
@@ -98,48 +121,54 @@
   );
   // Column sort: a header click sorts ascending, a second click descending. With no
   // column chosen the server's folder order stays. No year (or added date) sorts last; ties by key.
-  let sortBy = $state(''); // '' | 'key' | 'year' | 'added' | 'title'
+  type SortCol = '' | 'key' | 'year' | 'added' | 'title';
+  let sortBy = $state<SortCol>('');
   let sortDir = $state(1); // 1 ascending, -1 descending
-  function sortOn(col) {
+  function sortOn(col: SortCol) {
     if (sortBy === col) sortDir = -sortDir;
     else {
       sortBy = col;
       sortDir = 1;
     }
   }
-  const byText = (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true });
+  const byText = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true });
+  // A paper's value in a sort column, whatever its type.
+  const cell = (p: LibraryPaper, col: SortCol) => (p as unknown as Partial<Record<string, string | number | null>>)[col];
   let sorted = $derived.by(() => {
     if (!sortBy) return shown;
+    const col = sortBy;
     return [...shown].sort((a, b) => {
-      let c;
-      if (sortBy === 'year' || sortBy === 'added') {
-        const x = a[sortBy], y = b[sortBy];
+      let c: number;
+      if (col === 'year' || col === 'added') {
+        const x = cell(a, col), y = cell(b, col);
         if (x == null || y == null || x === '' || y === '') {
           if (x != null && x !== '') return -1;
           if (y != null && y !== '') return 1;
           c = 0;
-        } else c = (x < y ? -1 : x > y ? 1 : 0) * sortDir;
-      } else c = byText(String(a[sortBy] ?? ''), String(b[sortBy] ?? '')) * sortDir;
+          // Years against years, dates against dates: compared as JavaScript compares them.
+        } else c = ((x as number) < (y as number) ? -1 : (x as number) > (y as number) ? 1 : 0) * sortDir;
+      } else c = byText(String(cell(a, col) ?? ''), String(cell(b, col) ?? '')) * sortDir;
       return c || byText(a.key, b.key);
     });
   });
-  const sortCols = [
+  const sortCols: [SortCol, string][] = [
     ['key', 'Key'],
     ['year', 'Year'],
     ['added', 'Added'],
     ['title', 'Title'],
   ];
 
-  let byFolder = $derived(Object.fromEntries(papers.map((p) => [p.folder, p])));
+  let byFolder = $derived<Partial<Record<string, LibraryPaper>>>(Object.fromEntries(papers.map((p) => [p.folder, p])));
 
   // A new query clears the full-text hits of the old one.
   $effect(() => {
+    // eslint-disable-next-line @typescript-eslint/no-unused-expressions -- reads `q`, so that the effect runs again when it changes
     q;
     if (result && result.query !== q.trim()) result = null;
   });
 
   // Returns the result shown, { error }, or null when a later search replaced this one.
-  async function fullText() {
+  async function fullText(): Promise<SearchResponse | { error: string } | null> {
     const query = q.trim();
     if (!query) return null;
     const mine = ++seq;
@@ -147,8 +176,8 @@
     searchFailure = '';
     try {
       const r = await fetch('/api/search?q=' + encodeURIComponent(query));
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      const d = await r.json();
+      if (!r.ok) throw new Error('HTTP ' + String(r.status));
+      const d = (await r.json()) as SearchResponse;
       if (mine !== seq) return null;
       result = { ...d, query };
       return d;
@@ -161,9 +190,9 @@
     }
   }
 
-  const controls = {
+  const controls: LibraryControls = {
     // The first load has ended (a failed one shows in the view).
-    ready: () => firstLoad,
+    ready: () => firstLoad as Promise<void>,
     state: () => ({
       folder: open?.folder ?? null,
       filters: { tag, author, year, text: q },
@@ -183,29 +212,29 @@
       q = text;
       const found = await fullText();
       if (!found) throw new Error('another search replaced this one before it ended');
-      if (found.error) throw new Error('the search failed: ' + found.error);
-      return found;
+      if ('error' in found && found.error) throw new Error('the search failed: ' + found.error);
+      return found as SearchResponse;
     },
     openPaper(to) {
       open = to;
     },
     // `ingest: false`: without the Add papers panel (after an agent's change, which adds no PDF).
-    async refresh(check, { ingest = true } = {}) {
+    async refresh(check: Check, { ingest = true } = {}) {
       const d = await fetchPapers();
       check();
       takePapers(d);
       if (result) {
         const found = await fullText();
-        if (found?.error) throw new Error('the search failed: ' + found.error);
+        if (found && 'error' in found && found.error) throw new Error('the search failed: ' + found.error);
       }
       if (ingest) await views?.get('ingest')?.refresh(check);
     },
   };
   $effect(() => views?.register('library', controls));
 
-  const kindLabel = { lite: 'text', si: 'supplement', card: 'card', note: 'note' };
+  const kindLabel: Partial<Record<string, string>> = { lite: 'text', si: 'supplement', card: 'card', note: 'note' };
 
-  function openHit(h) {
+  function openHit(h: SearchHit) {
     if (!h.paper || !byFolder[h.paper]) return;
     open = { folder: h.paper, page: h.page ?? 1, si: h.kind === 'si' };
   }
@@ -213,7 +242,7 @@
 
 {#if open}
   {#key open.folder}
-    <Paper folder={open.folder} page={open.page} si={open.si} tab={open.tab} {views} onclose={() => (open = null)} onsaved={loadPapers} onfilter={applyFilter} onopen={(f) => (open = { folder: f, page: 1, si: false })} />
+    <Paper folder={open.folder} page={open.page} si={open.si} tab={open.tab} {views} onclose={() => (open = null)} onsaved={loadPapers} onfilter={applyFilter} onopen={(f: string) => (open = { folder: f, page: 1, si: false })} />
   {/key}
 {:else if loading}
   <p>Loading...</p>
@@ -235,17 +264,17 @@
     <button class="btn" disabled={!q.trim() || busy} onclick={fullText}>{busy ? 'Searching...' : 'Full text'}</button>
     <select bind:value={tag}>
       <option value="">All tags</option>
-      {#each tags as t}<option value={t}>{t}</option>{/each}
+      {#each tags as t, i (i)}<option value={t}>{t}</option>{/each}
       <!-- A tag of the tag list that no paper has, set by a screen command. -->
       {#if tag && !tags.includes(tag)}<option value={tag}>{tag}</option>{/if}
     </select>
     <select bind:value={author}>
       <option value="">All authors</option>
-      {#each authorNames as a}<option value={a}>{a}</option>{/each}
+      {#each authorNames as a, i (i)}<option value={a}>{a}</option>{/each}
     </select>
     <select bind:value={year}>
       <option value="">All years</option>
-      {#each years as y}<option value={String(y)}>{y}</option>{/each}
+      {#each years as y, i (i)}<option value={String(y)}>{y}</option>{/each}
     </select>
     <small>{shown.length} of {papers.length} papers</small>
   </div>
@@ -254,7 +283,7 @@
     <div class="err mb-4">
       <strong>{errors.length} card(s) could not be read:</strong>
       <ul>
-        {#each errors as e}<li><code>{e.folder}</code>: {e.error}</li>{/each}
+        {#each errors as e, i (i)}<li><code>{e.folder}</code>: {e.error}</li>{/each}
       </ul>
     </div>
   {/if}
@@ -274,14 +303,14 @@
         <p>No match. Plain text, case and spacing ignored: <code>2 µm</code> finds <code>2 \( \mu \) m</code>.</p>
       {:else}
         <ul class="m-0 flex max-h-[45vh] list-none flex-col gap-2 overflow-auto p-0">
-          {#each result.hits as h (h.file + ':' + h.offset)}
+          {#each result.hits as h (h.file + ':' + String(h.offset))}
             <li>
               <button
                 class="w-full rounded-lg border border-slate-200 p-2.5 text-left hover:border-indigo-400 hover:bg-indigo-50/50 dark:border-slate-700 dark:hover:border-indigo-400 dark:hover:bg-indigo-400/10 disabled:cursor-default disabled:hover:border-slate-200 dark:disabled:hover:border-slate-700 disabled:hover:bg-transparent"
                 disabled={!h.paper || !byFolder[h.paper]}
-                onclick={() => openHit(h)}>
+                onclick={() => { openHit(h); }}>
                 <div class="flex flex-wrap items-baseline gap-2 text-xs">
-                  <span class="font-semibold text-slate-800 dark:text-slate-100">{byFolder[h.paper]?.key ?? h.paper ?? h.file}</span>
+                  <span class="font-semibold text-slate-800 dark:text-slate-100">{byFolder[h.paper as string]?.key ?? h.paper ?? h.file}</span>
                   <span class="badge">{kindLabel[h.kind] ?? h.kind}</span>
                   {#if h.page != null}<span class="badge decided">{h.kind === 'si' ? 'SI' : 'PDF'} p. {h.page}</span>{/if}
                 </div>
@@ -299,14 +328,14 @@
     <div class="mb-2 flex flex-wrap items-center gap-2 md:hidden">
       <small>Sort</small>
       <select
-        value={sortBy ? `${sortBy}:${sortDir}` : ''}
+        value={sortBy ? `${sortBy}:${String(sortDir)}` : ''}
         onchange={(e) => {
           const [col, dir] = e.currentTarget.value.split(':');
-          sortBy = col || '';
+          sortBy = (col || '') as SortCol;
           sortDir = Number(dir) || 1;
         }}>
         <option value="">Folder</option>
-        {#each sortCols as [col, label]}
+        {#each sortCols as [col, label], i (i)}
           <option value="{col}:1">{label} ▲</option>
           <option value="{col}:-1">{label} ▼</option>
         {/each}
@@ -323,11 +352,11 @@
             </div>
             <p class="mt-1 text-slate-800 dark:text-slate-200">{p.title}</p>
           </button>
-          {#if p.tags.length}<div class="mt-1.5 flex flex-wrap gap-1">{#each p.tags as t}<button
+          {#if p.tags.length}<div class="mt-1.5 flex flex-wrap gap-1">{#each p.tags as t, i (i)}<button
                 type="button"
                 class="badge cursor-pointer hover:ring-indigo-400 dark:hover:ring-indigo-400"
                 title={tagTitle(t) ?? `Show the ${t} papers`}
-                onclick={() => applyFilter({ tag: t })}>{t}</button>{/each}</div>{/if}
+                onclick={() => { applyFilter({ tag: t }); }}>{t}</button>{/each}</div>{/if}
         </li>
       {:else}
         <li><small>No paper matches the filters.</small></li>
@@ -338,13 +367,13 @@
     <table>
       <thead>
         <tr>
-          {#each sortCols as [col, label]}
+          {#each sortCols as [col, label], i (i)}
             <th aria-sort={sortBy === col ? (sortDir > 0 ? 'ascending' : 'descending') : 'none'}>
               <button
                 type="button"
                 class="inline-flex cursor-pointer items-center gap-1 uppercase tracking-wide hover:text-indigo-700 dark:hover:text-indigo-300"
                 title="Sort by {label}"
-                onclick={() => sortOn(col)}>
+                onclick={() => { sortOn(col); }}>
                 {label}<span class="w-3 text-[0.7em]">{sortBy === col ? (sortDir > 0 ? '▲' : '▼') : ''}</span>
               </button>
             </th>
@@ -359,7 +388,7 @@
             <td>{p.year ?? ''}</td>
             <td class="whitespace-nowrap tabular-nums">{p.added ?? ''}</td>
             <td class="text-slate-800 dark:text-slate-200">{p.title}</td>
-            <td><div class="flex flex-wrap gap-1">{#each p.tags as t}<button
+            <td><div class="flex flex-wrap gap-1">{#each p.tags as t, i (i)}<button
                   type="button"
                   class="badge cursor-pointer hover:ring-indigo-400 dark:hover:ring-indigo-400"
                   title={tagTitle(t) ?? `Show the ${t} papers`}

@@ -1,36 +1,52 @@
-<script>
+<script lang="ts">
   import { tick, untrack } from 'svelte';
   import 'katex/dist/katex.min.css';
-  import { textMarked, splitPages } from './markdown.js';
+  import { textMarked, splitPages } from '../markdown.js';
+  import { errorText } from '../shared/errors.js';
   // A paper's .lite.md (or .si.lite.md) as one continuous rendered scroll, one block per page
   // marker. Same API as PdfPage: `page` is the page to scroll to, `onvisible(n)` reports the
   // page the reader has scrolled to.
-  let { folder, page = 1, si = false, onvisible = () => {} } = $props();
+  interface Props {
+    folder: string;
+    page?: number;
+    si?: boolean;
+    onvisible?: (page: number) => void;
+  }
+  let { folder, page = 1, si = false, onvisible = () => {} }: Props = $props();
 
-  let wrap;
+  /** `GET /api/papers/<folder>/text`. */
+  interface TextResponse {
+    file: string;
+    text: string;
+    error?: string;
+  }
+
+  let wrap: HTMLDivElement | undefined;
   let file = $state('');
-  let blocks = $state([]); // [{ page, html }]
+  let blocks = $state<{ page: number; html: string }[]>([]);
   let failure = $state('');
   let loading = $state(true);
   let current = $state(0); // the page shown (last scrolled to or reported)
   let lockTop = -1; // scrollTop of the last programmatic scroll: its scroll event is not the reader's
 
   // The block of page n, or of the nearest earlier page (a page with no marker has no block).
-  function blockFor(n) {
-    let best = null;
-    for (const b of wrap?.querySelectorAll('[data-page]') ?? []) {
+  function blockFor(n: number): HTMLElement | null {
+    let best: HTMLElement | null = null;
+    for (const b of wrap?.querySelectorAll<HTMLElement>('[data-page]') ?? []) {
       if (Number(b.dataset.page) <= n || !best) best = b;
       else break;
     }
     return best;
   }
 
-  function scrollTo(n) {
+  function scrollTo(n: number) {
     const box = blockFor(n);
     if (!box) return;
+    // blockFor found the box inside `wrap`, so it is there.
+    const pane = wrap as HTMLDivElement;
     current = Number(box.dataset.page);
-    wrap.scrollTop = box.offsetTop - wrap.offsetTop;
-    lockTop = wrap.scrollTop;
+    pane.scrollTop = box.offsetTop - pane.offsetTop;
+    lockTop = pane.scrollTop;
   }
 
   // The page whose block crosses a line a third of the way down the pane.
@@ -40,7 +56,7 @@
     lockTop = -1;
     const line = wrap.scrollTop + wrap.clientHeight / 3;
     let n = blocks[0].page;
-    for (const box of wrap.querySelectorAll('[data-page]')) {
+    for (const box of wrap.querySelectorAll<HTMLElement>('[data-page]')) {
       if (box.offsetTop - wrap.offsetTop > line) break;
       n = Number(box.dataset.page);
     }
@@ -58,24 +74,25 @@
     loading = true;
     failure = '';
     blocks = [];
-    fetch(`/api/papers/${encodeURIComponent(f)}/text?si=${s}`)
+    fetch(`/api/papers/${encodeURIComponent(f)}/text?si=${String(s)}`)
       .then(async (r) => {
-        const d = await r.json();
-        if (!r.ok) throw new Error(r.status === 404 ? `no ${s ? 'supplement ' : ''}text file` : d.error || 'HTTP ' + r.status);
+        const d = (await r.json()) as TextResponse;
+        if (!r.ok) throw new Error(r.status === 404 ? `no ${s ? 'supplement ' : ''}text file` : d.error || 'HTTP ' + String(r.status));
         return d;
       })
       .then(async (d) => {
         if (mine !== token) return;
         const md = textMarked(f);
         file = d.file;
-        blocks = splitPages(d.text).map((p) => ({ page: p.page, html: md.parse(p.body) }));
+        // marked parses synchronously unless asked for `async`.
+        blocks = splitPages(d.text).map((p) => ({ page: p.page, html: md.parse(p.body) as string }));
         loading = false;
         await tick();
         if (mine === token) scrollTo(untrack(() => page));
       })
-      .catch((e) => {
+      .catch((e: unknown) => {
         if (mine !== token) return;
-        failure = String(e.message || e);
+        failure = errorText(e);
         loading = false;
       });
   });
@@ -100,6 +117,7 @@
   {#each blocks as b (b.page)}
     <div class="tp" data-page={b.page}>
       <div class="pagediv">{si ? 'SI' : 'PDF'} p. {b.page}</div>
+      <!-- eslint-disable-next-line svelte/no-at-html-tags -- marked output: textMarked() escapes raw HTML, KaTeX renders the math -->
       {@html b.html}
     </div>
   {/each}

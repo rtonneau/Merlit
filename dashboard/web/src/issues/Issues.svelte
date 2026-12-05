@@ -1,55 +1,93 @@
-<script>
+<script lang="ts">
   import { tick } from 'svelte';
-  import PdfPage from './PdfPage.svelte';
-  import { readOnly } from './mode.js';
-  import { isDecided, resultLines } from './taskResults.js';
+  import PdfPage from '../shared/PdfPage.svelte';
+  import { readOnly } from '../mode.js';
+  import { isDecided, resultLines, type TaskResult } from '../taskResults.js';
+  import { errorText } from '../shared/errors.js';
+  import type { Check, IssuesControls, IssuesList, Views } from '../screen/index.js';
 
   // views: the registry of the agent's screen commands (src/screen; desktop only).
-  let { onchange = () => {}, views = null } = $props();
+  interface Props {
+    onchange?: () => unknown;
+    views?: Views | null;
+  }
+  let { onchange = () => {}, views = null }: Props = $props();
 
-  let issues = $state([]);
-  let errors = $state([]);
+  /** An issue of the list (src/issues.rs). */
+  interface Issue {
+    id: string;
+    status: string;
+    severity: string;
+    title: string;
+    paper: string;
+    raised_by?: string | null;
+    task?: { name: string; status: string } | null;
+    body: string;
+    decision?: string | null;
+  }
+
+  /** `GET /api/issues/<id>`: the issue and the text it cites. */
+  interface IssueDetail {
+    issue: Issue;
+    context: {
+      folder?: string | null;
+      page: number;
+      page_cited?: number | null;
+      passage_found: boolean;
+      lite_file?: string | null;
+      passage: string;
+    };
+  }
+
+  /** `GET /api/issues`: what the view reads of it. */
+  type IssueList = IssuesList & { issues: Issue[] };
+
+  let issues = $state<Issue[]>([]);
+  let errors = $state<IssuesList['errors']>([]);
   let loading = $state(true);
   let failure = $state('');
   let status = $state('open');
-  let selected = $state(null); // issue id
-  let detail = $state(null); // { issue, context }
+  let selected = $state<string | null>(null); // issue id
+  let detail = $state<IssueDetail | null>(null); // { issue, context }
   let detailFailure = $state('');
   let ruling = $state('');
   let saving = $state(false);
   let saveError = $state('');
   let acting = $state(false);
-  let actionLines = $state([]);
+  let actionLines = $state<string[]>([]);
   let actionError = $state('');
 
-  async function api(url, opts) {
+  async function api<T>(url: string, opts?: RequestInit): Promise<T> {
     const r = await fetch(url, opts);
-    let data = null;
+    let data: unknown = null;
     try {
       data = await r.json();
-    } catch {}
-    if (!r.ok) throw new Error((data && data.error) || 'HTTP ' + r.status);
-    return data;
+    } catch {
+      // not JSON: the HTTP status says what went wrong
+    }
+    const body = data as { error?: string } | null;
+    if (!r.ok) throw new Error((body && body.error) || 'HTTP ' + String(r.status));
+    return data as T;
   }
 
   async function loadList() {
     try {
-      const d = await api('/api/issues');
+      const d = await api<IssueList>('/api/issues');
       issues = d.issues;
       errors = d.errors;
     } catch (e) {
-      failure = String(e.message || e);
+      failure = errorText(e);
     } finally {
       loading = false;
     }
   }
 
-  let firstLoad;
+  let firstLoad: Promise<void> | undefined;
   $effect(() => {
     firstLoad = loadList();
   });
 
-  let detailLoad; // ends when the selected issue has loaded, or failed to
+  let detailLoad: Promise<void> | undefined; // ends when the selected issue has loaded, or failed to
   $effect(() => {
     const id = selected;
     detail = null;
@@ -59,24 +97,25 @@
     actionLines = [];
     actionError = '';
     if (!id) return;
-    detailLoad = api('/api/issues/' + encodeURIComponent(id))
+    detailLoad = api<IssueDetail>('/api/issues/' + encodeURIComponent(id))
       .then((d) => {
         if (selected === id) detail = d;
       })
-      .catch((e) => {
-        if (selected === id) detailFailure = String(e.message || e);
+      .catch((e: unknown) => {
+        if (selected === id) detailFailure = errorText(e);
       });
   });
 
-  function takeList(d) {
-    issues = d.issues;
+  function takeList(d: IssuesList) {
+    // The server's issues carry every field above (src/issues.rs).
+    issues = (d as IssueList).issues;
     errors = d.errors;
     failure = '';
     loading = false;
   }
 
-  const controls = {
-    ready: () => firstLoad,
+  const controls: IssuesControls = {
+    ready: () => firstLoad as Promise<void>,
     state: () => ({ issue: selected }),
     unsaved: () => (selected && ruling.trim() ? `the ruling box of issue ${selected} has unsaved text` : null),
     // `check` is the command's: it guards the second load of an issue that had failed to load.
@@ -91,29 +130,31 @@
       if (selected === id && detailFailure) throw new Error('cannot load the issue: ' + detailFailure);
     },
     // Loads the list and the selected issue again; the ruling box keeps its text.
-    async refresh(check) {
+    async refresh(check: Check) {
       const id = selected;
       const [list, fresh] = await Promise.all([
-        api('/api/issues'),
-        id ? api('/api/issues/' + encodeURIComponent(id)).catch((e) => ({ error: String(e.message || e) })) : null,
+        api<IssueList>('/api/issues'),
+        id ? api<IssueDetail>('/api/issues/' + encodeURIComponent(id)).catch((e: unknown) => ({ error: errorText(e) })) : null,
       ]);
       check();
       const current = id && selected === id;
+      // `fresh` is there whenever `current` is: both need an issue selected.
+      const got = fresh as (IssueDetail & { error?: undefined }) | { error: string };
       // The box is there only for an open issue without a decision.
-      if (current && ruling.trim() && (fresh.error || fresh.issue.decision || fresh.issue.status !== 'open')) {
+      if (current && ruling.trim() && (got.error || (got as IssueDetail).issue.decision || (got as IssueDetail).issue.status !== 'open')) {
         const why = `the ruling box of issue ${id} has unsaved text, and the issue can no longer take it`;
         throw Object.assign(new Error('it would discard unsaved input: ' + why), { refused: true });
       }
       takeList(list);
       if (!current) return;
-      detailFailure = fresh.error ?? '';
-      detail = fresh.error ? null : fresh;
+      detailFailure = got.error ?? '';
+      detail = got.error ? null : (got as IssueDetail);
     },
   };
   $effect(() => views?.register('issues', controls));
 
   let shown = $derived(issues.filter((i) => !status || i.status === status));
-  let counts = $derived(
+  let counts = $derived<Record<string, number>>(
     Object.fromEntries(['open', 'decided', 'done'].map((s) => [s, issues.filter((i) => i.status === s).length]))
   );
 
@@ -121,35 +162,37 @@
     saving = true;
     saveError = '';
     try {
-      const d = await api('/api/issues/' + encodeURIComponent(selected) + '/ruling', {
+      // Save shows while an issue is selected.
+      const d = await api<{ issue: Issue }>('/api/issues/' + encodeURIComponent(selected as string) + '/ruling', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ text: ruling }),
       });
-      detail = { ...detail, issue: d.issue };
+      detail = { ...(detail as IssueDetail), issue: d.issue };
       issues = issues.map((i) => (i.id === d.issue.id ? d.issue : i));
       ruling = '';
       onchange();
     } catch (e) {
-      saveError = String(e.message || e);
+      saveError = errorText(e);
     } finally {
       saving = false;
     }
   }
 
-  async function act(kind) {
-    const id = selected;
+  async function act(kind: string) {
+    // The buttons show while an issue is selected.
+    const id = selected as string;
     acting = true;
     actionError = '';
     actionLines = [];
     try {
-      const d = await api('/api/issues/' + encodeURIComponent(id) + '/' + kind, { method: 'POST' });
+      const d = await api<{ results?: TaskResult[] | null }>('/api/issues/' + encodeURIComponent(id) + '/' + kind, { method: 'POST' });
       if (kind === 'task') actionLines = resultLines(d.results);
-      const [fresh] = await Promise.all([api('/api/issues/' + encodeURIComponent(id)), loadList()]);
+      const [fresh] = await Promise.all([api<IssueDetail>('/api/issues/' + encodeURIComponent(id)), loadList()]);
       if (selected === id) detail = fresh;
       onchange();
     } catch (e) {
-      actionError = String(e.message || e);
+      actionError = errorText(e);
     } finally {
       acting = false;
     }
@@ -168,14 +211,14 @@
         <label>Status
           <select bind:value={status}>
             <option value="">all</option>
-            {#each ['open', 'decided', 'done'] as s}<option value={s}>{s} ({counts[s]})</option>{/each}
+            {#each ['open', 'decided', 'done'] as s, i (i)}<option value={s}>{s} ({counts[s]})</option>{/each}
           </select>
         </label>
       </div>
       {#if errors.length}
         <div class="err">
           <strong>{errors.length} issue file(s) could not be read:</strong>
-          <ul>{#each errors as e}<li><code>{e.id}</code>: {e.error}</li>{/each}</ul>
+          <ul>{#each errors as e, i (i)}<li><code>{e.id}</code>: {e.error}</li>{/each}</ul>
         </div>
       {/if}
       <ul class="queue">
@@ -220,7 +263,7 @@
               <button class="btn btn-primary" disabled={acting} onclick={() => act('task')}>Make task</button>
             {/if}
             <button class="btn" disabled={acting} onclick={() => act('done')}>Mark done</button>
-            {#each actionLines as line}<p class="ok">{line}</p>{/each}
+            {#each actionLines as line, i (i)}<p class="ok">{line}</p>{/each}
             {#if actionError}<p class="err">{actionError}</p>{/if}
           </div>
         {/if}

@@ -1,5 +1,5 @@
 // Tests of the rules of the Confirm request panel (src/confirm.js) and of what the panel may not
-// do (src/ConfirmDialog.svelte).
+// do (src/shared/ConfirmDialog.svelte).
 //
 // Run with `npm test` (node --test).
 
@@ -151,7 +151,7 @@ test('the panel names what it does and how it ended', () => {
 });
 
 test('the panel shows what the agent wrote as text and accepts only through the guard', () => {
-  const source = readFileSync(new URL('../src/ConfirmDialog.svelte', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../src/shared/ConfirmDialog.svelte', import.meta.url), 'utf8');
   // no markup from the agent's text, the preview or a result
   assert.doesNotMatch(source, /\{@html/);
   assert.doesNotMatch(source, /innerHTML|outerHTML|insertAdjacentHTML/);
@@ -232,7 +232,7 @@ test('a draft is counted by lines, characters and blank lines', () => {
 });
 
 test('every value from the agent or a file goes through visible() in the panel', () => {
-  const source = readFileSync(new URL('../src/ConfirmDialog.svelte', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../src/shared/ConfirmDialog.svelte', import.meta.url), 'utf8');
   const template = source.slice(source.indexOf('</script>'), source.indexOf('<style>'));
   // values the server computes: counts, sizes, money, booleans
   const numbers = /^(\(p\.tasks \?\? \[\]\)|\(p\.cards \?\? \[\]\)|p\.ahead|p\.budget|p\.budgetTotal|p\.ocr_cap|p\.ocr_pages|p\.ocr_pages_total|t\.ocr_pages|stats\.\w+)/;

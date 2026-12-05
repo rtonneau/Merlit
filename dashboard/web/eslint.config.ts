@@ -34,6 +34,8 @@ function tsSvelteFiles(dir: string): string[] {
 
 const tsSvelte = tsSvelteFiles(join(import.meta.dirname, 'src'));
 const tsSvelteRules: Linter.RulesRecord = {
+  // TypeScript (svelte-check) already finds undefined names, and knows the browser globals.
+  'no-undef': 'off',
   '@typescript-eslint/no-explicit-any': 'error',
   'svelte/require-each-key': 'error',
   'svelte/prefer-svelte-reactivity': 'error',
