@@ -20,6 +20,11 @@
 #   9. rollback.sh points current back at previous, a second rollback.sh undoes it, and a
 #      missing release or extra arguments are refused
 #  10. rollback.sh refuses to swap while the lock is held
+#  11. a commit under crates/ (the Rust of the wasm read core) builds a new release, and the build
+#      runs with $CARGO_HOME/bin first on PATH (where pi-setup.sh puts cargo and wasm-bindgen)
+#  12. the wasm toolchain wiring, read from the working tree: pi-setup.sh parses (bash -n) and its
+#      default wasm-bindgen version equals the crate's pin in crates/wasm/Cargo.toml, and
+#      build:mobile (the default build) runs build:wasm first
 #
 # Symlinks: where `ln -s` makes real links (Linux, macOS, Git Bash with Windows symlink rights),
 # the test runs rebuild.sh as on the Pi (`ln -sfn` + `mv -T`). Where it cannot (Git Bash without
@@ -30,9 +35,10 @@
 # scripts into WSL and point LITERARTHUR_TEST_REPO at a plain (non-worktree) clone, e.g.
 #   LITERARTHUR_TEST_REPO=/mnt/c/<path>/LiterArthur bash /tmp/pi/test-rebuild.sh
 #
-# Not covered: npm ci / the real build:mobile (tested by the web tests), git fetch over SSH and the
-# deploy key, systemd units and timer, `tailscale serve` following the swapped link, pi-setup.sh
-# (checked with bash -n only), and concurrent readers during the rename.
+# Not covered: npm ci / the real build:mobile and build:wasm (tested by the web tests), git fetch
+# over SSH and the deploy key, systemd units and timer, `tailscale serve` following the swapped
+# link, pi-setup.sh's installs (rustup, the wasm32 target, wasm-bindgen-cli: checked with bash -n
+# and the pin check only), and concurrent readers during the rename.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -186,5 +192,31 @@ fi
 grep -q 'a rebuild is running' "$TMP/out" || { cat "$TMP/out"; fail "rollback under the lock: no message"; }
 [ "$(current)" = "releases/$C-2" ] || fail "rollback under the lock moved current"
 ok "rollback.sh refused to swap while the lock is held ($how)"
+
+# 11. change under crates/: rebuilt, with $CARGO_HOME/bin first on PATH
+export CARGO_HOME=$TMP/cargo
+mkdir -p "$CARGO_HOME/bin"
+printf '#!/bin/sh\necho fake\n' >"$CARGO_HOME/bin/literarthur-fake-tool"
+chmod +x "$CARGO_HOME/bin/literarthur-fake-tool"
+TOOL='mkdir -p dist-mobile && printf "%s\n" "$LITERARTHUR_MOBILE_SHA" > dist-mobile/index.html && command -v literarthur-fake-tool > dist-mobile/tool.txt'
+D=$(commit crates/rebuild-test.txt "wasm core change")
+rebuild "$TOOL" >"$TMP/out" 2>&1 || { cat "$TMP/out"; fail "crates/ change build exited non-zero"; }
+[ "$(current)" = "releases/$D" ] || { cat "$TMP/out"; fail "crates/ change: current is '$(current)', expected releases/$D"; }
+[ "$(served)" = "$D" ] || fail "crates/ change: served index.html is '$(served)'"
+[ "$(cat "$H/$(current)/tool.txt")" = "$CARGO_HOME/bin/literarthur-fake-tool" ] \
+  || fail "the build did not find \$CARGO_HOME/bin first on PATH: '$(cat "$H/$(current)/tool.txt")'"
+ok "commit under crates/ rebuilt releases/${D:0:12}, with \$CARGO_HOME/bin first on PATH"
+
+# 12. wasm toolchain wiring (working tree)
+TREE=$(cd "$HERE/../../.." && pwd)
+bash -n "$HERE/pi-setup.sh" || fail "pi-setup.sh does not parse"
+pin=$(sed -n 's/^wasm-bindgen *= *"=\([0-9][0-9.]*\)".*/\1/p' "$TREE/crates/wasm/Cargo.toml")
+default=$(sed -n 's/^WASM_BINDGEN_DEFAULT=//p' "$HERE/pi-setup.sh")
+[ -n "$pin" ] || fail "crates/wasm/Cargo.toml has no exact wasm-bindgen pin"
+[ "$default" = "$pin" ] || fail "pi-setup.sh WASM_BINDGEN_DEFAULT=$default, crates/wasm pins $pin"
+grep -q '"build:mobile": "npm run build:wasm && ' "$TREE/dashboard/web/package.json" \
+  || fail "build:mobile does not run build:wasm first"
+ok "pi-setup.sh parses and installs wasm-bindgen-cli $pin (the crate's pin); build:mobile runs build:wasm first"
+
 
 echo "# all $pass checks passed: a successful build swapped current, a failing build left it on the previous release"

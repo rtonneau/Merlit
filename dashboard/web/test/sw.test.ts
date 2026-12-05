@@ -5,6 +5,9 @@
 // Run with `npm test` (node --test; each test file runs in its own process).
 
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { test } from 'vitest';
 
 const SHELL = ['/', '/assets/mobile-x.js', '/manifest.webmanifest'];
@@ -90,4 +93,27 @@ test('a claim message makes the worker take control of its pages', async () => {
   const before = claims;
   await dispatch('message', { data: { type: 'claim' } });
   assert.equal(claims, before + 1);
+});
+
+/** Post `{type: 'wasm-check'}` with a port; resolves with what the worker answered on it. */
+async function wasmCheckReply(): Promise<unknown> {
+  let reply: unknown = null;
+  await dispatch('message', { data: { type: 'wasm-check' }, ports: [{ postMessage: (m: unknown) => (reply = m) }] });
+  return reply;
+}
+
+test('a wasm check with no core.wasm in the shell cache or the network answers ok: false', async () => {
+  const reply = (await wasmCheckReply()) as { ok: boolean; url: string };
+  assert.equal(reply.ok, false);
+  assert.equal(reply.url, '/core.wasm');
+});
+
+test('a wasm check loads /core.wasm from the shell cache by its URL and calls the core', async () => {
+  const wasm = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'generated', 'wasm', 'literarthur_wasm_bg.wasm');
+  assert.ok(existsSync(wasm), `${wasm} is missing: run \`npm run build:wasm\` first`);
+  const bytes = readFileSync(wasm);
+  store.set(`${ORIGIN}/core.wasm`, new Response(bytes));
+  assert.deepEqual(await wasmCheckReply(), { ok: true, url: '/core.wasm', bytes: bytes.length, papers: 0 });
+  // loaded once per worker: a second check does not read the module again
+  assert.deepEqual(await wasmCheckReply(), { ok: true, url: '/core.wasm', bytes: 0, papers: 0 });
 });

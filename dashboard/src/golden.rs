@@ -6,7 +6,8 @@
 //! unicode, broken cards, more issues, citations, tags.toml, authors.toml and library.bib,
 //! which replace the fixture's) and compares the response with
 //! `web/test/golden/<case>.json`; `web/test/core.test.js` checks the same files against
-//! the JS core. A difference fails this test: either the server changed (regenerate and
+//! the JS core, and `web/test/core-wasm.test.ts` against the wasm core (`crates/wasm`) and
+//! the JS core side by side. A difference fails this test: either the server changed (regenerate and
 //! review the diff, and port the change to the JS core) or the golden file was edited.
 //!
 //! The server answers these reads through the Core crate (`crates/core`) on a `DiskSource`;

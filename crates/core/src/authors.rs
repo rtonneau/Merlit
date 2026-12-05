@@ -246,7 +246,8 @@ fn bib_author_fields(text: &str) -> HashMap<String, String> {
         if let Some(a) = author {
             entries.insert(key, a);
         }
-        pos = i.max(at + 1);
+        // A text that ends inside an entry leaves `i` past the end: clamp it so `s[pos..]` stays in bounds.
+        pos = i.min(s.len()).max(at + 1);
     }
     entries
 }
@@ -463,6 +464,17 @@ pub fn load(src: &dyn FileSource) -> BTreeMap<String, Entry> {
 mod tests {
     use super::*;
     use crate::MemSource;
+
+    #[test]
+    fn a_bib_text_that_ends_inside_an_entry_does_not_panic() {
+        for bib in ["@article{x,", "@a{x, author = {Doe, J.}", "@a{x, title={", "@a{x, title=\"", "@a{x, author = \"Doe", "@a{x, author"] {
+            let _ = bib_author_fields(bib);
+        }
+        // a complete entry before the truncated one is still read
+        let got = bib_author_fields("@a{k1, author = {Doe, J.}}
+@a{k2, title={");
+        assert_eq!(got.get("k1").map(String::as_str), Some("{Doe, J.}"));
+    }
 
     #[test]
     fn surnames_and_initials() {

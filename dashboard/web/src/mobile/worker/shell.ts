@@ -20,6 +20,16 @@ export const CLAIM = 'claim';
 export const WORKER_FILE = 'sw.js';
 
 /**
+ * The read core compiled to WebAssembly (crates/wasm), copied by the mobile build to the root of
+ * the app under this fixed name. It is a shell file like any other (precached, and the cache name
+ * changes with its bytes); the worker loads it by this explicit URL (wasm.ts).
+ */
+export const CORE_WASM_FILE = 'core.wasm';
+
+/** The page asks the worker to load the wasm core and answer one call (wasm.ts `wasmCheck`). */
+export const WASM_CHECK = 'wasm-check';
+
+/**
  * Font formats left out of the precache. KaTeX ships every font as woff2, woff and ttf; the
  * browsers the app targets all take woff2 (listed first in KaTeX's CSS), so the other two would
  * only triple the download a phone must finish before the app opens. Asked for anyway, they come

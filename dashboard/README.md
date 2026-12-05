@@ -480,8 +480,10 @@ desktop Dashboard does not change and stays on 127.0.0.1. ADR 0003
 The app is the second build of `web/`: `npm run build:mobile` writes `web/dist-mobile/` (entry
 `web/mobile.html`, build config `web/vite.mobile.config.ts`, code in `web/src/mobile/`: TypeScript in
 the folders `api/`, `snapshot/`, `sync/`, `token/` and `worker/` (the service worker `sw.ts`, the shell
-list, the page-side start-up), and `core/`, still JavaScript, with a `.d.ts` file next to each module).
-The Pi scripts are in `mobile/pi/`.
+list, the page-side start-up, the wasm loader `wasm.ts`), and `core/`, still JavaScript, with a `.d.ts`
+file next to each module). `build:mobile` first runs `npm run build:wasm`, which builds the wasm read
+core (see [Wasm read core](#wasm-read-core)); the app then ships it as `dist-mobile/core.wasm`. The Pi
+scripts are in `mobile/pi/`.
 
 ### One-time Pi setup
 
@@ -502,12 +504,17 @@ The Pi scripts are in `mobile/pi/`.
    `pi-setup.sh` runs as your user and uses sudo where it must. It is idempotent: re-run it after a
    failed step, or to install changed scripts or units. It checks for Debian / Raspberry Pi OS on
    arm64 or armv7l with systemd and tailscale, and stops with a message on anything else. It
-   installs git, curl, xz, flock and the SSH client with apt if any is missing, and Node.js 22 LTS from nodejs.org into
+   installs git, curl, xz, flock and the SSH client, and build-essential, pkg-config and libssl-dev
+   (to compile wasm-bindgen-cli), with apt if any is missing, and Node.js 22 LTS from nodejs.org into
    `/usr/local` (checksum verified) if `node` is missing or older than 22. Then it creates the
    deploy key `~/.ssh/literarthur_deploy` and pins GitHub's published ed25519 host key in
    `~/.ssh/literarthur_known_hosts` (SSH to GitHub uses only these two, with strict host key
    checking). It then clones the repository over SSH into
-   `~/literarthur-mobile/repo` (branch `main`), and installs `literarthur-mobile.service` and
+   `~/literarthur-mobile/repo` (branch `main`). It installs the Rust toolchain of the wasm read
+   core: rustup (stable, minimal profile, in `~/.cargo` and `~/.rustup`; the `https://sh.rustup.rs`
+   installer has no published checksum, so it relies on HTTPS), the `wasm32-unknown-unknown`
+   target, and `wasm-bindgen-cli` at exactly the version `crates/wasm/Cargo.toml` pins (compiled by
+   `cargo install --locked`: several minutes on a Pi, once). Then it installs `literarthur-mobile.service` and
    `literarthur-mobile.timer` for your user. Last, it runs a first build through the service
    (`sudo systemctl start literarthur-mobile.service`, which waits for it to end), enables the timer
    only once that build succeeded, and serves `~/literarthur-mobile/current` with
@@ -525,14 +532,18 @@ The Pi scripts are in `mobile/pi/`.
 On the Pi, `~/literarthur-mobile/` holds `repo/` (the clone), `releases/<sha>/` (one built app per
 commit), `current -> releases/<sha>` (the served folder), `previous`, `last-built`, and `bin/`
 (copies of `rebuild.sh` and `rollback.sh`). A change to those scripts on `main` reaches the Pi only
-when you re-run `pi-setup.sh`.
+when you re-run `pi-setup.sh`. Re-run it too when `crates/wasm/Cargo.toml` changes its wasm-bindgen
+pin: until then each rebuild fails with build:wasm's message (the CLI version and the
+`cargo install` command to run) and the served app stays as it was.
 
 ### Rebuilds
 
 The timer runs `rebuild.sh` 2 minutes after boot and then every 15 minutes. `rebuild.sh` fetches
-`main` and fast-forwards the clone. It builds (`npm ci && npm run build:mobile`) only when
-something under `dashboard/web/` changed since the last built commit (`rebuild.sh --force` builds
-anyway). The build goes into a new `releases/<sha>`, and `current` moves to it in one atomic
+`main` and fast-forwards the clone. It builds (`npm ci && npm run build:mobile`, which runs
+`build:wasm` first) only when something under `dashboard/web/` or `crates/`, or `Cargo.toml` or
+`Cargo.lock`, changed since the last built commit (`rebuild.sh --force` builds anyway). It puts
+`~/.cargo/bin` (`$CARGO_HOME/bin`) first on `PATH`, since the service's `PATH` has only the system
+folders. Cargo keeps its build cache in `repo/target/`, so only the first wasm build is slow. The build goes into a new `releases/<sha>`, and `current` moves to it in one atomic
 rename only after the build succeeded. A failed build leaves `current` as it was and exits
 non-zero (the service shows as failed). The previous release is kept, and older ones are pruned
 (3 are kept). A lock stops two runs from overlapping.
@@ -584,7 +595,7 @@ token) leaves the previous copy in place and readable. The header shows `Synced 
 - A bad app build: `~/literarthur-mobile/bin/rollback.sh` points `current` back at the previous
   release (run it again to undo; `rollback.sh --list` shows the releases, and
   `rollback.sh <name>` picks one). The rollback lasts until the next commit that changes
-  `dashboard/web/`.
+  `dashboard/web/` or `crates/`.
 - For good: `git revert` the app change on `main` and push. The Pi rebuilds within 15 minutes.
 
 ### Kill switch
@@ -606,9 +617,13 @@ To stop serving the app and cut its access:
 cd web && npm run build:mobile && npm run preview:mobile   # http://localhost:4174
 ```
 
-It needs Node 22 or later (`engines` in `web/package.json`). Sign-in and Sync work against GitHub
-from `localhost` too. `npm test` runs the web tests, including the mobile read core, Sync and
-service worker.
+It needs Node 22 or later (`engines` in `web/package.json`) and the Rust toolchain of the wasm read
+core: `rustup target add wasm32-unknown-unknown` and `cargo install wasm-bindgen-cli --version 0.2.130
+--locked` (the version `crates/wasm/Cargo.toml` pins). Sign-in and Sync work against GitHub from
+`localhost` too. `npm test` runs the web tests, including the mobile read core (JS and wasm), Sync
+and service worker. The wasm glue is generated and git-ignored, so run `npm run build:wasm` once after
+a clone and after a change under `crates/`, before `npm run typecheck`, `npm run lint` or `npm test`
+(they read `web/src/generated/wasm/`).
 
 ## Develop the front end
 
@@ -620,7 +635,8 @@ service worker.
 cargo test --workspace
 ```
 
-This runs the server's tests and the Core crate's (`crates/core`).
+This runs the server's tests, the Core crate's (`crates/core`) and the wasm crate's (`crates/wasm`,
+natively: its `Base`, the logic behind the JS bindings).
 
 ## Core crate
 
@@ -668,3 +684,47 @@ written / started answers. `ConfirmDialog.svelte` and `confirm/confirm.ts` only 
 Not generated, because the Rust side only passes them through as JSON: the Ingest scan and status (Python's
 `scan.py` and status file), the authors Fetch proposals, the API keys, and Crossref and OpenAlex answers (their
 types stay local in `Ingest.svelte`, `Authors.svelte` and `Settings.svelte`).
+
+## Wasm read core
+
+`crates/wasm` (`literarthur-wasm`) is the Core crate compiled to WebAssembly for the Mobile Dashboard
+(ADR 0010, `.work/adr/0010-mobile-core-is-rust-wasm.md`). It exports one class, `Core`: an in-memory base
+(`MemSource`) filled from a Snapshot's file map (`insertText(path, text)`, `insertBytes(path, bytes)`;
+`web/src/mobile/worker/wasm.ts` `coreFromFiles(files)` does it for a whole map), with one method per read
+route, each answering the server's body as the core's generated type: `papers()`, `paper(folder)`
+(`Detail`, or `{error}` for the server's 422), `page(folder, si, page)`, `text(folder, si)`,
+`search(q, limit?)` (default 50, capped at 500; the index is built at the first search), `tags()`,
+`authors()`, `issues()` and `issue(id)`. A method returns `undefined` where the server answers 404. Paths
+match exactly, case included, as the JS core's file map does (the desktop disk on Windows does not care
+about case). The values cross to JS through serde_json and `JSON.parse` (tsify's `json` feature), so they
+are the JSON the server sends.
+
+Build it with `npm run build:wasm` (in `web/`; `scripts/build-wasm.ts`, run by `jiti`):
+
+1. it checks the toolchain and stops with the command to run when the `wasm32-unknown-unknown` target is
+   missing, or when `wasm-bindgen --version` is not exactly the version `crates/wasm/Cargo.toml` pins for
+   the crate (`wasm-bindgen = "=0.2.130"`; the CLI and the crate must match);
+2. `cargo build --locked -p literarthur-wasm --target wasm32-unknown-unknown --profile wasm-release`
+   (`opt-level = "s"`, LTO, one codegen unit: the root `Cargo.toml`);
+3. `wasm-bindgen --target web --omit-default-module-path` into `web/src/generated/wasm/` (git-ignored):
+   `literarthur_wasm.js` (the glue), `literarthur_wasm.d.ts` (`Core` and every core DTO), and
+   `literarthur_wasm_bg.wasm`; it prints the module's raw and gzip sizes (about 654 KiB raw, 179 KiB gzip).
+
+The mobile build copies the module to `dist-mobile/core.wasm` (it fails when the module was not built)
+and prints its size; being in `dist-mobile/`, it is a shell file, precached at install with the rest. The
+service worker bundles the glue into its classic script (no `import.meta.url` in it: the module is always
+given explicitly) and loads the module by the explicit URL `/core.wasm`, from its shell cache, else the
+network. For now it does so only when a page posts `{type: 'wasm-check'}` with a `MessagePort`: it answers
+`{ok, url, bytes, papers}` (the Library of an empty base) or `{ok: false, url, error}`. The JS core still
+answers every `/api` request; the domains move to the wasm one by one. To check a device, run in the
+app's DevTools console:
+
+```js
+const r = await navigator.serviceWorker.ready, c = new MessageChannel();
+c.port1.onmessage = (e) => console.log(e.data);
+r.active.postMessage({ type: 'wasm-check' }, [c.port2]);
+```
+
+`web/test/core-wasm.test.ts` replays every golden case of `src/golden.rs` against the wasm `Core` built
+from the golden corpus, next to the JS core (each must give the server's body); `web/test/sw.test.ts`
+checks the worker's wasm check against the shell cache.

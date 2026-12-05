@@ -72,7 +72,7 @@ function within<T>(promise: Promise<T>, ms: number, code: WorkerFailureCode, tim
  * Register `/sw.js` and resolve once it controls the page. Rejects with an Error whose `code` is
  * INSTALL_TIMEOUT or NOT_CONTROLLED (or the error of `register`).
  */
-// readyMs: the first install downloads the whole shell (about 0.8 MB in 28 files) over the phone's link to the Pi,
+// readyMs: the first install downloads the whole shell (about 1.5 MB in 29 files, 0.65 MB of it the wasm core) over the phone's link to the Pi,
 // often relayed by Tailscale; 20 s proved too short there.
 export async function workerReady(container: WorkerContainer | null | undefined, options: WorkerReadyOptions = {}): Promise<void> {
   const { readyMs = 90000, claimMs = 5000, timers = globalThis } = options;

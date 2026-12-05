@@ -4,6 +4,10 @@
 //   index.html             mobile.html, renamed (the app's entry: src/mobile/main.ts)
 //   assets/*               the hashed JS, CSS and the KaTeX fonts
 //   manifest.webmanifest, icons/*, theme-init.js    copied from public-mobile/
+//   core.wasm              the wasm read core (src/generated/wasm/literarthur_wasm_bg.wasm, from
+//                          `npm run build:wasm`, which `build:mobile` runs first), under the fixed
+//                          name shell.ts `CORE_WASM_FILE`: a shell file, loaded by the worker by
+//                          that URL (src/mobile/worker/wasm.ts). Its raw and gzip sizes are printed.
 //   sw.js                  the service worker, bundled into one classic script by a second build
 //                          once the files above are written, with the list of those files
 //                          (`__SHELL_FILES__`, src/mobile/worker/shell.ts `shellUrls`: `/` stands for
@@ -15,16 +19,18 @@ import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, renameSync, existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { build, defineConfig } from 'vite';
 import type { Plugin } from 'vite';
 import { svelte, vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import tailwindcss from '@tailwindcss/vite';
-import { shellUrls, WORKER_FILE } from './src/mobile/worker/shell.js';
+import { CORE_WASM_FILE, shellUrls, WORKER_FILE } from './src/mobile/worker/shell.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const OUT = 'dist-mobile';
 const outDir = resolve(here, OUT);
 const SW = WORKER_FILE;
+const WASM = resolve(here, 'src/generated/wasm/literarthur_wasm_bg.wasm');
 
 /** Every file under `dir`, as sorted paths relative to it with `/` separators. */
 function walk(dir: string): string[] {
@@ -48,6 +54,24 @@ export function shellOf(dir: string): { urls: string[]; version: string } {
     hash.update('\0');
   }
   return { urls: shellUrls(files), version: hash.digest('hex').slice(0, 16) };
+}
+
+const kb = (n: number): string => `${(n / 1024).toFixed(1)} KiB`;
+
+/** The wasm read core into the output as `core.wasm`; the build fails when it was not built. */
+function coreWasm(): Plugin {
+  return {
+    name: 'literarthur-core-wasm',
+    apply: 'build',
+    generateBundle() {
+      if (!existsSync(WASM)) {
+        this.error(`${WASM} is missing: run \`npm run build:wasm\` first (build:mobile runs it)`);
+      }
+      const source = readFileSync(WASM);
+      this.emitFile({ type: 'asset', fileName: CORE_WASM_FILE, source });
+      console.log(`${OUT}/${CORE_WASM_FILE}: ${kb(source.length)} (gzip ${kb(gzipSync(source).length)})`);
+    },
+  };
 }
 
 /** After the app is written: `mobile.html` -> `index.html`, then the service worker build. */
@@ -86,7 +110,7 @@ function mobileShell(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [tailwindcss(), svelte({ preprocess: vitePreprocess() }), mobileShell()],
+  plugins: [tailwindcss(), svelte({ preprocess: vitePreprocess() }), coreWasm(), mobileShell()],
   define: {
     __READ_ONLY__: 'true',
   },

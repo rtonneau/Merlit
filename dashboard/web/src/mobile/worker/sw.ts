@@ -3,7 +3,10 @@
 //   install     precaches the app shell (the files named by the build, below), past the HTTP cache
 //   fetch       `/api/*` -> api.ts over the Snapshot in IndexedDB; the rest cache-first
 //   message     `{type: 'snapshot-changed'}` from the page after a Sync -> rebuild the index;
-//               `{type: 'claim'}` from an uncontrolled page (hard reload) -> take control of it
+//               `{type: 'claim'}` from an uncontrolled page (hard reload) -> take control of it;
+//               `{type: 'wasm-check'}` -> load the wasm read core from `/core.wasm` (shell cache
+//               first) and call it once, answering on the passed port (wasm.ts `wasmCheck`).
+//               The JS core still answers `/api`: nothing else loads the wasm yet.
 //
 // The worker may be stopped and woken at any time with nothing in memory, so the Snapshot is
 // loaded from IndexedDB at the first `/api` request (api.ts `createService`), never at install.
@@ -17,7 +20,8 @@
 import { createService, isApiRequest, SNAPSHOT_CHANGED } from '../api/index.js';
 import { createSnapshot, createIndexedDbStorage } from '../snapshot/index.js';
 import { errorMessageSafe } from '../../shared/errors.js';
-import { CLAIM, NAVIGATION_FALLBACK, precacheRequests } from './shell.js';
+import { CLAIM, NAVIGATION_FALLBACK, precacheRequests, WASM_CHECK } from './shell.js';
+import { wasmCheck } from './wasm.js';
 
 // `self` is typed Window & typeof globalThis (the DOM lib comes first); in the worker it is the worker scope.
 const sw = self as unknown as ServiceWorkerGlobalScope;
@@ -59,6 +63,17 @@ async function fromShell(request: Request): Promise<Response> {
   return fetch(request);
 }
 
+/**
+ * The bytes of a shell file by its URL: from the shell cache, else the network. A worker's own
+ * `fetch` does not pass through its fetch handler, so the cache is asked here.
+ */
+async function shellBytes(url: string): Promise<ArrayBuffer> {
+  const cache = await caches.open(CACHE_NAME);
+  const response = (await cache.match(url)) ?? (await fetch(url));
+  if (!response.ok) throw new Error(`${url}: HTTP ${String(response.status)}`);
+  return response.arrayBuffer();
+}
+
 sw.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
@@ -77,6 +92,14 @@ sw.addEventListener('message', (event) => {
   const message = event.data as { type?: unknown } | null | undefined;
   if (message?.type === CLAIM) {
     event.waitUntil(sw.clients.claim());
+    return;
+  }
+  if (message?.type === WASM_CHECK) {
+    event.waitUntil(
+      wasmCheck(shellBytes).then((result) => {
+        (event.ports as readonly (MessagePort | undefined)[] | undefined)?.[0]?.postMessage(result);
+      }),
+    );
     return;
   }
   if (message?.type !== SNAPSHOT_CHANGED) return;
