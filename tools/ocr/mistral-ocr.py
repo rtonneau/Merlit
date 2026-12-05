@@ -70,7 +70,7 @@ corrections. A folder that already holds assets/ocr.si.json is left alone unless
 
 Duplicate guard: in a papers/ folder that holds cards, a full conversion first OCRs pages 1-3
 only and compares the paper's own DOI and its titles with the cards (rules of
-tools/base/dedup.py), and their text with the converted folders that have no card yet (most runs
+`literarthur dedup` through tools/base/dedup.py), and their text with the converted folders that have no card yet (most runs
 of 5 words shared). A match stops there: only those
 pages are billed, nothing is written, the PDF stays, and the exit code is 3 (--allow-duplicate
 converts it anyway). Otherwise only the remaining pages are OCR'd, from the same upload, and the
@@ -116,7 +116,7 @@ import mistralkey  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "base"))
 import crossref  # noqa: E402  (tools/base/crossref.py: every Crossref request of the base)
-import dedup  # noqa: E402  (tools/base/dedup.py: is this paper already in the base?)
+import dedup  # noqa: E402  (tools/base/dedup.py: runs `literarthur dedup`: is this paper already in the base?)
 
 DEFAULT_MODEL = "mistral-ocr-latest"
 PAGES = re.compile(r"^\d+(-\d+)?(,\d+(-\d+)?)*$")

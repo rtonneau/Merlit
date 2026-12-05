@@ -180,7 +180,7 @@ fn git(repo: &Path, args: &[&str]) -> Output {
         .unwrap()
 }
 
-// test_hook_blocks_a_commit_that_breaks_the_base (of tests/test_flatten.py): the installed hook runs
+// test_hook_blocks_a_commit_that_breaks_the_base (of the former tests/test_flatten.py): the installed hook runs
 // tools/base/check.py in a copy of the fixture; a bad tag blocks the commit, --no-verify passes.
 #[test]
 fn installed_hook_blocks_a_commit_that_breaks_the_base() {

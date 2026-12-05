@@ -294,8 +294,8 @@ def test_agent_command_isolation_flags(repo):
 
 
 @pytest.mark.parametrize("command", [
-    "python tools/base/flatten.py papers",
-    "python tools/base/flatten.py",
+    "literarthur flatten",
+    "literarthur flatten --reverse m.json",
     "python tools/base/install-hooks.py --force",
     "python tools/base/tasks.py run --ocr-cap 5",
     "python tools/base/build.py lite --all",

@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
-use literarthur_cli::{find_root, hooks, issue, page, review, settings};
+use literarthur_cli::{dedup, find_root, flatten, hooks, issue, page, review, settings};
 
 #[derive(Parser)]
 #[command(name = "literarthur", version, about = "The LiterArthur knowledge-base tool")]
@@ -53,6 +53,13 @@ enum Command {
         #[command(subcommand)]
         action: ReviewCommand,
     },
+    /// Flatten the base: `<TOPIC>/<folder>/` becomes `papers/<folder>/`, in the repository and the PDF store
+    Flatten(FlattenArgs),
+    /// Duplicate checks of the base (the ingest skill's scan, the OCR guard); answers JSON
+    Dedup {
+        #[command(subcommand)]
+        action: DedupCommand,
+    },
     /// Install the git pre-commit hook that runs the base check
     InstallHooks {
         /// Replace a pre-commit hook this command did not write
@@ -81,6 +88,54 @@ enum ReviewCommand {
         /// The most hits kept in each list
         #[arg(long, default_value_t = 20)]
         limit: usize,
+    },
+}
+
+#[derive(Args)]
+struct FlattenArgs {
+    /// List every move, change nothing
+    #[arg(long)]
+    dry_run: bool,
+    /// The PDF store root (default: pdf_store of this machine's settings)
+    #[arg(long)]
+    store: Option<PathBuf>,
+    /// Leave the repository alone
+    #[arg(long)]
+    skip_repo: bool,
+    /// Leave the PDF store alone
+    #[arg(long)]
+    skip_store: bool,
+    /// Where to write the move manifest (default: <root>/.scratch/flatten-manifest-<time>.json)
+    #[arg(long)]
+    manifest: Option<PathBuf>,
+    /// The topic folders to flatten
+    #[arg(long, num_args = 1.., value_name = "TOPIC", default_values_t = flatten::LEGACY_TOPICS.map(String::from))]
+    topics: Vec<String>,
+    /// Move the store folders of MANIFEST back
+    #[arg(long, value_name = "MANIFEST")]
+    reverse: Option<PathBuf>,
+}
+
+#[derive(Subcommand)]
+enum DedupCommand {
+    /// The cards of the base as JSON: key, folder, title, doi
+    Records {
+        /// The papers folder (default: <root>/papers)
+        #[arg(long)]
+        papers: Option<PathBuf>,
+    },
+    /// Records matching the text of a PDF's first pages; standard input: {"pages": [...], "records": [...]}
+    MatchText,
+    /// Records matching a paper's DOI and titles; standard input: {"doi": ..., "titles": [...], "records": [...]}
+    MatchIdentity,
+    /// The PDFs that have a byte-identical file in the PDF store: {pdf: paper folder}
+    StoredCopies {
+        /// The PDF store root
+        #[arg(long)]
+        store: PathBuf,
+        /// The PDFs to look for
+        #[arg(required = true)]
+        pdfs: Vec<PathBuf>,
     },
 }
 
@@ -159,7 +214,64 @@ fn draft_text(draft: &std::path::Path) -> Result<String, Failure> {
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+fn stdin_text() -> Result<String, Failure> {
+    let mut s = String::new();
+    std::io::stdin().read_to_string(&mut s).map_err(|e| format!("cannot read standard input: {e}"))?;
+    Ok(s)
+}
+
+/// `flatten` runs on a base that has no `papers/` yet: the root is `--root`, else the nearest
+/// ancestor with a `tags.toml`.
+fn flatten_root(cli: &Cli) -> Result<PathBuf, Failure> {
+    if let Some(r) = &cli.root {
+        return Ok(r.clone());
+    }
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    cwd.ancestors()
+        .find(|d| d.join("tags.toml").is_file())
+        .map(std::path::Path::to_path_buf)
+        .ok_or_else(|| format!("{} is not inside a LiterArthur repository (no tags.toml above it); use --root", cwd.display()).into())
+}
+
+fn run_flatten(cli: &Cli, a: &FlattenArgs) -> Result<(), Failure> {
+    let o = flatten::Options {
+        root: flatten_root(cli)?,
+        store: a.store.clone(),
+        topics: a.topics.clone(),
+        skip_repo: a.skip_repo,
+        skip_store: a.skip_store,
+        dry_run: a.dry_run,
+        manifest: a.manifest.clone(),
+        reverse: a.reverse.clone(),
+    };
+    flatten::run(&o, &settings::machine_name(), &flatten::Mover::real(), &mut |line| println!("{line}")).map_err(|e| match e {
+        flatten::Error::Usage(message) => Failure { message, code: 2 },
+        flatten::Error::Failed(message) => Failure { message, code: 1 },
+    })
+}
+
 fn run(cli: &Cli) -> Result<(), Failure> {
+    // `flatten` and the stdin-driven `dedup` checks need no `papers/` folder.
+    match &cli.command {
+        Command::Flatten(a) => return run_flatten(cli, a),
+        Command::Dedup { action: DedupCommand::Records { papers: Some(papers) } } => {
+            println!("{}", dedup::records(papers));
+            return Ok(());
+        }
+        Command::Dedup { action: DedupCommand::MatchText } => {
+            println!("{}", dedup::match_text(&stdin_text()?)?);
+            return Ok(());
+        }
+        Command::Dedup { action: DedupCommand::MatchIdentity } => {
+            println!("{}", dedup::match_identity(&stdin_text()?)?);
+            return Ok(());
+        }
+        Command::Dedup { action: DedupCommand::StoredCopies { store, pdfs } } => {
+            println!("{}", dedup::stored_copies(pdfs, store)?);
+            return Ok(());
+        }
+        _ => {}
+    }
     // `review extract` reads only the draft; no repository needed.
     if let Command::Review { action: ReviewCommand::Extract { draft } } = &cli.command {
         println!("{}", review::extract(&draft_text(draft)?).dump());
@@ -194,6 +306,11 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             };
             println!("{}", json.dump());
         }
+        Command::Dedup { action: DedupCommand::Records { papers } } => {
+            let papers = papers.clone().unwrap_or_else(|| root.join("papers"));
+            println!("{}", dedup::records(&papers));
+        }
+        Command::Flatten(_) | Command::Dedup { .. } => unreachable!("handled above"),
         Command::InstallHooks { force } => println!("installed {}", hooks::install(&root, *force)?.display()),
     }
     Ok(())

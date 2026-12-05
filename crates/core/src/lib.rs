@@ -11,6 +11,7 @@
 //! - [`papers`]: `scan` (the Library), `detail`, `page` and `full_text` (the paper view);
 //! - [`citation_ref`]: the `[@...]` citation grammar (`extract`, `parse`, `classify`, page markers);
 //! - [`records`]: the read-only `records.yaml` parser (`parse`, `Doc::find`);
+//! - [`dedup`]: is a PDF already in the base? (`match_text`, `match_identity`, `card_record`);
 //! - [`pytext`]: Python-compatible `strip` / `splitlines` for parsers ported from Python;
 //! - [`citations`]: `base_papers` and `for_paper` (citations inside the base);
 //! - [`tags`]: `load` and `list` (`tags.toml` and the cards using each tag);
@@ -22,6 +23,7 @@ pub mod api;
 pub mod authors;
 pub mod citation_ref;
 pub mod citations;
+pub mod dedup;
 pub mod frontmatter;
 pub mod issues;
 pub mod papers;

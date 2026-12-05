@@ -129,7 +129,7 @@ IS_WINDOWS = os.name == "nt"
 # the issues folder, where an agent files what it must not settle itself.
 ISSUE_GLOB = "issues/*.md"
 READ_TOOLS = ("Read", "Glob", "Grep")
-# Explicit Bash rules, never a wildcard over tools/base/: flatten.py writes to the PDF store,
+# Explicit Bash rules, never a wildcard over tools/base/: `literarthur flatten` writes to the PDF store,
 # `literarthur install-hooks` rewrites the shared git hook, tasks.py would launch a batch, `build.py lite`
 # rewrites papers, and a bare `*` would let `..` leave the folder. build.py gets no argument:
 # its ROOT argument could write INDEX.md elsewhere.

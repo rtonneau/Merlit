@@ -46,35 +46,7 @@ def root(tmp_path):
     return tmp_path
 
 
-# ---- matching ------------------------------------------------------------------
-
-def test_cards_read_title_and_empty_doi(root):
-    records = {r.key: r for r in dedup.base_records(root / "papers")}
-    assert records["Gao_2020"].doi is None and records["Gao_2020"].title == TITLE
-    assert records["Velten_2023"].doi == "10.1016/j.radphyschem.2023.111194"
-
-
-def test_local_match_by_own_doi(root):
-    hits = dedup.match_text(["Some page https://doi.org/10.1016/J.RADPHYSCHEM.2023.111194."],
-                            dedup.base_records(root / "papers"))
-    assert [(r.key, why) for r, why in hits] == [("Velten_2023", "same DOI")]
-
-
-def test_local_match_by_title_on_page_1_ignores_case_accents_and_breaks(root):
-    page = "A Thesis\nKINETIC MODEL OF PERFLUOROALKYL SUB-\nSTANCES REMOVAL VIA ELECTRON BEAM IRRADIATION"
-    hits = dedup.match_text([page], dedup.base_records(root / "papers"))
-    assert [(r.key, why) for r, why in hits] == [("Gao_2020", "same title on page 1")]
-
-
-def test_local_ignores_citations_on_later_pages_and_later_dois(root):
-    pages = ["Own paper doi:10.1000/own and cites 10.1016/j.radphyschem.2023.111194", f"References: {TITLE}"]
-    assert dedup.match_text(pages, dedup.base_records(root / "papers")) == []
-
-
-def test_identity_match_needs_the_whole_title(root):
-    records = dedup.base_records(root / "papers")
-    assert dedup.match_identity(None, [TITLE.upper() + "."], records)[0][0].key == "Gao_2020"
-    assert dedup.match_identity(None, ["Kinetic Model of Perfluoroalkyl Substances"], records) == []
+# ---- matching: ported to cargo (crates/core/src/dedup.rs, crates/cli/tests/dedup.rs) ----------
 
 
 def body(topic, n=120):
@@ -108,18 +80,6 @@ def test_a_shared_cover_page_heading_is_not_a_duplicate(root):
 def test_the_output_folder_is_not_compared_with_itself(root):
     uncarded(root, [body("alpha")])
     assert converter.same_text_as(root / "papers", root / "papers" / "2024_New_paper", doc([body("alpha")])) == []
-
-
-def test_identical_to_a_stored_pdf(root, tmp_path):
-    store = tmp_path / "store"
-    kept = store / "papers" / FOLDER / "not_to_use"
-    kept.mkdir(parents=True)
-    (kept / "a.pdf").write_bytes(b"%PDF-1.7 same")
-    pdf = root / "papers" / "loose.pdf"
-    pdf.write_bytes(b"%PDF-1.7 same")
-    other = root / "papers" / "other.pdf"
-    other.write_bytes(b"%PDF-1.7 diff")  # same size, other content
-    assert dedup.stored_copies([pdf, other], store) == {pdf: FOLDER}
 
 
 # ---- scan.py --------------------------------------------------------------------

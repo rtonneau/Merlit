@@ -7,7 +7,7 @@ PDF, that is every *.pdf sitting directly in papers/, not in a paper folder.
 A PDF directly inside a paper folder (papers/<folder>/x.pdf) is a supplement (SI)
 of that paper: it is listed in a separate table, as an SI target. Non-PDF
 supplement files are never listed (they are not converted).
-Before any OCR is paid for, each loose paper is checked against the base (tools/base/dedup.py): a
+Before any OCR is paid for, each loose paper is checked against the base (`literarthur dedup` through tools/base/dedup.py): a
 byte-identical PDF in the PDF store, its first DOI or a card title on page 1 (its text layer, needs
 pypdfium2), and the other loose PDFs (identical file or same first DOI). A match is flagged
 `DUPLICATE?` in the note column: a likely duplicate to judge, not a proof. A check that cannot run

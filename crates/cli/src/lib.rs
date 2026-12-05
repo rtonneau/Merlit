@@ -2,6 +2,8 @@
 //! hook. The Dashboard server links this library, so the settings are parsed in one place. The
 //! core (`literarthur-core`) stays pure and never comes here.
 
+pub mod dedup;
+pub mod flatten;
 pub mod hooks;
 pub mod issue;
 pub mod page;

@@ -7,6 +7,7 @@ description = "Domain logic of the LiterArthur knowledge base, with no file-syst
 # Pure: no std::fs, no network, no async runtime. It must build for wasm32-unknown-unknown
 # (`cargo check -p literarthur-core --target wasm32-unknown-unknown`).
 [dependencies]
+regex = "1.13.2"
 serde = { version = "1", features = ["derive"] }
 # preserve_order: tags.toml is read in file order (the Dashboard enables it too; the wasm build
 # has only this crate's features).
@@ -15,6 +16,7 @@ toml = { version = "0.9", features = ["preserve_order"] }
 # every DTO. tsify's derive emits wasm-bindgen glue, so both crates come with the feature; they are
 # plain Rust on a native target and the generator reads the `Tsify::DECL` strings.
 tsify = { version = "0.5.8", optional = true }
+unicode-normalization = "0.1.26"
 wasm-bindgen = { version = "0.2.130", optional = true }
 
 [features]

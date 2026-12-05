@@ -24,7 +24,7 @@ rebuilds.
 
 Before the full OCR of a paper, `mistral-ocr.py` OCRs pages 1-3 and stops if the paper is already
 in the base (duplicate guard: exit code 3, only those pages billed; `--allow-duplicate` skips it;
-rules in `tools/base/dedup.py`, shared with the free check of the ingest skill's `scan.py`).
+rules in `crates/core/src/dedup.rs`, run by `literarthur dedup` through `tools/base/dedup.py`, shared with the free check of the ingest skill's `scan.py`).
 Otherwise it OCRs only the other pages and joins the two responses.
 
 `mistral-ocr.py` reaches Crossref (the paper's identity, each reference's search and BibTeX) only

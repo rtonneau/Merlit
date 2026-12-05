@@ -1,4 +1,4 @@
-"""Is a PDF already in the base? The matching rules shared by the two duplicate checks.
+"""Is a PDF already in the base? The two duplicate checks, now answered by `literarthur dedup`.
 
 - Before the cost is approved (`.claude/skills/ingest-papers/scan.py`, free): a byte-identical copy
   in the PDF store (`stored_copies`), else the text layer of the PDF (`match_text`): its first DOI
@@ -6,92 +6,64 @@
 - Before the full OCR (`tools/ocr/mistral-ocr.py`): the DOI and titles read from the OCR of the
   first pages (`match_identity`).
 
-Titles are compared without case, accents, spaces and punctuation. A match is a likely duplicate
-for a person to judge, not a proof: a different edition of a paper can share its title, and a first
-page can print another paper's DOI. A text title found only after page 1 is ignored (citations).
-Only `pdf_text` and `pdf_page_count` need pypdfium2 (tools/requirements.txt); they raise NoText.
+The matching rules (case, accent and punctuation-blind titles, the DOI pattern, the title ratio)
+live in the Rust core, `crates/core/src/dedup.rs`; this module runs the `literarthur` command and
+turns its JSON into Records. What stays here is the part that needs a PDF library: `pdf_text` and
+`pdf_page_count` (pypdfium2, tools/requirements.txt; they raise NoText), and `sha256`. This shim
+goes with mistral-ocr.py and scan.py when they are ported (ticket 23 of the Rust migration).
 """
-import difflib
 import hashlib
-import re
-import unicodedata
+import json
+import subprocess
 from collections import namedtuple
 from pathlib import Path
 
 Record = namedtuple("Record", "key folder title doi")  # key is None for a folder with no card yet
-
-DOI = re.compile(r"\b10\.\d{4,9}/[^\s\]\[<>\"'{}()]+(?:\([^\s()]*\)[^\s\]\[<>\"'{}()]*)*", re.I)
-TITLE_MIN = 25      # shorter normalised titles are too generic to match
-TITLE_RATIO = 0.92  # two extracted titles this alike are the same (OCR slips)
 
 
 class NoText(Exception):
     """The PDF's text or page count cannot be read on this machine, with the reason."""
 
 
-def normalise(text):
-    folded = unicodedata.normalize("NFKD", text).lower()
-    return re.sub(r"[^a-z0-9]", "", folded)
+def _command(*args, payload=None):
+    """The JSON answer of `literarthur [--root R] dedup ...`; RuntimeError when the command is not
+    installed, OSError when it refuses (its message is the reason)."""
+    from tasks import literarthur_bin  # noqa: PLC0415  (tasks imports check: only when needed)
+    cmd = [literarthur_bin(), "dedup", *args]
+    data = None if payload is None else json.dumps(payload).encode("utf-8")
+    r = subprocess.run(cmd, input=data, capture_output=True)
+    if r.returncode != 0:
+        raise OSError(r.stderr.decode("utf-8", "replace").strip().removeprefix("literarthur: "))
+    return json.loads(r.stdout.decode("utf-8"))
 
 
-def clean_doi(doi):
-    return doi.rstrip(".,;:").lower() if doi else None
+def _record(d):
+    return Record(d.get("key"), d["folder"], d.get("title") or "", d.get("doi"))
+
+
+def _hits(answer):
+    return [(_record(h), h["reason"]) for h in answer["hits"]]
 
 
 def first_doi(pages):
     """The first DOI in the pages' text, in page order."""
-    return next((clean_doi(m.group(0)) for text in pages for m in DOI.finditer(text)), None)
-
-
-def card_record(card):
-    """The Record of one card.md, or None when it has no title."""
-    text = Path(card).read_text(encoding="utf-8", errors="replace")
-
-    def field(name):
-        match = re.search(rf"^{name}:[ \t]*(.*)$", text, re.M)
-        return match.group(1).strip() if match else ""
-
-    title = field("title")
-    quoted = re.match(r'"((?:[^"\\]|\\.)*)"', title)
-    title = quoted.group(1).replace('\\"', '"') if quoted else title.split(" #")[0].strip()
-    doi = DOI.match(field("doi").strip("\"'"))
-    return Record(field("key") or None, Path(card).parent.name, title,
-                  clean_doi(doi.group(0)) if doi else None) if title else None
+    return _command("match-text", payload={"pages": list(pages), "records": []})["first_doi"]
 
 
 def base_records(papers):
     """One Record per card in the base's papers/ folder."""
-    records = (card_record(card) for card in sorted(Path(papers).glob("*/card.md")))
-    return [r for r in records if r]
+    return [_record(d) for d in _command("records", "--papers", str(papers))]
 
 
 def match_text(pages, records):
     """[(Record, reason)] for the text of a PDF's first pages (page 1 first)."""
-    own = first_doi(pages)
-    first = normalise(pages[0]) if pages else ""
-    hits = []
-    for record in records:
-        title = normalise(record.title)
-        if own and record.doi == own:
-            hits.append((record, "same DOI"))
-        elif len(title) >= TITLE_MIN and title in first:
-            hits.append((record, "same title on page 1"))
-    return hits
+    return _hits(_command("match-text", payload={"pages": list(pages), "records": [r._asdict() for r in records]}))
 
 
 def match_identity(doi, titles, records):
     """[(Record, reason)] for a paper's own DOI and the titles read from its first pages."""
-    doi = clean_doi(doi)
-    wanted = [t for t in map(normalise, titles) if len(t) >= TITLE_MIN]
-    hits = []
-    for record in records:
-        title = normalise(record.title)
-        if doi and record.doi == doi:
-            hits.append((record, "same DOI"))
-        elif len(title) >= TITLE_MIN and any(
-                difflib.SequenceMatcher(None, title, t, autojunk=False).ratio() >= TITLE_RATIO for t in wanted):
-            hits.append((record, "same title"))
-    return hits
+    return _hits(_command("match-identity", payload={"doi": doi, "titles": list(titles),
+                                                     "records": [r._asdict() for r in records]}))
 
 
 def describe(record, reason):
@@ -111,19 +83,11 @@ def stored_copies(pdfs, store):
     """{pdf: paper folder} for the PDFs with a byte-identical file in the PDF store.
 
     Only stored files of the same size are read, so OneDrive downloads no other file."""
-    sizes = {}
-    for pdf in pdfs:
-        sizes.setdefault(Path(pdf).stat().st_size, []).append(pdf)
-    found = {}
-    for kept in sorted(Path(store).glob("papers/*/not_to_use/*.pdf")):
-        same_size = sizes.get(kept.stat().st_size)
-        if not same_size:
-            continue
-        digest = sha256(kept)
-        for pdf in same_size:
-            if sha256(pdf) == digest:
-                found.setdefault(pdf, kept.parent.parent.name)
-    return found
+    pdfs = [Path(p) for p in pdfs]
+    if not pdfs:
+        return {}
+    found = _command("stored-copies", "--store", str(store), *map(str, pdfs))
+    return {pdf: found[str(pdf)] for pdf in pdfs if str(pdf) in found}
 
 
 def _pdfium():
