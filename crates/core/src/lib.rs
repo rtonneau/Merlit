@@ -1,0 +1,28 @@
+//! The Core crate of LiterArthur: the base's domain logic (cards, frontmatter, authors, tags,
+//! citations, issues, search), with no file-system or network access of its own. It reads the
+//! base through a [`FileSource`]: the Dashboard server gives it the disk, the tests (and the
+//! WebAssembly build) a [`MemSource`]. Nothing here writes: the server's write sides (tag and
+//! author edits, card metadata, rulings) call these parsers and do their own I/O.
+//!
+//! Each module has a small `pub` entry point:
+//!
+//! - [`frontmatter::parse`]: the `---` block of a card, issue or task;
+//! - [`strip::strip`]: Markdown and LaTeX markup to plain text, with a map back to the original;
+//! - [`papers`]: `scan` (the Library), `detail`, `page` and `full_text` (the paper view);
+//! - [`citations`]: `base_papers` and `for_paper` (citations inside the base);
+//! - [`tags`]: `load` and `list` (`tags.toml` and the cards using each tag);
+//! - [`authors`]: `list` and `load` (the Author entries and `authors.toml`);
+//! - [`issues`]: `list`, `get` and `context` (the issue queue and the passage an issue cites);
+//! - [`search::SearchIndex`]: the full-text index (`build`, `update_path`, `search`).
+
+pub mod authors;
+pub mod citations;
+pub mod frontmatter;
+pub mod issues;
+pub mod papers;
+pub mod search;
+pub mod source;
+pub mod strip;
+pub mod tags;
+
+pub use source::{FileSource, MemSource};

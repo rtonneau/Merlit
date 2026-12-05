@@ -578,6 +578,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
+name = "literarthur-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "toml",
+]
+
+[[package]]
 name = "literarthur-dashboard"
 version = "0.1.0"
 dependencies = [
@@ -586,6 +594,7 @@ dependencies = [
  "clap",
  "futures-core",
  "http-body-util",
+ "literarthur-core",
  "mime_guess",
  "notify",
  "rust-embed",

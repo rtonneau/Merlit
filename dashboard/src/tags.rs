@@ -1,5 +1,7 @@
-//! The tag list: `tags.toml` at the repo root, a `[tags]` table of `name = "description"` (check.py `load_tag_table`).
-//! This module also edits it: add a tag, describe or rename one, remove one. A rename or a removal
+//! The tag list, write side: `tags.toml` at the repo root, a `[tags]` table of `name = "description"`
+//! (check.py `load_tag_table`). Reading it, and the cards that use each tag, is the core's
+//! (`literarthur_core::tags`, through a `DiskSource`).
+//! This module edits it: add a tag, describe or rename one, remove one. A rename or a removal
 //! rewrites only the `tags:` line of the cards that use the tag. Every edit rebuilds INDEX.md and
 //! library.bib through `cardmeta::write_and_rebuild` (which puts every file back when it fails)
 //! and commits nothing.
@@ -13,38 +15,17 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::cardmeta::{self, Builder};
-use crate::frontmatter::{self, Value};
+use literarthur_core::frontmatter::{self, Value};
+pub use literarthur_core::tags::{is_kebab, CardRef, TagInfo, FILE};
 
-pub const FILE: &str = "tags.toml";
+use crate::cardmeta::{self, Builder};
+use crate::source::DiskSource;
 
 /// Longest description the editor accepts (characters).
 const MAX_DESCRIPTION: usize = 300;
 
 /// The header written when `tags.toml` has none.
 const DEFAULT_HEADER: &str = "# The tag list: one `name = \"description\"` per tag. Cards may only use these tags.\n# Names are kebab-case; a description may be \"\". Edit here or in the Dashboard Tags view.\n";
-
-/// The (name, description) pairs in file order. Empty when the file is missing or malformed
-/// (check.py reports why); a name that is not kebab-case is skipped.
-pub fn load(root: &Path) -> Vec<(String, String)> {
-    let Ok(text) = fs::read_to_string(root.join(FILE)) else { return vec![] };
-    let Ok(doc) = text.parse::<toml::Table>() else { return vec![] };
-    let Some(table) = doc.get("tags").and_then(|t| t.as_table()) else { return vec![] };
-    table
-        .iter()
-        .filter(|(name, _)| is_kebab(name))
-        .map(|(name, desc)| (name.clone(), desc.as_str().unwrap_or("").to_string()))
-        .collect()
-}
-
-/// check.py `TAG_NAME`: lowercase letters and digits in groups joined by single hyphens.
-pub fn is_kebab(name: &str) -> bool {
-    !name.is_empty()
-        && !name.starts_with('-')
-        && !name.ends_with('-')
-        && !name.contains("--")
-        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-}
 
 #[derive(Debug)]
 pub enum TagError {
@@ -55,38 +36,6 @@ pub enum TagError {
     Conflict(String),
     /// Reading, writing or the rebuild failed; the files were put back.
     Failed(String),
-}
-
-/// A card that uses a tag.
-#[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct CardRef {
-    pub key: String,
-    pub folder: String,
-}
-
-#[derive(Debug, Serialize)]
-pub struct TagInfo {
-    pub name: String,
-    pub description: String,
-    pub count: usize,
-    pub cards: Vec<CardRef>,
-}
-
-/// Every tag of `tags.toml`, in file order, with the cards that use it.
-pub fn list(root: &Path) -> Vec<TagInfo> {
-    let lib = crate::papers::scan(root);
-    load(root)
-        .into_iter()
-        .map(|(name, description)| {
-            let cards: Vec<CardRef> = lib
-                .papers
-                .iter()
-                .filter(|p| p.tags.contains(&name))
-                .map(|p| CardRef { key: p.key.clone(), folder: p.folder.clone() })
-                .collect();
-            TagInfo { name, description, count: cards.len(), cards }
-        })
-        .collect()
 }
 
 /// The outcome of a write.
@@ -264,7 +213,7 @@ fn commit(root: &Path, builder: &Builder, tags: &[(String, String)], cards: Vec<
         changed.push(c.who);
     }
     cardmeta::write_and_rebuild(root, builder, &files, &["bib".to_string()], false).map_err(TagError::Failed)?;
-    Ok(Written { tags: list(root), changed })
+    Ok(Written { tags: literarthur_core::tags::list(&DiskSource::new(root)), changed })
 }
 
 fn guard(live: bool) -> Result<(), TagError> {
@@ -402,15 +351,10 @@ mod tests {
     #[test]
     fn reads_the_repo_tags_in_file_order() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-        let tags = load(root);
+        let tags = literarthur_core::tags::load(&DiskSource::new(root));
         assert_eq!(tags.first().map(|t| t.0.as_str()), Some("flash"));
         assert_eq!(tags.get(1).map(|t| t.0.as_str()), Some("pfas"));
         assert!(tags.iter().any(|t| t.0 == "thesis"));
-    }
-
-    #[test]
-    fn missing_file_gives_no_tags() {
-        assert!(load(Path::new("no-such-dir-for-tags")).is_empty());
     }
 
     fn pair(n: &str, d: &str) -> (String, String) {

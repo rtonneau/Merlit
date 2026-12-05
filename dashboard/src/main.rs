@@ -1,8 +1,6 @@
 mod authors;
 mod cardmeta;
-mod citations;
 mod confirm;
-mod frontmatter;
 #[cfg(test)]
 mod golden;
 mod ingest;
@@ -12,7 +10,7 @@ mod papers;
 mod publish;
 mod search;
 mod settings;
-mod strip;
+mod source;
 mod tags;
 mod tasks;
 
@@ -31,6 +29,8 @@ use axum::{
 use clap::Parser;
 use rust_embed::RustEmbed;
 use serde_json::{json, Value};
+
+use source::DiskSource;
 
 #[derive(RustEmbed)]
 #[folder = "web/dist"]
@@ -112,9 +112,9 @@ async fn health(State(st): State<AppState>) -> Json<Value> {
     Json(json!({ "status": "ok", "root": st.root.display().to_string() }))
 }
 
-async fn list_papers(State(st): State<AppState>) -> Json<papers::Library> {
+async fn list_papers(State(st): State<AppState>) -> Json<literarthur_core::papers::Library> {
     let root = st.root.clone();
-    let lib = tokio::task::spawn_blocking(move || papers::scan(&root))
+    let lib = tokio::task::spawn_blocking(move || literarthur_core::papers::scan(&DiskSource::new(&root)))
         .await
         .unwrap_or_default();
     Json(lib)
@@ -143,9 +143,9 @@ async fn search(
     }
 }
 
-async fn list_issues(State(st): State<AppState>) -> Json<issues::IssueList> {
+async fn list_issues(State(st): State<AppState>) -> Json<literarthur_core::issues::IssueList> {
     let root = st.root.clone();
-    let list = tokio::task::spawn_blocking(move || issues::list(&root))
+    let list = tokio::task::spawn_blocking(move || literarthur_core::issues::list(&DiskSource::new(&root)))
         .await
         .unwrap_or_default();
     Json(list)
@@ -155,8 +155,9 @@ async fn list_issues(State(st): State<AppState>) -> Json<issues::IssueList> {
 async fn get_issue(State(st): State<AppState>, UrlPath(id): UrlPath<String>) -> Response {
     let root = st.root.clone();
     let found = tokio::task::spawn_blocking(move || {
-        issues::get(&root, &id).map(|i| {
-            let ctx = issues::context(&root, &i);
+        let src = DiskSource::new(&root);
+        literarthur_core::issues::get(&src, &id).map(|i| {
+            let ctx = literarthur_core::issues::context(&src, &i);
             (i, ctx)
         })
     })
@@ -244,7 +245,9 @@ async fn make_issue_task(State(st): State<AppState>, UrlPath(id): UrlPath<String
     let root = st.root.clone();
     let known = {
         let id = id.clone();
-        tokio::task::spawn_blocking(move || issues::exists(&root, &id)).await.unwrap_or(false)
+        tokio::task::spawn_blocking(move || literarthur_core::issues::exists(&DiskSource::new(&root), &id))
+            .await
+            .unwrap_or(false)
     };
     if !known {
         return error(StatusCode::NOT_FOUND, "no such issue");
@@ -583,7 +586,7 @@ async fn save_paper_meta(
 /// The Author entries of the base, each with its full name, paper count and papers.
 async fn list_authors(State(st): State<AppState>) -> Response {
     let root = st.root.clone();
-    match tokio::task::spawn_blocking(move || authors::list(&root)).await {
+    match tokio::task::spawn_blocking(move || literarthur_core::authors::list(&DiskSource::new(&root))).await {
         Ok(a) => Json(json!({ "authors": a })).into_response(),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
@@ -839,7 +842,7 @@ async fn openalex_test(State(st): State<AppState>) -> Response {
 /// The tag list with, for each tag, its description and the cards that use it.
 async fn list_tags(State(st): State<AppState>) -> Response {
     let root = st.root.clone();
-    match tokio::task::spawn_blocking(move || tags::list(&root)).await {
+    match tokio::task::spawn_blocking(move || literarthur_core::tags::list(&DiskSource::new(&root))).await {
         Ok(t) => Json(json!({ "tags": t })).into_response(),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
@@ -923,7 +926,7 @@ async fn remove_tag(State(st): State<AppState>, UrlPath(name): UrlPath<String>) 
 /// One paper: card, text files and their page markers.
 async fn get_paper(State(st): State<AppState>, UrlPath(folder): UrlPath<String>) -> Response {
     let root = st.root.clone();
-    match tokio::task::spawn_blocking(move || papers::detail(&root, &folder)).await {
+    match tokio::task::spawn_blocking(move || literarthur_core::papers::detail(&DiskSource::new(&root), &folder)).await {
         Ok(Some(Ok(d))) => Json(d).into_response(),
         Ok(Some(Err(e))) => error(StatusCode::UNPROCESSABLE_ENTITY, format!("cannot read the card: {e}")),
         Ok(None) => error(StatusCode::NOT_FOUND, "no such paper"),
@@ -945,7 +948,8 @@ async fn get_paper_page(
     axum::extract::Query(p): axum::extract::Query<PageParams>,
 ) -> Response {
     let root = st.root.clone();
-    match tokio::task::spawn_blocking(move || papers::page(&root, &folder, p.si, p.page)).await {
+    let page = move || literarthur_core::papers::page(&DiskSource::new(&root), &folder, p.si, p.page);
+    match tokio::task::spawn_blocking(page).await {
         Ok(Some(text)) => Json(json!({ "page": p.page, "si": p.si, "text": text })).into_response(),
         Ok(None) => error(StatusCode::NOT_FOUND, format!("no text for page {}", p.page)),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
@@ -960,7 +964,7 @@ async fn get_paper_text(
 ) -> Response {
     let root = st.root.clone();
     let si = q.si;
-    match tokio::task::spawn_blocking(move || papers::full_text(&root, &folder, si)).await {
+    match tokio::task::spawn_blocking(move || literarthur_core::papers::full_text(&DiskSource::new(&root), &folder, si)).await {
         Ok(Some((file, text))) => Json(json!({ "si": si, "file": file, "text": text })).into_response(),
         Ok(None) => error(StatusCode::NOT_FOUND, "no such text"),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
@@ -3215,7 +3219,7 @@ print(json.dumps({'args': sys.argv[1:], 'ok': True, 'state': 'accepted'}))
     #[tokio::test]
     async fn make_task_runs_the_generator_on_one_issue_and_selects_the_task() {
         let root = issue_task_repo("api-make-task");
-        let name = issues::issue_task_name("2026-01-02_y");
+        let name = literarthur_core::issues::issue_task_name("2026-01-02_y");
         let (generator, dir) = stub_generator("api-make-task-stub", &format!("created {name}\ngenerated 1 task(s), filed 0 issue(s); commit the new tasks before `run`\n"));
         let r = || app_with_generator(root.clone(), None, tasks::Launcher::default_cli(), generator.clone());
         let (st, v) = json_of(call(r(), post_empty("/api/issues/2026-01-02_y/task")).await).await;

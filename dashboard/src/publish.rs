@@ -13,7 +13,7 @@ use std::process::{Command, Output, Stdio};
 
 use serde::Serialize;
 
-use crate::frontmatter::{self, Value};
+use literarthur_core::frontmatter::{self, Value};
 
 /// The paths Publish commits: directories end with `/`.
 pub const SCOPE: &[&str] = &[

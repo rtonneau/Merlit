@@ -9,6 +9,9 @@
 //! the JS core. A difference fails this test: either the server changed (regenerate and
 //! review the diff, and port the change to the JS core) or the golden file was edited.
 //!
+//! The server answers these reads through the Core crate (`crates/core`) on a `DiskSource`;
+//! `source.rs` checks that the core answers the same from an in-memory copy of this corpus.
+//!
 //! Regenerate with `GOLDEN_UPDATE=1 cargo test golden`.
 //!
 //! The test depends on neither the machine settings nor the PDF store: the router gets no
@@ -172,7 +175,7 @@ fn golden_dir() -> PathBuf {
 }
 
 /// `tests/fixture` with `web/test/fixture-extra` laid over it, in a temp directory.
-fn corpus() -> PathBuf {
+pub(crate) fn corpus() -> PathBuf {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     // one directory per call: the two tests of this module run in parallel
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);

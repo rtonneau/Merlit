@@ -82,7 +82,7 @@ The paper view's **Bibliography** tab links the base to itself. On top, **Cites 
 papers (each key opens that paper, or "none"); under each entry of `references.md` that matches a base paper, a "→ Key" link
 opens it. `GET /api/papers/<folder>` carries `citations`: `{cites: [{n, key, folder}], cited_by: [{key, folder, n}]}`
 (`n` = the entry number in the citing paper's bibliography; `cited_by` has one row per citing paper, with its first matching
-entry). Computed per request in `src/citations.rs` from the cards and `assets/references.md` / `references.bib` (nothing to
+entry). Computed per request in `crates/core/src/citations.rs` (the Core crate) from the cards and `assets/references.md` / `references.bib` (nothing to
 cache): an entry (text after its `ref-N` anchor) matches a base paper by DOI (every DOI written in the entry, plus the DOI of
 the `% [N]` block of `references.bib`, against the card's `doi:`; lowercase, `https://doi.org/` stripped), else by title
 (lowercase alphanumerics: equal to the bib title of entry N, or contained in the entry text for titles of 20+ characters).
@@ -113,7 +113,7 @@ conflicts (one name, different ORCIDs) and the DOIs that failed; only **Accept**
 
 - `GET /api/authors` returns `authors`, sorted by name: `name`, `full_name` (`null` when unknown), `orcid`,
   `orcid_source`, `affiliation`, `affiliation_source`, `email`, `used`, `count` and `papers` (`key`, `folder`). Same
-  rule as the `authors` table of `records.sqlite` (AGENTS.md, Records), mirrored in `src/authors.rs` from the cards,
+  rule as the `authors` table of `records.sqlite` (AGENTS.md, Records), mirrored in `crates/core/src/authors.rs` from the cards,
   `library.bib` and `authors.toml`: the name is the card's, trimmed and with inner whitespace collapsed (variants are
   never merged); the full name is the `authors.toml` one when set, else the bib author "Surname, Given" at the same
   position when the surnames agree (diacritics, case and punctuation ignored); on a conflict the longest wins, then the
@@ -269,7 +269,8 @@ The search runs from the Library's search box. At startup the server indexes `pa
 with a map back to the original: math delimiters are removed, LaTeX symbol commands
 become Unicode (`2 \( \mu \) m` becomes `2 µm`), `\mathrm{X}` becomes `X`, Markdown
 emphasis and the page markers are dropped. A file watcher (`notify`) re-indexes a changed,
-new or removed file without a restart.
+new or removed file without a restart. The index is the Core crate's (`crates/core/src/search.rs`, with
+`strip.rs`); the watcher is the server's (`src/search.rs`).
 
 - `GET /api/search?q=<text>&limit=<n>` (default 50, at most 500): plain text,
   case-insensitive, white space ignored on both sides (the OCR spaces formulas out).
@@ -618,3 +619,20 @@ service worker.
 ```bash
 cargo test --workspace
 ```
+
+This runs the server's tests and the Core crate's (`crates/core`).
+
+## Core crate
+
+The read side of the base lives in `crates/core` (`literarthur-core`), a library with no file-system,
+network or async code of its own, so it also builds for WebAssembly
+(`cargo check -p literarthur-core --target wasm32-unknown-unknown`). Its modules: `frontmatter`, `strip`,
+`papers` (Library, paper view, pages and texts), `citations`, `issues` (list, issue, cited passage, task
+name), `tags` and `authors` (read and parse), and `search` (the index, without a watcher). Each takes a
+`FileSource` (`crates/core/src/source.rs`): read a file, list a folder, is it a file or a folder, by a
+`/`-separated path relative to the repository root. The server's implementation is `DiskSource`
+(`src/source.rs`); the core's own `MemSource`, a map of paths to bytes, serves its unit tests, and a server
+test checks that both give the same answers on the golden corpus. The read routes call the core; the
+writes (tag rename, author rename and merge, card edit, rulings), the PDF store, figures and the watcher
+stay in the server and use the core's parsers. The read routes answer with the core's types (a few wrap
+them in a small object: `{tags}`, `{authors}`, `{issue, context}`, `{page, si, text}`, `{si, file, text}`).

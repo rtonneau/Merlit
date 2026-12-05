@@ -12,7 +12,7 @@ use std::process::Command;
 use serde::Serialize;
 use serde_json::Value as Json;
 
-use crate::frontmatter::{self, Value};
+use literarthur_core::frontmatter::{self, Value};
 
 /// check.py `REQUIRED`, without `key` (read-only here). A card has no `topic:`: its first tag is the
 /// Primary tag (ADR 0007).
@@ -76,7 +76,7 @@ fn card_path(root: &Path, folder: &str) -> Option<PathBuf> {
 
 /// Allowed tag names, in the order of `tags.toml`.
 pub fn allowed_tags(root: &Path) -> Vec<String> {
-    crate::tags::load(root).into_iter().map(|(name, _)| name).collect()
+    literarthur_core::tags::load(&crate::source::DiskSource::new(root)).into_iter().map(|(name, _)| name).collect()
 }
 
 fn as_json(v: Option<&Value>, list: bool) -> Json {

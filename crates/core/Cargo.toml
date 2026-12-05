@@ -1,0 +1,13 @@
+[package]
+name = "literarthur-core"
+version = "0.1.0"
+edition = "2021"
+description = "Domain logic of the LiterArthur knowledge base, with no file-system or network access"
+
+# Pure: no std::fs, no network, no async runtime. It must build for wasm32-unknown-unknown
+# (`cargo check -p literarthur-core --target wasm32-unknown-unknown`).
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+# preserve_order: tags.toml is read in file order (the Dashboard enables it too; the wasm build
+# has only this crate's features).
+toml = { version = "0.9", features = ["preserve_order"] }

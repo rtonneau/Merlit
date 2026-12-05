@@ -12,7 +12,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-use crate::frontmatter::{self, Value};
+use literarthur_core::frontmatter::{self, Value};
 use crate::issues::safe_name;
 
 /// Folder (under the repository root) the Dashboard keeps its own files in; gitignored.

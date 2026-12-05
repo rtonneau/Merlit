@@ -13,14 +13,15 @@
 //!    more only, so a short title cannot match by chance).
 //!
 //! A paper matching itself is dropped.
+//!
+//! Entry point: [`base_papers`] once, then [`for_paper`] per paper.
 
 use std::collections::{BTreeSet, HashMap};
-use std::fs;
-use std::path::Path;
 
 use serde::Serialize;
 
 use crate::frontmatter::{self, Value};
+use crate::source::{join, FileSource};
 
 /// A paper of the base, as far as matching needs it.
 #[derive(Debug, Clone, PartialEq)]
@@ -33,13 +34,13 @@ pub struct BasePaper {
 
 /// One entry of a paper's bibliography.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct RefEntry {
-    pub n: u32,
-    pub dois: Vec<String>,
+struct RefEntry {
+    n: u32,
+    dois: Vec<String>,
     /// Normalised text of the entry (lowercase alphanumerics).
-    pub text: String,
+    text: String,
     /// Normalised title of the bib entry N, when there is one.
-    pub bib_title: Option<String>,
+    bib_title: Option<String>,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -64,7 +65,7 @@ pub struct Citations {
 }
 
 /// Lowercase alphanumerics only.
-pub fn normalise_title(t: &str) -> String {
+fn normalise_title(t: &str) -> String {
     t.replace("&amp;", "&")
         .chars()
         .filter(|c| c.is_alphanumeric())
@@ -73,7 +74,7 @@ pub fn normalise_title(t: &str) -> String {
 }
 
 /// A DOI in its comparison form: lowercase, without the resolver prefix or `doi:`.
-pub fn normalise_doi(d: &str) -> String {
+fn normalise_doi(d: &str) -> String {
     let mut d = d.trim().to_lowercase();
     for p in ["https://doi.org/", "http://doi.org/", "https://dx.doi.org/", "http://dx.doi.org/", "doi:"] {
         if let Some(r) = d.strip_prefix(p) {
@@ -84,7 +85,7 @@ pub fn normalise_doi(d: &str) -> String {
 }
 
 /// Every DOI written in `s` (`10.NNNN/suffix`), normalised and without repeats.
-pub fn find_dois(s: &str) -> Vec<String> {
+fn find_dois(s: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let b = s.as_bytes();
     let mut i = 0;
@@ -113,7 +114,7 @@ pub fn find_dois(s: &str) -> Vec<String> {
 }
 
 /// The entries of `references.md`, with the DOI and title of the matching `references.bib` block.
-pub fn parse_entries(md: &str, bib: Option<&str>) -> Vec<RefEntry> {
+fn parse_entries(md: &str, bib: Option<&str>) -> Vec<RefEntry> {
     const A: &str = "<a id=\"ref-";
     let mut starts: Vec<(usize, usize, u32)> = Vec::new(); // (anchor start, text start, n)
     let mut i = 0;
@@ -216,7 +217,7 @@ fn field(body: &str, name: &str) -> Option<String> {
 
 /// The base papers an entry cites: those with a DOI found in the entry, else those whose title
 /// matches. A paper never matches itself.
-pub fn match_entry<'a>(e: &RefEntry, base: &'a [BasePaper], own_folder: &str) -> Vec<&'a BasePaper> {
+fn match_entry<'a>(e: &RefEntry, base: &'a [BasePaper], own_folder: &str) -> Vec<&'a BasePaper> {
     let by_doi: Vec<&BasePaper> = base
         .iter()
         .filter(|p| p.folder != own_folder)
@@ -236,22 +237,18 @@ pub fn match_entry<'a>(e: &RefEntry, base: &'a [BasePaper], own_folder: &str) ->
 }
 
 /// Every paper of the base with a card: folder, key, DOI, title.
-pub fn base_papers(root: &Path) -> Vec<BasePaper> {
-    let Ok(entries) = fs::read_dir(root.join("papers")) else {
+pub fn base_papers(src: &dyn FileSource) -> Vec<BasePaper> {
+    let Ok(entries) = src.list_dir("papers") else {
         return vec![];
     };
-    let mut dirs: Vec<String> = entries
-        .flatten()
-        .filter(|e| e.path().is_dir())
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .collect();
+    let mut dirs: Vec<String> = entries.into_iter().filter(|name| src.is_dir(&join("papers", name))).collect();
     dirs.sort();
     let mut out = Vec::new();
     for folder in dirs {
-        let Ok(bytes) = fs::read(root.join("papers").join(&folder).join("card.md")) else {
+        let Ok(text) = src.read_text(&format!("papers/{folder}/card.md")) else {
             continue;
         };
-        let (fm, _) = frontmatter::parse(&String::from_utf8_lossy(&bytes));
+        let (fm, _) = frontmatter::parse(&text);
         let text = |k: &str| match fm.get(k) {
             Some(Value::Text(t)) if !t.is_empty() => Some(t.clone()),
             _ => None,
@@ -264,9 +261,8 @@ pub fn base_papers(root: &Path) -> Vec<BasePaper> {
     out
 }
 
-fn entries_of(root: &Path, folder: &str) -> Vec<RefEntry> {
-    let assets = root.join("papers").join(folder).join("assets");
-    let read = |n: &str| fs::read(assets.join(n)).ok().map(|b| String::from_utf8_lossy(&b).into_owned());
+fn entries_of(src: &dyn FileSource, folder: &str) -> Vec<RefEntry> {
+    let read = |n: &str| src.read_text(&format!("papers/{folder}/assets/{n}")).ok();
     match read("references.md") {
         Some(md) => parse_entries(&md, read("references.bib").as_deref()),
         None => vec![],
@@ -274,16 +270,16 @@ fn entries_of(root: &Path, folder: &str) -> Vec<RefEntry> {
 }
 
 /// The citations of one folder; `base` comes from [`base_papers`].
-pub fn for_paper(root: &Path, base: &[BasePaper], folder: &str) -> Citations {
+pub fn for_paper(src: &dyn FileSource, base: &[BasePaper], folder: &str) -> Citations {
     let mut c = Citations::default();
-    for e in entries_of(root, folder) {
+    for e in entries_of(src, folder) {
         for p in match_entry(&e, base, folder) {
             c.cites.push(Cite { n: e.n, key: p.key.clone(), folder: p.folder.clone() });
         }
     }
     let mut seen = BTreeSet::new();
     for other in base.iter().filter(|p| p.folder != folder) {
-        for e in entries_of(root, &other.folder) {
+        for e in entries_of(src, &other.folder) {
             if match_entry(&e, base, &other.folder).iter().any(|p| p.folder == folder)
                 && seen.insert(other.folder.clone())
             {
@@ -348,45 +344,37 @@ mod tests {
 
     #[test]
     fn for_paper_lists_cites_and_cited_by() {
-        let root = std::env::temp_dir().join(format!("literarthur-cit-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
+        let mut src = crate::MemSource::new();
         let card = |key: &str, doi: &str, title: &str| {
-            format!("---\nkey: {key}\ntitle: {title}\ndoi: {doi}\n---\n")
+            format!("---
+key: {key}
+title: {title}
+doi: {doi}
+---
+")
         };
         for (f, k, d, t) in [("p_a", "A_2020", "10.1000/a", "Paper A about things"), ("p_b", "B_2021", "10.1000/b", "Paper B about stuff")] {
-            fs::create_dir_all(root.join("papers").join(f).join("assets")).unwrap();
-            fs::write(root.join("papers").join(f).join("card.md"), card(k, d, t)).unwrap();
+            src.insert(&format!("papers/{f}/card.md"), card(k, d, t));
         }
         // B cites A twice and itself once
-        fs::write(
-            root.join("papers/p_b/assets/references.md"),
-            "<a id=\"ref-1\"></a>**[1]** x [doi:10.1000/a](https://doi.org/10.1000/a)\n\n<a id=\"ref-2\"></a>**[2]** y https://doi.org/10.1000/B\n\n<a id=\"ref-3\"></a>**[3]** z https://doi.org/10.1000/a\n",
-        )
-        .unwrap();
-        let base = base_papers(&root);
-        let b = for_paper(&root, &base, "p_b");
+        src.insert(
+            "papers/p_b/assets/references.md",
+            "<a id=\"ref-1\"></a>**[1]** x [doi:10.1000/a](https://doi.org/10.1000/a)
+
+<a id=\"ref-2\"></a>**[2]** y https://doi.org/10.1000/B
+
+<a id=\"ref-3\"></a>**[3]** z https://doi.org/10.1000/a
+",
+        );
+        // a loose file in papers/ is not a paper
+        src.insert("papers/loose.pdf", "%PDF");
+        let base = base_papers(&src);
+        assert_eq!(base.iter().map(|p| p.key.as_str()).collect::<Vec<_>>(), ["A_2020", "B_2021"]);
+        let b = for_paper(&src, &base, "p_b");
         assert_eq!(b.cites.iter().map(|c| (c.n, c.key.as_str())).collect::<Vec<_>>(), vec![(1, "A_2020"), (3, "A_2020")]);
         assert!(b.cited_by.is_empty());
-        let a = for_paper(&root, &base, "p_a");
+        let a = for_paper(&src, &base, "p_a");
         assert!(a.cites.is_empty());
         assert_eq!(a.cited_by, vec![CitedBy { key: "B_2021".into(), folder: "p_b".into(), n: 1 }]);
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn real_base_gao_cites_cui_and_winchell_not_itself() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
-        let base = base_papers(&root);
-        let gao = base.iter().find(|p| p.key == "Gao_2020").unwrap().folder.clone();
-        let cui = base.iter().find(|p| p.key == "Cui_2020").unwrap().folder.clone();
-        let g = for_paper(&root, &base, &gao);
-        let ns: Vec<u32> = g.cites.iter().filter(|c| c.key == "Cui_2020").map(|c| c.n).collect();
-        assert_eq!(ns, vec![54, 70]);
-        let c = for_paper(&root, &base, &cui);
-        assert!(c.cited_by.iter().any(|x| x.key == "Gao_2020"));
-        let win = base.iter().find(|p| p.key.starts_with("Winchell")).unwrap().folder.clone();
-        let w = for_paper(&root, &base, &win);
-        assert!(w.cites.iter().all(|x| x.folder != win));
-        assert!(w.cited_by.iter().all(|x| x.folder != win));
     }
 }
