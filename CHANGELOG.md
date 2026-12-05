@@ -2,6 +2,39 @@
 
 All notable changes to this project. Versions follow [semantic versioning](https://semver.org/).
 
+## 0.4.0 (2026-12-05)
+
+- The Dashboard Settings view has an "API keys" card for an OpenAlex API key and a Crossref Plus token, stored in the OS keyring (never in a repository file); a key set by an environment variable is shown read-only.
+- `authors.py fetch` (and the Authors view's fetch) sends the OpenAlex key and the Crossref Plus token when they are set, warns when they are not, and never prints a key.
+- New `python tools/base/apikeys.py status|set|clear` to manage the keys from the command line; `keyring` joins `tools/requirements.txt`.
+- Crossref can now be used through its free Polite pool. Set a Contact e-mail (`crossref_mailto` in the machine settings, or `CROSSREF_MAILTO`); no account or key is needed. The pool is chosen automatically: Metadata Plus with the API key, else Polite with the e-mail, else Public.
+- The Dashboard Settings card "API keys" is now "External services". It shows the Crossref pool in use and the Contact e-mail field, keeps the optional Metadata Plus API key, and has a Test connection button that checks Crossref's `x-api-pool` header.
+- The Metadata Plus key is now sent in the documented header `crossref-api-key: Bearer <key>`. If Crossref rejects it, the run continues on Polite or Public with one warning.
+- New `python tools/base/crossref.py status|test|work|search|bibtex`. Every Crossref request in the base goes through it, including the Authors fetch, mistral-ocr's reference resolution, and the ingestion and task agents (no more WebFetch to api.crossref.org). It retries HTTP 429 with bounded backoff, follows Crossref's rate-limit headers, and caches answers for 30 days in `.scratch/cache/crossref/` (`--no-cache` to bypass).
+- `authors.py fetch` no longer warns about a missing paid Crossref key. With Public access it prints one note suggesting a Contact e-mail.
+- Dashboard: a decided issue has a **Make task** button that queues its task in the Selection, and the Tasks view has a **Tasks from decided issues** button that does this for every decided issue.
+- Dashboard: **Mark done** sets a decided issue to `done`. A decided issue also shows the name and status of the task made from it.
+- A free-text ruling (one with no `primary:` or `rename:` line) now becomes a task too. An agent carries it out within the paper's card, `corrections.yaml` and `records.yaml`.
+- `tasks.py generate --issues` makes only the issue tasks, and `generate --issue <file>` makes only that issue's task.
+- Issue API: the issue's `task:` line is now returned as `raised_by`, and `task` is the task generated from the issue.
+- Dashboard Settings: Test connection also tests OpenAlex and says whether the API key is set and accepted, with its daily budget (`python tools/base/openalex.py test` from the CLI).
+- Dashboard Add papers: each row of Loose papers and Supplements has a bin icon that moves the PDF to the Recycle Bin; uploads never converted are moved there automatically after 30 days (PDFs copied in by hand are kept).
+- Dashboard Library: the Library button now clears every filter (tag, author, topic, year, text) as well as closing an open paper.
+- Dashboard: a **Publish (N)** header button commits the base content (papers, issues, generated files, tag and author lists; never code or `env/`) with a message generated from the added papers and other changes, then pulls with rebase and pushes to `origin/main`. It shows `↑N` for unpushed commits and reports hook, conflict and push failures.
+- Cards no longer have a `topic:` field: the first tag is the paper's Primary tag, and any tag of `tags.toml` can be one, so a new subject is just a new tag. `check.py` rejects a leftover `topic:` line.
+- INDEX.md and the Dashboard Library drop the Topic column, badge and filter.
+- The Dashboard card editor marks the Primary tag with ★; ☆ on another ticked tag makes it primary, and the other tags stay sorted after it.
+- Synthesis pages are named `<tag>_<slug>.md` with a `tag:` field (the existing page is now `flash_oxygen-depletion-and-flash.md`).
+- An issue ruling `primary: <tag>` replaces `move: <topic>` for generated tasks.
+- Dashboard link: an agent can now see and move your open Dashboard tab, and search and read the base, through MCP tools (`tools/base/dashboard_mcp.py`; the server `literarthur` of the dotfiles MCP manifest).
+- Single edits apply at once: card fields, an author's details and Author fetch proposals, adding or describing a tag, making a decided issue's task, the task Selection and opening a PDF. Open tabs show a notice and reload; a view with unsaved input is not reloaded.
+- Publish, starting an Ingest run or a Batch, a Ruling (from the agent's draft, which you can edit), Mark done, and a tag or author rename, merge or removal run only after your mouse or touch click in the tab.
+- A new header button shows when an agent is connected, with Pause / Resume and the agent's activity list. Pause is checked when a request arrives: what was already accepted still finishes.
+- Scans for loose PDFs that you did not ask for no longer move old uploads to the Recycle Bin.
+- A page error on leaving the paper's Text tab is fixed.
+- This is not a security boundary: any local program can still call the Dashboard's API. Rebuild (`dashboard/install.ps1`) and restart the Dashboard to get the link.
+- The Dashboard's paper view has an "Open folder" button next to "Open with" that opens the paper's folder in the file explorer.
+
 ## 0.3.0 (2026-11-25)
 
 - New local dashboard (`dashboard/`, Rust server with a Svelte app, bound to 127.0.0.1): build the app in `dashboard/web`, then run the binary with `--root <repo>`.
