@@ -6,6 +6,7 @@
   import { loadTagInfo } from '../tagInfo.svelte.js';
   import { readOnly } from '../mode.js';
   import { errorText } from '../shared/errors.js';
+  import type { TagInfo, TagList, TagsWritten } from '../generated/api.js';
   import type { LibraryFilter } from '../shared/types.js';
   import type { Check, PapersList, ViewControls, Views } from '../screen/index.js';
 
@@ -17,21 +18,7 @@
   }
   let { onchange = () => {}, onfilter = () => {}, views = null }: Props = $props();
 
-  /** A tag of tags.toml, with the cards that use it (src/tags.rs). */
-  interface Tag {
-    name: string;
-    description: string;
-    count: number;
-    cards: { key: string; folder: string }[];
-  }
-
-  /** What a write returns: the new list and the cards it rewrote. */
-  interface TagsWrite {
-    tags: Tag[];
-    changed: string[];
-  }
-
-  let tags = $state<Tag[]>([]); // [{ name, description, count, cards: [{ key, folder }] }]
+  let tags = $state<TagInfo[]>([]);
   let tagsOf = $state<Partial<Record<string, string[]>>>({}); // folder -> the card's tags (for "left without a tag")
   let loading = $state(true);
   let failure = $state('');
@@ -62,14 +49,14 @@
   const send = <T,>(method: string, url: string, body: object | null) =>
     api<T>(url, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
 
-  function fill(list: Tag[]) {
+  function fill(list: TagInfo[]) {
     tags = list;
     drafts = Object.fromEntries(list.map((t) => [t.name, t.description]));
   }
 
   async function load() {
     try {
-      fill((await api<{ tags: Tag[] }>('/api/tags')).tags);
+      fill((await api<TagList>('/api/tags')).tags);
       const d = await api<PapersList>('/api/papers');
       tagsOf = Object.fromEntries(d.papers.map((p) => [p.folder, p.tags]));
       failure = '';
@@ -91,7 +78,7 @@
     error = '';
     notice = '';
     try {
-      const w = await send<TagsWrite>(method, url, body);
+      const w = await send<TagsWritten>(method, url, body);
       fill(w.tags);
       const d = await api<PapersList>('/api/papers');
       tagsOf = Object.fromEntries(d.papers.map((p) => [p.folder, p.tags]));
@@ -117,18 +104,18 @@
     }
   }
 
-  const dirty = (t: Tag) => (drafts[t.name] ?? '').trim() !== t.description;
+  const dirty = (t: TagInfo) => (drafts[t.name] ?? '').trim() !== t.description;
 
   // The Save button shows for a tag whose description box is filled from the list.
-  const saveDescription = (t: Tag) => write('PUT', url(t.name), { description: (drafts[t.name] as string).trim() }, `Saved the description of ${t.name}.`);
+  const saveDescription = (t: TagInfo) => write('PUT', url(t.name), { description: (drafts[t.name] as string).trim() }, `Saved the description of ${t.name}.`);
 
-  function startRename(t: Tag) {
+  function startRename(t: TagInfo) {
     removing = null;
     renaming = t.name;
     renameTo = t.name;
   }
 
-  async function rename(t: Tag) {
+  async function rename(t: TagInfo) {
     const to = renameTo.trim();
     if (!to || to === t.name) {
       renaming = null;
@@ -137,12 +124,12 @@
     if (await write('PUT', url(t.name), { name: to }, `Renamed ${t.name} to ${to}.`)) renaming = null;
   }
 
-  function startRemove(t: Tag) {
+  function startRemove(t: TagInfo) {
     renaming = null;
     removing = t.name;
   }
 
-  async function remove(t: Tag) {
+  async function remove(t: TagInfo) {
     if (await write('DELETE', url(t.name), null, `Removed ${t.name}.`)) removing = null;
   }
 
@@ -157,11 +144,11 @@
         : null,
     // Loads the list again; descriptions being typed stay.
     async refresh(check: Check) {
-      const [list, papers] = await Promise.all([api<{ tags: Tag[] }>('/api/tags'), api<PapersList>('/api/papers')]);
+      const [list, papers] = await Promise.all([api<TagList>('/api/tags'), api<PapersList>('/api/papers')]);
       check();
       // Anything typed stays. Spaces alone are not an edit: they give way to a description that changed.
       const now = new Map(list.tags.map((t) => [t.name, t.description]));
-      const spacesOnly = (t: Tag) =>
+      const spacesOnly = (t: TagInfo) =>
         (drafts[t.name] ?? '').trim() === t.description && now.has(t.name) && now.get(t.name) !== t.description;
       const typed = tags
         .filter((t) => (drafts[t.name] ?? '') !== t.description && !spacesOnly(t))

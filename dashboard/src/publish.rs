@@ -43,6 +43,7 @@ pub struct Pending {
     pub ahead: usize,
 }
 
+#[cfg_attr(test, derive(tsify::Tsify))]
 #[derive(Debug, Serialize, PartialEq)]
 pub struct Published {
     /// Short hash of the new commit; None when there was nothing to commit and only a push.

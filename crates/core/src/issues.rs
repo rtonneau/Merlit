@@ -17,6 +17,7 @@ pub const DECISION_HEADING: &str = "## Decision";
 /// Characters of text shown when a paper has no page markers.
 const START_CHARS: usize = 3000;
 
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[derive(Debug, Serialize, PartialEq)]
 pub struct Issue {
     /// File name without `.md`.
@@ -37,6 +38,7 @@ pub struct Issue {
     pub decision: Option<String>,
 }
 
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[derive(Debug, Serialize, PartialEq)]
 pub struct IssueTask {
     pub name: String,
@@ -44,18 +46,21 @@ pub struct IssueTask {
     pub status: String,
 }
 
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[derive(Debug, Serialize, PartialEq)]
 pub struct IssueError {
     pub id: String,
     pub error: String,
 }
 
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[derive(Debug, Serialize, Default)]
 pub struct IssueList {
     pub issues: Vec<Issue>,
     pub errors: Vec<IssueError>,
 }
 
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[derive(Debug, Serialize, PartialEq)]
 pub struct Context {
     /// Paper folder under `papers/`, when the issue's `paper` resolves.

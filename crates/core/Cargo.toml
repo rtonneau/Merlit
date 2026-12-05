@@ -11,3 +11,11 @@ serde = { version = "1", features = ["derive"] }
 # preserve_order: tags.toml is read in file order (the Dashboard enables it too; the wasm build
 # has only this crate's features).
 toml = { version = "0.9", features = ["preserve_order"] }
+# Generated TypeScript types (feature `ts`): `#[cfg_attr(feature = "ts", derive(tsify::Tsify))]` on
+# every DTO. tsify's derive emits wasm-bindgen glue, so both crates come with the feature; they are
+# plain Rust on a native target and the generator reads the `Tsify::DECL` strings.
+tsify = { version = "0.5.8", optional = true }
+wasm-bindgen = { version = "0.2.130", optional = true }
+
+[features]
+ts = ["dep:tsify", "dep:wasm-bindgen"]

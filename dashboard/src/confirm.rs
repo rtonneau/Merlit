@@ -43,10 +43,10 @@ use axum::{
     Json, Router,
 };
 use serde::{de::DeserializeOwned, Deserialize};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value};
 
 use crate::link::{self, Changed, Confirm, ConfirmState, Link, Outcome};
-use crate::{authors, error, ingest, issues, publish, settings, tags, tasks, AppState};
+use crate::{authors, dto, error, ingest, issues, publish, settings, tags, tasks, AppState};
 
 /// Largest body of a request or of an answer: a Ruling's text of `RULING_MAX` characters fits,
 /// whatever they are (JSON escapes one in at most 12 bytes).
@@ -492,17 +492,22 @@ pub struct Plan {
 
 /// An issue's file text and what the dialog shows of it. `unreadable`: the status the action
 /// answers a file that is not UTF-8 with (a Ruling 422, Mark done 409).
-fn read_issue(st: &AppState, id: &str, unreadable: StatusCode) -> Result<(String, Value), Refusal> {
+fn read_issue(st: &AppState, id: &str, unreadable: StatusCode) -> Result<(String, dto::IssuePreview), Refusal> {
     let Some(path) = issues::issue_path(&st.root, id) else {
         return Err(no(error(StatusCode::NOT_FOUND, "no such issue")));
     };
     let bytes = std::fs::read(&path).map_err(|e| no(error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())))?;
     let doc = String::from_utf8(bytes).map_err(|_| no(error(unreadable, "the issue file is not UTF-8")))?;
     let issue = issues::parse_issue(id, &doc).map_err(|m| no(error(unreadable, format!("the issue cannot be read: {m}"))))?;
-    let shown = json!({
-        "id": issue.id, "title": issue.title, "status": issue.status, "paper": issue.paper,
-        "severity": issue.severity, "body": issue.body, "decision": issue.decision,
-    });
+    let shown = dto::IssuePreview {
+        body: issue.body,
+        decision: issue.decision,
+        id: issue.id,
+        paper: issue.paper,
+        severity: issue.severity,
+        status: issue.status,
+        title: issue.title,
+    };
     Ok((doc, shown))
 }
 
@@ -536,15 +541,15 @@ fn prepare(st: &AppState, request: &Request, today: &str) -> Result<Prepared, Re
                 } else {
                     "changed"
                 };
-                files.push(json!({ "path": c.path, "change": change }));
+                files.push(dto::PublishFile { change: change.into(), path: c.path.clone() });
             }
             let message = (!changes.is_empty()).then(|| publish::message(&changes, |f| publish::card_info(root, f)));
-            json!({
-                "branch": branch,
-                "ahead": ahead,
-                "subject": message.as_deref().and_then(|m| m.lines().next()),
-                "message": message,
-                "files": files,
+            dto::to_value(&dto::PublishPreview {
+                ahead,
+                branch,
+                files,
+                subject: message.as_deref().and_then(|m| m.lines().next()).map(str::to_string),
+                message,
             })
         }
         Request::Ingest { pdfs, budget } => {
@@ -557,9 +562,14 @@ fn prepare(st: &AppState, request: &Request, today: &str) -> Result<Prepared, Re
                 d.text(pdf);
                 d.file(&path);
                 let bytes = std::fs::metadata(&path).map_or(0, |m| m.len());
-                rows.push(json!({ "pdf": pdf, "kind": entry["kind"], "target": entry["target"], "bytes": bytes }));
+                rows.push(dto::IngestPdf {
+                    bytes,
+                    kind: entry["kind"].as_str().unwrap_or_default().to_string(),
+                    pdf: pdf.clone(),
+                    target: entry["target"].as_str().map(str::to_string),
+                });
             }
-            json!({ "pdfs": rows, "budget": budget, "budgetTotal": budget * pdfs.len() as f64 })
+            dto::to_value(&dto::IngestPreview { budget, budget_total: budget * pdfs.len() as f64, pdfs: rows })
         }
         Request::Batch { ocr_cap } => {
             let cap = ocr_cap.unwrap_or(0);
@@ -582,14 +592,14 @@ fn prepare(st: &AppState, request: &Request, today: &str) -> Result<Prepared, Re
             }
             let total: u64 = plan.tasks.iter().map(|t| t.ocr_pages).sum();
             let within: u64 = plan.tasks.iter().filter(|t| t.runs).map(|t| t.ocr_pages).sum();
-            json!({
-                "branch": plan.branch,
-                "from": plan.from,
-                "head": plan.head,
-                "tasks": plan.tasks,
-                "ocr_cap": cap,
-                "ocr_pages": within,
-                "ocr_pages_total": total,
+            dto::to_value(&dto::BatchPreview {
+                branch: plan.branch,
+                from: plan.from,
+                head: plan.head,
+                ocr_cap: cap,
+                ocr_pages: within,
+                ocr_pages_total: total,
+                tasks: plan.tasks,
             })
         }
         Request::Ruling { issue, draft } => {
@@ -598,36 +608,36 @@ fn prepare(st: &AppState, request: &Request, today: &str) -> Result<Prepared, Re
             issues::apply_ruling(&doc, draft, "0000-00-00").map_err(|m| no(error(StatusCode::UNPROCESSABLE_ENTITY, m)))?;
             d.text(issue);
             d.text(&doc);
-            json!({ "issue": shown, "draft": draft })
+            dto::to_value(&dto::RulingPreview { draft: draft.clone(), issue: shown })
         }
         Request::Done { issue } => {
             let (doc, shown) = read_issue(st, issue, StatusCode::CONFLICT)?;
             issues::apply_done(&doc).map_err(|m| no(error(StatusCode::CONFLICT, m)))?;
             d.text(issue);
             d.text(&doc);
-            json!({ "issue": shown })
+            dto::to_value(&dto::DonePreview { issue: shown })
         }
         Request::TagRename { tag, name } => {
             let live = ingest::is_live(root, &st.ingest);
             let planned = tags::preview_rename(root, live, tag, name).map_err(|e| no(crate::tag_error(e)))?;
             d.files(&planned.files);
-            json!({ "tag": tag, "name": name.trim(), "cards": planned.cards })
+            dto::to_value(&dto::TagRenamePreview { cards: planned.cards, name: name.trim().to_string(), tag: tag.clone() })
         }
         Request::TagRemove { tag } => {
             let live = ingest::is_live(root, &st.ingest);
             let planned = tags::preview_remove(root, live, tag).map_err(|e| no(crate::tag_error(e)))?;
             d.files(&planned.files);
-            json!({ "tag": tag, "cards": planned.cards })
+            dto::to_value(&dto::TagRemovePreview { cards: planned.cards, tag: tag.clone() })
         }
         Request::AuthorRename { author, name, merge } => {
             let live = ingest::is_live(root, &st.ingest);
             let planned = authors::preview_rename(root, live, author, name, *merge).map_err(|e| no(crate::author_error(e)))?;
             d.files(&planned.files);
-            json!({
-                "author": authors::normalise(author),
-                "name": authors::normalise(name),
-                "merge": planned.merge,
-                "cards": planned.cards,
+            dto::to_value(&dto::AuthorRenamePreview {
+                author: authors::normalise(author),
+                cards: planned.cards,
+                merge: planned.merge,
+                name: authors::normalise(name),
             })
         }
     };
@@ -927,6 +937,7 @@ pub fn routes(app: AppState, link: Arc<Link>) -> Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use crate::link::tests::{base, json_, open_tab, post_, raw_, send, snapshot, soon, status_of, waiting, Channel};
     use axum::body::Body;
     use axum::http::Request as HttpRequest;

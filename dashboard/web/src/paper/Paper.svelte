@@ -9,6 +9,7 @@
   import { Marked } from 'marked';
   import { readOnly } from '../mode.js';
   import { errorText } from '../shared/errors.js';
+  import type { ApiError, CardMeta, CardSaved, Cite, Detail, FieldProblems, FolderOpened, PdfOpened, ViewerChoice, ViewerList } from '../generated/api.js';
   import type { LibraryFilter } from '../shared/types.js';
   import type { Check, PaperControls, Views } from '../screen/index.js';
 
@@ -32,39 +33,8 @@
   }
   let { folder, page: startPage = 1, si: startSi = false, tab: startTab = 'card', views = null, onclose, onsaved = () => {}, onfilter = () => {}, onopen = () => {} }: Props = $props();
 
-  /** A paper of the base this one cites, or that cites it: entry `n` of the citing bibliography. */
-  interface Cite {
-    n: number;
-    folder: string;
-    key: string;
-  }
-
-  /** `GET /api/papers/<folder>`. */
-  interface PaperDetail {
-    paper: { key: string; title: string; tags: string[]; authors?: string[] | null };
-    card: string;
-    references?: string | null;
-    citations?: { cites?: Cite[] | null; cited_by?: Cite[] | null } | null;
-    si_file?: string | null;
-    pages?: number[] | null;
-    si_pages?: number[] | null;
-    error?: string;
-  }
-
-  /** An entry of the "Open with" menu (`GET /api/viewers`). */
-  interface Viewer {
-    id: string;
-    label: string;
-    available: boolean;
-  }
-
   /** The card's metadata fields as the server has them (`GET /api/papers/<folder>/meta`). */
-  type MetaFields = Record<string, string | string[] | null | undefined>;
-  interface Meta {
-    key: string;
-    fields: MetaFields;
-    tags: string[];
-  }
+  type MetaFields = CardMeta['fields'];
 
   /** The edit form: field -> string (authors comma-separated), tags an array. */
   type FormValue = string | string[];
@@ -74,7 +44,7 @@
     [field: string]: FormValue;
   }
 
-  let detail = $state<PaperDetail | null>(null);
+  let detail = $state<Detail | null>(null);
   let failure = $state('');
   // The props give the start only: from then on the view moves on its own.
   let si = $state(untrack(() => startSi));
@@ -88,7 +58,7 @@
   let textRev = $state(0); // bumped by a screen command's refresh: the text pane loads again
   let openMsg = $state('');
   let openErr = $state('');
-  let viewers = $state<Viewer[]>([]); // the "Open with" menu
+  let viewers = $state<ViewerChoice[]>([]); // the "Open with" menu
   let chosen = $state('pdfcraft'); // the default entry: the one used last (settings last_viewer)
   let menu = $state(false);
   let goto = $state('');
@@ -100,7 +70,7 @@
     if (!src) return [];
     const parts = src.split(/<a id="ref-(\d+)"><\/a>/);
     const links: Partial<Record<string, Cite[]>> = {};
-    for (const c of detail?.citations?.cites ?? []) (links[c.n] ??= []).push(c);
+    for (const c of detail?.citations.cites ?? []) (links[c.n] ??= []).push(c);
     const out: { n: number | null; html: string; links: Cite[] }[] = [{ n: null, html: parse(parts[0]), links: [] }];
     for (let i = 1; i < parts.length; i += 2) {
       out.push({ n: +parts[i], html: parse(parts[i + 1]), links: links[parts[i]] ?? [] });
@@ -111,7 +81,7 @@
   let citesUnique = $derived.by(() => {
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local to this derivation, never kept
     const seen = new Map<string, Cite & { ns: number[] }>();
-    for (const c of detail?.citations?.cites ?? []) {
+    for (const c of detail?.citations.cites ?? []) {
       if (!seen.has(c.folder)) seen.set(c.folder, { ...c, ns: [] });
       // Set just above when it was missing.
       (seen.get(c.folder) as Cite & { ns: number[] }).ns.push(c.n);
@@ -119,7 +89,7 @@
     return [...seen.values()];
   });
   // The papers that cite this one.
-  let citedBy = $derived(detail?.citations?.cited_by ?? []);
+  let citedBy = $derived(detail?.citations.cited_by ?? []);
 
   $effect(() => {
     void loadAuthorInfo();
@@ -127,7 +97,7 @@
 
   function loadViewers() {
     fetch('/api/viewers')
-      .then((r) => (r.ok ? (r.json() as Promise<{ viewers: Viewer[]; last: string }>) : null))
+      .then((r) => (r.ok ? (r.json() as Promise<ViewerList>) : null))
       .then((d) => {
         if (!d) return;
         viewers = d.viewers;
@@ -141,9 +111,9 @@
     loadViewers();
   });
 
-  async function fetchDetail(f: string): Promise<PaperDetail> {
+  async function fetchDetail(f: string): Promise<Detail> {
     const r = await fetch('/api/papers/' + encodeURIComponent(f));
-    const d = (await r.json()) as PaperDetail;
+    const d = (await r.json()) as Detail & Partial<ApiError>;
     if (!r.ok) throw new Error(d.error || 'HTTP ' + String(r.status));
     return d;
   }
@@ -162,7 +132,7 @@
   // Card metadata editor (Card tab, Edit): GET/PUT /api/papers/<folder>/meta.
   const LISTS = ['authors', 'tags'];
   const TEXTS = ['title', 'year', 'added', 'journal', 'doi', 'type', 'volume', 'number', 'pages', 'publisher', 'url'];
-  let meta = $state<Meta | null>(null); // the server's Meta while editing
+  let meta = $state<CardMeta | null>(null); // the server's card metadata while editing
   // Filled by startEdit before the form shows.
   let form = $state<CardForm>({} as CardForm);
   let problems = $state<Partial<Record<string, string>>>({});
@@ -172,16 +142,16 @@
 
   const toForm = (f: MetaFields) =>
     Object.fromEntries(
-      Object.entries(f).map(([k, v]) => [k, k === 'authors' ? ((v as string[] | null | undefined) || []).join(', ') : k === 'tags' ? [...((v as string[] | null | undefined) || [])] : (v ?? '')])
+      Object.entries(f).map(([k, v]) => [k, k === 'authors' ? (v as string[]).join(', ') : k === 'tags' ? [...(v as string[])] : v])
     ) as CardForm;
   // Authors: comma separated (newlines also split).
   const fromForm = (k: string, v: FormValue) =>
     k === 'authors' ? (v as string).split(/[\n,]/).map((a) => a.trim()).filter(Boolean) : k === 'tags' ? v : (v as string).trim();
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-  async function fetchMeta(): Promise<Meta> {
+  async function fetchMeta(): Promise<CardMeta> {
     const r = await fetch(`/api/papers/${encodeURIComponent(folder)}/meta`);
-    const d = (await r.json()) as Meta & { error?: string };
+    const d = (await r.json()) as CardMeta & Partial<ApiError>;
     if (!r.ok) throw new Error(d.error || 'HTTP ' + String(r.status));
     return d;
   }
@@ -203,7 +173,7 @@
   // What Save would send: the fields of the form that differ from the card.
   function changedFields() {
     // Called while editing only: `meta` is set.
-    const fields = (meta as Meta).fields;
+    const fields = (meta as CardMeta).fields;
     const changed: Record<string, FormValue> = {};
     for (const [k, v] of Object.entries(form)) {
       const nv = fromForm(k, v);
@@ -228,10 +198,10 @@
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(body),
       });
-      const d = (await r.json()) as { changed: string[]; key_warning?: string | null; problems?: Record<string, string> | null; error: string };
+      const d = (await r.json()) as CardSaved & Partial<FieldProblems>;
       if (r.status === 422) {
         problems = d.problems || {};
-        editErr = d.error;
+        editErr = d.error ?? '';
         return;
       }
       if (!r.ok) throw new Error(d.error || 'HTTP ' + String(r.status));
@@ -292,7 +262,7 @@
   // Read-only: the page count comes from the text's markers (there is no PDF to count them).
   $effect(() => {
     if (!readOnly || !detail) return;
-    const pages = (si ? detail.si_pages : detail.pages) ?? [];
+    const pages = si ? detail.si_pages : detail.pages;
     total = pages.length ? Math.max(...pages) : null;
   });
 
@@ -309,10 +279,10 @@
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ si, viewer: id }),
       });
-      const d = (await r.json()) as { viewer: string; opened: string; label: string; error?: string };
+      const d = (await r.json()) as PdfOpened & Partial<ApiError>;
       if (!r.ok) throw new Error(d.error || 'HTTP ' + String(r.status));
       chosen = d.viewer;
-      openMsg = `Opened ${d.opened} with ${d.label}`;
+      openMsg = `Opened ${String(d.opened)} with ${d.label}`;
     } catch (e) {
       openErr = errorText(e);
     }
@@ -324,7 +294,7 @@
     openErr = '';
     try {
       const r = await fetch(`/api/papers/${encodeURIComponent(folder)}/reveal`, { method: 'POST' });
-      const d = (await r.json()) as { opened: string; error?: string };
+      const d = (await r.json()) as FolderOpened & Partial<ApiError>;
       if (!r.ok) throw new Error(d.error || 'HTTP ' + String(r.status));
       openMsg = `Opened folder ${d.opened}`;
     } catch (e) {
@@ -408,7 +378,7 @@
             title={tagTitle(t) ?? `Show the ${t} papers`}
             onclick={() => { onfilter({ tag: t }); }}>{t}</button>{/each}
       </div>
-      {#if detail.paper.authors?.length}
+      {#if detail.paper.authors.length}
         <p class="flex flex-wrap gap-x-2 text-sm text-slate-500 dark:text-slate-400">
           {#each detail.paper.authors as a, i (i)}<button
               type="button"

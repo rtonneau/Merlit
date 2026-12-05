@@ -306,7 +306,7 @@ test('a release that reaches a focused tab is answered by a new channel after a 
 });
 
 test('while every channel is taken a released tab only asks, and shows what it is told', async () => {
-  const activity = [{ time: '2026-01-01T10:00:00+01:00', action: 'GET /api/link/status', outcome: 'refused', detail: 'paused' }];
+  const activity = [{ time: '2026-01-01T10:00:00+01:00', action: 'GET /api/link/status', outcome: 'refused' as const, detail: 'paused' }];
   const server = { status: status({ freeChannels: 0, paused: true, agentConnected: true, agentRecentMs: 200000, activity }) };
   const t = releasedTab(server);
   for (let i = 0; i < 5; i++) await t.poll();
@@ -411,7 +411,7 @@ test('a tab released as it connects shows the state sent before the release', ()
 
 test('the state follows the server, and the agent stops counting as connected in time', () => {
   const t = tab();
-  const activity = [{ time: '2026-01-01T10:00:00+01:00', action: 'GET /api/link/status', outcome: 'refused', detail: 'paused' }];
+  const activity = [{ time: '2026-01-01T10:00:00+01:00', action: 'GET /api/link/status', outcome: 'refused' as const, detail: 'paused' }];
   t.last().send('hello', { id: 'tab-1' });
   t.last().send('state', status({ agentConnected: true, agentRecentMs: 300000, activity }));
   assert.equal(t.state().agentConnected, true);
@@ -448,7 +448,7 @@ test('a pause answer that arrives after a newer state does not undo it', async (
   t.last().send('hello', { id: 'tab-1' });
   const pausing = t.link.pause();
   await settle();
-  const activity = [{ time: '2026-01-01T10:00:00+01:00', action: 'GET /api/link/status', outcome: 'refused', detail: 'paused' }];
+  const activity = [{ time: '2026-01-01T10:00:00+01:00', action: 'GET /api/link/status', outcome: 'refused' as const, detail: 'paused' }];
   t.last().send('state', status({ paused: true }));
   t.last().send('state', status({ paused: true, activity })); // the agent was refused meanwhile
   answer(status({ paused: true })); // the state at the time of the pause
@@ -812,8 +812,8 @@ test('the answer to a pause hands on its changes too', async () => {
 });
 
 // Confirm requests.
-const asked = (id: string, tab = 'tab-1'): ConfirmRequest => ({ id, action: 'done', summary: 'Mark done issue x', tab, state: 'pending', expiresAt: 601000, preview: { issue: { id: 'x' } } });
-const summary = (id: string, state = 'pending'): ConfirmSummary => ({ id, action: 'done', summary: 'Mark done issue x', tab: 'tab-1', state, expiresAt: 601000 });
+const asked = (id: string, tab = 'tab-1'): ConfirmRequest => ({ id, action: 'done', summary: 'Mark done issue x', tab, state: 'pending', expiresAt: 601000, preview: { issue: { id: 'x', title: 't', status: 'open', paper: 'A_1', severity: 'minor', body: '', decision: null } } });
+const summary = (id: string, state: ConfirmSummary['state'] = 'pending'): ConfirmSummary => ({ id, action: 'done', summary: 'Mark done issue x', tab: 'tab-1', state, expiresAt: 601000 });
 
 /** A tab with a channel that notes the Confirm requests it is to show, and those that ended. */
 function confirming(options = {}) {

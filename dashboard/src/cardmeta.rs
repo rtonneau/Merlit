@@ -48,19 +48,22 @@ pub enum MetaError {
     Failed(String),
 }
 
+#[cfg_attr(test, derive(tsify::Tsify))]
 #[derive(Serialize)]
-pub struct Meta {
+pub struct CardMeta {
     pub folder: String,
     pub key: String,
     /// Field name -> string or list of strings ("" / [] when absent).
+    #[cfg_attr(test, tsify(type = "Record<string, string | string[]>"))]
     pub fields: BTreeMap<String, Json>,
     /// The allowed tags (`tags.toml`).
     pub tags: Vec<String>,
 }
 
+#[cfg_attr(test, derive(tsify::Tsify))]
 #[derive(Serialize)]
-pub struct Saved {
-    pub meta: Meta,
+pub struct CardSaved {
+    pub meta: CardMeta,
     pub changed: Vec<String>,
     /// Set when the year or first author no longer match the key.
     pub key_warning: Option<String>,
@@ -89,7 +92,7 @@ fn as_json(v: Option<&Value>, list: bool) -> Json {
     }
 }
 
-fn meta_of(root: &Path, folder: &str, doc: &str) -> Meta {
+fn meta_of(root: &Path, folder: &str, doc: &str) -> CardMeta {
     let (fm, _) = frontmatter::parse(doc);
     let key = match fm.get("key") {
         Some(Value::Text(k)) => k.clone(),
@@ -99,7 +102,7 @@ fn meta_of(root: &Path, folder: &str, doc: &str) -> Meta {
         .iter()
         .map(|f| (f.to_string(), as_json(fm.get(*f), LISTS.contains(f))))
         .collect();
-    Meta {
+    CardMeta {
         folder: folder.to_string(),
         key,
         fields,
@@ -108,7 +111,7 @@ fn meta_of(root: &Path, folder: &str, doc: &str) -> Meta {
 }
 
 /// The editable fields of a card; None when the folder has no card.
-pub fn read(root: &Path, folder: &str) -> Option<Meta> {
+pub fn read(root: &Path, folder: &str) -> Option<CardMeta> {
     let path = card_path(root, folder)?;
     let doc = String::from_utf8_lossy(&fs::read(path).ok()?).into_owned();
     Some(meta_of(root, folder, &doc))
@@ -452,7 +455,7 @@ pub fn save(
     body: &serde_json::Map<String, Json>,
     builder: &Builder,
     ingest_live: bool,
-) -> Result<Saved, MetaError> {
+) -> Result<CardSaved, MetaError> {
     let path = card_path(root, folder).ok_or(MetaError::NotFound)?;
     if ingest_live {
         return Err(MetaError::Conflict("an Ingest run is live; it rebuilds INDEX.md and library.bib too. Save when it has ended.".into()));
@@ -491,7 +494,7 @@ pub fn save(
     }
     let changed: Vec<String> = changes.iter().map(|(n, _)| n.clone()).collect();
     if changes.is_empty() {
-        return Ok(Saved { meta: meta_of(root, folder, &doc), changed, key_warning: None });
+        return Ok(CardSaved { meta: meta_of(root, folder, &doc), changed, key_warning: None });
     }
     let new_doc = rewrite(&doc, &changes).map_err(MetaError::Failed)?;
     // The rewritten card must read back as intended, with every other field unchanged.
@@ -515,7 +518,7 @@ pub fn save(
     write_and_rebuild(root, builder, &[(path.clone(), new_doc.clone().into_bytes())], &bib_args, changed.iter().any(|n| n == "authors"))
         .map_err(MetaError::Failed)?;
     let warning = if changed.iter().any(|n| n == "year" || n == "authors") { key_warning(&key, &new_fm) } else { None };
-    Ok(Saved { meta: meta_of(root, folder, &new_doc), changed, key_warning: warning })
+    Ok(CardSaved { meta: meta_of(root, folder, &new_doc), changed, key_warning: warning })
 }
 
 #[cfg(test)]

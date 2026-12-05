@@ -3,6 +3,7 @@
   import 'katex/dist/katex.min.css';
   import { textMarked, splitPages } from '../markdown.js';
   import { errorText } from '../shared/errors.js';
+  import type { ApiError, FullText } from '../generated/api.js';
   // A paper's .lite.md (or .si.lite.md) as one continuous rendered scroll, one block per page
   // marker. Same API as PdfPage: `page` is the page to scroll to, `onvisible(n)` reports the
   // page the reader has scrolled to.
@@ -13,13 +14,6 @@
     onvisible?: (page: number) => void;
   }
   let { folder, page = 1, si = false, onvisible = () => {} }: Props = $props();
-
-  /** `GET /api/papers/<folder>/text`. */
-  interface TextResponse {
-    file: string;
-    text: string;
-    error?: string;
-  }
 
   let wrap: HTMLDivElement | undefined;
   let file = $state('');
@@ -76,7 +70,7 @@
     blocks = [];
     fetch(`/api/papers/${encodeURIComponent(f)}/text?si=${String(s)}`)
       .then(async (r) => {
-        const d = (await r.json()) as TextResponse;
+        const d = (await r.json()) as FullText & Partial<ApiError>;
         if (!r.ok) throw new Error(r.status === 404 ? `no ${s ? 'supplement ' : ''}text file` : d.error || 'HTTP ' + String(r.status));
         return d;
       })

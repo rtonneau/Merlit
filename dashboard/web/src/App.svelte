@@ -16,6 +16,7 @@
   import { INITIAL, startLink, type Link, type LinkChange, type LinkState } from './link/index.js';
   import { createScreen, createViews, type Outdated, type ViewName } from './screen/index.js';
   import { readOnly } from './mode.js';
+  import type { Health, IssueList, SettingsView, TaskListing } from './generated/api.js';
 
   let current = $state<ViewName>('Library');
   let root = $state('');
@@ -118,7 +119,7 @@
   // Counts on the nav: open issues (red when one of them is an error) and queued tasks.
   async function refreshCounts() {
     try {
-      const d = await json<{ issues: { status: string; severity?: string }[] }>('/api/issues');
+      const d = await json<IssueList>('/api/issues');
       const open = d.issues.filter((i) => i.status === 'open');
       issues = { open: open.length, errors: open.filter((i) => i.severity !== 'warning').length };
     } catch {
@@ -130,7 +131,7 @@
       publish = null;
     }
     try {
-      const d = await json<{ tasks: { status: string }[] }>('/api/tasks');
+      const d = await json<TaskListing>('/api/tasks');
       queued = d.tasks.filter((t) => t.status === 'queued').length;
     } catch {
       queued = null;
@@ -139,8 +140,8 @@
 
   // Sync the dark class with the saved theme setting (Settings applies it itself on save).
   $effect(() => {
-    json<{ settings?: { theme?: string | null } | null }>('/api/settings')
-      .then((d) => { applyTheme(d.settings?.theme); })
+    json<SettingsView>('/api/settings')
+      .then((d) => { applyTheme(d.settings.theme); })
       .catch(() => {});
   });
 
@@ -149,7 +150,7 @@
   });
 
   $effect(() => {
-    json<{ root: string }>('/api/health')
+    json<Health>('/api/health')
       .then((h) => (root = h.root))
       .catch(() => (root = '(server unreachable)'));
     void refreshCounts();

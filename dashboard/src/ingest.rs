@@ -174,8 +174,9 @@ fn entry(root: &Path, pdf: &str) -> Result<Value, IngestError> {
     }))
 }
 
+#[cfg_attr(test, derive(tsify::Tsify))]
 #[derive(Debug, Serialize, PartialEq)]
-pub struct Started {
+pub struct IngestStarted {
     /// The status file, relative to the root.
     pub status: String,
     pub warnings: Vec<String>,
@@ -213,7 +214,7 @@ pub fn start(
     ingest: &BatchSlot,
     batch: &BatchSlot,
     stamp: &str,
-) -> Result<Started, IngestError> {
+) -> Result<IngestStarted, IngestError> {
     let entries = check_start(root, pdfs, ingest, batch)?;
     let rel = format!("{STATE_DIR}/ingest-{stamp}.json");
     let log = format!("{STATE_DIR}/ingest-{stamp}.log");
@@ -232,7 +233,7 @@ pub fn start(
     let (child, warning) = tasks::spawn_detached_args(root, &launcher.program, &args, &root.join(&log))
         .map_err(|e| IngestError::Io(format!("the launcher did not start: {e}")))?;
     *ingest.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
-    Ok(Started { status: rel, warnings: warning.into_iter().collect() })
+    Ok(IngestStarted { status: rel, warnings: warning.into_iter().collect() })
 }
 
 /// An Ingest run is live: the launcher this server started runs, or the lock file exists.

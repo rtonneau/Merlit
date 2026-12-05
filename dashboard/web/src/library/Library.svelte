@@ -4,22 +4,12 @@
   import { tagTitle } from '../tagInfo.svelte.js';
   import { readOnly } from '../mode.js';
   import type { OneUse } from '../oneUse.js';
+  import type { Library as LibraryList, Paper as PaperRow, SearchResult } from '../generated/api.js';
   import type { LibraryFilter, FilterRequest, OpenRequest } from '../shared/types.js';
-  import type { Check, LibraryControls, PaperEntry, PapersList, SearchHit, Views } from '../screen/index.js';
+  import type { Check, LibraryControls, PapersList, Views } from '../screen/index.js';
 
-  /** A paper of the list (`GET /api/papers`, src/papers.rs `Paper`). */
-  type LibraryPaper = PaperEntry & { title: string; added?: string | null };
-
-  /** `GET /api/search`. */
-  interface SearchResponse {
-    query: string;
-    total: number;
-    indexed_files: number;
-    hits: SearchHit[];
-  }
-
-  let papers = $state<LibraryPaper[]>([]);
-  let errors = $state<PapersList['errors']>([]);
+  let papers = $state<PaperRow[]>([]);
+  let errors = $state<LibraryList['errors']>([]);
   let loading = $state(true);
   let failure = $state('');
   let tag = $state('');
@@ -68,20 +58,20 @@
   });
 
   // Full-text search (Enter): { query, total, indexed_files, hits }
-  let result = $state<SearchResponse | null>(null);
+  let result = $state<SearchResult | null>(null);
   let searchFailure = $state('');
   let busy = $state(false);
   let seq = 0;
 
-  async function fetchPapers(): Promise<PapersList> {
+  async function fetchPapers(): Promise<LibraryList> {
     const r = await fetch('/api/papers');
     if (!r.ok) throw new Error('HTTP ' + String(r.status));
-    return r.json() as Promise<PapersList>;
+    return r.json() as Promise<LibraryList>;
   }
 
   function takePapers(d: PapersList) {
     // The server's papers carry a title and an added date too (src/papers.rs `Paper`).
-    papers = d.papers as LibraryPaper[];
+    papers = d.papers as PaperRow[];
     errors = d.errors;
     failure = '';
     loading = false;
@@ -101,7 +91,7 @@
 
   const uniq = <T,>(xs: T[]) => [...new Set(xs)].sort();
   let tags = $derived(uniq(papers.flatMap((p) => p.tags)));
-  let authorNames = $derived(uniq(papers.flatMap((p) => p.authors ?? [])));
+  let authorNames = $derived(uniq(papers.flatMap((p) => p.authors)));
   let years = $derived(uniq(papers.map((p) => p.year).filter((y) => y != null)));
   let needle = $derived(q.trim().toLowerCase());
   // Filters combine: a paper must match every one that is set; the box matches key, title, tags, authors.
@@ -109,14 +99,14 @@
     papers.filter(
       (p) =>
         (!tag || p.tags.includes(tag)) &&
-        (!author || (p.authors ?? []).includes(author)) &&
+        (!author || p.authors.includes(author)) &&
         (!year || String(p.year) === year) &&
         (!needle ||
           p.key.toLowerCase().includes(needle) ||
           p.title.toLowerCase().includes(needle) ||
           p.folder.toLowerCase().includes(needle) ||
           p.tags.some((t) => t.toLowerCase().includes(needle)) ||
-          (p.authors ?? []).some((a) => a.toLowerCase().includes(needle)))
+          p.authors.some((a) => a.toLowerCase().includes(needle)))
     )
   );
   // Column sort: a header click sorts ascending, a second click descending. With no
@@ -133,7 +123,7 @@
   }
   const byText = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true });
   // A paper's value in a sort column, whatever its type.
-  const cell = (p: LibraryPaper, col: SortCol) => (p as unknown as Partial<Record<string, string | number | null>>)[col];
+  const cell = (p: PaperRow, col: SortCol) => (p as unknown as Partial<Record<string, string | number | null>>)[col];
   let sorted = $derived.by(() => {
     if (!sortBy) return shown;
     const col = sortBy;
@@ -158,7 +148,7 @@
     ['title', 'Title'],
   ];
 
-  let byFolder = $derived<Partial<Record<string, LibraryPaper>>>(Object.fromEntries(papers.map((p) => [p.folder, p])));
+  let byFolder = $derived<Partial<Record<string, PaperRow>>>(Object.fromEntries(papers.map((p) => [p.folder, p])));
 
   // A new query clears the full-text hits of the old one.
   $effect(() => {
@@ -168,7 +158,7 @@
   });
 
   // Returns the result shown, { error }, or null when a later search replaced this one.
-  async function fullText(): Promise<SearchResponse | { error: string } | null> {
+  async function fullText(): Promise<SearchResult | { error: string } | null> {
     const query = q.trim();
     if (!query) return null;
     const mine = ++seq;
@@ -177,7 +167,7 @@
     try {
       const r = await fetch('/api/search?q=' + encodeURIComponent(query));
       if (!r.ok) throw new Error('HTTP ' + String(r.status));
-      const d = (await r.json()) as SearchResponse;
+      const d = (await r.json()) as SearchResult;
       if (mine !== seq) return null;
       result = { ...d, query };
       return d;
@@ -213,7 +203,7 @@
       const found = await fullText();
       if (!found) throw new Error('another search replaced this one before it ended');
       if ('error' in found && found.error) throw new Error('the search failed: ' + found.error);
-      return found as SearchResponse;
+      return found as SearchResult;
     },
     openPaper(to) {
       open = to;
@@ -234,7 +224,7 @@
 
   const kindLabel: Partial<Record<string, string>> = { lite: 'text', si: 'supplement', card: 'card', note: 'note' };
 
-  function openHit(h: SearchHit) {
+  function openHit(h: SearchResult['hits'][number]) {
     if (!h.paper || !byFolder[h.paper]) return;
     open = { folder: h.paper, page: h.page ?? 1, si: h.kind === 'si' };
   }

@@ -3,6 +3,7 @@
   import type { OneUse } from '../oneUse.js';
   import type { Check, IngestControls, Views } from '../screen/index.js';
   import { errorText } from '../shared/errors.js';
+  import type { ApiError, IngestStarted, PdfRemoved, UploadAnswer, UploadError } from '../generated/api.js';
   // Add papers: scan for loose PDFs and supplements, upload PDFs, start an Ingest run on the
   // ticked rows, and follow its progress (status file polled while the run is live).
   // views: the registry of the agent's screen commands (src/screen; desktop only).
@@ -70,7 +71,7 @@
   let picked = $state<Partial<Record<string, boolean>>>({}); // pdf path -> true
   let target = $state(''); // '' = new paper, else a paper folder (upload as its supplement)
   let uploadMsg = $state('');
-  let uploadErrors = $state<{ name: string; error: string }[]>([]);
+  let uploadErrors = $state<UploadError[]>([]);
   let uploading = $state(false);
   let dragging = $state(false);
   let startErr = $state('');
@@ -179,7 +180,7 @@
     for (const f of pdfs) form.append('file', f, f.name);
     try {
       const r = await fetch('/api/ingest/upload', { method: 'POST', body: form });
-      const d = (await r.json()) as { errors: { name: string; error: string }[]; saved: string[]; error?: string };
+      const d = (await r.json()) as UploadAnswer & Partial<ApiError>;
       if (!r.ok) throw new Error(d.error || 'HTTP ' + String(r.status));
       uploadErrors = d.errors;
       uploadMsg = d.saved.length ? `Added ${String(d.saved.length)} PDF(s)` : '';
@@ -203,7 +204,7 @@
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ pdf: r.pdf }),
       });
-      const d = (await res.json()) as { error?: string };
+      const d = (await res.json()) as Partial<PdfRemoved & ApiError>;
       if (!res.ok) throw new Error(d.error || 'HTTP ' + String(res.status));
       // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- the row's key in the tick map
       delete picked[r.pdf];
@@ -230,7 +231,7 @@
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ pdfs: chosen.map((r) => r.pdf) }),
       });
-      const d = (await r.json()) as { warnings?: string[] | null; error?: string };
+      const d = (await r.json()) as Partial<IngestStarted & ApiError>;
       if (!r.ok) throw new Error(d.error || 'HTTP ' + String(r.status));
       if (d.warnings?.length) startErr = d.warnings.join('; ');
       picked = {};

@@ -1,17 +1,13 @@
 // Pure helpers for the "make task" buttons (Issues and Tasks views).
 // A result is `{name, outcome, reason?}`; outcome is created, exists, skipped or "issue filed".
 
-export interface TaskResult {
-  name: string;
-  outcome: string;
-  reason?: string;
-}
+import type { Generated } from './generated/api.js';
 
-export function resultLine(r: TaskResult): string {
+export function resultLine(r: Generated): string {
   return `${r.name}: ${r.outcome}${r.reason ? ' (' + r.reason + ')' : ''}`;
 }
 
-export function resultLines(results: TaskResult[] | null | undefined): string[] {
+export function resultLines(results: Generated[] | null | undefined): string[] {
   return (results || []).map(resultLine);
 }
 

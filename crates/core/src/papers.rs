@@ -11,6 +11,7 @@ use crate::frontmatter::{self, Frontmatter, Value};
 use crate::issues::safe_name;
 use crate::source::{file_name, join, FileSource};
 
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[derive(Debug, Serialize, PartialEq)]
 pub struct Paper {
     pub folder: String,
@@ -24,12 +25,14 @@ pub struct Paper {
     pub added: Option<String>,
 }
 
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[derive(Debug, Serialize, PartialEq)]
 pub struct CardError {
     pub folder: String,
     pub error: String,
 }
 
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[derive(Debug, Serialize, Default)]
 pub struct Library {
     pub papers: Vec<Paper>,
@@ -105,6 +108,7 @@ pub fn scan(src: &dyn FileSource) -> Library {
 }
 
 /// One paper for the paper view: its card, and the page indexes of its texts.
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[derive(Debug, Serialize, PartialEq)]
 pub struct Detail {
     pub paper: Paper,

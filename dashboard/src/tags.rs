@@ -39,8 +39,9 @@ pub enum TagError {
 }
 
 /// The outcome of a write.
+#[cfg_attr(test, derive(tsify::Tsify))]
 #[derive(Debug, Serialize)]
-pub struct Written {
+pub struct TagsWritten {
     /// The tag list after the write (as `list`).
     pub tags: Vec<TagInfo>,
     /// Cards whose `tags:` line was rewritten.
@@ -195,7 +196,7 @@ fn plan_cards(root: &Path, f: impl Fn(&[String]) -> Option<Vec<String>>) -> Resu
 }
 
 /// Write `tags.toml` (from `tags`) and the edited cards, then rebuild; put everything back on failure.
-fn commit(root: &Path, builder: &Builder, tags: &[(String, String)], cards: Vec<CardEdit>) -> Result<Written, TagError> {
+fn commit(root: &Path, builder: &Builder, tags: &[(String, String)], cards: Vec<CardEdit>) -> Result<TagsWritten, TagError> {
     let existing = fs::read_to_string(root.join(FILE)).ok();
     let text = render(existing.as_deref(), tags);
     // The file must read back as the list we mean.
@@ -213,7 +214,7 @@ fn commit(root: &Path, builder: &Builder, tags: &[(String, String)], cards: Vec<
         changed.push(c.who);
     }
     cardmeta::write_and_rebuild(root, builder, &files, &["bib".to_string()], false).map_err(TagError::Failed)?;
-    Ok(Written { tags: literarthur_core::tags::list(&DiskSource::new(root)), changed })
+    Ok(TagsWritten { tags: literarthur_core::tags::list(&DiskSource::new(root)), changed })
 }
 
 fn guard(live: bool) -> Result<(), TagError> {
@@ -227,7 +228,7 @@ fn guard(live: bool) -> Result<(), TagError> {
 }
 
 /// Add a tag at the end of the list.
-pub fn add(root: &Path, builder: &Builder, live: bool, name: &str, description: &str) -> Result<Written, TagError> {
+pub fn add(root: &Path, builder: &Builder, live: bool, name: &str, description: &str) -> Result<TagsWritten, TagError> {
     guard(live)?;
     let (name, description) = (name.trim(), description.trim());
     check_name(name)?;
@@ -253,7 +254,7 @@ pub fn update(
     name: &str,
     requested: Option<&str>,
     description: Option<&str>,
-) -> Result<Written, TagError> {
+) -> Result<TagsWritten, TagError> {
     guard(live)?;
     let (tags, cards) = plan_update(root, name, requested, description)?;
     commit(root, builder, &tags, cards)
@@ -315,7 +316,7 @@ fn plan_update(
 
 /// Remove a tag from the list and strip it from every card that uses it. Refused (nothing written)
 /// when a card would be left with no tag or the list would be empty.
-pub fn remove(root: &Path, builder: &Builder, live: bool, name: &str) -> Result<Written, TagError> {
+pub fn remove(root: &Path, builder: &Builder, live: bool, name: &str) -> Result<TagsWritten, TagError> {
     guard(live)?;
     let (tags, cards) = plan_remove(root, name)?;
     commit(root, builder, &tags, cards)

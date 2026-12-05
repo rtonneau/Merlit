@@ -31,6 +31,7 @@
 // The Mobile Dashboard (`readOnly`) opens no channel.
 
 import type { ConfirmRequest } from '../confirm/index.js';
+import type { Activity, Change, ConfirmSummary, Status } from '../generated/api.js';
 import { readOnly as buildReadOnly } from '../mode.js';
 
 /** How long after a lost channel the tab opens a new one. */
@@ -43,39 +44,21 @@ export const REPLY_MARGIN_MS = 2000;
 export const WRITES_WAIT_MS = 10000;
 
 /** One thing the agent did (src/link.rs `Activity`). */
-export interface LinkActivity {
-  time: string;
-  action: string;
-  outcome: string;
-  detail: string;
-}
+export type LinkActivity = Activity;
 
 /** A change the agent made to the base (src/link.rs `Change`). */
-export interface LinkChange {
-  at: number;
-  what: string;
-  views: string[];
-  paper?: string | null;
-  papers?: string[];
-  viewers: boolean;
-}
+export type LinkChange = Change;
 
 /** The Confirm request that waits or runs, as the state carries it (no preview). */
-export type ConfirmSummary = Pick<ConfirmRequest, 'id' | 'action' | 'summary' | 'tab' | 'state' | 'expiresAt'>;
+export type { ConfirmSummary };
 
-/** What the server sends as the link's status (`GET /api/link/status`, a `state` event). */
-export interface LinkStatus {
-  paused: boolean;
-  agentConnected: boolean;
-  agentRecentMs: number;
-  tabs?: { id: string; focusedAt: number }[];
-  freeChannels?: number;
-  target?: string | null;
-  activity: LinkActivity[];
-  changes?: LinkChange[];
-  changesDroppedAt?: number;
-  confirm?: ConfirmSummary | null;
-}
+/**
+ * What the server sends as the link's status (`GET /api/link/status`, a `state` event): the
+ * generated `Status`; a status the tests (and an older server) leave without the optional parts
+ * still reads, so those parts may be absent.
+ */
+export type LinkStatus = Pick<Status, 'paused' | 'agentConnected' | 'agentRecentMs' | 'activity'> &
+  Partial<Omit<Status, 'paused' | 'agentConnected' | 'agentRecentMs' | 'activity'>>;
 
 /** The state the tab shows (`INITIAL` before the first `state` event). */
 export interface LinkState {

@@ -15,6 +15,7 @@
 //! - [`issues`]: `list`, `get` and `context` (the issue queue and the passage an issue cites);
 //! - [`search::SearchIndex`]: the full-text index (`build`, `update_path`, `search`).
 
+pub mod api;
 pub mod authors;
 pub mod citations;
 pub mod frontmatter;

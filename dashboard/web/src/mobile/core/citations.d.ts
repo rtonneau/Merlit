@@ -1,6 +1,7 @@
 // Types of citations.js: the citations between the papers of the base (port of dashboard/src/citations.rs).
 // citations.js stays JavaScript for now (it is replaced later): these declarations describe its exports.
 
+import type { Citations as PaperCitations } from '../../generated/api.js';
 import type { FileMap } from './files.js';
 
 /** An entry of a paper's `references.md`, with the DOI and title of its `references.bib` block. */
@@ -20,11 +21,8 @@ export interface BasePaper {
   title: string;
 }
 
-/** The citations of one paper: the base papers it cites, and the ones citing it. */
-export interface PaperCitations {
-  cites: { n: number; key: string; folder: string }[];
-  cited_by: { key: string; folder: string; n: number }[];
-}
+// The shape of a paper's citations is generated from the Rust DTO (src/generated/api.d.ts).
+export type { Citations as PaperCitations } from '../../generated/api.js';
 
 /** Lowercase alphanumerics only. */
 export function normaliseTitle(t: string): string;

@@ -23,3 +23,9 @@ trash = "5"
 [dev-dependencies]
 http-body-util = "0.1"
 tower = { version = "0.5", features = ["util"] }
+# Generated TypeScript types (src/dto.rs, test `generated_api_types_are_current`): the DTO derives
+# are `cfg_attr(test, ...)`, so the shipped binary carries none of it. The core's `ts` feature
+# adds the derive to the core's DTOs for the test build only.
+literarthur-core = { path = "../crates/core", features = ["ts"] }
+tsify = "0.5.8"
+wasm-bindgen = "0.2.130"

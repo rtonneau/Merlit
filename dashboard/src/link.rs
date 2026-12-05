@@ -156,6 +156,7 @@ pub const TAG_RENAME_REASON: &str = needs_confirm!("a tag rename");
 pub const TAG_REMOVAL_REASON: &str = needs_confirm!("a tag removal");
 pub const AUTHOR_RENAME_REASON: &str = needs_confirm!("an author rename or merge");
 
+#[cfg_attr(test, derive(tsify::Tsify))]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Outcome {
@@ -165,6 +166,7 @@ pub enum Outcome {
 }
 
 /// One thing the agent did.
+#[cfg_attr(test, derive(tsify::Tsify))]
 #[derive(Clone, Debug, Serialize)]
 pub struct Activity {
     /// Local time, RFC 3339.
@@ -176,6 +178,7 @@ pub struct Activity {
 }
 
 /// A change an agent made, for the tabs to show and to load again what it changed.
+#[cfg_attr(test, derive(tsify::Tsify))]
 #[derive(Clone, Debug, Serialize)]
 pub struct Change {
     /// When, in ms since 1970 on the clock the tabs read too; each later than the one before, so
@@ -190,12 +193,14 @@ pub struct Change {
     pub paper: Option<String>,
     /// The folders of several papers that changed (a confirmed tag or author change).
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, tsify(optional))]
     pub papers: Vec<String>,
     /// The viewer "Open with" starts with may have changed.
     pub viewers: bool,
 }
 
 /// Where a Confirm request is.
+#[cfg_attr(test, derive(tsify::Tsify))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ConfirmState {
@@ -231,6 +236,7 @@ impl ConfirmState {
 }
 
 /// One Confirm request, as the agent reads it and its tab shows it.
+#[cfg_attr(test, derive(tsify::Tsify))]
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Confirm {
@@ -245,6 +251,10 @@ pub struct Confirm {
     /// Why it ended without running, or the error it failed with; empty otherwise.
     pub reason: String,
     /// What the action answered, once done; null otherwise.
+    #[cfg_attr(
+        test,
+        tsify(type = "Published | IngestStarted | BatchStarted | IssueWritten | TagsWritten | AuthorsWritten | null")
+    )]
     pub result: Value,
     /// Ms since 1970.
     pub created_at: u64,
@@ -252,6 +262,12 @@ pub struct Confirm {
     /// 0 until it ends.
     pub ended_at: u64,
     /// What the tab shows (confirm.rs).
+    #[cfg_attr(
+        test,
+        tsify(
+            type = "PublishPreview | IngestPreview | BatchPreview | RulingPreview | DonePreview | TagRenamePreview | TagRemovePreview | AuthorRenamePreview"
+        )
+    )]
     pub preview: Value,
     /// What runs, fixed when it was asked, and the fingerprint of what it showed.
     #[serde(skip)]
@@ -259,6 +275,7 @@ pub struct Confirm {
 }
 
 /// The Confirm request that waits or runs, as the state carries it (without what it shows).
+#[cfg_attr(test, derive(tsify::Tsify))]
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConfirmSummary {
@@ -277,6 +294,7 @@ pub struct Changed {
     pub papers: Vec<String>,
 }
 
+#[cfg_attr(test, derive(tsify::Tsify))]
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TabInfo {
@@ -286,6 +304,7 @@ pub struct TabInfo {
 }
 
 /// What `GET /api/link/status` returns and what a `state` event carries.
+#[cfg_attr(test, derive(tsify::Tsify))]
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {

@@ -8,6 +8,7 @@
   import { loadAuthorInfo } from '../authorInfo.svelte.js';
   import { readOnly } from '../mode.js';
   import { errorText } from '../shared/errors.js';
+  import type { AuthorInfo, AuthorList, AuthorsWritten, FieldProblems, MergePreview, MergeRefused } from '../generated/api.js';
   import type { LibraryFilter } from '../shared/types.js';
   import type { Check, ViewControls, Views } from '../screen/index.js';
 
@@ -18,20 +19,6 @@
     views?: Views | null;
   }
   let { onfilter = () => {}, onopen = () => {}, views = null }: Props = $props();
-
-  /** An author of `GET /api/authors` (src/authors.rs). */
-  interface Author {
-    name: string;
-    full_name?: string | null;
-    orcid?: string | null;
-    orcid_source?: string | null;
-    affiliation?: string | null;
-    affiliation_source?: string | null;
-    email?: string | null;
-    used: boolean;
-    count: number;
-    papers: { key: string; folder: string }[];
-  }
 
   type Field = 'name' | 'full_name' | 'orcid' | 'affiliation' | 'email';
   type Form = Record<Field, string>;
@@ -65,39 +52,10 @@
     checked: boolean[];
   }
 
-  /** One field of a merge: both values and what the merge keeps. */
-  interface MergeField {
-    field: string;
-    from?: string | null;
-    into?: string | null;
-    result?: string | null;
-  }
+  /** What a refused write answers, as far as the view reads it before telling which answer it is. */
+  type Body = Partial<FieldProblems & MergeRefused>;
 
-  /** The 409 `merge` object of a rename onto an existing name. */
-  interface MergePreview {
-    from: string;
-    into: string;
-    can_merge: boolean;
-    conflicts?: MergeField[] | null;
-    fields?: MergeField[] | null;
-    cards?: { key: string; folder: string }[] | null;
-  }
-
-  /** What a write answers: the new list, the entry it left (if any) and the cards it rewrote. */
-  interface Write {
-    authors: Author[];
-    author?: Author | null;
-    changed: string[];
-  }
-
-  /** The JSON of an answer, as far as the view reads it before telling which answer it is. */
-  interface Body {
-    error?: string;
-    merge?: MergePreview | null;
-    problems?: Partial<Record<string, string>> | null;
-  }
-
-  let authors = $state<Author[]>([]); // [AuthorInfo]: { name, full_name, orcid, affiliation, email, used, count, papers, ... }
+  let authors = $state<AuthorInfo[]>([]); 
   let loading = $state(true);
   let failure = $state('');
   let q = $state('');
@@ -142,7 +100,7 @@
   async function fetchAuthors() {
     const r = await api('/api/authors');
     if (!r.ok) throw new Error((r.data && r.data.error) || 'HTTP ' + String(r.status));
-    return (r.data as { authors: Author[] }).authors;
+    return (r.data as AuthorList).authors;
   }
 
   let firstLoad: Promise<unknown> | undefined;
@@ -192,11 +150,11 @@
   let current = $derived(authors.find((a) => a.name === editing) ?? null);
   // Is the review on screen? Fetch all's shows at the top of the view, one author's in that panel only.
   let reviewShown = $derived(!!review && (review.scope === null || review.scope === current?.name));
-  const formOf = (a: Author): Form => ({ name: a.name, full_name: a.full_name ?? '', orcid: a.orcid ?? '', affiliation: a.affiliation ?? '', email: a.email ?? '' });
+  const formOf = (a: AuthorInfo): Form => ({ name: a.name, full_name: a.full_name ?? '', orcid: a.orcid ?? '', affiliation: a.affiliation ?? '', email: a.email ?? '' });
   // formOf gives a string for every field.
   let dirty = $derived(current ? FIELDS.some((f) => form[f].trim() !== formOf(current)[f]) : false);
 
-  function edit(a: Author) {
+  function edit(a: AuthorInfo) {
     editing = a.name;
     form = formOf(a);
     problems = {};
@@ -214,7 +172,7 @@
   }
 
   // Take a write's result: the new list, the panel on the entry the write returned.
-  function applyWrite(w: Write, message: string) {
+  function applyWrite(w: AuthorsWritten, message: string) {
     authors = w.authors;
     void loadAuthorInfo();
     notice = message;
@@ -238,7 +196,7 @@
     try {
       const r = await send('PUT', url(a.name), body);
       if (r.ok) {
-        const w = r.data as unknown as Write;
+        const w = r.data as unknown as AuthorsWritten;
         const n = w.changed.length;
         mergePreview = null;
         applyWrite(w, `Saved ${body.name ?? a.name}.` + (n ? ` ${String(n)} card${n === 1 ? '' : 's'} rewritten.` : ''));
@@ -267,7 +225,7 @@
       const r = await send('DELETE', url(a.name));
       if (r.ok) {
         deleting = false;
-        applyWrite(r.data as unknown as Write, `Removed ${a.name} from authors.toml.`);
+        applyWrite(r.data as unknown as AuthorsWritten, `Removed ${a.name} from authors.toml.`);
       } else panelErr = (r.data && r.data.error) || 'HTTP ' + String(r.status);
     } catch (e) {
       panelErr = errorText(e);
@@ -319,11 +277,11 @@
     try {
       const r = await send('POST', '/api/authors/accept', { proposals: rows });
       if (!r.ok) {
-        const pr = r.data?.problems ? Object.entries(r.data.problems).map(([k, v]) => `${k}: ${String(v)}`).join('\n') : '';
+        const pr = r.data?.problems ? Object.entries(r.data.problems).map(([k, v]) => `${k}: ${v}`).join('\n') : '';
         throw new Error(((r.data && r.data.error) || 'HTTP ' + String(r.status)) + (pr ? '\n' + pr : ''));
       }
       review = null;
-      authors = (r.data as unknown as { authors: Author[] }).authors;
+      authors = (r.data as unknown as AuthorList).authors;
       void loadAuthorInfo();
       notice = `Accepted ${String(rows.length)} proposal${rows.length === 1 ? '' : 's'}.`;
       if (editing) {
@@ -609,23 +567,23 @@
               <p class="font-medium text-slate-900 dark:text-slate-100">
                 <code>{mergePreview.into}</code> exists already. Merge <code>{mergePreview.from}</code> into it?
               </p>
-              {#if mergePreview.fields?.length}
+              {#if mergePreview.fields.length}
                 <table class="mt-2 text-xs">
                   <thead><tr><th>Field</th><th>From</th><th>Into</th><th>Result</th></tr></thead>
                   <tbody>
                     {#each mergePreview.fields as m, i (i)}
-                      <tr><td>{labels[m.field] ?? m.field}</td><td>{m.from ?? ''}</td><td>{m.into ?? ''}</td><td class="font-medium">{m.result ?? ''}</td></tr>
+                      <tr><td>{labels[m.field] ?? m.field}</td><td>{m.from}</td><td>{m.into}</td><td class="font-medium">{m.result}</td></tr>
                     {/each}
                   </tbody>
                 </table>
               {/if}
-              {#if mergePreview.cards?.length}
+              {#if mergePreview.cards.length}
                 <p class="mt-2 text-slate-600 dark:text-slate-300">These cards change (only their <code>authors:</code> line):</p>
                 <ul class="mt-1 max-h-40 overflow-auto">
                   {#each mergePreview.cards as c (c.folder)}<li><code>{c.key}</code></li>{/each}
                 </ul>
               {/if}
-              {#each mergePreview.conflicts ?? [] as c, i (i)}
+              {#each mergePreview.conflicts as c, i (i)}
                 <p class="err mt-2">Different {labels[c.field] ?? c.field}: {c.from} / {c.into}. They cannot be merged.</p>
               {/each}
               <div class="mt-2 flex gap-2">

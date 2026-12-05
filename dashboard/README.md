@@ -636,3 +636,35 @@ test checks that both give the same answers on the golden corpus. The read route
 writes (tag rename, author rename and merge, card edit, rulings), the PDF store, figures and the watcher
 stay in the server and use the core's parsers. The read routes answer with the core's types (a few wrap
 them in a small object: `{tags}`, `{authors}`, `{issue, context}`, `{page, si, text}`, `{si, file, text}`).
+Those wrappers are the structs of `crates/core/src/api.rs` (`TagList`, `AuthorList`, `IssueDetail`,
+`PageText`, `FullText`), not `json!` objects.
+
+## Generated API types
+
+The only Rust to TypeScript boundary is `web/src/generated/api.d.ts`: the DTO structs of the `/api`
+payloads (the core's, `crates/core/src/api.rs`, and the server's, `src/dto.rs` plus the write-side
+structs of `authors.rs`, `tags.rs`, `tasks.rs`, `settings.rs`, `cardmeta.rs`, `link.rs`) derive
+[`tsify`](https://crates.io/crates/tsify)'s `Tsify`. The core derives it behind its `ts` feature
+(`#[cfg_attr(feature = "ts", derive(tsify::Tsify))]`; the feature pulls `tsify` and `wasm-bindgen`, and
+builds for `wasm32-unknown-unknown` too, so `crates/wasm` can reuse it); the server derives it in the test
+build only (`cfg_attr(test, ...)`), so the shipped binary carries none of it. `dto::typegen::declarations`
+(`src/dto.rs`) is the one list of exported types; the test `generated_api_types_are_current` fails when the
+committed file differs from a fresh generation. Regenerate after changing a DTO:
+
+```bash
+GENERATE_API_TYPES=1 cargo test -p literarthur-dashboard generated_api_types
+```
+
+and commit the file (LF line ends; no hand edits). A handler that answers with a typed struct goes through
+`dto::sorted`, which writes it through `serde_json::Value` like the old `json!` answers, so the wire bytes
+and key order stay as they were. The views import these types (`import type { Paper } from
+'../generated/api.js'`); a view that needs fewer fields derives its type with `Pick` / `Partial` from the
+generated one (`screen/screen.ts`, `link/link.ts`, `confirm/confirm.ts`), never a copy of the shape. The
+`preview` and `result` of a Confirm request are generated too: `confirm.rs` builds each preview from one struct
+per action (`dto::PublishPreview`, `IngestPreview`, `BatchPreview`, `RulingPreview`, `DonePreview`,
+`TagRenamePreview`, `TagRemovePreview`, `AuthorRenamePreview`) through `dto::to_value`, which gives the same
+sorted `Value` the old `json!` did (`dto::preview_bytes` tests it), and `Confirm['result']` is the union of the
+written / started answers. `ConfirmDialog.svelte` and `confirm/confirm.ts` only narrow those unions by action.
+Not generated, because the Rust side only passes them through as JSON: the Ingest scan and status (Python's
+`scan.py` and status file), the authors Fetch proposals, the API keys, and Crossref and OpenAlex answers (their
+types stay local in `Ingest.svelte`, `Authors.svelte` and `Settings.svelte`).

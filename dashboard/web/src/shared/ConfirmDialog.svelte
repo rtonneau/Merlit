@@ -10,6 +10,7 @@
   // `accept(request, text)`, `reject(request)`, `read(id)`: the link module's. `onclose()`: dismiss.
   import { untrack } from 'svelte';
   import { ARM_MS, MARGIN_MS, acceptGuard, acceptLabel, countdown, draftStats, outcome, size, statusClass, title, visible, type ConfirmRequest } from '../confirm/index.js';
+  import type { AuthorRenamePreview, BatchPreview, DonePreview, IngestPreview, PublishPreview, RulingPreview, TagRemovePreview, TagRenamePreview } from '../generated/api.js';
   import { errorMessage } from './errors.js';
 
   interface Props {
@@ -22,51 +23,11 @@
   }
   let { request, gone = false, accept, reject, read, onclose }: Props = $props();
 
-  /** The issue a Ruling or a Done request shows. */
-  interface IssuePreview {
-    id?: string;
-    status?: string;
-    title?: string;
-    paper?: string;
-    body?: string;
-    decision?: string;
-  }
-
-  /** What the panel reads of a request's preview, for every action (src/confirm.rs previews). */
-  interface Preview {
-    // publish
-    branch?: string;
-    ahead?: number;
-    subject?: string;
-    files?: { change: string; path: string }[];
-    // ingest
-    pdfs?: { pdf: string; kind: string; target?: string; bytes: number }[];
-    budget?: number;
-    budgetTotal?: number;
-    // batch
-    from?: string;
-    head?: string;
-    tasks?: { name: string; paper: string; status: string; selected: boolean; runs: boolean; skip?: string; ocr_pages: number }[];
-    ocr_cap?: number;
-    ocr_pages?: number;
-    ocr_pages_total?: number;
-    // ruling, done
-    issue?: IssuePreview;
-    draft?: string;
-    // tag_rename, tag_remove, author_rename
-    tag?: string;
-    author?: string;
-    name?: string;
-    merge?: { from: string; into: string; fields?: { field: string; from?: string; into?: string; result?: string }[] };
-    cards?: { key?: string; folder: string }[];
-  }
-
   const shown = untrack(() => request);
   const guard = acceptGuard({ expiresAt: shown.expiresAt });
   const ruling = shown.action === 'ruling';
-  // The server's preview for this action: the fields above.
-  const preview = shown.preview as Preview | undefined;
-  let text = $state(ruling ? (preview?.draft ?? '') : '');
+  // The server's preview for this action: the generated type of each action's preview.
+  let text = $state(ruling ? (shown.preview as RulingPreview | undefined)?.draft ?? '' : '');
   // asking | sending (this tab's answer is on its way) | running (accepted; its end is awaited)
   // | ended
   let phase = $state('asking');
@@ -78,8 +39,6 @@
   let late = $derived(now >= shown.expiresAt - MARGIN_MS);
   let result = $derived(outcome(ended));
   let canAccept = $derived(phase === 'asking' && armed && !late && (!ruling || text.trim() !== ''));
-  let p = $derived<Preview>(preview ?? {});
-  const noIssue: IssuePreview = {};
 
   $effect(() => {
     const tick = setInterval(() => {
@@ -169,7 +128,7 @@
     answer(() => reject(shown));
   }
 
-  const kind = (pdf: { kind: string; target?: string }) => (pdf.kind === 'si' ? `supplement of ${v(pdf.target)}` : 'new paper');
+  const kind = (pdf: { kind: string; target: string | null }) => (pdf.kind === 'si' ? `supplement of ${v(pdf.target)}` : 'new paper');
   const mergeFields: Partial<Record<string, string>> = { full_name: 'Full name', orcid: 'ORCID', affiliation: 'Affiliation', email: 'E-mail' };
   // Text from the agent or a file, as shown: hidden and control characters as their codes.
   function v(t: string | number | null | undefined) {
@@ -206,9 +165,10 @@
 
   <div class="min-h-0 flex-1 overflow-y-auto px-4 py-3" data-confirm-body>
     {#if shown.action === 'publish'}
-      <p>Commits on <code>{v(p.branch)}</code> and pushes to <code>origin/main</code>.{#if p.ahead} It also pushes {p.ahead} local commit(s).{/if}</p>
-      {#if p.subject}<p class="mt-1">Commit message: <span class="font-medium">{v(p.subject)}</span></p>{/if}
-      {#if p.files?.length}
+      {@const p = shown.preview as PublishPreview}
+      <p>Commits on <code>{v(p.branch)}</code> and pushes to <code>origin/main</code>.{#if p.ahead > 0} It also pushes {p.ahead} local commit(s).{/if}</p>
+      {#if p.subject !== null}<p class="mt-1">Commit message: <span class="font-medium">{v(p.subject)}</span></p>{/if}
+      {#if p.files.length}
         <ul class="mt-2 max-h-64 list-none overflow-y-auto rounded-md border border-slate-200 pl-0 font-mono text-xs dark:border-slate-700">
           {#each p.files as f, i (i)}
             <li class="flex gap-2 px-2 py-0.5"><span class="w-14 shrink-0 text-slate-500">{v(f.change)}</span><span class="break-all">{v(f.path)}</span></li>
@@ -216,21 +176,23 @@
         </ul>
       {/if}
     {:else if shown.action === 'ingest'}
+      {@const p = shown.preview as IngestPreview}
       <ul class="list-none space-y-1 pl-0">
-        {#each p.pdfs ?? [] as pdf, i (i)}
+        {#each p.pdfs as pdf, i (i)}
           <li class="flex gap-2"><code class="break-all">{v(pdf.pdf)}</code><span class="text-slate-500">{kind(pdf)}, {size(pdf.bytes)}</span></li>
         {/each}
       </ul>
       <p class="mt-2">Agent budget: at most USD {p.budget} per PDF (USD {p.budgetTotal} in all). Each PDF is converted with Mistral OCR.</p>
     {:else if shown.action === 'batch'}
+      {@const p = shown.preview as BatchPreview}
       <p>
         Start queues and commits the selected tasks; the batch launcher then runs <span class="font-medium">every task queued at HEAD</span>,
-        on branch <code>{v(p.branch)}</code> from <code>{v(p.from)}</code> at <code>{v(p.head?.slice(0, 10))}</code>, in this order:
+        on branch <code>{v(p.branch)}</code> from <code>{v(p.from)}</code> at <code>{v(p.head.slice(0, 10))}</code>, in this order:
       </p>
       <table class="mt-2 w-full text-left">
         <thead class="text-slate-500"><tr><th>Task</th><th>Paper</th><th>Now</th><th>Why it runs</th><th class="text-right">OCR pages</th></tr></thead>
         <tbody>
-          {#each p.tasks ?? [] as t, i (i)}
+          {#each p.tasks as t, i (i)}
             <tr class={t.runs ? '' : 'text-slate-400'} data-batch-task={t.name}>
               <td><code>{v(t.name)}</code></td>
               <td>{v(t.paper)}</td>
@@ -242,12 +204,12 @@
         </tbody>
       </table>
       <p class="mt-2">
-        {(p.tasks ?? []).length} task(s), {(p.tasks ?? []).filter((t) => !t.selected).length} of them queued already.
+        {p.tasks.length} task(s), {p.tasks.filter((t) => !t.selected).length} of them queued already.
         OCR page cap: <span class="font-medium">{p.ocr_cap}</span>; {p.ocr_pages} of {p.ocr_pages_total} OCR pages fit it.
         A skipped task stays queued; an invalid task file (one the base check rejects) spends no OCR page.
       </p>
     {:else if shown.action === 'ruling' || shown.action === 'done'}
-      {@const issue = p.issue ?? noIssue}
+      {@const issue = (shown.preview as RulingPreview | DonePreview).issue}
       <p><span class="badge {statusClass(issue.status)}">{v(issue.status)}</span> <span class="font-medium"><bdi>{v(issue.title)}</bdi></span></p>
       <p class="mt-0.5 text-slate-500">issue <code>{v(issue.id)}</code>, paper <code>{v(issue.paper)}</code></p>
       <pre class="text mt-2 max-h-none">{lines(issue.body)}</pre>
@@ -270,27 +232,28 @@
         <p class="text-xs text-slate-500">Only the status line changes, to done; nothing is committed.</p>
       {/if}
     {:else if shown.action === 'tag_rename' || shown.action === 'tag_remove' || shown.action === 'author_rename'}
+      {@const p = shown.preview as AuthorRenamePreview | TagRenamePreview | TagRemovePreview}
       <dl class="names">
-        {#if shown.action === 'author_rename'}
+        {#if 'author' in p}
           <dt>Author</dt><dd><code>{v(p.author)}</code></dd>
           <dt>{p.merge ? 'Merged into' : 'New name'}</dt><dd><code>{v(p.name)}</code></dd>
         {:else}
           <dt>Tag</dt><dd><code>{v(p.tag)}</code></dd>
-          {#if shown.action === 'tag_rename'}<dt>New name</dt><dd><code>{v(p.name)}</code></dd>{/if}
+          {#if 'name' in p}<dt>New name</dt><dd><code>{v(p.name)}</code></dd>{/if}
         {/if}
       </dl>
-      {#if shown.action === 'author_rename' && p.merge}
+      {#if 'merge' in p && p.merge}
         <table class="mt-2 w-full text-left text-xs">
           <thead class="text-slate-500"><tr><th></th><th>{v(p.merge.from)}</th><th>{v(p.merge.into)}</th><th>Kept</th></tr></thead>
           <tbody>
-            {#each p.merge.fields ?? [] as m, i (i)}
+            {#each p.merge.fields as m, i (i)}
               <tr><td class="text-slate-500">{mergeFields[m.field] ?? v(m.field)}</td><td>{v(m.from)}</td><td>{v(m.into)}</td><td class="font-medium">{v(m.result)}</td></tr>
             {/each}
           </tbody>
         </table>
       {/if}
-      <p class="mt-2">{(p.cards ?? []).length} card(s) change{shown.action === 'tag_remove' ? ' (the tag is taken off them)' : ''}:</p>
-      {#if (p.cards ?? []).length}
+      <p class="mt-2">{p.cards.length} card(s) change{shown.action === 'tag_remove' ? ' (the tag is taken off them)' : ''}:</p>
+      {#if p.cards.length}
         <ul class="mt-1 max-h-48 list-none overflow-y-auto rounded-md border border-slate-200 pl-0 text-xs dark:border-slate-700">
           {#each p.cards as c, i (i)}<li class="px-2 py-0.5"><code>{v(c.key || c.folder)}</code> <span class="text-slate-500">{v(c.folder)}</span></li>{/each}
         </ul>

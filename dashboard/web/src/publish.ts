@@ -1,12 +1,9 @@
 // The header Publish button: its label, whether it can be clicked, and its tooltip,
 // from GET /api/publish ({ branch, files, ahead, busy }) or null while unknown.
 
-export interface PublishStatus {
-  branch: string;
-  files: number;
-  ahead: number;
-  busy: boolean;
-}
+import type { PublishStatus } from './generated/api.js';
+
+export type { PublishStatus };
 
 export interface PublishButton {
   label: string;

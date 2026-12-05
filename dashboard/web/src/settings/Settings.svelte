@@ -1,6 +1,7 @@
 <script lang="ts">
   import { applyTheme } from '../theme.js';
   import { errorText } from '../shared/errors.js';
+  import type { SettingsView, Viewer } from '../generated/api.js';
   import type { Check, ViewControls, Views } from '../screen/index.js';
   // This desktop's machine settings, env/<MACHINE>/settings.toml (ADR 0002).
   // views: the registry of the agent's screen commands (src/screen; desktop only).
@@ -9,37 +10,8 @@
   }
   let { views = null }: Props = $props();
 
-  /** A PDF viewer of the "Open with" menu. */
-  interface Viewer {
-    name: string;
-    exe: string;
-  }
-
-  /** The machine settings as saved (src/settings.rs); an unset value may be absent. */
-  interface Settings {
-    pdf_store?: string | null;
-    pdfcraft_exe?: string | null;
-    default_ocr_cap?: number | null;
-    ingest_budget_usd?: number | null;
-    theme?: string | null;
-    viewers?: Viewer[] | null;
-  }
-
-  /** `GET /api/settings`. */
-  interface SettingsView {
-    machine: string;
-    file: string;
-    settings: Settings;
-    problems: Partial<Record<string, string>>;
-    default_pdfcraft: string;
-  }
-
-  /** What `PUT /api/settings` answers: the view, or an error with the problems. */
-  type SaveAnswer = Omit<SettingsView, 'settings' | 'problems'> & {
-    settings?: Settings;
-    problems?: Partial<Record<string, string>>;
-    error?: string;
-  };
+  /** What `PUT /api/settings` answers: the view, or an error body (`{error}`, with the view's problems on a refusal). */
+  type SaveAnswer = Partial<SettingsView>;
 
   /** An API key's state (tools/base/apikeys.py status); never its value. */
   interface KeyInfo {

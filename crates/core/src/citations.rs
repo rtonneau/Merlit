@@ -43,6 +43,7 @@ struct RefEntry {
     bib_title: Option<String>,
 }
 
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[derive(Debug, Serialize, PartialEq)]
 pub struct Cite {
     pub n: u32,
@@ -50,6 +51,7 @@ pub struct Cite {
     pub folder: String,
 }
 
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[derive(Debug, Serialize, PartialEq)]
 pub struct CitedBy {
     pub key: String,
@@ -58,6 +60,7 @@ pub struct CitedBy {
     pub n: u32,
 }
 
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[derive(Debug, Serialize, PartialEq, Default)]
 pub struct Citations {
     pub cites: Vec<Cite>,

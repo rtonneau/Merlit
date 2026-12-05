@@ -81,6 +81,7 @@ pub enum AuthorError {
 }
 
 /// What merging `from` into the existing author `into` would give.
+#[cfg_attr(test, derive(tsify::Tsify))]
 #[derive(Debug, Serialize, PartialEq)]
 pub struct MergePreview {
     pub from: String,
@@ -94,6 +95,7 @@ pub struct MergePreview {
     pub cards: Vec<CardRef>,
 }
 
+#[cfg_attr(test, derive(tsify::Tsify))]
 #[derive(Debug, Serialize, PartialEq)]
 pub struct MergeField {
     pub field: String,
@@ -193,8 +195,9 @@ fn check_name(name: &str) -> Result<(), String> {
 // ---- writes ----
 
 /// The outcome of a write.
+#[cfg_attr(test, derive(tsify::Tsify))]
 #[derive(Debug, Serialize)]
-pub struct Written {
+pub struct AuthorsWritten {
     /// Every author after the write (as `list`).
     pub authors: Vec<AuthorInfo>,
     /// The author written, under its final name; None after a delete or an accept.
@@ -348,7 +351,7 @@ fn commit(
     details: &BTreeMap<String, Entry>,
     cards: Vec<CardEdit>,
     shown: Option<&str>,
-) -> Result<Written, AuthorError> {
+) -> Result<AuthorsWritten, AuthorError> {
     let text = render(details);
     // The file must read back as the details we mean.
     if parse(&text).as_ref() != Ok(details) {
@@ -380,14 +383,14 @@ fn commit(
     }
     let authors = literarthur_core::authors::list(&DiskSource::new(root));
     let author = shown.and_then(|n| authors.iter().find(|a| a.name == n)).cloned();
-    Ok(Written { authors, author, changed })
+    Ok(AuthorsWritten { authors, author, changed })
 }
 
 /// Save the details of `name`, and rename it when the body carries another name (the `authors:` line
 /// of every card using it is rewritten). A rename onto an existing author needs `merge: true`: the
 /// target's non-empty fields win, its empty ones are filled; two different ORCIDs or e-mails refuse
 /// the merge. A changed ORCID or affiliation gets the source `manual`.
-pub fn update(root: &Path, builder: &Builder, live: bool, name: &str, body: &Update) -> Result<Written, AuthorError> {
+pub fn update(root: &Path, builder: &Builder, live: bool, name: &str, body: &Update) -> Result<AuthorsWritten, AuthorError> {
     guard(live)?;
     let plan = plan_update(root, name, body)?;
     commit(root, builder, &plan.details, plan.edits, Some(&plan.shown))
@@ -492,7 +495,7 @@ fn plan_update(root: &Path, name: &str, body: &Update) -> Result<UpdatePlan, Aut
 }
 
 /// Remove the details of `name` from authors.toml; refused while a card lists the name.
-pub fn remove(root: &Path, builder: &Builder, live: bool, name: &str) -> Result<Written, AuthorError> {
+pub fn remove(root: &Path, builder: &Builder, live: bool, name: &str) -> Result<AuthorsWritten, AuthorError> {
     guard(live)?;
     let name = normalise(name);
     let mut details = load_strict(root)?;
@@ -510,7 +513,7 @@ pub fn remove(root: &Path, builder: &Builder, live: bool, name: &str) -> Result<
 
 /// Write accepted proposals of `authors.py fetch` (orcid, affiliation, full_name) with their source;
 /// all or nothing.
-pub fn accept(root: &Path, builder: &Builder, live: bool, rows: &[Accepted]) -> Result<Written, AuthorError> {
+pub fn accept(root: &Path, builder: &Builder, live: bool, rows: &[Accepted]) -> Result<AuthorsWritten, AuthorError> {
     guard(live)?;
     let mut details = load_strict(root)?;
     let listed = list_with(&card_authors(&DiskSource::new(root)), &details);

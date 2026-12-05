@@ -12,41 +12,22 @@
 // - one accept per request; only an answer that never reached the server allows another.
 // Escape does nothing. A rejection runs nothing, so it needs only the armed button.
 
+import type { BatchStarted, Confirm, IngestStarted, Published } from '../generated/api.js';
+
 /** How long after the panel appears (or the window comes back) its buttons take a click. */
 export const ARM_MS = 1500;
 /** How long before the request expires the panel stops taking an accept. */
 export const MARGIN_MS = 2000;
 
-/** The request of the Confirm panel, as the server brings it (src/confirm.rs); `preview` and `result` depend on the action. */
-export interface ConfirmRequest {
-  id: string;
-  action: string;
-  summary?: string;
-  tab?: string;
-  state: string;
-  expiresAt: number;
-  reason?: string;
-  preview?: ConfirmPreview;
-  result?: ConfirmResult;
-}
+/**
+ * The request of the Confirm panel, as the server brings it (src/confirm.rs, the generated `Confirm`):
+ * `preview` and `result` are the generated unions, one member per action.
+ */
+export type ConfirmRequest = Pick<Confirm, 'id' | 'action' | 'state' | 'expiresAt'> &
+  Partial<Pick<Confirm, 'summary' | 'tab' | 'reason' | 'preview' | 'result'>>;
 
-/** What the panel reads of a request's preview. */
-export interface ConfirmPreview {
-  merge?: unknown;
-  [field: string]: unknown;
-}
-
-/** What the panel reads of the result of a request that is done. */
-export interface ConfirmResult {
-  subject?: string;
-  commit?: string;
-  pushed?: number;
-  status?: string;
-  tasks?: unknown[];
-  log?: string;
-  changed?: unknown[];
-  [field: string]: unknown;
-}
+/** The result of a request that is done, by action (the generated `Confirm['result']` without null). */
+type Done = NonNullable<Confirm['result']>;
 
 /** What the guard needs of a pointer or click event. */
 export interface GuardEvent {
@@ -122,6 +103,10 @@ export function acceptGuard({
   return guard;
 }
 
+/** Does the rename of an author merge it into an existing one? */
+const merging = (request: ConfirmRequest): boolean =>
+  request.preview !== undefined && 'merge' in request.preview && request.preview.merge !== null;
+
 /** The panel's title for a request. */
 export function title(request: ConfirmRequest): string {
   switch (request.action) {
@@ -140,7 +125,7 @@ export function title(request: ConfirmRequest): string {
     case 'tag_remove':
       return 'Remove a tag';
     case 'author_rename':
-      return request.preview?.merge ? 'Merge two authors' : 'Rename an author';
+      return merging(request) ? 'Merge two authors' : 'Rename an author';
     default:
       return 'Confirm';
   }
@@ -164,7 +149,7 @@ export function acceptLabel(request: ConfirmRequest): string {
     case 'tag_remove':
       return 'Remove the tag';
     case 'author_rename':
-      return request.preview?.merge ? 'Merge the authors' : 'Rename the author';
+      return merging(request) ? 'Merge the authors' : 'Rename the author';
     default:
       return 'Accept';
   }
@@ -174,20 +159,24 @@ const plural = (n: number, one: string): string => `${String(n)} ${one}${n === 1
 
 /** What a request that is done did, in one line, from its result. */
 export function doneText(request: ConfirmRequest): string {
-  const r: ConfirmResult = request.result ?? {};
+  const r: Done | undefined = request.result ?? undefined;
   switch (request.action) {
-    case 'publish':
-      return `Published ${r.subject ? `${String(r.commit)}: ${r.subject}` : 'the local commits'} (${plural(r.pushed ?? 0, 'commit')} pushed).`;
+    case 'publish': {
+      const p = r as Published | undefined;
+      return `Published ${p?.subject ? `${String(p.commit)}: ${p.subject}` : 'the local commits'} (${plural(p?.pushed ?? 0, 'commit')} pushed).`;
+    }
     case 'ingest':
-      return `The Ingest run started; its status is in ${String(r.status)}.`;
-    case 'batch':
-      return `The Batch started with ${plural(r.tasks?.length ?? 0, 'task')}; its log is ${String(r.log)}.`;
+      return `The Ingest run started; its status is in ${String((r as IngestStarted | undefined)?.status)}.`;
+    case 'batch': {
+      const b = r as BatchStarted | undefined;
+      return `The Batch started with ${plural(b?.tasks.length ?? 0, 'task')}; its log is ${String(b?.log)}.`;
+    }
     case 'ruling':
       return 'The Ruling is saved; the issue is decided. Nothing is committed.';
     case 'done':
       return 'The issue is done. Nothing is committed.';
     default:
-      return `Done: ${plural(r.changed?.length ?? 0, 'card')} rewritten. Nothing is committed.`;
+      return `Done: ${plural((r as { changed?: unknown[] } | undefined)?.changed?.length ?? 0, 'card')} rewritten. Nothing is committed.`;
   }
 }
 

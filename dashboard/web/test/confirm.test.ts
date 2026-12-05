@@ -133,8 +133,8 @@ test('no accept is taken shortly before the request expires', () => {
 
 test('the panel names what it does and how it ended', () => {
   assert.equal(title(req({ action: 'publish' })), 'Publish');
-  assert.equal(title(req({ action: 'author_rename', preview: { merge: null } })), 'Rename an author');
-  assert.equal(title(req({ action: 'author_rename', preview: { merge: { into: 'A' } } })), 'Merge two authors');
+  assert.equal(title(req({ action: 'author_rename', preview: { author: 'A', name: 'B', merge: null, cards: [] } })), 'Rename an author');
+  assert.equal(title(req({ action: 'author_rename', preview: { author: 'A', name: 'B', merge: { from: 'A', into: 'B', can_merge: true, conflicts: [], fields: [], cards: [] }, cards: [] } })), 'Merge two authors');
   assert.equal(acceptLabel(req({ action: 'ruling' })), 'Save this Ruling');
   assert.equal(acceptLabel(req({ action: 'ingest' })), 'Start the Ingest run');
   assert.equal(outcome(req({ state: 'pending' })), null);
@@ -143,7 +143,7 @@ test('the panel names what it does and how it ended', () => {
   assert.deepEqual(outcome(req({ state: 'rejected', reason: '' })), { ok: false, text: 'Rejected.' });
   const published = req({ action: 'publish', state: 'done', result: { commit: 'abc1234', subject: 'base: 1 issue', pushed: 1 } });
   assert.deepEqual(outcome(published), { ok: true, text: 'Published abc1234: base: 1 issue (1 commit pushed).' });
-  assert.equal(doneText(req({ action: 'tag_rename', result: { changed: [{}, {}] } })), 'Done: 2 cards rewritten. Nothing is committed.');
+  assert.equal(doneText(req({ action: 'tag_rename', result: { tags: [], changed: [{ key: 'A_1', folder: 'f' }, { key: 'B_2', folder: 'g' }] } })), 'Done: 2 cards rewritten. Nothing is committed.');
   assert.equal(countdown(61500, 1000), '1:01');
   assert.equal(countdown(0, 1000), '0:00');
   assert.equal(size(10), '1 KiB');
@@ -235,7 +235,7 @@ test('every value from the agent or a file goes through visible() in the panel',
   const source = readFileSync(new URL('../src/shared/ConfirmDialog.svelte', import.meta.url), 'utf8');
   const template = source.slice(source.indexOf('</script>'), source.indexOf('<style>'));
   // values the server computes: counts, sizes, money, booleans
-  const numbers = /^(\(p\.tasks \?\? \[\]\)|\(p\.cards \?\? \[\]\)|p\.ahead|p\.budget|p\.budgetTotal|p\.ocr_cap|p\.ocr_pages|p\.ocr_pages_total|t\.ocr_pages|stats\.\w+)/;
+  const numbers = /^(p\.tasks\.length|p\.tasks\.filter\(\(t\) => !t\.selected\)\.length|p\.cards\.length|p\.ahead|p\.budget|p\.budgetTotal|p\.ocr_cap|p\.ocr_pages|p\.ocr_pages_total|t\.ocr_pages|stats\.\w+)/;
   const unsafe = [];
   for (const m of template.matchAll(/\{([^{}]*)\}/g)) {
     const expr = m[1].trim();

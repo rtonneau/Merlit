@@ -13,6 +13,7 @@ pub const FILE_NAME: &str = "settings.toml";
 pub const DEFAULT_INGEST_BUDGET: f64 = 3.0;
 pub const DEFAULT_PDFCRAFT: &str = r"C:\Program Files\ArtCraft\PdfCraft\pdfcraft.exe";
 
+#[cfg_attr(test, derive(tsify::Tsify))]
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
     /// The PDF store root.
@@ -43,6 +44,7 @@ pub struct Settings {
 }
 
 /// A PDF viewer the user added: shown under `name`, started as `exe <pdf>`.
+#[cfg_attr(test, derive(tsify::Tsify))]
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Viewer {
     pub name: String,

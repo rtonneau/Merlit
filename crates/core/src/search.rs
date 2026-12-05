@@ -23,6 +23,7 @@ use crate::strip;
 /// Characters of original text shown on each side of a match.
 const CONTEXT_CHARS: usize = 80;
 
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
@@ -47,6 +48,7 @@ struct Doc {
     math: Vec<(u32, u32)>,
 }
 
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[derive(Debug, Serialize, PartialEq)]
 pub struct Hit {
     /// Path relative to the repository root, with `/`.
@@ -64,6 +66,7 @@ pub struct Hit {
     pub after: String,
 }
 
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[derive(Debug, Serialize, PartialEq)]
 pub struct SearchResult {
     pub query: String,

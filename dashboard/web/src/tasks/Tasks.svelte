@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { resultLines, type TaskResult } from '../taskResults.js';
+  import { resultLines } from '../taskResults.js';
   import { errorText } from '../shared/errors.js';
+  import type { BatchLog, BatchStarted, GeneratedTasks, LogTail, SelectionSaved, Task, TaskListing } from '../generated/api.js';
   import type { Check, ViewControls, Views } from '../screen/index.js';
 
   // views: the registry of the agent's screen commands (src/screen; desktop only).
@@ -10,51 +11,18 @@
   }
   let { onchange = () => {}, views = null }: Props = $props();
 
-  /** A task file of tasks/ (src/tasks.rs). */
-  interface Task {
-    name: string;
-    status: string;
-    paper: string;
-    ocr_pages?: number | null;
-    batch_running: string[];
-  }
-
-  /** `GET /api/tasks` (and the Selection a save returns). */
-  interface TasksResponse {
-    tasks: Task[];
-    errors: { name: string; error: string }[];
-    selection: string[];
-  }
-
-  /** `GET /api/tasks/log`: the last batch's log, or null. */
-  interface BatchLog {
-    file: string;
-    date: string;
-    text: string;
-    size: number;
-    truncated: boolean;
-  }
-
-  /** `POST /api/tasks/start`. */
-  interface Started {
-    tasks: string[];
-    commit?: string | null;
-    log: string;
-    warnings: string[];
-  }
-
   let tasks = $state<Task[]>([]);
-  let errors = $state<TasksResponse['errors']>([]);
+  let errors = $state<TaskListing['errors']>([]);
   let selection = $state<string[]>([]); // task names, saved on the server at every tick
   let loading = $state(true);
   let failure = $state('');
   let saveError = $state('');
   let starting = $state(false);
   let startError = $state('');
-  let started = $state<Started | null>(null);
+  let started = $state<BatchStarted | null>(null);
   // A number input: null while it is empty.
   let ocrCap = $state<number | null>(0);
-  let log = $state<BatchLog | null>(null); // { file, date, text, size, truncated } or null
+  let log = $state<LogTail | null>(null);
   let logFailure = $state('');
   // Bound to the log's <pre>; read only after a load, outside any effect.
   let logBox = $state<HTMLPreElement>();
@@ -84,7 +52,7 @@
     const sent = saves;
     const during = unanswered > 0;
     try {
-      const d = await api<TasksResponse>('/api/tasks');
+      const d = await api<TaskListing>('/api/tasks');
       tasks = d.tasks;
       errors = d.errors;
       if (!during && saves === sent) selection = d.selection;
@@ -103,7 +71,7 @@
     saves++;
     unanswered++;
     try {
-      const d = await api<{ selection: string[] }>('/api/tasks/selection', {
+      const d = await api<SelectionSaved>('/api/tasks/selection', {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ tasks: next }),
@@ -126,7 +94,7 @@
     makeError = '';
     makeLines = [];
     try {
-      const d = await api<{ results?: TaskResult[] | null }>('/api/tasks/from-issues', { method: 'POST' });
+      const d = await api<GeneratedTasks>('/api/tasks/from-issues', { method: 'POST' });
       makeLines = resultLines(d.results);
       await load();
       onchange();
@@ -142,7 +110,7 @@
     startError = '';
     started = null;
     try {
-      started = await api<Started>('/api/tasks/start', {
+      started = await api<BatchStarted>('/api/tasks/start', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ ocr_cap: Number(ocrCap) || 0 }),
@@ -158,7 +126,7 @@
 
   async function loadLog() {
     try {
-      const d = await api<{ log: BatchLog | null }>('/api/tasks/log');
+      const d = await api<BatchLog>('/api/tasks/log');
       const grew = !log || !d.log || d.log.text !== log.text;
       log = d.log;
       logFailure = '';

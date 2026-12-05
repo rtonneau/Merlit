@@ -198,7 +198,7 @@ function dashboard({ view = 'Library' }: { view?: ViewName } = {}): Dashboard {
         s.open = null;
         s.filters.text = text;
         await d.during?.('search');
-        const hit = { file: 'papers/x/card.md', paper: '2099_A_one', kind: 'card', page: null, offset: 3, before: 'a ', matched: text, after: ' b' };
+        const hit: SearchHit = { file: 'papers/x/card.md', paper: '2099_A_one', kind: 'card', page: null, offset: 3, before: 'a ', matched: text, after: ' b' };
         s.search = { text, total: 1, shown: 1 };
         return { total: 1, indexed_files: 9, hits: [hit] };
       },

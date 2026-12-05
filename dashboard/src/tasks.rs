@@ -21,6 +21,7 @@ const SELECTION_FILE: &str = "selection.json";
 /// Most bytes of a batch log the Tasks view receives.
 pub const LOG_TAIL_BYTES: u64 = 64 * 1024;
 
+#[cfg_attr(test, derive(tsify::Tsify))]
 #[derive(Debug, Serialize, PartialEq)]
 pub struct Task {
     /// File name without `.md`.
@@ -35,12 +36,14 @@ pub struct Task {
     pub batch_running: Vec<String>,
 }
 
+#[cfg_attr(test, derive(tsify::Tsify))]
 #[derive(Debug, Serialize, PartialEq)]
 pub struct TaskError {
     pub name: String,
     pub error: String,
 }
 
+#[cfg_attr(test, derive(tsify::Tsify))]
 #[derive(Debug, Serialize, Default)]
 pub struct TaskList {
     pub tasks: Vec<Task>,
@@ -235,6 +238,7 @@ impl Launcher {
 
 /// One line of what `tasks.py generate` prints: `created <name>`, `exists <name>`,
 /// `issue filed <name>` or `skipped <name>: <reason>`.
+#[cfg_attr(test, derive(tsify::Tsify))]
 #[derive(Debug, Serialize, PartialEq)]
 pub struct Generated {
     pub name: String,
@@ -323,8 +327,9 @@ pub fn select_generated(root: &Path, results: &[Generated]) -> Result<Vec<String
 
 // ---- Start -----------------------------------------------------------------
 
+#[cfg_attr(test, derive(tsify::Tsify))]
 #[derive(Debug, Serialize, PartialEq)]
-pub struct Started {
+pub struct BatchStarted {
     pub tasks: Vec<String>,
     /// Short hash of the commit that queued them; None when they were queued and committed already.
     pub commit: Option<String>,
@@ -434,7 +439,7 @@ pub fn start(
     date: &str,
     ocr_cap: u32,
     slot: &BatchSlot,
-) -> Result<Started, StartError> {
+) -> Result<BatchStarted, StartError> {
     let names = selection(root);
     if names.is_empty() {
         return Err(StartError::Invalid(NOTHING_SELECTED.into()));
@@ -515,7 +520,7 @@ pub fn start(
     if let Err(e) = save_selection(root, &[]) {
         warnings.push(format!("the batch started, but the Selection could not be cleared: {e}"));
     }
-    Ok(Started {
+    Ok(BatchStarted {
         tasks: names,
         commit,
         date: date.to_string(),
@@ -830,6 +835,7 @@ pub const INVALID_SKIP: &str = "invalid task file";
 pub const CAP_SKIP: &str = "over the OCR cap";
 
 /// One task the launcher runs after Start.
+#[cfg_attr(test, derive(tsify::Tsify))]
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BatchTask {
     pub name: String,
@@ -1013,6 +1019,7 @@ pub fn batch_preview(root: &Path, date: &str, ocr_cap: u32) -> Result<BatchPrevi
 
 // ---- Batch log -------------------------------------------------------------
 
+#[cfg_attr(test, derive(tsify::Tsify))]
 #[derive(Debug, Serialize, PartialEq)]
 pub struct LogTail {
     /// Path relative to the repository root.

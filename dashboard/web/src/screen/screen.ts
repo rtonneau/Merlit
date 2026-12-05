@@ -33,6 +33,7 @@
 // screen shows of it, through the same `refresh` controls. It never discards input: a view that
 // holds unsaved input is left as it is, and is reported as out of date.
 
+import type { Hit, Issue, IssueList, Library, Paper, SearchResult } from '../generated/api.js';
 import type { LinkChange } from '../link/index.js';
 
 export const VIEWS = ['Library', 'Issues', 'Tasks', 'Tags', 'Authors', 'Settings'] as const;
@@ -52,25 +53,22 @@ export interface ViewControls {
   refresh(check: Check, options?: Record<string, unknown>): Promise<void>;
 }
 
-/** A paper of the Library list (`GET /api/papers`). */
-export interface PaperEntry {
-  folder: string;
-  key: string;
-  year?: number | string;
-  tags: string[];
-  authors?: string[];
-}
+/**
+ * A paper of the Library list (`GET /api/papers`): what the screen commands read of the generated
+ * `Paper`.
+ */
+export type PaperEntry = Pick<Paper, 'folder' | 'key' | 'tags'> & Partial<Pick<Paper, 'year' | 'authors'>>;
 
 /** `GET /api/papers`. */
 export interface PapersList {
   papers: PaperEntry[];
-  errors: { folder: string; error: string }[];
+  errors: Library['errors'];
 }
 
-/** `GET /api/issues`. */
+/** `GET /api/issues`: what the screen commands read of the generated `IssueList`. */
 export interface IssuesList {
-  issues: { id: string; status?: string }[];
-  errors: { id: string; error: string }[];
+  issues: (Pick<Issue, 'id'> & Partial<Pick<Issue, 'status'>>)[];
+  errors: IssueList['errors'];
 }
 
 export interface LibraryFilters {
@@ -81,19 +79,7 @@ export interface LibraryFilters {
 }
 
 /** One hit of a full-text search, as the server sends it. */
-export interface SearchHit {
-  file: string;
-  /** Null for a note (src/search.rs `Hit`). */
-  paper: string | null;
-  kind: string;
-  page: number | null;
-  /** Byte offset of the match in the file. */
-  offset: number;
-  before: string;
-  matched: string;
-  after: string;
-  [field: string]: unknown;
-}
+export type SearchHit = Hit;
 
 export interface LibraryControls extends ViewControls {
   state(): {
@@ -103,7 +89,7 @@ export interface LibraryControls extends ViewControls {
   };
   take(list: PapersList): void;
   setFilters(filters: Partial<LibraryFilters>): void;
-  search(text: string): Promise<{ total: number; indexed_files: number; hits: SearchHit[] }>;
+  search(text: string): Promise<Pick<SearchResult, 'total' | 'indexed_files' | 'hits'>>;
   openPaper(to: { folder: string; page: number; si: boolean; tab: string }): void;
 }
 

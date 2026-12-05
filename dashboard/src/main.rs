@@ -1,6 +1,7 @@
 mod authors;
 mod cardmeta;
 mod confirm;
+mod dto;
 #[cfg(test)]
 mod golden;
 mod ingest;
@@ -91,7 +92,7 @@ struct AppState {
 }
 
 fn error(status: StatusCode, msg: impl Into<String>) -> Response {
-    (status, Json(json!({ "error": msg.into() }))).into_response()
+    (status, dto::sorted(&literarthur_core::api::ApiError { error: msg.into() })).into_response()
 }
 
 /// Run `op` with the write lock held, in a blocking thread.
@@ -109,7 +110,7 @@ async fn locked(st: AppState, op: impl FnOnce(&AppState) -> Response + Send + 's
 }
 
 async fn health(State(st): State<AppState>) -> Json<Value> {
-    Json(json!({ "status": "ok", "root": st.root.display().to_string() }))
+    dto::sorted(&dto::Health { root: st.root.display().to_string(), status: "ok".into() })
 }
 
 async fn list_papers(State(st): State<AppState>) -> Json<literarthur_core::papers::Library> {
@@ -164,7 +165,7 @@ async fn get_issue(State(st): State<AppState>, UrlPath(id): UrlPath<String>) -> 
     .await
     .unwrap_or(None);
     match found {
-        Some((issue, context)) => Json(json!({ "issue": issue, "context": context })).into_response(),
+        Some((issue, context)) => dto::sorted(&literarthur_core::api::IssueDetail { context, issue }).into_response(),
         None => error(StatusCode::NOT_FOUND, "no such issue"),
     }
 }
@@ -177,7 +178,7 @@ struct Ruling {
 /// Save a ruling on an open issue (the write lock held: see `locked`).
 fn ruling_locked(st: &AppState, id: &str, text: &str, today: &str) -> Response {
     match issues::decide(&st.root, id, text, today) {
-        Ok(issue) => Json(json!({ "issue": issue })).into_response(),
+        Ok(issue) => dto::sorted(&dto::IssueWritten { issue }).into_response(),
         Err(issues::RulingError::NotFound) => error(StatusCode::NOT_FOUND, "no such issue"),
         Err(issues::RulingError::Invalid(m)) => error(StatusCode::UNPROCESSABLE_ENTITY, m),
         Err(issues::RulingError::Io(m)) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
@@ -196,7 +197,7 @@ async fn save_ruling(
 /// Mark a `decided` issue `done` (the write lock held: see `locked`).
 fn done_locked(st: &AppState, id: &str) -> Response {
     match issues::mark_done(&st.root, id) {
-        Ok(issue) => Json(json!({ "issue": issue })).into_response(),
+        Ok(issue) => dto::sorted(&dto::IssueWritten { issue }).into_response(),
         Err(issues::DoneError::NotFound) => error(StatusCode::NOT_FOUND, "no such issue"),
         Err(issues::DoneError::Conflict(m)) => error(StatusCode::CONFLICT, m),
         Err(issues::DoneError::Io(m)) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
@@ -233,7 +234,7 @@ async fn generate_tasks(st: AppState, args: Vec<String>) -> Response {
                 .collect::<Vec<_>>()
                 .join(", ");
             let note = if note.is_empty() { "no task made".to_string() } else { note };
-            link::noted(Json(json!({ "results": results })).into_response(), note)
+            link::noted(dto::sorted(&dto::GeneratedTasks { results }).into_response(), note)
         }
         Ok(Err(m)) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
@@ -266,7 +267,8 @@ async fn list_tasks(State(st): State<AppState>) -> Json<Value> {
     let (list, selection) = tokio::task::spawn_blocking(move || (tasks::list(&root), tasks::selection(&root)))
         .await
         .unwrap_or_default();
-    Json(json!({ "tasks": list.tasks, "errors": list.errors, "selection": selection }))}
+    dto::sorted(&dto::TaskListing { errors: list.errors, selection, tasks: list.tasks })
+}
 
 #[derive(serde::Deserialize)]
 struct SelectionBody {
@@ -284,7 +286,7 @@ async fn save_selection(State(st): State<AppState>, Json(body): Json<SelectionBo
     match res {
         Ok(Ok(selection)) => {
             let note = if selection.is_empty() { "nothing selected".to_string() } else { selection.join(", ") };
-            link::noted(Json(json!({ "selection": selection })).into_response(), note)
+            link::noted(dto::sorted(&dto::SelectionSaved { selection }).into_response(), note)
         }
         Ok(Err(tasks::SelectionError::Invalid(m))) => error(StatusCode::UNPROCESSABLE_ENTITY, m),
         Ok(Err(tasks::SelectionError::Io(m))) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
@@ -303,7 +305,7 @@ async fn publish_status(State(st): State<AppState>) -> Response {
     let root = st.root.clone();
     match tokio::task::spawn_blocking(move || publish::pending(&root)).await {
         Ok(Ok(p)) => {
-            Json(json!({ "branch": p.branch, "files": p.files, "ahead": p.ahead, "busy": busy })).into_response()
+            dto::sorted(&dto::PublishStatus { ahead: p.ahead, branch: p.branch, busy, files: p.files }).into_response()
         }
         Ok(Err(publish::PublishError::Invalid(m) | publish::PublishError::Conflict(m))) => {
             error(StatusCode::INTERNAL_SERVER_ERROR, m)
@@ -455,16 +457,19 @@ async fn ingest_upload(State(st): State<AppState>, mut form: Multipart) -> Respo
                 if let Err(ingest::IngestError::Invalid(m) | ingest::IngestError::Conflict(m) | ingest::IngestError::Io(m)) =
                     ingest::record_upload(&st.root, &rel, chrono::Local::now().naive_local())
                 {
-                    errors.push(json!({ "name": file_name, "error": format!("saved, but not recorded for the 30-day clean-up: {m}") }));
+                    errors.push(dto::UploadError {
+                        error: format!("saved, but not recorded for the 30-day clean-up: {m}"),
+                        name: file_name.clone(),
+                    });
                 }
                 saved.push(rel)
             }
             Err(ingest::IngestError::Invalid(m) | ingest::IngestError::Conflict(m) | ingest::IngestError::Io(m)) => {
-                errors.push(json!({ "name": file_name, "error": m }))
+                errors.push(dto::UploadError { error: m, name: file_name.clone() })
             }
         }
     }
-    Json(json!({ "saved": saved, "errors": errors })).into_response()
+    dto::sorted(&dto::UploadAnswer { errors, saved }).into_response()
 }
 
 #[derive(serde::Deserialize)]
@@ -483,7 +488,7 @@ async fn ingest_remove(State(st): State<AppState>, Json(body): Json<IngestRemove
     })
     .await;
     match res {
-        Ok(Ok(pdf)) => Json(json!({ "removed": pdf })).into_response(),
+        Ok(Ok(removed)) => dto::sorted(&dto::PdfRemoved { removed }).into_response(),
         Ok(Err(e)) => ingest_error(e),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
@@ -526,7 +531,7 @@ async fn batch_log(State(st): State<AppState>) -> Json<Value> {
     let log = tokio::task::spawn_blocking(move || tasks::latest_log(&root))
         .await
         .unwrap_or(None);
-    Json(json!({ "log": log }))
+    dto::sorted(&dto::BatchLog { log })
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -573,9 +578,7 @@ async fn save_paper_meta(
         }
         Ok(Err(cardmeta::MetaError::NotFound)) => error(StatusCode::NOT_FOUND, "no such paper"),
         Ok(Err(cardmeta::MetaError::Invalid(p))) => {
-            let problems: serde_json::Map<String, Value> = p.into_iter().map(|(k, v)| (k, json!(v))).collect();
-            (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "error": "some fields are not valid", "problems": problems })))
-                .into_response()
+            (StatusCode::UNPROCESSABLE_ENTITY, field_problems(p)).into_response()
         }
         Ok(Err(cardmeta::MetaError::Conflict(m))) => error(StatusCode::CONFLICT, m),
         Ok(Err(cardmeta::MetaError::Failed(m))) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
@@ -587,9 +590,14 @@ async fn save_paper_meta(
 async fn list_authors(State(st): State<AppState>) -> Response {
     let root = st.root.clone();
     match tokio::task::spawn_blocking(move || literarthur_core::authors::list(&DiskSource::new(&root))).await {
-        Ok(a) => Json(json!({ "authors": a })).into_response(),
+        Ok(authors) => dto::sorted(&literarthur_core::api::AuthorList { authors }).into_response(),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
+}
+
+/// The 400 or 422 of a card or author write that has unusable fields: one problem per field.
+fn field_problems(problems: Vec<(String, String)>) -> Json<Value> {
+    dto::sorted(&dto::FieldProblems { error: "some fields are not valid".into(), problems: problems.into_iter().collect() })
 }
 
 /// The answer to a refused or failed authors write (or to the preview of one).
@@ -597,9 +605,7 @@ fn author_error(e: authors::AuthorError) -> Response {
     match e {
         authors::AuthorError::NotFound => error(StatusCode::NOT_FOUND, "no such author"),
         authors::AuthorError::Invalid(p) => {
-            let problems: serde_json::Map<String, Value> = p.into_iter().map(|(k, v)| (k, json!(v))).collect();
-            (StatusCode::BAD_REQUEST, Json(json!({ "error": "some fields are not valid", "problems": problems })))
-                .into_response()
+            (StatusCode::BAD_REQUEST, field_problems(p)).into_response()
         }
         authors::AuthorError::Conflict(m) => error(StatusCode::CONFLICT, m),
         authors::AuthorError::Merge(preview) => {
@@ -613,7 +619,7 @@ fn author_error(e: authors::AuthorError) -> Response {
                     preview.conflicts.iter().map(|c| c.field.as_str()).collect::<Vec<_>>().join(" and ")
                 )
             };
-            (StatusCode::CONFLICT, Json(json!({ "error": msg, "merge": preview }))).into_response()
+            (StatusCode::CONFLICT, dto::sorted(&dto::MergeRefused { error: msg, merge: *preview })).into_response()
         }
         authors::AuthorError::Unreadable(m) => error(StatusCode::UNPROCESSABLE_ENTITY, m),
         authors::AuthorError::Failed(m) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
@@ -623,7 +629,7 @@ fn author_error(e: authors::AuthorError) -> Response {
 /// Run one authors write (the write lock held: see `locked`) and answer with its outcome.
 fn author_locked(
     st: &AppState,
-    op: impl FnOnce(&Path, &cardmeta::Builder, bool) -> Result<authors::Written, authors::AuthorError>,
+    op: impl FnOnce(&Path, &cardmeta::Builder, bool) -> Result<authors::AuthorsWritten, authors::AuthorError>,
 ) -> Response {
     let live = ingest::is_live(&st.root, &st.ingest);
     match op(&st.root, &builder_of(st), live) {
@@ -635,7 +641,7 @@ fn author_locked(
 /// Run one authors write under the write lock, then answer with its outcome.
 async fn author_write(
     st: AppState,
-    op: impl FnOnce(&Path, &cardmeta::Builder, bool) -> Result<authors::Written, authors::AuthorError> + Send + 'static,
+    op: impl FnOnce(&Path, &cardmeta::Builder, bool) -> Result<authors::AuthorsWritten, authors::AuthorError> + Send + 'static,
 ) -> Response {
     locked(st, move |st| author_locked(st, op)).await
 }
@@ -843,7 +849,7 @@ async fn openalex_test(State(st): State<AppState>) -> Response {
 async fn list_tags(State(st): State<AppState>) -> Response {
     let root = st.root.clone();
     match tokio::task::spawn_blocking(move || literarthur_core::tags::list(&DiskSource::new(&root))).await {
-        Ok(t) => Json(json!({ "tags": t })).into_response(),
+        Ok(tags) => dto::sorted(&literarthur_core::api::TagList { tags }).into_response(),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
@@ -869,7 +875,7 @@ fn tag_error(e: tags::TagError) -> Response {
 /// Run one tag write (the write lock held: see `locked`) and answer with its outcome.
 fn tag_locked(
     st: &AppState,
-    op: impl FnOnce(&Path, &cardmeta::Builder, bool) -> Result<tags::Written, tags::TagError>,
+    op: impl FnOnce(&Path, &cardmeta::Builder, bool) -> Result<tags::TagsWritten, tags::TagError>,
     ok: StatusCode,
 ) -> Response {
     let live = ingest::is_live(&st.root, &st.ingest);
@@ -882,7 +888,7 @@ fn tag_locked(
 /// Run one tag write under the write lock, then answer with its outcome.
 async fn tag_write(
     st: AppState,
-    op: impl FnOnce(&Path, &cardmeta::Builder, bool) -> Result<tags::Written, tags::TagError> + Send + 'static,
+    op: impl FnOnce(&Path, &cardmeta::Builder, bool) -> Result<tags::TagsWritten, tags::TagError> + Send + 'static,
     ok: StatusCode,
 ) -> Response {
     locked(st, move |st| tag_locked(st, op, ok)).await
@@ -950,7 +956,7 @@ async fn get_paper_page(
     let root = st.root.clone();
     let page = move || literarthur_core::papers::page(&DiskSource::new(&root), &folder, p.si, p.page);
     match tokio::task::spawn_blocking(page).await {
-        Ok(Some(text)) => Json(json!({ "page": p.page, "si": p.si, "text": text })).into_response(),
+        Ok(Some(text)) => dto::sorted(&literarthur_core::api::PageText { page: p.page, si: p.si, text }).into_response(),
         Ok(None) => error(StatusCode::NOT_FOUND, format!("no text for page {}", p.page)),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
@@ -965,7 +971,7 @@ async fn get_paper_text(
     let root = st.root.clone();
     let si = q.si;
     match tokio::task::spawn_blocking(move || literarthur_core::papers::full_text(&DiskSource::new(&root), &folder, si)).await {
-        Ok(Some((file, text))) => Json(json!({ "si": si, "file": file, "text": text })).into_response(),
+        Ok(Some((file, text))) => dto::sorted(&literarthur_core::api::FullText { file, si, text }).into_response(),
         Ok(None) => error(StatusCode::NOT_FOUND, "no such text"),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
@@ -1019,14 +1025,15 @@ async fn list_viewers(State(st): State<AppState>) -> Response {
         Ok(s) => s,
         Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
-    let mut list = vec![
-        json!({ "id": settings::PDFCRAFT, "label": "PdfCraft", "available": s.pdfcraft_exe().is_some_and(|e| e.is_file()) }),
-        json!({ "id": settings::SYSTEM, "label": "System default", "available": true }),
+    let choice = |id: &str, label: &str, available: bool| dto::ViewerChoice { available, id: id.into(), label: label.into() };
+    let mut viewers = vec![
+        choice(settings::PDFCRAFT, "PdfCraft", s.pdfcraft_exe().is_some_and(|e| e.is_file())),
+        choice(settings::SYSTEM, "System default", true),
     ];
     for v in &s.viewers {
-        list.push(json!({ "id": v.name, "label": v.name, "available": std::path::Path::new(&v.exe).is_file() }));
+        viewers.push(choice(&v.name, &v.name, std::path::Path::new(&v.exe).is_file()));
     }
-    Json(json!({ "viewers": list, "last": s.last_viewer().unwrap_or(settings::PDFCRAFT) })).into_response()
+    dto::sorted(&dto::ViewerList { last: s.last_viewer().unwrap_or(settings::PDFCRAFT).into(), viewers }).into_response()
 }
 
 /// Open a paper's PDF (`si`: its supplement) with the chosen viewer, detached from this server,
@@ -1089,11 +1096,11 @@ async fn open_with(
         }
     }
     let note = format!("{}with {label}", if p.si { "supplement, " } else { "" });
-    let res = Json(json!({
-        "opened": path.file_name().map(|n| n.to_string_lossy().into_owned()),
-        "viewer": viewer,
-        "label": label,
-    }));
+    let res = dto::sorted(&dto::PdfOpened {
+        label,
+        opened: path.file_name().map(|n| n.to_string_lossy().into_owned()),
+        viewer,
+    });
     link::noted(res.into_response(), note)
 }
 
@@ -1109,7 +1116,7 @@ async fn reveal_folder(State(st): State<AppState>, UrlPath(folder): UrlPath<Stri
     if let Err(e) = tasks::open_default(&dir) {
         return error(StatusCode::INTERNAL_SERVER_ERROR, format!("cannot open the folder: {e}"));
     }
-    link::noted(Json(json!({ "opened": folder })).into_response(), "folder".to_string())
+    link::noted(dto::sorted(&dto::FolderOpened { opened: folder }).into_response(), "folder".to_string())
 }
 
 /// The former PdfCraft-only endpoint, kept as an alias of `open` with `viewer: "pdfcraft"`.
@@ -1170,23 +1177,20 @@ async fn static_handler(uri: Uri) -> Response {
 /// The machine settings, with the problems of the values set and the file they live in.
 async fn get_settings(State(st): State<AppState>) -> Response {
     match settings::load(&st.root, &st.machine) {
-        Ok(s) => Json(settings_view(&st, &s)).into_response(),
+        Ok(s) => dto::sorted(&settings_view(&st, &s)).into_response(),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
 }
 
-fn settings_view(st: &AppState, s: &settings::Settings) -> Value {
-    let problems: serde_json::Map<String, Value> = settings::validate(s)
-        .into_iter()
-        .map(|(k, v)| (k.to_string(), Value::String(v)))
-        .collect();
-    json!({
-        "machine": st.machine.as_str(),
-        "file": format!("{}/{}/{}", settings::ENV_DIR, st.machine, settings::FILE_NAME),
-        "settings": s,
-        "problems": problems,
-        "default_pdfcraft": settings::DEFAULT_PDFCRAFT,
-    })
+fn settings_view(st: &AppState, s: &settings::Settings) -> dto::SettingsView {
+    dto::SettingsView {
+        default_pdfcraft: settings::DEFAULT_PDFCRAFT.into(),
+        error: None,
+        file: format!("{}/{}/{}", settings::ENV_DIR, st.machine, settings::FILE_NAME),
+        machine: st.machine.to_string(),
+        problems: settings::validate(s).into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+        settings: s.clone(),
+    }
 }
 
 /// Save the machine settings; refused (422, nothing written) when a set value is unusable.
@@ -1194,8 +1198,8 @@ async fn save_settings(State(st): State<AppState>, Json(body): Json<settings::Se
     let problems = settings::validate(&body);
     if !problems.is_empty() {
         let mut v = settings_view(&st, &body);
-        v["error"] = Value::String(problems.iter().map(|(_, m)| m.as_str()).collect::<Vec<_>>().join("; "));
-        return (StatusCode::UNPROCESSABLE_ENTITY, Json(v)).into_response();
+        v.error = Some(problems.iter().map(|(_, m)| m.as_str()).collect::<Vec<_>>().join("; "));
+        return (StatusCode::UNPROCESSABLE_ENTITY, dto::sorted(&v)).into_response();
     }
     let _guard = st.write_lock.lock().unwrap_or_else(|e| e.into_inner());
     // The Settings form sends neither last_viewer nor crossref_mailto (the External services card saves
@@ -1209,7 +1213,7 @@ async fn save_settings(State(st): State<AppState>, Json(body): Json<settings::Se
     match settings::save(&st.root, &st.machine, &body)
         .and_then(|_| settings::load(&st.root, &st.machine))
     {
-        Ok(s) => Json(settings_view(&st, &s)).into_response(),
+        Ok(s) => dto::sorted(&settings_view(&st, &s)).into_response(),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
 }

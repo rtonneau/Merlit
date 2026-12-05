@@ -291,12 +291,14 @@ pub fn card_authors(src: &dyn FileSource) -> Vec<CardAuthors> {
     out
 }
 
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct PaperRef {
     pub key: String,
     pub folder: String,
 }
 
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct AuthorInfo {
     /// As the card writes it, "Surname I.".

@@ -1,24 +1,14 @@
 // Types of authors.js: the authors of the base (port of dashboard/src/authors.rs, read side).
 
+import type { AuthorInfo, AuthorList } from '../../generated/api.js';
 import type { FileMap } from './files.js';
 import type { Result } from './papers.js';
 
 /** The details of one author in `authors.toml`: every field, "" when absent. */
 export type AuthorDetails = Record<string, string>;
 
-/** One author of `GET /api/authors`. */
-export interface AuthorInfo {
-  name: string;
-  full_name: string | null;
-  orcid: string | null;
-  orcid_source: string | null;
-  affiliation: string | null;
-  affiliation_source: string | null;
-  email: string | null;
-  used: boolean;
-  count: number;
-  papers: { key: string; folder: string }[];
-}
+// The shapes of `/api/authors` are generated from the Rust DTOs (src/generated/api.d.ts).
+export type { AuthorInfo } from '../../generated/api.js';
 
 /** A card author as the database stores it: trimmed, inner white space collapsed. */
 export function normalise(name: string): string;
@@ -40,4 +30,4 @@ export function loadDetails(files: FileMap): Map<string, AuthorDetails>;
 /** Every author of the base, sorted by name. */
 export function list(files: FileMap): AuthorInfo[];
 /** `GET /api/authors` */
-export function getAuthors(files: FileMap): { authors: AuthorInfo[] };
+export function getAuthors(files: FileMap): AuthorList;

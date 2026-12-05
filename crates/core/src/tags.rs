@@ -33,12 +33,14 @@ pub fn is_kebab(name: &str) -> bool {
 }
 
 /// A card that uses a tag.
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct CardRef {
     pub key: String,
     pub folder: String,
 }
 
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[derive(Debug, Serialize)]
 pub struct TagInfo {
     pub name: String,

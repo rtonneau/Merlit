@@ -2,7 +2,8 @@
   import { tick } from 'svelte';
   import PdfPage from '../shared/PdfPage.svelte';
   import { readOnly } from '../mode.js';
-  import { isDecided, resultLines, type TaskResult } from '../taskResults.js';
+  import { isDecided, resultLines } from '../taskResults.js';
+  import type { GeneratedTasks, Issue, IssueDetail, IssueList, IssueWritten } from '../generated/api.js';
   import { errorText } from '../shared/errors.js';
   import type { Check, IssuesControls, IssuesList, Views } from '../screen/index.js';
 
@@ -13,37 +14,8 @@
   }
   let { onchange = () => {}, views = null }: Props = $props();
 
-  /** An issue of the list (src/issues.rs). */
-  interface Issue {
-    id: string;
-    status: string;
-    severity: string;
-    title: string;
-    paper: string;
-    raised_by?: string | null;
-    task?: { name: string; status: string } | null;
-    body: string;
-    decision?: string | null;
-  }
-
-  /** `GET /api/issues/<id>`: the issue and the text it cites. */
-  interface IssueDetail {
-    issue: Issue;
-    context: {
-      folder?: string | null;
-      page: number;
-      page_cited?: number | null;
-      passage_found: boolean;
-      lite_file?: string | null;
-      passage: string;
-    };
-  }
-
-  /** `GET /api/issues`: what the view reads of it. */
-  type IssueList = IssuesList & { issues: Issue[] };
-
   let issues = $state<Issue[]>([]);
-  let errors = $state<IssuesList['errors']>([]);
+  let errors = $state<IssueList['errors']>([]);
   let loading = $state(true);
   let failure = $state('');
   let status = $state('open');
@@ -163,7 +135,7 @@
     saveError = '';
     try {
       // Save shows while an issue is selected.
-      const d = await api<{ issue: Issue }>('/api/issues/' + encodeURIComponent(selected as string) + '/ruling', {
+      const d = await api<IssueWritten>('/api/issues/' + encodeURIComponent(selected as string) + '/ruling', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ text: ruling }),
@@ -186,7 +158,7 @@
     actionError = '';
     actionLines = [];
     try {
-      const d = await api<{ results?: TaskResult[] | null }>('/api/issues/' + encodeURIComponent(id) + '/' + kind, { method: 'POST' });
+      const d = await api<GeneratedTasks>('/api/issues/' + encodeURIComponent(id) + '/' + kind, { method: 'POST' });
       if (kind === 'task') actionLines = resultLines(d.results);
       const [fresh] = await Promise.all([api<IssueDetail>('/api/issues/' + encodeURIComponent(id)), loadList()]);
       if (selected === id) detail = fresh;

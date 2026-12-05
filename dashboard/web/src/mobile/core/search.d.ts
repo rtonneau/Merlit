@@ -1,8 +1,9 @@
 // Types of search.js: the in-memory full-text index and the `/api/search` logic (port of dashboard/src/search.rs).
 
+import type { Kind as SearchKind, SearchResult } from '../../generated/api.js';
 import type { FileMap } from './files.js';
 
-export type SearchKind = 'card' | 'si' | 'lite' | 'note';
+export type { SearchKind };
 
 /** One indexed file. */
 export interface SearchDoc {
@@ -22,24 +23,8 @@ export interface SearchIndex {
   docs: Map<string, SearchDoc>;
 }
 
-export interface SearchHit {
-  file: string;
-  paper: string | null;
-  kind: SearchKind;
-  page: number | null;
-  offset: number;
-  before: string;
-  matched: string;
-  after: string;
-}
-
-/** The body of `GET /api/search`. */
-export interface SearchResult {
-  query: string;
-  total: number;
-  indexed_files: number;
-  hits: SearchHit[];
-}
+// The shapes of `/api/search` are generated from the Rust DTOs (src/generated/api.d.ts).
+export type { Hit as SearchHit, SearchResult } from '../../generated/api.js';
 
 export const SEARCH_LIMIT: number;
 export const SEARCH_LIMIT_MAX: number;
