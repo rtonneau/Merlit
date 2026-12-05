@@ -12,7 +12,7 @@
   const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const md = new Marked({ gfm: true, renderer: { html: (tok) => esc(tok.text) } });
 
-  // views: the registry of the agent's screen commands (screen.js; desktop only).
+  // views: the registry of the agent's screen commands (src/screen; desktop only).
   let { folder, page: startPage = 1, si: startSi = false, tab: startTab = 'card', views = null, onclose, onsaved = () => {}, onfilter = () => {}, onopen = () => {} } = $props();
 
   let detail = $state(null);

@@ -1,5 +1,5 @@
 // What the agent's screen commands do in the desktop tab, and what it reads of the screen
-// (ADR 0008). link.js receives the commands and answers them; the server side is src/link.rs.
+// (ADR 0008). src/link receives the commands and answers them; the server side is src/link.rs.
 //
 // The views that are mounted register their controls here (`createViews`): `library`, `paper`
 // (the open paper), `ingest` (the Library's Add papers panel, refreshed with it; its `status`
@@ -29,26 +29,182 @@
 // (paused, too late, channel lost); it is called right before the screen changes, together with
 // the unsaved-input test and with no `await` between them and the change.
 //
-// After the agent changed the base (link.js, `onWrites`), `written` loads again what the view on
+// After the agent changed the base (src/link, `onWrites`), `written` loads again what the view on
 // screen shows of it, through the same `refresh` controls. It never discards input: a view that
 // holds unsaved input is left as it is, and is reported as out of date.
 
-export const VIEWS = ['Library', 'Issues', 'Tasks', 'Tags', 'Authors', 'Settings'];
+import type { LinkChange } from '../link/index.js';
+
+export const VIEWS = ['Library', 'Issues', 'Tasks', 'Tags', 'Authors', 'Settings'] as const;
+/** A view of the header's nav. */
+export type ViewName = (typeof VIEWS)[number];
+
+/** Called right before a command changes the screen; throws once the command is no longer wanted. */
+export type Check = () => void;
+
+/** The controls every mounted view registers. */
+export interface ViewControls {
+  /** Resolves once the view's data is there; rejects when it could not load. */
+  ready(): Promise<void>;
+  /** Why leaving the view would lose input, or null. */
+  unsaved?(): string | null;
+  /** Loads the view's data again, keeping what was typed in it, or refuses. */
+  refresh(check: Check, options?: Record<string, unknown>): Promise<void>;
+}
+
+/** A paper of the Library list (`GET /api/papers`). */
+export interface PaperEntry {
+  folder: string;
+  key: string;
+  year?: number | string;
+  tags: string[];
+  authors?: string[];
+}
+
+/** `GET /api/papers`. */
+export interface PapersList {
+  papers: PaperEntry[];
+  errors: { folder: string; error: string }[];
+}
+
+/** `GET /api/issues`. */
+export interface IssuesList {
+  issues: { id: string; status?: string }[];
+  errors: { id: string; error: string }[];
+}
+
+export interface LibraryFilters {
+  tag: string;
+  author: string;
+  year: string;
+  text: string;
+}
+
+/** One hit of a full-text search, as the server sends it. */
+export interface SearchHit {
+  file: string;
+  paper: string;
+  kind: string;
+  page: number | null;
+  before: string;
+  matched: string;
+  after: string;
+  [field: string]: unknown;
+}
+
+export interface LibraryControls extends ViewControls {
+  state(): {
+    folder: string | null;
+    filters: LibraryFilters;
+    search: { text: string; total: number; shown: number } | null;
+  };
+  take(list: PapersList): void;
+  setFilters(filters: Partial<LibraryFilters>): void;
+  search(text: string): Promise<{ total: number; indexed_files: number; hits: SearchHit[] }>;
+  openPaper(to: { folder: string; page: number; si: boolean; tab: string }): void;
+}
+
+export interface PaperControls extends ViewControls {
+  readonly folder: string;
+  state(): { folder: string; key: string | null; tab: string; si: boolean; page: number; textPage: number };
+  show(to: { tab?: string; si?: boolean; page?: number }): void;
+  reloadViewers?(): void;
+}
+
+export interface IssuesControls extends ViewControls {
+  state(): { issue: string | null };
+  open(id: string, list: IssuesList, check: Check): Promise<void>;
+}
+
+export interface IngestControls extends ViewControls {
+  status?(): Promise<unknown>;
+}
+
+/** The controls by the name they register under. */
+export interface ViewRegistry {
+  library: LibraryControls;
+  paper: PaperControls;
+  issues: IssuesControls;
+  ingest: IngestControls;
+  tasks: ViewControls;
+  tags: ViewControls;
+  authors: ViewControls;
+  settings: ViewControls;
+}
 /** Most characters of highlighted text a screen read returns. */
 export const SELECTION_MAX = 4000;
 
 /** The paper view's tabs: the name in commands and state -> the view's own id. */
-const TABS = { card: 'card', text: 'text', bibliography: 'refs' };
-const FILTERS = ['tag', 'author', 'year', 'text'];
+const TABS: Record<string, string> = { card: 'card', text: 'text', bibliography: 'refs' };
+const FILTERS = ['tag', 'author', 'year', 'text'] as const;
+
+const nameOf = <V extends ViewName>(view: V): Lowercase<V> => view.toLowerCase() as Lowercase<V>;
+
+/** A screen command: it runs with its arguments and a `check`. */
+type Command = (args: Args, check: Check) => Promise<unknown>;
+
+/** What a screen read returns (without `selection`). */
+export interface ScreenState {
+  view: ViewName;
+  paper: {
+    folder: string;
+    key: string | null;
+    tab: string;
+    part: 'main' | 'supplement';
+    pdfPage: number;
+    textPage: number;
+  } | null;
+  filters: LibraryFilters | null;
+  search: { text: string; total: number; shown: number } | null;
+  issue: string | null;
+  unsaved: string | null;
+}
+
+/** What on screen is older than a change of the agent. */
+export interface Outdated {
+  view: ViewName;
+  paper: string | null;
+  reason: string;
+}
+
+/** The App, as the screen commands drive it. */
+export interface ScreenApp {
+  view(): ViewName;
+  go(view: ViewName): void;
+  show(view: ViewName): void;
+  refresh(): void;
+  dropAddClick?(): void;
+}
+
+export interface ScreenOptions {
+  views: Views;
+  app: ScreenApp;
+  flush: () => Promise<void>;
+  fetch: (url: string) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
+  selection?: () => Selection | null;
+  pane?: () => HTMLElement | null;
+}
+
+export interface Screen {
+  run(name: string, args?: Args | null, check?: Check): Promise<unknown>;
+  written(writes: LinkChange[], all?: boolean): Promise<Outdated | null>;
+  forget(): void;
+}
 
 /** The error of a command (or of a view's `refresh`) that will not run. */
-export function refused(reason) {
+export function refused(reason: string): Error & { refused: boolean } {
   return Object.assign(new Error(reason), { refused: true });
 }
 
+/** The registry of the mounted views' controls. */
+export interface Views {
+  register<N extends keyof ViewRegistry>(name: N, controls: ViewRegistry[N]): () => void;
+  get<N extends keyof ViewRegistry>(name: N): ViewRegistry[N] | null;
+}
+
 /** The controls of the mounted views, by name. */
-export function createViews() {
-  const mounted = new Map();
+export function createViews(): Views {
+  const mounted = new Map<string, ViewControls>();
   return {
     /** Returns the function that takes them out again. */
     register(name, controls) {
@@ -58,14 +214,18 @@ export function createViews() {
         if (mounted.get(name) === controls) mounted.delete(name);
       };
     },
-    get: (name) => mounted.get(name) ?? null,
+    get: (name) => (mounted.get(name) ?? null) as never,
   };
 }
 
 /** The text highlighted inside `pane` (an element with `data-pane`), cut to `max`, or null. */
-export function highlighted(selection, pane, max = SELECTION_MAX) {
+export function highlighted(
+  selection: Selection | null | undefined,
+  pane: HTMLElement | null | undefined,
+  max = SELECTION_MAX,
+): { pane: string | undefined; text: string; truncated: boolean } | null {
   if (!selection || !pane || selection.isCollapsed) return null;
-  const parts = [];
+  const parts: string[] = [];
   for (let i = 0; i < selection.rangeCount; i++) {
     const range = selection.getRangeAt(i);
     if (!range.intersectsNode(pane)) continue;
@@ -90,7 +250,7 @@ export function highlighted(selection, pane, max = SELECTION_MAX) {
   return { pane: pane.dataset.pane, text, truncated };
 }
 
-function onlyArgs(args, names) {
+function onlyArgs(args: Args, names: readonly string[]): void {
   for (const name of Object.keys(args)) {
     if (!names.includes(name)) {
       throw refused(`unknown argument "${name}"; this command takes ${names.join(', ') || 'none'}`);
@@ -98,13 +258,16 @@ function onlyArgs(args, names) {
   }
 }
 
-function textArg(args, name) {
+function textArg(args: Args, name: string): string {
   const value = args[name];
   if (typeof value !== 'string' || !value.trim()) throw refused(`"${name}" must be a non-empty string`);
   return value.trim();
 }
 
-const moved = () =>
+/** The arguments of a command. */
+type Args = Record<string, unknown>;
+
+const moved = (): Error =>
   new Error('the view changed while the command ran (did the user move?); read the screen and try again');
 
 /**
@@ -115,16 +278,23 @@ const moved = () =>
  * `tick`). `selection` and `pane` give the browser's selection and the pane whose highlighted
  * text may be read.
  */
-export function createScreen({ views, app, flush, fetch, selection = () => null, pane = () => null }) {
-  async function get(url) {
+export function createScreen({
+  views,
+  app,
+  flush,
+  fetch,
+  selection = () => null,
+  pane = () => null,
+}: ScreenOptions): Screen {
+  async function get<T>(url: string): Promise<T> {
     const r = await fetch(url);
-    const data = await r.json().catch(() => null);
-    if (!r.ok || !data) throw new Error(data?.error ?? `${url}: HTTP ${r.status}`);
+    const data = (await r.json().catch(() => null)) as (T & { error?: string }) | null;
+    if (!r.ok || !data) throw new Error(data?.error ?? `${url}: HTTP ${String(r.status)}`);
     return data;
   }
 
   /** The controls of a view that must be mounted, once its data is there. */
-  async function ready(name) {
+  async function ready<N extends keyof ViewRegistry>(name: N): Promise<ViewRegistry[N]> {
     const controls = views.get(name);
     if (!controls) throw moved();
     await controls.ready();
@@ -133,14 +303,14 @@ export function createScreen({ views, app, flush, fetch, selection = () => null,
   }
 
   /** Why leaving what is on screen would lose input, or null. */
-  function unsaved() {
+  function unsaved(): string | null {
     const view = app.view();
-    const name = view === 'Library' ? 'paper' : view.toLowerCase();
-    return views.get(name)?.unsaved?.() ?? null;
+    const controls: ViewControls | null = view === 'Library' ? views.get('paper') : views.get(nameOf(view));
+    return controls?.unsaved?.() ?? null;
   }
 
   /** Right before a change that closes what is on screen. */
-  function keepInput(check) {
+  function keepInput(check: Check): void {
     check();
     const why = unsaved();
     if (why) {
@@ -148,16 +318,16 @@ export function createScreen({ views, app, flush, fetch, selection = () => null,
     }
   }
 
-  async function show(view, check) {
+  async function show<V extends ViewName>(view: V, check: Check): Promise<ViewRegistry[Lowercase<V>]> {
     if (app.view() !== view) {
       keepInput(check);
       app.show(view);
       await flush();
     }
-    return ready(view.toLowerCase());
+    return ready(nameOf(view));
   }
 
-  function state() {
+  function state(): ScreenState {
     const view = app.view();
     const library = view === 'Library' ? views.get('library')?.state() : null;
     const paper = view === 'Library' ? views.get('paper')?.state() : null;
@@ -167,7 +337,7 @@ export function createScreen({ views, app, flush, fetch, selection = () => null,
         ? {
             folder: paper.folder,
             key: paper.key,
-            tab: Object.keys(TABS).find((name) => TABS[name] === paper.tab),
+            tab: Object.keys(TABS).find((name) => TABS[name] === paper.tab) ?? paper.tab,
             part: paper.si ? 'supplement' : 'main',
             pdfPage: paper.page,
             textPage: paper.textPage,
@@ -180,42 +350,45 @@ export function createScreen({ views, app, flush, fetch, selection = () => null,
     };
   }
 
-  const commands = {
+  const commands: Record<string, Command> = {
     async view(args, check) {
       onlyArgs(args, ['view']);
-      const view = VIEWS.find((v) => v.toLowerCase() === String(args.view).toLowerCase());
+      // String(): the same coercion as the JS version (a one-element array still matches).
+      const wanted = String(args.view);
+      const view = VIEWS.find((v) => v.toLowerCase() === wanted.toLowerCase());
       if (!view) throw refused(`unknown view ${JSON.stringify(args.view)}; the views are ${VIEWS.join(', ')}`);
       // The Library button closes an open paper; another view that is shown stays as it is.
       if (view !== app.view() || view === 'Library') keepInput(check);
       else check();
       app.go(view);
       await flush();
-      await ready(view.toLowerCase());
+      await ready(nameOf(view));
       return { screen: state() };
     },
 
     async filter(args, check) {
       onlyArgs(args, FILTERS);
-      const want = {};
+      const want: Partial<LibraryFilters> = {};
       for (const name of FILTERS) {
         let value = args[name];
         if (value === undefined || value === null) continue;
-        if (name === 'year' && Number.isInteger(value)) value = String(value);
+        if (name === 'year' && typeof value === 'number' && Number.isInteger(value)) value = String(value);
         if (typeof value !== 'string') throw refused(`"${name}" must be a string`);
         want[name] = value;
       }
       if (!Object.keys(want).length) throw refused('give at least one of tag, author, year, text ("" clears one)');
-      const library = await get('/api/papers');
-      const some = (matches) => library.papers.some(matches);
-      if (want.tag && !some((p) => p.tags.includes(want.tag))) {
-        const list = await get('/api/tags');
-        if (!list.tags.some((t) => t.name === want.tag)) throw refused(`unknown tag "${want.tag}"`);
+      const library = await get<PapersList>('/api/papers');
+      const some = (matches: (p: PaperEntry) => boolean): boolean => library.papers.some(matches);
+      const { tag, author, year } = want;
+      if (tag && !some((p) => p.tags.includes(tag))) {
+        const list = await get<{ tags: { name: string }[] }>('/api/tags');
+        if (!list.tags.some((t) => t.name === tag)) throw refused(`unknown tag "${tag}"`);
       }
-      if (want.author && !some((p) => (p.authors ?? []).includes(want.author))) {
-        throw refused(`unknown author "${want.author}"; write it as the cards do ("Surname I.")`);
+      if (author && !some((p) => (p.authors ?? []).includes(author))) {
+        throw refused(`unknown author "${author}"; write it as the cards do ("Surname I.")`);
       }
-      if (want.year && !some((p) => String(p.year) === want.year)) {
-        throw refused(`no paper of the Library has the year "${want.year}"`);
+      if (year && !some((p) => String(p.year) === year)) {
+        throw refused(`no paper of the Library has the year "${year}"`);
       }
       const controls = await show('Library', check);
       keepInput(check);
@@ -237,7 +410,7 @@ export function createScreen({ views, app, flush, fetch, selection = () => null,
         screen: state(),
         total: found.total,
         indexedFiles: found.indexed_files,
-        hits: found.hits.map(({ file, paper, kind, page, before, matched, after }) => ({
+        hits: found.hits.map(({ file, paper, kind, page, before, matched, after }: SearchHit) => ({
           file,
           paper,
           kind,
@@ -252,19 +425,22 @@ export function createScreen({ views, app, flush, fetch, selection = () => null,
     async open_paper(args, check) {
       onlyArgs(args, ['paper', 'page', 'tab', 'part']);
       const wanted = textArg(args, 'paper');
-      const page = args.page ?? undefined;
-      const tab = args.tab ?? undefined;
-      const part = args.part ?? undefined;
-      if (page !== undefined && !(Number.isInteger(page) && page >= 1)) {
+      const rawPage = args.page ?? undefined;
+      const rawTab = args.tab ?? undefined;
+      const rawPart = args.part ?? undefined;
+      if (rawPage !== undefined && !(typeof rawPage === 'number' && Number.isInteger(rawPage) && rawPage >= 1)) {
         throw refused('"page" must be a whole number from 1');
       }
-      if (tab !== undefined && !Object.hasOwn(TABS, tab)) {
-        throw refused(`unknown tab ${JSON.stringify(tab)}; the tabs are ${Object.keys(TABS).join(', ')}`);
+      if (rawTab !== undefined && !(typeof rawTab === 'string' && Object.hasOwn(TABS, rawTab))) {
+        throw refused(`unknown tab ${JSON.stringify(rawTab)}; the tabs are ${Object.keys(TABS).join(', ')}`);
       }
-      if (part !== undefined && part !== 'main' && part !== 'supplement') {
+      if (rawPart !== undefined && rawPart !== 'main' && rawPart !== 'supplement') {
         throw refused('"part" must be main or supplement');
       }
-      const library = await get('/api/papers');
+      const page = rawPage;
+      const tab = rawTab;
+      const part = rawPart;
+      const library = await get<PapersList>('/api/papers');
       const paper =
         library.papers.find((p) => p.folder === wanted) ?? library.papers.find((p) => p.key === wanted);
       if (!paper) {
@@ -275,11 +451,11 @@ export function createScreen({ views, app, flush, fetch, selection = () => null,
             : `unknown paper "${wanted}"; give a folder or a key of the Library`,
         );
       }
-      const detail = await get('/api/papers/' + encodeURIComponent(paper.folder));
+      const detail = await get<{ si_file?: string | null }>('/api/papers/' + encodeURIComponent(paper.folder));
       if (part === 'supplement' && !detail.si_file) throw refused(`${paper.key} has no supplement`);
 
       const si = part === undefined ? undefined : part === 'supplement';
-      const isOpen = () => app.view() === 'Library' && views.get('paper')?.folder === paper.folder;
+      const isOpen = (): boolean => app.view() === 'Library' && views.get('paper')?.folder === paper.folder;
       let opened = false;
       if (!isOpen()) {
         const controls = await show('Library', check);
@@ -310,7 +486,7 @@ export function createScreen({ views, app, flush, fetch, selection = () => null,
     async open_issue(args, check) {
       onlyArgs(args, ['issue']);
       const id = textArg(args, 'issue');
-      const list = await get('/api/issues');
+      const list = await get<IssuesList>('/api/issues');
       if (!list.issues.some((i) => i.id === id)) {
         const broken = list.errors.find((e) => e.id === id);
         throw refused(broken ? `the issue "${id}" cannot be read: ${broken.error}` : `unknown issue "${id}"`);
@@ -329,7 +505,7 @@ export function createScreen({ views, app, flush, fetch, selection = () => null,
       onlyArgs(args, []);
       check();
       const view = app.view();
-      const controls = await ready(view.toLowerCase());
+      const controls = await ready(nameOf(view));
       // Each view keeps what was typed in it, or refuses.
       await controls.refresh(check);
       if (view === 'Library') await views.get('paper')?.refresh(check);
@@ -339,6 +515,7 @@ export function createScreen({ views, app, flush, fetch, selection = () => null,
       return { screen: state() };
     },
 
+    // eslint-disable-next-line @typescript-eslint/require-await -- a command is async: its throws must reject
     async state(args, check) {
       onlyArgs(args, []);
       check();
@@ -348,18 +525,18 @@ export function createScreen({ views, app, flush, fetch, selection = () => null,
   };
 
   /** What on screen is older than a change of the agent, and why: `{view, paper, reason}`. */
-  let outdated = null;
+  let outdated: Outdated | null = null;
 
-  const openFolder = () => (app.view() === 'Library' ? (views.get('paper')?.folder ?? null) : null);
+  const openFolder = (): string | null => (app.view() === 'Library' ? (views.get('paper')?.folder ?? null) : null);
 
   /** A `check` for a `refresh` after a change: the same view, holding no unsaved input. */
-  const untouched = (view, name, controls) => () => {
+  const untouched = (view: ViewName, name: keyof ViewRegistry, controls: ViewControls) => (): void => {
     if (app.view() !== view || views.get(name) !== controls) throw moved();
     const why = controls.unsaved?.();
     if (why) throw refused(`${why}; it was left as it is. Save or cancel that input, then reload`);
   };
 
-  async function written(writes, all = false) {
+  async function written(writes: LinkChange[], all = false): Promise<Outdated | null> {
     app.dropAddClick?.();
     app.refresh(); // the header's counts and the tooltips, which hold no input
     const view = app.view();
@@ -371,10 +548,10 @@ export function createScreen({ views, app, flush, fetch, selection = () => null,
     // What is still out of date is tried again with every change: the input may be gone.
     // The Settings view shows nothing an agent can change.
     if (view === 'Settings' || !(all || outdated || writes.some((w) => w.views.includes(view)))) return outdated;
-    const name = view.toLowerCase();
+    const name = nameOf(view);
     // A view that is only now being mounted loads the new data itself.
     if (!views.get(name)) return outdated;
-    let paper = null; // the folder of the paper being loaded again
+    let paper: string | null = null; // the folder of the paper being loaded again
     try {
       const controls = await ready(name);
       if (view !== 'Library') {
@@ -384,16 +561,16 @@ export function createScreen({ views, app, flush, fetch, selection = () => null,
       } else {
         // The list holds no input: it is loaded again, also under a paper that does. The Add
         // papers panel is left alone, as an agent changes no loose PDF.
-        const check = () => {
+        const check = (): void => {
           if (app.view() !== view) throw moved();
         };
         await controls.refresh(check, { ingest: false });
         // A confirmed Ingest run: the panel reads the run's status again, which scans nothing.
         if (all || writes.some((w) => w.views.includes('Ingest'))) await views.get('ingest')?.status?.();
         const open = views.get('paper');
+        const changedIt = (w: LinkChange, folder: string): boolean => w.paper === folder || (w.papers ?? []).includes(folder);
         // `papers`: the cards a confirmed tag or author change rewrote.
-        const changedIt = (w) => w.paper === open.folder || (w.papers ?? []).includes(open.folder);
-        if (open && (all || outdated?.paper === open.folder || writes.some(changedIt))) {
+        if (open && (all || outdated?.paper === open.folder || writes.some((w) => changedIt(w, open.folder)))) {
           paper = open.folder;
           const keep = untouched(view, 'paper', open);
           keep();
@@ -405,7 +582,10 @@ export function createScreen({ views, app, flush, fetch, selection = () => null,
       if (app.view() !== view || (paper && openFolder() !== paper)) {
         outdated = null;
       } else {
-        const reason = e?.refused ? e.message : `it could not be loaded again: ${e?.message ?? e}`;
+        const failure = e as { refused?: boolean; message?: string } | null;
+        const reason = failure?.refused
+          ? String(failure.message)
+          : `it could not be loaded again: ${failure?.message ?? String(e)}`;
         outdated = { view, paper: paper ?? outdated?.paper ?? null, reason };
       }
     }

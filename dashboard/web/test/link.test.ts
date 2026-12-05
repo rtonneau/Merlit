@@ -1,4 +1,4 @@
-// Tests of the tab's side of the Dashboard link (src/link.js), with a stubbed EventSource,
+// Tests of the tab's side of the Dashboard link (src/link), with a stubbed EventSource,
 // window, document, timers and fetch.
 //
 // Run with `npm test` (node --test).
@@ -6,62 +6,136 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 
-import { POLL_MS, REPLY_MARGIN_MS, RETRY_MS, WRITES_WAIT_MS, startLink } from '../src/link.js';
+import type { ConfirmRequest } from '../src/confirm/index.js';
+import {
+  POLL_MS,
+  REPLY_MARGIN_MS,
+  RETRY_MS,
+  WRITES_WAIT_MS,
+  startLink,
+  type Link,
+  type ConfirmSummary,
+  type LinkChange,
+  type LinkError,
+  type LinkDocument,
+  type LinkState,
+  type LinkStatus,
+  type LinkWindow,
+  type StartLinkOptions,
+} from '../src/link/index.js';
 
-function target(extra = {}) {
-  const listeners = new Map();
+type Listener = (event: never) => void;
+
+/** A fake EventTarget: listeners by type, and `fire` to call them. */
+function target<T extends object>(extra: T) {
+  const listeners = new Map<string, Listener[]>();
   return {
-    addEventListener: (type, fn) => listeners.set(type, [...(listeners.get(type) ?? []), fn]),
-    removeEventListener: (type, fn) => listeners.set(type, (listeners.get(type) ?? []).filter((f) => f !== fn)),
-    fire: (type, event) => (listeners.get(type) ?? []).forEach((fn) => fn(event)),
+    addEventListener: (type: string, fn: Listener) => listeners.set(type, [...(listeners.get(type) ?? []), fn]),
+    removeEventListener: (type: string, fn: Listener) => listeners.set(type, (listeners.get(type) ?? []).filter((f) => f !== fn)),
+    fire: (type: string, event?: unknown) => { (listeners.get(type) ?? []).forEach((fn) => { (fn as (e: unknown) => void)(event); }); },
     ...extra,
   };
 }
 
+interface Timer {
+  fn: () => void;
+  ms: number;
+}
+
+interface Request {
+  url: string;
+  method: string | undefined;
+  headers: HeadersInit | Record<string, string>;
+  body: string | undefined;
+}
+
+interface FakeChannel extends ReturnType<typeof target<object>> {
+  url: string;
+  closed: boolean;
+  close(): void;
+  send(type: string, data: unknown): void;
+}
+
+interface Reply {
+  status: number;
+  body: unknown;
+}
+
+interface TabOptions {
+  focused?: boolean;
+  readOnly?: boolean;
+  reply?: (url: string) => Reply;
+  onCommand?: StartLinkOptions['onCommand'];
+  onWrites?: StartLinkOptions['onWrites'];
+  onConfirm?: StartLinkOptions['onConfirm'];
+  onConfirmEnded?: StartLinkOptions['onConfirmEnded'];
+}
+
 /** A tab: its fake browser, the channels it opened, the requests it sent and its states. */
-function tab({ focused = false, readOnly = false, reply = () => ({ status: 204, body: null }), onCommand, onWrites, onConfirm, onConfirmEnded } = {}) {
-  const t = { channels: [], requests: [], states: [], pending: [], clock: 1000, hasFocus: focused };
+function tab({ focused = false, readOnly = false, reply = () => ({ status: 204, body: null }), onCommand, onWrites, onConfirm, onConfirmEnded }: TabOptions = {}) {
+  const channels: FakeChannel[] = [];
+  const window = target({});
+  const t = {
+    channels,
+    requests: [] as Request[],
+    states: [] as LinkState[],
+    pending: [] as Timer[],
+    clock: 1000,
+    hasFocus: focused,
+    window,
+    document: target({ hasFocus: () => t.hasFocus, visibilityState: 'visible' }),
+    run: (ms: number): void => {
+      const timer = t.pending.find((p) => p.ms === ms);
+      assert.ok(timer, `no timer of ${String(ms)} ms`);
+      t.pending = t.pending.filter((p) => p !== timer);
+      timer.fn();
+    },
+    link: undefined as unknown as Link,
+    last: (): FakeChannel => channels[channels.length - 1],
+    state: (): LinkState => t.states[t.states.length - 1],
+    focus: (): void => {
+      t.hasFocus = true;
+      t.window.fire('focus');
+    },
+  };
   class FakeEventSource {
-    constructor(url) {
-      Object.assign(this, target(), { url, closed: false });
-      t.channels.push(this);
+    url: string;
+    closed = false;
+    private readonly events = target({});
+    addEventListener = this.events.addEventListener;
+    removeEventListener = this.events.removeEventListener;
+    fire = this.events.fire;
+    constructor(url: string) {
+      this.url = url;
+      channels.push(this);
     }
-    close() {
+    close(): void {
       this.closed = true;
     }
-    send(type, data) {
+    send(type: string, data: unknown): void {
       this.fire(type, { data: JSON.stringify(data) });
     }
   }
-  t.window = target();
-  t.document = target({ hasFocus: () => t.hasFocus, visibilityState: 'visible' });
   const timers = {
-    setTimeout: (fn, ms) => {
+    setTimeout: (fn: () => void, ms: number): Timer => {
       const timer = { fn, ms };
       t.pending.push(timer);
       return timer;
     },
-    clearTimeout: (timer) => {
+    clearTimeout: (timer: unknown): void => {
       t.pending = t.pending.filter((p) => p !== timer);
     },
   };
-  /** Run the one pending timer of this delay. */
-  t.run = (ms) => {
-    const timer = t.pending.find((p) => p.ms === ms);
-    assert.ok(timer, `no timer of ${ms} ms`);
-    t.pending = t.pending.filter((p) => p !== timer);
-    timer.fn();
-  };
   t.link = startLink({
     readOnly,
-    EventSource: FakeEventSource,
-    fetch: async (url, options = {}) => {
-      t.requests.push({ url, method: options.method, headers: options.headers ?? {}, body: options.body });
+    EventSource: FakeEventSource as unknown as StartLinkOptions['EventSource'] & object,
+    fetch: (url: string, options: RequestInit = {}) => {
+      t.requests.push({ url, method: options.method, headers: options.headers ?? {}, body: options.body as string | undefined });
       const { status, body } = reply(url);
-      return { ok: status < 300, status, json: async () => body };
+      return Promise.resolve({ ok: status < 300, status, json: () => Promise.resolve(body) });
     },
-    window: t.window,
-    document: t.document,
+    window: t.window as unknown as LinkWindow,
+    document: t.document as unknown as LinkDocument,
     timers,
     now: () => t.clock,
     onChange: (s) => t.states.push(s),
@@ -70,19 +144,31 @@ function tab({ focused = false, readOnly = false, reply = () => ({ status: 204, 
     onConfirm,
     onConfirmEnded,
   });
-  t.last = () => t.channels.at(-1);
-  t.state = () => t.states.at(-1);
-  t.focus = () => {
-    t.hasFocus = true;
-    t.window.fire('focus');
-  };
   return t;
 }
 
+/** The last element of a list the test knows is not empty. */
+function lastOf<T>(list: T[]): T {
+  const last = list[list.length - 1];
+  assert.ok(last !== undefined, 'the list is empty');
+  return last;
+}
+
+/** The list is empty (without narrowing its type, as `assert.deepEqual(list, [])` does). */
+function empty(list: readonly unknown[], message?: string): void {
+  assert.deepEqual([...list], [], message);
+}
+
 const settle = () => new Promise((resolve) => setImmediate(resolve));
-const status = (patch = {}) => ({ paused: false, agentConnected: false, agentRecentMs: 0, tabs: [], freeChannels: 3, target: null, activity: [], ...patch });
+const status = (patch: Partial<LinkStatus> = {}): LinkStatus => ({ paused: false, agentConnected: false, agentRecentMs: 0, tabs: [], freeChannels: 3, target: null, activity: [], ...patch });
+
+interface FakeServer {
+  status: LinkStatus;
+  down?: boolean;
+}
+
 /** A tab whose requests get `server.status`, or fail while `server.down`. */
-function releasedTab(server, options = {}) {
+function releasedTab(server: FakeServer, options: TabOptions = {}) {
   const t = tab({
     ...options,
     reply: (url) => {
@@ -93,11 +179,12 @@ function releasedTab(server, options = {}) {
   t.last().send('hello', { id: 'tab-1' });
   t.last().send('release', {});
   /** Let the pending status request happen. */
-  t.poll = async () => {
-    t.run(POLL_MS);
-    await settle();
-  };
-  return t;
+  return Object.assign(t, {
+    poll: async (): Promise<void> => {
+      t.run(POLL_MS);
+      await settle();
+    },
+  });
 }
 
 test('a read-only (Mobile) page opens no channel and sends nothing', async () => {
@@ -108,8 +195,8 @@ test('a read-only (Mobile) page opens no channel and sends nothing', async () =>
   await t.link.resume();
   t.link.stop();
   assert.equal(t.channels.length, 0);
-  assert.deepEqual(t.requests, []);
-  assert.deepEqual(t.states, []);
+  empty(t.requests);
+  empty(t.states);
 });
 
 test('the tab opens a channel, takes its id and reports focus with it', async () => {
@@ -117,14 +204,14 @@ test('the tab opens a channel, takes its id and reports focus with it', async ()
   assert.equal(t.last().url, '/api/link/events?focusedAt=0');
   t.last().send('hello', { id: 'tab-1' });
   assert.equal(t.state().online, true);
-  assert.deepEqual(t.requests, []);
+  empty(t.requests);
   t.clock = 2000;
   t.focus();
   await settle();
   assert.equal(t.requests.length, 1);
   assert.equal(t.requests[0].url, '/api/link/tabs/tab-1/focus');
   assert.equal(t.requests[0].method, 'POST');
-  assert.deepEqual(JSON.parse(t.requests[0].body), { at: 2000 });
+  assert.deepEqual(JSON.parse(String(t.requests[0]?.body)), { at: 2000 });
   // the tab's requests are not marked as an agent's
   assert.ok(!Object.keys(t.requests[0].headers).some((h) => h.toLowerCase().includes('agent')));
 });
@@ -134,14 +221,14 @@ test('a tab that has focus sends it with the channel; focus before hello is repo
   assert.equal(focused.last().url, '/api/link/events?focusedAt=1000');
   focused.last().send('hello', { id: 'tab-1' });
   await settle();
-  assert.deepEqual(focused.requests, []);
+  empty(focused.requests);
 
   const late = tab();
   late.clock = 3000;
   late.focus();
   late.last().send('hello', { id: 'tab-2' });
   await settle();
-  assert.deepEqual(JSON.parse(late.requests[0].body), { at: 3000 });
+  assert.deepEqual(JSON.parse(String(late.requests[0]?.body)), { at: 3000 });
 });
 
 test('a tab that becomes visible with focus reports it', async () => {
@@ -183,7 +270,7 @@ test('after a lost channel the tab opens a new one with its last focus time', as
   t.clock = 6000;
   t.focus();
   await settle();
-  assert.equal(t.requests.at(-1).url, '/api/link/tabs/tab-new/focus');
+  assert.equal(lastOf(t.requests).url, '/api/link/tabs/tab-new/focus');
 });
 
 test('a tab the server no longer knows opens a new channel', async () => {
@@ -240,14 +327,14 @@ test('a released tab takes a channel when all the holders are gone', async () =>
   await t.poll();
   assert.equal(t.channels.length, 2);
   assert.equal(t.last().url, '/api/link/events?focusedAt=0', 'it was not focused: it claims no focus time');
-  assert.deepEqual(t.pending, [], 'it stops asking');
+  empty(t.pending, 'it stops asking');
   t.last().send('hello', { id: 'tab-2' });
   assert.equal(t.state().online, true);
   assert.equal(t.state().released, false);
 });
 
 test('a released tab keeps asking while the server is down and comes back after the restart', async () => {
-  const server = { status: status({ freeChannels: 0, agentConnected: true, agentRecentMs: 200000 }) };
+  const server: FakeServer = { status: status({ freeChannels: 0, agentConnected: true, agentRecentMs: 200000 }) };
   const t = releasedTab(server);
   await t.poll();
   server.down = true;
@@ -266,8 +353,10 @@ test('a released tab keeps asking while the server is down and comes back after 
 });
 
 test('an answer that arrives after focus gave the tab a channel opens no second one', async () => {
-  let answer;
-  const t = tab({ reply: () => ({ status: 200, body: new Promise((resolve) => (answer = resolve)) }) });
+  let answer: (value: LinkStatus) => void = () => {};
+  const t = tab({ reply: () => ({ status: 200, body: new Promise<LinkStatus>((resolve) => {
+    answer = resolve;
+  }) }) });
   t.last().send('hello', { id: 'tab-1' });
   t.last().send('release', {});
   t.run(POLL_MS);
@@ -278,15 +367,17 @@ test('an answer that arrives after focus gave the tab a channel opens no second 
   await settle();
   assert.equal(t.channels.length, 2);
   assert.equal(t.state().paused, false);
-  assert.deepEqual(t.pending, []);
+  empty(t.pending);
 });
 
 test('an answer asked before a pause does not undo it on a released tab', async () => {
-  let answer;
+  let answer: (value: LinkStatus) => void = () => {};
   const t = tab({
     reply: (url) => ({
       status: 200,
-      body: url.endsWith('/pause') ? status({ paused: true }) : new Promise((resolve) => (answer = resolve)),
+      body: url.endsWith('/pause') ? status({ paused: true }) : new Promise<LinkStatus>((resolve) => {
+    answer = resolve;
+  }),
     }),
   });
   t.last().send('hello', { id: 'tab-1' });
@@ -301,10 +392,10 @@ test('an answer asked before a pause does not undo it on a released tab', async 
   assert.deepEqual(t.pending.map((p) => p.ms), [POLL_MS], 'and it goes on asking');
 });
 
-test('stop ends the questions of a released tab', async () => {
+test('stop ends the questions of a released tab', () => {
   const t = releasedTab({ status: status({ freeChannels: 4 }) });
   t.link.stop();
-  assert.deepEqual(t.pending, []);
+  empty(t.pending);
   assert.equal(t.channels.length, 1);
 });
 
@@ -350,8 +441,10 @@ test('pause and resume post to the server, with or without a channel', async () 
 });
 
 test('a pause answer that arrives after a newer state does not undo it', async () => {
-  let answer;
-  const t = tab({ reply: () => ({ status: 200, body: new Promise((resolve) => (answer = resolve)) }) });
+  let answer: (value: LinkStatus) => void = () => {};
+  const t = tab({ reply: () => ({ status: 200, body: new Promise<LinkStatus>((resolve) => {
+    answer = resolve;
+  }) }) });
   t.last().send('hello', { id: 'tab-1' });
   const pausing = t.link.pause();
   await settle();
@@ -374,41 +467,51 @@ test('stop closes the channel and ends the retries and the focus reports', async
   t.last().send('hello', { id: 'tab-1' });
   t.last().fire('error');
   t.link.stop();
-  assert.deepEqual(t.pending, []);
+  empty(t.pending);
   t.focus();
   await settle();
   assert.equal(t.channels.length, 1);
   assert.equal(t.channels[0].closed, true);
-  assert.deepEqual(t.requests, []);
+  empty(t.requests);
 });
 
 // Screen commands. The tab's clock starts at 1000 and the server waits 20 s.
 const BUDGET = 20000 - REPLY_MARGIN_MS;
-const command = (id, name = 'view', args = {}) => ({ id, name, args, expiresAt: 21000 });
+const command = (id: number, name = 'view', args: Record<string, unknown> = {}) => ({ id, name, args, expiresAt: 21000 });
 
 /** A tab with a channel whose commands run `onCommand`; `answers()` are the bodies it posted. */
-function commanded(onCommand, options = {}) {
+function commanded(onCommand: StartLinkOptions['onCommand'], options: TabOptions = {}) {
   const t = tab({ onCommand, ...options });
   t.last().send('hello', { id: 'tab-1' });
-  t.answers = () =>
-    t.requests.filter((r) => r.url.endsWith('/result')).map((r) => JSON.parse(r.body));
-  return t;
+  return Object.assign(t, {
+    answers: () =>
+      t.requests.filter((r) => r.url.endsWith('/result')).map((r) => JSON.parse(String(r.body)) as Answer),
+  });
+}
+
+/** The body the tab posts as the answer to a command. */
+interface Answer {
+  command: number;
+  ok: boolean;
+  result?: unknown;
+  refused?: boolean;
+  error?: string;
 }
 
 /** A command handler whose every call waits until the test ends it. */
 function held() {
-  const calls = [];
-  const handler = (cmd, check) =>
+  const calls: { cmd: { id: number; name: string; args: Record<string, unknown> }; check: () => void; resolve: (value: unknown) => void; reject: (reason: unknown) => void }[] = [];
+  const handler: NonNullable<StartLinkOptions['onCommand']> = (cmd, check) =>
     new Promise((resolve, reject) => calls.push({ cmd, check, resolve, reject }));
   return { calls, handler };
 }
 
 test('a command is run and its result sent back as the answer of this tab', async () => {
-  const seen = [];
-  const t = commanded(async (cmd, check) => {
+  const seen: unknown[] = [];
+  const t = commanded((cmd, check) => {
     check();
     seen.push(cmd);
-    return { screen: { view: 'Issues' } };
+    return Promise.resolve({ screen: { view: 'Issues' } });
   });
   t.last().send('command', command(7, 'view', { view: 'Issues' }));
   await settle();
@@ -418,13 +521,13 @@ test('a command is run and its result sent back as the answer of this tab', asyn
   assert.equal(t.requests[0].method, 'POST');
   assert.ok(!Object.keys(t.requests[0].headers).some((h) => h.toLowerCase().includes('agent')));
   assert.deepEqual(t.answers(), [{ command: 7, ok: true, result: { screen: { view: 'Issues' } } }]);
-  assert.deepEqual(t.pending, [], 'no timer is left');
+  empty(t.pending, 'no timer is left');
 });
 
 test('the answer tells a refusal from a failure', async () => {
-  const t = commanded(async (cmd) => {
-    if (cmd.name === 'no') throw Object.assign(new Error('unknown view "x"'), { refused: true });
-    throw new Error('HTTP 500');
+  const t = commanded((cmd) => {
+    if (cmd.name === 'no') return Promise.reject(Object.assign(new Error('unknown view "x"'), { refused: true }));
+    return Promise.reject(new Error('HTTP 500'));
   });
   t.last().send('command', command(1, 'no'));
   t.last().send('command', command(2, 'broken'));
@@ -461,8 +564,8 @@ test('a command that does not end in time is answered, may change nothing more, 
   await settle();
   assert.equal(t.answers().length, 1);
   assert.equal(t.answers()[0].ok, false);
-  assert.match(t.answers()[0].error, /could not finish the command in time/);
-  assert.throws(() => calls[0].check(), /in time/);
+  assert.match(String(t.answers()[0]?.error), /could not finish the command in time/);
+  assert.throws(() => { calls[0].check(); }, /in time/);
   assert.equal(calls.length, 2);
   calls[0].resolve('too late');
   calls[1].resolve('done');
@@ -477,7 +580,7 @@ test('a command whose time passed while it waited in the queue is not run', asyn
   t.last().send('command', command(2));
   await settle();
   t.clock += BUDGET; // the tab was slow
-  assert.throws(() => calls[0].check(), /in time/);
+  assert.throws(() => { calls[0].check(); }, /in time/);
   calls[0].resolve('first');
   await settle();
   assert.equal(calls.length, 1);
@@ -491,7 +594,7 @@ test('after a pause a command changes nothing more, and a queued one is not run'
   t.last().send('command', command(2));
   await settle();
   t.last().send('state', status({ paused: true }));
-  assert.throws(() => calls[0].check(), (e) => e.refused === true && /paused/.test(e.message));
+  assert.throws(() => { calls[0].check(); }, (e: LinkError) => e.refused === true && /paused/.test(e.message));
   calls[0].reject(new Error('stopped'));
   await settle();
   assert.equal(calls.length, 1);
@@ -507,17 +610,17 @@ test('the commands of a broken channel stop and are not answered', async () => {
   t.last().fire('error'); // the server has given up on them
   t.run(RETRY_MS);
   t.last().send('hello', { id: 'tab-2' });
-  assert.throws(() => calls[0].check(), /lost its channel/);
+  assert.throws(() => { calls[0].check(); }, /lost its channel/);
   calls[0].resolve('late');
   await settle();
   assert.equal(calls.length, 1);
-  assert.deepEqual(t.answers(), []);
+  empty(t.answers());
   // a command of the new channel is answered under the new id
   t.last().send('command', command(3));
   await settle();
   calls[1].resolve('new');
   await settle();
-  assert.equal(t.requests.at(-1).url, '/api/link/tabs/tab-2/result');
+  assert.equal(lastOf(t.requests).url, '/api/link/tabs/tab-2/result');
 });
 
 test('a released tab still answers the command it got, under the id it had', async () => {
@@ -529,7 +632,7 @@ test('a released tab still answers the command it got, under the id it had', asy
   calls[0].check();
   calls[0].resolve('done');
   await settle();
-  assert.equal(t.requests.at(-1).url, '/api/link/tabs/tab-1/result');
+  assert.equal(lastOf(t.requests).url, '/api/link/tabs/tab-1/result');
 });
 
 test('a stopped link answers nothing', async () => {
@@ -538,14 +641,14 @@ test('a stopped link answers nothing', async () => {
   t.last().send('command', command(1));
   await settle();
   t.link.stop();
-  assert.throws(() => calls[0].check());
+  assert.throws(() => { calls[0].check(); });
   calls[0].resolve('done');
   await settle();
-  assert.deepEqual(t.requests, []);
+  empty(t.requests);
 });
 
 test('an answer the server does not take holds up no later command', async () => {
-  const t = commanded(async () => 'ok', {
+  const t = commanded(() => Promise.resolve('ok'), {
     reply: () => {
       throw new TypeError('fetch failed');
     },
@@ -564,7 +667,7 @@ test('a command the tab reads after it has expired is not run', async () => {
   await settle();
   assert.equal(calls.length, 0);
   assert.equal(t.answers()[0].ok, false);
-  assert.match(t.answers()[0].error, /in time/);
+  assert.match(String(t.answers()[0]?.error), /in time/);
 });
 
 test('a pause ends the commands the tab holds for good, even after a resume', async () => {
@@ -576,7 +679,7 @@ test('a pause ends the commands the tab holds for good, even after a resume', as
   t.last().send('state', status({ paused: true }));
   t.last().send('state', status({ paused: false })); // resumed before the command went on
   assert.equal(t.state().paused, false);
-  assert.throws(() => calls[0].check(), (e) => e.refused === true && /paused/.test(e.message));
+  assert.throws(() => { calls[0].check(); }, (e: LinkError) => e.refused === true && /paused/.test(e.message));
   calls[0].reject(new Error('stopped'));
   await settle();
   assert.equal(calls.length, 1, 'the queued command is not run');
@@ -601,16 +704,16 @@ test("the answers of the tab's own pause and resume end the commands it holds to
   await t.link.pause();
   await t.link.resume();
   assert.equal(t.state().paused, false);
-  assert.throws(() => calls[0].check(), /paused/);
+  assert.throws(() => { calls[0].check(); }, /paused/);
 });
 
 // The agent's changes to the base, which the state lists. The tab's clock starts at 1000.
-const change = (at) => ({ at, what: 'add tag: x', views: ['Tags'], paper: null, viewers: false });
+const change = (at: number): LinkChange => ({ at, what: 'add tag: x', views: ['Tags'], paper: null, viewers: false });
 
 /** The `at` of the changes handed to the tab's `onWrites`, call by call, and `missed`. */
 function taking() {
-  const calls = [];
-  return { calls, onWrites: (writes, missed) => calls.push([writes.map((w) => w.at), missed]) };
+  const calls: [number[], boolean][] = [];
+  return { calls, onWrites: (writes: LinkChange[], missed: boolean) => calls.push([writes.map((w) => w.at), missed]) };
 }
 
 test('the tab takes each change of the agent once, and none from before it started', async () => {
@@ -618,7 +721,7 @@ test('the tab takes each change of the agent once, and none from before it start
   const t = commanded(null, { onWrites });
   t.last().send('state', status({ changes: [change(900), change(1000)] }));
   await settle();
-  assert.deepEqual(calls, []);
+  empty(calls);
   const state = status({ changes: [change(900), change(1500), change(1600)] });
   t.last().send('state', state);
   t.last().send('state', state);
@@ -638,7 +741,7 @@ test('changes the state no longer lists are reported as missed, once', async () 
   const t = commanded(null, { onWrites });
   t.last().send('state', status({ changesDroppedAt: 900 }));
   await settle();
-  assert.deepEqual(calls, [], 'dropped before the tab started');
+  empty(calls, 'dropped before the tab started');
   const state = status({ changes: [change(2000)], changesDroppedAt: 1900 });
   t.last().send('state', state);
   t.last().send('state', state);
@@ -656,11 +759,11 @@ test('a released tab takes the changes from its status requests', async () => {
 });
 
 test('the screen loads again after a change before a later command runs', async () => {
-  const order = [];
-  let loaded;
-  const t = commanded(async () => order.push('command'), {
+  const order: string[] = [];
+  let loaded: () => void = () => {};
+  const t = commanded(() => Promise.resolve(order.push('command')), {
     onWrites: () =>
-      new Promise((resolve) => {
+      new Promise<void>((resolve) => {
         loaded = () => {
           order.push('loaded');
           resolve();
@@ -670,7 +773,7 @@ test('the screen loads again after a change before a later command runs', async 
   t.last().send('state', status({ changes: [change(1500)] }));
   t.last().send('command', command(1));
   await settle();
-  assert.deepEqual(order, [], 'the command waits');
+  empty(order, 'the command waits');
   loaded();
   await settle();
   assert.deepEqual(order, ['loaded', 'command']);
@@ -683,13 +786,13 @@ test('a load that does not end, or fails, holds up no command for good', async (
     throw new Error('broken');
   };
   for (const onWrites of [hangs, rejects, throws]) {
-    const ran = [];
-    const t = commanded(async (cmd) => ran.push(cmd.id), { onWrites });
+    const ran: number[] = [];
+    const t = commanded((cmd) => Promise.resolve(ran.push(cmd.id)), { onWrites });
     t.last().send('state', status({ changes: [change(1500)] }));
     t.last().send('command', command(1));
     await settle();
     if (onWrites === hangs) {
-      assert.deepEqual(ran, []);
+      empty(ran);
       t.run(WRITES_WAIT_MS);
       await settle();
     }
@@ -709,13 +812,13 @@ test('the answer to a pause hands on its changes too', async () => {
 });
 
 // Confirm requests.
-const asked = (id, tab = 'tab-1') => ({ id, action: 'done', summary: 'Mark done issue x', tab, state: 'pending', expiresAt: 601000, preview: { issue: { id: 'x' } } });
-const summary = (id, state = 'pending') => ({ id, action: 'done', summary: 'Mark done issue x', tab: 'tab-1', state, expiresAt: 601000 });
+const asked = (id: string, tab = 'tab-1'): ConfirmRequest => ({ id, action: 'done', summary: 'Mark done issue x', tab, state: 'pending', expiresAt: 601000, preview: { issue: { id: 'x' } } });
+const summary = (id: string, state = 'pending'): ConfirmSummary => ({ id, action: 'done', summary: 'Mark done issue x', tab: 'tab-1', state, expiresAt: 601000 });
 
 /** A tab with a channel that notes the Confirm requests it is to show, and those that ended. */
 function confirming(options = {}) {
-  const shown = [];
-  const ended = [];
+  const shown: ConfirmRequest[] = [];
+  const ended: string[] = [];
   const t = commanded(null, { onConfirm: (r) => shown.push(r), onConfirmEnded: (id) => ended.push(id), ...options });
   return Object.assign(t, { shown, ended });
 }
@@ -723,15 +826,15 @@ function confirming(options = {}) {
 test('a Confirm request is shown only in the tab it was sent to, and the state says it waits', () => {
   const t = confirming();
   t.last().send('confirm', asked('c-1', 'tab-2'));
-  assert.deepEqual(t.shown, [], 'sent to another tab');
+  empty(t.shown, 'sent to another tab');
   t.last().send('confirm', asked('c-1'));
   assert.deepEqual(t.shown, [asked('c-1')]);
   t.last().send('state', status({ confirm: summary('c-1') }));
   assert.deepEqual(t.state().confirm, summary('c-1'));
   t.last().send('state', status({ confirm: summary('c-1', 'running') }));
-  assert.deepEqual(t.ended, []);
+  empty(t.ended);
   // nothing is answered by itself
-  assert.deepEqual(t.requests, []);
+  empty(t.requests);
 });
 
 test('the first state without the shown request says it ended', () => {
@@ -756,7 +859,7 @@ test('a request the tab no longer has a channel for ends with the next state', (
   t.last().fire('error');
   t.run(RETRY_MS);
   t.last().send('hello', { id: 'tab-2' });
-  assert.deepEqual(t.ended, []);
+  empty(t.ended);
   t.last().send('state', status());
   assert.deepEqual(t.ended, ['c-1']);
 });
@@ -769,7 +872,7 @@ test('accept and reject post the id of the tab it was shown in, and the text onl
   await t.link.reject(t.shown[0]);
   const read = await t.link.read('c-1');
   assert.equal(read.state, 'done');
-  const sent = t.requests.map((r) => [r.url, r.method, r.body && JSON.parse(r.body)]);
+  const sent = t.requests.map((r) => [r.url, r.method, r.body && (JSON.parse(r.body) as unknown)]);
   assert.deepEqual(sent, [
     ['/api/link/confirm/c-1/accept', 'POST', { tab: 'tab-1', text: 'my ruling' }],
     ['/api/link/confirm/c-1/accept', 'POST', { tab: 'tab-1' }],
@@ -783,7 +886,7 @@ test('accept and reject post the id of the tab it was shown in, and the text onl
 test('a refused answer rejects with the reason and the status', async () => {
   const t = confirming({ reply: () => ({ status: 409, body: { error: 'this Confirm request has ended: expired' } }) });
   t.last().send('confirm', asked('c-1'));
-  await assert.rejects(t.link.accept(t.shown[0]), (e) => e.status === 409 && /ended: expired/.test(e.message));
+  await assert.rejects(t.link.accept(t.shown[0]), (e: LinkError) => e.status === 409 && /ended: expired/.test(e.message));
 });
 
 test('the Mobile Dashboard shows and answers no Confirm request', async () => {
@@ -791,6 +894,6 @@ test('the Mobile Dashboard shows and answers no Confirm request', async () => {
   await assert.rejects(t.link.accept(asked('c-1')));
   await assert.rejects(t.link.reject(asked('c-1')));
   await assert.rejects(t.link.read('c-1'));
-  assert.deepEqual(t.requests, []);
+  empty(t.requests);
   assert.equal(t.channels.length, 0);
 });

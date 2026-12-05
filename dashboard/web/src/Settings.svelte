@@ -1,7 +1,7 @@
 <script>
   import { applyTheme } from './theme.js';
   // This desktop's machine settings, env/<MACHINE>/settings.toml (ADR 0002).
-  // views: the registry of the agent's screen commands (screen.js; desktop only).
+  // views: the registry of the agent's screen commands (src/screen; desktop only).
   let { views = null } = $props();
   let view = $state(null); // { machine, file, settings, problems, default_pdfcraft }
   let filled = ''; // the form as last filled from the server, to tell what is typed and not saved

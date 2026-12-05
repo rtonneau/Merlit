@@ -17,19 +17,80 @@ export const ARM_MS = 1500;
 /** How long before the request expires the panel stops taking an accept. */
 export const MARGIN_MS = 2000;
 
+/** The request of the Confirm panel, as the server brings it (src/confirm.rs); `preview` and `result` depend on the action. */
+export interface ConfirmRequest {
+  id: string;
+  action: string;
+  summary?: string;
+  tab?: string;
+  state: string;
+  expiresAt: number;
+  reason?: string;
+  preview?: ConfirmPreview;
+  result?: ConfirmResult;
+}
+
+/** What the panel reads of a request's preview. */
+export interface ConfirmPreview {
+  merge?: unknown;
+  [field: string]: unknown;
+}
+
+/** What the panel reads of the result of a request that is done. */
+export interface ConfirmResult {
+  subject?: string;
+  commit?: string;
+  pushed?: number;
+  status?: string;
+  tasks?: unknown[];
+  log?: string;
+  changed?: unknown[];
+  [field: string]: unknown;
+}
+
 /** What the guard needs of a pointer or click event. */
-const userPointer = (e) => e?.isTrusted === true && (e.button ?? 0) === 0;
+export interface GuardEvent {
+  isTrusted?: boolean;
+  button?: number;
+  detail?: number;
+}
+
+const userPointer = (e: GuardEvent | null | undefined): boolean => e?.isTrusted === true && (e.button ?? 0) === 0;
+
+export interface AcceptGuard {
+  wait(): number;
+  late(): boolean;
+  armed(): boolean;
+  open(): boolean;
+  press(e: GuardEvent | null | undefined): void;
+  click(e: GuardEvent | null | undefined): boolean;
+  cancel(): void;
+  rearm(): void;
+  failed(): void;
+}
+
+export interface AcceptGuardOptions {
+  now?: () => number;
+  armMs?: number;
+  expiresAt?: number;
+  marginMs?: number;
+}
 
 /**
  * The accept guard of one request. `press(e)` on the button's pointerdown, `click(e)` on its click
  * (true: send the accept), `rearm()` when the window comes back, `failed()` when the accept never
  * reached the server.
  */
-export function acceptGuard({ now = Date.now, armMs = ARM_MS, expiresAt = Infinity, marginMs = MARGIN_MS } = {}) {
+export function acceptGuard({
+  now = Date.now,
+  armMs = ARM_MS,
+  expiresAt = Infinity,
+  marginMs = MARGIN_MS,
+}: AcceptGuardOptions = {}): AcceptGuard {
   let since = now();
   let pressed = false;
   let used = false;
-  const guard = {
+  const guard: AcceptGuard = {
     /** Ms until the buttons take a click (0: they do). */
     wait: () => Math.max(0, since + armMs - now()),
     late: () => now() >= expiresAt - marginMs,
@@ -40,7 +101,7 @@ export function acceptGuard({ now = Date.now, armMs = ARM_MS, expiresAt = Infini
       pressed = guard.armed() && guard.open() && userPointer(e);
     },
     click(e) {
-      const ok = pressed && guard.armed() && guard.open() && userPointer(e) && e.detail > 0;
+      const ok = pressed && guard.armed() && guard.open() && userPointer(e) && (e?.detail ?? 0) > 0;
       pressed = false;
       if (ok) used = true;
       return ok;
@@ -62,7 +123,7 @@ export function acceptGuard({ now = Date.now, armMs = ARM_MS, expiresAt = Infini
 }
 
 /** The panel's title for a request. */
-export function title(request) {
+export function title(request: ConfirmRequest): string {
   switch (request.action) {
     case 'publish':
       return 'Publish';
@@ -86,7 +147,7 @@ export function title(request) {
 }
 
 /** The label of the accept button: what it does. */
-export function acceptLabel(request) {
+export function acceptLabel(request: ConfirmRequest): string {
   switch (request.action) {
     case 'publish':
       return 'Publish';
@@ -109,18 +170,18 @@ export function acceptLabel(request) {
   }
 }
 
-const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
+const plural = (n: number, one: string): string => `${String(n)} ${one}${n === 1 ? '' : 's'}`;
 
 /** What a request that is done did, in one line, from its result. */
-export function doneText(request) {
-  const r = request.result ?? {};
+export function doneText(request: ConfirmRequest): string {
+  const r: ConfirmResult = request.result ?? {};
   switch (request.action) {
     case 'publish':
-      return `Published ${r.subject ? `${r.commit}: ${r.subject}` : 'the local commits'} (${plural(r.pushed ?? 0, 'commit')} pushed).`;
+      return `Published ${r.subject ? `${String(r.commit)}: ${r.subject}` : 'the local commits'} (${plural(r.pushed ?? 0, 'commit')} pushed).`;
     case 'ingest':
-      return `The Ingest run started; its status is in ${r.status}.`;
+      return `The Ingest run started; its status is in ${String(r.status)}.`;
     case 'batch':
-      return `The Batch started with ${plural(r.tasks?.length ?? 0, 'task')}; its log is ${r.log}.`;
+      return `The Batch started with ${plural(r.tasks?.length ?? 0, 'task')}; its log is ${String(r.log)}.`;
     case 'ruling':
       return 'The Ruling is saved; the issue is decided. Nothing is committed.';
     case 'done':
@@ -130,7 +191,7 @@ export function doneText(request) {
   }
 }
 
-const ENDED = {
+const ENDED: Record<string, string> = {
   rejected: 'Rejected',
   expired: 'Expired',
   stale: 'Not run: it changed',
@@ -139,7 +200,7 @@ const ENDED = {
 };
 
 /** How a request ended, for the panel: `{ ok, text }`, or null while it waits or runs. */
-export function outcome(request) {
+export function outcome(request: ConfirmRequest | null | undefined): { ok: boolean; text: string } | null {
   if (!request || request.state === 'pending' || request.state === 'running') return null;
   if (request.state === 'done') return { ok: true, text: doneText(request) };
   const head = ENDED[request.state] ?? request.state;
@@ -147,16 +208,16 @@ export function outcome(request) {
 }
 
 /** `m:ss` until `at`, from `now`. */
-export function countdown(at, now) {
+export function countdown(at: number, now: number): string {
   const s = Math.max(0, Math.ceil((at - now) / 1000));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  return `${String(Math.floor(s / 60))}:${String(s % 60).padStart(2, '0')}`;
 }
 
 /**
  * The characters src/confirm.rs `hidden` refuses in what an agent sends, as inclusive code point
  * ranges (a test keeps the two lists alike), plus every noncharacter U+xFFFE / U+xFFFF.
  */
-export const HIDDEN = [
+export const HIDDEN: readonly (readonly [number, number])[] = [
   [0x00ad, 0x00ad], [0x034f, 0x034f], [0x061c, 0x061c], [0x070f, 0x070f], [0x115f, 0x115f], [0x1160, 0x1160],
   [0x17b4, 0x17b4], [0x17b5, 0x17b5], [0x2800, 0x2800], [0x3164, 0x3164], [0xfeff, 0xfeff],
   [0xffa0, 0xffa0], [0x110bd, 0x110bd], [0x110cd, 0x110cd],
@@ -167,21 +228,25 @@ export const HIDDEN = [
 ];
 
 /** Is the code point invisible, or does it hide, join or reorder the text around it? */
-export function hidden(code) {
+export function hidden(code: number): boolean {
   return (code & 0xfffe) === 0xfffe || HIDDEN.some(([from, to]) => code >= from && code <= to);
 }
 
-const control = (code) => code < 0x20 || (code >= 0x7f && code <= 0x9f);
+const control = (code: number): boolean => code < 0x20 || (code >= 0x7f && code <= 0x9f);
+
+type Text = string | number | null | undefined;
+
+const asText = (text: Text): string => (text === null || text === undefined ? '' : String(text));
 
 /**
  * `text` as the panel shows it: every control character (but line breaks and tabs with
  * `multiline`) and every hidden one replaced by its code, `⟦U+202E⟧`, so that text from an agent or
  * a file can neither hide nor reorder what is around it.
  */
-export function visible(text, { multiline = false } = {}) {
+export function visible(text: Text, { multiline = false }: { multiline?: boolean } = {}): string {
   let out = '';
-  for (const ch of String(text ?? '')) {
-    const code = ch.codePointAt(0);
+  for (const ch of asText(text)) {
+    const code = ch.codePointAt(0) ?? 0;
     if (multiline && (ch === '\n' || ch === '\t')) out += ch;
     else if (control(code) || hidden(code)) out += `⟦U+${code.toString(16).toUpperCase().padStart(4, '0')}⟧`;
     else out += ch;
@@ -193,17 +258,18 @@ export function visible(text, { multiline = false } = {}) {
 const STATUS_CLASSES = new Set(['open', 'decided', 'done', 'queued', 'running', 'failed', 'accepted', 'rejected', 'warning', 'error']);
 
 /** The CSS class for a status read from a file: one of a fixed set, else none. */
-export function statusClass(status) {
-  return STATUS_CLASSES.has(status) ? status : '';
+export function statusClass(status: string | null | undefined): string {
+  return status && STATUS_CLASSES.has(status) ? status : '';
 }
 
 /** Lines, characters and blank lines of a Ruling draft, as the panel counts them. */
-export function draftStats(text) {
-  const lines = String(text ?? '').split('\n');
-  return { lines: lines.length, chars: [...String(text ?? '')].length, blank: lines.filter((l) => !l.trim()).length };
+export function draftStats(text: Text): { lines: number; chars: number; blank: number } {
+  const all = asText(text);
+  const lines = all.split('\n');
+  return { lines: lines.length, chars: Array.from(all).length, blank: lines.filter((l) => !l.trim()).length };
 }
 
 /** A size in bytes, as the panel shows it. */
-export function size(bytes) {
-  return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MiB` : `${Math.ceil(bytes / 1024)} KiB`;
+export function size(bytes: number): string {
+  return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MiB` : `${String(Math.ceil(bytes / 1024))} KiB`;
 }

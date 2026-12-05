@@ -7,7 +7,30 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 
-import { SELECTION_MAX, VIEWS, createScreen, createViews, highlighted, refused } from '../src/screen.js';
+import type { LinkChange } from '../src/link/index.js';
+import {
+  SELECTION_MAX,
+  VIEWS,
+  createScreen,
+  createViews,
+  highlighted,
+  refused,
+  type Check,
+  type IssuesControls,
+  type LibraryControls,
+  type LibraryFilters,
+
+  type PaperControls,
+  type PaperEntry,
+  type Screen,
+  type ScreenApp,
+  type ScreenState,
+  type SearchHit,
+  type ViewControls,
+  type ViewName,
+  type ViewRegistry,
+  type Views,
+} from '../src/screen/index.js';
 
 const PAPERS = [
   { folder: '2099_A_one', key: 'A_2099', year: 2099, tags: ['flash'], authors: ['Author A.'] },
@@ -15,33 +38,154 @@ const PAPERS = [
 ];
 const ISSUES = [{ id: 'first' }, { id: 'second' }];
 
-function dashboard({ view = 'Library' } = {}) {
-  const d = {
+interface LibraryState {
+  open: { folder: string; page: number; si: boolean; tab?: string } | null;
+  filters: LibraryFilters;
+  search: { text: string; total: number; shown: number } | null;
+}
+
+interface PaperState {
+  folder: string;
+  key: string;
+  tab: string;
+  si: boolean;
+  page: number;
+  textPage: number;
+  dirty: boolean;
+  failure?: string;
+}
+
+interface IssuesState {
+  issue: string | null;
+  ruling: string;
+}
+
+interface OtherState {
+  unsaved: string | null;
+  refreshRefusal?: string;
+  refreshFailure?: string;
+}
+
+/** What a command resolves to, as far as the tests read it (each command fills its part). */
+interface Result extends ScreenState {
+  screen: ScreenState;
+  selection: { pane: string | undefined; text: string; truncated: boolean } | null;
+  total: number;
+  indexedFiles: number;
+  hits: SearchHit[];
+}
+
+type Entry = [string, ...unknown[]];
+
+interface Dashboard {
+  view: ViewName;
+  views: Views;
+  log: Entry[]; // what the screen was told to do
+  fetched: string[];
+  during: ((what: string) => unknown) | null; // runs while a request of the screen is on its way
+  selection: Selection | null;
+  pane: HTMLElement | null;
+  library: LibraryState | null;
+  paper: PaperState | null;
+  issues: IssuesState | null;
+  other: OtherState | null; // the state of any other view
+  options: Record<string, Record<string, unknown> | undefined>; // what the last `refresh` of a view was given besides `check`
+  dropped: number; // Add papers clicks forgotten
+  openCheck?: Check;
+  app: ScreenApp;
+  screen: Screen;
+  flush(): Promise<void>;
+  run(name: string, args?: Record<string, unknown>, check?: Check): Promise<Result>;
+  start(): Promise<Dashboard>;
+  userOpens(folder: string, options?: { dirty?: boolean }): Promise<void>;
+}
+
+/** The paper the stand-in's list knows by this folder. */
+const paperOf = (folder: string): PaperEntry => {
+  const found = PAPERS.find((p) => p.folder === folder);
+  assert.ok(found, `no paper ${folder}`);
+  return found;
+};
+
+/** The dashboard's library and paper state, which exist while those views are mounted. */
+function mounted<T>(state: T | null): T {
+  assert.ok(state, 'the view is not mounted');
+  return state;
+}
+
+function dashboard({ view = 'Library' }: { view?: ViewName } = {}): Dashboard {
+  const out = new Map<string, [unknown, () => void]>(); // name -> [state it controls, unregister]
+  const d: Dashboard = {
     view,
     views: createViews(),
-    log: [], // what the screen was told to do
+    log: [],
     fetched: [],
-    during: null, // runs while a request of the screen is on its way
+    during: null,
     selection: null,
     pane: null,
     library: null,
     paper: null,
     issues: null,
-    other: null, // the state of any other view
-    options: {}, // what the last `refresh` of a view was given besides `check`
-    dropped: 0, // Add papers clicks forgotten
+    other: null,
+    options: {},
+    dropped: 0,
+    app: undefined as unknown as ScreenApp,
+    screen: undefined as unknown as Screen,
+    flush: async () => {
+      const name = d.view.toLowerCase();
+      for (const mountedName of [...out.keys()]) {
+        if (mountedName !== name && mountedName !== 'paper') unmount(mountedName);
+      }
+      if (name === 'library') {
+        d.library ??= { open: null, filters: { tag: '', author: '', year: '', text: '' }, search: null };
+        mount('library', d.library, libraryControls);
+      } else d.library = null;
+      const open = d.library?.open ?? null;
+      if (open) {
+        if (d.paper?.folder !== open.folder) {
+          const key = paperOf(open.folder).key;
+          d.paper = { folder: open.folder, key, tab: open.tab ?? 'card', si: open.si, page: open.page, textPage: open.page, dirty: false };
+        }
+        mount('paper', d.paper, paperControls);
+      } else {
+        d.paper = null;
+        unmount('paper');
+      }
+      if (name === 'issues') {
+        d.issues ??= { issue: null, ruling: '' };
+        mount('issues', d.issues, issuesControls);
+      } else d.issues = null;
+      if (name !== 'library' && name !== 'issues') {
+        if (!out.has(name)) d.other = { unsaved: null };
+        mount(name as OtherName, mounted(d.other), (s) => otherControls(name as OtherName, s));
+      }
+      await Promise.resolve();
+    },
+    run: (name, args, check) => d.screen.run(name, args, check) as Promise<Result>,
+    /** A dashboard whose views are mounted. */
+    start: async () => {
+      await d.flush();
+      return d;
+    },
+    /** Open a paper as the user would, and give it unsaved input if asked. */
+    userOpens: async (folder, { dirty = false } = {}) => {
+      d.view = 'Library';
+      await d.flush();
+      mounted(d.library).open = { folder, page: 1, si: false };
+      await d.flush();
+      mounted(d.paper).dirty = dirty;
+    },
   };
-  const reload = async (name, check, options) => {
+  const reload = async (name: string, check: Check | undefined, options?: Record<string, unknown>): Promise<void> => {
     await d.during?.('refresh ' + name);
     check?.();
     d.options[name] = options;
     d.log.push(['refresh', name]);
   };
-  const out = new Map(); // name -> [state it controls, unregister]
 
-  function libraryControls(s) {
+  function libraryControls(s: LibraryState): LibraryControls {
     return {
-      ready: async () => {},
+      ready: () => Promise.resolve(),
       state: () => ({ folder: s.open?.folder ?? null, filters: { ...s.filters }, search: s.search }),
       take: () => {},
       setFilters(f) {
@@ -66,7 +210,7 @@ function dashboard({ view = 'Library' } = {}) {
     };
   }
 
-  function paperControls(s) {
+  function paperControls(s: PaperState): PaperControls {
     return {
       folder: s.folder,
       ready: async () => {
@@ -86,25 +230,27 @@ function dashboard({ view = 'Library' } = {}) {
     };
   }
 
-  function issuesControls(s) {
+  function issuesControls(s: IssuesState): IssuesControls {
     return {
-      ready: async () => {},
+      ready: () => Promise.resolve(),
       state: () => ({ issue: s.issue }),
-      unsaved: () => (s.ruling ? `the ruling box of issue ${s.issue} has unsaved text` : null),
-      async open(id, list, check) {
+      unsaved: () => (s.ruling ? `the ruling box of issue ${String(s.issue)} has unsaved text` : null),
+      open(id, _list, check) {
         d.log.push(['openIssue', id]);
         d.openCheck = check;
         if (s.issue !== id) s.ruling = '';
         s.issue = id;
+        return Promise.resolve();
       },
       refresh: (check) => reload('issues', check),
     };
   }
 
-  function otherControls(name, s) {
+  type OtherName = 'tasks' | 'tags' | 'authors' | 'settings';
+
+  function otherControls(name: OtherName, s: OtherState): ViewControls {
     return {
-      ready: async () => {},
-      state: () => ({}),
+      ready: () => Promise.resolve(),
       unsaved: () => s.unsaved,
       refresh: async (check) => {
         if (s.refreshRefusal) throw refused(s.refreshRefusal);
@@ -114,47 +260,17 @@ function dashboard({ view = 'Library' } = {}) {
     };
   }
 
-  function mount(name, state, controls) {
+  function mount<N extends keyof ViewRegistry, S>(name: N, state: S, controls: (state: S) => ViewRegistry[N]): void {
     const was = out.get(name);
     if (was?.[0] === state) return;
     was?.[1]();
     out.set(name, [state, d.views.register(name, controls(state))]);
   }
 
-  function unmount(name) {
+  function unmount(name: string): void {
     out.get(name)?.[1]();
     out.delete(name);
   }
-
-  d.flush = async () => {
-    const name = d.view.toLowerCase();
-    for (const mounted of [...out.keys()]) {
-      if (mounted !== name && mounted !== 'paper') unmount(mounted);
-    }
-    if (name === 'library') {
-      d.library ??= { open: null, filters: { tag: '', author: '', year: '', text: '' }, search: null };
-      mount('library', d.library, libraryControls);
-    } else d.library = null;
-    const open = d.library?.open ?? null;
-    if (open) {
-      if (d.paper?.folder !== open.folder) {
-        const key = PAPERS.find((p) => p.folder === open.folder).key;
-        d.paper = { folder: open.folder, key, tab: open.tab ?? 'card', si: open.si, page: open.page, textPage: open.page, dirty: false };
-      }
-      mount('paper', d.paper, paperControls);
-    } else {
-      d.paper = null;
-      unmount('paper');
-    }
-    if (name === 'issues') {
-      d.issues ??= { issue: null, ruling: '' };
-      mount('issues', d.issues, issuesControls);
-    } else d.issues = null;
-    if (name !== 'library' && name !== 'issues') {
-      if (!out.has(name)) d.other = { unsaved: null };
-      mount(name, d.other, (s) => otherControls(name, s));
-    }
-  };
 
   d.app = {
     view: () => d.view,
@@ -171,7 +287,7 @@ function dashboard({ view = 'Library' } = {}) {
     dropAddClick: () => d.dropped++,
   };
 
-  const replies = {
+  const replies: Record<string, unknown> = {
     '/api/papers': { papers: PAPERS, errors: [{ folder: 'broken', error: 'no frontmatter' }] },
     '/api/papers/2099_A_one': { si_file: 'one.si.lite.md' },
     '/api/papers/2098_B_two': { si_file: null },
@@ -182,38 +298,24 @@ function dashboard({ view = 'Library' } = {}) {
   d.screen = createScreen({
     views: d.views,
     app: d.app,
-    flush: d.flush,
+    flush: () => d.flush(),
     fetch: async (url) => {
       d.fetched.push(url);
       await d.during?.(url);
       const body = replies[url];
-      return { ok: !!body, status: body ? 200 : 404, json: async () => body ?? { error: 'no such thing' } };
+      return { ok: !!body, status: body ? 200 : 404, json: () => Promise.resolve(body ?? { error: 'no such thing' }) };
     },
     selection: () => d.selection,
     pane: () => d.pane,
   });
-  d.run = (name, args, check) => d.screen.run(name, args, check);
-  /** A dashboard whose views are mounted. */
-  d.start = async () => {
-    await d.flush();
-    return d;
-  };
-  /** Open a paper as the user would, and give it unsaved input if asked. */
-  d.userOpens = async (folder, { dirty = false } = {}) => {
-    d.view = 'Library';
-    await d.flush();
-    d.library.open = { folder, page: 1, si: false };
-    await d.flush();
-    d.paper.dirty = dirty;
-  };
   return d;
 }
 
 /** The command is refused with this reason, and the screen was not touched. */
-async function refusedUntouched(d, name, args, reason) {
+async function refusedUntouched(d: Dashboard, name: string, args: Record<string, unknown>, reason: RegExp): Promise<void> {
   const before = d.log.length;
   const view = d.view;
-  await assert.rejects(d.run(name, args), (e) => {
+  await assert.rejects(d.run(name, args), (e: Error & { refused?: boolean }) => {
     assert.equal(e.refused, true, e.message);
     assert.match(e.message, reason);
     return true;
@@ -251,7 +353,7 @@ test('filter sets the filters given, from any view, and clears one with ""', asy
   assert.deepEqual(screen.filters, { tag: '', author: 'Other B.', year: '2099', text: 'two' });
   // a tag of the tag list that no paper has is known
   ({ screen } = await d.run('filter', { tag: 'review' }));
-  assert.equal(screen.filters.tag, 'review');
+  assert.equal(mounted(screen.filters).tag, 'review');
 });
 
 test('an unknown tag, author or year, or no filter at all, is refused before the screen moves', async () => {
@@ -282,7 +384,7 @@ test('a search during which the user moves away fails', async () => {
     d.view = 'Tags';
     await d.flush();
   };
-  await assert.rejects(d.run('search', { text: 'x' }), (e) => !e.refused && /view changed/.test(e.message));
+  await assert.rejects(d.run('search', { text: 'x' }), (e: Error & { refused?: boolean }) => !e.refused && /view changed/.test(e.message));
 });
 
 test('open_paper opens a paper by folder or key at a page, tab and part', async () => {
@@ -305,13 +407,13 @@ test('open_paper of the paper on screen moves only what it names, and keeps an u
   d.log.length = 0;
   let { screen } = await d.run('open_paper', { paper: 'A_2099', tab: 'text', page: 4 });
   assert.deepEqual(d.log, [['show', { tab: 'text', si: undefined, page: 4 }]]);
-  assert.equal(screen.paper.tab, 'text');
-  assert.equal(screen.paper.textPage, 4);
-  assert.match(screen.unsaved, /card edit form of A_2099/);
+  assert.equal(mounted(screen.paper).tab, 'text');
+  assert.equal(mounted(screen.paper).textPage, 4);
+  assert.match(String(screen.unsaved), /card edit form of A_2099/);
   ({ screen } = await d.run('open_paper', { paper: '2099_A_one', part: 'supplement' }));
-  assert.equal(screen.paper.part, 'supplement');
-  assert.equal(screen.paper.tab, 'text');
-  assert.equal(d.paper.dirty, true);
+  assert.equal(mounted(screen.paper).part, 'supplement');
+  assert.equal(mounted(screen.paper).tab, 'text');
+  assert.equal(mounted(d.paper).dirty, true);
 });
 
 test('open_paper refuses what it does not know, before the screen moves', async () => {
@@ -331,9 +433,9 @@ test('open_paper refuses what it does not know, before the screen moves', async 
 test('open_paper fails when the paper cannot be loaded', async () => {
   const d = await dashboard().start();
   d.during = (what) => {
-    if (what === 'paperReady') d.paper.failure = 'HTTP 500';
+    if (what === 'paperReady') mounted(d.paper).failure = 'HTTP 500';
   };
-  await assert.rejects(d.run('open_paper', { paper: 'A_2099' }), (e) => !e.refused && /cannot load the paper: HTTP 500/.test(e.message));
+  await assert.rejects(d.run('open_paper', { paper: 'A_2099' }), (e: Error & { refused?: boolean }) => !e.refused && /cannot load the paper: HTTP 500/.test(e.message));
 });
 
 test('open_issue opens a known issue and refuses an unknown one', async () => {
@@ -352,7 +454,7 @@ test('open_issue hands its check to the view, which may have to load the issue a
 });
 
 // Every command that would close what holds the input.
-const LEAVING = [
+const LEAVING: [string, Record<string, unknown>][] = [
   ['view', { view: 'Tags' }],
   ['view', { view: 'Library' }],
   ['filter', { tag: 'flash' }],
@@ -367,15 +469,15 @@ test('an unsaved card edit refuses every command that would close the paper', as
   for (const [name, args] of LEAVING) {
     await refusedUntouched(d, name, args, /discard unsaved input: the card edit form of A_2099/);
   }
-  assert.equal(d.paper.dirty, true);
-  d.paper.dirty = false; // saved or cancelled
+  assert.equal(mounted(d.paper).dirty, true);
+  mounted(d.paper).dirty = false; // saved or cancelled
   await d.run('view', { view: 'Tags' });
 });
 
 test('a typed ruling refuses every command that would empty the box', async () => {
   const d = await dashboard({ view: 'Issues' }).start();
   await d.run('open_issue', { issue: 'first' });
-  d.issues.ruling = 'keep both';
+  mounted(d.issues).ruling = 'keep both';
   for (const [name, args] of LEAVING) {
     await refusedUntouched(d, name, args, /discard unsaved input: the ruling box of issue first/);
   }
@@ -383,13 +485,13 @@ test('a typed ruling refuses every command that would empty the box', async () =
   await d.run('open_issue', { issue: 'first' });
   await d.run('view', { view: 'Issues' });
   await d.run('refresh');
-  assert.equal(d.issues.ruling, 'keep both');
+  assert.equal(mounted(d.issues).ruling, 'keep both');
 });
 
 test('unsaved input of the Authors, Tags and Settings views refuses leaving them', async () => {
-  for (const view of ['Authors', 'Tags', 'Settings']) {
+  for (const view of ['Authors', 'Tags', 'Settings'] as const) {
     const d = await dashboard({ view }).start();
-    d.other.unsaved = `the ${view} input`;
+    mounted(d.other).unsaved = `the ${view} input`;
     const leaving = LEAVING.filter(([name, args]) => !(name === 'view' && args.view === view));
     for (const [name, args] of leaving) await refusedUntouched(d, name, args, new RegExp(`the ${view} input`));
     await d.run('view', { view }); // stays, so nothing is lost
@@ -402,7 +504,7 @@ test('input typed while a command is on its way still stops it', async () => {
   await d.userOpens('2099_A_one');
   d.log.length = 0;
   d.during = (what) => {
-    if (what === '/api/issues') d.paper.dirty = true;
+    if (what === '/api/issues') mounted(d.paper).dirty = true;
   };
   await assert.rejects(d.run('open_issue', { issue: 'first' }), /discard unsaved input/);
   assert.deepEqual(d.log, []);
@@ -410,12 +512,12 @@ test('input typed while a command is on its way still stops it', async () => {
 });
 
 test('a command that is no longer wanted changes nothing', async () => {
-  const commands = [...LEAVING, ['refresh', {}], ['state', {}], ['open_paper', { paper: 'A_2099', page: 2 }]];
+  const commands: [string, Record<string, unknown>][] = [...LEAVING, ['refresh', {}], ['state', {}], ['open_paper', { paper: 'A_2099', page: 2 }]];
   for (const [name, args] of commands) {
     const d = await dashboard().start();
     await d.userOpens('2099_A_one');
     d.log.length = 0;
-    const late = () => {
+    const late = (): void => {
       throw new Error('too late');
     };
     await assert.rejects(d.run(name, args, late), /too late/, `${name} ${JSON.stringify(args)}`);
@@ -431,7 +533,7 @@ test('refresh loads the data of the view on screen again, and the header', async
   d.log.length = 0;
   await d.run('refresh');
   assert.deepEqual(d.log, [['refresh', 'library'], ['refresh', 'paper'], ['refresh', 'app']]);
-  for (const view of ['Issues', 'Tasks', 'Tags', 'Authors', 'Settings']) {
+  for (const view of ['Issues', 'Tasks', 'Tags', 'Authors', 'Settings'] as const) {
     const other = await dashboard({ view }).start();
     await other.run('refresh');
     assert.deepEqual(other.log, [['refresh', view.toLowerCase()], ['refresh', 'app']]);
@@ -440,27 +542,27 @@ test('refresh loads the data of the view on screen again, and the header', async
 
 test('a view that cannot refresh without losing input refuses', async () => {
   const d = await dashboard({ view: 'Settings' }).start();
-  d.other.refreshRefusal = 'it would discard unsaved input: the Settings view';
+  mounted(d.other).refreshRefusal = 'it would discard unsaved input: the Settings view';
   await refusedUntouched(d, 'refresh', {}, /would discard unsaved input/);
 });
 
 /** A pane and a selection in it, as far as `highlighted` looks. `inside`: which ends are in it. */
-function selected(text, { start = true, end = true, touches = true, clipped = 'part' } = {}) {
-  const pane = { dataset: { pane: 'text' }, childNodes: [1, 2], contains: (node) => node === 'in' };
-  const cut = [];
+function selected(text: string, { start = true, end = true, touches = true, clipped = 'part' }: { start?: boolean; end?: boolean; touches?: boolean; clipped?: string } = {}) {
+  const pane = { dataset: { pane: 'text' }, childNodes: [1, 2], contains: (node: unknown) => node === 'in' };
+  const cut: unknown[][] = [];
   const range = {
     startContainer: start ? 'in' : 'out',
     endContainer: end ? 'in' : 'out',
     intersectsNode: () => touches,
     toString: () => text,
     cloneRange: () => ({
-      setStart: (node, at) => cut.push(['start', node === pane, at]),
-      setEnd: (node, at) => cut.push(['end', node === pane, at]),
+      setStart: (node: unknown, at: number) => cut.push(['start', node === pane, at]),
+      setEnd: (node: unknown, at: number) => cut.push(['end', node === pane, at]),
       toString: () => clipped,
     }),
   };
   const selection = { isCollapsed: false, rangeCount: 1, getRangeAt: () => range, toString: () => text };
-  return { pane, selection, cut };
+  return { pane: pane as unknown as HTMLElement, selection: selection as unknown as Selection, cut };
 }
 
 test('highlighted text is read from the pane only', () => {
@@ -469,16 +571,16 @@ test('highlighted text is read from the pane only', () => {
   assert.deepEqual(whole.cut, []);
   // a selection that begins or ends outside gives its part inside
   const over = selected('header and part', { start: false });
-  assert.equal(highlighted(over.selection, over.pane).text, 'part');
+  assert.equal(highlighted(over.selection, over.pane)?.text, 'part');
   assert.deepEqual(over.cut, [['start', true, 0]]);
   const past = selected('part and footer', { end: false });
-  assert.equal(highlighted(past.selection, past.pane).text, 'part');
+  assert.equal(highlighted(past.selection, past.pane)?.text, 'part');
   assert.deepEqual(past.cut, [['end', true, 2]]);
   const outside = selected('the header', { start: false, end: false, touches: false });
   assert.equal(highlighted(outside.selection, outside.pane), null);
   const edge = selected('x', { start: false, clipped: ' \n' });
   assert.equal(highlighted(edge.selection, edge.pane), null);
-  assert.equal(highlighted({ isCollapsed: true }, whole.pane), null);
+  assert.equal(highlighted({ isCollapsed: true } as Selection, whole.pane), null);
   assert.equal(highlighted(null, whole.pane), null);
   assert.equal(highlighted(whole.selection, null), null);
 });
@@ -486,13 +588,13 @@ test('highlighted text is read from the pane only', () => {
 test('highlighted text is cut to the bound, never inside a character', () => {
   const long = selected('x'.repeat(SELECTION_MAX + 1));
   const cut = highlighted(long.selection, long.pane);
-  assert.equal(cut.text.length, SELECTION_MAX);
+  assert.equal(cut?.text.length, SELECTION_MAX);
   assert.equal(cut.truncated, true);
   const exact = selected('x'.repeat(SELECTION_MAX));
-  assert.equal(highlighted(exact.selection, exact.pane).truncated, false);
+  assert.equal(highlighted(exact.selection, exact.pane)?.truncated, false);
   const pair = selected('ab𝑘cd'); // the italic k takes two code units
-  assert.equal(highlighted(pair.selection, pair.pane, 3).text, 'ab');
-  assert.equal(highlighted(pair.selection, pair.pane, 4).text, 'ab𝑘');
+  assert.equal(highlighted(pair.selection, pair.pane, 3)?.text, 'ab');
+  assert.equal(highlighted(pair.selection, pair.pane, 4)?.text, 'ab𝑘');
 });
 
 test('a screen read reports the whole state', async () => {
@@ -524,20 +626,28 @@ test('a screen read reports the whole state', async () => {
 
 test('a view registered later is not removed by the one before it', () => {
   const views = createViews();
-  const first = views.register('paper', 'one');
-  views.register('paper', 'two');
+  const stub = (folder: string): PaperControls => ({
+    folder,
+    ready: () => Promise.resolve(),
+    refresh: () => Promise.resolve(),
+    state: () => ({ folder, key: null, tab: 'card', si: false, page: 1, textPage: 1 }),
+    show: () => {},
+  });
+  const [one, two] = [stub('one'), stub('two')];
+  const first = views.register('paper', one);
+  views.register('paper', two);
   first();
-  assert.equal(views.get('paper'), 'two');
+  assert.equal(views.get('paper'), two);
   assert.equal(views.get('issues'), null);
 });
 
 // After the agent changed the base.
-const wrote = (views, extra = {}) => ({ at: 1, what: 'x', views, paper: null, viewers: false, ...extra });
-const cardSaved = (folder) => wrote(['Library', 'Tags', 'Authors'], { paper: folder });
+const wrote = (views: string[], extra: Partial<LinkChange> = {}): LinkChange => ({ at: 1, what: 'x', views, paper: null, viewers: false, ...extra });
+const cardSaved = (folder: string): LinkChange => wrote(['Library', 'Tags', 'Authors'], { paper: folder });
 const APP = ['refresh', 'app'];
 
 test('after a change the view on screen is loaded again only when it shows what changed', async () => {
-  for (const view of ['Issues', 'Tasks', 'Tags', 'Authors']) {
+  for (const view of ['Issues', 'Tasks', 'Tags', 'Authors'] as const) {
     const d = await dashboard({ view }).start();
     assert.equal(await d.screen.written([wrote(['Tags'])]), null);
     assert.deepEqual(d.log, view === 'Tags' ? [APP, ['refresh', 'tags']] : [APP], view);
@@ -561,14 +671,14 @@ test('after a change the view on screen is loaded again only when it shows what 
 });
 
 test('a view with unsaved input is left as it is and reported out of date', async () => {
-  for (const view of ['Issues', 'Tags', 'Authors']) {
+  for (const view of ['Issues', 'Tags', 'Authors'] as const) {
     const d = await dashboard({ view }).start();
     if (view === 'Issues') {
       await d.run('open_issue', { issue: 'first' });
-      d.issues.ruling = 'keep both';
-    } else d.other.unsaved = `the ${view} view has typed text`;
+      mounted(d.issues).ruling = 'keep both';
+    } else mounted(d.other).unsaved = `the ${view} view has typed text`;
     d.log.length = 0;
-    const stale = await d.screen.written([wrote([view])]);
+    const stale = mounted(await d.screen.written([wrote([view])]));
     assert.equal(stale.view, view);
     assert.match(stale.reason, view === 'Issues' ? /ruling box of issue first/ : /has typed text/);
     assert.match(stale.reason, /it was left as it is/);
@@ -576,9 +686,9 @@ test('a view with unsaved input is left as it is and reported out of date', asyn
     // a change it does not show leaves it out of date while the input is there
     assert.deepEqual(await d.screen.written([wrote([])]), stale);
     if (view === 'Issues') {
-      assert.equal(d.issues.ruling, 'keep both');
-      d.issues.ruling = ''; // saved or cancelled
-    } else d.other.unsaved = null;
+      assert.equal(mounted(d.issues).ruling, 'keep both');
+      mounted(d.issues).ruling = ''; // saved or cancelled
+    } else mounted(d.other).unsaved = null;
     // once it is gone, any change loads the view again, and so does Reload (`all`)
     d.log.length = 0;
     assert.equal(await d.screen.written(view === 'Tags' ? [] : [wrote([])], view === 'Tags'), null);
@@ -594,9 +704,9 @@ test('input typed while the new data is on its way stops it from being applied',
   await d.run('open_issue', { issue: 'first' });
   d.log.length = 0;
   d.during = (what) => {
-    if (what === 'refresh issues') d.issues.ruling = 'just typed';
+    if (what === 'refresh issues') mounted(d.issues).ruling = 'just typed';
   };
-  const stale = await d.screen.written([wrote(['Issues'])]);
+  const stale = mounted(await d.screen.written([wrote(['Issues'])]));
   assert.match(stale.reason, /ruling box of issue first/);
   assert.deepEqual(d.log, [APP]);
   // the same for a card edit typed while the paper loads
@@ -604,9 +714,9 @@ test('input typed while the new data is on its way stops it from being applied',
   await p.userOpens('2099_A_one');
   p.log.length = 0;
   p.during = (what) => {
-    if (what === 'refresh paper') p.paper.dirty = true;
+    if (what === 'refresh paper') mounted(p.paper).dirty = true;
   };
-  const paper = await p.screen.written([cardSaved('2099_A_one')]);
+  const paper = mounted(await p.screen.written([cardSaved('2099_A_one')]));
   assert.equal(paper.paper, '2099_A_one');
   assert.deepEqual(p.log, [APP, ['refresh', 'library']]);
 });
@@ -615,22 +725,22 @@ test('under a paper with unsaved input the Library list is loaded again and the 
   const d = await dashboard().start();
   await d.userOpens('2099_A_one', { dirty: true });
   d.log.length = 0;
-  const stale = await d.screen.written([cardSaved('2099_A_one')]);
+  const stale = mounted(await d.screen.written([cardSaved('2099_A_one')]));
   assert.deepEqual([stale.view, stale.paper], ['Library', '2099_A_one']);
   assert.match(stale.reason, /card edit form of A_2099 has unsaved changes; it was left as it is/);
   assert.deepEqual(d.log, [APP, ['refresh', 'library']]);
-  assert.equal(d.paper.dirty, true);
+  assert.equal(mounted(d.paper).dirty, true);
   // another paper's change does not make this one current again
   assert.deepEqual(await d.screen.written([cardSaved('2098_B_two')]), stale);
   // once the user has saved or cancelled, the next change loads the paper, whatever it shows
-  d.paper.dirty = false;
+  mounted(d.paper).dirty = false;
   d.log.length = 0;
   assert.equal(await d.screen.written([wrote(['Tags'])]), null);
   assert.deepEqual(d.log, [APP, ['refresh', 'library'], ['refresh', 'paper']]);
   // once it is closed, nothing on screen is out of date
-  d.paper.dirty = true;
+  mounted(d.paper).dirty = true;
   assert.notEqual(await d.screen.written([cardSaved('2099_A_one')]), null);
-  d.library.open = null;
+  mounted(d.library).open = null;
   await d.flush();
   d.log.length = 0;
   assert.equal(await d.screen.written([wrote(['Tags'])]), null);
@@ -653,23 +763,27 @@ test('a confirmed change of several cards reloads the open paper when it is one 
   const d = await dashboard().start();
   await d.userOpens('2099_A_one');
   d.log.length = 0;
-  const renamed = (papers) => wrote(['Library', 'Tags'], { papers });
+  const renamed = (papers: string[]): LinkChange => wrote(['Library', 'Tags'], { papers });
   await d.screen.written([renamed(['2098_B_two'])]);
   assert.deepEqual(d.log, [APP, ['refresh', 'library']]);
   d.log.length = 0;
   assert.equal(await d.screen.written([renamed(['2098_B_two', '2099_A_one'])]), null);
   assert.deepEqual(d.log, [APP, ['refresh', 'library'], ['refresh', 'paper']]);
   // unless it holds unsaved input
-  d.paper.dirty = true;
+  mounted(d.paper).dirty = true;
   d.log.length = 0;
-  const stale = await d.screen.written([renamed(['2099_A_one'])]);
+  const stale = mounted(await d.screen.written([renamed(['2099_A_one'])]));
   assert.deepEqual([stale.view, stale.paper], ['Library', '2099_A_one']);
-  assert.equal(d.paper.dirty, true);
+  assert.equal(mounted(d.paper).dirty, true);
 });
 
 test('a confirmed Ingest run makes the Add papers panel read the run status, and scan nothing', async () => {
   const d = await dashboard().start();
-  d.views.register('ingest', { status: async () => d.log.push(['status', 'ingest']) });
+  d.views.register('ingest', {
+    ready: () => Promise.resolve(),
+    refresh: () => Promise.resolve(),
+    status: () => Promise.resolve(d.log.push(['status', 'ingest'])),
+  });
   await d.screen.written([wrote(['Tags'])]);
   assert.deepEqual(d.log, [APP]);
   d.log.length = 0;
@@ -688,8 +802,8 @@ test("a change of the viewer used last reloads the open paper's viewers, also un
 
 test('a view that cannot be loaded again is reported until the user goes elsewhere', async () => {
   const d = await dashboard({ view: 'Tags' }).start();
-  d.other.refreshFailure = 'HTTP 500';
-  const stale = await d.screen.written([wrote(['Tags'])]);
+  mounted(d.other).refreshFailure = 'HTTP 500';
+  const stale = mounted(await d.screen.written([wrote(['Tags'])]));
   assert.deepEqual(stale, { view: 'Tags', paper: null, reason: 'it could not be loaded again: HTTP 500' });
   d.screen.forget();
   assert.equal(await d.screen.written([wrote([])]), null);

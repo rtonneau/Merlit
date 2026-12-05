@@ -8,7 +8,7 @@
   import { loadAuthorInfo } from './authorInfo.svelte.js';
   import { readOnly } from './mode.js';
 
-  // views: the registry of the agent's screen commands (screen.js; desktop only).
+  // views: the registry of the agent's screen commands (src/screen; desktop only).
   let { onfilter = () => {}, onopen = () => {}, views = null } = $props();
 
   let authors = $state([]); // [AuthorInfo]: { name, full_name, orcid, affiliation, email, used, count, papers, ... }

@@ -2,7 +2,7 @@
   import { untrack } from 'svelte';
   // Add papers: scan for loose PDFs and supplements, upload PDFs, start an Ingest run on the
   // ticked rows, and follow its progress (status file polled while the run is live).
-  // views: the registry of the agent's screen commands (screen.js; desktop only).
+  // views: the registry of the agent's screen commands (src/screen; desktop only).
   // reveal: bumped to open the panel; click: the user's click behind it (oneUse.js)
   let { papers = [], reveal = 0, click = null, ondone, views = null } = $props();
 

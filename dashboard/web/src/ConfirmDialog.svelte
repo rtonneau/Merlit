@@ -1,15 +1,15 @@
 <script>
   // The panel of one Confirm request (ADR 0008): what the agent asks to run, and the user's
-  // Reject / accept buttons. The rules of the accept are in confirm.js; the server runs nothing
+  // Reject / accept buttons. The rules of the accept are in src/confirm; the server runs nothing
   // without it (src/confirm.rs). Everything the agent wrote is shown as plain text, never as HTML.
   // The panel takes no focus and leaves the views below it, and what is typed in them, alone; only
   // a Ruling's text can be edited, here, and the accept sends it as the user left it.
   //
   // `request`: the request as the `confirm` event brought it (mounted once per request id).
-  // `gone`: the server no longer has it waiting (link.js `onConfirmEnded`).
-  // `accept(request, text)`, `reject(request)`, `read(id)`: link.js's. `onclose()`: dismiss.
+  // `gone`: the server no longer has it waiting (src/link `onConfirmEnded`).
+  // `accept(request, text)`, `reject(request)`, `read(id)`: the link module's. `onclose()`: dismiss.
   import { untrack } from 'svelte';
-  import { ARM_MS, MARGIN_MS, acceptGuard, acceptLabel, countdown, draftStats, outcome, size, statusClass, title, visible } from './confirm.js';
+  import { ARM_MS, MARGIN_MS, acceptGuard, acceptLabel, countdown, draftStats, outcome, size, statusClass, title, visible } from './confirm/index.js';
 
   let { request, gone = false, accept, reject, read, onclose } = $props();
 

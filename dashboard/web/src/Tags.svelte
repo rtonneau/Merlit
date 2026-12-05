@@ -6,7 +6,7 @@
   import { loadTagInfo } from './tagInfo.svelte.js';
   import { readOnly } from './mode.js';
 
-  // views: the registry of the agent's screen commands (screen.js; desktop only).
+  // views: the registry of the agent's screen commands (src/screen; desktop only).
   let { onchange = () => {}, onfilter = () => {}, views = null } = $props();
 
   let tags = $state([]); // [{ name, description, count, cards: [{ key, folder }] }]

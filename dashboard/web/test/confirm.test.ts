@@ -22,7 +22,11 @@ import {
   statusClass,
   title,
   visible,
-} from '../src/confirm.js';
+  type ConfirmRequest,
+} from '../src/confirm/index.js';
+
+/** A request with the fields a test leaves out filled in. */
+const req = (fields: Partial<ConfirmRequest>): ConfirmRequest => ({ id: 'c-1', action: 'x', state: 'pending', expiresAt: 0, ...fields });
 
 /** A clock the test moves. */
 function clock(at = 1000) {
@@ -128,18 +132,18 @@ test('no accept is taken shortly before the request expires', () => {
 });
 
 test('the panel names what it does and how it ended', () => {
-  assert.equal(title({ action: 'publish' }), 'Publish');
-  assert.equal(title({ action: 'author_rename', preview: { merge: null } }), 'Rename an author');
-  assert.equal(title({ action: 'author_rename', preview: { merge: { into: 'A' } } }), 'Merge two authors');
-  assert.equal(acceptLabel({ action: 'ruling' }), 'Save this Ruling');
-  assert.equal(acceptLabel({ action: 'ingest' }), 'Start the Ingest run');
-  assert.equal(outcome({ state: 'pending' }), null);
-  assert.equal(outcome({ state: 'running' }), null);
-  assert.deepEqual(outcome({ state: 'stale', reason: 'its files changed' }), { ok: false, text: 'Not run: it changed: its files changed' });
-  assert.deepEqual(outcome({ state: 'rejected', reason: '' }), { ok: false, text: 'Rejected.' });
-  const published = { action: 'publish', state: 'done', result: { commit: 'abc1234', subject: 'base: 1 issue', pushed: 1 } };
+  assert.equal(title(req({ action: 'publish' })), 'Publish');
+  assert.equal(title(req({ action: 'author_rename', preview: { merge: null } })), 'Rename an author');
+  assert.equal(title(req({ action: 'author_rename', preview: { merge: { into: 'A' } } })), 'Merge two authors');
+  assert.equal(acceptLabel(req({ action: 'ruling' })), 'Save this Ruling');
+  assert.equal(acceptLabel(req({ action: 'ingest' })), 'Start the Ingest run');
+  assert.equal(outcome(req({ state: 'pending' })), null);
+  assert.equal(outcome(req({ state: 'running' })), null);
+  assert.deepEqual(outcome(req({ state: 'stale', reason: 'its files changed' })), { ok: false, text: 'Not run: it changed: its files changed' });
+  assert.deepEqual(outcome(req({ state: 'rejected', reason: '' })), { ok: false, text: 'Rejected.' });
+  const published = req({ action: 'publish', state: 'done', result: { commit: 'abc1234', subject: 'base: 1 issue', pushed: 1 } });
   assert.deepEqual(outcome(published), { ok: true, text: 'Published abc1234: base: 1 issue (1 commit pushed).' });
-  assert.equal(doneText({ action: 'tag_rename', result: { changed: [{}, {}] } }), 'Done: 2 cards rewritten. Nothing is committed.');
+  assert.equal(doneText(req({ action: 'tag_rename', result: { changed: [{}, {}] } })), 'Done: 2 cards rewritten. Nothing is committed.');
   assert.equal(countdown(61500, 1000), '1:01');
   assert.equal(countdown(0, 1000), '0:00');
   assert.equal(size(10), '1 KiB');
@@ -209,9 +213,9 @@ test("the hidden characters are the server's", () => {
     .filter(Boolean)
     .map((part) => {
       const [from, to = from] = part.split('..=').map((n) => parseInt(n, 16));
-      return [from, to];
+      return [from, to] as const;
     });
-  const key = (rs) => rs.map(([a, b]) => `${a}-${b}`).sort();
+  const key = (rs: readonly (readonly [number, number])[]): string[] => rs.map(([a, b]) => `${String(a)}-${String(b)}`).sort();
   assert.ok(ranges.length > 20);
   assert.deepEqual(key(ranges), key(HIDDEN));
 });

@@ -10,7 +10,7 @@
 // or the server restarted). It asks for none while all are taken, so it pushes no tab out.
 //
 // The channel also brings the agent's screen commands (`command`: `{id, name, args, expiresAt}`).
-// `onCommand` runs them (screen.js), one at a time, and the tab answers with
+// `onCommand` runs them (src/screen), one at a time, and the tab answers with
 // `POST /api/link/tabs/<tab id>/result`: `{command, ok: true, result}`, or
 // `{command, ok: false, refused, error}`.
 //
@@ -30,7 +30,8 @@
 //
 // The Mobile Dashboard (`readOnly`) opens no channel.
 
-import { readOnly as buildReadOnly } from './mode.js';
+import type { ConfirmRequest } from '../confirm/index.js';
+import { readOnly as buildReadOnly } from '../mode.js';
 
 /** How long after a lost channel the tab opens a new one. */
 export const RETRY_MS = 2000;
@@ -41,8 +42,120 @@ export const REPLY_MARGIN_MS = 2000;
 /** The longest the commands wait for the screen to load again after an agent's change. */
 export const WRITES_WAIT_MS = 10000;
 
+/** One thing the agent did (src/link.rs `Activity`). */
+export interface LinkActivity {
+  time: string;
+  action: string;
+  outcome: string;
+  detail: string;
+}
+
+/** A change the agent made to the base (src/link.rs `Change`). */
+export interface LinkChange {
+  at: number;
+  what: string;
+  views: string[];
+  paper?: string | null;
+  papers?: string[];
+  viewers: boolean;
+}
+
+/** The Confirm request that waits or runs, as the state carries it (no preview). */
+export type ConfirmSummary = Pick<ConfirmRequest, 'id' | 'action' | 'summary' | 'tab' | 'state' | 'expiresAt'>;
+
+/** What the server sends as the link's status (`GET /api/link/status`, a `state` event). */
+export interface LinkStatus {
+  paused: boolean;
+  agentConnected: boolean;
+  agentRecentMs: number;
+  tabs?: { id: string; focusedAt: number }[];
+  freeChannels?: number;
+  target?: string | null;
+  activity: LinkActivity[];
+  changes?: LinkChange[];
+  changesDroppedAt?: number;
+  confirm?: ConfirmSummary | null;
+}
+
+/** The state the tab shows (`INITIAL` before the first `state` event). */
+export interface LinkState {
+  online: boolean;
+  released: boolean;
+  unreachable: boolean;
+  paused: boolean;
+  agentConnected: boolean;
+  activity: LinkActivity[];
+  confirm: ConfirmSummary | null;
+}
+
+/** A screen command the agent sent. */
+export interface LinkCommand {
+  id: number;
+  name: string;
+  args: Record<string, unknown>;
+  expiresAt: number;
+}
+
+/** An error that says whether the command would not run (`refused`) or tried and failed; `status` is the HTTP one. */
+export type LinkError = Error & { refused?: boolean; status?: number };
+
+/** The minimal EventSource the link uses (and the tests stub). */
+export interface LinkChannel {
+  addEventListener(type: string, listener: (e: MessageEvent<string>) => void): void;
+  close(): void;
+}
+
+/** The minimal fetch response the link reads. */
+export interface LinkResponse {
+  ok: boolean;
+  status: number;
+  json(): Promise<unknown>;
+}
+
+export interface LinkTimers {
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(timer: unknown): void;
+}
+
+export interface LinkWindow {
+  addEventListener(type: string, listener: () => void): void;
+  removeEventListener(type: string, listener: () => void): void;
+}
+
+export interface LinkDocument extends LinkWindow {
+  hasFocus(): boolean;
+  visibilityState: string;
+}
+
+export interface StartLinkOptions {
+  onChange?: (state: LinkState) => void;
+  onCommand?: ((command: { id: number; name: string; args: Record<string, unknown> }, check: () => void) => Promise<unknown>) | null;
+  onWrites?: ((writes: LinkChange[], missed: boolean) => unknown) | null;
+  onConfirm?: ((request: ConfirmRequest) => void) | null;
+  onConfirmEnded?: (id: string) => void;
+  readOnly?: boolean;
+  EventSource?: new (url: string) => LinkChannel;
+  fetch?: (url: string, options?: RequestInit) => Promise<LinkResponse>;
+  window?: LinkWindow;
+  document?: LinkDocument;
+  timers?: LinkTimers;
+  now?: () => number;
+  retryMs?: number;
+  pollMs?: number;
+}
+
+/** What `startLink` returns. */
+export interface Link {
+  pause(): Promise<void>;
+  resume(): Promise<void>;
+  accept(request: ConfirmRequest, text?: string): Promise<ConfirmRequest>;
+  reject(request: ConfirmRequest): Promise<ConfirmRequest>;
+  read(requestId: string): Promise<ConfirmRequest>;
+  stop(): void;
+}
+
 /** The state before the first `state` event. `online`: this tab holds a channel. */
-export const INITIAL = Object.freeze({
+export const INITIAL: Readonly<LinkState> = Object.freeze({
   online: false,
   released: false,
   unreachable: false, // a released tab's last status request failed
@@ -52,13 +165,32 @@ export const INITIAL = Object.freeze({
   confirm: null, // the Confirm request that waits or runs, as the state carries it
 });
 
-const none = () => {};
+/** A command received and not yet answered. */
+interface Job {
+  command: LinkCommand;
+  tab: string | null;
+  deadline: number;
+  over: boolean;
+  lost: boolean;
+  cancelled: boolean;
+}
+
+/** What the tab answers to a command. */
+type Reply = { ok: true; result: unknown } | { ok: false; refused: boolean; error: string };
+
+const none = (): void => {};
 
 /** The answer of the server to a request of the tab, or an error with its reason and status. */
-async function answerOf(r) {
+async function answerOf(r: LinkResponse): Promise<ConfirmRequest> {
+  const body = await failureBody(r);
+  if (!r.ok) throw Object.assign(new Error(body.error ?? 'HTTP ' + String(r.status)), { status: r.status });
+  return body as unknown as ConfirmRequest;
+}
+
+/** The JSON body of a response, or an empty one when it is not JSON. */
+async function failureBody(r: LinkResponse): Promise<{ error?: string }> {
   const body = await r.json().catch(() => ({}));
-  if (!r.ok) throw Object.assign(new Error(body.error ?? 'HTTP ' + r.status), { status: r.status });
-  return body;
+  return (typeof body === 'object' && body !== null ? body : {});
 }
 
 /**
@@ -89,44 +221,44 @@ export function startLink({
   now = Date.now,
   retryMs = RETRY_MS,
   pollMs = POLL_MS,
-} = {}) {
+}: StartLinkOptions = {}): Link {
   if (readOnly) {
-    const nothing = async () => {
-      throw new Error('the Mobile Dashboard has no Dashboard link');
-    };
+    const nothing = (): Promise<never> => Promise.reject(new Error('the Mobile Dashboard has no Dashboard link'));
     return { pause: async () => {}, resume: async () => {}, accept: nothing, reject: nothing, read: nothing, stop: none };
   }
 
-  let state = { ...INITIAL };
-  let source = null; // the channel
-  let id = null; // this tab's id on that channel
+  let state: LinkState = { ...INITIAL };
+  let source: LinkChannel | null = null; // the channel
+  let id: string | null = null; // this tab's id on that channel
   let focusedAt = document.hasFocus() ? now() : 0;
-  let retry = null;
-  let expiry = null; // when the agent stops counting as connected
-  let poll = null; // a released tab's next status request
+  let retry: unknown = null;
+  let expiry: unknown = null; // when the agent stops counting as connected
+  let poll: unknown = null; // a released tab's next status request
   let states = 0; // `state` events taken so far
   let commands = 0; // pause and resume answers applied
   let channels = 0; // channels opened
   let stopped = false;
-  const jobs = new Set(); // commands received and not yet answered
-  let queue = Promise.resolve(); // ends when what was last put in it has: commands and changes
+  const jobs = new Set<Job>(); // commands received and not yet answered
+  let queue: Promise<unknown> = Promise.resolve(); // ends when what was last put in it has: commands and changes
   // The `at` of the latest change taken. What changed before the tab started is in what it loads.
   let taken = now();
-  let showing = null; // the id of the Confirm request this tab shows, while the state carries it
+  let showing: string | null = null; // the id of the Confirm request this tab shows, while the state carries it
 
-  function publish(patch) {
+  function publish(patch: Partial<LinkState>): void {
     state = { ...state, ...patch };
     onChange(state);
   }
 
   /** Take over a status of the server. */
-  function apply(status) {
+  function apply(status: LinkStatus): void {
     if (stopped) return;
     // A pause ends the commands the tab holds, for good: a later resume does not bring them back.
     if (status.paused) for (const job of jobs) job.cancelled = true;
     timers.clearTimeout(expiry);
     if (status.agentRecentMs > 0) {
-      expiry = timers.setTimeout(() => publish({ agentConnected: false }), status.agentRecentMs);
+      expiry = timers.setTimeout(() => {
+        publish({ agentConnected: false });
+      }, status.agentRecentMs);
     }
     publish({
       paused: status.paused,
@@ -145,7 +277,7 @@ export function startLink({
   }
 
   /** Hand on the agent's changes this tab has not taken yet. */
-  function take({ changes = [], changesDroppedAt = 0 }) {
+  function take({ changes = [], changesDroppedAt = 0 }: LinkStatus): void {
     const writes = changes.filter((c) => c.at > taken);
     const missed = changesDroppedAt > taken;
     if (!writes.length && !missed) return;
@@ -155,24 +287,26 @@ export function startLink({
   }
 
   /** Resolves when `work` has ended, or failed, or after `ms`: it holds up nothing for good. */
-  function within(ms, work) {
-    return new Promise((resolve) => {
+  function within(ms: number, work: () => unknown): Promise<void> {
+    return new Promise<void>((resolve) => {
       const timer = timers.setTimeout(resolve, ms);
       const done = () => {
         timers.clearTimeout(timer);
         resolve();
       };
-      new Promise((ended) => ended(work())).then(done, done);
+      new Promise((ended) => {
+        ended(work());
+      }).then(done, done);
     });
   }
 
-  function close() {
+  function close(): void {
     source?.close();
     source = null;
     id = null;
   }
 
-  function offline() {
+  function offline(): void {
     // The server has given up on the commands of a channel that broke.
     for (const job of jobs) job.lost = true;
     close();
@@ -180,29 +314,34 @@ export function startLink({
     publish({ online: false, released: false, unreachable: false, agentConnected: false });
   }
 
-  function later() {
+  function later(): void {
     timers.clearTimeout(retry);
     retry = timers.setTimeout(connect, retryMs);
   }
 
-  function watch() {
+  function watch(): void {
     timers.clearTimeout(poll);
-    poll = timers.setTimeout(look, pollMs);
+    poll = timers.setTimeout(() => {
+      void look();
+    }, pollMs);
   }
 
   /** A released tab asks for the status, and takes a channel if one is free. */
-  async function look() {
+  async function look(): Promise<void> {
     const opened = channels;
     const commanded = commands;
-    let status = null;
+    let status: LinkStatus | null = null;
     try {
       const r = await fetch('/api/link/status');
-      if (r.ok) status = await r.json();
+      if (r.ok) status = (await r.json()) as LinkStatus;
     } catch {
       // The server is down: ask again later.
     }
     if (stopped || channels !== opened) return; // focus took a channel meanwhile
-    if (status?.freeChannels > 0) return connect();
+    if ((status?.freeChannels ?? 0) > 0) {
+      connect();
+      return;
+    }
     // An answer asked before a pause or resume was applied may predate it.
     if (commands === commanded) {
       if (status) {
@@ -215,7 +354,7 @@ export function startLink({
     watch();
   }
 
-  function connect() {
+  function connect(): void {
     timers.clearTimeout(retry);
     timers.clearTimeout(poll);
     retry = null;
@@ -223,25 +362,28 @@ export function startLink({
     if (stopped) return;
     channels++;
     const sent = focusedAt;
-    const channel = new EventSource(`/api/link/events?focusedAt=${sent}`);
+    const channel = new EventSource(`/api/link/events?focusedAt=${String(sent)}`);
     source = channel;
     // Events of a channel already replaced are ignored.
-    const on = (name, handle) =>
+    const on = (name: string, handle: (e: MessageEvent<string>) => void): void => {
       channel.addEventListener(name, (e) => {
         if (channel === source) handle(e);
       });
+    };
     on('hello', (e) => {
-      id = JSON.parse(e.data).id;
+      id = (JSON.parse(e.data) as { id: string }).id;
       publish({ online: true, released: false, unreachable: false });
-      if (focusedAt > sent) report(); // focused while the channel was opening
+      if (focusedAt > sent) void report(); // focused while the channel was opening
     });
     on('state', (e) => {
       states++;
-      apply(JSON.parse(e.data));
+      apply(JSON.parse(e.data) as LinkStatus);
     });
-    on('command', (e) => receive(JSON.parse(e.data)));
+    on('command', (e) => {
+      receive(JSON.parse(e.data) as LinkCommand);
+    });
     on('confirm', (e) => {
-      const request = JSON.parse(e.data);
+      const request = JSON.parse(e.data) as ConfirmRequest;
       // Shown only in the tab it was sent to, under the id it has now.
       if (!onConfirm || request.tab !== id) return;
       showing = request.id;
@@ -266,8 +408,8 @@ export function startLink({
     });
   }
 
-  function receive(command) {
-    const job = {
+  function receive(command: LinkCommand): void {
+    const job: Job = {
       command,
       tab: id,
       // The server's expiry time (same machine, same clock), so a command read late is not run.
@@ -281,21 +423,21 @@ export function startLink({
     queue = queue.then(() => perform(job));
   }
 
-  async function perform(job) {
-    const tooLate = () => new Error('the tab could not finish the command in time; it stops here');
-    const check = () => {
+  async function perform(job: Job): Promise<void> {
+    const tooLate = (): Error => new Error('the tab could not finish the command in time; it stops here');
+    const check = (): void => {
       if (stopped || job.lost) throw new Error('the tab lost its channel while the command ran');
       if (job.cancelled || state.paused) {
         throw Object.assign(new Error('the user paused the Dashboard link'), { refused: true });
       }
       if (job.over || now() >= job.deadline) throw tooLate();
     };
-    let timer = null;
-    let reply;
+    let timer: unknown = null;
+    let reply: Reply;
     try {
       check();
       if (!onCommand) throw new Error('this tab runs no commands');
-      const late = new Promise((_, reject) => {
+      const late = new Promise<never>((_, reject) => {
         timer = timers.setTimeout(() => {
           job.over = true;
           reject(tooLate());
@@ -304,17 +446,18 @@ export function startLink({
       const { id: commandId, name, args } = job.command;
       reply = { ok: true, result: await Promise.race([onCommand({ id: commandId, name, args }, check), late]) };
     } catch (e) {
-      reply = { ok: false, refused: e?.refused === true, error: String(e?.message ?? e) };
+      const refused = typeof e === 'object' && e !== null && 'refused' in e && e.refused === true;
+      reply = { ok: false, refused, error: e instanceof Error ? e.message : String(e) };
     }
     timers.clearTimeout(timer);
     jobs.delete(job);
     // Not awaited: a slow answer holds up no command.
-    if (!stopped && !job.lost) answer(job, reply);
+    if (!stopped && !job.lost) void answer(job, reply);
   }
 
-  async function answer(job, reply) {
+  async function answer(job: Job, reply: Reply): Promise<void> {
     try {
-      await fetch(`/api/link/tabs/${encodeURIComponent(job.tab)}/result`, {
+      await fetch(`/api/link/tabs/${encodeURIComponent(String(job.tab))}/result`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ command: job.command.id, ...reply }),
@@ -325,7 +468,7 @@ export function startLink({
   }
 
   /** Tell the server when this tab last had focus. */
-  async function report() {
+  async function report(): Promise<void> {
     const tab = id;
     if (!tab) return; // `hello` reports it
     try {
@@ -341,37 +484,37 @@ export function startLink({
     }
   }
 
-  function focused() {
+  function focused(): void {
     focusedAt = now();
     if (state.released) {
       publish({ released: false });
       connect();
     } else {
-      report();
+      void report();
     }
   }
 
-  function shown() {
+  function shown(): void {
     if (document.visibilityState === 'visible' && document.hasFocus()) focused();
   }
 
   /** Pause or resume; works with or without a channel. */
-  async function post(path) {
+  async function post(path: string): Promise<void> {
     const before = states;
     const r = await fetch(path, { method: 'POST' });
-    const body = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(body.error ?? 'HTTP ' + r.status);
+    const body = await failureBody(r);
+    if (!r.ok) throw new Error(body.error ?? 'HTTP ' + String(r.status));
     // The answer is the state at the time of the command. A `state` event taken meanwhile may be
     // newer; the channel then brings every later one.
     if (states === before) {
       commands++;
-      apply(body);
+      apply(body as unknown as LinkStatus);
     }
   }
 
   /** The user's answer to a Confirm request this tab shows: `verb` is accept or reject. */
-  async function answerConfirm(request, verb, text) {
-    const body = { tab: request.tab };
+  async function answerConfirm(request: ConfirmRequest, verb: 'accept' | 'reject', text?: string): Promise<ConfirmRequest> {
+    const body: { tab: string | undefined; text?: string } = { tab: request.tab };
     if (text !== undefined) body.text = text;
     const r = await fetch(`/api/link/confirm/${encodeURIComponent(request.id)}/${verb}`, {
       method: 'POST',
@@ -392,7 +535,7 @@ export function startLink({
     accept: (request, text) => answerConfirm(request, 'accept', text),
     reject: (request) => answerConfirm(request, 'reject'),
     /** The request as the server has it now. */
-    read: async (requestId) => answerOf(await fetch(`/api/link/confirm/${encodeURIComponent(requestId)}`)),
+    read: async (requestId: string) => answerOf(await fetch(`/api/link/confirm/${encodeURIComponent(requestId)}`)),
     stop() {
       stopped = true;
       timers.clearTimeout(retry);

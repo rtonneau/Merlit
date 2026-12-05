@@ -1,7 +1,7 @@
 <script>
   // The header's Dashboard link control: a badge when an agent has called recently, and a panel
   // with Pause / Resume and the activity list. The button is always there, so that Pause can be
-  // reached before any agent calls. `link` is the state of link.js.
+  // reached before any agent calls. `link` is the state of src/link.
   let { link, onpause, onresume } = $props();
 
   let open = $state(false);

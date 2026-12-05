@@ -15,7 +15,7 @@
   let open = $state(null); // { folder, page, si, tab? } of the paper view
   // home, add: bumped by the top-nav Library and Add papers buttons. filterRequest: { tag } or
   // { author } plus a counter n, from the Authors view.
-  // views: the registry of the agent's screen commands (screen.js; desktop only).
+  // views: the registry of the agent's screen commands (src/screen; desktop only).
   let { home = 0, add = 0, addClick = null, filterRequest = null, openRequest = null, views = null } = $props();
 
   // Close the paper, clear every other filter and the text, set the requested filter.

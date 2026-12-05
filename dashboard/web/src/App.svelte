@@ -13,8 +13,8 @@
   import { publishButton } from './publish.js';
   import LinkBadge from './LinkBadge.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
-  import { INITIAL, startLink } from './link.js';
-  import { createScreen, createViews } from './screen.js';
+  import { INITIAL, startLink } from './link/index.js';
+  import { createScreen, createViews } from './screen/index.js';
   import { readOnly } from './mode.js';
 
   let current = $state('Library');
@@ -33,14 +33,14 @@
   let publishing = $state(false);
   let published = $state(null); // { ok, text }: the last Publish result, shown under the header
   let pub = $derived(publishButton(publish, publishing));
-  let linkState = $state.raw(INITIAL); // the Dashboard link (link.js)
+  let linkState = $state.raw(INITIAL); // the Dashboard link (src/link)
   let link = null;
   // The notice of what the agent changed, newest first: { id, text }.
   let notes = $state.raw([]);
   let noted = 0;
   const NOTES_MAX = 5;
   let outdated = $state.raw(null); // what on screen is older than such a change: { view, paper, reason }
-  // The agent's Confirm request this tab shows (link.js), and the id of one the server ended.
+  // The agent's Confirm request this tab shows (src/link), and the id of one the server ended.
   let confirmRequest = $state.raw(null);
   let confirmEnded = $state(null);
 

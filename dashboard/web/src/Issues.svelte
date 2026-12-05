@@ -4,7 +4,7 @@
   import { readOnly } from './mode.js';
   import { isDecided, resultLines } from './taskResults.js';
 
-  // views: the registry of the agent's screen commands (screen.js; desktop only).
+  // views: the registry of the agent's screen commands (src/screen; desktop only).
   let { onchange = () => {}, views = null } = $props();
 
   let issues = $state([]);
