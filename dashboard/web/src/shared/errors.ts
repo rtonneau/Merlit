@@ -10,3 +10,8 @@ export function errorText(e: unknown): string {
 export function errorMessage(e: unknown): string {
   return String((e as { message?: unknown }).message ?? e);
 }
+
+/** `String(e?.message ?? e)`: as `errorMessage`, but a null or undefined value is safe (the Mobile Dashboard's form). */
+export function errorMessageSafe(e: unknown): string {
+  return String((e as { message?: unknown } | null | undefined)?.message ?? e);
+}

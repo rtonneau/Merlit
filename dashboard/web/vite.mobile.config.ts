@@ -1,12 +1,12 @@
 // The Mobile Dashboard build (`npm run build:mobile`): the shared Svelte views in read-only mode,
 // served at the root `/` of its host, into `dist-mobile/`:
 //
-//   index.html             mobile.html, renamed (the app's entry: src/mobile/main.js)
+//   index.html             mobile.html, renamed (the app's entry: src/mobile/main.ts)
 //   assets/*               the hashed JS, CSS and the KaTeX fonts
 //   manifest.webmanifest, icons/*, theme-init.js    copied from public-mobile/
 //   sw.js                  the service worker, bundled into one classic script by a second build
 //                          once the files above are written, with the list of those files
-//                          (`__SHELL_FILES__`, src/mobile/shell.js `shellUrls`: `/` stands for
+//                          (`__SHELL_FILES__`, src/mobile/worker/shell.ts `shellUrls`: `/` stands for
 //                          index.html) and a hash of their contents (`__SHELL_VERSION__`)
 //
 // The desktop `public/` (the vendored pdf.js) is not used: the Mobile Dashboard shows no PDF.
@@ -16,9 +16,10 @@ import { readdirSync, readFileSync, renameSync, existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, defineConfig } from 'vite';
+import type { Plugin } from 'vite';
 import { svelte, vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import tailwindcss from '@tailwindcss/vite';
-import { shellUrls, WORKER_FILE } from './src/mobile/shell.js';
+import { shellUrls, WORKER_FILE } from './src/mobile/worker/shell.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const OUT = 'dist-mobile';
@@ -26,8 +27,8 @@ const outDir = resolve(here, OUT);
 const SW = WORKER_FILE;
 
 /** Every file under `dir`, as sorted paths relative to it with `/` separators. */
-function walk(dir) {
-  const out = [];
+function walk(dir: string): string[] {
+  const out: string[] = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name);
     if (entry.isDirectory()) out.push(...walk(full).map((p) => `${entry.name}/${p}`));
@@ -37,7 +38,7 @@ function walk(dir) {
 }
 
 /** The shell's URLs (every built file but the worker; index.html as `/`) and a version that changes with any of their bytes. */
-export function shellOf(dir) {
+export function shellOf(dir: string): { urls: string[]; version: string } {
   const files = walk(dir).filter((p) => p !== SW);
   const hash = createHash('sha256');
   for (const p of files) {
@@ -50,7 +51,7 @@ export function shellOf(dir) {
 }
 
 /** After the app is written: `mobile.html` -> `index.html`, then the service worker build. */
-function mobileShell() {
+function mobileShell(): Plugin {
   return {
     name: 'literarthur-mobile-shell',
     apply: 'build',
@@ -72,14 +73,14 @@ function mobileShell() {
           emptyOutDir: false,
           copyPublicDir: false,
           lib: {
-            entry: resolve(here, 'src/mobile/sw.js'),
+            entry: resolve(here, 'src/mobile/worker/sw.ts'),
             formats: ['iife'],
             name: 'literarthurServiceWorker',
             fileName: () => SW,
           },
         },
       });
-      console.log(`${OUT}/${SW}: ${shell.urls.length} shell files, version ${shell.version}`);
+      console.log(`${OUT}/${SW}: ${String(shell.urls.length)} shell files, version ${shell.version}`);
     },
   };
 }
@@ -94,7 +95,7 @@ export default defineConfig({
   build: {
     outDir: OUT,
     emptyOutDir: true,
-    rollupOptions: {
+    rolldownOptions: {
       input: resolve(here, 'mobile.html'),
     },
   },

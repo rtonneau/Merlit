@@ -1,6 +1,6 @@
 // The app shell of the Mobile Dashboard: what the service worker precaches, and how.
-// Shared by the mobile build (vite.mobile.config.js, which lists the files), the worker (sw.js)
-// and the page (worker-ready.js). Plain functions with no browser globals, so Node tests them.
+// Shared by the mobile build (vite.mobile.config.ts, which lists the files), the worker (sw.ts)
+// and the page (worker-ready.ts). Plain functions with no browser globals, so Node tests them.
 //
 // The host is a static file server (e.g. `tailscale serve`, Go's http.FileServer) that:
 //   - answers `/index.html` with a 301 to `./`: a redirected response, which Chrome refuses to
@@ -23,7 +23,7 @@ export const WORKER_FILE = 'sw.js';
  * Font formats left out of the precache. KaTeX ships every font as woff2, woff and ttf; the
  * browsers the app targets all take woff2 (listed first in KaTeX's CSS), so the other two would
  * only triple the download a phone must finish before the app opens. Asked for anyway, they come
- * from the network (sw.js `fromShell`).
+ * from the network (sw.ts `fromShell`).
  */
 const SKIPPED_FONTS = /\.(woff|ttf)$/;
 
@@ -32,12 +32,15 @@ const SKIPPED_FONTS = /\.(woff|ttf)$/;
  * `/` first, then every file but the worker, `index.html` (served as `/`) and the non-woff2
  * fonts, sorted.
  */
-export function shellUrls(files) {
+export function shellUrls(files: string[]): string[] {
   const rest = files.filter((p) => p !== WORKER_FILE && p !== 'index.html' && !SKIPPED_FONTS.test(p)).sort();
   return [NAVIGATION_FALLBACK, ...rest.map((p) => `/${p}`)];
 }
 
 /** The precache requests: each one fetched from the network, past the browser HTTP cache. */
-export function precacheRequests(urls, RequestType = globalThis.Request) {
+export function precacheRequests(
+  urls: string[],
+  RequestType: new (url: string, init: RequestInit) => Request = globalThis.Request,
+): Request[] {
   return urls.map((u) => new RequestType(u, { cache: 'reload' }));
 }

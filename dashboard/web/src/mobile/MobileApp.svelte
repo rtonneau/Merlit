@@ -1,10 +1,10 @@
-<script>
+<script lang="ts">
   // The Mobile Dashboard: sign-in, Sync and Sign out around the shared Library, Issues, Tags and
   // Authors views (read-only: `readOnly` of mode.js hides their editors).
   //
-  // The views fetch `/api/...` as on the desktop; the service worker (sw.js) answers from the
+  // The views fetch `/api/...` as on the desktop; the service worker (worker/sw.ts) answers from the
   // Snapshot in IndexedDB, so nothing is shown before the worker controls the page. Sync runs
-  // here, in the page (sync.js); after a Sync that changed the Snapshot the page tells the worker
+  // here, in the page (sync/sync.ts); after a Sync that changed the Snapshot the page tells the worker
   // to reload its index (`snapshot-changed`), then remounts the views so they read it again.
   // A tag or author clicked in Tags, Authors or a paper filters the Library, and a paper link
   // opens that paper in the Library, as App.svelte does on the desktop.
@@ -16,42 +16,49 @@
   import { loadTagInfo } from '../tagInfo.svelte.js';
   import SignIn from './SignIn.svelte';
   import { applyTheme } from '../theme.js';
-  import { SNAPSHOT_CHANGED } from './api.js';
-  import { createIndexedDbStorage } from './snapshot.js';
-  import { sync } from './sync.js';
-  import { getToken, setToken, signOut } from './token.js';
-  import { NOT_CONTROLLED, workerReady } from './worker-ready.js';
+  import { errorMessageSafe } from '../shared/errors.js';
+  import type { FilterRequest, LibraryFilter, OpenRequest } from '../shared/types.js';
+  import { SNAPSHOT_CHANGED } from './api/index.js';
+  import { createIndexedDbStorage } from './snapshot/index.js';
+  import type { Manifest } from './snapshot/index.js';
+  import { sync } from './sync/index.js';
+  import type { SyncResult } from './sync/index.js';
+  import { getToken, setToken, signOut } from './token/index.js';
+  import { NOT_CONTROLLED, workerReady } from './worker/index.js';
+
+  type Phase = 'starting' | 'signin' | 'app' | 'fatal';
+  type View = 'Library' | 'Issues' | 'Tags' | 'Authors';
 
   const storage = createIndexedDbStorage();
   const RELOADED = 'literarthur-reloaded-for-worker';
 
-  let phase = $state('starting'); // 'starting' | 'signin' | 'app' | 'fatal'
+  let phase = $state<Phase>('starting');
   let fatal = $state('');
-  let current = $state('Library');
+  let current = $state<View>('Library');
   let home = $state(0); // bumped by the Library button: closes an open paper, clears every filter
   let generation = $state(0); // bumped when the Snapshot changed: the views are remounted
-  let filterRequest = $state(null); // { tag } or { author }, plus a counter n: the Library shows that filter only
-  let openRequest = $state(null); // { folder } plus a counter n: the Library opens that paper
+  let filterRequest = $state<FilterRequest | null>(null); // { tag } or { author }, plus a counter n: the Library shows that filter only
+  let openRequest = $state<OpenRequest | null>(null); // { folder } plus a counter n: the Library opens that paper
   let requestCount = 0;
-  let manifest = $state(null); // {commit, date, syncedAt, files} of the stored Snapshot
-  let issuesOpen = $state(null);
+  let manifest = $state<Manifest | null>(null); // {commit, date, syncedAt, files} of the stored Snapshot
+  let issuesOpen = $state<number | null>(null);
   let syncing = $state(false);
   let progress = $state('');
   let syncError = $state('');
   let syncNote = $state('');
   let signInError = $state('');
   let online = $state(navigator.onLine);
-  let persisted = $state(null); // true | false, null when the browser cannot tell
+  let persisted = $state<boolean | null>(null); // true | false, null when the browser cannot tell
   let menu = $state(false);
 
-  /** Register the worker and wait until it controls this page (worker-ready.js, with time limits). */
-  async function workerControls() {
+  /** Register the worker and wait until it controls this page (worker/worker-ready.ts, with time limits). */
+  async function workerControls(): Promise<void> {
     try {
       await workerReady(navigator.serviceWorker);
       sessionStorage.removeItem(RELOADED);
     } catch (e) {
       // An uncontrolled page the worker did not claim: one automatic reload, then the error.
-      if (e?.code === NOT_CONTROLLED && !sessionStorage.getItem(RELOADED)) {
+      if ((e as { code?: unknown } | null | undefined)?.code === NOT_CONTROLLED && !sessionStorage.getItem(RELOADED)) {
         sessionStorage.setItem(RELOADED, '1');
         location.reload();
         await new Promise(() => {}); // the page is going away
@@ -61,12 +68,14 @@
   }
 
   /** Tell the worker the Snapshot changed and wait (bounded) until it reloaded its index. */
-  function notifyWorker() {
-    const worker = navigator.serviceWorker?.controller;
+  function notifyWorker(): Promise<unknown> {
+    const worker = (navigator.serviceWorker as ServiceWorkerContainer | undefined)?.controller;
     if (!worker) return Promise.resolve(null);
-    return new Promise((resolve) => {
+    return new Promise<unknown>((resolve) => {
       const channel = new MessageChannel();
-      const timer = setTimeout(() => resolve(null), 20000);
+      const timer = setTimeout(() => {
+        resolve(null);
+      }, 20000);
       channel.port1.onmessage = (e) => {
         clearTimeout(timer);
         resolve(e.data);
@@ -75,21 +84,21 @@
     });
   }
 
-  async function refreshStatus() {
+  async function refreshStatus(): Promise<void> {
     manifest = await storage.getManifest().catch(() => manifest);
     try {
-      persisted = navigator.storage?.persisted ? await navigator.storage.persisted() : null;
+      persisted = (navigator.storage as Partial<StorageManager> | undefined)?.persisted ? await navigator.storage.persisted() : null;
     } catch {
       persisted = null;
     }
   }
 
-  async function refreshCounts() {
-    loadTagInfo(); // the tag descriptions of the tooltips, from the same Snapshot
+  async function refreshCounts(): Promise<void> {
+    void loadTagInfo(); // the tag descriptions of the tooltips, from the same Snapshot
     try {
       const r = await fetch('/api/issues');
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      const d = await r.json();
+      if (!r.ok) throw new Error('HTTP ' + String(r.status));
+      const d = (await r.json()) as { issues: { status: string }[] };
       issuesOpen = d.issues.filter((i) => i.status === 'open').length;
     } catch {
       issuesOpen = null;
@@ -97,23 +106,25 @@
   }
 
   /** Ask the browser not to evict the Snapshot (Android may clear non-persistent storage). */
-  async function askPersistence() {
+  async function askPersistence(): Promise<void> {
     try {
-      if (navigator.storage?.persist && !(await navigator.storage.persisted())) await navigator.storage.persist();
+      if ((navigator.storage as Partial<StorageManager> | undefined)?.persist && !(await navigator.storage.persisted())) await navigator.storage.persist();
     } catch {
       // not available: the header shows the state
     }
   }
 
   /** One Sync with progress; `sync` never throws. Resolves with its result. */
-  async function runSync() {
+  async function runSync(): Promise<SyncResult> {
     if (syncing) return { ok: false, kind: 'unexpected', message: 'A Sync is already running.' };
     syncing = true;
     syncError = '';
     syncNote = '';
     progress = 'Contacting GitHub...';
     const r = await sync(storage, {
-      onProgress: ({ done, total }) => (progress = `Downloading files: ${done} / ${total}`),
+      onProgress: ({ done, total }) => {
+        progress = `Downloading files: ${String(done)} / ${String(total)}`;
+      },
     });
     if (r.ok) {
       if (!r.upToDate) {
@@ -121,7 +132,7 @@
         await notifyWorker();
         generation++;
       }
-      syncNote = r.upToDate ? 'Up to date.' : `Synced: ${r.added} added, ${r.changed} changed, ${r.removed} removed.`;
+      syncNote = r.upToDate ? 'Up to date.' : `Synced: ${String(r.added)} added, ${String(r.changed)} changed, ${String(r.removed)} removed.`;
       await askPersistence();
     } else {
       syncError = `Sync failed: ${r.message} The stored copy is still shown.`;
@@ -129,12 +140,12 @@
     syncing = false;
     progress = '';
     await refreshStatus();
-    if (r.ok) refreshCounts();
+    if (r.ok) void refreshCounts();
     return r;
   }
 
   /** The first Sync after sign-in. A token GitHub refuses is dropped, so the next launch asks again. */
-  async function firstSync() {
+  async function firstSync(): Promise<void> {
     signInError = '';
     const r = await runSync();
     if (r.ok) {
@@ -148,24 +159,24 @@
     if (r.kind === 'auth') await storage.deleteToken().catch(() => {});
   }
 
-  async function signIn(token) {
+  async function signIn(token: string): Promise<void> {
     signInError = '';
     try {
       await setToken(storage, token);
     } catch (e) {
-      signInError = String(e?.message ?? e);
+      signInError = errorMessageSafe(e);
       return;
     }
     await firstSync();
   }
 
-  async function doSignOut() {
+  async function doSignOut(): Promise<void> {
     menu = false;
     if (!confirm('Sign out? This wipes the token and the downloaded copy of the base from this phone.')) return;
     try {
       await signOut(storage);
     } catch (e) {
-      syncError = `Sign out failed: ${e?.message ?? e}`;
+      syncError = `Sign out failed: ${errorMessageSafe(e)}`;
       return;
     }
     await notifyWorker();
@@ -177,8 +188,8 @@
     phase = 'signin';
   }
 
-  async function start() {
-    applyTheme(); // follow the system theme
+  async function start(): Promise<void> {
+    applyTheme(undefined); // follow the system theme
     phase = 'starting';
     fatal = '';
     try {
@@ -193,43 +204,43 @@
         if (navigator.onLine) await firstSync();
       } else {
         phase = 'app';
-        refreshCounts();
-        if (navigator.onLine) runSync();
+        void refreshCounts();
+        if (navigator.onLine) void runSync();
       }
     } catch (e) {
-      fatal = String(e?.message ?? e);
+      fatal = errorMessageSafe(e);
       phase = 'fatal';
     }
   }
 
   onMount(() => {
-    start();
+    void start();
   });
 
-  function go(view) {
+  function go(view: View): void {
     if (view === 'Library') home++;
     filterRequest = null;
     openRequest = null;
     current = view;
-    refreshCounts();
+    void refreshCounts();
   }
 
   // Tags and Authors open the Library filtered by one tag or author.
-  function showLibraryFiltered(f) {
+  function showLibraryFiltered(f: LibraryFilter): void {
     filterRequest = { ...f, n: ++requestCount };
     openRequest = null;
     current = 'Library';
   }
 
   // Authors opens a paper of an author in the Library.
-  function showLibraryPaper(folder) {
+  function showLibraryPaper(folder: string): void {
     filterRequest = null;
     openRequest = { folder, n: ++requestCount };
     current = 'Library';
   }
 
-  const short = (sha) => (sha ? sha.slice(0, 7) : '');
-  function when(iso) {
+  const short = (sha: string): string => (sha ? sha.slice(0, 7) : '');
+  function when(iso: string | null): string {
     if (!iso) return '';
     const d = new Date(iso);
     return Number.isNaN(d.getTime()) ? iso : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -241,9 +252,13 @@
 </script>
 
 <svelte:window
-  ononline={() => (online = true)}
-  onoffline={() => (online = false)}
-  onclick={(e) => menu && !e.target.closest('[data-menu]') && (menu = false)} />
+  ononline={() => {
+    online = true;
+  }}
+  onoffline={() => {
+    online = false;
+  }}
+  onclick={(e: MouseEvent) => menu && !(e.target as Element).closest('[data-menu]') && (menu = false)} />
 
 {#if phase === 'starting'}
   <p class="p-4">Starting...</p>
@@ -253,7 +268,9 @@
     <p class="err">{fatal}</p>
     <div class="flex gap-2">
       <button class="btn btn-primary" onclick={start}>Retry</button>
-      <button class="btn" onclick={() => location.reload()}>Reload</button>
+      <button class="btn" onclick={() => {
+          location.reload();
+        }}>Reload</button>
     </div>
   </div>
 {:else if phase === 'signin'}
@@ -268,10 +285,18 @@
         <span class="grid size-8 shrink-0 place-items-center rounded-lg bg-indigo-600 font-bold text-white">L</span>
         <!-- Four views on a phone: the row scrolls sideways when it does not fit. -->
         <nav class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-          <button class="{tab} {current === 'Library' ? active : idle}" onclick={() => go('Library')}>Library</button>
-          <button class="{tab} {current === 'Issues' ? active : idle}" onclick={() => go('Issues')}>Issues ({issuesOpen ?? '?'})</button>
-          <button class="{tab} {current === 'Tags' ? active : idle}" onclick={() => go('Tags')}>Tags</button>
-          <button class="{tab} {current === 'Authors' ? active : idle}" onclick={() => go('Authors')}>Authors</button>
+          <button class="{tab} {current === 'Library' ? active : idle}" onclick={() => {
+            go('Library');
+          }}>Library</button>
+          <button class="{tab} {current === 'Issues' ? active : idle}" onclick={() => {
+            go('Issues');
+          }}>Issues ({issuesOpen ?? '?'})</button>
+          <button class="{tab} {current === 'Tags' ? active : idle}" onclick={() => {
+            go('Tags');
+          }}>Tags</button>
+          <button class="{tab} {current === 'Authors' ? active : idle}" onclick={() => {
+            go('Authors');
+          }}>Authors</button>
         </nav>
         <button
           class="btn shrink-0 px-2.5"

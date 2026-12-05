@@ -1,4 +1,4 @@
-// Tests of the Snapshot and Sync (src/mobile/snapshot.js, sync.js, token.js) against a fake
+// Tests of the Snapshot and Sync (src/mobile/snapshot, sync and token) against a fake
 // GitHub: a `fetch` stub over a small repository kept in memory, and the in-memory storage.
 // No call reaches the real GitHub API.
 //
@@ -8,44 +8,104 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'vitest';
 
-import { createMemoryStorage, createSnapshot, isSnapshotPath } from '../src/mobile/snapshot.js';
-import { sync } from '../src/mobile/sync.js';
-import { getToken, setToken, signOut } from '../src/mobile/token.js';
+import { createMemoryStorage, createSnapshot, isSnapshotPath } from '../src/mobile/snapshot/index.js';
+import type { SnapshotLocks, SnapshotStorage } from '../src/mobile/snapshot/index.js';
+import { sync as syncRaw } from '../src/mobile/sync/index.js';
+import type { FetchFn, SyncErrorKind, SyncOptions } from '../src/mobile/sync/index.js';
+import { getToken, setToken, signOut } from '../src/mobile/token/index.js';
+
+/** A sync result read loosely, as the assertions below do: the fields of both shapes (a success has no `kind`). */
+interface LooseResult {
+  ok: boolean;
+  kind?: SyncErrorKind;
+  message?: string;
+  commit?: string;
+  date?: string | null;
+  added?: number;
+  changed?: number;
+  removed?: number;
+  bytes?: number;
+  upToDate?: boolean;
+}
+
+const sync: (storage: SnapshotStorage, options?: SyncOptions) => Promise<LooseResult> = syncRaw;
+
+/** The value of something the test knows is there (a manifest after a sync). */
+function must<T>(value: T | null | undefined): T {
+  assert.ok(value !== null && value !== undefined);
+  return value;
+}
+
+/** A file of the fake repository: text, or the bytes of a figure. */
+type Content = string | Uint8Array<ArrayBuffer>;
 
 const enc = new TextEncoder();
-const bytesOf = (v) => (typeof v === 'string' ? enc.encode(v) : v);
+const bytesOf = (v: Content): Uint8Array<ArrayBuffer> => (typeof v === 'string' ? enc.encode(v) : v);
+
+/** What a fake GitHub answers when `fail` makes it: a response, or a body that cannot be read. */
+type FakeAnswer = Response | { ok: boolean; status: number; headers: Headers; json: () => Promise<unknown> };
+
+/** A deferred promise: `release()` settles `gate`. */
+function deferred(): { gate: Promise<void>; release: () => void } {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  return { gate, release };
+}
 
 /** The git blob SHA of some bytes, as GitHub computes it. */
-function blobSha(data) {
+function blobSha(data: Uint8Array): string {
   const h = createHash('sha1');
-  h.update(`blob ${data.length}\0`);
+  h.update(`blob ${String(data.length)}\0`);
   h.update(data);
   return h.digest('hex');
 }
 
 /** Base64 with a line break every 60 characters, as the GitHub blobs API sends it. */
-function base64Lines(data) {
+function base64Lines(data: Uint8Array): string {
   return Buffer.from(data).toString('base64').replace(/(.{60})/g, '$1\n');
 }
 
-const json = (body, init = {}) =>
+const json = (body: unknown, init: ResponseInit = {}): Response =>
   new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' }, ...init });
 
 /**
  * A fake GitHub for one repository. `repo.files` is `{path: text|Uint8Array}`; `repo.commit`
  * names the head. `repo.fail(url, n)` may answer a Response or throw for the n-th call.
  */
-function fakeGithub(files, commit = 'c1', date = '2026-11-25T10:00:00Z') {
-  const repo = { files: { ...files }, commit, date, truncated: false, calls: [], fail: null, token: 'tok' };
+interface FakeGithub {
+  files: Record<string, Content>;
+  commit: string;
+  date: string;
+  truncated: boolean;
+  calls: { url: string; init: RequestInit }[];
+  fail: ((url: string, n: number) => FakeAnswer | null | undefined) | null;
+  token: string;
+  fetch: FetchFn;
+  blobCalls: () => number;
+}
+
+function fakeGithub(files: Record<string, Content>, commit = 'c1', date = '2026-11-25T10:00:00Z'): FakeGithub {
+  const repo: FakeGithub = {
+    files: { ...files },
+    commit,
+    date,
+    truncated: false,
+    calls: [],
+    fail: null,
+    token: 'tok',
+    fetch: () => Promise.reject(new Error('set below')),
+    blobCalls: () => 0,
+  };
   const treeSha = () => `tree-${repo.commit}`;
-  repo.fetch = async (url, init = {}) => {
+  const answer = (url: string, init: RequestInit): Response => {
     repo.calls.push({ url, init });
     const n = repo.calls.length;
     const override = repo.fail?.(url, n);
-    if (override) return override;
-    const auth = init.headers?.Authorization;
+    if (override) return override as Response;
+    const headers = init.headers as Record<string, string> | undefined;
+    const auth = headers?.Authorization;
     if (auth !== `Bearer ${repo.token}`) return json({ message: 'Bad credentials' }, { status: 401 });
-    assert.equal(init.headers.Accept, 'application/vnd.github+json');
+    assert.equal(headers?.Accept, 'application/vnd.github+json');
     const path = url.replace('https://api.github.com', '');
     if (path === '/repos/rtonneau/LiterArthur/commits/main') {
       return json({ sha: repo.commit, commit: { committer: { date: repo.date }, tree: { sha: treeSha() } } });
@@ -69,6 +129,11 @@ function fakeGithub(files, commit = 'c1', date = '2026-11-25T10:00:00Z') {
     }
     return json({ message: 'Not Found' }, { status: 404 });
   };
+  // a failure inside `answer` (a throw of `fail`, a failed assertion) rejects the promise, as an async function would
+  repo.fetch = (url, init) =>
+    new Promise<Response>((resolve) => {
+      resolve(answer(url, init));
+    });
   repo.blobCalls = () => repo.calls.filter((c) => c.url.includes('/git/blobs/')).length;
   return repo;
 }
@@ -76,7 +141,7 @@ function fakeGithub(files, commit = 'c1', date = '2026-11-25T10:00:00Z') {
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0x00, 0xfe]);
 
 /** A repository with Snapshot files, files that must be left out, and a binary figure. */
-function baseFiles() {
+function baseFiles(): Record<string, Content> {
   return {
     'AGENTS.md': '# Rules\n',
     'papers/2024_A_x/card.md': '---\nkey: A_2024\n---\nCard é\n',
@@ -159,7 +224,7 @@ test('first sync fills the Snapshot and reports what it did', async () => {
   assert.equal(gh.blobCalls(), KEPT.length);
 
   const snap = createSnapshot(storage);
-  const manifest = await snap.manifest();
+  const manifest = must(await snap.manifest());
   assert.equal(manifest.commit, 'c1');
   assert.deepEqual(Object.keys(manifest.files).sort(), KEPT);
 
@@ -167,8 +232,9 @@ test('first sync fills the Snapshot and reports what it did', async () => {
   assert.deepEqual(Object.keys(files).sort(), KEPT);
   assert.equal(files['papers/2024_A_x/card.md'], '---\nkey: A_2024\n---\nCard é\n');
   assert.equal(typeof files['AGENTS.md'], 'string');
-  assert.ok(files['papers/2024_A_x/assets/img-0.jpeg'] instanceof Uint8Array);
-  assert.deepEqual([...files['papers/2024_A_x/assets/img-0.jpeg']], [...PNG]);
+  const figure = files['papers/2024_A_x/assets/img-0.jpeg'];
+  assert.ok(figure instanceof Uint8Array);
+  assert.deepEqual([...figure], [...PNG]);
   assert.equal(await storage.getToken(), 'tok');
 });
 
@@ -217,7 +283,7 @@ test('incremental sync fetches only the changed and added files and drops the re
   assert.equal(files['AGENTS.md'], '# Rules\n');
 
   // The blobs the new manifest does not use (old card, removed issue) were collected.
-  const used = new Set(Object.values((await storage.getManifest()).files));
+  const used = new Set(Object.values(must(await storage.getManifest()).files));
   const after = await storage.listBlobShas();
   assert.deepEqual(new Set(after), used);
   assert.equal(after.length, before.size); // one out for one in, one removed, one added
@@ -235,13 +301,13 @@ test('a file with the same content under two paths is fetched once', async () =>
 });
 
 test('blob requests are limited to the concurrency given', async () => {
-  const many = {};
-  for (let i = 0; i < 20; i++) many[`notes/n${i}.md`] = `note ${i}\n`;
+  const many: Record<string, Content> = {};
+  for (let i = 0; i < 20; i++) many[`notes/n${String(i)}.md`] = `note ${String(i)}\n`;
   const gh = fakeGithub(many);
   let running = 0;
   let peak = 0;
   const inner = gh.fetch;
-  const fetch = async (url, init) => {
+  const fetch: FetchFn = async (url, init) => {
     if (!url.includes('/git/blobs/')) return inner(url, init);
     running++;
     peak = Math.max(peak, running);
@@ -251,8 +317,8 @@ test('blob requests are limited to the concurrency given', async () => {
   };
   const r = await sync(createMemoryStorage(), { fetch, token: 'tok', concurrency: 3 });
   assert.equal(r.ok, true);
-  assert.ok(peak <= 3, `peak ${peak}`);
-  assert.ok(peak > 1, `peak ${peak}`);
+  assert.ok(peak <= 3, `peak ${String(peak)}`);
+  assert.ok(peak > 1, `peak ${String(peak)}`);
 });
 
 /** A storage and a repository synced at `c1`, then the repository moved to `c2` with changes. */
@@ -271,8 +337,10 @@ async function syncedThenChanged() {
   return { gh, storage, manifest, blobs, filesBefore };
 }
 
+type Changed = Awaited<ReturnType<typeof syncedThenChanged>>;
+
 /** The previous Snapshot is untouched: same manifest, same blobs, same files. */
-async function assertPreviousKept({ storage, manifest, blobs, filesBefore }) {
+async function assertPreviousKept({ storage, manifest, blobs, filesBefore }: Changed): Promise<void> {
   assert.deepEqual(await storage.getManifest(), manifest);
   assert.ok((await storage.listBlobShas()).length >= blobs.size);
   for (const sha of blobs) assert.notEqual(await storage.getBlob(sha), null);
@@ -288,7 +356,7 @@ test('a network error in the middle of a sync keeps the previous Snapshot', asyn
   };
   const r = await sync(ctx.storage, { fetch: ctx.gh.fetch, token: 'tok', concurrency: 1 });
   assert.deepEqual([r.ok, r.kind], [false, 'network']);
-  assert.match(r.message, /connection/);
+  assert.match(r.message as string, /connection/);
   await assertPreviousKept(ctx);
 
   // Retrying after the network is back succeeds and then collects the unused blobs.
@@ -296,7 +364,7 @@ test('a network error in the middle of a sync keeps the previous Snapshot', asyn
   const again = await sync(ctx.storage, { fetch: ctx.gh.fetch, token: 'tok' });
   assert.equal(again.ok, true);
   assert.equal(again.commit, 'c2');
-  const used = new Set(Object.values((await ctx.storage.getManifest()).files));
+  const used = new Set(Object.values(must(await ctx.storage.getManifest()).files));
   assert.deepEqual(new Set(await ctx.storage.listBlobShas()), used);
 });
 
@@ -318,7 +386,7 @@ test('a rate limit is classified and keeps the previous Snapshot', async () => {
       : null;
   const r = await sync(ctx.storage, { fetch: ctx.gh.fetch, token: 'tok' });
   assert.deepEqual([r.ok, r.kind], [false, 'rate_limit']);
-  assert.match(r.message, /rate limit/i);
+  assert.match(r.message as string, /rate limit/i);
   await assertPreviousKept(ctx);
 
   ctx.gh.fail = () => json({ message: 'slow down' }, { status: 429 });
@@ -331,7 +399,7 @@ test('a truncated tree is refused and keeps the previous Snapshot', async () => 
   ctx.gh.truncated = true;
   const r = await sync(ctx.storage, { fetch: ctx.gh.fetch, token: 'tok' });
   assert.deepEqual([r.ok, r.kind], [false, 'unexpected']);
-  assert.match(r.message, /short/);
+  assert.match(r.message as string, /short/);
   assert.equal(ctx.gh.blobCalls(), 0);
   await assertPreviousKept(ctx);
 });
@@ -342,7 +410,7 @@ test('an auth failure (401, 403, 404) is classified and keeps the previous Snaps
   // A wrong token: the fake answers 401 to every call.
   const bad = await sync(ctx.storage, { fetch: ctx.gh.fetch, token: 'revoked' });
   assert.deepEqual([bad.ok, bad.kind], [false, 'auth']);
-  assert.match(bad.message, /sign in again/);
+  assert.match(bad.message as string, /sign in again/);
   await assertPreviousKept(ctx);
 
   for (const status of [403, 404]) {
@@ -372,12 +440,10 @@ test('a network failure on the first request is classified', async () => {
 test('a storage failure while switching keeps the previous Snapshot', async () => {
   const ctx = await syncedThenChanged();
   const putManifest = ctx.storage.putManifest;
-  ctx.storage.putManifest = async () => {
-    throw Object.assign(new Error('full'), { name: 'QuotaExceededError' });
-  };
+  ctx.storage.putManifest = () => Promise.reject(Object.assign(new Error('full'), { name: 'QuotaExceededError' }));
   const r = await sync(ctx.storage, { fetch: ctx.gh.fetch, token: 'tok' });
   assert.deepEqual([r.ok, r.kind], [false, 'unexpected']);
-  assert.match(r.message, /no room/);
+  assert.match(r.message as string, /no room/);
   ctx.storage.putManifest = putManifest;
   await assertPreviousKept(ctx);
 });
@@ -410,16 +476,26 @@ test('an empty token is refused', async () => {
 // ---- correction pass 1 ----
 
 /** The storage with every method but `readSnapshot` slowed down, to let tasks interleave. */
-function slowStorage(inner) {
-  const wrapped = { ...inner };
-  for (const [name, fn] of Object.entries(inner)) {
-    if (name === 'readSnapshot') continue;
-    wrapped[name] = async (...args) => {
+function slowStorage(inner: SnapshotStorage): SnapshotStorage {
+  const slow =
+    <A extends unknown[], R>(fn: (...args: A) => Promise<R>) =>
+    async (...args: A): Promise<R> => {
       await new Promise((r) => setTimeout(r, 1));
       return fn(...args);
     };
-  }
-  return wrapped;
+  return {
+    readSnapshot: inner.readSnapshot,
+    getManifest: slow(inner.getManifest),
+    putManifest: slow(inner.putManifest),
+    getBlob: slow(inner.getBlob),
+    putBlob: slow(inner.putBlob),
+    deleteBlob: slow(inner.deleteBlob),
+    listBlobShas: slow(inner.listBlobShas),
+    getToken: slow(inner.getToken),
+    putToken: slow(inner.putToken),
+    deleteToken: slow(inner.deleteToken),
+    clear: slow(inner.clear),
+  };
 }
 
 test('files() reads the manifest and its blobs in one read', async () => {
@@ -427,9 +503,12 @@ test('files() reads the manifest and its blobs in one read', async () => {
   const inner = createMemoryStorage();
   await sync(inner, { fetch: gh.fetch, token: 'tok' });
   let reads = 0;
-  const storage = {
+  const storage: SnapshotStorage = {
     ...inner,
-    readSnapshot: (...a) => (reads++, inner.readSnapshot(...a)),
+    readSnapshot: () => {
+      reads++;
+      return inner.readSnapshot();
+    },
     getManifest: () => assert.fail('files() must not read the manifest on its own'),
     getBlob: () => assert.fail('files() must not read a blob on its own'),
   };
@@ -442,7 +521,7 @@ test('files() fails on a blob the manifest names but the storage lacks', async (
   const gh = fakeGithub(baseFiles());
   const storage = createMemoryStorage();
   await sync(storage, { fetch: gh.fetch, token: 'tok' });
-  const manifest = await storage.getManifest();
+  const manifest = must(await storage.getManifest());
   await storage.deleteBlob(manifest.files['papers/2024_A_x/card.md']);
   await assert.rejects(createSnapshot(storage).files(), /incomplete.*card\.md/);
 });
@@ -460,10 +539,13 @@ test('a reader running while a sync switches and collects sees a complete old or
   delete gh.files['issues/one.md'];
   gh.files['AGENTS.md'] = '# Rules 2\n';
 
-  let finished = false;
-  const syncing = sync(storage, { fetch: gh.fetch, token: 'tok' }).then((r) => ((finished = true), r));
-  const reads = [];
-  while (!finished) {
+  const progress = { finished: false };
+  const syncing = sync(storage, { fetch: gh.fetch, token: 'tok' }).then((r) => {
+    progress.finished = true;
+    return r;
+  });
+  const reads: Promise<Record<string, Content>>[] = [];
+  while (!progress.finished) {
     reads.push(snap.files());
     await new Promise((r) => setTimeout(r, 1));
   }
@@ -482,23 +564,21 @@ test('a reader running while a sync switches and collects sees a complete old or
 test('a failure while collecting unused blobs does not fail a sync that switched', async () => {
   const ctx = await syncedThenChanged();
   const deleteBlob = ctx.storage.deleteBlob;
-  ctx.storage.deleteBlob = async () => {
-    throw new Error('disk error');
-  };
+  ctx.storage.deleteBlob = () => Promise.reject(new Error('disk error'));
   const r = await sync(ctx.storage, { fetch: ctx.gh.fetch, token: 'tok' });
   assert.equal(r.ok, true);
   assert.equal(r.commit, 'c2');
-  assert.equal((await ctx.storage.getManifest()).commit, 'c2');
+  assert.equal(must(await ctx.storage.getManifest()).commit, 'c2');
   assert.equal((await createSnapshot(ctx.storage).files())['papers/2024_A_x/card.md'], 'changed card\n');
 
   // The leftovers are still stored; the next sync that switches collects them.
-  const used = new Set(Object.values((await ctx.storage.getManifest()).files));
+  const used = new Set(Object.values(must(await ctx.storage.getManifest()).files));
   assert.ok((await ctx.storage.listBlobShas()).some((sha) => !used.has(sha)));
   ctx.storage.deleteBlob = deleteBlob;
   ctx.gh.commit = 'c3';
   ctx.gh.files['issues/three.md'] = 'three\n';
   assert.equal((await sync(ctx.storage, { fetch: ctx.gh.fetch, token: 'tok' })).ok, true);
-  const used3 = new Set(Object.values((await ctx.storage.getManifest()).files));
+  const used3 = new Set(Object.values(must(await ctx.storage.getManifest()).files));
   assert.deepEqual(new Set(await ctx.storage.listBlobShas()), used3);
 });
 
@@ -521,9 +601,8 @@ test('two syncs started together share one run', async () => {
 test('sign out during a sync cancels it and nothing comes back', async () => {
   const gh = fakeGithub(baseFiles());
   let blobRequests = 0;
-  let release;
-  const gate = new Promise((r) => (release = r));
-  const fetch = async (url, init) => {
+  const { gate, release } = deferred();
+  const fetch: FetchFn = async (url, init) => {
     if (url.includes('/git/blobs/')) {
       blobRequests++;
       await gate;
@@ -544,7 +623,7 @@ test('sign out during a sync cancels it and nothing comes back', async () => {
   const r = await syncing;
 
   assert.equal(r.ok, false);
-  assert.match(r.message, /cancelled/);
+  assert.match(r.message as string, /cancelled/);
   assert.equal(await getToken(storage), null);
   assert.equal(await storage.getManifest(), null);
   assert.deepEqual(await storage.listBlobShas(), []);
@@ -559,7 +638,7 @@ test('the up-to-date shortcut refetches a blob that went missing', async () => {
   const gh = fakeGithub(baseFiles());
   const storage = createMemoryStorage();
   await sync(storage, { fetch: gh.fetch, token: 'tok' });
-  const manifest = await storage.getManifest();
+  const manifest = must(await storage.getManifest());
   const sha = manifest.files['papers/2024_A_x/card.md'];
   await storage.deleteBlob(sha);
   gh.calls.length = 0;
@@ -574,13 +653,11 @@ test('the up-to-date shortcut refetches a blob that went missing', async () => {
 
 test('a connection dropped while reading the body is a network error; bad JSON is unexpected', async () => {
   const gh = fakeGithub(baseFiles());
-  const dropped = {
+  const dropped: FakeAnswer = {
     ok: true,
     status: 200,
     headers: new Headers(),
-    json: async () => {
-      throw new TypeError('terminated');
-    },
+    json: () => Promise.reject(new TypeError('terminated')),
   };
   gh.fail = (url) => (url.includes('/git/blobs/') ? dropped : null);
   const r = await sync(createMemoryStorage(), { fetch: gh.fetch, token: 'tok' });
@@ -624,14 +701,14 @@ test('a token that is not printable ASCII is refused', async () => {
 // per-storage sync state, so sync and sign out hold `navigator.locks` 'literarthur-snapshot'.
 
 /** An exclusive, first-come-first-served lock manager standing in for `navigator.locks`. */
-function stubLocks() {
-  const requests = [];
-  let tail = Promise.resolve();
+function stubLocks(): SnapshotLocks & { requests: { name: string; mode: string }[] } {
+  const requests: { name: string; mode: string }[] = [];
+  let tail: Promise<unknown> = Promise.resolve();
   return {
     requests,
-    request(name, options, fn) {
-      requests.push({ name, mode: options?.mode });
-      const run = tail.then(() => fn({ name, mode: options?.mode }));
+    request<T>(name: string, options: { mode: 'exclusive' }, fn: () => Promise<T>): Promise<T> {
+      requests.push({ name, mode: options.mode });
+      const run = tail.then(() => fn());
       tail = run.catch(() => {});
       return run;
     },
@@ -639,16 +716,15 @@ function stubLocks() {
 }
 
 /** A second tab: another storage object over the same data (its own sync state). */
-const otherTab = (storage) => ({ ...storage });
+const otherTab = (storage: SnapshotStorage): SnapshotStorage => ({ ...storage });
 
 const tick = () => new Promise((r) => setTimeout(r, 5));
 
 test('a sign-out in another tab waits for the sync of this tab, and the Snapshot does not come back', async () => {
   const gh = fakeGithub(baseFiles());
-  let release;
-  const gate = new Promise((r) => (release = r));
+  const { gate, release } = deferred();
   let blobRequests = 0;
-  const fetch = async (url, init) => {
+  const fetch: FetchFn = async (url, init) => {
     if (url.includes('/git/blobs/')) {
       blobRequests++;
       await gate;
@@ -688,8 +764,8 @@ test('a sync waits for the lock held by another tab before it calls GitHub', asy
   const locks = stubLocks();
   const storage = createMemoryStorage();
   await setToken(storage, 'tok');
-  let release;
-  const held = locks.request('literarthur-snapshot', { mode: 'exclusive' }, () => new Promise((r) => (release = r)));
+  let release!: () => void;
+  const held = locks.request('literarthur-snapshot', { mode: 'exclusive' }, () => new Promise<void>((r) => (release = r)));
 
   const syncing = sync(storage, { fetch: gh.fetch, locks });
   await tick();
@@ -698,7 +774,7 @@ test('a sync waits for the lock held by another tab before it calls GitHub', asy
   await held;
   const r = await syncing;
   assert.equal(r.ok, true);
-  assert.equal((await storage.getManifest()).commit, 'c1');
+  assert.equal(must(await storage.getManifest()).commit, 'c1');
 });
 
 test('a sign-out in this tab cancels a sync still waiting for the lock', async () => {
@@ -706,8 +782,8 @@ test('a sign-out in this tab cancels a sync still waiting for the lock', async (
   const locks = stubLocks();
   const storage = createMemoryStorage();
   await setToken(storage, 'tok');
-  let release;
-  const held = locks.request('literarthur-snapshot', { mode: 'exclusive' }, () => new Promise((r) => (release = r)));
+  let release!: () => void;
+  const held = locks.request('literarthur-snapshot', { mode: 'exclusive' }, () => new Promise<void>((r) => (release = r)));
 
   const syncing = sync(storage, { fetch: gh.fetch, locks });
   const signingOut = signOut(storage, { locks });
@@ -717,7 +793,7 @@ test('a sign-out in this tab cancels a sync still waiting for the lock', async (
   const r = await syncing;
   await signingOut;
   assert.equal(r.ok, false);
-  assert.match(r.message, /cancelled/);
+  assert.match(r.message as string, /cancelled/);
   assert.equal(gh.calls.length, 0);
   assert.equal(await storage.getToken(), null);
 });
@@ -732,7 +808,7 @@ test('sync never throws when the lock manager fails', async () => {
   };
   const r = await sync(storage, { fetch: gh.fetch, token: 'tok', locks });
   assert.deepEqual([r.ok, r.kind], [false, 'unexpected']);
-  assert.match(r.message, /locks unavailable/);
+  assert.match(r.message as string, /locks unavailable/);
   // the state was released: the next sync runs
   const again = await sync(storage, { fetch: gh.fetch, token: 'tok', locks: null });
   assert.equal(again.ok, true);

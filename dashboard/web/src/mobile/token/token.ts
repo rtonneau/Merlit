@@ -3,15 +3,21 @@
 // The token lives in the same storage as the Snapshot (IndexedDB on the phone). Only the
 // sync reads it; the UI saves it at sign-in and calls `signOut`.
 
-import { defaultLocks, syncState, withSnapshotLock } from './snapshot.js';
+import { defaultLocks, syncState, withSnapshotLock } from '../snapshot/index.js';
+import type { SnapshotLocks, SnapshotStorage } from '../snapshot/index.js';
+
+/** The options of `signOut`: `locks` is a Web Locks `LockManager`; null is none, undefined is `navigator.locks`. */
+export interface SignOutOptions {
+  locks?: SnapshotLocks | null;
+}
 
 /** True for a token that can go in an HTTP header: printable ASCII, no space (a GitHub token has none). */
-export function isValidToken(token) {
+export function isValidToken(token: unknown): boolean {
   return typeof token === 'string' && /^[\x21-\x7e]+$/.test(token);
 }
 
 /** The stored token, or null when signed out. */
-export async function getToken(storage) {
+export async function getToken(storage: SnapshotStorage): Promise<string | null> {
   return (await storage.getToken()) ?? null;
 }
 
@@ -20,7 +26,9 @@ export async function getToken(storage) {
  * printable ASCII (a space inside, a line break, an accent, a pasted quote mark of a word
  * processor), is refused.
  */
-export async function setToken(storage, token) {
+export async function setToken(storage: SnapshotStorage, token: unknown): Promise<void> {
+  // String(): the same coercion as the JS version (callers pass a string; others are coerced, not rejected).
+  // eslint-disable-next-line @typescript-eslint/no-base-to-string -- keep the JS coercion exactly
   const trimmed = String(token ?? '').trim();
   if (trimmed === '') throw new Error('The token is empty.');
   if (!isValidToken(trimmed)) {
@@ -35,7 +43,7 @@ export async function setToken(storage, token) {
  * The wipe holds the cross-tab Web Lock (`options.locks`, default `navigator.locks`; null for
  * none), so it waits for a sync running in another tab and that tab's next sync waits for it.
  */
-export async function signOut(storage, options = {}) {
+export async function signOut(storage: SnapshotStorage, options: SignOutOptions = {}): Promise<void> {
   const locks = options.locks === undefined ? defaultLocks() : options.locks;
   const state = syncState(storage);
   state.signingOut++;

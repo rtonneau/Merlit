@@ -462,7 +462,7 @@ paper, a Library card, Tags or Authors) opens the Library filtered by it, and a 
 Library, Tags and Authors show one card per row instead of a table; Authors keeps the full
 name, affiliation and ORCID.
 
-The Snapshot holds only what these views read (`isSnapshotPath` in `web/src/mobile/snapshot.js`):
+The Snapshot holds only what these views read (`isSnapshotPath` in `web/src/mobile/snapshot/snapshot.ts`):
 `papers/<folder>/card.md`, `*.lite.md` and `*.si.lite.md`, `papers/<folder>/assets/*` but
 `ocr*.json` (figures, `references.md` and `references.bib`), `issues/*.md`, `notes/*.md`, and at
 the root `AGENTS.md`, `tags.toml`, `authors.toml` and `library.bib` (the full names of the
@@ -477,7 +477,10 @@ desktop Dashboard does not change and stays on 127.0.0.1. ADR 0003
 (`.work/adr/0003-mobile-dashboard-reads-github.md`) explains why.
 
 The app is the second build of `web/`: `npm run build:mobile` writes `web/dist-mobile/` (entry
-`web/mobile.html`, code in `web/src/mobile/`). The Pi scripts are in `mobile/pi/`.
+`web/mobile.html`, build config `web/vite.mobile.config.ts`, code in `web/src/mobile/`: TypeScript in
+the folders `api/`, `snapshot/`, `sync/`, `token/` and `worker/` (the service worker `sw.ts`, the shell
+list, the page-side start-up), and `core/`, still JavaScript, with a `.d.ts` file next to each module).
+The Pi scripts are in `mobile/pi/`.
 
 ### One-time Pi setup
 

@@ -2,7 +2,7 @@
 //
 // A request (method, path, query) goes in, `{status, headers, body}` comes out, with the status
 // codes, JSON bodies and content types of the Rust server (dashboard/src/main.rs). No
-// service-worker global is used here, so the Node tests run it as it is; `sw.js` only turns a
+// service-worker global is used here, so the Node tests run it as it is; `worker/sw.ts` only turns a
 // fetch event into a call to `createService(...).handle` and the result into a `Response`.
 //
 //   respond(state, method, target)   one answer, synchronous, over a loaded `state`
@@ -14,12 +14,36 @@
 // Accept, Tasks, Ingest, PDFs), answer 403: the Mobile Dashboard is read-only. `GET /api/settings`, `/api/tasks` and `/api/viewers` answer empty
 // stubs so the shared views that call them on load do not fail.
 
-import * as authors from './core/authors.js';
-import * as issues from './core/issues.js';
-import * as papers from './core/papers.js';
-import * as search from './core/search.js';
-import * as tags from './core/tags.js';
-import { parseU32 } from './core/text.js';
+import * as authors from '../core/authors.js';
+import type { FileMap } from '../core/files.js';
+import * as issues from '../core/issues.js';
+import * as papers from '../core/papers.js';
+import * as search from '../core/search.js';
+import type { SearchIndex } from '../core/search.js';
+import * as tags from '../core/tags.js';
+import { parseU32 } from '../core/text.js';
+import type { Manifest, Snapshot } from '../snapshot/index.js';
+
+/** One answer: the status, the headers and the body (text for JSON, bytes for an asset). */
+export interface ApiResponse {
+  status: number;
+  headers: Record<string, string>;
+  body: string | Uint8Array<ArrayBuffer>;
+}
+
+/** A loaded Snapshot: its files, its manifest (null: none yet) and the search index, built on first use. */
+export interface ServiceState {
+  files: FileMap;
+  manifest: Manifest | null;
+  index: () => SearchIndex;
+}
+
+/** The service over a Snapshot. */
+export interface Service {
+  /** Rebuild the state when the Snapshot changed; true when it was rebuilt. */
+  refresh: () => Promise<boolean>;
+  handle: (method: string, target: string) => Promise<ApiResponse>;
+}
 
 export const READ_ONLY_MESSAGE = 'read-only on the Mobile Dashboard';
 
@@ -29,7 +53,7 @@ export const SNAPSHOT_CHANGED = 'snapshot-changed';
 const encoder = new TextEncoder();
 
 /** Content types by extension, as the server's `mime_guess` gives them (plus `.bib`, which it lacks). */
-const CONTENT_TYPES = {
+const CONTENT_TYPES: Record<string, string> = {
   jpeg: 'image/jpeg',
   jpg: 'image/jpeg',
   png: 'image/png',
@@ -44,19 +68,19 @@ const CONTENT_TYPES = {
 };
 
 /** The content type of a file name, `application/octet-stream` when unknown. */
-export function contentType(name) {
+export function contentType(name: string): string {
   const dot = name.lastIndexOf('.');
   const ext = dot < 0 ? '' : name.slice(dot + 1).toLowerCase();
   return Object.prototype.hasOwnProperty.call(CONTENT_TYPES, ext) ? CONTENT_TYPES[ext] : 'application/octet-stream';
 }
 
-function jsonResponse(status, value) {
+function jsonResponse(status: number, value: unknown): ApiResponse {
   return { status, headers: { 'content-type': 'application/json' }, body: JSON.stringify(value) };
 }
 
-const errorResponse = (status, message) => jsonResponse(status, { error: message });
+const errorResponse = (status: number, message: string): ApiResponse => jsonResponse(status, { error: message });
 
-const decode = (s) => {
+const decode = (s: string): string => {
   try {
     return decodeURIComponent(s);
   } catch {
@@ -69,13 +93,13 @@ const decode = (s) => {
  * split first and decoded after, and not parsed through `URL` (which collapses `%2e%2e`).
  * `query` is a list of `[key, value]`, `+` read as a space.
  */
-export function parseTarget(target) {
+export function parseTarget(target: string): { segments: string[]; query: [string, string][] } {
   let rest = target.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, '');
   const hash = rest.indexOf('#');
   if (hash >= 0) rest = rest.slice(0, hash);
   const q = rest.indexOf('?');
   const path = q < 0 ? rest : rest.slice(0, q);
-  const query = [];
+  const query: [string, string][] = [];
   if (q >= 0) {
     for (const pair of rest.slice(q + 1).split('&')) {
       if (pair === '') continue;
@@ -89,17 +113,31 @@ export function parseTarget(target) {
 }
 
 /** True when the target is under `/api/`. */
-export function isApiRequest(target) {
+export function isApiRequest(target: string): boolean {
   const { segments } = parseTarget(target);
   return segments[0] === 'api' && segments.length > 1;
 }
+
+/** One query parameter of a route: `parse` gives the value, or null when it is invalid. */
+interface ParamSpec<T = unknown> {
+  required?: boolean;
+  parse: (v: string) => T | null;
+}
+
+/** The values `params` read for a spec: each is there only when the query had it. */
+type ParamValues<S extends Record<string, ParamSpec>> = {
+  [K in keyof S]?: S[K] extends ParamSpec<infer T> ? T : never;
+};
 
 /**
  * Read the query parameters of one route as serde would: `spec` maps a name to
  * `{required, parse}`; a bad or repeated value, or a missing required one, gives `{error}`.
  */
-function params(query, spec) {
-  const out = {};
+function params<S extends Record<string, ParamSpec>>(
+  query: [string, string][],
+  spec: S,
+): { error: string } | { values: ParamValues<S> } {
+  const out: Record<string, unknown> = {};
   for (const [k, v] of query) {
     if (!Object.prototype.hasOwnProperty.call(spec, k)) continue;
     if (k in out) return { error: `duplicate field \`${k}\`` };
@@ -110,14 +148,14 @@ function params(query, spec) {
   for (const [k, s] of Object.entries(spec)) {
     if (s.required && !(k in out)) return { error: `missing field \`${k}\`` };
   }
-  return { values: out };
+  return { values: out as ParamValues<S> };
 }
 
-const BOOL = { parse: (v) => (v === 'true' ? true : v === 'false' ? false : null) };
-const U32 = { parse: parseU32 };
-const TEXT = { parse: (v) => v };
+const BOOL: ParamSpec<boolean> = { parse: (v) => (v === 'true' ? true : v === 'false' ? false : null) };
+const U32: ParamSpec<number> = { parse: parseU32 };
+const TEXT: ParamSpec<string> = { parse: (v) => v };
 
-const badRequest = (message) => errorResponse(400, `Failed to deserialize query string: ${message}`);
+const badRequest = (message: string): ApiResponse => errorResponse(400, `Failed to deserialize query string: ${message}`);
 
 const stubs = {
   settings: { machine: 'mobile', file: '', settings: {}, problems: {}, default_pdfcraft: '' },
@@ -128,13 +166,13 @@ const stubs = {
 /** `<papers>/<folder>/<action>`: the actions that write, or launch a program. */
 const BLOCKED_PAPER_ACTIONS = new Set(['meta', 'open', 'pdfcraft', 'reveal']);
 
-const readOnly = () => errorResponse(403, READ_ONLY_MESSAGE);
+const readOnly = (): ApiResponse => errorResponse(403, READ_ONLY_MESSAGE);
 
 /**
  * Answer one request over a loaded state `{files, manifest, index}` (`index` is a function
  * returning the search index, built on first use). `manifest` may be null: no Snapshot yet.
  */
-export function respond(state, method, target) {
+export function respond(state: ServiceState, method: string, target: string): ApiResponse {
   const verb = method.toUpperCase();
   const { segments: s, query } = parseTarget(target);
   if (s[0] !== 'api' || s.length < 2) return errorResponse(404, 'not found');
@@ -175,13 +213,14 @@ export function respond(state, method, target) {
     }
     if (s.length === 4 && s[3] === 'page') {
       const p = params(query, { page: { required: true, ...U32 }, si: BOOL });
-      if (p.error) return badRequest(p.error);
-      const body = papers.getPaperPage(files, s[2], p.values.si ?? false, p.values.page);
-      return body === null ? errorResponse(404, `no text for page ${p.values.page}`) : jsonResponse(200, body);
+      if ('error' in p) return badRequest(p.error);
+      const page = p.values.page as number; // required: present when there is no error
+      const body = papers.getPaperPage(files, s[2], p.values.si ?? false, page);
+      return body === null ? errorResponse(404, `no text for page ${String(page)}`) : jsonResponse(200, body);
     }
     if (s.length === 4 && s[3] === 'text') {
       const p = params(query, { si: BOOL });
-      if (p.error) return badRequest(p.error);
+      if ('error' in p) return badRequest(p.error);
       const body = papers.getPaperText(files, s[2], p.values.si ?? false);
       return body === null ? errorResponse(404, 'no such text') : jsonResponse(200, body);
     }
@@ -190,7 +229,7 @@ export function respond(state, method, target) {
 
   if (area === 'search' && s.length === 2) {
     const p = params(query, { q: TEXT, limit: U32 });
-    if (p.error) return badRequest(p.error);
+    if ('error' in p) return badRequest(p.error);
     const limit = Math.min(p.values.limit ?? search.SEARCH_LIMIT, search.SEARCH_LIMIT_MAX);
     return jsonResponse(200, search.search(state.index(), p.values.q ?? '', limit));
   }
@@ -207,7 +246,7 @@ export function respond(state, method, target) {
   return errorResponse(404, 'not found');
 }
 
-function asset(files, folder, file) {
+function asset(files: FileMap, folder: string, file: string): ApiResponse {
   const path = papers.assetPath(files, folder, file);
   if (path === null) return errorResponse(404, 'no such asset');
   const data = files[path];
@@ -226,20 +265,20 @@ function asset(files, folder, file) {
  *   handle(method, target)  -> Promise<{status, headers, body}>
  *   refresh()               -> Promise<boolean>   true when the state was rebuilt
  */
-export function createService(snapshot) {
-  let state = null; // {files, manifest, index}
-  let loading = Promise.resolve();
+export function createService(snapshot: Snapshot): Service {
+  let state: ServiceState | null = null;
+  let loading: Promise<unknown> = Promise.resolve();
 
-  const sameSnapshot = (a, b) => (a?.commit ?? null) === (b?.commit ?? null) && (a?.syncedAt ?? null) === (b?.syncedAt ?? null);
+  const sameSnapshot = (a: Manifest | null, b: Manifest | null): boolean => (a?.commit ?? null) === (b?.commit ?? null) && (a?.syncedAt ?? null) === (b?.syncedAt ?? null);
 
-  async function load() {
+  async function load(): Promise<void> {
     // The files and the manifest are two reads: when a Sync switches between them, read again.
     for (let attempt = 0; ; attempt++) {
       const before = await snapshot.manifest();
       const files = await snapshot.files();
       const after = await snapshot.manifest();
       if (attempt >= 3 || sameSnapshot(before, after)) {
-        let index = null;
+        let index: SearchIndex | null = null;
         state = {
           files,
           manifest: after,
@@ -251,13 +290,13 @@ export function createService(snapshot) {
   }
 
   /** Run `fn` after every load started before. */
-  const queue = (fn) => {
+  const queue = <T>(fn: () => Promise<T>): Promise<T> => {
     const run = loading.then(fn);
     loading = run.catch(() => {});
     return run;
   };
 
-  const refresh = () =>
+  const refresh = (): Promise<boolean> =>
     queue(async () => {
       const m = await snapshot.manifest();
       if (state !== null && sameSnapshot(state.manifest, m)) return false;
@@ -270,7 +309,7 @@ export function createService(snapshot) {
     async handle(method, target) {
       try {
         if (state === null) await refresh();
-        return respond(state, method, target);
+        return respond(state as ServiceState, method, target); // set by `refresh` above, or it threw
       } catch (e) {
         return errorResponse(503, `The Snapshot cannot be read: ${e instanceof Error ? e.message : String(e)}`);
       }
