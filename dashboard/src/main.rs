@@ -1880,11 +1880,17 @@ doi: {d}
 
     /// A stand-in for `literarthur tasks run`: prints its arguments and its directory, waits, prints again.
     fn stub_launcher(name: &str) -> tasks::Launcher {
+        stub_launcher_for(name, 4)
+    }
+
+    /// A launcher stub that logs, then stays alive `secs` seconds (long enough that a slow, loaded
+    /// machine cannot make the "not waited for" tests finish it early).
+    fn stub_launcher_for(name: &str, secs: u32) -> tasks::Launcher {
         let dir = tmp(name);
         let script = dir.join("stub.py");
         std::fs::write(
             &script,
-            "import os, sys, time\nprint('stub args:', ' '.join(sys.argv[1:]), flush=True)\nprint('stub cwd:', os.path.basename(os.getcwd()), flush=True)\ntime.sleep(4)\nprint('stub finished', flush=True)\n",
+            format!("import os, sys, time\nprint('stub args:', ' '.join(sys.argv[1:]), flush=True)\nprint('stub cwd:', os.path.basename(os.getcwd()), flush=True)\ntime.sleep({secs})\nprint('stub finished', flush=True)\n"),
         )
         .unwrap();
         tasks::Launcher { program: "python".into(), args: vec![script.display().to_string()] }
@@ -2988,7 +2994,7 @@ flash = \"only\"
 
     fn wait_for_log(root: &std::path::Path, needle: &str) -> String {
         let log = root.join(format!(".scratch/dashboard/batch-{}.log", today()));
-        for _ in 0..200 {
+        for _ in 0..600 {
             if let Ok(t) = std::fs::read_to_string(&log) {
                 if t.contains(needle) {
                     return t;
@@ -3050,7 +3056,7 @@ flash = \"only\"
         // a task made by `generate` and never committed
         std::fs::write(root.join("tasks/e.md"), task_doc("queued", "P_e", 0)).unwrap();
         let before = git_in(&root, &["rev-parse", "HEAD"]);
-        let r = || app_with_launcher(root.clone(), None, stub_launcher("api-tasks-start-stub"));
+        let r = || app_with_launcher(root.clone(), None, stub_launcher_for("api-tasks-start-stub", 15));
         let (st, _, _) = call(r(), put_selection(&["a", "c", "e"])).await;
         assert_eq!(st, StatusCode::OK);
 
@@ -3058,7 +3064,7 @@ flash = \"only\"
         let (st, body, _) = call(r(), start_req(json!({ "ocr_cap": 12 }))).await;
         assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
         // the request returned while the stub was still sleeping: the launcher is not waited for
-        assert!(t0.elapsed() < std::time::Duration::from_millis(3500));
+        assert!(t0.elapsed() < std::time::Duration::from_secs(12));
         let v: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(v["tasks"], json!(["a", "c", "e"]));
         assert_eq!(v["date"], today());

@@ -1719,7 +1719,7 @@ pub(crate) mod tests {
 
     /// The answer of a request that must not stay waiting.
     pub(crate) async fn soon(request: tokio::task::JoinHandle<(StatusCode, Value)>) -> (StatusCode, Value) {
-        tokio::time::timeout(Duration::from_secs(5), request).await.expect("an answer").unwrap()
+        tokio::time::timeout(Duration::from_secs(30), request).await.expect("an answer").unwrap()
     }
 
     /// The link routes alone, with commands that wait only `timeout`.

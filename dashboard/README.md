@@ -653,6 +653,17 @@ a clone and after a change under `crates/`, before `npm run typecheck`, `npm run
 
 `cd web && npm run dev` serves Vite with `/api` proxied to port 7878.
 
+### JavaScript that stays
+
+The front end is TypeScript (`allowJs` is off in `web/tsconfig.json`). The tracked `.js`, `.mjs` and
+`.cjs` files are the two below, and no `.py` file is left:
+
+- `web/public/pdfjs/**`: the vendored pdf.js build, served as is.
+- `web/public-mobile/theme-init.js`: copied unbundled to the Mobile Dashboard root and loaded by a plain
+  `<script>` in `mobile.html` before the bundle, so the cached theme is applied before first paint (no
+  light flash). Bundled TypeScript loads too late for that, and the page's Content-Security-Policy
+  forbids inline scripts, so it stays a separate, untransformed file.
+
 ## Test
 
 ```bash
