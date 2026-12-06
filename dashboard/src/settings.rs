@@ -1,108 +1,18 @@
-//! Machine settings: `env/<MACHINE>/settings.toml`, one tracked file per desktop (ADR 0002).
-//!
-//! MACHINE is the computer name upper-cased (`COMPUTERNAME`, else `HOSTNAME`), the same rule
-//! as `tools/base/settings.py`. The file is read on every request, so an edit (from the
-//! Settings view or by hand) applies without a restart. Writing it never commits.
+//! Machine settings, server side. Reading, writing and the `Settings` type are the CLI crate's
+//! `literarthur_cli::settings` (`env/<MACHINE>/settings.toml`, ADR 0002), shared with the
+//! `literarthur settings` command; what is here is the validation the Settings view needs. The
+//! file is read on every request, so an edit (from the Settings view or by hand) applies without a
+//! restart. Writing it never commits.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use serde::{Deserialize, Serialize};
-
-pub const ENV_DIR: &str = "env";
-pub const FILE_NAME: &str = "settings.toml";
-pub const DEFAULT_INGEST_BUDGET: f64 = 3.0;
-pub const DEFAULT_PDFCRAFT: &str = r"C:\Program Files\ArtCraft\PdfCraft\pdfcraft.exe";
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct Settings {
-    /// The PDF store root.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pdf_store: Option<String>,
-    /// PdfCraft's desktop executable.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pdfcraft_exe: Option<String>,
-    /// The Tasks view's OCR page cap pre-fill.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub default_ocr_cap: Option<u32>,
-    /// US dollars an Ingest run's agent may spend per PDF (`ingest.py run --budget`); absent: 3.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ingest_budget_usd: Option<f64>,
-    /// The Dashboard colour theme: "system" | "light" | "dark"; absent means "system".
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub theme: Option<String>,
-    /// Extra PDF viewers for the paper view's "Open with" menu, besides PdfCraft and the system default.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub viewers: Vec<Viewer>,
-    /// The "Open with" entry used last: "pdfcraft", "system" or a viewer's name.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_viewer: Option<String>,
-    /// The Contact e-mail sent to Crossref as `mailto` for its free Polite pool (ADR 0006); not a secret.
-    /// `CROSSREF_MAILTO` overrides it (read by tools/base/crossref.py).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub crossref_mailto: Option<String>,
-}
-
-/// A PDF viewer the user added: shown under `name`, started as `exe <pdf>`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct Viewer {
-    pub name: String,
-    pub exe: String,
-}
-
-/// The built-in "Open with" entries; a user viewer may not take these names.
-pub const PDFCRAFT: &str = "pdfcraft";
-pub const SYSTEM: &str = "system";
-
-/// The accepted values of `theme`.
-pub const THEMES: [&str; 3] = ["system", "light", "dark"];
-
-impl Settings {
-    /// A set string field, trimmed; None when missing or blank.
-    fn text(v: &Option<String>) -> Option<&str> {
-        v.as_deref().map(str::trim).filter(|s| !s.is_empty())
-    }
-    pub fn pdf_store(&self) -> Option<PathBuf> {
-        Self::text(&self.pdf_store).map(PathBuf::from)
-    }
-    pub fn pdfcraft_exe(&self) -> Option<PathBuf> {
-        Self::text(&self.pdfcraft_exe).map(PathBuf::from)
-    }
-    pub fn theme(&self) -> Option<&str> {
-        Self::text(&self.theme)
-    }
-    pub fn ingest_budget(&self) -> f64 {
-        self.ingest_budget_usd.filter(|b| *b > 0.0).unwrap_or(DEFAULT_INGEST_BUDGET)
-    }
-    pub fn last_viewer(&self) -> Option<&str> {
-        Self::text(&self.last_viewer)
-    }
-    pub fn crossref_mailto(&self) -> Option<&str> {
-        Self::text(&self.crossref_mailto)
-    }
-}
-
-pub fn machine_name() -> String {
-    std::env::var("COMPUTERNAME")
-        .or_else(|_| std::env::var("HOSTNAME"))
-        .ok()
-        .map(|s| s.trim().to_uppercase())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "UNKNOWN".into())
-}
-
-pub fn path(root: &Path, machine: &str) -> PathBuf {
-    root.join(ENV_DIR).join(machine).join(FILE_NAME)
-}
-
-/// The settings; all fields None when the file does not exist.
-pub fn load(root: &Path, machine: &str) -> Result<Settings, String> {
-    let p = path(root, machine);
-    match std::fs::read_to_string(&p) {
-        Ok(text) => toml::from_str(&text).map_err(|e| format!("cannot read {}: {e}", p.display())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Settings::default()),
-        Err(e) => Err(format!("cannot read {}: {e}", p.display())),
-    }
-}
+pub use literarthur_cli::settings::{
+    load, machine_name, save, Settings, DEFAULT_INGEST_BUDGET, DEFAULT_PDFCRAFT, ENV_DIR, FILE_NAME, PDFCRAFT,
+    SYSTEM, THEMES,
+};
+// Only the tests build a `Viewer` or ask where the file is.
+#[cfg(test)]
+pub use literarthur_cli::settings::{path, Viewer};
 
 /// Problems with the values, as (field, message); empty when all set values are usable.
 pub fn validate(s: &Settings) -> Vec<(&'static str, String)> {
@@ -150,38 +60,100 @@ pub fn validate(s: &Settings) -> Vec<(&'static str, String)> {
     out
 }
 
-/// Write the settings (blank strings dropped), through a temporary file and a rename.
-pub fn save(root: &Path, machine: &str, s: &Settings) -> Result<(), String> {
-    let clean = Settings {
-        pdf_store: Settings::text(&s.pdf_store).map(String::from),
-        pdfcraft_exe: Settings::text(&s.pdfcraft_exe).map(String::from),
-        default_ocr_cap: s.default_ocr_cap,
-        ingest_budget_usd: s.ingest_budget_usd,
-        theme: Settings::text(&s.theme).map(String::from),
-        viewers: s
-            .viewers
-            .iter()
-            .map(|v| Viewer { name: v.name.trim().into(), exe: v.exe.trim().into() })
-            .filter(|v| !v.name.is_empty() || !v.exe.is_empty())
-            .collect(),
-        last_viewer: Settings::text(&s.last_viewer).map(String::from),
-        crossref_mailto: Settings::text(&s.crossref_mailto).map(String::from),
-    };
-    let p = path(root, machine);
-    let dir = p.parent().expect("settings path has a parent");
-    std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    let body = toml::to_string(&clean).map_err(|e| e.to_string())?;
-    let text = format!(
-        "# Machine settings of {machine} (ADR 0002). Edited by the dashboard's Settings view.\n{body}"
-    );
-    let tmp = dir.join(format!(".{FILE_NAME}.tmp"));
-    std::fs::write(&tmp, text).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, &p).map_err(|e| format!("cannot write {}: {e}", p.display()))
+// ---- External services (Settings view): API keys, Crossref, OpenAlex (`literarthur_cli`) ----
+
+/// A transport for one request handler. The reqwest client is built and dropped in the blocking
+/// thread that uses it (a blocking client must not be dropped inside the async runtime).
+pub type NetFactory = fn() -> std::sync::Arc<dyn literarthur_cli::net::Transport>;
+
+/// The API keys the server reads and writes: the OS keyring and the process environment.
+#[cfg(not(test))]
+pub fn keys(_root: &Path) -> literarthur_cli::apikeys::Keys {
+    literarthur_cli::apikeys::Keys::system()
+}
+
+/// In tests: a keyring file under the root and no environment, so no test touches the real keyring
+/// or reads the developer's keys.
+#[cfg(test)]
+pub fn keys(root: &Path) -> literarthur_cli::apikeys::Keys {
+    let vault = literarthur_cli::apikeys::FileVault::new(root.join(".scratch").join("test-keyring.json"));
+    literarthur_cli::apikeys::Keys::new(std::sync::Arc::new(vault), std::sync::Arc::new(|_| None))
+}
+
+#[cfg(not(test))]
+fn https() -> std::sync::Arc<dyn literarthur_cli::net::Transport> {
+    std::sync::Arc::new(literarthur_cli::net::Https::new())
+}
+
+/// The network of this build: HTTPS, or in tests canned answers (never the network).
+#[cfg(not(test))]
+pub const NET: NetFactory = https;
+#[cfg(test)]
+pub const NET: NetFactory = test_net::factory;
+
+#[cfg(test)]
+pub mod test_net {
+    use literarthur_cli::net::{Request, Response, Transport};
+    use std::sync::Arc;
+
+    /// Crossref's `/works?rows=0` answers from the pool the request asks for (plus with the key
+    /// header, polite with a mailto, else public); OpenAlex answers a key with its budget and an
+    /// unauthenticated request with the shared one. The work of the fixture's DOI
+    /// `10.0000/fixture.2099.001` (author Alice Testauthor) is on both services; any other DOI is
+    /// a 404.
+    pub struct Canned;
+
+    pub fn factory() -> Arc<dyn Transport> {
+        Arc::new(Canned)
+    }
+
+    impl Transport for Canned {
+        fn get(&self, request: &Request, _timeout: std::time::Duration) -> Result<Response, String> {
+            let header = |k: &str, v: &str| (k.to_string(), v.to_string());
+            let url = &request.url;
+            let ok = |headers: Vec<(String, String)>, body: &str| Response { status: 200, reason: "OK".into(), headers, body: body.into() };
+            if url.starts_with("https://api.crossref.org/works?rows=0") {
+                let pool = if request.headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("crossref-api-key")) {
+                    "plus"
+                } else if url.contains("mailto=") {
+                    "polite-list"
+                } else {
+                    "public-list"
+                };
+                return Ok(ok(vec![header("x-api-pool", pool)], "{}"));
+            }
+            if url.starts_with("https://api.openalex.org/rate-limit?api_key=") {
+                let body = r#"{"rate_limit": {"daily_budget_usd": 1, "daily_remaining_usd": 0.5, "resets_at": "2026-12-07T00:00:00Z"}}"#;
+                return Ok(ok(vec![], body));
+            }
+            let not_found = || Response { status: 404, reason: "Not Found".into(), headers: vec![], body: "{}".into() };
+            if let Some(doi) = url.strip_prefix("https://api.openalex.org/works/doi:") {
+                if !doi.starts_with("10.0000/fixture.2099.001") {
+                    return Ok(not_found());
+                }
+                let body = r#"{"authorships": [{"author": {"display_name": "Alice Testauthor", "orcid": "https://orcid.org/0000-0002-1825-0097"},
+                    "institutions": [{"display_name": "Univ.  Test", "country_code": "FR"}]}]}"#;
+                return Ok(ok(vec![], body));
+            }
+            if let Some(doi) = url.strip_prefix("https://api.crossref.org/works/10.") {
+                if !doi.starts_with("0000/fixture.2099.001") {
+                    return Ok(not_found());
+                }
+                let body = r#"{"message": {"author": [{"family": "Testauthor", "given": "Alice", "ORCID": "http://orcid.org/0000-0002-1825-0097"}]}}"#;
+                return Ok(ok(vec![], body));
+            }
+            if url.starts_with("https://api.openalex.org/works?") {
+                return Ok(ok(vec![header("X-RateLimit-Limit-USD", "0.1"), header("X-RateLimit-Remaining-USD", "0.05")], "{}"));
+            }
+            Err(format!("no canned answer for {url}"))
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("literarthur-settings-{name}-{}", std::process::id()));

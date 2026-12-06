@@ -1,13 +1,17 @@
-//! Golden JSON of the read endpoints, shared with the offline JS core.
+//! Golden JSON of the read endpoints, shared with the offline wasm core.
 //!
-//! The mobile dashboard (`web/src/mobile/core/`) answers the same read requests from a
+//! The mobile dashboard (the wasm core, `crates/wasm`) answers the same read requests from a
 //! snapshot of the base. This test asks the real router for each case below on
 //! `tests/fixture` plus `web/test/fixture-extra` (files the fixture does not hold: math,
 //! unicode, broken cards, more issues, citations, tags.toml, authors.toml and library.bib,
 //! which replace the fixture's) and compares the response with
-//! `web/test/golden/<case>.json`; `web/test/core.test.js` checks the same files against
-//! the JS core. A difference fails this test: either the server changed (regenerate and
-//! review the diff, and port the change to the JS core) or the golden file was edited.
+//! `web/test/golden/<case>.json`; `web/test/core.test.ts` checks the same files against
+//! the wasm core (`crates/wasm`), and `web/test/api.test.ts` through the service. A difference fails
+//! this test: either the server changed (regenerate and review the diff, and the Core crate answers
+//! the new way in the wasm tests too) or the golden file was edited.
+//!
+//! The server answers these reads through the Core crate (`crates/core`) on a `DiskSource`;
+//! `source.rs` checks that the core answers the same from an in-memory copy of this corpus.
 //!
 //! Regenerate with `GOLDEN_UPDATE=1 cargo test golden`.
 //!
@@ -130,7 +134,9 @@ fn cases() -> Vec<(String, String)> {
         add(name, uri);
     }
 
-    // tags.toml and authors.toml of fixture-extra (escapes, skipped names, unused entries); the
+    // tags.toml and authors.toml of fixture-extra (escapes, skipped names, unused entries), and
+    // the author rule of papers/.authorrules (an `authors:` list with no closing `]` is a list; a
+    // card's `Lukasz K.` takes no full name from the bib's `Łukasz`, which NFKD does not split); the
     // paper cases above carry the citations (fixture-extra references.md and references.bib).
     add("tags", "/api/tags".into());
     add("authors", "/api/authors".into());
@@ -172,7 +178,7 @@ fn golden_dir() -> PathBuf {
 }
 
 /// `tests/fixture` with `web/test/fixture-extra` laid over it, in a temp directory.
-fn corpus() -> PathBuf {
+pub(crate) fn corpus() -> PathBuf {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     // one directory per call: the two tests of this module run in parallel
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -250,7 +256,7 @@ fn clip(v: &Value) -> String {
     v.to_string().chars().take(600).collect()
 }
 
-/// The cases must keep covering what the JS core has to match (a stale case list would
+/// The cases must keep covering what the wasm core has to match (a stale case list would
 /// let both sides pass while testing nothing).
 #[tokio::test]
 async fn the_cases_cover_hits_misses_and_errors() {

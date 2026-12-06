@@ -1,0 +1,609 @@
+//! The DTOs of the server's own answers, and the one entry point that writes the TypeScript the
+//! views read: `web/src/generated/api.d.ts`.
+//!
+//! The Core crate (`crates/core`) holds the DTOs of the read side (papers, issues, tags, authors,
+//! search, and the composites in `api.rs`); the structs of the write side (`authors::AuthorsWritten`,
+//! `tasks::Task`, `settings::Settings`, ...) stay in their modules. What is here is every answer
+//! the handlers used to assemble with `json!`: they build one of these structs instead, so the
+//! generated type and the bytes sent come from the same declaration.
+//!
+//! Each struct derives `tsify::Tsify` in the test build only (`cfg_attr(test, ...)`): the
+//! shipped binary carries none of the TypeScript machinery. [`declarations`] lists every exported
+//! type; `GENERATE_API_TYPES=1 cargo test -p literarthur-dashboard generated_api_types` rewrites
+//! the file, and the same test fails when the committed file differs from a fresh generation.
+
+use std::collections::BTreeMap;
+
+use axum::Json;
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::authors::MergePreview;
+use crate::settings::Settings;
+use crate::tasks::{Generated, LogTail, Task, TaskError};
+use literarthur_core::issues::Issue;
+
+/// An answer as the Dashboard has always written it: through a `serde_json::Value`, whose maps sort
+/// their keys. The handlers that built their answer with `json!` sorted every nested object too, so
+/// the wire bytes stay identical when the answer becomes a typed struct.
+pub fn sorted<T: Serialize>(answer: &T) -> Json<Value> {
+    Json(serde_json::to_value(answer).expect("a DTO serialises to JSON"))
+}
+
+// ---- Confirm previews: what the panel shows of a request, one struct per action ----
+// `confirm.rs` builds each through `to_value`, so a preview stays the sorted `Value` that
+// `json!` made (the request's `differences` compare it, and the answer carries it).
+
+/// The issue a Ruling or Mark done request shows.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct IssuePreview {
+    pub body: String,
+    pub decision: Option<String>,
+    pub id: String,
+    pub paper: String,
+    pub severity: String,
+    pub status: String,
+    pub title: String,
+}
+
+/// A changed file of a Publish preview.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct PublishFile {
+    /// `added`, `changed` or `deleted`.
+    pub change: String,
+    pub path: String,
+}
+
+/// Preview of `publish`.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct PublishPreview {
+    pub ahead: usize,
+    pub branch: String,
+    pub files: Vec<PublishFile>,
+    pub message: Option<String>,
+    pub subject: Option<String>,
+}
+
+/// A PDF of an Ingest preview.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct IngestPdf {
+    pub bytes: u64,
+    /// `paper` or `si`.
+    pub kind: String,
+    pub pdf: String,
+    /// The paper folder of a supplement.
+    pub target: Option<String>,
+}
+
+/// Preview of `ingest`.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub struct IngestPreview {
+    pub budget: f64,
+    pub budget_total: f64,
+    pub pdfs: Vec<IngestPdf>,
+}
+
+/// Preview of `batch`.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct BatchPreview {
+    pub branch: String,
+    pub from: String,
+    pub head: String,
+    pub ocr_cap: u32,
+    pub ocr_pages: u64,
+    pub ocr_pages_total: u64,
+    pub tasks: Vec<crate::tasks::BatchTask>,
+}
+
+/// Preview of `ruling`.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct RulingPreview {
+    pub draft: String,
+    pub issue: IssuePreview,
+}
+
+/// Preview of `done`.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct DonePreview {
+    pub issue: IssuePreview,
+}
+
+/// Preview of `tag_rename`.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct TagRenamePreview {
+    pub cards: Vec<literarthur_core::tags::CardRef>,
+    pub name: String,
+    pub tag: String,
+}
+
+/// Preview of `tag_remove`.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct TagRemovePreview {
+    pub cards: Vec<literarthur_core::tags::CardRef>,
+    pub tag: String,
+}
+
+/// Preview of `author_rename`; `merge` is set when the new name exists.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct AuthorRenamePreview {
+    pub author: String,
+    pub cards: Vec<literarthur_core::tags::CardRef>,
+    pub merge: Option<MergePreview>,
+    pub name: String,
+}
+
+/// The `Value` of a preview, as `json!` made it (keys sorted).
+pub fn to_value<T: Serialize>(preview: &T) -> Value {
+    serde_json::to_value(preview).expect("a DTO serialises to JSON")
+}
+
+/// `GET /api/health`.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct Health {
+    pub root: String,
+    pub status: String,
+}
+
+/// A PDF of an upload that was refused, or saved but not recorded.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct UploadError {
+    pub error: String,
+    pub name: String,
+}
+
+/// `POST /api/ingest/upload`: each file is saved or refused on its own.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct UploadAnswer {
+    pub errors: Vec<UploadError>,
+    /// The saved files, relative to the repository root.
+    pub saved: Vec<String>,
+}
+
+/// `POST /api/ingest/remove`: the Loose PDF sent to the Recycle Bin.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct PdfRemoved {
+    pub removed: String,
+}
+
+/// `POST /api/papers/<folder>/open`: the PDF handed to a viewer.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct PdfOpened {
+    pub label: String,
+    /// The PDF's file name.
+    pub opened: Option<String>,
+    pub viewer: String,
+}
+
+/// `POST /api/papers/<folder>/reveal`: the paper folder shown in the file manager.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct FolderOpened {
+    pub opened: String,
+}
+
+/// `GET /api/publish`: what Publish would do, and whether a run or a Batch is live.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct PublishStatus {
+    pub ahead: usize,
+    pub branch: String,
+    pub busy: bool,
+    pub files: usize,
+}
+
+/// An entry of the "Open with" menu.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct ViewerChoice {
+    pub available: bool,
+    pub id: String,
+    pub label: String,
+}
+
+/// `GET /api/viewers`.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct ViewerList {
+    pub last: String,
+    pub viewers: Vec<ViewerChoice>,
+}
+
+/// `GET /api/tasks`.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct TaskListing {
+    pub errors: Vec<TaskError>,
+    pub selection: Vec<String>,
+    pub tasks: Vec<Task>,
+}
+
+/// `PUT /api/tasks/selection`: the Selection as saved.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct SelectionSaved {
+    pub selection: Vec<String>,
+}
+
+/// `POST /api/issues/<id>/task` and `POST /api/tasks/from-issues`.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct GeneratedTasks {
+    pub results: Vec<Generated>,
+}
+
+/// `GET /api/tasks/log`: the newest batch log, or `null` when no batch was started from here.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct BatchLog {
+    pub log: Option<LogTail>,
+}
+
+/// `POST /api/issues/<id>/ruling` and `/done`: the issue as written.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct IssueWritten {
+    pub issue: Issue,
+}
+
+/// `GET /api/settings` and `PUT /api/settings`; a refused save (422) adds `error`.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct SettingsView {
+    pub default_pdfcraft: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub file: String,
+    pub machine: String,
+    /// Field name -> why its value is unusable.
+    pub problems: BTreeMap<String, String>,
+    pub settings: Settings,
+}
+
+/// A refused card or author write (400 or 422): one problem per field.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct FieldProblems {
+    pub error: String,
+    /// Field name -> what is wrong with it.
+    pub problems: BTreeMap<String, String>,
+}
+
+/// The 409 of a rename onto an existing author: the merge it would be.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct MergeRefused {
+    pub error: String,
+    pub merge: MergePreview,
+}
+
+#[cfg(test)]
+mod typegen {
+    use std::path::PathBuf;
+
+    use tsify::Tsify;
+
+    /// The generated file, relative to the crate (`dashboard/`).
+    const FILE: &str = "web/src/generated/api.d.ts";
+
+    const HEADER: &str = "// Generated by `cargo test -p literarthur-dashboard generated_api_types` (dashboard/src/dto.rs).
+// Do not edit: regenerate with `GENERATE_API_TYPES=1 cargo test -p literarthur-dashboard generated_api_types`.
+// The only Rust/TypeScript boundary of the Dashboard: the DTOs of `/api` (crates/core and src/dto.rs).
+";
+
+    /// Every exported type, in the order of the file: the Core crate's, then the server's.
+    fn declarations() -> Vec<&'static str> {
+        use literarthur_core::{api, authors, citations, issues, papers, search, tags};
+        vec![
+            // read side (crates/core)
+            <papers::Paper as Tsify>::DECL,
+            <papers::CardError as Tsify>::DECL,
+            <papers::Library as Tsify>::DECL,
+            <papers::Detail as Tsify>::DECL,
+            <citations::Cite as Tsify>::DECL,
+            <citations::CitedBy as Tsify>::DECL,
+            <citations::Citations as Tsify>::DECL,
+            <search::Kind as Tsify>::DECL,
+            <search::Hit as Tsify>::DECL,
+            <search::SearchResult as Tsify>::DECL,
+            <issues::Issue as Tsify>::DECL,
+            <issues::IssueTask as Tsify>::DECL,
+            <issues::IssueError as Tsify>::DECL,
+            <issues::IssueList as Tsify>::DECL,
+            <issues::Context as Tsify>::DECL,
+            <tags::CardRef as Tsify>::DECL,
+            <tags::TagInfo as Tsify>::DECL,
+            <authors::PaperRef as Tsify>::DECL,
+            <authors::AuthorInfo as Tsify>::DECL,
+            <api::TagList as Tsify>::DECL,
+            <api::AuthorList as Tsify>::DECL,
+            <api::IssueDetail as Tsify>::DECL,
+            <api::PageText as Tsify>::DECL,
+            <api::FullText as Tsify>::DECL,
+            <api::ApiError as Tsify>::DECL,
+            // write side and the rest (this crate)
+            <crate::authors::MergeField as Tsify>::DECL,
+            <crate::authors::MergePreview as Tsify>::DECL,
+            <crate::authors::AuthorsWritten as Tsify>::DECL,
+            <crate::tags::TagsWritten as Tsify>::DECL,
+            <crate::cardmeta::CardMeta as Tsify>::DECL,
+            <crate::cardmeta::CardSaved as Tsify>::DECL,
+            <crate::tasks::Task as Tsify>::DECL,
+            <crate::tasks::TaskError as Tsify>::DECL,
+            <crate::tasks::Generated as Tsify>::DECL,
+            <crate::tasks::BatchStarted as Tsify>::DECL,
+            <crate::tasks::LogTail as Tsify>::DECL,
+            <crate::publish::Published as Tsify>::DECL,
+            <crate::ingest::IngestStarted as Tsify>::DECL,
+            <crate::settings::Viewer as Tsify>::DECL,
+            <crate::settings::Settings as Tsify>::DECL,
+            <super::IssuePreview as Tsify>::DECL,
+            <super::PublishFile as Tsify>::DECL,
+            <super::PublishPreview as Tsify>::DECL,
+            <super::IngestPdf as Tsify>::DECL,
+            <super::IngestPreview as Tsify>::DECL,
+            <crate::tasks::BatchTask as Tsify>::DECL,
+            <super::BatchPreview as Tsify>::DECL,
+            <super::RulingPreview as Tsify>::DECL,
+            <super::DonePreview as Tsify>::DECL,
+            <super::TagRenamePreview as Tsify>::DECL,
+            <super::TagRemovePreview as Tsify>::DECL,
+            <super::AuthorRenamePreview as Tsify>::DECL,
+            <crate::link::Outcome as Tsify>::DECL,
+            <crate::link::Activity as Tsify>::DECL,
+            <crate::link::Change as Tsify>::DECL,
+            <crate::link::ConfirmState as Tsify>::DECL,
+            <crate::link::Confirm as Tsify>::DECL,
+            <crate::link::ConfirmSummary as Tsify>::DECL,
+            <crate::link::TabInfo as Tsify>::DECL,
+            <crate::link::Status as Tsify>::DECL,
+            <super::Health as Tsify>::DECL,
+            <super::UploadError as Tsify>::DECL,
+            <super::UploadAnswer as Tsify>::DECL,
+            <super::PdfRemoved as Tsify>::DECL,
+            <super::PdfOpened as Tsify>::DECL,
+            <super::FolderOpened as Tsify>::DECL,
+            <super::PublishStatus as Tsify>::DECL,
+            <super::ViewerChoice as Tsify>::DECL,
+            <super::ViewerList as Tsify>::DECL,
+            <super::TaskListing as Tsify>::DECL,
+            <super::SelectionSaved as Tsify>::DECL,
+            <super::GeneratedTasks as Tsify>::DECL,
+            <super::BatchLog as Tsify>::DECL,
+            <super::IssueWritten as Tsify>::DECL,
+            <super::SettingsView as Tsify>::DECL,
+            <super::FieldProblems as Tsify>::DECL,
+            <super::MergeRefused as Tsify>::DECL,
+        ]
+    }
+
+    /// The text of the generated file: LF line ends on every machine (`.gitattributes` says `eol=lf`).
+    fn generated() -> String {
+        let mut out = String::from(HEADER);
+        for decl in declarations() {
+            out.push('\n');
+            out.push_str(&decl.replace("\r\n", "\n"));
+            out.push('\n');
+        }
+        out
+    }
+
+    #[test]
+    fn generated_api_types_are_current() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(FILE);
+        let fresh = generated();
+        if std::env::var("GENERATE_API_TYPES").is_ok_and(|v| !v.is_empty() && v != "0") {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, &fresh).unwrap();
+            return;
+        }
+        let committed = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("{}: {e}; run with GENERATE_API_TYPES=1", path.display()))
+            .replace("\r\n", "\n");
+        assert!(
+            committed == fresh,
+            "{FILE} is stale: regenerate it with `GENERATE_API_TYPES=1 cargo test -p literarthur-dashboard generated_api_types` and commit it"
+        );
+    }
+
+    /// Two types with one name would be one declaration in the file (and a TypeScript error).
+    #[test]
+    fn every_type_is_declared_once() {
+        let mut names = Vec::new();
+        for decl in declarations() {
+            for line in decl.lines() {
+                for kind in ["export interface ", "export type "] {
+                    if let Some(rest) = line.strip_prefix(kind) {
+                        names.push(
+                            rest.split(|c: char| !c.is_alphanumeric())
+                                .next()
+                                .unwrap_or("")
+                                .to_string(),
+                        );
+                    }
+                }
+            }
+        }
+        let all = names.len();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), all, "a type name is declared twice: {names:?}");
+        assert!(names.iter().all(|n| !n.is_empty()));
+    }
+}
+
+/// A preview built from its struct is the very `Value` (so the very bytes) the old `json!`
+/// made: the request's `differences` and the answer both carry it.
+#[cfg(test)]
+mod preview_bytes {
+    use super::*;
+    use crate::authors::{MergeField, MergePreview};
+    use literarthur_core::tags::CardRef;
+    use serde_json::json;
+
+    fn card() -> CardRef {
+        CardRef {
+            key: "A_2024".into(),
+            folder: "2024_A_x".into(),
+        }
+    }
+
+    fn issue() -> IssuePreview {
+        IssuePreview {
+            body: "b".into(),
+            decision: None,
+            id: "0001".into(),
+            paper: "A_2024".into(),
+            severity: "minor".into(),
+            status: "open".into(),
+            title: "t".into(),
+        }
+    }
+
+    fn old_issue() -> Value {
+        json!({
+            "id": "0001", "title": "t", "status": "open", "paper": "A_2024",
+            "severity": "minor", "body": "b", "decision": null,
+        })
+    }
+
+    #[test]
+    fn merge_preview_is_byte_identical_to_json() {
+        let merge = MergePreview {
+            from: "Doe J.".into(),
+            into: "Doe John".into(),
+            can_merge: true,
+            conflicts: vec![],
+            fields: vec![MergeField {
+                field: "orcid".into(),
+                from: "".into(),
+                into: "x".into(),
+                result: "x".into(),
+            }],
+            cards: vec![card()],
+        };
+        let old = json!({
+            "author": "Doe J.",
+            "name": "Doe John",
+            "merge": {
+                "from": "Doe J.", "into": "Doe John", "can_merge": true, "conflicts": [],
+                "fields": [{ "field": "orcid", "from": "", "into": "x", "result": "x" }],
+                "cards": [{ "key": "A_2024", "folder": "2024_A_x" }],
+            },
+            "cards": [{ "key": "A_2024", "folder": "2024_A_x" }],
+        });
+        let new = to_value(&AuthorRenamePreview {
+            author: "Doe J.".into(),
+            cards: vec![card()],
+            merge: Some(merge),
+            name: "Doe John".into(),
+        });
+        assert_eq!(
+            serde_json::to_string(&new).unwrap(),
+            serde_json::to_string(&old).unwrap()
+        );
+        let plain = to_value(&AuthorRenamePreview {
+            author: "a".into(),
+            cards: vec![],
+            merge: None,
+            name: "b".into(),
+        });
+        let old = json!({ "author": "a", "name": "b", "merge": null, "cards": [] });
+        assert_eq!(
+            serde_json::to_string(&plain).unwrap(),
+            serde_json::to_string(&old).unwrap()
+        );
+    }
+
+    #[test]
+    fn ruling_and_done_previews_are_byte_identical_to_json() {
+        let new = to_value(&RulingPreview {
+            draft: "d".into(),
+            issue: issue(),
+        });
+        let old = json!({ "issue": old_issue(), "draft": "d" });
+        assert_eq!(
+            serde_json::to_string(&new).unwrap(),
+            serde_json::to_string(&old).unwrap()
+        );
+        let new = to_value(&DonePreview { issue: issue() });
+        let old = json!({ "issue": old_issue() });
+        assert_eq!(
+            serde_json::to_string(&new).unwrap(),
+            serde_json::to_string(&old).unwrap()
+        );
+    }
+
+    #[test]
+    fn the_other_previews_are_byte_identical_to_json() {
+        let same = |new: Value, old: Value| {
+            assert_eq!(
+                serde_json::to_string(&new).unwrap(),
+                serde_json::to_string(&old).unwrap()
+            )
+        };
+        same(
+            to_value(&TagRenamePreview {
+                cards: vec![card()],
+                name: "n".into(),
+                tag: "t".into(),
+            }),
+            json!({ "tag": "t", "name": "n", "cards": [{ "key": "A_2024", "folder": "2024_A_x" }] }),
+        );
+        same(
+            to_value(&TagRemovePreview {
+                cards: vec![],
+                tag: "t".into(),
+            }),
+            json!({ "tag": "t", "cards": [] }),
+        );
+        same(
+            to_value(&PublishPreview {
+                ahead: 2,
+                branch: "main".into(),
+                files: vec![PublishFile {
+                    change: "added".into(),
+                    path: "p".into(),
+                }],
+                message: Some("s\nbody".into()),
+                subject: Some("s".into()),
+            }),
+            json!({
+                "branch": "main", "ahead": 2, "subject": "s", "message": "s\nbody",
+                "files": [{ "path": "p", "change": "added" }],
+            }),
+        );
+        same(
+            to_value(&IngestPreview {
+                budget: 0.5,
+                budget_total: 1.0,
+                pdfs: vec![IngestPdf {
+                    bytes: 9,
+                    kind: "si".into(),
+                    pdf: "a.pdf".into(),
+                    target: Some("f".into()),
+                }],
+            }),
+            json!({
+                "pdfs": [{ "pdf": "a.pdf", "kind": "si", "target": "f", "bytes": 9 }],
+                "budget": 0.5, "budgetTotal": 1.0,
+            }),
+        );
+    }
+}

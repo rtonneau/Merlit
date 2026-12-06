@@ -4,7 +4,9 @@
 # Run by literarthur-mobile.service (every 15 minutes, from literarthur-mobile.timer); its
 # output goes to the journal (`journalctl -u literarthur-mobile`). By hand:
 #
-#   rebuild.sh            fetch, fast-forward main, build only when dashboard/web/ changed
+#   rebuild.sh            fetch, fast-forward main, build only when the app's sources changed:
+#                         dashboard/web/, or the Rust of its wasm read core (crates/, Cargo.toml,
+#                         Cargo.lock)
 #   rebuild.sh --force    build even when nothing changed
 #
 # Layout under LITERARTHUR_MOBILE_HOME (default ~/literarthur-mobile, set by pi-setup.sh):
@@ -28,7 +30,10 @@
 #   LITERARTHUR_MOBILE_HOME    the folder above (default ~/literarthur-mobile)
 #   LITERARTHUR_MOBILE_BRANCH  the branch to follow (default main)
 #   LITERARTHUR_MOBILE_BUILD   the build command, run by bash in repo/dashboard/web; it must write
-#                              dist-mobile/index.html (default: npm ci && npm run build:mobile)
+#                              dist-mobile/index.html (default: npm ci && npm run build:mobile, which
+#                              runs build:wasm first: cargo and wasm-bindgen from pi-setup.sh step 6)
+#   CARGO_HOME                 where rustup put cargo (default ~/.cargo); its bin/ is put first on
+#                              PATH, since the service's PATH has only the system folders
 #   LITERARTHUR_MOBILE_KEEP    how many releases to keep (default 3, at least 2)
 #   LITERARTHUR_MOBILE_LINK    `symlink` (default) or `pointer`: for test-rebuild.sh on systems
 #                              without symlinks, `current` is then a file holding the release path,
@@ -42,6 +47,9 @@ KEEP=${LITERARTHUR_MOBILE_KEEP:-3}
 LINK=${LITERARTHUR_MOBILE_LINK:-symlink}
 APP_DIR=dashboard/web
 OUT=dist-mobile
+# What the app is built from: a commit touching none of these is not rebuilt.
+SOURCES=("$APP_DIR" crates Cargo.toml Cargo.lock)
+export PATH=${CARGO_HOME:-$HOME/.cargo}/bin:$PATH
 
 REPO=$APP_HOME/repo
 RELEASES=$APP_HOME/releases
@@ -57,7 +65,7 @@ force=0
 for arg in "$@"; do
   case $arg in
     --force) force=1 ;;
-    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
     *) die "unknown argument: $arg (expected --force)" ;;
   esac
 done
@@ -121,8 +129,8 @@ if [ "$force" -eq 0 ] && [ -n "$cur" ] && [ -d "$APP_HOME/$cur" ] && [ -n "$last
     exit 0
   fi
   if git -C "$REPO" cat-file -e "$last^{commit}" 2>/dev/null \
-     && git -C "$REPO" diff --quiet "$last" "$head" -- "$APP_DIR"; then
-    log "no change under $APP_DIR/ since $last; nothing to build"
+     && git -C "$REPO" diff --quiet "$last" "$head" -- "${SOURCES[@]}"; then
+    log "no change under $APP_DIR/, crates/, Cargo.toml or Cargo.lock since $last; nothing to build"
     exit 0
   fi
 fi

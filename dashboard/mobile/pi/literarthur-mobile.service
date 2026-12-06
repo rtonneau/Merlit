@@ -1,4 +1,4 @@
-# Pulls main and rebuilds the Mobile Dashboard when dashboard/web/ changed (rebuild.sh).
+# Pulls main and rebuilds the Mobile Dashboard when dashboard/web/, crates/, Cargo.toml or Cargo.lock changed (rebuild.sh).
 # A template: pi-setup.sh replaces @USER@, @APP_HOME@ and @BRANCH@ and installs it as
 # /etc/systemd/system/literarthur-mobile.service. Started by literarthur-mobile.timer.
 # Logs: journalctl -u literarthur-mobile. Run now: sudo systemctl start literarthur-mobile.service

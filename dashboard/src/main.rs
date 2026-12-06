@@ -1,8 +1,7 @@
 mod authors;
 mod cardmeta;
-mod citations;
 mod confirm;
-mod frontmatter;
+mod dto;
 #[cfg(test)]
 mod golden;
 mod ingest;
@@ -12,7 +11,7 @@ mod papers;
 mod publish;
 mod search;
 mod settings;
-mod strip;
+mod source;
 mod tags;
 mod tasks;
 
@@ -32,6 +31,8 @@ use clap::Parser;
 use rust_embed::RustEmbed;
 use serde_json::{json, Value};
 
+use source::DiskSource;
+
 #[derive(RustEmbed)]
 #[folder = "web/dist"]
 struct Assets;
@@ -47,22 +48,22 @@ struct Args {
     root: Option<PathBuf>,
     /// Command Start runs from the repository root, split on white space; `--ocr-cap N --date D`
     /// is appended. Default: the CLI's launcher.
-    #[arg(long, default_value = "python tools/base/tasks.py run")]
+    #[arg(long, default_value = "literarthur tasks run")]
     launcher: String,
     /// Command "Add papers" runs from the repository root, split on white space; `run <status>
-    /// --budget B` is appended. Its program also runs scan.py. Default: the CLI's ingest launcher.
-    #[arg(long, default_value = "python tools/base/ingest.py")]
+    /// --budget B` is appended. Default: the CLI's ingest launcher (`literarthur ingest`).
+    #[arg(long, default_value = "literarthur ingest")]
     ingest_launcher: String,
     /// Command "Make task" and "Tasks from decided issues" run from the repository root, split on
     /// white space; `--issue issues/<id>.md` or `--issues` is appended. Default: the CLI's generator.
-    #[arg(long, default_value = "python tools/base/tasks.py generate")]
+    #[arg(long, default_value = "literarthur tasks generate")]
     generator: String,
 }
 
 /// The Ingest run launcher the tests' app uses (never started by them).
 #[cfg(test)]
 fn ingest_cli() -> tasks::Launcher {
-    tasks::Launcher { program: "python".into(), args: vec!["tools/base/ingest.py".into()] }
+    tasks::Launcher { program: "literarthur".into(), args: vec!["ingest".into()] }
 }
 
 #[derive(Clone)]
@@ -72,26 +73,28 @@ struct AppState {
     machine: Arc<String>,
     /// Full-text index of the base (kept current by a file watcher in `main`).
     search: Arc<search::SearchIndex>,
-    /// What Start runs (the CLI's `tasks.py run`; a stub in tests).
+    /// What Start runs (`literarthur tasks run`; a stub in tests).
     launcher: Arc<tasks::Launcher>,
     /// The launcher this server started last: a second Start is refused while it is alive.
     batch: Arc<tasks::BatchSlot>,
-    /// What "Make task" runs (the CLI's `tasks.py generate`; a stub in tests).
+    /// What "Make task" runs (`literarthur tasks generate`; a stub in tests).
     generator: Arc<tasks::Launcher>,
-    /// What "Add papers" runs (`python tools/base/ingest.py`; `run <status> --budget B` is appended).
+    /// What "Add papers" runs (`literarthur ingest`; `run <status> --budget B` is appended).
     ingest_launcher: Arc<tasks::Launcher>,
     /// The Ingest run launcher this server started last.
     ingest: Arc<tasks::BatchSlot>,
     /// Serialises ruling saves, card metadata saves, tag list and author edits and task Selection / Start.
     write_lock: Arc<Mutex<()>>,
-    /// `tools/base/build.py`, run after a card metadata save.
-    build_script: Arc<PathBuf>,
     /// How a Loose PDF is removed: the OS Recycle Bin (a folder under the temp directory in tests).
     remover: ingest::Remover,
+    /// The API keys (the OS keyring and the environment; a keyring file in tests).
+    keys: literarthur_cli::apikeys::Keys,
+    /// The network of the Settings view's tests (canned answers in tests).
+    net: settings::NetFactory,
 }
 
 fn error(status: StatusCode, msg: impl Into<String>) -> Response {
-    (status, Json(json!({ "error": msg.into() }))).into_response()
+    (status, dto::sorted(&literarthur_core::api::ApiError { error: msg.into() })).into_response()
 }
 
 /// Run `op` with the write lock held, in a blocking thread.
@@ -109,12 +112,12 @@ async fn locked(st: AppState, op: impl FnOnce(&AppState) -> Response + Send + 's
 }
 
 async fn health(State(st): State<AppState>) -> Json<Value> {
-    Json(json!({ "status": "ok", "root": st.root.display().to_string() }))
+    dto::sorted(&dto::Health { root: st.root.display().to_string(), status: "ok".into() })
 }
 
-async fn list_papers(State(st): State<AppState>) -> Json<papers::Library> {
+async fn list_papers(State(st): State<AppState>) -> Json<literarthur_core::papers::Library> {
     let root = st.root.clone();
-    let lib = tokio::task::spawn_blocking(move || papers::scan(&root))
+    let lib = tokio::task::spawn_blocking(move || literarthur_core::papers::scan(&DiskSource::new(&root)))
         .await
         .unwrap_or_default();
     Json(lib)
@@ -143,9 +146,9 @@ async fn search(
     }
 }
 
-async fn list_issues(State(st): State<AppState>) -> Json<issues::IssueList> {
+async fn list_issues(State(st): State<AppState>) -> Json<literarthur_core::issues::IssueList> {
     let root = st.root.clone();
-    let list = tokio::task::spawn_blocking(move || issues::list(&root))
+    let list = tokio::task::spawn_blocking(move || literarthur_core::issues::list(&DiskSource::new(&root)))
         .await
         .unwrap_or_default();
     Json(list)
@@ -155,15 +158,16 @@ async fn list_issues(State(st): State<AppState>) -> Json<issues::IssueList> {
 async fn get_issue(State(st): State<AppState>, UrlPath(id): UrlPath<String>) -> Response {
     let root = st.root.clone();
     let found = tokio::task::spawn_blocking(move || {
-        issues::get(&root, &id).map(|i| {
-            let ctx = issues::context(&root, &i);
+        let src = DiskSource::new(&root);
+        literarthur_core::issues::get(&src, &id).map(|i| {
+            let ctx = literarthur_core::issues::context(&src, &i);
             (i, ctx)
         })
     })
     .await
     .unwrap_or(None);
     match found {
-        Some((issue, context)) => Json(json!({ "issue": issue, "context": context })).into_response(),
+        Some((issue, context)) => dto::sorted(&literarthur_core::api::IssueDetail { context, issue }).into_response(),
         None => error(StatusCode::NOT_FOUND, "no such issue"),
     }
 }
@@ -176,7 +180,7 @@ struct Ruling {
 /// Save a ruling on an open issue (the write lock held: see `locked`).
 fn ruling_locked(st: &AppState, id: &str, text: &str, today: &str) -> Response {
     match issues::decide(&st.root, id, text, today) {
-        Ok(issue) => Json(json!({ "issue": issue })).into_response(),
+        Ok(issue) => dto::sorted(&dto::IssueWritten { issue }).into_response(),
         Err(issues::RulingError::NotFound) => error(StatusCode::NOT_FOUND, "no such issue"),
         Err(issues::RulingError::Invalid(m)) => error(StatusCode::UNPROCESSABLE_ENTITY, m),
         Err(issues::RulingError::Io(m)) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
@@ -195,7 +199,7 @@ async fn save_ruling(
 /// Mark a `decided` issue `done` (the write lock held: see `locked`).
 fn done_locked(st: &AppState, id: &str) -> Response {
     match issues::mark_done(&st.root, id) {
-        Ok(issue) => Json(json!({ "issue": issue })).into_response(),
+        Ok(issue) => dto::sorted(&dto::IssueWritten { issue }).into_response(),
         Err(issues::DoneError::NotFound) => error(StatusCode::NOT_FOUND, "no such issue"),
         Err(issues::DoneError::Conflict(m)) => error(StatusCode::CONFLICT, m),
         Err(issues::DoneError::Io(m)) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
@@ -232,19 +236,21 @@ async fn generate_tasks(st: AppState, args: Vec<String>) -> Response {
                 .collect::<Vec<_>>()
                 .join(", ");
             let note = if note.is_empty() { "no task made".to_string() } else { note };
-            link::noted(Json(json!({ "results": results })).into_response(), note)
+            link::noted(dto::sorted(&dto::GeneratedTasks { results }).into_response(), note)
         }
         Ok(Err(m)) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
 
-/// Make the task of one issue (`tasks.py generate --issue issues/<id>.md`).
+/// Make the task of one issue (`literarthur tasks generate --issue issues/<id>.md`).
 async fn make_issue_task(State(st): State<AppState>, UrlPath(id): UrlPath<String>) -> Response {
     let root = st.root.clone();
     let known = {
         let id = id.clone();
-        tokio::task::spawn_blocking(move || issues::exists(&root, &id)).await.unwrap_or(false)
+        tokio::task::spawn_blocking(move || literarthur_core::issues::exists(&DiskSource::new(&root), &id))
+            .await
+            .unwrap_or(false)
     };
     if !known {
         return error(StatusCode::NOT_FOUND, "no such issue");
@@ -252,7 +258,7 @@ async fn make_issue_task(State(st): State<AppState>, UrlPath(id): UrlPath<String
     generate_tasks(st, vec!["--issue".into(), format!("issues/{id}.md")]).await
 }
 
-/// Make the tasks of every decided issue (`tasks.py generate --issues`).
+/// Make the tasks of every decided issue (`literarthur tasks generate --issues`).
 async fn make_issue_tasks(State(st): State<AppState>) -> Response {
     generate_tasks(st, vec!["--issues".into()]).await
 }
@@ -263,7 +269,8 @@ async fn list_tasks(State(st): State<AppState>) -> Json<Value> {
     let (list, selection) = tokio::task::spawn_blocking(move || (tasks::list(&root), tasks::selection(&root)))
         .await
         .unwrap_or_default();
-    Json(json!({ "tasks": list.tasks, "errors": list.errors, "selection": selection }))}
+    dto::sorted(&dto::TaskListing { errors: list.errors, selection, tasks: list.tasks })
+}
 
 #[derive(serde::Deserialize)]
 struct SelectionBody {
@@ -281,7 +288,7 @@ async fn save_selection(State(st): State<AppState>, Json(body): Json<SelectionBo
     match res {
         Ok(Ok(selection)) => {
             let note = if selection.is_empty() { "nothing selected".to_string() } else { selection.join(", ") };
-            link::noted(Json(json!({ "selection": selection })).into_response(), note)
+            link::noted(dto::sorted(&dto::SelectionSaved { selection }).into_response(), note)
         }
         Ok(Err(tasks::SelectionError::Invalid(m))) => error(StatusCode::UNPROCESSABLE_ENTITY, m),
         Ok(Err(tasks::SelectionError::Io(m))) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
@@ -300,7 +307,7 @@ async fn publish_status(State(st): State<AppState>) -> Response {
     let root = st.root.clone();
     match tokio::task::spawn_blocking(move || publish::pending(&root)).await {
         Ok(Ok(p)) => {
-            Json(json!({ "branch": p.branch, "files": p.files, "ahead": p.ahead, "busy": busy })).into_response()
+            dto::sorted(&dto::PublishStatus { ahead: p.ahead, branch: p.branch, busy, files: p.files }).into_response()
         }
         Ok(Err(publish::PublishError::Invalid(m) | publish::PublishError::Conflict(m))) => {
             error(StatusCode::INTERNAL_SERVER_ERROR, m)
@@ -407,17 +414,17 @@ async fn ingest_scan(
                 }],
             })
         };
-        ingest::scan(&st.root, &st.ingest_launcher.program).map(|v| (v, expired))
+        let store = settings::load(&st.root, &st.machine).ok().and_then(|s| s.pdf_store());
+        (ingest::scan(&st.root, store.as_deref()), expired)
     })
     .await;
     match res {
-        Ok(Ok((mut v, expired))) => {
+        Ok((mut v, expired)) => {
             v["budget"] = json!(budget);
             v["expired"] = json!(expired.removed);
             v["expire_warnings"] = json!(expired.warnings);
             Json(v).into_response()
         }
-        Ok(Err(e)) => ingest_error(e),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
@@ -452,16 +459,19 @@ async fn ingest_upload(State(st): State<AppState>, mut form: Multipart) -> Respo
                 if let Err(ingest::IngestError::Invalid(m) | ingest::IngestError::Conflict(m) | ingest::IngestError::Io(m)) =
                     ingest::record_upload(&st.root, &rel, chrono::Local::now().naive_local())
                 {
-                    errors.push(json!({ "name": file_name, "error": format!("saved, but not recorded for the 30-day clean-up: {m}") }));
+                    errors.push(dto::UploadError {
+                        error: format!("saved, but not recorded for the 30-day clean-up: {m}"),
+                        name: file_name.clone(),
+                    });
                 }
                 saved.push(rel)
             }
             Err(ingest::IngestError::Invalid(m) | ingest::IngestError::Conflict(m) | ingest::IngestError::Io(m)) => {
-                errors.push(json!({ "name": file_name, "error": m }))
+                errors.push(dto::UploadError { error: m, name: file_name.clone() })
             }
         }
     }
-    Json(json!({ "saved": saved, "errors": errors })).into_response()
+    dto::sorted(&dto::UploadAnswer { errors, saved }).into_response()
 }
 
 #[derive(serde::Deserialize)]
@@ -480,7 +490,7 @@ async fn ingest_remove(State(st): State<AppState>, Json(body): Json<IngestRemove
     })
     .await;
     match res {
-        Ok(Ok(pdf)) => Json(json!({ "removed": pdf })).into_response(),
+        Ok(Ok(removed)) => dto::sorted(&dto::PdfRemoved { removed }).into_response(),
         Ok(Err(e)) => ingest_error(e),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
@@ -523,7 +533,7 @@ async fn batch_log(State(st): State<AppState>) -> Json<Value> {
     let log = tokio::task::spawn_blocking(move || tasks::latest_log(&root))
         .await
         .unwrap_or(None);
-    Json(json!({ "log": log }))
+    dto::sorted(&dto::BatchLog { log })
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -552,11 +562,7 @@ async fn save_paper_meta(
     let res = tokio::task::spawn_blocking(move || {
         let _guard = st2.write_lock.lock().unwrap_or_else(|e| e.into_inner());
         let live = ingest::is_live(&st2.root, &st2.ingest);
-        let builder = cardmeta::Builder {
-            python: st2.ingest_launcher.program.clone(),
-            script: st2.build_script.as_ref().clone(),
-        };
-        cardmeta::save(&st2.root, &folder, &body, &builder, live)
+        cardmeta::save(&st2.root, &folder, &body, &builder_of(&st2), live)
     })
     .await;
     match res {
@@ -570,9 +576,7 @@ async fn save_paper_meta(
         }
         Ok(Err(cardmeta::MetaError::NotFound)) => error(StatusCode::NOT_FOUND, "no such paper"),
         Ok(Err(cardmeta::MetaError::Invalid(p))) => {
-            let problems: serde_json::Map<String, Value> = p.into_iter().map(|(k, v)| (k, json!(v))).collect();
-            (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "error": "some fields are not valid", "problems": problems })))
-                .into_response()
+            (StatusCode::UNPROCESSABLE_ENTITY, field_problems(p)).into_response()
         }
         Ok(Err(cardmeta::MetaError::Conflict(m))) => error(StatusCode::CONFLICT, m),
         Ok(Err(cardmeta::MetaError::Failed(m))) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
@@ -583,10 +587,15 @@ async fn save_paper_meta(
 /// The Author entries of the base, each with its full name, paper count and papers.
 async fn list_authors(State(st): State<AppState>) -> Response {
     let root = st.root.clone();
-    match tokio::task::spawn_blocking(move || authors::list(&root)).await {
-        Ok(a) => Json(json!({ "authors": a })).into_response(),
+    match tokio::task::spawn_blocking(move || literarthur_core::authors::list(&DiskSource::new(&root))).await {
+        Ok(authors) => dto::sorted(&literarthur_core::api::AuthorList { authors }).into_response(),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
+}
+
+/// The 400 or 422 of a card or author write that has unusable fields: one problem per field.
+fn field_problems(problems: Vec<(String, String)>) -> Json<Value> {
+    dto::sorted(&dto::FieldProblems { error: "some fields are not valid".into(), problems: problems.into_iter().collect() })
 }
 
 /// The answer to a refused or failed authors write (or to the preview of one).
@@ -594,9 +603,7 @@ fn author_error(e: authors::AuthorError) -> Response {
     match e {
         authors::AuthorError::NotFound => error(StatusCode::NOT_FOUND, "no such author"),
         authors::AuthorError::Invalid(p) => {
-            let problems: serde_json::Map<String, Value> = p.into_iter().map(|(k, v)| (k, json!(v))).collect();
-            (StatusCode::BAD_REQUEST, Json(json!({ "error": "some fields are not valid", "problems": problems })))
-                .into_response()
+            (StatusCode::BAD_REQUEST, field_problems(p)).into_response()
         }
         authors::AuthorError::Conflict(m) => error(StatusCode::CONFLICT, m),
         authors::AuthorError::Merge(preview) => {
@@ -610,7 +617,7 @@ fn author_error(e: authors::AuthorError) -> Response {
                     preview.conflicts.iter().map(|c| c.field.as_str()).collect::<Vec<_>>().join(" and ")
                 )
             };
-            (StatusCode::CONFLICT, Json(json!({ "error": msg, "merge": preview }))).into_response()
+            (StatusCode::CONFLICT, dto::sorted(&dto::MergeRefused { error: msg, merge: *preview })).into_response()
         }
         authors::AuthorError::Unreadable(m) => error(StatusCode::UNPROCESSABLE_ENTITY, m),
         authors::AuthorError::Failed(m) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
@@ -620,7 +627,7 @@ fn author_error(e: authors::AuthorError) -> Response {
 /// Run one authors write (the write lock held: see `locked`) and answer with its outcome.
 fn author_locked(
     st: &AppState,
-    op: impl FnOnce(&Path, &cardmeta::Builder, bool) -> Result<authors::Written, authors::AuthorError>,
+    op: impl FnOnce(&Path, &cardmeta::Builder, bool) -> Result<authors::AuthorsWritten, authors::AuthorError>,
 ) -> Response {
     let live = ingest::is_live(&st.root, &st.ingest);
     match op(&st.root, &builder_of(st), live) {
@@ -632,13 +639,14 @@ fn author_locked(
 /// Run one authors write under the write lock, then answer with its outcome.
 async fn author_write(
     st: AppState,
-    op: impl FnOnce(&Path, &cardmeta::Builder, bool) -> Result<authors::Written, authors::AuthorError> + Send + 'static,
+    op: impl FnOnce(&Path, &cardmeta::Builder, bool) -> Result<authors::AuthorsWritten, authors::AuthorError> + Send + 'static,
 ) -> Response {
     locked(st, move |st| author_locked(st, op)).await
 }
 
+/// The rebuild of an edit: `literarthur build` in-process (a stand-in in some tests).
 fn builder_of(st: &AppState) -> cardmeta::Builder {
-    cardmeta::Builder { python: st.ingest_launcher.program.clone(), script: st.build_script.as_ref().clone() }
+    cardmeta::builder_for(&st.root)
 }
 
 /// Save an author's details; with a new `name` rename it (the cards using it are rewritten) or, onto an
@@ -666,7 +674,8 @@ struct FetchBody {
     author: Option<String>,
 }
 
-/// Run `authors.py fetch --json` (OpenAlex and Crossref; writes nothing) and return its JSON.
+/// The proposals of `literarthur authors fetch --json` (OpenAlex and Crossref; writes nothing),
+/// computed in-process with the server's keys and network.
 async fn fetch_authors(State(st): State<AppState>, body: axum::body::Bytes) -> Response {
     let body: FetchBody = if body.iter().all(u8::is_ascii_whitespace) {
         FetchBody::default()
@@ -679,12 +688,18 @@ async fn fetch_authors(State(st): State<AppState>, body: axum::body::Bytes) -> R
     let author = body.author.as_deref().map(str::trim).filter(|a| !a.is_empty()).map(str::to_string);
     let note = format!("{}, nothing written", author.as_deref().unwrap_or("all authors"));
     let res = tokio::task::spawn_blocking(move || {
-        let mut args: Vec<String> = vec!["fetch".into(), "--json".into(), "--root".into(), st.root.display().to_string()];
-        if let Some(a) = author {
-            args.extend(["--author".into(), a]);
-        }
-        let out = builder_of(&st).run_sibling("authors.py", &st.root, &args)?;
-        serde_json::from_str::<Value>(&out).map_err(|e| format!("authors.py fetch printed no JSON: {e}"))
+        let ctx = crossref_context(&st);
+        let (openalex_key, _) = st.keys.lookup("openalex").unwrap_or_default();
+        let mut client = ctx.client(Box::new(|_| {}));
+        let mut services = literarthur_cli::authors::Services {
+            openalex: ctx.transport.as_ref(),
+            openalex_root: literarthur_cli::openalex::API_ROOT,
+            openalex_key: &openalex_key,
+            crossref: &mut client,
+        };
+        literarthur_cli::authors::fetch_details(&st.root, author.as_deref(), &mut services)
+            .map(|r| r.to_value().to_serde())
+            .map_err(|e| format!("literarthur authors fetch failed: ERROR {e}"))
     })
     .await;
     match res {
@@ -707,36 +722,25 @@ async fn accept_authors(State(st): State<AppState>, Json(body): Json<AcceptBody>
     link::noted(res, note)
 }
 
-// ---- API keys (ADR 0005): kept by tools/base/apikeys.py in the OS keyring, never sent back ----
+// ---- API keys (ADR 0005): kept by `literarthur_cli::apikeys` in the OS keyring, never sent back ----
 
-/// The keys `apikeys.py` knows (its `KEYS`); any other name is a 404.
-const API_KEYS: [&str; 2] = ["openalex", "crossref"];
+/// The keys `literarthur apikeys` knows; any other name is a 404.
+const API_KEYS: [&str; 2] = [literarthur_cli::apikeys::KEYS[0].name, literarthur_cli::apikeys::KEYS[1].name];
 
-/// Run `apikeys.py <args>` (with `input` on stdin when given) and return its JSON; an error text
-/// never holds `input`.
-async fn apikeys_call(st: AppState, args: Vec<String>, input: Option<String>) -> Response {
-    sibling_json(st, "apikeys.py", args, input).await
-}
-
-/// Run the sibling script `name` of build.py with `args` (and `input` on stdin when given) and return
-/// the JSON it prints; an error text never holds `input`.
-async fn sibling_json(st: AppState, name: &'static str, args: Vec<String>, input: Option<String>) -> Response {
-    let secret = input.clone();
-    let res = tokio::task::spawn_blocking(move || {
-        let b = builder_of(&st);
-        let out = match &input {
-            Some(v) => b.run_sibling_input(name, &st.root, &args, v),
-            None => b.run_sibling(name, &st.root, &args),
-        }?;
-        serde_json::from_str::<Value>(&out).map_err(|e| format!("{name} printed no JSON: {e}"))
-    })
-    .await;
+/// Run `op` (keyring and network calls) in a blocking thread and answer its JSON; an error text
+/// never holds `secret`.
+async fn external_json(
+    st: AppState,
+    secret: Option<String>,
+    op: impl FnOnce(&AppState) -> Result<literarthur_cli::pyjson::Value, String> + Send + 'static,
+) -> Response {
+    let res = tokio::task::spawn_blocking(move || op(&st)).await;
     let redact = |m: String| match secret.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(s) => m.replace(s, "***"),
         None => m,
     };
     match res {
-        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Ok(v)) => Json(v.to_serde()).into_response(),
         Ok(Err(m)) => error(StatusCode::INTERNAL_SERVER_ERROR, redact(m)),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
@@ -744,7 +748,7 @@ async fn sibling_json(st: AppState, name: &'static str, args: Vec<String>, input
 
 /// Which API keys are set and where from (`env` or `keyring`); never a value.
 async fn list_keys(State(st): State<AppState>) -> Response {
-    apikeys_call(st, vec!["status".into(), "--json".into()], None).await
+    external_json(st, None, |st| Ok(st.keys.status())).await
 }
 
 #[derive(serde::Deserialize)]
@@ -753,7 +757,7 @@ struct KeyBody {
     value: String,
 }
 
-/// Store an API key in the OS keyring (the value goes to apikeys.py on stdin) and return its status.
+/// Store an API key in the OS keyring and return its status.
 async fn set_key(State(st): State<AppState>, UrlPath(name): UrlPath<String>, Json(body): Json<KeyBody>) -> Response {
     if !API_KEYS.contains(&name.as_str()) {
         return error(StatusCode::NOT_FOUND, format!("unknown API key {name}"));
@@ -762,7 +766,12 @@ async fn set_key(State(st): State<AppState>, UrlPath(name): UrlPath<String>, Jso
     if value.is_empty() {
         return error(StatusCode::UNPROCESSABLE_ENTITY, "the key is empty");
     }
-    apikeys_call(st, vec!["set".into(), name], Some(value)).await
+    let secret = Some(value.clone());
+    external_json(st, secret, move |st| {
+        st.keys.store(&name, &value)?;
+        st.keys.status_of(&name)
+    })
+    .await
 }
 
 /// Remove an API key from the OS keyring and return its status.
@@ -770,29 +779,37 @@ async fn clear_key(State(st): State<AppState>, UrlPath(name): UrlPath<String>) -
     if !API_KEYS.contains(&name.as_str()) {
         return error(StatusCode::NOT_FOUND, format!("unknown API key {name}"));
     }
-    apikeys_call(st, vec!["clear".into(), name], None).await
+    external_json(st, None, move |st| {
+        st.keys.clear(&name)?;
+        st.keys.status_of(&name)
+    })
+    .await
 }
 
-// ---- Crossref (tools/base/crossref.py owns the pool rule; ADR 0005, ADR 0006) ----
+// ---- Crossref (`literarthur_cli::crossref` owns the pool rule; ADR 0005, ADR 0006) ----
 
-/// Run `crossref.py <command> --json --root <root> --machine <machine>` (the settings file this app
-/// edits) and return its JSON.
-async fn crossref_call(st: AppState, command: &str) -> Response {
-    let args = vec![
-        command.to_string(),
-        "--json".into(),
-        "--root".into(),
-        st.root.display().to_string(),
-        "--machine".into(),
-        st.machine.to_string(),
-    ];
-    sibling_json(st, "crossref.py", args, None).await
+/// The Crossref context of this app: its root, the settings file it edits, its keys and network.
+fn crossref_context(st: &AppState) -> literarthur_cli::crossref::Context {
+    literarthur_cli::crossref::Context {
+        root: st.root.as_ref().clone(),
+        machine: st.machine.to_string(),
+        keys: st.keys.clone(),
+        transport: (st.net)(),
+        clock: Arc::new(literarthur_cli::net::SystemClock::default()),
+        api_root: literarthur_cli::crossref::API_ROOT.into(),
+        cache: true,
+    }
 }
 
-/// The Crossref pool in use, the Contact e-mail and its source, whether the Metadata Plus key is set
-/// (`crossref.py status --json`; never the key).
+/// The Crossref status: `{mode, label, mailto, mailto_source, mailto_env, key_set, key_source,
+/// key_env, warnings}` (`literarthur crossref status --json`; never the key).
+async fn crossref_status_json(st: AppState) -> Response {
+    external_json(st, None, |st| Ok(crossref_context(st).access(&mut |_| {}).status())).await
+}
+
+/// The Crossref pool in use, the Contact e-mail and its source, whether the Metadata Plus key is set.
 async fn crossref_status(State(st): State<AppState>) -> Response {
-    crossref_call(st, "status").await
+    crossref_status_json(st).await
 }
 
 #[derive(serde::Deserialize)]
@@ -821,26 +838,30 @@ async fn set_crossref_mailto(State(st): State<AppState>, Json(body): Json<Mailto
             return error(StatusCode::INTERNAL_SERVER_ERROR, e);
         }
     }
-    crossref_call(st, "status").await
+    crossref_status_json(st).await
 }
 
 /// One uncached request to Crossref: the pool it answers from (`x-api-pool`) against the expected one
-/// (`crossref.py test --json`).
+/// (`literarthur crossref test --json`).
 async fn crossref_test(State(st): State<AppState>) -> Response {
-    crossref_call(st, "test").await
+    external_json(st, None, |st| Ok(crossref_context(st).client(Box::new(|_| {})).test())).await
 }
 
 /// One uncached request to OpenAlex: whether the API key is set and accepted, with its daily budget
-/// (`openalex.py test --json`; never the key).
+/// (`literarthur openalex test --json`; never the key).
 async fn openalex_test(State(st): State<AppState>) -> Response {
-    sibling_json(st, "openalex.py", vec!["test".into(), "--json".into()], None).await
+    external_json(st, None, |st| {
+        let (key, source) = st.keys.lookup("openalex")?;
+        Ok(literarthur_cli::openalex::test(&key, source, (st.net)().as_ref(), literarthur_cli::openalex::API_ROOT))
+    })
+    .await
 }
 
 /// The tag list with, for each tag, its description and the cards that use it.
 async fn list_tags(State(st): State<AppState>) -> Response {
     let root = st.root.clone();
-    match tokio::task::spawn_blocking(move || tags::list(&root)).await {
-        Ok(t) => Json(json!({ "tags": t })).into_response(),
+    match tokio::task::spawn_blocking(move || literarthur_core::tags::list(&DiskSource::new(&root))).await {
+        Ok(tags) => dto::sorted(&literarthur_core::api::TagList { tags }).into_response(),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
@@ -866,7 +887,7 @@ fn tag_error(e: tags::TagError) -> Response {
 /// Run one tag write (the write lock held: see `locked`) and answer with its outcome.
 fn tag_locked(
     st: &AppState,
-    op: impl FnOnce(&Path, &cardmeta::Builder, bool) -> Result<tags::Written, tags::TagError>,
+    op: impl FnOnce(&Path, &cardmeta::Builder, bool) -> Result<tags::TagsWritten, tags::TagError>,
     ok: StatusCode,
 ) -> Response {
     let live = ingest::is_live(&st.root, &st.ingest);
@@ -879,7 +900,7 @@ fn tag_locked(
 /// Run one tag write under the write lock, then answer with its outcome.
 async fn tag_write(
     st: AppState,
-    op: impl FnOnce(&Path, &cardmeta::Builder, bool) -> Result<tags::Written, tags::TagError> + Send + 'static,
+    op: impl FnOnce(&Path, &cardmeta::Builder, bool) -> Result<tags::TagsWritten, tags::TagError> + Send + 'static,
     ok: StatusCode,
 ) -> Response {
     locked(st, move |st| tag_locked(st, op, ok)).await
@@ -923,7 +944,7 @@ async fn remove_tag(State(st): State<AppState>, UrlPath(name): UrlPath<String>) 
 /// One paper: card, text files and their page markers.
 async fn get_paper(State(st): State<AppState>, UrlPath(folder): UrlPath<String>) -> Response {
     let root = st.root.clone();
-    match tokio::task::spawn_blocking(move || papers::detail(&root, &folder)).await {
+    match tokio::task::spawn_blocking(move || literarthur_core::papers::detail(&DiskSource::new(&root), &folder)).await {
         Ok(Some(Ok(d))) => Json(d).into_response(),
         Ok(Some(Err(e))) => error(StatusCode::UNPROCESSABLE_ENTITY, format!("cannot read the card: {e}")),
         Ok(None) => error(StatusCode::NOT_FOUND, "no such paper"),
@@ -945,8 +966,9 @@ async fn get_paper_page(
     axum::extract::Query(p): axum::extract::Query<PageParams>,
 ) -> Response {
     let root = st.root.clone();
-    match tokio::task::spawn_blocking(move || papers::page(&root, &folder, p.si, p.page)).await {
-        Ok(Some(text)) => Json(json!({ "page": p.page, "si": p.si, "text": text })).into_response(),
+    let page = move || literarthur_core::papers::page(&DiskSource::new(&root), &folder, p.si, p.page);
+    match tokio::task::spawn_blocking(page).await {
+        Ok(Some(text)) => dto::sorted(&literarthur_core::api::PageText { page: p.page, si: p.si, text }).into_response(),
         Ok(None) => error(StatusCode::NOT_FOUND, format!("no text for page {}", p.page)),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
@@ -960,8 +982,8 @@ async fn get_paper_text(
 ) -> Response {
     let root = st.root.clone();
     let si = q.si;
-    match tokio::task::spawn_blocking(move || papers::full_text(&root, &folder, si)).await {
-        Ok(Some((file, text))) => Json(json!({ "si": si, "file": file, "text": text })).into_response(),
+    match tokio::task::spawn_blocking(move || literarthur_core::papers::full_text(&DiskSource::new(&root), &folder, si)).await {
+        Ok(Some((file, text))) => dto::sorted(&literarthur_core::api::FullText { file, si, text }).into_response(),
         Ok(None) => error(StatusCode::NOT_FOUND, "no such text"),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
@@ -985,6 +1007,7 @@ async fn get_paper_asset(
 }
 
 /// The PDF path of a paper in the PDF store, or the error response.
+#[allow(clippy::result_large_err)] // the error is an axum response, returned as is
 fn store_pdf(st: &AppState, folder: &str, si: bool) -> Result<PathBuf, Response> {
     let pdf_root = settings::load(&st.root, &st.machine)
         .map_err(|e| error(StatusCode::SERVICE_UNAVAILABLE, e))?
@@ -1014,14 +1037,15 @@ async fn list_viewers(State(st): State<AppState>) -> Response {
         Ok(s) => s,
         Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
-    let mut list = vec![
-        json!({ "id": settings::PDFCRAFT, "label": "PdfCraft", "available": s.pdfcraft_exe().is_some_and(|e| e.is_file()) }),
-        json!({ "id": settings::SYSTEM, "label": "System default", "available": true }),
+    let choice = |id: &str, label: &str, available: bool| dto::ViewerChoice { available, id: id.into(), label: label.into() };
+    let mut viewers = vec![
+        choice(settings::PDFCRAFT, "PdfCraft", s.pdfcraft_exe().is_some_and(|e| e.is_file())),
+        choice(settings::SYSTEM, "System default", true),
     ];
     for v in &s.viewers {
-        list.push(json!({ "id": v.name, "label": v.name, "available": std::path::Path::new(&v.exe).is_file() }));
+        viewers.push(choice(&v.name, &v.name, std::path::Path::new(&v.exe).is_file()));
     }
-    Json(json!({ "viewers": list, "last": s.last_viewer().unwrap_or(settings::PDFCRAFT) })).into_response()
+    dto::sorted(&dto::ViewerList { last: s.last_viewer().unwrap_or(settings::PDFCRAFT).into(), viewers }).into_response()
 }
 
 /// Open a paper's PDF (`si`: its supplement) with the chosen viewer, detached from this server,
@@ -1084,11 +1108,11 @@ async fn open_with(
         }
     }
     let note = format!("{}with {label}", if p.si { "supplement, " } else { "" });
-    let res = Json(json!({
-        "opened": path.file_name().map(|n| n.to_string_lossy().into_owned()),
-        "viewer": viewer,
-        "label": label,
-    }));
+    let res = dto::sorted(&dto::PdfOpened {
+        label,
+        opened: path.file_name().map(|n| n.to_string_lossy().into_owned()),
+        viewer,
+    });
     link::noted(res.into_response(), note)
 }
 
@@ -1104,7 +1128,7 @@ async fn reveal_folder(State(st): State<AppState>, UrlPath(folder): UrlPath<Stri
     if let Err(e) = tasks::open_default(&dir) {
         return error(StatusCode::INTERNAL_SERVER_ERROR, format!("cannot open the folder: {e}"));
     }
-    link::noted(Json(json!({ "opened": folder })).into_response(), "folder".to_string())
+    link::noted(dto::sorted(&dto::FolderOpened { opened: folder }).into_response(), "folder".to_string())
 }
 
 /// The former PdfCraft-only endpoint, kept as an alias of `open` with `viewer: "pdfcraft"`.
@@ -1165,23 +1189,20 @@ async fn static_handler(uri: Uri) -> Response {
 /// The machine settings, with the problems of the values set and the file they live in.
 async fn get_settings(State(st): State<AppState>) -> Response {
     match settings::load(&st.root, &st.machine) {
-        Ok(s) => Json(settings_view(&st, &s)).into_response(),
+        Ok(s) => dto::sorted(&settings_view(&st, &s)).into_response(),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
 }
 
-fn settings_view(st: &AppState, s: &settings::Settings) -> Value {
-    let problems: serde_json::Map<String, Value> = settings::validate(s)
-        .into_iter()
-        .map(|(k, v)| (k.to_string(), Value::String(v)))
-        .collect();
-    json!({
-        "machine": st.machine.as_str(),
-        "file": format!("{}/{}/{}", settings::ENV_DIR, st.machine, settings::FILE_NAME),
-        "settings": s,
-        "problems": problems,
-        "default_pdfcraft": settings::DEFAULT_PDFCRAFT,
-    })
+fn settings_view(st: &AppState, s: &settings::Settings) -> dto::SettingsView {
+    dto::SettingsView {
+        default_pdfcraft: settings::DEFAULT_PDFCRAFT.into(),
+        error: None,
+        file: format!("{}/{}/{}", settings::ENV_DIR, st.machine, settings::FILE_NAME),
+        machine: st.machine.to_string(),
+        problems: settings::validate(s).into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+        settings: s.clone(),
+    }
 }
 
 /// Save the machine settings; refused (422, nothing written) when a set value is unusable.
@@ -1189,8 +1210,8 @@ async fn save_settings(State(st): State<AppState>, Json(body): Json<settings::Se
     let problems = settings::validate(&body);
     if !problems.is_empty() {
         let mut v = settings_view(&st, &body);
-        v["error"] = Value::String(problems.iter().map(|(_, m)| m.as_str()).collect::<Vec<_>>().join("; "));
-        return (StatusCode::UNPROCESSABLE_ENTITY, Json(v)).into_response();
+        v.error = Some(problems.iter().map(|(_, m)| m.as_str()).collect::<Vec<_>>().join("; "));
+        return (StatusCode::UNPROCESSABLE_ENTITY, dto::sorted(&v)).into_response();
     }
     let _guard = st.write_lock.lock().unwrap_or_else(|e| e.into_inner());
     // The Settings form sends neither last_viewer nor crossref_mailto (the External services card saves
@@ -1204,7 +1225,7 @@ async fn save_settings(State(st): State<AppState>, Json(body): Json<settings::Se
     match settings::save(&st.root, &st.machine, &body)
         .and_then(|_| settings::load(&st.root, &st.machine))
     {
-        Ok(s) => Json(settings_view(&st, &s)).into_response(),
+        Ok(s) => dto::sorted(&settings_view(&st, &s)).into_response(),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
 }
@@ -1228,7 +1249,7 @@ fn app_with(root: PathBuf, pdf_root: Option<PathBuf>) -> Router {
     app_with_launcher(root, pdf_root, tasks::Launcher::default_cli())
 }
 
-/// Tests give Start a stub command; none ever runs the real `tasks.py run`.
+/// Tests give Start a stub command; none ever runs the real `literarthur tasks run`.
 /// A `pdf_root` is written to the root's test-machine settings file first.
 #[cfg(test)]
 fn app_with_launcher(root: PathBuf, pdf_root: Option<PathBuf>, launcher: tasks::Launcher) -> Router {
@@ -1317,7 +1338,7 @@ fn router(
     port: u16,
     link: Arc<link::Link>,
 ) -> Router {
-    let build_script = root.join("tools").join("base").join("build.py");
+    let keys = settings::keys(&root);
     let state = AppState {
         root: Arc::new(root),
         machine: Arc::new(machine),
@@ -1328,8 +1349,9 @@ fn router(
         ingest_launcher: Arc::new(ingest_launcher),
         ingest: Arc::new(Mutex::new(None)),
         write_lock: Arc::new(Mutex::new(())),
-        build_script: Arc::new(build_script),
         remover: ingest::REMOVER,
+        keys,
+        net: settings::NET,
     };
     Router::new()
         .route("/api/health", get(health))
@@ -1834,7 +1856,7 @@ doi: {d}
     }
 
     fn task_doc(status: &str, paper: &str, ocr: u32) -> String {
-        format!("---\nstatus: {status}\npaper: {paper}\nallowed: [notes/*.md]\ndone: [python tools/base/check.py]\nocr_pages: {ocr}\n---\nDo it.\n")
+        format!("---\nstatus: {status}\npaper: {paper}\nallowed: [notes/*.md]\ndone: [literarthur check]\nocr_pages: {ocr}\n---\nDo it.\n")
     }
 
     /// A temp git repo: tasks a (failed), b (running), c (done), all committed, plus a README.
@@ -1856,13 +1878,19 @@ doi: {d}
         root
     }
 
-    /// A stand-in for `tasks.py run`: prints its arguments and its directory, waits, prints again.
+    /// A stand-in for `literarthur tasks run`: prints its arguments and its directory, waits, prints again.
     fn stub_launcher(name: &str) -> tasks::Launcher {
+        stub_launcher_for(name, 4)
+    }
+
+    /// A launcher stub that logs, then stays alive `secs` seconds (long enough that a slow, loaded
+    /// machine cannot make the "not waited for" tests finish it early).
+    fn stub_launcher_for(name: &str, secs: u32) -> tasks::Launcher {
         let dir = tmp(name);
         let script = dir.join("stub.py");
         std::fs::write(
             &script,
-            "import os, sys, time\nprint('stub args:', ' '.join(sys.argv[1:]), flush=True)\nprint('stub cwd:', os.path.basename(os.getcwd()), flush=True)\ntime.sleep(4)\nprint('stub finished', flush=True)\n",
+            format!("import os, sys, time\nprint('stub args:', ' '.join(sys.argv[1:]), flush=True)\nprint('stub cwd:', os.path.basename(os.getcwd()), flush=True)\ntime.sleep({secs})\nprint('stub finished', flush=True)\n"),
         )
         .unwrap();
         tasks::Launcher { program: "python".into(), args: vec![script.display().to_string()] }
@@ -1882,14 +1910,23 @@ doi: {d}
         }
     }
 
-    /// The test fixture base plus the repo's tools/base and AGENTS.md, so build.py runs on it.
+    /// A `literarthur build` step that fails (exit 3) and writes nothing.
+    fn failing_build(_: &Path, _: &[String], _: &mut dyn std::io::Write) -> u8 {
+        3
+    }
+
+    /// A temp copy of the test fixture base.
     fn meta_fixture(name: &str) -> PathBuf {
         let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
         let root = tmp(name);
         copy_dir(&repo.join("tests/fixture"), &root);
-        copy_dir(&repo.join("tools/base"), &root.join("tools/base"));
-        std::fs::copy(repo.join("AGENTS.md"), root.join("AGENTS.md")).unwrap();
         root
+    }
+
+    /// `literarthur check` on a temp base, in-process: whether it passes, and its errors.
+    fn base_check(root: &Path) -> (bool, String) {
+        let report = literarthur_cli::check::check(root);
+        (report.errors.is_empty(), report.errors.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("\n"))
     }
 
     fn put_meta(body: Value) -> Request<Body> {
@@ -1971,7 +2008,7 @@ doi: {d}
     #[tokio::test]
     async fn card_meta_failed_rebuild_puts_the_card_back() {
         let root = meta_fixture("meta-fail");
-        std::fs::write(root.join("tools/base/build.py"), "import sys\nsys.exit(3)\n").unwrap();
+        cardmeta::stub_build(&root, failing_build);
         let card = root.join("papers/2099_Testauthor_synthetic_paper/card.md");
         let before = std::fs::read(&card).unwrap();
         let (st, body, _) = call(app(root.clone()), put_meta(json!({ "tags": ["flash"] }))).await;
@@ -1984,8 +2021,6 @@ doi: {d}
     /// The meta fixture plus a second card (a comment on its tags line, CRLF line ends) and a third.
     fn tags_fixture(name: &str) -> PathBuf {
         let root = meta_fixture(name);
-        // check.py rebuilds the fixture's text from its ocr.json with the converter in tools/ocr
-        copy_dir(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("tools/ocr"), &root.join("tools/ocr"));
         let dir = root.join("papers/2098_Otherauthor_second_paper");
         std::fs::create_dir_all(dir.join("assets")).unwrap();
         let card = "---\r\nkey: Otherauthor_2098\r\ntitle: \"A second paper\"\r\nauthors: [Otherauthor A.]\r\nyear: 2098\r\nadded: 2026-11-24\r\ndoi: 10.0000/fixture.2098.001\r\ntags: [pfas, flash]   # keep me\r\ntype: article\r\n---\r\n\r\n## One-line summary\r\nSecond.\r\n";
@@ -2187,7 +2222,7 @@ flash = \"only\"
         let root = tags_fixture("tags-fail");
         let files = ["tags.toml", FIRST, SECOND, THIRD, "INDEX.md", "library.bib"];
         let before: Vec<String> = files.iter().map(|f| read(&root, f)).collect();
-        std::fs::write(root.join("tools/base/build.py"), "import sys\nsys.exit(3)\n").unwrap();
+        cardmeta::stub_build(&root, failing_build);
         for (method, url, body) in [
             ("PUT", "/api/tags/flash", Some(json!({ "name": "flash-rt" }))),
             ("DELETE", "/api/tags/flash", None),
@@ -2215,25 +2250,21 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// A rename done through the API leaves a base that check.py accepts (run on the temp copy).
+    /// A rename done through the API leaves a base that `literarthur check` accepts (run on the temp copy).
     #[tokio::test]
-    async fn check_py_passes_after_a_rename() {
+    async fn check_passes_after_a_rename() {
         let root = tags_fixture("tags-check");
-        let check = |root: &Path| {
-            let out = std::process::Command::new("python").arg("tools/base/check.py").current_dir(root).output().unwrap();
-            (out.status.success(), String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr))
-        };
+        let check = base_check;
         for what in ["index", "bib"] {
-            let out = std::process::Command::new("python").args(["tools/base/build.py", what]).arg(&root).current_dir(&root).output().unwrap();
-            assert!(out.status.success(), "build.py {what}");
+            assert_eq!(literarthur_cli::build::run_step(&root, &[what.to_string()], &mut Vec::new()), 0, "literarthur build {what}");
         }
         let (ok, text) = check(&root);
-        assert!(ok, "check.py fails on the fixture before the rename: {text}");
+        assert!(ok, "the check fails on the fixture before the rename: {text}");
         let (st, _, _) = call(app(root.clone()), tag_req("PUT", "/api/tags/flash", Some(json!({ "name": "flash-rt" })))).await;
         assert_eq!(st, StatusCode::OK);
         let (ok, text) = check(&root);
         assert!(ok, "{text}");
-        // a removal that would leave a card without tags is refused, so check.py still passes
+        // a removal that would leave a card without tags is refused, so the check still passes
         let (st, _, _) = call(app(root.clone()), tag_req("DELETE", "/api/tags/thesis", None)).await;
         assert_eq!(st, StatusCode::CONFLICT);
         let (ok, text) = check(&root);
@@ -2275,20 +2306,17 @@ flash = \"only\"
     const ORCID_A: &str = "0000-0002-1825-0097";
     const ORCID_B: &str = "0000-0002-1694-233X";
 
-    /// Replace build.py by a wrapper that logs the sub-command it was given, then runs the real one.
+    /// A `literarthur build` step that logs its sub-command to `<root>/build-calls.log`, then runs.
+    fn logging_build(root: &Path, args: &[String], out: &mut dyn std::io::Write) -> u8 {
+        let mut log = std::fs::OpenOptions::new().create(true).append(true).open(root.join("build-calls.log")).unwrap();
+        std::io::Write::write_all(&mut log, format!("{}\n", args[0]).as_bytes()).unwrap();
+        literarthur_cli::build::run_step(root, args, out)
+    }
+
+    /// Make the server's `literarthur build` steps (not `db`) log their sub-command; the log's path.
     fn log_build_calls(root: &Path) -> PathBuf {
-        let base = root.join("tools/base");
-        std::fs::copy(base.join("build.py"), base.join("build_real.py")).unwrap();
-        let log = root.join("build-calls.log");
-        std::fs::write(
-            base.join("build.py"),
-            format!(
-                "import sys, runpy, pathlib\nopen(r'{}', 'a').write(sys.argv[1] + '\\n')\nrunpy.run_path(str(pathlib.Path(__file__).with_name('build_real.py')), run_name='__main__')\n",
-                log.display()
-            ),
-        )
-        .unwrap();
-        log
+        cardmeta::stub_build(root, logging_build);
+        root.join("build-calls.log")
     }
 
     fn calls(log: &Path) -> Vec<String> {
@@ -2334,7 +2362,8 @@ flash = \"only\"
         assert_eq!((a["affiliation"].as_str(), a["affiliation_source"].as_str()), (Some("Univ. Test, FR"), Some("manual")));
         assert_eq!((a["email"].as_str(), a["full_name"].as_str(), a["used"].as_bool()), (Some("t@x.org"), Some("Testauthor, Alice"), Some(true)));
         assert_eq!(v["changed"], json!([]));
-        assert_eq!(calls(&log), ["db"]);
+        // only `db` runs (`literarthur build db`): no index or bib step, records.sql is written
+        assert!(calls(&log).is_empty());
         let toml = read(&root, "authors.toml");
         assert!(toml.ends_with(&format!(
             "\n[\"Testauthor A.\"]\nfull_name = \"Testauthor, Alice\"\norcid = \"{ORCID_A}\"\norcid_source = \"manual\"\naffiliation = \"Univ. Test, FR\"\naffiliation_source = \"manual\"\nemail = \"t@x.org\"\n"
@@ -2347,10 +2376,12 @@ flash = \"only\"
         assert_eq!(author(&v, "Testauthor A.")["orcid"], ORCID_A);
 
         // saving the same values again changes nothing (the source stays), not even a rebuild
+        std::fs::remove_file(root.join("records.sql")).unwrap();
         let (st, v) = send(&root, "PUT", url, Some(json!({ "orcid": ORCID_A, "affiliation": "Univ. Test, FR", "full_name": "Testauthor, Alice" }))).await;
         assert_eq!(st, StatusCode::OK);
         assert_eq!(v["author"]["orcid_source"], "manual");
-        assert_eq!(calls(&log), ["db"]);
+        assert!(calls(&log).is_empty());
+        assert!(!root.join("records.sql").exists(), "no rebuild");
 
         // a value of authors.toml that fetch wrote keeps its source until the user changes it
         std::fs::write(
@@ -2389,7 +2420,7 @@ flash = \"only\"
 
         let (st, v) = send(&root, "PUT", "/api/authors/Otherauthor%20A.", Some(json!({ "name": "  Other   Ann A. ", "email": "o@x.org" }))).await;
         assert_eq!(st, StatusCode::OK, "{v}");
-        assert_eq!(calls(&log), ["index", "bib", "db"]);
+        assert_eq!(calls(&log), ["index", "bib"]); // then `db`, in-process: records.sql below
         assert_eq!(v["changed"], json!([{ "key": "Otherauthor_2098", "folder": "2098_Otherauthor_second_paper" }]));
         // only the authors line changed: the comment and the CRLF line ends are kept
         assert_eq!(read(&root, SECOND), second.replace("authors: [Otherauthor A.]   # keep me", "authors: [Other Ann A.]   # keep me"));
@@ -2410,11 +2441,62 @@ flash = \"only\"
         // an unused entry of authors.toml moves without touching a card, with a `db` rebuild only
         std::fs::write(root.join("authors.toml"), format!("{}\n[\"Ghost G.\"]\nemail = \"g@x.org\"\n", read(&root, "authors.toml"))).unwrap();
         let n = calls(&log).len();
+        std::fs::remove_file(root.join("records.sql")).unwrap();
         let (st, v) = send(&root, "PUT", "/api/authors/Ghost%20G.", Some(json!({ "name": "Ghost Gh." }))).await;
         assert_eq!(st, StatusCode::OK);
-        assert_eq!(&calls(&log)[n..], ["db"]);
+        assert!(calls(&log)[n..].is_empty());
+        assert!(root.join("records.sql").is_file(), "the `db` rebuild ran");
         assert_eq!(v["changed"], json!([]));
         assert_eq!((v["author"]["used"].as_bool(), v["author"]["count"].as_u64()), (Some(false), Some(0)));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_rename_reads_the_cards_as_the_author_list_does() {
+        let root = authors_fixture("authors-reader");
+        // an `authors:` list with no closing `]` reads as a list (the check's reader): its names are
+        // listed, and a rename rewrites the line (now closed), not just the list
+        let third = read(&root, THIRD);
+        std::fs::write(root.join(THIRD), third.replace("authors: [Third A.]", "authors: [Open O., Close C.")).unwrap();
+        let v = get_json(app(root.clone()), "/api/authors").await;
+        assert!(has_author(&v, "Open O.") && has_author(&v, "Close C."), "{v}");
+        let (st, v) = send(&root, "PUT", "/api/authors/Open%20O.", Some(json!({ "name": "Opal O." }))).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(v["changed"], json!([{ "key": "Third_2097", "folder": "2097_Third_third_paper" }]));
+        assert_eq!(read(&root, THIRD), third.replace("authors: [Third A.]", "authors: [Opal O., Close C.]"));
+        assert!(!has_author(&v, "Open O.") && has_author(&v, "Opal O.") && has_author(&v, "Close C."), "{v}");
+
+        // a card that opens with a BOM does not read (the check, the builds): its names are not
+        // listed, a rename of one of them is not found, and a rename of a name it shares with
+        // another card rewrites that card only, as the preview says
+        let first = format!(
+            "\u{feff}{}",
+            read(&root, FIRST).replace("authors: [Testauthor A., Example B.]", "authors: [Testauthor A., Example B., Otherauthor A.]")
+        );
+        std::fs::write(root.join(FIRST), &first).unwrap();
+        let v = get_json(app(root.clone()), "/api/authors").await;
+        assert!(!has_author(&v, "Example B."), "{v}");
+        assert_eq!(author(&v, "Otherauthor A.")["count"], 1);
+        let (st, _) = send(&root, "PUT", "/api/authors/Example%20B.", Some(json!({ "name": "Example Bea B." }))).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        let planned = authors::preview_rename(&root, false, "Otherauthor A.", "Other Ann A.", false).unwrap();
+        assert_eq!(planned.cards.iter().map(|c| c.folder.as_str()).collect::<Vec<_>>(), ["2098_Otherauthor_second_paper"]);
+        let (st, v) = send(&root, "PUT", "/api/authors/Otherauthor%20A.", Some(json!({ "name": "Other Ann A." }))).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(v["changed"], json!([{ "key": "Otherauthor_2098", "folder": "2098_Otherauthor_second_paper" }]));
+        assert_eq!(read(&root, FIRST), first);
+
+        // a listed card that cannot be rewritten (lone CR line ends: the list reads them, the
+        // line rewriter does not) refuses the rename: nothing is written
+        std::fs::write(root.join(THIRD), read(&root, THIRD).replace('\n', "\r")).unwrap();
+        let v = get_json(app(root.clone()), "/api/authors").await;
+        assert!(has_author(&v, "Close C."), "{v}");
+        let before = snapshot(&root);
+        let (st, v) = send(&root, "PUT", "/api/authors/Close%20C.", Some(json!({ "name": "Closed C." }))).await;
+        assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR, "{v}");
+        let msg = v["error"].as_str().unwrap();
+        assert!(msg.contains("2097_Third_third_paper/card.md lists Close C. but cannot be rewritten") && msg.ends_with("nothing saved"), "{msg}");
+        assert_eq!(snapshot(&root), before);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -2533,16 +2615,13 @@ flash = \"only\"
         )
         .unwrap();
         // a database to put back
-        let out = std::process::Command::new("python").args(["tools/base/build.py", "db"]).arg(&root).current_dir(&root).output().unwrap();
-        assert!(out.status.success());
+        assert_eq!(literarthur_cli::build::db::run(&root, &mut Vec::new()), 0);
         let before = snapshot(&root);
         assert!(before[6].is_some() && before[7].is_some());
-        // the failing step is the last one (`db`), after the cards and authors.toml were written
-        std::fs::write(
-            root.join("tools/base/build.py"),
-            "import sys\nsys.exit(3 if sys.argv[1] == 'db' else 0)\n",
-        )
-        .unwrap();
+        // the failing step is the last one (`db`), after the cards and authors.toml were written:
+        // index and bib succeed and change nothing (a stand-in); an invalid records.yaml stops `db`
+        cardmeta::stub_build(&root, |_, _, _| 0);
+        std::fs::write(root.join("papers/2097_Third_third_paper/records.yaml"), "schema_version: 2\nrecords:\n  - id: x\n").unwrap();
         for (method, url, body) in [
             ("PUT", "/api/authors/Testauthor%20A.", Some(json!({ "email": "t@x.org" }))),
             ("PUT", "/api/authors/Otherauthor%20A.", Some(json!({ "name": "Other Ann A." }))),
@@ -2588,24 +2667,31 @@ flash = \"only\"
     }
 
     #[tokio::test]
-    async fn api_keys_run_apikeys_py_with_the_value_on_stdin() {
+    async fn api_keys_are_kept_in_the_keyring_and_never_sent_back() {
+        use literarthur_cli::apikeys::{spec, FileVault, Vault};
         let root = authors_fixture("api-keys");
-        // a stand-in for apikeys.py: it echoes its arguments and whether stdin held the value
-        std::fs::write(
-            root.join("tools/base/apikeys.py"),
-            "import sys, json\nargs = sys.argv[1:]\ndata = sys.stdin.read() if args[0] == 'set' else ''\n\
-             print(json.dumps({'args': args, 'stdin_ok': data == 's3cret-k'}))\n",
-        )
-        .unwrap();
+        // the test build keeps keys in this file, never in the OS keyring
+        let vault = FileVault::new(root.join(".scratch/test-keyring.json"));
         let (st, v) = send(&root, "GET", "/api/keys", None).await;
         assert_eq!(st, StatusCode::OK, "{v}");
-        assert_eq!(v["args"], json!(["status", "--json"]));
+        assert_eq!(
+            v,
+            json!({ "openalex": { "label": "OpenAlex API key", "env": "OPENALEX_API_KEY", "set": false, "source": null },
+                    "crossref": { "label": "Crossref Metadata Plus API key", "env": "CROSSREF_PLUS_TOKEN", "set": false, "source": null } })
+        );
         let (st, v) = send(&root, "PUT", "/api/keys/openalex", Some(json!({ "value": "  s3cret-k " }))).await;
         assert_eq!(st, StatusCode::OK, "{v}");
-        assert_eq!(v, json!({ "args": ["set", "openalex"], "stdin_ok": true })); // never in argv
+        assert_eq!(v, json!({ "label": "OpenAlex API key", "env": "OPENALEX_API_KEY", "set": true, "source": "keyring" }));
+        assert_eq!(vault.read_own(spec("openalex").unwrap()).unwrap().as_deref(), Some("s3cret-k"));
+        // a key the Python tools stored is found, and a clear removes it
+        vault.write_legacy(spec("crossref").unwrap(), "old-k").unwrap();
+        let (_, v) = send(&root, "GET", "/api/keys", None).await;
+        assert_eq!(v["crossref"]["set"], true);
+        assert!(!v.to_string().contains("s3cret-k") && !v.to_string().contains("old-k"));
         let (st, v) = send(&root, "DELETE", "/api/keys/crossref", None).await;
         assert_eq!(st, StatusCode::OK, "{v}");
-        assert_eq!(v["args"], json!(["clear", "crossref"]));
+        assert_eq!(v["set"], false);
+        assert_eq!(vault.read_legacy(spec("crossref").unwrap()).unwrap(), None);
         // unknown name, empty value, extra field
         let (st, _) = send(&root, "PUT", "/api/keys/mistral", Some(json!({ "value": "x" }))).await;
         assert_eq!(st, StatusCode::NOT_FOUND);
@@ -2615,41 +2701,36 @@ flash = \"only\"
         assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
         let (st, _) = send(&root, "PUT", "/api/keys/openalex", Some(json!({ "value": "x", "y": 1 }))).await;
         assert!(st.is_client_error());
-        // a failing script that echoes the value: the error text never holds it
-        std::fs::write(root.join("tools/base/apikeys.py"), "import sys\nprint('bad ' + sys.stdin.read(), file=sys.stderr)\nsys.exit(1)\n").unwrap();
-        let (st, v) = send(&root, "PUT", "/api/keys/openalex", Some(json!({ "value": "s3cret-k" }))).await;
+        // a refused value: the error text never holds it, and the stored key is kept
+        let (st, v) = send(&root, "PUT", "/api/keys/openalex", Some(json!({ "value": "s3cret k2" }))).await;
         assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
         let msg = v["error"].as_str().unwrap();
-        assert!(msg.contains("bad ***") && !msg.contains("s3cret-k"), "{msg}");
+        assert!(msg.contains("white space") && !msg.contains("s3cret"), "{msg}");
+        assert_eq!(vault.read_own(spec("openalex").unwrap()).unwrap().as_deref(), Some("s3cret-k"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]
-    async fn crossref_routes_run_crossref_py_and_save_the_contact_email() {
+    async fn crossref_routes_report_the_pool_and_save_the_contact_email() {
         let root = authors_fixture("api-crossref");
-        // a stand-in for crossref.py: it echoes its arguments and the Contact e-mail of the settings file
-        // they name (the real one would ask the keyring and, for `test`, the network)
-        std::fs::write(
-            root.join("tools/base/crossref.py"),
-            "import sys, json, tomllib, pathlib\nargs = sys.argv[1:]\n\
-             root = pathlib.Path(args[args.index('--root') + 1])\nmachine = args[args.index('--machine') + 1]\n\
-             p = root / 'env' / machine / 'settings.toml'\n\
-             mailto = tomllib.loads(p.read_text(encoding='utf-8')).get('crossref_mailto') if p.is_file() else None\n\
-             print(json.dumps({'args': args, 'mailto': mailto}))\n",
-        )
-        .unwrap();
         let (st, v) = send(&root, "GET", "/api/crossref", None).await;
         assert_eq!(st, StatusCode::OK, "{v}");
-        let root_arg = root.display().to_string();
-        assert_eq!(v["args"], json!(["status", "--json", "--root", root_arg, "--machine", TEST_MACHINE]));
-        assert!(v["mailto"].is_null());
+        assert_eq!(
+            v,
+            json!({ "mode": "public", "label": "Public", "mailto": null, "mailto_source": null, "mailto_env": "CROSSREF_MAILTO",
+                    "key_set": false, "key_source": null, "key_env": "CROSSREF_PLUS_TOKEN", "warnings": [] })
+        );
         // a malformed address is refused and nothing is written
         let (st, v) = send(&root, "PUT", "/api/crossref/mailto", Some(json!({ "value": "not an address" }))).await;
         assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
         assert!(!settings::path(&root, TEST_MACHINE).exists());
         let (st, v) = send(&root, "PUT", "/api/crossref/mailto", Some(json!({ "value": " me@example.org " }))).await;
         assert_eq!(st, StatusCode::OK, "{v}");
-        assert_eq!(v["mailto"], "me@example.org");
+        assert_eq!((v["mailto"].clone(), v["mode"].clone(), v["mailto_source"].clone()), (json!("me@example.org"), json!("polite"), json!("settings")));
+        // the connection test asks the pool of these settings (canned answers in tests)
+        let (st, v) = send(&root, "POST", "/api/crossref/test", None).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!((v["ok"].clone(), v["pool"].clone(), v["expected"].clone()), (json!(true), json!("polite-list"), json!("polite")));
         // the Settings form's save carries no crossref_mailto: the stored one is kept
         let (st, v) = send(&root, "PUT", "/api/settings", Some(json!({ "default_ocr_cap": 2 }))).await;
         assert_eq!(st, StatusCode::OK, "{v}");
@@ -2664,9 +2745,12 @@ flash = \"only\"
         assert!(v["mailto"].is_null());
         let s = settings::load(&root, TEST_MACHINE).unwrap();
         assert_eq!((s.crossref_mailto.as_deref(), s.default_ocr_cap), (None, Some(2)));
+        // with the Metadata Plus key the pool is plus
+        let (st, _) = send(&root, "PUT", "/api/keys/crossref", Some(json!({ "value": "k" }))).await;
+        assert_eq!(st, StatusCode::OK);
         let (st, v) = send(&root, "POST", "/api/crossref/test", None).await;
         assert_eq!(st, StatusCode::OK, "{v}");
-        assert_eq!(v["args"][0], "test");
+        assert_eq!((v["ok"].clone(), v["mode"].clone(), v["pool"].clone()), (json!(true), json!("plus"), json!("plus")));
         let (st, _) = send(&root, "PUT", "/api/crossref/mailto", Some(json!({ "value": "a@b.org", "x": 1 }))).await;
         assert!(st.is_client_error());
         let _ = std::fs::remove_dir_all(&root);
@@ -2682,7 +2766,7 @@ flash = \"only\"
             r#"{"uploads": [{"pdf": "papers/old.pdf", "uploaded": "2000-01-01T00:00:00"}]}"#,
         )
         .unwrap();
-        // the scan itself may fail here (no scan.py): the expiry runs before it
+        // the expiry runs before the scan itself
         let _ = send(&root, "GET", "/api/ingest/scan?expire=false", None).await;
         assert!(root.join("papers/old.pdf").is_file());
         let req = Request::get("/api/ingest/scan").header(link::AGENT_HEADER, "1").body(Body::empty()).unwrap();
@@ -2730,51 +2814,74 @@ flash = \"only\"
     }
 
     #[tokio::test]
-    async fn openalex_test_runs_openalex_py_and_returns_its_json() {
+    async fn openalex_test_reports_whether_the_key_is_accepted() {
         let root = authors_fixture("api-openalex");
-        // a stand-in for openalex.py: it echoes its arguments (the real one asks the keyring and the network)
-        std::fs::write(
-            root.join("tools/base/openalex.py"),
-            "import sys, json
-print(json.dumps({'args': sys.argv[1:], 'ok': True, 'state': 'accepted'}))
-",
-        )
-        .unwrap();
         let (st, v) = send(&root, "POST", "/api/openalex/test", None).await;
         assert_eq!(st, StatusCode::OK, "{v}");
-        assert_eq!(v["args"], json!(["test", "--json"]));
-        assert_eq!(v["state"], "accepted");
+        assert_eq!((v["ok"].clone(), v["state"].clone(), v["key_set"].clone()), (json!(false), json!("no_key"), json!(false)));
+        assert_eq!((v["budget_usd"].clone(), v["remaining_usd"].clone()), (json!(0.1), json!(0.05)));
+        let (st, _) = send(&root, "PUT", "/api/keys/openalex", Some(json!({ "value": "s3cret-oa" }))).await;
+        assert_eq!(st, StatusCode::OK);
+        let (st, v) = send(&root, "POST", "/api/openalex/test", None).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!((v["ok"].clone(), v["state"].clone(), v["key_source"].clone()), (json!(true), json!("accepted"), json!("keyring")));
+        assert_eq!(v["message"], "OpenAlex accepted the API key (OS keyring): USD 0.5 of USD 1 left today, resets 2026-12-07T00:00:00Z");
+        assert!(!v.to_string().contains("s3cret-oa"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// The fetch runs in-process (`literarthur authors fetch --json`) on the server's keys and network
+    /// (canned answers in tests: `settings::test_net`): OpenAlex and Crossref know only the work of
+    /// the first card.
     #[tokio::test]
-    async fn fetch_runs_authors_py_and_returns_its_json() {
+    async fn fetch_returns_the_proposals_of_literarthur_authors_fetch() {
         let root = authors_fixture("authors-fetch");
-        // a stand-in for authors.py: it echoes its arguments as a fetch result (the real one needs the network)
-        std::fs::write(
-            root.join("tools/base/authors.py"),
-            "import sys, json\nprint(json.dumps({'proposals': [], 'conflicts': [], 'errors': [{'doi': 'x', 'message': ' '.join(sys.argv[1:])}]}))\n",
-        )
-        .unwrap();
         let (st, v) = send(&root, "POST", "/api/authors/fetch", None).await;
         assert_eq!(st, StatusCode::OK, "{v}");
-        assert_eq!(v["proposals"], json!([]));
-        assert_eq!(v["errors"][0]["message"], format!("fetch --json --root {}", root.display()));
-        let (st, v) = send(&root, "POST", "/api/authors/fetch", Some(json!({ "author": "Cui J." }))).await;
+        let rows: Vec<(String, String, Value, String)> = v["proposals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| (format!("{} {}", p["name"].as_str().unwrap(), p["field"].as_str().unwrap()), p["proposed"].as_str().unwrap().to_string(), p["source"].clone(), p["paper"].as_str().unwrap().to_string()))
+            .collect();
+        let row = |what: &str, proposed: &str, source: &str| (what.to_string(), proposed.to_string(), json!(source), "Testauthor_2099".to_string());
+        assert_eq!(
+            rows,
+            [
+                row("Testauthor A. orcid", ORCID_A, "crossref"),
+                row("Testauthor A. affiliation", "Univ. Test, FR", "openalex"),
+                row("Testauthor A. full_name", "Testauthor, Alice", "crossref"),
+            ]
+        );
+        assert_eq!(v["proposals"][0]["current"], Value::Null);
+        assert_eq!(v["conflicts"], json!([]));
+        // the other two cards' DOIs are on neither service: one error per service and DOI
+        let errors: Vec<(String, String)> =
+            v["errors"].as_array().unwrap().iter().map(|e| (e["doi"].as_str().unwrap().into(), e["message"].as_str().unwrap().into())).collect();
+        assert_eq!(errors.len(), 4, "{v}");
+        assert_eq!(errors[0], ("10.0000/fixture.2097.001".to_string(), "OpenAlex: HTTPError: HTTP Error 404: Not Found".to_string()));
+        assert!(errors[1].0 == "10.0000/fixture.2097.001" && errors[1].1.starts_with("Crossref: NotFound: "), "{errors:?}");
+        assert_eq!(errors[2].0, "10.0000/fixture.2098.001");
+        // one author: only the cards that list it are asked
+        let (st, v) = send(&root, "POST", "/api/authors/fetch", Some(json!({ "author": " Example  B. " }))).await;
         assert_eq!(st, StatusCode::OK);
-        assert!(v["errors"][0]["message"].as_str().unwrap().ends_with("--author Cui J."), "{v}");
+        assert_eq!(v, json!({ "proposals": [], "conflicts": [], "errors": [] }));
         let (st, _) = send(&root, "POST", "/api/authors/fetch", Some(json!({ "author": "Cui J.", "x": 1 }))).await;
         assert!(st.is_client_error());
-        // a script that fails, or prints no JSON
-        std::fs::write(root.join("tools/base/authors.py"), "import sys\nprint('ERROR boom')\nsys.exit(1)\n").unwrap();
+        // the OpenAlex key goes with the request, never into the answer
+        let (st, _) = send(&root, "PUT", "/api/keys/openalex", Some(json!({ "value": "s3cret-oa" }))).await;
+        assert_eq!(st, StatusCode::OK);
         let (st, v) = send(&root, "POST", "/api/authors/fetch", None).await;
-        assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
-        assert!(v["error"].as_str().unwrap().contains("ERROR boom"));
-        std::fs::write(root.join("tools/base/authors.py"), "print('hello')\n").unwrap();
-        let (st, _) = send(&root, "POST", "/api/authors/fetch", None).await;
-        assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(v["proposals"].as_array().unwrap().len(), 3);
+        assert!(!v.to_string().contains("s3cret"));
         // fetch writes nothing
         assert!(!root.join("authors.toml").exists());
+        // a malformed authors.toml stops it
+        std::fs::write(root.join("authors.toml"), "[\"A B.\"\n").unwrap();
+        let (st, v) = send(&root, "POST", "/api/authors/fetch", None).await;
+        assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(v["error"].as_str().unwrap().contains("not valid TOML"), "{v}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -2816,7 +2923,8 @@ print(json.dumps({'args': sys.argv[1:], 'ok': True, 'state': 'accepted'}))
         )
         .await;
         assert_eq!(st, StatusCode::OK, "{v}");
-        assert_eq!(calls(&log), ["db"]);
+        assert!(calls(&log).is_empty()); // only `db` runs
+        assert!(read(&root, "records.sql").contains(&format!("VALUES ('Third A.', 'Third, Tim', '{ORCID_A}', 'Univ. B, FR', NULL);")));
         let t = author(&v, "Third A.");
         assert_eq!((t["orcid"].as_str(), t["orcid_source"].as_str()), (Some(ORCID_A), Some("crossref")));
         assert_eq!((t["affiliation"].as_str(), t["affiliation_source"].as_str()), (Some("Univ. B, FR"), Some("openalex")));
@@ -2832,18 +2940,15 @@ print(json.dumps({'args': sys.argv[1:], 'ok': True, 'state': 'accepted'}))
     }
 
     #[tokio::test]
-    async fn check_py_passes_after_author_saves_renames_merges_and_deletes() {
+    async fn check_passes_after_author_saves_renames_merges_and_deletes() {
         let root = authors_fixture("authors-check");
-        let run = |args: &[&str]| {
-            let out = std::process::Command::new("python").args(args).arg(&root).current_dir(&root).output().unwrap();
-            (out.status.success(), String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr))
-        };
-        for what in ["index", "bib", "db"] {
-            assert!(run(&["tools/base/build.py", what]).0, "build.py {what}");
+        for what in ["index", "bib"] {
+            assert_eq!(literarthur_cli::build::run_step(&root, &[what.to_string()], &mut Vec::new()), 0, "literarthur build {what}");
         }
-        let check = || run(&["tools/base/check.py"]);
+        assert_eq!(literarthur_cli::build::db::run(&root, &mut Vec::new()), 0, "literarthur build db");
+        let check = || base_check(&root);
         let (ok, text) = check();
-        assert!(ok, "check.py fails on the fixture before the edits: {text}");
+        assert!(ok, "the check fails on the fixture before the edits: {text}");
         let (st, _) = send(&root, "PUT", "/api/authors/Testauthor%20A.", Some(json!({ "orcid": ORCID_A, "email": "t@x.org", "affiliation": "Univ. T" }))).await;
         assert_eq!(st, StatusCode::OK);
         let (ok, text) = check();
@@ -2889,7 +2994,7 @@ print(json.dumps({'args': sys.argv[1:], 'ok': True, 'state': 'accepted'}))
 
     fn wait_for_log(root: &std::path::Path, needle: &str) -> String {
         let log = root.join(format!(".scratch/dashboard/batch-{}.log", today()));
-        for _ in 0..200 {
+        for _ in 0..600 {
             if let Ok(t) = std::fs::read_to_string(&log) {
                 if t.contains(needle) {
                     return t;
@@ -2951,7 +3056,7 @@ print(json.dumps({'args': sys.argv[1:], 'ok': True, 'state': 'accepted'}))
         // a task made by `generate` and never committed
         std::fs::write(root.join("tasks/e.md"), task_doc("queued", "P_e", 0)).unwrap();
         let before = git_in(&root, &["rev-parse", "HEAD"]);
-        let r = || app_with_launcher(root.clone(), None, stub_launcher("api-tasks-start-stub"));
+        let r = || app_with_launcher(root.clone(), None, stub_launcher_for("api-tasks-start-stub", 15));
         let (st, _, _) = call(r(), put_selection(&["a", "c", "e"])).await;
         assert_eq!(st, StatusCode::OK);
 
@@ -2959,7 +3064,7 @@ print(json.dumps({'args': sys.argv[1:], 'ok': True, 'state': 'accepted'}))
         let (st, body, _) = call(r(), start_req(json!({ "ocr_cap": 12 }))).await;
         assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
         // the request returned while the stub was still sleeping: the launcher is not waited for
-        assert!(t0.elapsed() < std::time::Duration::from_millis(3500));
+        assert!(t0.elapsed() < std::time::Duration::from_secs(12));
         let v: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(v["tasks"], json!(["a", "c", "e"]));
         assert_eq!(v["date"], today());
@@ -3066,7 +3171,7 @@ print(json.dumps({'args': sys.argv[1:], 'ok': True, 'state': 'accepted'}))
     #[tokio::test]
     async fn start_refuses_a_task_running_in_a_batch_worktree() {
         let root = task_repo("api-tasks-worktree");
-        // tasks.py writes `running` only in the batch worktree; here the main copy says `failed`
+        // the runner writes `running` only in the batch worktree; here the main copy says `failed`
         let wt = root.join(".scratch/worktrees/batch-2020-01-01/tasks");
         std::fs::create_dir_all(&wt).unwrap();
         std::fs::write(wt.join("a.md"), task_doc("running", "P_a", 0)).unwrap();
@@ -3158,7 +3263,7 @@ print(json.dumps({'args': sys.argv[1:], 'ok': True, 'state': 'accepted'}))
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// A stand-in for `tasks.py generate`: logs its arguments to `args.log` (beside the script),
+    /// A stand-in for `literarthur tasks generate`: logs its arguments to `args.log` (beside the script),
     /// creates `tasks/<name>.md` in its working directory for each `created <name>` line of
     /// `out.txt`, prints `out.txt` and exits with the number in `code.txt` (0 when absent).
     /// Returns the launcher and the folder holding those files.
@@ -3214,7 +3319,7 @@ print(json.dumps({'args': sys.argv[1:], 'ok': True, 'state': 'accepted'}))
     #[tokio::test]
     async fn make_task_runs_the_generator_on_one_issue_and_selects_the_task() {
         let root = issue_task_repo("api-make-task");
-        let name = issues::issue_task_name("2026-01-02_y");
+        let name = literarthur_core::issues::issue_task_name("2026-01-02_y");
         let (generator, dir) = stub_generator("api-make-task-stub", &format!("created {name}\ngenerated 1 task(s), filed 0 issue(s); commit the new tasks before `run`\n"));
         let r = || app_with_generator(root.clone(), None, tasks::Launcher::default_cli(), generator.clone());
         let (st, v) = json_of(call(r(), post_empty("/api/issues/2026-01-02_y/task")).await).await;
@@ -3236,7 +3341,7 @@ print(json.dumps({'args': sys.argv[1:], 'ok': True, 'state': 'accepted'}))
         std::fs::write(dir.join("out.txt"), format!("exists {name}\ngenerated 0 task(s), filed 0 issue(s)\n")).unwrap();
         let (st, v) = json_of(call(r(), post_empty("/api/issues/2026-01-02_y/task")).await).await;
         assert_eq!((st, &v), (StatusCode::OK, &json!({ "results": [{ "name": name, "outcome": "exists" }] })));
-        assert_eq!(tasks::selection(&root), [name.clone()]);
+        assert_eq!(tasks::selection(&root), std::slice::from_ref(&name));
         // a skipped issue reports its reason and selects nothing
         std::fs::write(dir.join("out.txt"), "skipped issue-z-000000: issues/2026-01-01_x.md is not decided\ngenerated 0 task(s), filed 0 issue(s)\n").unwrap();
         let (st, v) = json_of(call(r(), post_empty("/api/issues/2026-01-01_x/task")).await).await;
@@ -3245,7 +3350,7 @@ print(json.dumps({'args': sys.argv[1:], 'ok': True, 'state': 'accepted'}))
             v,
             json!({ "results": [{ "name": "issue-z-000000", "outcome": "skipped", "reason": "issues/2026-01-01_x.md is not decided" }] })
         );
-        assert_eq!(tasks::selection(&root), [name.clone()]);
+        assert_eq!(tasks::selection(&root), std::slice::from_ref(&name));
         // an unknown issue is a 404 and the generator does not run
         let runs = std::fs::read_to_string(dir.join("args.log")).unwrap().lines().count();
         for id in ["nope", "README"] {

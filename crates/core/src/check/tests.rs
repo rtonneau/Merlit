@@ -1,0 +1,152 @@
+//! Unit tests of the base check on in-memory bases; the command is tested on copies of
+//! tests/fixture in crates/cli/tests/check.rs. Expected values are what check.py gave (Python 3.14).
+
+use super::*;
+use crate::source::MemSource;
+
+/// No git, no records database.
+struct NoEnv;
+
+impl Env for NoEnv {
+    fn tracked_files(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn fresh_records_sql(&self) -> Option<String> {
+        None
+    }
+
+    fn sqlite_dump(&self, _: &[u8]) -> Result<String, String> {
+        Err("no database here".into())
+    }
+}
+
+fn paths() -> Paths {
+    Paths::new("/base", '/', false)
+}
+
+const CARD: &str = "---\nkey: Doe_2020\ntitle: \"T\"\nauthors: [Doe J.]\nyear: 2020\nadded: 2026-01-02\ndoi: 10.1/x\ntags: [flash]\ntype: article\n---\n";
+
+/// One paper folder, `papers/2020_Doe_x`, with its card, text and assets; no generated files.
+fn base() -> MemSource {
+    let mut src = MemSource::new();
+    src.insert("tags.toml", "[tags]\nflash = \"\"\n")
+        .insert("papers/2020_Doe_x/card.md", CARD)
+        .insert("papers/2020_Doe_x/2020_Doe_x.lite.md", "<!-- page 1 -->\n\ntext\n")
+        .insert("papers/2020_Doe_x/assets/references.md", "");
+    src
+}
+
+fn messages(src: &MemSource) -> Vec<String> {
+    check(src, &NoEnv, &paths()).errors.into_iter().map(|f| f.message).collect()
+}
+
+#[test]
+fn fences_are_removed_as_the_regex_removes_them() {
+    for (text, want) in [
+        ("a\n```\nx\n```\nb\n", "a\n\nb\n"),
+        ("```\nx\n```", ""),
+        ("```py\nx\n``` \t\nb", "\nb"),
+        ("~~~\nx\n```\ny\n~~~\nz", "\nz"),
+        ("```\nunclosed\n", "```\nunclosed\n"),
+        ("a```\n```\nb\n```x\n```\nc", "a```\n\nc"),
+        ("```\n```\n", "\n"),
+        ("x\n~~~~\nin\n~~~\n", "x\n\n"),
+        ("```\r\nx\r\n```\r\ny", "```\r\nx\r\n```\r\ny"),
+    ] {
+        assert_eq!(synthesis::remove_fences(text), want, "{text:?}");
+    }
+}
+
+#[test]
+fn a_date_is_a_real_calendar_date_in_ascii_digits() {
+    for (value, want) in [
+        ("2026-11-23", true),
+        ("2026-13-01", false),
+        ("2026-02-30", false),
+        ("2024-02-29", true),
+        ("2100-02-29", false),
+        ("2000-02-29", true),
+        ("0000-01-01", false),
+        ("26-11-23", false),
+        ("yesterday", false),
+        ("2026-1-01", false),
+        ("2026-11-23 ", false),
+        ("2026/11/23", false),
+        ("٢٠٢٦-11-23", false),
+    ] {
+        assert_eq!(paper::valid_date(value), want, "{value:?}");
+    }
+}
+
+#[test]
+fn a_minimal_base_passes_and_counts_its_papers() {
+    let report = check(&base(), &NoEnv, &paths());
+    // no INDEX.md or library.bib: the generated-file errors only
+    let others: Vec<&Failure> = report.errors.iter().filter(|f| f.kind != "generated").collect();
+    assert!(others.is_empty(), "{others:?}");
+    assert_eq!(report.papers, 1);
+    assert!(report.errors.iter().all(|f| f.paper.is_none()));
+}
+
+#[test]
+fn failures_carry_their_paper_and_kind() {
+    let mut src = base();
+    src.insert("papers/2020_Doe_x/card.md", CARD.replace("doi: 10.1/x\n", "").replace("[flash]", "[nope]"));
+    let report = check(&src, &NoEnv, &paths());
+    let field = report.errors.iter().find(|f| f.message.contains("missing field 'doi'")).unwrap();
+    assert_eq!((field.paper.as_deref(), field.kind), (Some("2020_Doe_x"), KIND_CARD_FIELD));
+    assert_eq!(field.message, "/base/papers/2020_Doe_x/card.md: missing field 'doi'");
+    let tag = report.errors.iter().find(|f| f.message.contains("nope")).unwrap();
+    assert_eq!((tag.paper.as_deref(), tag.kind), (Some("2020_Doe_x"), KIND_STALE_TAG));
+}
+
+#[test]
+fn a_file_that_is_not_utf8_is_an_error_not_a_stop() {
+    let mut src = base();
+    src.insert("papers/2020_Doe_x/card.md", b"---\nkey: \xff\n---\n".to_vec());
+    src.insert("tasks/t.md", b"\xfe".to_vec());
+    let errors = messages(&src);
+    assert!(errors.iter().any(|e| e.starts_with("/base/papers/2020_Doe_x/card.md: ") && e.contains("not UTF-8")), "{errors:?}");
+    assert!(errors.iter().any(|e| e.starts_with("/base/tasks/t.md: ") && e.contains("not UTF-8")), "{errors:?}");
+}
+
+#[test]
+fn messages_use_the_separator_of_the_paths() {
+    let report = check(&base(), &NoEnv, &Paths::new(r"C:\base", '\\', true));
+    assert!(report.errors.iter().any(|f| f.message.starts_with(r"C:\base\INDEX.md")), "{:?}", report.errors);
+}
+
+#[test]
+fn tracked_pdfs_and_ocr_responses_are_errors() {
+    struct Tracked;
+    impl Env for Tracked {
+        fn tracked_files(&self) -> Vec<String> {
+            ["papers/a/not_to_use/a.pdf", "papers/a/assets/ocr.json", "tests/fixture/papers/b/assets/ocr.json", "notes/x.md"].map(String::from).to_vec()
+        }
+        fn fresh_records_sql(&self) -> Option<String> {
+            None
+        }
+        fn sqlite_dump(&self, _: &[u8]) -> Result<String, String> {
+            Err(String::new())
+        }
+    }
+    let tracked: Vec<Failure> = check(&base(), &Tracked, &paths()).errors.into_iter().filter(|f| f.kind == "tracked").collect();
+    assert_eq!(tracked.len(), 2, "{tracked:?}");
+    assert!(tracked[0].message.contains("a.pdf") && tracked[1].message.contains("papers/a/assets/ocr.json"), "{tracked:?}");
+}
+
+#[test]
+fn paper_by_key_finds_a_folder_or_a_card_key() {
+    let src = base();
+    assert_eq!(paper_by_key(&src, &paths(), "2020_Doe_x").as_deref(), Some("2020_Doe_x"));
+    assert_eq!(paper_by_key(&src, &paths(), "Doe_2020").as_deref(), Some("2020_Doe_x"));
+    assert_eq!(paper_by_key(&src, &paths(), "Nobody_1900"), None);
+}
+
+#[test]
+fn json_of_a_failure_names_message_paper_and_kind() {
+    let f = Failure::new("m", Some("p"), KIND_CORRECTION);
+    assert_eq!(serde_json::to_value(&f).unwrap(), serde_json::json!({"message": "m", "paper": "p", "kind": "correction"}));
+    assert_eq!(f.to_string(), "m");
+}

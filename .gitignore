@@ -19,3 +19,5 @@ node_modules/
 dist/
 dist-mobile/
 target/
+# The wasm read core and its JS glue (`npm run build:wasm`, from crates/wasm)
+dashboard/web/src/generated/wasm/

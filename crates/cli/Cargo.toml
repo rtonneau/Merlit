@@ -1,0 +1,56 @@
+[package]
+name = "literarthur-cli"
+version = "0.1.0"
+edition = "2021"
+description = "The `literarthur` command-line tool of the LiterArthur knowledge base, and the I/O modules the Dashboard server shares"
+publish = false
+
+# Installed with `cargo install --path crates/cli` (dashboard/install.ps1 does it): the `literarthur`
+# binary. The library holds the file-system modules (machine settings, issue files, git hook) that
+# the Dashboard server shares; the core stays free of file-system access.
+[lib]
+name = "literarthur_cli"
+
+[[bin]]
+name = "literarthur"
+path = "src/main.rs"
+
+[dependencies]
+literarthur-core = { path = "../core" }
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+toml = { version = "0.9", features = ["preserve_order"] }
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+# Feature `ts`: the Dashboard's generated TypeScript types (test build only) cover `Settings`.
+tsify = { version = "0.5.8", optional = true }
+wasm-bindgen = { version = "0.2.130", optional = true }
+hayro = "0.9.0"
+# `pdftext`: the page-count fallback inflates compressed object streams (as scan.py did with zlib).
+flate2 = "1"
+regex = "1"
+# `ocr`: paper names fold accents to ASCII (NFKC, NFKD), as mistral-ocr.py did with unicodedata.
+unicode-normalization = "0.1"
+sha2 = "0.11"
+serde_json = "1"
+# `apikeys`, `crossref`, `openalex`: the OS keyring (Windows Credential Manager, macOS Keychain,
+# Linux keyutils) and blocking HTTPS with rustls. Only these modules touch the network.
+keyring = { version = "3", features = ["windows-native", "apple-native", "linux-native"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "rustls-tls-native-roots"] }
+rpassword = "7"
+# `build db`: records.sqlite is built in memory and serialised, by an SQLite compiled into the
+# binary (no system library; `serialize` gives the file's bytes). Held at 0.40 (SQLite 3.53.x,
+# Python's line): SQLite 3.54 stores a whole REAL in an indexed table as an 8-byte float where
+# 3.53 stores a small integer, so a newer rusqlite writes other bytes for the same rows (the dump
+# is the same, the committed records.sqlite would not be).
+rusqlite ={ version = "0.40", default-features = false, features = ["bundled", "serialize"] }
+
+[target.'cfg(windows)'.dependencies]
+# `ingest run`: is the process holding the lock alive (OpenProcess, GetExitCodeProcess)?
+# `tasks run`: Ctrl-C caught by a console handler (SetConsoleCtrlHandler).
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_Console"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[features]
+ts = ["dep:tsify", "dep:wasm-bindgen"]

@@ -11,17 +11,22 @@ By hand:
 
 ```bash
 cd dashboard/web && npm install && npm run build   # writes web/dist
-cd .. && cargo build                               # embeds web/dist
+cd ../.. && cargo build                            # workspace root; embeds web/dist
 ```
 
 Build the front end before `cargo build`: the binary embeds `web/dist`.
 
+`install.ps1` also installs the `literarthur` command (`cargo install --path crates/cli --locked --force`,
+into `~/.cargo/bin`, which must be on `PATH`). The server does not run it: it links the CLI crate's
+`settings` module (`crates/cli/src/settings.rs`; `dashboard/src/settings.rs` re-exports it and adds the
+validation). Skills and mcp-hub (`literarthur mcp`) call `literarthur` from `PATH` and stop with an error naming
+`install.ps1` when it is missing. Cargo tests use the binary they built (`CARGO_BIN_EXE_literarthur`).
+
 ## Run
 
 ```bash
-cd dashboard
-cargo run -- --root ..            # http://127.0.0.1:7878
-cargo run -- --port 8000 --root <path-to-repo>
+cargo run -p literarthur-dashboard -- --root .            # http://127.0.0.1:7878
+cargo run -p literarthur-dashboard -- --port 8000 --root <path-to-repo>
 ```
 
 `--port` defaults to 7878; `--root` defaults to the current directory.
@@ -48,8 +53,9 @@ the machine settings).
 **Edit** on the Card tab edits the card's metadata: every frontmatter field but `key` (shown read only), with
 tag checkboxes from the `tags.toml` list (the first tag is the Primary tag, marked ★; ☆ on another ticked tag makes
 it primary, and the other tags stay sorted after it; cards have no `topic:` field, ADR 0007) and the authors in one comma-separated line, laid out as name | control rows.
-**Save** sends only the changed fields; the server validates them as `check.py` does, rewrites only those lines of
-`card.md`, then runs `build.py index` and `build.py bib --card-wins <key> <changed fields>`, so the edit also wins over
+**Save** sends only the changed fields; the server validates them as `literarthur check` does, rewrites only those lines of
+`card.md`, then runs `literarthur build index` and `literarthur build bib --card-wins <key> <changed fields>` (in-process:
+`literarthur_cli::build`), so the edit also wins over
 `library.bib`. Nothing is committed. On any failure the card, `INDEX.md` and `library.bib` are put back. A save is
 refused while an Ingest run is live. When the year or the first author no longer match the key, the save goes
 through with a warning (the key is never renamed).
@@ -83,7 +89,7 @@ The paper view's **Bibliography** tab links the base to itself. On top, **Cites 
 papers (each key opens that paper, or "none"); under each entry of `references.md` that matches a base paper, a "→ Key" link
 opens it. `GET /api/papers/<folder>` carries `citations`: `{cites: [{n, key, folder}], cited_by: [{key, folder, n}]}`
 (`n` = the entry number in the citing paper's bibliography; `cited_by` has one row per citing paper, with its first matching
-entry). Computed per request in `src/citations.rs` from the cards and `assets/references.md` / `references.bib` (nothing to
+entry). Computed per request in `crates/core/src/citations.rs` (the Core crate) from the cards and `assets/references.md` / `references.bib` (nothing to
 cache): an entry (text after its `ref-N` anchor) matches a base paper by DOI (every DOI written in the entry, plus the DOI of
 the `% [N]` block of `references.bib`, against the card's `doi:`; lowercase, `https://doi.org/` stripped), else by title
 (lowercase alphanumerics: equal to the bib title of entry N, or contained in the entry text for titles of 20+ characters).
@@ -100,26 +106,28 @@ paper view shows the full name, affiliation and ORCID.
 
 **Edit** on a row opens a side panel (Escape closes it) with Name, Full name, ORCID, Affiliation and E-mail, the
 entry's papers, and Fetch, Save and Delete (Delete only for an unused entry). Save writes `authors.toml` (AGENTS.md,
-Authors) and runs `build.py db`; a changed ORCID or affiliation gets the source `manual`. A new Name renames the
-author: the `authors:` line of every card using it is rewritten, then `build.py index`, `bib` and `db` run. Renaming
+Authors) and runs `literarthur build db` (in-process: `literarthur_cli::build::db`); a changed ORCID or affiliation
+gets the source `manual`. A new Name renames the author: the `authors:` line of every card using it is rewritten, then
+`literarthur build index`, `bib` and `db` run (in-process). Renaming
 onto a name that exists already shows a merge preview first; the merge keeps the target's non-empty fields and fills
 its empty ones, and is refused when the two have different ORCIDs or e-mails. Every write puts all touched files back
 (cards, `authors.toml`, INDEX.md, library.bib, records.sql, records.sqlite) when the rebuild fails, and nothing is
 committed. A write is refused while an Ingest run is live.
 
-**Fetch** (in the panel) and **Fetch all** (above the table) run `python tools/base/authors.py fetch --json`, which
+**Fetch** (in the panel) and **Fetch all** (above the table) run `literarthur authors fetch --json` (in-process:
+`literarthur_cli::authors`, with the server's API keys and Contact e-mail), which
 looks up each card's DOI on OpenAlex and Crossref (only DOIs leave the machine) and proposes ORCID, affiliation and
 full name. A review table lists each proposal (current and proposed value, source, paper) with a checkbox, plus the
 conflicts (one name, different ORCIDs) and the DOIs that failed; only **Accept** writes the checked rows.
 
 - `GET /api/authors` returns `authors`, sorted by name: `name`, `full_name` (`null` when unknown), `orcid`,
   `orcid_source`, `affiliation`, `affiliation_source`, `email`, `used`, `count` and `papers` (`key`, `folder`). Same
-  rule as the `authors` table of `records.sqlite` (AGENTS.md, Records), mirrored in `src/authors.rs` from the cards,
+  rule as the `authors` table of `records.sqlite` (AGENTS.md, Records), mirrored in `crates/core/src/authors.rs` from the cards,
   `library.bib` and `authors.toml`: the name is the card's, trimmed and with inner whitespace collapsed (variants are
   never merged); the full name is the `authors.toml` one when set, else the bib author "Surname, Given" at the same
   position when the surnames agree (diacritics, case and punctuation ignored); on a conflict the longest wins, then the
-  alphabetically first. A Rust test compares the result with the `authors` rows of `records.sql`, and another checks
-  that the Rust `authors.toml` writer gives the same bytes as `authors.dump` in Python.
+  alphabetically first. A Rust test compares the result with the `authors` rows of `records.sql`; the `authors.toml`
+  reader, rules and writer are the core's (`literarthur authors dump` writes the same bytes).
 - `PUT /api/authors/<name>` body `{name?, full_name?, orcid?, affiliation?, email?, merge?}` (a missing field stays,
   `""` clears it): 400 with `problems` per field, 409 with a `merge` preview (`from`, `into`, `can_merge`, `conflicts`,
   `fields`, `cards`) when the new name exists and `merge` is not `true`.
@@ -134,18 +142,18 @@ conflicts (one name, different ORCIDs) and the DOIs that failed; only **Accept**
 
 The **Tags** button lists the tag list, `tags.toml` (ADR 0003), in file order: the tag (its badge), its description (edit it
 in the row; **Save** appears once it differs), the number of cards that use it (hover for their keys) and the actions.
-**Add a tag** takes a kebab-case name (check.py's `TAG_NAME`) and an optional description; the tag goes at the end of the
+**Add a tag** takes a kebab-case name (the check's `TAG_NAME`, `crates/core/src/tags.rs`) and an optional description; the tag goes at the end of the
 list. **Rename** rewrites the tag in the list (same place) and on every card that uses it; it is refused onto an existing
 tag (no merging). **Remove** first shows the cards it will change, then asks for confirmation; it strips the tag
-from those cards and from the list. It is refused (409, nothing written) when a card has no other tag, because `check.py`
+from those cards and from the list. It is refused (409, nothing written) when a card has no other tag, because `literarthur check`
 requires every card to have one (the confirmation lists those cards and disables **Remove the tag**), and when it is the
-last tag of the list (`check.py` rejects an empty list). Tag badges in the Library table and the paper header show the description as a tooltip.
+last tag of the list (`literarthur check` rejects an empty list). Tag badges in the Library table and the paper header show the description as a tooltip.
 
 `tags.toml` is written by one deterministic writer: the header comment kept, `[tags]`, then one `name = "description"`
 line per tag in list order, descriptions escaped as TOML strings. A rename or a removal rewrites only the `tags:` line of
 each affected card (the inline list `[a, b]`, a trailing `# comment` and the line endings kept). Every write then runs
-`build.py index` and `build.py bib`; on any failure `tags.toml`, the cards, `INDEX.md` and `library.bib` are put back and the
-error is returned. Nothing is committed. A write is refused while an Ingest run is live. (`build.py bib` reads no tag today,
+`literarthur build index` and `literarthur build bib` (in-process); on any failure `tags.toml`, the cards, `INDEX.md` and `library.bib` are put back and the
+error is returned. Nothing is committed. A write is refused while an Ingest run is live. (`literarthur build bib` reads no tag today,
 so that run changes nothing; it is kept so both generated files are always rebuilt.)
 
 - `GET /api/tags` returns `tags`: for each tag `name`, `description`, `count` and `cards` (`key`, `folder`).
@@ -165,7 +173,7 @@ so that run changes nothing; it is kept so both generated files are always rebui
 The **Add papers** panel (opened by the nav's **Add papers** button, shown above the Library, **Close** hides it) scans for loose `papers/*.pdf` and supplements (PDFs inside a paper folder),
 uploads PDFs from the browser (several at once, as new papers or as the supplement of a paper), and starts an
 Ingest run on the ticked rows: the server writes `.scratch/dashboard/ingest-<stamp>.json` and launches
-`python tools/base/ingest.py run <status> --budget <ingest_budget_usd>` detached (`--ingest-launcher` overrides the
+`literarthur ingest run <status> --budget <ingest_budget_usd>` detached (`--ingest-launcher` overrides the
 command), which runs one headless `/ingest-papers` agent per PDF, then index, bib, db and check once. Nothing is
 committed. A run is refused while another run or a Batch started from this server is live, or while
 `.scratch/dashboard/ingest.lock` exists; a Batch is refused while a run is live.
@@ -177,7 +185,7 @@ and names them (an agent's scan, and a reload after an agent's action, never do)
 A PDF copied into `papers/` by hand is in no record and is never removed automatically; a PDF queued or processing in
 the live run is never removed (its bin is disabled).
 
-- `GET /api/ingest/scan` (`scan.py --json`: `rate`, `papers`, `supplements`, `backfill`; plus `budget`, `expired`: the
+- `GET /api/ingest/scan` (`literarthur ingest scan --json`, run in-process: `rate`, `papers`, `supplements`, `backfill`; plus `budget`, `expired`: the
   uploads just sent to the Recycle Bin, and `expire_warnings`; with `?expire=false`, or the agent header, none are sent).
 - `POST /api/ingest/upload`, multipart: an optional `supplement_of` field (a paper folder), then `file` parts; each is
   saved under a cleaned name, never overwriting, and recorded in the Upload record (`saved`: paths, `errors`: `name`,
@@ -198,7 +206,7 @@ cites ("PDF p. N") next to that PDF page (vendored pdf.js in `web/public/pdfjs/`
 saves a ruling: `status: open` becomes `decided` and a `## Decision` section is appended
 (format: `issues/README.md`). Nothing is committed. On a decided issue it shows
 **Make task** (or, once one exists, the name and status of the task made from it) and **Mark done**. Make task
-runs `tasks.py generate --issue issues/<id>.md` and adds the task to the Selection (see Task stack). Mark done sets
+runs `literarthur tasks generate --issue issues/<id>.md` and adds the task to the Selection (see Task stack). Mark done sets
 `status: decided` to `done` and changes nothing else. Neither commits.
 
 - `GET /api/issues`, `GET /api/issues/<id>` (issue plus passage; `raised_by` = the issue's `task:` line, `task` =
@@ -229,35 +237,38 @@ The Settings view's second card, **External services**, holds what the Authors v
 ingestion send to OpenAlex and Crossref, all of it optional.
 
 API keys: the OpenAlex API key and the Crossref Metadata Plus API key. They are kept in the OS keyring by
-`tools/base/apikeys.py`, never in `settings.toml`, which is tracked (ADR 0005). The `OPENALEX_API_KEY` or
+the code behind `literarthur apikeys` (`literarthur_cli::apikeys`, in-process), never in `settings.toml`, which is
+tracked (ADR 0005). A key the former `tools/base/apikeys.py` stored is still read, and clearing a key removes that
+entry too. The `OPENALEX_API_KEY` or
 `CROSSREF_PLUS_TOKEN` environment variable overrides the keyring, and a key that comes from one is shown read-only.
-The server runs `apikeys.py` and never returns a key value. A value goes to the script on stdin, never on its
-command line, and error texts are redacted.
+The server never returns a key value, and error texts are redacted.
 
 - `GET /api/keys`: `{name: {label, env, set, source}}` for `openalex` and `crossref` (`source` is `env`, `keyring` or null).
-- `PUT /api/keys/{name}` with `{"value": "..."}`: stores the key and returns its status. An empty value is 422 and an
-  unknown name is 404.
+- `PUT /api/keys/{name}` with `{"value": "..."}`: stores the key and returns its status. An empty value is 422, a value with white space is
+  500 (the message never holds it) and an unknown name is 404.
 - `DELETE /api/keys/{name}`: removes the key from the keyring and returns its status.
 
-Crossref: every Crossref request of the base goes through `tools/base/crossref.py`, which picks the pool from what is
+Crossref: every Crossref request of the base goes through the shared client (`literarthur crossref`, also used by
+`literarthur ocr` and the authors Fetch), which picks the pool from what is
 set. With the Metadata Plus key it uses **Metadata Plus** (paid). Otherwise, with a Contact e-mail, it uses **Polite**,
 which is free and needs no account. With neither it uses **Public**. All three serve the same metadata. The Contact
 e-mail is `crossref_mailto` in the machine settings (ADR 0006: tracked, not a secret); the `CROSSREF_MAILTO`
 environment variable overrides it and is then shown read-only. The card shows the pool in use, the e-mail, the Plus
-key control and a **Test connection** button. The routes run `crossref.py --json --root <root> --machine <machine>`,
-so the script reads the settings file this server edits; no response holds the key.
+key control and a **Test connection** button. The routes call the code behind
+`literarthur crossref --root <root> ... --machine <machine>` in-process, so it reads the settings file this server
+edits; no response holds the key.
 
-- `GET /api/crossref`: `crossref.py status`, i.e. `{mode, label, mailto, mailto_source, mailto_env, key_set,
+- `GET /api/crossref`: `literarthur crossref status --json`, i.e. `{mode, label, mailto, mailto_source, mailto_env, key_set,
   key_source, key_env, warnings}` (`mode` is `plus`, `polite` or `public`; `mailto_source` is `env`, `settings` or null).
 - `PUT /api/crossref/mailto` with `{"value": "..."}`: saves the Contact e-mail (an empty value removes it) and returns
   the new status. An address not shaped `local@domain.tld` is 422 and nothing is written.
-- `POST /api/crossref/test`: `crossref.py test`. It sends one uncached request and returns `{mode, expected, pool, ok,
+- `POST /api/crossref/test`: `literarthur crossref test --json`. It sends one uncached request and returns `{mode, expected, pool, ok,
   status, rate_limit, interval, concurrency, key_rejected, message}`, where `pool` is Crossref's `x-api-pool` header and
   `ok` means its leading word is the expected pool.
 
 The **Test connection** button also tests OpenAlex, and shows one result line per service:
 
-- `POST /api/openalex/test`: `openalex.py test --json`. It sends one uncached request and returns `{ok, state, key_set,
+- `POST /api/openalex/test`: `literarthur openalex test --json`. It sends one uncached request and returns `{ok, state, key_set,
   key_source, status, budget_usd, remaining_usd, resets_at, message}`. With a key it asks `/rate-limit`: `state` is
   `accepted` (200, with the key's daily budget) or `rejected` (401). Without one it asks `/works` unauthenticated:
   `no_key`, with the free budget OpenAlex shares among the clients of this IP address. Anything else is `failed`. `ok`
@@ -270,7 +281,8 @@ The search runs from the Library's search box. At startup the server indexes `pa
 with a map back to the original: math delimiters are removed, LaTeX symbol commands
 become Unicode (`2 \( \mu \) m` becomes `2 µm`), `\mathrm{X}` becomes `X`, Markdown
 emphasis and the page markers are dropped. A file watcher (`notify`) re-indexes a changed,
-new or removed file without a restart.
+new or removed file without a restart. The index is the Core crate's (`crates/core/src/search.rs`, with
+`strip.rs`); the watcher is the server's (`src/search.rs`).
 
 - `GET /api/search?q=<text>&limit=<n>` (default 50, at most 500): plain text,
   case-insensitive, white space ignored on both sides (the OCR spaces formulas out).
@@ -287,10 +299,10 @@ launcher: the Dashboard never runs a batch itself.
 
 Start refuses when nothing is selected, when the batch this server started last is still alive, when a
 selected task is `running` (in this checkout, or in a batch worktree `.scratch/worktrees/batch-<date>/tasks/`:
-`tasks.py` writes `running` only there), when a selected task file has staged changes, or when `batch/<today>`
+the runner writes `running` only there), when a selected task file has staged changes, or when `batch/<today>`
 or its worktree already exists. Otherwise it sets `status: queued` in the selected files, commits those files only
 (`git commit -- <paths>`, so other changes in the tree stay out; a new task file is added first; git runs with
-`--literal-pathspecs`), spawns `python tools/base/tasks.py run --ocr-cap N --date <today>` detached with stdout
+`--literal-pathspecs`), spawns `literarthur tasks run --ocr-cap N --date <today>` detached with stdout
 and stderr appended to `.scratch/dashboard/batch-<date>.log`, and clears the Selection. If the commit fails (the
 pre-commit hook, say) the files are put back as they were, the Selection is kept and the git message is shown.
 `N` is the OCR page cap typed in the view (default 0: tasks that declare OCR pages are skipped by the launcher, no
@@ -301,6 +313,15 @@ The batch keeps running if the server stops. On Windows the launcher gets no con
 `CREATE_BREAKAWAY_FROM_JOB`, to leave the job object of `cargo run`, which kills its children when the server
 stops. If the job forbids breakaway the launcher still starts, Start returns a warning, and the batch will stop
 with the server: **start batches from the built binary** (`target/release/literarthur-dashboard`), not `cargo run`.
+On Linux and macOS the launcher gets a process group of its own. The `literarthur` command must be on `PATH`
+(`dashboard/install.ps1` puts it there), as for Add papers. Start, Make task, Tasks from decided issues and Add
+papers look the program up on `PATH` only (not in the server's own folder, where Windows would look first and
+a stale `target/release/literarthur.exe` may sit) and run it by that path. When it is `literarthur`, its
+`--version` must print the version and build id of the CLI this server was built with
+(`literarthur 0.1.0 (build <id>)`, the id a hash of the CLI's and the core's sources): otherwise the action is
+refused, before anything is written, with what the installed one says and how to install the matching one
+(`dashboard/install.ps1` installs both from the same sources). A `--launcher` naming another program is only
+looked up.
 If the batch started but the Selection could not be cleared, that is a warning too, not an error.
 
 The server answers only requests whose `Host` is `127.0.0.1`, `localhost` or `[::1]` with its own port, and whose
@@ -309,13 +330,13 @@ DNS-rebinding name or a cross-site request.
 
 - `GET /api/tasks` (`tasks` with `batch_running`, `errors`, `selection`), `PUT /api/tasks/selection` with `{"tasks": [...]}`,
   `POST /api/tasks/start` with `{"ocr_cap": N}`, `GET /api/tasks/log` (the end of the newest batch log).
-- `POST /api/tasks/from-issues` (the **Tasks from decided issues** button) runs `tasks.py generate --issues`, the
+- `POST /api/tasks/from-issues` (the **Tasks from decided issues** button) runs `literarthur tasks generate --issues`, the
   decided issues only, never ingest or fix tasks. It answers `{"results": [{name, outcome, reason?}]}` (outcome
   `created`, `exists`, `skipped` or `issue filed`) and adds each created or existing task to the Selection. It
   commits nothing: Start does. A failing generator gives 500 with its output.
-- `--generator "<program> [args]"` (default `python tools/base/tasks.py generate`) replaces that command, as
+- `--generator "<program> [args]"` (default `literarthur tasks generate`) replaces that command, as
   `--launcher` does for the batch.
-- `--launcher "<program> [args]"` (default `python tools/base/tasks.py run`, run from the repository root,
+- `--launcher "<program> [args]"` (default `literarthur tasks run`, run from the repository root,
   split on white space) replaces the command; the tests use a stub and never start a real batch.
 
 ## Publish
@@ -334,10 +355,10 @@ and files staged outside the scope stay out) with a generated message: the subje
 papers, issues, tasks, synthesis pages, notes, tags and authors. Then `git pull --rebase --autostash origin main`
 and `git push origin main`, with the machine's own git identity and credentials.
 
-- The pre-commit hook (`check.py`) runs as for any commit; when it fails nothing is committed, the paths Publish
+- The pre-commit hook (`literarthur check`) runs as for any commit; when it fails nothing is committed, the paths Publish
   staged are unstaged again and the hook's output is shown.
 - A rebase conflict (two machines rewrote `INDEX.md`, say) is aborted: the local commit is kept and git's message
-  is shown; resolve it by hand (`git pull --rebase`, then `python tools/base/build.py index`/`bib`/`db` for a
+  is shown; resolve it by hand (`git pull --rebase`, then `literarthur build index`, `bib` or `db` for a
   generated file).
 - A failed push keeps the commit; the button then shows `↑1`, and the next Publish only pushes.
 
@@ -345,11 +366,13 @@ and `git push origin main`, with the machine's own git identity and credentials.
 
 The Dashboard link lets an agent see and move the user's open Dashboard tab, search and read the base, and change it
 through the server ([ADR 0008](../.work/adr/0008-mcp-control-of-dashboard.md)). The agent's side is a stdio MCP server,
-`tools/base/dashboard_mcp.py` (standard library only), which calls this server and marks every request with the header
+`literarthur mcp` (`crates/cli/src/mcp/`, the `literarthur` command; it replaced `tools/base/dashboard_mcp.py` with the
+same tools, texts and answers), which calls this server and marks every request with the header
 `X-LiterArthur-Agent: 1`. It talks to `http://127.0.0.1:7878`; set `LITERARTHUR_DASHBOARD_URL` for another port (only
 an `http` URL of `127.0.0.1` or `localhost` with a port is accepted). It is a separate process, so its tools are there
-when the server is not running, and then say how to start it. It is registered through the dotfiles MCP manifest: the
-Hub-served entry `literarthur` runs a launcher that finds this repository through `DEV_DIR`.
+when the server is not running, and then say how to start it (naming the repository given with `--root`, else the one
+the command was built from). It is registered through the dotfiles MCP manifest: the Hub-served entry `literarthur`
+runs `literarthur mcp`, so the command must be on `PATH` (`./dashboard/install.ps1` installs it). It needs no Python.
 
 A Dashboard built before the link does not have it: stop the running one, rebuild with `./dashboard/install.ps1` and
 start it again (`-Run` starts it).
@@ -463,22 +486,28 @@ paper, a Library card, Tags or Authors) opens the Library filtered by it, and a 
 Library, Tags and Authors show one card per row instead of a table; Authors keeps the full
 name, affiliation and ORCID.
 
-The Snapshot holds only what these views read (`isSnapshotPath` in `web/src/mobile/snapshot.js`):
+The Snapshot holds only what these views read (`isSnapshotPath` in `web/src/mobile/snapshot/snapshot.ts`):
 `papers/<folder>/card.md`, `*.lite.md` and `*.si.lite.md`, `papers/<folder>/assets/*` but
 `ocr*.json` (figures, `references.md` and `references.bib`), `issues/*.md`, `notes/*.md`, and at
 the root `AGENTS.md`, `tags.toml`, `authors.toml` and `library.bib` (the full names of the
 authors). Never `not_to_use/`, `records.*`, `INDEX.md` or a PDF. The answers come from
-`web/src/mobile/core/`, a JavaScript port of the server's read side (papers, citations, tags,
-authors, issues, search, with a reader for the TOML of `tags.toml` and `authors.toml`), held to
-the server by the golden JSON of `src/golden.rs` (`GOLDEN_UPDATE=1 cargo test golden`
-regenerates it; `web/test/core.test.js` replays it). The app code
+the wasm read core (`crates/wasm`, see [Wasm read core](#wasm-read-core)) for the papers, paper, page,
+text, search, tags, authors and issues routes (the figures of a paper are served by `api.ts` from the Snapshot);
+the core is held to the server by the golden JSON
+of `src/golden.rs` (`GOLDEN_UPDATE=1 cargo test golden` regenerates it; `web/test/core.test.ts` and
+`web/test/api.test.ts` replay it). The search index is part of the wasm `Core` of a Snapshot: built at the
+first search, kept for the next queries, and rebuilt with the `Core` when a Sync switches the Snapshot. The app code
 is built and served by the Raspberry Pi on the tailnet, at
 `https://<pi>.<tailnet>.ts.net/` (HTTPS from `tailscale serve`, tailnet only). The
 desktop Dashboard does not change and stays on 127.0.0.1. ADR 0003
 (`.work/adr/0003-mobile-dashboard-reads-github.md`) explains why.
 
 The app is the second build of `web/`: `npm run build:mobile` writes `web/dist-mobile/` (entry
-`web/mobile.html`, code in `web/src/mobile/`). The Pi scripts are in `mobile/pi/`.
+`web/mobile.html`, build config `web/vite.mobile.config.ts`, code in `web/src/mobile/`: TypeScript in
+the folders `api/`, `snapshot/`, `sync/`, `token/` and `worker/` (the service worker `sw.ts`, the shell
+list, the page-side start-up, the wasm loader `wasm.ts`); there is no JavaScript core any more). `build:mobile` first runs `npm run build:wasm`, which builds the wasm read
+core (see [Wasm read core](#wasm-read-core)); the app then ships it as `dist-mobile/core.wasm`. The Pi
+scripts are in `mobile/pi/`.
 
 ### One-time Pi setup
 
@@ -499,12 +528,17 @@ The app is the second build of `web/`: `npm run build:mobile` writes `web/dist-m
    `pi-setup.sh` runs as your user and uses sudo where it must. It is idempotent: re-run it after a
    failed step, or to install changed scripts or units. It checks for Debian / Raspberry Pi OS on
    arm64 or armv7l with systemd and tailscale, and stops with a message on anything else. It
-   installs git, curl, xz, flock and the SSH client with apt if any is missing, and Node.js 22 LTS from nodejs.org into
+   installs git, curl, xz, flock and the SSH client, and build-essential, pkg-config and libssl-dev
+   (to compile wasm-bindgen-cli), with apt if any is missing, and Node.js 22 LTS from nodejs.org into
    `/usr/local` (checksum verified) if `node` is missing or older than 22. Then it creates the
    deploy key `~/.ssh/literarthur_deploy` and pins GitHub's published ed25519 host key in
    `~/.ssh/literarthur_known_hosts` (SSH to GitHub uses only these two, with strict host key
    checking). It then clones the repository over SSH into
-   `~/literarthur-mobile/repo` (branch `main`), and installs `literarthur-mobile.service` and
+   `~/literarthur-mobile/repo` (branch `main`). It installs the Rust toolchain of the wasm read
+   core: rustup (stable, minimal profile, in `~/.cargo` and `~/.rustup`; the `https://sh.rustup.rs`
+   installer has no published checksum, so it relies on HTTPS), the `wasm32-unknown-unknown`
+   target, and `wasm-bindgen-cli` at exactly the version `crates/wasm/Cargo.toml` pins (compiled by
+   `cargo install --locked`: several minutes on a Pi, once). Then it installs `literarthur-mobile.service` and
    `literarthur-mobile.timer` for your user. Last, it runs a first build through the service
    (`sudo systemctl start literarthur-mobile.service`, which waits for it to end), enables the timer
    only once that build succeeded, and serves `~/literarthur-mobile/current` with
@@ -522,14 +556,18 @@ The app is the second build of `web/`: `npm run build:mobile` writes `web/dist-m
 On the Pi, `~/literarthur-mobile/` holds `repo/` (the clone), `releases/<sha>/` (one built app per
 commit), `current -> releases/<sha>` (the served folder), `previous`, `last-built`, and `bin/`
 (copies of `rebuild.sh` and `rollback.sh`). A change to those scripts on `main` reaches the Pi only
-when you re-run `pi-setup.sh`.
+when you re-run `pi-setup.sh`. Re-run it too when `crates/wasm/Cargo.toml` changes its wasm-bindgen
+pin: until then each rebuild fails with build:wasm's message (the CLI version and the
+`cargo install` command to run) and the served app stays as it was.
 
 ### Rebuilds
 
 The timer runs `rebuild.sh` 2 minutes after boot and then every 15 minutes. `rebuild.sh` fetches
-`main` and fast-forwards the clone. It builds (`npm ci && npm run build:mobile`) only when
-something under `dashboard/web/` changed since the last built commit (`rebuild.sh --force` builds
-anyway). The build goes into a new `releases/<sha>`, and `current` moves to it in one atomic
+`main` and fast-forwards the clone. It builds (`npm ci && npm run build:mobile`, which runs
+`build:wasm` first) only when something under `dashboard/web/` or `crates/`, or `Cargo.toml` or
+`Cargo.lock`, changed since the last built commit (`rebuild.sh --force` builds anyway). It puts
+`~/.cargo/bin` (`$CARGO_HOME/bin`) first on `PATH`, since the service's `PATH` has only the system
+folders. Cargo keeps its build cache in `repo/target/`, so only the first wasm build is slow. The build goes into a new `releases/<sha>`, and `current` moves to it in one atomic
 rename only after the build succeeded. A failed build leaves `current` as it was and exits
 non-zero (the service shows as failed). The previous release is kept, and older ones are pruned
 (3 are kept). A lock stops two runs from overlapping.
@@ -581,7 +619,7 @@ token) leaves the previous copy in place and readable. The header shows `Synced 
 - A bad app build: `~/literarthur-mobile/bin/rollback.sh` points `current` back at the previous
   release (run it again to undo; `rollback.sh --list` shows the releases, and
   `rollback.sh <name>` picks one). The rollback lasts until the next commit that changes
-  `dashboard/web/`.
+  `dashboard/web/` or `crates/`.
 - For good: `git revert` the app change on `main` and push. The Pi rebuilds within 15 minutes.
 
 ### Kill switch
@@ -603,16 +641,140 @@ To stop serving the app and cut its access:
 cd web && npm run build:mobile && npm run preview:mobile   # http://localhost:4174
 ```
 
-It needs Node 22 or later (`engines` in `web/package.json`). Sign-in and Sync work against GitHub
-from `localhost` too. `npm test` runs the web tests, including the mobile read core, Sync and
-service worker.
+It needs Node 22 or later (`engines` in `web/package.json`) and the Rust toolchain of the wasm read
+core: `rustup target add wasm32-unknown-unknown` and `cargo install wasm-bindgen-cli --version 0.2.130
+--locked` (the version `crates/wasm/Cargo.toml` pins). Sign-in and Sync work against GitHub from
+`localhost` too. `npm test` runs the web tests, including the mobile read core (JS and wasm), Sync
+and service worker. The wasm glue is generated and git-ignored, so run `npm run build:wasm` once after
+a clone and after a change under `crates/`, before `npm run typecheck`, `npm run lint` or `npm test`
+(they read `web/src/generated/wasm/`).
 
 ## Develop the front end
 
 `cd web && npm run dev` serves Vite with `/api` proxied to port 7878.
 
+### JavaScript that stays
+
+The front end is TypeScript (`allowJs` is off in `web/tsconfig.json`). The tracked `.js`, `.mjs` and
+`.cjs` files are the two below, and no `.py` file is left:
+
+- `web/public/pdfjs/**`: the vendored pdf.js build, served as is.
+- `web/public-mobile/theme-init.js`: copied unbundled to the Mobile Dashboard root and loaded by a plain
+  `<script>` in `mobile.html` before the bundle, so the cached theme is applied before first paint (no
+  light flash). Bundled TypeScript loads too late for that, and the page's Content-Security-Policy
+  forbids inline scripts, so it stays a separate, untransformed file.
+
 ## Test
 
 ```bash
-cd dashboard && cargo test
+cargo test --workspace
 ```
+
+This runs the server's tests, the Core crate's (`crates/core`) and the wasm crate's (`crates/wasm`,
+natively: its `Base`, the logic behind the JS bindings).
+
+## Core crate
+
+The read side of the base lives in `crates/core` (`literarthur-core`), a library with no file-system,
+network or async code of its own, so it also builds for WebAssembly
+(`cargo check -p literarthur-core --target wasm32-unknown-unknown`). Its modules: `frontmatter`, `strip`,
+`papers` (Library, paper view, pages and texts), `citations`, `issues` (list, issue, cited passage, task
+name), `tags` and `authors` (read and parse), `records` (the `records.yaml` reader, validator, canonical writer
+and migrations) and `records_db` (the rows and SQL text of the records database), and `search` (the index,
+without a watcher). Each takes a
+`FileSource` (`crates/core/src/source.rs`): read a file, list a folder, is it a file or a folder, by a
+`/`-separated path relative to the repository root. The server's implementation is `DiskSource`
+(`crates/cli/src/source.rs`, shared with the `literarthur` command; `src/source.rs` re-exports it); the core's own `MemSource`, a map of paths to bytes, serves its unit tests, and a server
+test checks that both give the same answers on the golden corpus. The read routes call the core; the
+writes (tag rename, author rename and merge, card edit, rulings), the PDF store, figures and the watcher
+stay in the server and use the core's parsers. The read routes answer with the core's types (a few wrap
+them in a small object: `{tags}`, `{authors}`, `{issue, context}`, `{page, si, text}`, `{si, file, text}`).
+Those wrappers are the structs of `crates/core/src/api.rs` (`TagList`, `AuthorList`, `IssueDetail`,
+`PageText`, `FullText`), not `json!` objects.
+
+## Generated API types
+
+The only Rust to TypeScript boundary is `web/src/generated/api.d.ts`: the DTO structs of the `/api`
+payloads (the core's, `crates/core/src/api.rs`, and the server's, `src/dto.rs` plus the write-side
+structs of `authors.rs`, `tags.rs`, `tasks.rs`, `settings.rs`, `cardmeta.rs`, `link.rs`) derive
+[`tsify`](https://crates.io/crates/tsify)'s `Tsify`. The core derives it behind its `ts` feature
+(`#[cfg_attr(feature = "ts", derive(tsify::Tsify))]`; the feature pulls `tsify` and `wasm-bindgen`, and
+builds for `wasm32-unknown-unknown` too, so `crates/wasm` can reuse it); the server derives it in the test
+build only (`cfg_attr(test, ...)`), so the shipped binary carries none of it. `dto::typegen::declarations`
+(`src/dto.rs`) is the one list of exported types; the test `generated_api_types_are_current` fails when the
+committed file differs from a fresh generation. Regenerate after changing a DTO:
+
+```bash
+GENERATE_API_TYPES=1 cargo test -p literarthur-dashboard generated_api_types
+```
+
+and commit the file (LF line ends; no hand edits). A handler that answers with a typed struct goes through
+`dto::sorted`, which writes it through `serde_json::Value` like the old `json!` answers, so the wire bytes
+and key order stay as they were. The views import these types (`import type { Paper } from
+'../generated/api.js'`); a view that needs fewer fields derives its type with `Pick` / `Partial` from the
+generated one (`screen/screen.ts`, `link/link.ts`, `confirm/confirm.ts`), never a copy of the shape. The
+`preview` and `result` of a Confirm request are generated too: `confirm.rs` builds each preview from one struct
+per action (`dto::PublishPreview`, `IngestPreview`, `BatchPreview`, `RulingPreview`, `DonePreview`,
+`TagRenamePreview`, `TagRemovePreview`, `AuthorRenamePreview`) through `dto::to_value`, which gives the same
+sorted `Value` the old `json!` did (`dto::preview_bytes` tests it), and `Confirm['result']` is the union of the
+written / started answers. `ConfirmDialog.svelte` and `confirm/confirm.ts` only narrow those unions by action.
+Not generated, because the Rust side only passes them through as JSON: the Ingest scan and status (`literarthur ingest
+scan --json` and the status file), the authors Fetch proposals, the API keys, and Crossref and OpenAlex answers (their
+types stay local in `Ingest.svelte`, `Authors.svelte` and `Settings.svelte`).
+
+## Wasm read core
+
+`crates/wasm` (`literarthur-wasm`) is the Core crate compiled to WebAssembly for the Mobile Dashboard
+(ADR 0010, `.work/adr/0010-mobile-core-is-rust-wasm.md`). It exports one class, `Core`: an in-memory base
+(`MemSource`) filled from a Snapshot's file map (`insertText(path, text)`, `insertBytes(path, bytes)`;
+`web/src/mobile/worker/wasm.ts` `coreFromFiles(files)` does it for a whole map), with one method per read
+route, each answering the server's body as the core's generated type: `papers()`, `paper(folder)`
+(`Detail`, or `{error}` for the server's 422), `page(folder, si, page)`, `text(folder, si)`,
+`search(q, limit?)` (default 50, capped at 500; the index is built at the first search), `tags()`,
+`authors()`, `issues()` and `issue(id)`. A method returns `undefined` where the server answers 404. Paths
+match exactly, case included, as the Snapshot's file map does (the desktop disk on Windows does not care
+about case). The values cross to JS through serde_json and `JSON.parse` (tsify's `json` feature), so they
+are the JSON the server sends.
+
+Build it with `npm run build:wasm` (in `web/`; `scripts/build-wasm.ts`, run by `jiti`):
+
+1. it checks the toolchain and stops with the command to run when the `wasm32-unknown-unknown` target is
+   missing, or when `wasm-bindgen --version` is not exactly the version `crates/wasm/Cargo.toml` pins for
+   the crate (`wasm-bindgen = "=0.2.130"`; the CLI and the crate must match);
+2. `cargo build --locked -p literarthur-wasm --target wasm32-unknown-unknown --profile wasm-release`
+   (`opt-level = "s"`, LTO, one codegen unit: the root `Cargo.toml`);
+3. `wasm-bindgen --target web --omit-default-module-path` into `web/src/generated/wasm/` (git-ignored):
+   `literarthur_wasm.js` (the glue), `literarthur_wasm.d.ts` (`Core` and every core DTO), and
+   `literarthur_wasm_bg.wasm`; it prints the module's raw and gzip sizes (about 654 KiB raw, 179 KiB gzip).
+
+The mobile build copies the module to `dist-mobile/core.wasm` (it fails when the module was not built)
+and prints its size; being in `dist-mobile/`, it is a shell file, precached at install with the rest. The
+service worker bundles the glue into its classic script (no `import.meta.url` in it: the module is always
+given explicitly) and loads the module by the explicit URL `/core.wasm`, from its own versioned shell cache
+only: there is no network fallback, so the module is always the one built with the worker's glue (a file
+fetched after a deploy could be a newer one). A cache miss is an error, not a fetch.
+
+Routing (`web/src/mobile/api/api.ts`): `createService(snapshot, loadCore)` keeps one wasm `Core` per loaded
+Snapshot, built from the file map (`coreFromFiles`: text files as UTF-8, a binary file such as a figure as an
+empty file, since the core only reads text and the figures are served from the file map) by the first
+request that needs it, and freed when a Sync (`snapshot-changed`) replaces the Snapshot. `/api/papers`, `/api/papers/<folder>`
+(`{error}` as a 422 for an unreadable card), `.../page`, `.../text`, `/api/issues`, `/api/issues/<id>`,
+`/api/tags` and `/api/authors` (`usesCore`) are answered from it; `search` is still answered by the JS
+core, one domain moving over per ticket. `api.ts` itself refuses the editors (403), reads the query
+(`page` and `si`: a bad one is a 400 whether or not the wasm loads) and gives the 404 messages; the
+core gives the bodies. When the wasm cannot be loaded (not in the shell cache, or the module refuses to instantiate) those routes
+answer `503 {error: "The read core (wasm) cannot be loaded: <cause>"}`, a call that throws answers
+`500 {error: "The read core (wasm) failed: <cause>"}`; no other route is affected, and the next request
+retries the load. The page may also post `{type: 'wasm-check'}` with a `MessagePort`: the worker answers
+`{ok, url, bytes, papers}` (the Library of an empty base) or `{ok: false, url, error}`. To check a device,
+run in the app's DevTools console:
+
+```js
+const r = await navigator.serviceWorker.ready, c = new MessageChannel();
+c.port1.onmessage = (e) => console.log(e.data);
+r.active.postMessage({ type: 'wasm-check' }, [c.port2]);
+```
+
+`web/test/core.test.ts` replays every golden case of `src/golden.rs` against the wasm `Core` built
+from the golden corpus (each must give the server's body); `web/test/api.test.ts` replays them through the service with the real wasm; `web/test/sw.test.ts`
+checks the worker's wasm check against the shell cache.

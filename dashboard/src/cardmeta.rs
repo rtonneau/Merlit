@@ -1,18 +1,17 @@
 //! Card metadata editor: read the editable frontmatter fields of a `card.md`,
-//! validate a change the way `tools/base/check.py` does, rewrite only the lines
+//! validate a change the way `literarthur check` does, rewrite only the lines
 //! of the changed fields, then rebuild `INDEX.md` and `library.bib` with
-//! `build.py` (the changed bib fields win, `bib --card-wins`). On any failure
+//! `literarthur build` (the changed bib fields win, `bib --card-wins`). On any failure
 //! the card, INDEX.md and library.bib are put back. Nothing is committed.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde::Serialize;
 use serde_json::Value as Json;
 
-use crate::frontmatter::{self, Value};
+use literarthur_core::frontmatter::{self, Value};
 
 /// check.py `REQUIRED`, without `key` (read-only here). A card has no `topic:`: its first tag is the
 /// Primary tag (ADR 0007).
@@ -23,7 +22,7 @@ pub const FIELDS: [&str; 13] = [
     "pages", "publisher", "url",
 ];
 const LISTS: [&str; 2] = ["authors", "tags"];
-/// Card field -> library.bib field, for the fields `build.py bib --card-wins` takes.
+/// Card field -> library.bib field, for the fields `literarthur build bib --card-wins` takes.
 const BIB: [(&str, &str); 10] = [
     ("title", "title"),
     ("authors", "author"),
@@ -48,19 +47,22 @@ pub enum MetaError {
     Failed(String),
 }
 
+#[cfg_attr(test, derive(tsify::Tsify))]
 #[derive(Serialize)]
-pub struct Meta {
+pub struct CardMeta {
     pub folder: String,
     pub key: String,
     /// Field name -> string or list of strings ("" / [] when absent).
+    #[cfg_attr(test, tsify(type = "Record<string, string | string[]>"))]
     pub fields: BTreeMap<String, Json>,
     /// The allowed tags (`tags.toml`).
     pub tags: Vec<String>,
 }
 
+#[cfg_attr(test, derive(tsify::Tsify))]
 #[derive(Serialize)]
-pub struct Saved {
-    pub meta: Meta,
+pub struct CardSaved {
+    pub meta: CardMeta,
     pub changed: Vec<String>,
     /// Set when the year or first author no longer match the key.
     pub key_warning: Option<String>,
@@ -76,7 +78,7 @@ fn card_path(root: &Path, folder: &str) -> Option<PathBuf> {
 
 /// Allowed tag names, in the order of `tags.toml`.
 pub fn allowed_tags(root: &Path) -> Vec<String> {
-    crate::tags::load(root).into_iter().map(|(name, _)| name).collect()
+    literarthur_core::tags::load(&crate::source::DiskSource::new(root)).into_iter().map(|(name, _)| name).collect()
 }
 
 fn as_json(v: Option<&Value>, list: bool) -> Json {
@@ -89,7 +91,7 @@ fn as_json(v: Option<&Value>, list: bool) -> Json {
     }
 }
 
-fn meta_of(root: &Path, folder: &str, doc: &str) -> Meta {
+fn meta_of(root: &Path, folder: &str, doc: &str) -> CardMeta {
     let (fm, _) = frontmatter::parse(doc);
     let key = match fm.get("key") {
         Some(Value::Text(k)) => k.clone(),
@@ -99,7 +101,7 @@ fn meta_of(root: &Path, folder: &str, doc: &str) -> Meta {
         .iter()
         .map(|f| (f.to_string(), as_json(fm.get(*f), LISTS.contains(f))))
         .collect();
-    Meta {
+    CardMeta {
         folder: folder.to_string(),
         key,
         fields,
@@ -108,7 +110,7 @@ fn meta_of(root: &Path, folder: &str, doc: &str) -> Meta {
 }
 
 /// The editable fields of a card; None when the folder has no card.
-pub fn read(root: &Path, folder: &str) -> Option<Meta> {
+pub fn read(root: &Path, folder: &str) -> Option<CardMeta> {
     let path = card_path(root, folder)?;
     let doc = String::from_utf8_lossy(&fs::read(path).ok()?).into_owned();
     Some(meta_of(root, folder, &doc))
@@ -154,7 +156,7 @@ fn is_empty(v: &Value) -> bool {
     }
 }
 
-/// Problems with one field's new value, as check.py would report them.
+/// Problems with one field's new value, as `literarthur check` would report them.
 fn check_field(name: &str, v: &Value, tags_ok: &[String]) -> Option<String> {
     if is_empty(v) {
         return REQUIRED.contains(&name).then(|| "required".to_string());
@@ -306,92 +308,91 @@ fn key_warning(key: &str, fm: &frontmatter::Frontmatter) -> Option<String> {
     (!problems.is_empty()).then(|| format!("The key {key} no longer matches the card: {}. The key was not changed.", problems.join("; ")))
 }
 
-/// How the rebuild is run: `<python> <build.py> index|bib ... <root>`.
+/// The `db` step: the code of `literarthur build db` (`literarthur_cli::build::db::run`), which
+/// prints what it did to the writer and returns the command's exit code.
+pub type DbStep = fn(&Path, &mut dyn std::io::Write) -> u8;
+
+/// A `literarthur build` step given its arguments after `build` (`index`, `bib [--card-wins KEY
+/// FIELDS]`): `literarthur_cli::build::run_step`, which prints what it did (its errors too) to the
+/// writer and returns the command's exit code.
+pub type StepFn = fn(&Path, &[String], &mut dyn std::io::Write) -> u8;
+
+/// How the rebuild is run: every step is `literarthur build <step>`, run in-process.
 pub struct Builder {
-    pub python: String,
-    pub script: PathBuf,
+    /// `literarthur_cli::build::run_step`; a test may put a stand-in here.
+    pub build: StepFn,
+    /// `literarthur_cli::build::db::run`; a test may put a stand-in here.
+    pub db: DbStep,
+}
+
+impl Default for Builder {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Builder {
-    fn command(&self, script: &Path, root: &Path, args: &[String], root_last: bool) -> Command {
-        let mut cmd = Command::new(&self.python);
-        cmd.arg(script).args(args);
-        if root_last {
-            cmd.arg(root);
-        }
-        cmd.current_dir(root).env("PYTHONIOENCODING", "utf-8");
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        }
-        cmd
+    /// A builder running the steps of `literarthur build` in-process.
+    pub fn new() -> Self {
+        Self { build: literarthur_cli::build::run_step, db: literarthur_cli::build::db::run }
     }
 
     fn run(&self, root: &Path, args: &[String]) -> Result<(), String> {
-        let out = self
-            .command(&self.script, root, args, true)
-            .output()
-            .map_err(|e| format!("cannot run {}: {e}", self.python))?;
-        if out.status.success() {
-            Ok(())
-        } else {
-            Err(format!(
-                "build.py {} failed: {}{}",
-                args.join(" "),
-                String::from_utf8_lossy(&out.stderr),
-                String::from_utf8_lossy(&out.stdout)
-            ))
+        if args == ["db"] {
+            return in_process("literarthur build db", root, |root, out| (self.db)(root, out));
         }
+        in_process(&format!("literarthur build {}", args.join(" ")), root, |root, out| (self.build)(root, args, out))
     }
+}
 
-    /// The sibling script `name` of build.py (`tools/base/<name>`), run with `args` (the root is
-    /// not appended); its stdout when it succeeds, else its stderr and stdout.
-    pub fn run_sibling(&self, name: &str, root: &Path, args: &[String]) -> Result<String, String> {
-        let script = self.script.with_file_name(name);
-        let out = self
-            .command(&script, root, args, false)
-            .output()
-            .map_err(|e| format!("cannot run {}: {e}", self.python))?;
-        Self::outcome(name, args, out)
-    }
-
-    /// `run_sibling` with `input` written to the script's stdin (for a secret, which must never be
-    /// an argument: other processes can read a command line).
-    pub fn run_sibling_input(&self, name: &str, root: &Path, args: &[String], input: &str) -> Result<String, String> {
-        use std::io::Write;
-        use std::process::Stdio;
-        let script = self.script.with_file_name(name);
-        let mut child = self
-            .command(&script, root, args, false)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("cannot run {}: {e}", self.python))?;
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin.write_all(input.as_bytes()).map_err(|e| format!("cannot write to {name}: {e}"))?;
-        } // dropped here: the script sees end of input
-        let out = child.wait_with_output().map_err(|e| format!("cannot run {}: {e}", self.python))?;
-        Self::outcome(name, args, out)
-    }
-
-    fn outcome(name: &str, args: &[String], out: std::process::Output) -> Result<String, String> {
-        if out.status.success() {
-            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-        } else {
-            Err(format!(
-                "{name} {} failed: {}{}",
-                args.join(" "),
-                String::from_utf8_lossy(&out.stderr),
-                String::from_utf8_lossy(&out.stdout)
-            ))
+/// Run one step on `root`: Ok, or what stopped it (`<what> failed: <what it printed>`). A panic in it
+/// is an Err too, so the caller still puts the files back (as it did when the step was a Python
+/// process that crashed).
+fn in_process(what: &str, root: &Path, step: impl FnOnce(&Path, &mut Vec<u8>) -> u8) -> Result<(), String> {
+    let mut out = Vec::new();
+    let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| step(root, &mut out)));
+    let printed = String::from_utf8_lossy(&out);
+    match ran {
+        Ok(0) => Ok(()),
+        Ok(_) => Err(format!("{what} failed: {printed}")),
+        Err(panic) => {
+            let why = panic
+                .downcast_ref::<&str>()
+                .map(|s| s.to_string())
+                .or_else(|| panic.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "no message".into());
+            Err(format!("{what} failed: internal error ({why}). {printed}").trim_end().to_string())
         }
     }
 }
 
-/// Write `files`, then run `build.py index` and `build.py <bib_args>`, then `build.py db` when
-/// `with_db` (the authors tables of records.sql and records.sqlite read the cards and library.bib).
+/// Test stand-ins of the `build` step, per repository root (the server's tests run on temporary
+/// roots in parallel): a step that fails, logs or blocks, as the build.py stand-ins of the tests did.
+#[cfg(test)]
+static STUBS: std::sync::Mutex<Vec<(PathBuf, StepFn)>> = std::sync::Mutex::new(Vec::new());
+
+/// Make the server's builder for `root` run `step` instead of `literarthur build` (tests only).
+#[cfg(test)]
+pub fn stub_build(root: &Path, step: StepFn) {
+    let mut stubs = STUBS.lock().unwrap_or_else(|e| e.into_inner());
+    stubs.retain(|(r, _)| r != root);
+    stubs.push((root.to_path_buf(), step));
+}
+
+/// The builder of the server on `root`: [`Builder::new`], or in tests the stand-in [`stub_build`] set.
+#[cfg_attr(not(test), allow(unused_variables))]
+pub fn builder_for(root: &Path) -> Builder {
+    #[allow(unused_mut)]
+    let mut builder = Builder::new();
+    #[cfg(test)]
+    if let Some((_, step)) = STUBS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(r, _)| r == root) {
+        builder.build = *step;
+    }
+    builder
+}
+
+/// Write `files`, then run `literarthur build index` and `literarthur build <bib_args>`, then `literarthur build db`
+/// when `with_db` (the authors tables of records.sql and records.sqlite read the cards and library.bib).
 /// On any failure every file in `files`, INDEX.md, library.bib, records.sql and records.sqlite are
 /// put back (a file that did not exist is removed).
 /// Nothing is committed. The Err text says so.
@@ -409,7 +410,8 @@ pub fn write_and_rebuild(
     write_and_run(root, builder, files, &steps)
 }
 
-/// Write `files`, then run each of `steps` as `build.py <step...>` in order. On any failure every
+/// Write `files`, then run each of `steps` in order: `literarthur build <step...>`, in-process.
+/// On any failure every
 /// file in `files`, INDEX.md, library.bib, records.sql and records.sqlite are put back (a file that
 /// did not exist is removed). Nothing is committed. The Err text says so.
 pub fn write_and_run(
@@ -452,7 +454,7 @@ pub fn save(
     body: &serde_json::Map<String, Json>,
     builder: &Builder,
     ingest_live: bool,
-) -> Result<Saved, MetaError> {
+) -> Result<CardSaved, MetaError> {
     let path = card_path(root, folder).ok_or(MetaError::NotFound)?;
     if ingest_live {
         return Err(MetaError::Conflict("an Ingest run is live; it rebuilds INDEX.md and library.bib too. Save when it has ended.".into()));
@@ -491,7 +493,7 @@ pub fn save(
     }
     let changed: Vec<String> = changes.iter().map(|(n, _)| n.clone()).collect();
     if changes.is_empty() {
-        return Ok(Saved { meta: meta_of(root, folder, &doc), changed, key_warning: None });
+        return Ok(CardSaved { meta: meta_of(root, folder, &doc), changed, key_warning: None });
     }
     let new_doc = rewrite(&doc, &changes).map_err(MetaError::Failed)?;
     // The rewritten card must read back as intended, with every other field unchanged.
@@ -515,7 +517,7 @@ pub fn save(
     write_and_rebuild(root, builder, &[(path.clone(), new_doc.clone().into_bytes())], &bib_args, changed.iter().any(|n| n == "authors"))
         .map_err(MetaError::Failed)?;
     let warning = if changed.iter().any(|n| n == "year" || n == "authors") { key_warning(&key, &new_fm) } else { None };
-    Ok(Saved { meta: meta_of(root, folder, &new_doc), changed, key_warning: warning })
+    Ok(CardSaved { meta: meta_of(root, folder, &new_doc), changed, key_warning: warning })
 }
 
 #[cfg(test)]
@@ -526,6 +528,31 @@ mod tests {
 
     fn t(s: &str) -> Value {
         Value::Text(s.into())
+    }
+
+    /// A `db` step that writes half a records.sql, then panics.
+    fn panicking_db(root: &Path, out: &mut dyn std::io::Write) -> u8 {
+        let _ = writeln!(out, "half way");
+        fs::write(root.join("records.sql"), "half-written").unwrap();
+        panic!("boom");
+    }
+
+    #[test]
+    fn a_panicking_db_step_is_an_error_and_puts_the_files_back() {
+        let root = std::env::temp_dir().join(format!("literarthur-cardmeta-panic-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("records.sql"), "before").unwrap();
+        fs::write(root.join("card.md"), "old").unwrap();
+        let builder = Builder { db: panicking_db, ..Builder::new() };
+        let files = [(root.join("card.md"), b"new".to_vec()), (root.join("added.md"), b"x".to_vec())];
+        let err = write_and_run(&root, &builder, &files, &[vec!["db".into()]]).unwrap_err();
+        assert!(err.contains("literarthur build db failed: internal error (boom). half way"), "{err}");
+        assert!(err.ends_with("were put back."), "{err}");
+        assert_eq!(fs::read_to_string(root.join("records.sql")).unwrap(), "before");
+        assert_eq!(fs::read_to_string(root.join("card.md")).unwrap(), "old");
+        assert!(!root.join("added.md").exists() && !root.join("records.sqlite").exists());
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

@@ -7,7 +7,7 @@
 #
 # The swap is the one rebuild.sh does (a new link renamed over `current`), and the release left
 # becomes `previous`, so a second rollback.sh undoes the first. rebuild.sh builds again only when
-# a new commit changes dashboard/web/, so a rollback holds until the next app change on main;
+# a new commit changes dashboard/web/, crates/, Cargo.toml or Cargo.lock, so a rollback holds until the next app change on main;
 # to undo a bad change for good, `git revert` it on main and let the timer rebuild.
 #
 # Same environment as rebuild.sh: LITERARTHUR_MOBILE_HOME, LITERARTHUR_MOBILE_LINK.

@@ -1,0 +1,377 @@
+[
+ [
+  "",
+  "LITERARTHUR_DASHBOARD_URL='' is not accepted: it is empty. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "https://127.0.0.1:7878",
+  "LITERARTHUR_DASHBOARD_URL='https://127.0.0.1:7878' is not accepted: only http is served by the Dashboard. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "ftp://127.0.0.1:7878",
+  "LITERARTHUR_DASHBOARD_URL='ftp://127.0.0.1:7878' is not accepted: only http is served by the Dashboard. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://evil.example:7878",
+  "LITERARTHUR_DASHBOARD_URL='http://evil.example:7878' is not accepted: the host must be 127.0.0.1 or localhost. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://127.0.0.2:7878",
+  "LITERARTHUR_DASHBOARD_URL='http://127.0.0.2:7878' is not accepted: the host must be 127.0.0.1 or localhost. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://127.1:7878",
+  "LITERARTHUR_DASHBOARD_URL='http://127.1:7878' is not accepted: the host must be 127.0.0.1 or localhost. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://2130706433:7878",
+  "LITERARTHUR_DASHBOARD_URL='http://2130706433:7878' is not accepted: the host must be 127.0.0.1 or localhost. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://0x7f000001:7878",
+  "LITERARTHUR_DASHBOARD_URL='http://0x7f000001:7878' is not accepted: the host must be 127.0.0.1 or localhost. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://0.0.0.0:7878",
+  "LITERARTHUR_DASHBOARD_URL='http://0.0.0.0:7878' is not accepted: the host must be 127.0.0.1 or localhost. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://localhost.evil.example:7878",
+  "LITERARTHUR_DASHBOARD_URL='http://localhost.evil.example:7878' is not accepted: the host must be 127.0.0.1 or localhost. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://127.0.0.1.nip.io:7878",
+  "LITERARTHUR_DASHBOARD_URL='http://127.0.0.1.nip.io:7878' is not accepted: the host must be 127.0.0.1 or localhost. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://[::ffff:127.0.0.1]:7878",
+  "LITERARTHUR_DASHBOARD_URL='http://[::ffff:127.0.0.1]:7878' is not accepted: the host must be 127.0.0.1 or localhost. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://[::1]:7878",
+  "LITERARTHUR_DASHBOARD_URL='http://[::1]:7878' is not accepted: the Dashboard listens on 127.0.0.1 only, not on [::1]; use http://127.0.0.1:<port>. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://[0:0:0:0:0:0:0:1]:7878",
+  "LITERARTHUR_DASHBOARD_URL='http://[0:0:0:0:0:0:0:1]:7878' is not accepted: the host must be 127.0.0.1 or localhost. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://user@127.0.0.1:7878",
+  "LITERARTHUR_DASHBOARD_URL='http://user@127.0.0.1:7878' is not accepted: it names a user. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://user:pw@127.0.0.1:7878",
+  "LITERARTHUR_DASHBOARD_URL='http://user:pw@127.0.0.1:7878' is not accepted: it names a user. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://evil.example@127.0.0.1:7878",
+  "LITERARTHUR_DASHBOARD_URL='http://evil.example@127.0.0.1:7878' is not accepted: it names a user. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://127.0.0.1:7878@evil.example",
+  "LITERARTHUR_DASHBOARD_URL='http://127.0.0.1:7878@evil.example' is not accepted: it names a user. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://127.0.0.1:7878\\@evil.example",
+  "LITERARTHUR_DASHBOARD_URL='http://127.0.0.1:7878\\\\@evil.example' is not accepted: it holds a backslash or a percent escape. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://127.0.0.1%2F@evil:1",
+  "LITERARTHUR_DASHBOARD_URL='http://127.0.0.1%2F@evil:1' is not accepted: it holds a backslash or a percent escape. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://127.0.0.1",
+  "LITERARTHUR_DASHBOARD_URL='http://127.0.0.1' is not accepted: it needs a port. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://127.0.0.1:",
+  "LITERARTHUR_DASHBOARD_URL='http://127.0.0.1:' is not accepted: it needs a port. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://127.0.0.1:99999",
+  "LITERARTHUR_DASHBOARD_URL='http://127.0.0.1:99999' is not accepted: Port out of range 0-65535. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://127.0.0.1:0",
+  "LITERARTHUR_DASHBOARD_URL='http://127.0.0.1:0' is not accepted: it needs a port. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://127.0.0.1:x",
+  "LITERARTHUR_DASHBOARD_URL='http://127.0.0.1:x' is not accepted: Port could not be cast to integer value as 'x'. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://127.0.0.1:7878/api",
+  "LITERARTHUR_DASHBOARD_URL='http://127.0.0.1:7878/api' is not accepted: it has a path, query or fragment. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://127.0.0.1:7878/?a=1",
+  "LITERARTHUR_DASHBOARD_URL='http://127.0.0.1:7878/?a=1' is not accepted: it has a path, query or fragment. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://127.0.0.1:7878?",
+  "LITERARTHUR_DASHBOARD_URL='http://127.0.0.1:7878?' is not accepted: it has a path, query or fragment. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://127.0.0.1:7878#f",
+  "LITERARTHUR_DASHBOARD_URL='http://127.0.0.1:7878#f' is not accepted: it has a path, query or fragment. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  " http://127.0.0.1:7878",
+  "LITERARTHUR_DASHBOARD_URL=' http://127.0.0.1:7878' is not accepted: it holds white space or control characters. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://127.0.0.1:7878\n",
+  "LITERARTHUR_DASHBOARD_URL='http://127.0.0.1:7878\\n' is not accepted: it holds white space or control characters. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "127.0.0.1:7878",
+  "LITERARTHUR_DASHBOARD_URL='127.0.0.1:7878' is not accepted: only http is served by the Dashboard. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "//127.0.0.1:7878",
+  "LITERARTHUR_DASHBOARD_URL='//127.0.0.1:7878' is not accepted: only http is served by the Dashboard. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://127.0.0.1:7878",
+  null,
+  [
+   "http://127.0.0.1:7878",
+   "127.0.0.1",
+   "127.0.0.1:7878",
+   7878
+  ]
+ ],
+ [
+  "http://127.0.0.1:7878/",
+  null,
+  [
+   "http://127.0.0.1:7878",
+   "127.0.0.1",
+   "127.0.0.1:7878",
+   7878
+  ]
+ ],
+ [
+  "http://localhost:9000",
+  null,
+  [
+   "http://localhost:9000",
+   "127.0.0.1",
+   "localhost:9000",
+   9000
+  ]
+ ],
+ [
+  "http://LOCALHOST:9000/",
+  null,
+  [
+   "http://localhost:9000",
+   "127.0.0.1",
+   "localhost:9000",
+   9000
+  ]
+ ],
+ [
+  "HTTP://127.0.0.1:80",
+  null,
+  [
+   "http://127.0.0.1:80",
+   "127.0.0.1",
+   "127.0.0.1:80",
+   80
+  ]
+ ],
+ [
+  "http://[xyz]:1",
+  "LITERARTHUR_DASHBOARD_URL='http://[xyz]:1' is not accepted: 'xyz' does not appear to be an IPv4 or IPv6 address. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://[::1:1",
+  "LITERARTHUR_DASHBOARD_URL='http://[::1:1' is not accepted: Invalid IPv6 URL. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://::1]:1",
+  "LITERARTHUR_DASHBOARD_URL='http://::1]:1' is not accepted: Invalid IPv6 URL. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://127.0.0.1:+80",
+  "LITERARTHUR_DASHBOARD_URL='http://127.0.0.1:+80' is not accepted: Port could not be cast to integer value as '+80'. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://127.0.0.1:０",
+  "LITERARTHUR_DASHBOARD_URL='http://127.0.0.1:０' is not accepted: Port could not be cast to integer value as '０'. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://127.0.0.1:65535",
+  null,
+  [
+   "http://127.0.0.1:65535",
+   "127.0.0.1",
+   "127.0.0.1:65535",
+   65535
+  ]
+ ],
+ [
+  "http://127.0.0.1:65536",
+  "LITERARTHUR_DASHBOARD_URL='http://127.0.0.1:65536' is not accepted: Port out of range 0-65535. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://127.0.0.1:1:2",
+  "LITERARTHUR_DASHBOARD_URL='http://127.0.0.1:1:2' is not accepted: Port could not be cast to integer value as '1:2'. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://localhost:007",
+  null,
+  [
+   "http://localhost:7",
+   "127.0.0.1",
+   "localhost:7",
+   7
+  ]
+ ],
+ [
+  "http://Localhost:1",
+  null,
+  [
+   "http://localhost:1",
+   "127.0.0.1",
+   "localhost:1",
+   1
+  ]
+ ],
+ [
+  "http://127.0.0.1:7878/#",
+  "LITERARTHUR_DASHBOARD_URL='http://127.0.0.1:7878/#' is not accepted: it has a path, query or fragment. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http:127.0.0.1:7878",
+  "LITERARTHUR_DASHBOARD_URL='http:127.0.0.1:7878' is not accepted: it has a path, query or fragment. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http:/127.0.0.1:7878",
+  "LITERARTHUR_DASHBOARD_URL='http:/127.0.0.1:7878' is not accepted: it has a path, query or fragment. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http:///127.0.0.1:7878",
+  "LITERARTHUR_DASHBOARD_URL='http:///127.0.0.1:7878' is not accepted: it has a path, query or fragment. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://:7878",
+  "LITERARTHUR_DASHBOARD_URL='http://:7878' is not accepted: the host must be 127.0.0.1 or localhost. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://127.0.0.1:7878;x",
+  "LITERARTHUR_DASHBOARD_URL='http://127.0.0.1:7878;x' is not accepted: Port could not be cast to integer value as '7878;x'. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://locé:1",
+  "LITERARTHUR_DASHBOARD_URL='http://locé:1' is not accepted: the host must be 127.0.0.1 or localhost. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://[v1.x]:1",
+  "LITERARTHUR_DASHBOARD_URL='http://[v1.x]:1' is not accepted: the host must be 127.0.0.1 or localhost. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "1http://127.0.0.1:1",
+  "LITERARTHUR_DASHBOARD_URL='1http://127.0.0.1:1' is not accepted: only http is served by the Dashboard. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://127.0.0.1:7878/..",
+  "LITERARTHUR_DASHBOARD_URL='http://127.0.0.1:7878/..' is not accepted: it has a path, query or fragment. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "h-t+p.x://127.0.0.1:1",
+  "LITERARTHUR_DASHBOARD_URL='h-t+p.x://127.0.0.1:1' is not accepted: only http is served by the Dashboard. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://127.0.0.1:00080",
+  null,
+  [
+   "http://127.0.0.1:80",
+   "127.0.0.1",
+   "127.0.0.1:80",
+   80
+  ]
+ ],
+ [
+  "http://[::1]",
+  "LITERARTHUR_DASHBOARD_URL='http://[::1]' is not accepted: the Dashboard listens on 127.0.0.1 only, not on [::1]; use http://127.0.0.1:<port>. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://[::1]:",
+  "LITERARTHUR_DASHBOARD_URL='http://[::1]:' is not accepted: the Dashboard listens on 127.0.0.1 only, not on [::1]; use http://127.0.0.1:<port>. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://[::1]x:1",
+  "LITERARTHUR_DASHBOARD_URL='http://[::1]x:1' is not accepted: Invalid IPv6 URL. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://a'b:1",
+  "LITERARTHUR_DASHBOARD_URL=\"http://a'b:1\" is not accepted: the host must be 127.0.0.1 or localhost. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://127.0.0.1:7878/é",
+  "LITERARTHUR_DASHBOARD_URL='http://127.0.0.1:7878/é' is not accepted: it has a path, query or fragment. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ],
+ [
+  "http://é\"':1",
+  "LITERARTHUR_DASHBOARD_URL='http://é\"\\':1' is not accepted: the host must be 127.0.0.1 or localhost. Give a loopback URL such as http://127.0.0.1:7878 (http, host 127.0.0.1 or localhost, with its port, nothing else).",
+  null
+ ]
+]

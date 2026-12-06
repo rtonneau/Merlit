@@ -154,3 +154,7 @@ _Avoid_: remote control, MCP control, agent mode
 **Confirm request**:
 An action an agent asks for over the Dashboard link that runs only when the user clicks to confirm it in the tab: Publish, starting an Ingest run or a Batch, a Ruling, Mark done, a tag rename or removal, and an author rename or merge.
 _Avoid_: approval, permission prompt
+
+**Core crate**:
+The Rust crate holding the base's domain logic (cards, frontmatter, authors, tags, citations, issues, records, search, page markers) with no file-system or network access of its own: it reads through a file source, and the Dashboard server, the `literarthur` CLI and the Mobile Dashboard (as WebAssembly) all call it.
+_Avoid_: shared lib, engine, read core (that was the JS port)

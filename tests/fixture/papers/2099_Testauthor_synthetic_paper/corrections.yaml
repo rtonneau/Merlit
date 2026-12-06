@@ -1,4 +1,4 @@
-# Confirmed OCR errors of this paper, applied by `python tools/base/build.py lite`.
+# Confirmed OCR errors of this paper, applied by `literarthur build lite`.
 - wrong: "Body tcxt of"
   right: "Body text of"
   page: 2

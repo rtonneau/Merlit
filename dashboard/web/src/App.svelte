@@ -1,48 +1,50 @@
-<script>
+<script lang="ts">
   import { tick } from 'svelte';
-  import Library from './Library.svelte';
-  import Issues from './Issues.svelte';
-  import Tasks from './Tasks.svelte';
-  import Settings from './Settings.svelte';
-  import Tags from './Tags.svelte';
-  import Authors from './Authors.svelte';
+  import { Library } from './library/index.js';
+  import { Issues } from './issues/index.js';
+  import { Tasks } from './tasks/index.js';
+  import { Settings } from './settings/index.js';
+  import { Tags } from './tags/index.js';
+  import { Authors } from './authors/index.js';
   import { loadTagInfo } from './tagInfo.svelte.js';
   import { loadAuthorInfo } from './authorInfo.svelte.js';
   import { applyTheme } from './theme.js';
   import { oneUse } from './oneUse.js';
-  import { publishButton } from './publish.js';
-  import LinkBadge from './LinkBadge.svelte';
-  import ConfirmDialog from './ConfirmDialog.svelte';
-  import { INITIAL, startLink } from './link.js';
-  import { createScreen, createViews } from './screen.js';
+  import { publishButton, type PublishStatus } from './publish.js';
+  import { ConfirmDialog, LinkBadge, type FilterRequest, type LibraryFilter, type OpenRequest } from './shared/index.js';
+  import type { ConfirmRequest } from './confirm/index.js';
+  import { INITIAL, startLink, type Link, type LinkChange, type LinkState } from './link/index.js';
+  import { createScreen, createViews, type Outdated, type ViewName } from './screen/index.js';
   import { readOnly } from './mode.js';
+  import type { Health, IssueList, SettingsView, TaskListing } from './generated/api.js';
 
-  let current = $state('Library');
+  let current = $state<ViewName>('Library');
   let root = $state('');
   let home = $state(0); // bumped by the Library button: closes an open paper, clears every filter
   let add = $state(0); // bumped by the Add papers button: opens the Add papers panel
   // That click itself, which allows one scan that sends old uploads to the Recycle Bin. Only the
   // button marks it: `add` stays above 0, and the agent's screen commands can remount the panel.
   const addClick = oneUse();
-  let issues = $state(null); // { open, errors } or null while unknown
-  let queued = $state(null);
-  let filterRequest = $state(null); // { tag } or { author }, plus a counter n: the Library shows that filter only
-  let openRequest = $state(null); // { folder } plus a counter n: the Library opens that paper
+  let issues = $state<{ open: number; errors: number } | null>(null); // { open, errors } or null while unknown
+  let queued = $state<number | null>(null);
+  let filterRequest = $state<FilterRequest | null>(null); // { tag } or { author }, plus a counter n: the Library shows that filter only
+  let openRequest = $state<OpenRequest | null>(null); // { folder } plus a counter n: the Library opens that paper
   let filterCount = 0;
-  let publish = $state(null); // GET /api/publish: { branch, files, ahead, busy } or null
+  let publish = $state<PublishStatus | null>(null); // GET /api/publish: { branch, files, ahead, busy } or null
   let publishing = $state(false);
-  let published = $state(null); // { ok, text }: the last Publish result, shown under the header
+  let published = $state<{ ok: boolean; text: string } | null>(null); // { ok, text }: the last Publish result, shown under the header
   let pub = $derived(publishButton(publish, publishing));
-  let linkState = $state.raw(INITIAL); // the Dashboard link (link.js)
-  let link = null;
+  let linkState = $state.raw<LinkState>(INITIAL); // the Dashboard link (src/link)
+  // Set when the App mounts, before any control that uses it shows.
+  let link: Link | null = null;
   // The notice of what the agent changed, newest first: { id, text }.
-  let notes = $state.raw([]);
+  let notes = $state.raw<{ id: number; text: string }[]>([]);
   let noted = 0;
   const NOTES_MAX = 5;
-  let outdated = $state.raw(null); // what on screen is older than such a change: { view, paper, reason }
-  // The agent's Confirm request this tab shows (link.js), and the id of one the server ended.
-  let confirmRequest = $state.raw(null);
-  let confirmEnded = $state(null);
+  let outdated = $state.raw<Outdated | null>(null); // what on screen is older than such a change: { view, paper, reason }
+  // The agent's Confirm request this tab shows (src/link), and the id of one the server ended.
+  let confirmRequest = $state.raw<ConfirmRequest | null>(null);
+  let confirmEnded = $state<string | null>(null);
 
   // The agent's screen commands act through the controls the mounted views register here.
   const views = createViews();
@@ -53,16 +55,16 @@
       go,
       show,
       refresh() {
-        refreshCounts();
-        loadTagInfo();
-        loadAuthorInfo();
+        void refreshCounts();
+        void loadTagInfo();
+        void loadAuthorInfo();
       },
       dropAddClick: () => addClick.take(),
     },
     flush: tick,
     fetch: (url) => fetch(url),
     selection: () => window.getSelection(),
-    pane: () => document.querySelector('main [data-pane]'),
+    pane: () => document.querySelector<HTMLElement>('main [data-pane]'),
   });
 
   $effect(() => {
@@ -77,11 +79,11 @@
       },
       onConfirmEnded: (id) => (confirmEnded = id),
     });
-    return () => link.stop();
+    return () => { (link as Link).stop(); };
   });
 
   // The agent changed the base: say what, and load again what is on screen of it.
-  async function agentChanged(writes, missed) {
+  async function agentChanged(writes: LinkChange[], missed: boolean) {
     const texts = writes.map((w) => w.what).reverse();
     if (missed) texts.push('more changes than can be listed here');
     notes = [...texts.map((text) => ({ id: ++noted, text })), ...notes].slice(0, NOTES_MAX);
@@ -98,7 +100,7 @@
   }
 
   // A view that is switched to loads anew, so nothing of it is out of date.
-  function switchTo(view) {
+  function switchTo(view: ViewName) {
     if (view !== current) leaveOutdated();
     current = view;
   }
@@ -108,28 +110,28 @@
     outdated = null;
   }
 
-  async function json(url) {
+  async function json<T>(url: string): Promise<T> {
     const r = await fetch(url);
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    return r.json();
+    if (!r.ok) throw new Error('HTTP ' + String(r.status));
+    return r.json() as Promise<T>;
   }
 
   // Counts on the nav: open issues (red when one of them is an error) and queued tasks.
   async function refreshCounts() {
     try {
-      const d = await json('/api/issues');
+      const d = await json<IssueList>('/api/issues');
       const open = d.issues.filter((i) => i.status === 'open');
       issues = { open: open.length, errors: open.filter((i) => i.severity !== 'warning').length };
     } catch {
       issues = null;
     }
     try {
-      publish = await json('/api/publish');
+      publish = await json<PublishStatus>('/api/publish');
     } catch {
       publish = null;
     }
     try {
-      const d = await json('/api/tasks');
+      const d = await json<TaskListing>('/api/tasks');
       queued = d.tasks.filter((t) => t.status === 'queued').length;
     } catch {
       queued = null;
@@ -138,25 +140,28 @@
 
   // Sync the dark class with the saved theme setting (Settings applies it itself on save).
   $effect(() => {
-    json('/api/settings')
-      .then((d) => applyTheme(d.settings?.theme))
+    json<SettingsView>('/api/settings')
+      .then((d) => { applyTheme(d.settings.theme); })
       .catch(() => {});
   });
 
   $effect(() => {
-    loadTagInfo();
+    void loadTagInfo();
   });
 
   $effect(() => {
-    json('/api/health')
+    json<Health>('/api/health')
       .then((h) => (root = h.root))
       .catch(() => (root = '(server unreachable)'));
-    refreshCounts();
-    const timer = setInterval(refreshCounts, 10000);
-    return () => clearInterval(timer);
+    void refreshCounts();
+    const timer = setInterval(() => {
+      void refreshCounts();
+    }, 10000);
+    return () => { clearInterval(timer); };
   });
 
-  function go(view) {
+  // 'Add papers' is the Library with its Add papers panel open.
+  function go(view: ViewName | 'Add papers') {
     if (view === 'Add papers') {
       add++;
       addClick.mark();
@@ -169,16 +174,16 @@
     filterRequest = null;
     openRequest = null;
     switchTo(view);
-    refreshCounts();
+    void refreshCounts();
   }
 
   // A screen command switches views without the nav button's reset of the Library, and with no
   // earlier request of the Authors view left to apply again.
-  function show(view) {
+  function show(view: ViewName) {
     filterRequest = null;
     openRequest = null;
     switchTo(view);
-    refreshCounts();
+    void refreshCounts();
   }
 
   // Commit the base content and push it to origin/main; show the commit subject or git's error.
@@ -187,28 +192,29 @@
     published = null;
     try {
       const r = await fetch('/api/publish', { method: 'POST' });
-      const d = await r.json().catch(() => ({}));
+      // A success carries commit, subject and pushed; a failure its error.
+      const d = (await r.json().catch(() => ({}))) as { commit: string; subject?: string; pushed: number; error?: string };
       if (r.ok) {
         const what = d.subject ? `${d.commit}: ${d.subject}` : 'local commits';
-        published = { ok: true, text: `Published ${what} (${d.pushed} commit(s) pushed)` };
+        published = { ok: true, text: `Published ${what} (${String(d.pushed)} commit(s) pushed)` };
       } else {
-        published = { ok: false, text: d.error ?? 'HTTP ' + r.status };
+        published = { ok: false, text: d.error ?? 'HTTP ' + String(r.status) };
       }
     } catch (e) {
       published = { ok: false, text: String(e) };
     }
     publishing = false;
-    refreshCounts();
+    void refreshCounts();
   }
 
   // The Authors view opens the Library filtered by one author.
-  function showLibraryFiltered(f) {
+  function showLibraryFiltered(f: LibraryFilter) {
     filterRequest = { ...f, n: ++filterCount };
     switchTo('Library');
   }
 
   // The Authors view opens a paper of an author in the Library.
-  function showLibraryPaper(folder) {
+  function showLibraryPaper(folder: string) {
     filterRequest = null;
     openRequest = { folder, n: ++filterCount };
     switchTo('Library');
@@ -227,19 +233,19 @@
       <nav class="flex flex-1 items-center gap-1">
         <button
           class="{tab} {current === 'Library' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'}"
-          onclick={() => go('Library')}>Library</button>
+          onclick={() => { go('Library'); }}>Library</button>
         <button
           class="{tab} {current === 'Issues' ? 'ring-2 ring-offset-1 dark:ring-offset-slate-950' : ''} {issues == null
             ? 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
             : issues.errors > 0
               ? 'bg-rose-600 text-white hover:bg-rose-500 ring-rose-600'
               : 'bg-emerald-600 text-white hover:bg-emerald-500 ring-emerald-600'}"
-          title={issues == null ? '' : issues.errors > 0 ? `${issues.errors} open error issue(s)` : 'no open error issue'}
-          onclick={() => go('Issues')}>Issues ({issues?.open ?? '?'})</button>
+          title={issues == null ? '' : issues.errors > 0 ? `${String(issues.errors)} open error issue(s)` : 'no open error issue'}
+          onclick={() => { go('Issues'); }}>Issues ({issues?.open ?? '?'})</button>
         <button
           class="{tab} {current === 'Tasks' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'}"
           title="tasks waiting to run (queued)"
-          onclick={() => go('Tasks')}>
+          onclick={() => { go('Tasks'); }}>
           Tasks
           <span
             class="rounded-full px-1.5 text-xs {queued
@@ -251,18 +257,18 @@
         <button
           class="{tab} {current === 'Tags' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'}"
           title="the tag list: describe, add, rename, remove"
-          onclick={() => go('Tags')}>Tags</button>
+          onclick={() => { go('Tags'); }}>Tags</button>
         <button
           class="{tab} {current === 'Authors' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'}"
           title="the authors of the base, with their papers"
-          onclick={() => go('Authors')}>Authors</button>
+          onclick={() => { go('Authors'); }}>Authors</button>
         <button
           class="{tab} text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
           title="scan, upload and ingest PDFs (Library panel)"
-          onclick={() => go('Add papers')}>Add papers</button>
+          onclick={() => { go('Add papers'); }}>Add papers</button>
       </nav>
       {#if !readOnly}
-        <LinkBadge link={linkState} onpause={() => link.pause()} onresume={() => link.resume()} />
+        <LinkBadge link={linkState} onpause={() => (link as Link).pause()} onresume={() => (link as Link).resume()} />
       {/if}
       <button
         class="{tab} {pub.disabled
@@ -278,7 +284,7 @@
           : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'}"
         title="Settings"
         aria-label="Settings"
-        onclick={() => go('Settings')}>
+        onclick={() => { go('Settings'); }}>
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="size-5">
           <path stroke-linecap="round" stroke-linejoin="round" d="M10.343 3.94c.09-.542.56-.94 1.11-.94h1.093c.55 0 1.02.398 1.11.94l.149.894c.07.424.384.764.78.93.398.164.855.142 1.205-.108l.737-.527a1.125 1.125 0 0 1 1.45.12l.773.774c.39.389.44 1.002.12 1.45l-.527.737c-.25.35-.272.806-.107 1.204.165.397.505.71.93.78l.893.15c.543.09.94.559.94 1.109v1.094c0 .55-.397 1.02-.94 1.11l-.894.149c-.424.07-.764.383-.929.78-.165.398-.143.854.107 1.204l.527.738c.32.447.269 1.06-.12 1.45l-.774.773a1.125 1.125 0 0 1-1.449.12l-.738-.527c-.35-.25-.806-.272-1.203-.107-.398.165-.71.505-.781.929l-.149.894c-.09.542-.56.94-1.11.94h-1.094c-.55 0-1.019-.398-1.11-.94l-.148-.894c-.071-.424-.384-.764-.781-.93-.398-.164-.854-.142-1.204.108l-.738.527c-.447.32-1.06.269-1.45-.12l-.773-.774a1.125 1.125 0 0 1-.12-1.45l.527-.737c.25-.35.272-.806.108-1.204-.165-.397-.506-.71-.93-.78l-.894-.15c-.542-.09-.94-.56-.94-1.109v-1.094c0-.55.398-1.02.94-1.11l.894-.149c.424-.07.765-.383.93-.78.165-.398.143-.854-.108-1.204l-.526-.738a1.125 1.125 0 0 1 .12-1.45l.773-.773a1.125 1.125 0 0 1 1.45-.12l.737.527c.35.25.807.272 1.204.107.397-.165.71-.505.78-.929l.15-.894Z" />
           <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" />
@@ -334,9 +340,9 @@
       <ConfirmDialog
         request={confirmRequest}
         gone={confirmEnded === confirmRequest.id}
-        accept={(request, text) => link.accept(request, text)}
-        reject={(request) => link.reject(request)}
-        read={(id) => link.read(id)}
+        accept={(request: ConfirmRequest, text?: string) => (link as Link).accept(request, text)}
+        reject={(request: ConfirmRequest) => (link as Link).reject(request)}
+        read={(id: string) => (link as Link).read(id)}
         onclose={() => (confirmRequest = null)} />
     {/key}
   {/if}

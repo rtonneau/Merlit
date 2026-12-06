@@ -43,10 +43,10 @@ use axum::{
     Json, Router,
 };
 use serde::{de::DeserializeOwned, Deserialize};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value};
 
 use crate::link::{self, Changed, Confirm, ConfirmState, Link, Outcome};
-use crate::{authors, error, ingest, issues, publish, settings, tags, tasks, AppState};
+use crate::{authors, dto, error, ingest, issues, publish, settings, tags, tasks, AppState};
 
 /// Largest body of a request or of an answer: a Ruling's text of `RULING_MAX` characters fits,
 /// whatever they are (JSON escapes one in at most 12 bytes).
@@ -492,17 +492,22 @@ pub struct Plan {
 
 /// An issue's file text and what the dialog shows of it. `unreadable`: the status the action
 /// answers a file that is not UTF-8 with (a Ruling 422, Mark done 409).
-fn read_issue(st: &AppState, id: &str, unreadable: StatusCode) -> Result<(String, Value), Refusal> {
+fn read_issue(st: &AppState, id: &str, unreadable: StatusCode) -> Result<(String, dto::IssuePreview), Refusal> {
     let Some(path) = issues::issue_path(&st.root, id) else {
         return Err(no(error(StatusCode::NOT_FOUND, "no such issue")));
     };
     let bytes = std::fs::read(&path).map_err(|e| no(error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())))?;
     let doc = String::from_utf8(bytes).map_err(|_| no(error(unreadable, "the issue file is not UTF-8")))?;
     let issue = issues::parse_issue(id, &doc).map_err(|m| no(error(unreadable, format!("the issue cannot be read: {m}"))))?;
-    let shown = json!({
-        "id": issue.id, "title": issue.title, "status": issue.status, "paper": issue.paper,
-        "severity": issue.severity, "body": issue.body, "decision": issue.decision,
-    });
+    let shown = dto::IssuePreview {
+        body: issue.body,
+        decision: issue.decision,
+        id: issue.id,
+        paper: issue.paper,
+        severity: issue.severity,
+        status: issue.status,
+        title: issue.title,
+    };
     Ok((doc, shown))
 }
 
@@ -536,15 +541,15 @@ fn prepare(st: &AppState, request: &Request, today: &str) -> Result<Prepared, Re
                 } else {
                     "changed"
                 };
-                files.push(json!({ "path": c.path, "change": change }));
+                files.push(dto::PublishFile { change: change.into(), path: c.path.clone() });
             }
             let message = (!changes.is_empty()).then(|| publish::message(&changes, |f| publish::card_info(root, f)));
-            json!({
-                "branch": branch,
-                "ahead": ahead,
-                "subject": message.as_deref().and_then(|m| m.lines().next()),
-                "message": message,
-                "files": files,
+            dto::to_value(&dto::PublishPreview {
+                ahead,
+                branch,
+                files,
+                subject: message.as_deref().and_then(|m| m.lines().next()).map(str::to_string),
+                message,
             })
         }
         Request::Ingest { pdfs, budget } => {
@@ -557,9 +562,14 @@ fn prepare(st: &AppState, request: &Request, today: &str) -> Result<Prepared, Re
                 d.text(pdf);
                 d.file(&path);
                 let bytes = std::fs::metadata(&path).map_or(0, |m| m.len());
-                rows.push(json!({ "pdf": pdf, "kind": entry["kind"], "target": entry["target"], "bytes": bytes }));
+                rows.push(dto::IngestPdf {
+                    bytes,
+                    kind: entry["kind"].as_str().unwrap_or_default().to_string(),
+                    pdf: pdf.clone(),
+                    target: entry["target"].as_str().map(str::to_string),
+                });
             }
-            json!({ "pdfs": rows, "budget": budget, "budgetTotal": budget * pdfs.len() as f64 })
+            dto::to_value(&dto::IngestPreview { budget, budget_total: budget * pdfs.len() as f64, pdfs: rows })
         }
         Request::Batch { ocr_cap } => {
             let cap = ocr_cap.unwrap_or(0);
@@ -582,14 +592,14 @@ fn prepare(st: &AppState, request: &Request, today: &str) -> Result<Prepared, Re
             }
             let total: u64 = plan.tasks.iter().map(|t| t.ocr_pages).sum();
             let within: u64 = plan.tasks.iter().filter(|t| t.runs).map(|t| t.ocr_pages).sum();
-            json!({
-                "branch": plan.branch,
-                "from": plan.from,
-                "head": plan.head,
-                "tasks": plan.tasks,
-                "ocr_cap": cap,
-                "ocr_pages": within,
-                "ocr_pages_total": total,
+            dto::to_value(&dto::BatchPreview {
+                branch: plan.branch,
+                from: plan.from,
+                head: plan.head,
+                ocr_cap: cap,
+                ocr_pages: within,
+                ocr_pages_total: total,
+                tasks: plan.tasks,
             })
         }
         Request::Ruling { issue, draft } => {
@@ -598,36 +608,36 @@ fn prepare(st: &AppState, request: &Request, today: &str) -> Result<Prepared, Re
             issues::apply_ruling(&doc, draft, "0000-00-00").map_err(|m| no(error(StatusCode::UNPROCESSABLE_ENTITY, m)))?;
             d.text(issue);
             d.text(&doc);
-            json!({ "issue": shown, "draft": draft })
+            dto::to_value(&dto::RulingPreview { draft: draft.clone(), issue: shown })
         }
         Request::Done { issue } => {
             let (doc, shown) = read_issue(st, issue, StatusCode::CONFLICT)?;
             issues::apply_done(&doc).map_err(|m| no(error(StatusCode::CONFLICT, m)))?;
             d.text(issue);
             d.text(&doc);
-            json!({ "issue": shown })
+            dto::to_value(&dto::DonePreview { issue: shown })
         }
         Request::TagRename { tag, name } => {
             let live = ingest::is_live(root, &st.ingest);
             let planned = tags::preview_rename(root, live, tag, name).map_err(|e| no(crate::tag_error(e)))?;
             d.files(&planned.files);
-            json!({ "tag": tag, "name": name.trim(), "cards": planned.cards })
+            dto::to_value(&dto::TagRenamePreview { cards: planned.cards, name: name.trim().to_string(), tag: tag.clone() })
         }
         Request::TagRemove { tag } => {
             let live = ingest::is_live(root, &st.ingest);
             let planned = tags::preview_remove(root, live, tag).map_err(|e| no(crate::tag_error(e)))?;
             d.files(&planned.files);
-            json!({ "tag": tag, "cards": planned.cards })
+            dto::to_value(&dto::TagRemovePreview { cards: planned.cards, tag: tag.clone() })
         }
         Request::AuthorRename { author, name, merge } => {
             let live = ingest::is_live(root, &st.ingest);
             let planned = authors::preview_rename(root, live, author, name, *merge).map_err(|e| no(crate::author_error(e)))?;
             d.files(&planned.files);
-            json!({
-                "author": authors::normalise(author),
-                "name": authors::normalise(name),
-                "merge": planned.merge,
-                "cards": planned.cards,
+            dto::to_value(&dto::AuthorRenamePreview {
+                author: authors::normalise(author),
+                cards: planned.cards,
+                merge: planned.merge,
+                name: authors::normalise(name),
             })
         }
     };
@@ -927,6 +937,7 @@ pub fn routes(app: AppState, link: Arc<Link>) -> Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use crate::link::tests::{base, json_, open_tab, post_, raw_, send, snapshot, soon, status_of, waiting, Channel};
     use axum::body::Body;
     use axum::http::Request as HttpRequest;
@@ -976,7 +987,7 @@ mod tests {
         let root = base(&format!("confirm-{name}"));
         // as in the real base: the batch launcher refuses a worktree folder git does not ignore
         fs::write(root.join(".gitignore"), ".scratch/\n.stubs/\n").unwrap();
-        // a task file check.py takes (the launcher skips one it rejects)
+        // a task file the check takes (the launcher skips one it rejects)
         fs::write(root.join("tasks/t1.md"), task("done", 0)).unwrap();
         git(&root, &["add", ".gitignore", "tasks/t1.md"]);
         git(&root, &["commit", "-q", "-m", "ignore"]);
@@ -1520,7 +1531,10 @@ mod tests {
     async fn a_failed_action_changes_nothing_and_says_why() {
         let bed = bed("failed", LONG);
         let tab = open_tab(&bed.app, 1).await;
-        fs::write(bed.root.join("tools/base/build.py"), "import sys\nprint('the rebuild broke')\nsys.exit(1)\n").unwrap();
+        crate::cardmeta::stub_build(&bed.root, |_, _, out| {
+            let _ = writeln!(out, "the rebuild broke");
+            1
+        });
         let before = snapshot(&bed.root);
         let asked = ask_ok(&bed, json!({ "action": "tag_rename", "tag": "pfas", "name": "pfoa" })).await;
         let (st, v) = send(&bed.app, answer_(asked["id"].as_str().unwrap(), "accept", json!({ "tab": tab.id }))).await;
@@ -1537,12 +1551,7 @@ mod tests {
     async fn an_accepted_request_ends_also_when_the_tab_stops_waiting_or_pauses() {
         let bed = bed("left", LONG);
         let tab = open_tab(&bed.app, 1).await;
-        fs::write(
-            bed.root.join("tools/base/build.py"),
-            "import pathlib, time\nhere = pathlib.Path(__file__).parent\n(here / 'started').write_text('x')\n\
-             end = time.time() + 30\nwhile not (here / 'go').exists() and time.time() < end:\n    time.sleep(0.02)\n",
-        )
-        .unwrap();
+        crate::cardmeta::stub_build(&bed.root, crate::link::tests::waiting_build);
         let asked = ask_ok(&bed, json!({ "action": "tag_remove", "tag": "spare" })).await;
         let id = asked["id"].as_str().unwrap().to_string();
         let request = waiting(&bed.app, answer_(&id, "accept", json!({ "tab": tab.id })));
@@ -1576,10 +1585,10 @@ mod tests {
         git(&bed.root, &["commit", "-q", "-m", rel]);
     }
 
-    /// A task file check.py takes.
+    /// A task file the check takes.
     fn task(status: &str, pages: u32) -> String {
         format!(
-            "---\nstatus: {status}\npaper: 2099_T_p\nallowed: [notes/*.md]\ndone: [python tools/base/check.py]\nocr_pages: {pages}\n---\nbody\n"
+            "---\nstatus: {status}\npaper: 2099_T_p\nallowed: [notes/*.md]\ndone: [literarthur check]\nocr_pages: {pages}\n---\nbody\n"
         )
     }
 
@@ -1642,7 +1651,7 @@ mod tests {
         let _tab = open_tab(&bed.app, 1).await;
         commit(&bed, "tasks/x.md", &task("queued", 2));
         commit(&bed, "tasks/x-2.md", &task("queued", 2));
-        // check.py rejects it (no `allowed`): the launcher skips it and spends none of its pages
+        // the check rejects it (no `allowed`): the launcher skips it and spends none of its pages
         commit(&bed, "tasks/inv.md", "---\nstatus: queued\npaper: P\ndone: [true]\nocr_pages: 1\n---\nbody\n");
         let asked = ask_ok(&bed, json!({ "action": "batch", "ocr_cap": 3 })).await;
         let rows: Vec<(String, bool, Value)> = asked["preview"]["tasks"]
@@ -1694,12 +1703,8 @@ mod tests {
                 assert_eq!(status_of(&app).await["confirm"], Value::Null);
             }
         };
-        // a task at HEAD whose frontmatter the launcher may read otherwise
-        commit(&bed, "tasks/t7.md", "---\nstatus: queued\npaper: caf\u{a0}x\n---\nbody\n");
-        refused_with("tasks/t7.md: its frontmatter holds U+00A0", StatusCode::UNPROCESSABLE_ENTITY).await;
-        git(&bed.root, &["rm", "-q", "tasks/t7.md"]);
-        git(&bed.root, &["commit", "-q", "-m", "rm"]);
-        // a file name its glob may read otherwise
+        // (a task file's text is read by the runner's own code, so none is refused for its reading)
+        // a file name the runner's listing may read otherwise
         commit(&bed, "tasks/Odd.MD", &task("queued", 0));
         refused_with("tasks/Odd.MD is a file name the batch launcher may read otherwise", StatusCode::UNPROCESSABLE_ENTITY).await;
         git(&bed.root, &["rm", "-q", "tasks/Odd.MD"]);

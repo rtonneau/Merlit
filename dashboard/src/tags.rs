@@ -1,10 +1,12 @@
-//! The tag list: `tags.toml` at the repo root, a `[tags]` table of `name = "description"` (check.py `load_tag_table`).
-//! This module also edits it: add a tag, describe or rename one, remove one. A rename or a removal
+//! The tag list, write side: `tags.toml` at the repo root, a `[tags]` table of `name = "description"`
+//! (the check's `load_tag_table`). Reading it, and the cards that use each tag, is the core's
+//! (`literarthur_core::tags`, through a `DiskSource`).
+//! This module edits it: add a tag, describe or rename one, remove one. A rename or a removal
 //! rewrites only the `tags:` line of the cards that use the tag. Every edit rebuilds INDEX.md and
 //! library.bib through `cardmeta::write_and_rebuild` (which puts every file back when it fails)
 //! and commits nothing.
 //!
-//! `build.py bib` reads no tag (library.bib has no keywords field, and without `--card-wins` it
+//! `literarthur build bib` reads no tag (library.bib has no keywords field, and without `--card-wins` it
 //! keeps the fields already there), so the bib run is a no-op today. It is still run, because the
 //! ticket asks for both rebuilds and it stays correct if a bib field is ever built from tags.
 
@@ -13,38 +15,17 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::cardmeta::{self, Builder};
-use crate::frontmatter::{self, Value};
+use literarthur_core::frontmatter::{self, Value};
+pub use literarthur_core::tags::{is_kebab, CardRef, TagInfo, FILE};
 
-pub const FILE: &str = "tags.toml";
+use crate::cardmeta::{self, Builder};
+use crate::source::DiskSource;
 
 /// Longest description the editor accepts (characters).
 const MAX_DESCRIPTION: usize = 300;
 
 /// The header written when `tags.toml` has none.
 const DEFAULT_HEADER: &str = "# The tag list: one `name = \"description\"` per tag. Cards may only use these tags.\n# Names are kebab-case; a description may be \"\". Edit here or in the Dashboard Tags view.\n";
-
-/// The (name, description) pairs in file order. Empty when the file is missing or malformed
-/// (check.py reports why); a name that is not kebab-case is skipped.
-pub fn load(root: &Path) -> Vec<(String, String)> {
-    let Ok(text) = fs::read_to_string(root.join(FILE)) else { return vec![] };
-    let Ok(doc) = text.parse::<toml::Table>() else { return vec![] };
-    let Some(table) = doc.get("tags").and_then(|t| t.as_table()) else { return vec![] };
-    table
-        .iter()
-        .filter(|(name, _)| is_kebab(name))
-        .map(|(name, desc)| (name.clone(), desc.as_str().unwrap_or("").to_string()))
-        .collect()
-}
-
-/// check.py `TAG_NAME`: lowercase letters and digits in groups joined by single hyphens.
-pub fn is_kebab(name: &str) -> bool {
-    !name.is_empty()
-        && !name.starts_with('-')
-        && !name.ends_with('-')
-        && !name.contains("--")
-        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-}
 
 #[derive(Debug)]
 pub enum TagError {
@@ -57,41 +38,10 @@ pub enum TagError {
     Failed(String),
 }
 
-/// A card that uses a tag.
-#[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct CardRef {
-    pub key: String,
-    pub folder: String,
-}
-
-#[derive(Debug, Serialize)]
-pub struct TagInfo {
-    pub name: String,
-    pub description: String,
-    pub count: usize,
-    pub cards: Vec<CardRef>,
-}
-
-/// Every tag of `tags.toml`, in file order, with the cards that use it.
-pub fn list(root: &Path) -> Vec<TagInfo> {
-    let lib = crate::papers::scan(root);
-    load(root)
-        .into_iter()
-        .map(|(name, description)| {
-            let cards: Vec<CardRef> = lib
-                .papers
-                .iter()
-                .filter(|p| p.tags.contains(&name))
-                .map(|p| CardRef { key: p.key.clone(), folder: p.folder.clone() })
-                .collect();
-            TagInfo { name, description, count: cards.len(), cards }
-        })
-        .collect()
-}
-
 /// The outcome of a write.
+#[cfg_attr(test, derive(tsify::Tsify))]
 #[derive(Debug, Serialize)]
-pub struct Written {
+pub struct TagsWritten {
     /// The tag list after the write (as `list`).
     pub tags: Vec<TagInfo>,
     /// Cards whose `tags:` line was rewritten.
@@ -246,7 +196,7 @@ fn plan_cards(root: &Path, f: impl Fn(&[String]) -> Option<Vec<String>>) -> Resu
 }
 
 /// Write `tags.toml` (from `tags`) and the edited cards, then rebuild; put everything back on failure.
-fn commit(root: &Path, builder: &Builder, tags: &[(String, String)], cards: Vec<CardEdit>) -> Result<Written, TagError> {
+fn commit(root: &Path, builder: &Builder, tags: &[(String, String)], cards: Vec<CardEdit>) -> Result<TagsWritten, TagError> {
     let existing = fs::read_to_string(root.join(FILE)).ok();
     let text = render(existing.as_deref(), tags);
     // The file must read back as the list we mean.
@@ -264,7 +214,7 @@ fn commit(root: &Path, builder: &Builder, tags: &[(String, String)], cards: Vec<
         changed.push(c.who);
     }
     cardmeta::write_and_rebuild(root, builder, &files, &["bib".to_string()], false).map_err(TagError::Failed)?;
-    Ok(Written { tags: list(root), changed })
+    Ok(TagsWritten { tags: literarthur_core::tags::list(&DiskSource::new(root)), changed })
 }
 
 fn guard(live: bool) -> Result<(), TagError> {
@@ -278,7 +228,7 @@ fn guard(live: bool) -> Result<(), TagError> {
 }
 
 /// Add a tag at the end of the list.
-pub fn add(root: &Path, builder: &Builder, live: bool, name: &str, description: &str) -> Result<Written, TagError> {
+pub fn add(root: &Path, builder: &Builder, live: bool, name: &str, description: &str) -> Result<TagsWritten, TagError> {
     guard(live)?;
     let (name, description) = (name.trim(), description.trim());
     check_name(name)?;
@@ -304,7 +254,7 @@ pub fn update(
     name: &str,
     requested: Option<&str>,
     description: Option<&str>,
-) -> Result<Written, TagError> {
+) -> Result<TagsWritten, TagError> {
     guard(live)?;
     let (tags, cards) = plan_update(root, name, requested, description)?;
     commit(root, builder, &tags, cards)
@@ -366,7 +316,7 @@ fn plan_update(
 
 /// Remove a tag from the list and strip it from every card that uses it. Refused (nothing written)
 /// when a card would be left with no tag or the list would be empty.
-pub fn remove(root: &Path, builder: &Builder, live: bool, name: &str) -> Result<Written, TagError> {
+pub fn remove(root: &Path, builder: &Builder, live: bool, name: &str) -> Result<TagsWritten, TagError> {
     guard(live)?;
     let (tags, cards) = plan_remove(root, name)?;
     commit(root, builder, &tags, cards)
@@ -378,7 +328,7 @@ fn plan_remove(root: &Path, name: &str) -> Result<Plan, TagError> {
     let at = tags.iter().position(|(n, _)| n == name).ok_or(TagError::NotFound)?;
     if tags.len() == 1 {
         return Err(TagError::Conflict(format!(
-            "'{name}' is the last tag of {FILE}; check.py rejects an empty tag list. Add another tag first."
+            "'{name}' is the last tag of {FILE}; `literarthur check` rejects an empty tag list. Add another tag first."
         )));
     }
     tags.remove(at);
@@ -388,7 +338,7 @@ fn plan_remove(root: &Path, name: &str) -> Result<Plan, TagError> {
     let blocked: Vec<&str> = cards.iter().filter(|c| c.tags.is_empty()).map(|c| c.who.key.as_str()).collect();
     if !blocked.is_empty() {
         return Err(TagError::Conflict(format!(
-            "'{name}' is the only tag of {}; check.py requires every card to have a tag. Tag them differently first. Nothing was written.",
+            "'{name}' is the only tag of {}; `literarthur check` requires every card to have a tag. Tag them differently first. Nothing was written.",
             blocked.join(", ")
         )));
     }
@@ -402,15 +352,10 @@ mod tests {
     #[test]
     fn reads_the_repo_tags_in_file_order() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-        let tags = load(root);
+        let tags = literarthur_core::tags::load(&DiskSource::new(root));
         assert_eq!(tags.first().map(|t| t.0.as_str()), Some("flash"));
         assert_eq!(tags.get(1).map(|t| t.0.as_str()), Some("pfas"));
         assert!(tags.iter().any(|t| t.0 == "thesis"));
-    }
-
-    #[test]
-    fn missing_file_gives_no_tags() {
-        assert!(load(Path::new("no-such-dir-for-tags")).is_empty());
     }
 
     fn pair(n: &str, d: &str) -> (String, String) {

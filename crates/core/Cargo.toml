@@ -1,0 +1,25 @@
+[package]
+name = "literarthur-core"
+version = "0.1.0"
+edition = "2021"
+description = "Domain logic of the LiterArthur knowledge base, with no file-system or network access"
+
+# Pure: no std::fs, no network, no async runtime. It must build for wasm32-unknown-unknown
+# (`cargo check -p literarthur-core --target wasm32-unknown-unknown`).
+[dependencies]
+regex = "1.13.2"
+serde = { version = "1", features = ["derive"] }
+# `digitise`: the WebPlotDigitizer JSON export (float_roundtrip: a value is read as Python reads it, correctly rounded).
+serde_json = { version = "1", features = ["float_roundtrip"] }
+# preserve_order: tags.toml is read in file order (the Dashboard enables it too; the wasm build
+# has only this crate's features).
+toml = { version = "0.9", features = ["preserve_order"] }
+# Generated TypeScript types (feature `ts`): `#[cfg_attr(feature = "ts", derive(tsify::Tsify))]` on
+# every DTO. tsify's derive emits wasm-bindgen glue, so both crates come with the feature; they are
+# plain Rust on a native target and the generator reads the `Tsify::DECL` strings.
+tsify = { version = "0.5.8", optional = true }
+unicode-normalization = "0.1.26"
+wasm-bindgen = { version = "0.2.130", optional = true }
+
+[features]
+ts = ["dep:tsify", "dep:wasm-bindgen"]

@@ -1,525 +1,29 @@
-//! Authors of the base, from the cards and `library.bib`, by the same rule as the `authors`
-//! table of records.sqlite (`tools/base/build.py`: `card_authors`, and `records.build_db`):
-//!
-//! - a name is the card's "Surname I." form, trimmed and with inner whitespace collapsed;
-//!   variants are never merged;
-//! - its full name is the bib author "Surname, Given" at the same position, when that author's
-//!   surname equals the card's (diacritics, case and non-alphanumerics ignored);
-//! - when papers give different full names for one name, the longest wins, then the
-//!   alphabetically first.
-//!
-//! Read-only; the dashboard has no sqlite dependency, so the rule is mirrored here and a test
-//! compares it with `records.sql`.
+//! Authors of the base, write side: `authors.toml` (the author details, ADR 0004) and the
+//! `authors:` line of the cards. The read side is the core's (`literarthur_core::authors`, through a
+//! `DiskSource`): the author list from the cards and `library.bib`, by the same rule as the
+//! `authors` table of records.sqlite, and the parser of `authors.toml`. A write ends with the step
+//! `db`, `literarthur build db` run in-process; a test here compares the list's rule with the
+//! committed `records.sql`.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+use literarthur_core::authors::{card_authors, dump, list_with, parse, CardAuthors, SOURCES};
+pub use literarthur_core::authors::{check_email, check_orcid, normalise, AuthorInfo, Entry, FILE};
+use literarthur_core::frontmatter::{self, Value};
+use literarthur_core::pytext;
+use literarthur_core::tags::CardRef;
+
 use crate::cardmeta::{self, Builder};
-use crate::frontmatter::{self, Value};
-use crate::tags::CardRef;
+use crate::source::DiskSource;
 
-/// A card author as the database stores it: trimmed, inner whitespace collapsed.
-pub fn normalise(name: &str) -> String {
-    name.split_whitespace().collect::<Vec<_>>().join(" ")
-}
+// ---- authors.toml: the author details (ADR 0004; its reader, rules and writer are the core's) ----
 
-/// Diacritics removed from the letters the base is likely to meet (what NFKD + dropping the
-/// combining marks gives in Python).
-const BASES: [(&str, &str); 22] = [
-    ("àáâãäåāăąǎ", "a"),
-    ("çćĉċč", "c"),
-    ("ďđ", "d"),
-    ("èéêëēĕėęě", "e"),
-    ("ĝğġģ", "g"),
-    ("ĥħ", "h"),
-    ("ìíîïĩīĭįıǐ", "i"),
-    ("ĵ", "j"),
-    ("ķ", "k"),
-    ("ĺļľŀł", "l"),
-    ("ñńņňŉ", "n"),
-    ("òóôõöøōŏőǒ", "o"),
-    ("ŕŗř", "r"),
-    ("śŝşš", "s"),
-    ("ţťŧ", "t"),
-    ("ùúûüũūŭůűųǔ", "u"),
-    ("ŵ", "w"),
-    ("ýÿŷ", "y"),
-    ("źżž", "z"),
-    ("ß", "ss"),
-    ("æ", "ae"),
-    ("œ", "oe"),
-];
-
-fn fold_char(c: char, out: &mut String) {
-    for l in c.to_lowercase() {
-        match BASES.iter().find(|(set, _)| set.contains(l)) {
-            Some((_, base)) => out.push_str(base),
-            None if l.is_alphanumeric() => out.push(l),
-            None => {}
-        }
-    }
-}
-
-/// Surname for comparing: diacritics, case, braces, spaces and punctuation ignored.
-fn fold(text: &str) -> String {
-    let mut out = String::new();
-    for c in text.chars() {
-        fold_char(c, &mut out);
-    }
-    out
-}
-
-/// `J.`, `J`, `J.-P.`, `J-P`, `JP.`-style tokens: one letter (with an optional dot and an
-/// optional `-` second initial), or two or more `X.` pairs.
-fn is_initials(token: &str) -> bool {
-    let c: Vec<char> = token.chars().collect();
-    let letter = |i: usize| c.get(i).is_some_and(|ch| ch.is_alphabetic());
-    let dot = |i: usize| c.get(i) == Some(&'.');
-    // one letter, optional dot, optional "-letter" with optional dot
-    if letter(0) {
-        let mut i = 1;
-        if dot(i) {
-            i += 1;
-        }
-        if c.get(i) == Some(&'-') && letter(i + 1) {
-            i += 2;
-            if dot(i) {
-                i += 1;
-            }
-        }
-        if i == c.len() {
-            return true;
-        }
-    }
-    // two or more "X." pairs
-    c.len() >= 4 && c.len() % 2 == 0 && c.chunks(2).all(|p| p[0].is_alphabetic() && p[1] == '.')
-}
-
-/// 'da Silva G.' -> 'da Silva': the card name without its trailing initials.
-fn card_surname(name: &str) -> String {
-    let mut parts: Vec<&str> = name.split_whitespace().collect();
-    while parts.len() > 1 && is_initials(parts[parts.len() - 1]) {
-        parts.pop();
-    }
-    parts.join(" ")
-}
-
-/// [(surname, 'Surname, Given' as in the bib)] of a bib author value, delimiters and braces removed.
-fn bib_authors(raw: &str) -> Vec<(String, String)> {
-    let v = raw.trim();
-    let v = v.strip_prefix(['{', '"']).unwrap_or(v);
-    let v = v.strip_suffix(['}', '"']).unwrap_or(v);
-    let mut parts: Vec<Vec<&str>> = vec![vec![]];
-    for w in v.split_whitespace() {
-        if w == "and" {
-            parts.push(vec![]);
-        } else {
-            parts.last_mut().unwrap().push(w);
-        }
-    }
-    let mut out = vec![];
-    for words in parts {
-        let part = words.join(" ").replace(['{', '}'], "");
-        let part = normalise(&part);
-        if part.is_empty() || part == "others" {
-            continue;
-        }
-        let surname = match part.split_once(',') {
-            Some((s, _)) => s.to_string(),
-            None => part.split(' ').next_back().unwrap_or("").to_string(),
-        };
-        out.push((surname, part));
-    }
-    out
-}
-
-fn is_word(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
-}
-
-/// `{ bib key -> raw author value }` of a BibTeX text (only the `author` field is kept).
-fn bib_author_fields(text: &str) -> HashMap<String, String> {
-    let s: Vec<char> = text.chars().collect();
-    let skip_ws = |mut i: usize| {
-        while i < s.len() && s[i].is_whitespace() {
-            i += 1;
-        }
-        i
-    };
-    let mut entries = HashMap::new();
-    let mut pos = 0;
-    while let Some(off) = s[pos..].iter().position(|&c| c == '@') {
-        let at = pos + off;
-        // @type { key ,
-        let mut i = at + 1;
-        let t0 = i;
-        while i < s.len() && is_word(s[i]) {
-            i += 1;
-        }
-        if i == t0 {
-            pos = at + 1;
-            continue;
-        }
-        i = skip_ws(i);
-        if s.get(i) != Some(&'{') {
-            pos = at + 1;
-            continue;
-        }
-        i = skip_ws(i + 1);
-        let k0 = i;
-        while i < s.len() && s[i] != ',' && !s[i].is_whitespace() {
-            i += 1;
-        }
-        let key: String = s[k0..i].iter().collect();
-        i = skip_ws(i);
-        if key.is_empty() || s.get(i) != Some(&',') {
-            pos = at + 1;
-            continue;
-        }
-        i += 1;
-        let mut author = None;
-        loop {
-            i = skip_ws(i);
-            while s.get(i) == Some(&',') {
-                i = skip_ws(i + 1);
-            }
-            if i >= s.len() || s[i] == '}' {
-                i += 1;
-                break;
-            }
-            // field name = value
-            let n0 = i;
-            let mut j = i;
-            while j < s.len() && (is_word(s[j]) || s[j] == '-') {
-                j += 1;
-            }
-            let after = skip_ws(j);
-            if j == n0 || s.get(after) != Some(&'=') {
-                i += 1;
-                continue;
-            }
-            let name: String = s[n0..j].iter().collect::<String>().to_lowercase();
-            i = skip_ws(after + 1);
-            let raw: String;
-            if s.get(i) == Some(&'{') {
-                let (mut depth, mut j) = (0, i);
-                loop {
-                    if j >= s.len() {
-                        break;
-                    }
-                    let esc = j > 0 && s[j - 1] == '\\';
-                    if s[j] == '{' && !esc {
-                        depth += 1;
-                    } else if s[j] == '}' && !esc {
-                        depth -= 1;
-                        if depth == 0 {
-                            j += 1;
-                            break;
-                        }
-                    }
-                    j += 1;
-                }
-                raw = s[i..j.min(s.len())].iter().collect();
-                i = j;
-            } else if s.get(i) == Some(&'"') {
-                let mut j = i + 1;
-                while j < s.len() && !(s[j] == '"' && s[j - 1] != '\\') {
-                    j += 1;
-                }
-                raw = s[i..(j + 1).min(s.len())].iter().collect();
-                i = j + 1;
-            } else {
-                let mut j = i;
-                while j < s.len() && s[j] != ',' && s[j] != '}' {
-                    j += 1;
-                }
-                raw = s[i..j].iter().collect::<String>().trim().to_string();
-                i = j;
-            }
-            if name == "author" {
-                author = Some(raw);
-            }
-        }
-        if let Some(a) = author {
-            entries.insert(key, a);
-        }
-        pos = i.max(at + 1);
-    }
-    entries
-}
-
-/// One card's authors, in card order: (name, full name or None).
-type CardAuthors = (String, String, Vec<(String, Option<String>)>);
-
-/// (card key, folder, authors) for every card whose `authors` is a list, sorted by key.
-fn card_authors(root: &Path) -> Vec<CardAuthors> {
-    let bib = fs::read(root.join("library.bib"))
-        .map(|b| bib_author_fields(&String::from_utf8_lossy(&b)))
-        .unwrap_or_default();
-    let mut out = vec![];
-    let Ok(entries) = fs::read_dir(root.join("papers")) else {
-        return out;
-    };
-    for e in entries.flatten() {
-        let folder = e.file_name().to_string_lossy().into_owned();
-        let Ok(bytes) = fs::read(e.path().join("card.md")) else {
-            continue;
-        };
-        let (fm, _) = frontmatter::parse(&String::from_utf8_lossy(&bytes));
-        let Some(Value::Text(key)) = fm.get("key") else {
-            continue;
-        };
-        let Some(Value::List(names)) = fm.get("authors") else {
-            continue;
-        };
-        let from_bib = bib.get(key).map(|a| bib_authors(a)).unwrap_or_default();
-        let row = names
-            .iter()
-            .enumerate()
-            .map(|(i, n)| {
-                let name = normalise(n);
-                let full = from_bib
-                    .get(i)
-                    .filter(|(sur, _)| fold(sur) == fold(&card_surname(&name)))
-                    .map(|(_, full)| full.clone());
-                (name, full)
-            })
-            .collect();
-        out.push((key.clone(), folder, row));
-    }
-    out.sort();
-    out
-}
-
-#[derive(Debug, Serialize, PartialEq)]
-pub struct PaperRef {
-    pub key: String,
-    pub folder: String,
-}
-
-#[derive(Debug, Serialize, PartialEq)]
-pub struct AuthorInfo {
-    /// As the card writes it, "Surname I.".
-    pub name: String,
-    /// "Surname, Given": the one of authors.toml when it has one, else the one of library.bib.
-    pub full_name: Option<String>,
-    pub orcid: Option<String>,
-    /// `crossref`, `openalex` or `manual`.
-    pub orcid_source: Option<String>,
-    pub affiliation: Option<String>,
-    pub affiliation_source: Option<String>,
-    pub email: Option<String>,
-    /// A card lists this name. An entry only in authors.toml has `used: false`, no papers.
-    pub used: bool,
-    pub count: usize,
-    pub papers: Vec<PaperRef>,
-}
-
-impl AuthorInfo {
-    fn new(name: &str, used: bool) -> AuthorInfo {
-        AuthorInfo {
-            name: name.to_string(),
-            full_name: None,
-            orcid: None,
-            orcid_source: None,
-            affiliation: None,
-            affiliation_source: None,
-            email: None,
-            used,
-            count: 0,
-            papers: vec![],
-        }
-    }
-
-    fn duplicate(&self) -> AuthorInfo {
-        AuthorInfo {
-            name: self.name.clone(),
-            full_name: self.full_name.clone(),
-            orcid: self.orcid.clone(),
-            orcid_source: self.orcid_source.clone(),
-            affiliation: self.affiliation.clone(),
-            affiliation_source: self.affiliation_source.clone(),
-            email: self.email.clone(),
-            used: self.used,
-            count: self.count,
-            papers: self.papers.iter().map(|p| PaperRef { key: p.key.clone(), folder: p.folder.clone() }).collect(),
-        }
-    }
-}
-
-fn some(s: &str) -> Option<String> {
-    (!s.is_empty()).then(|| s.to_string())
-}
-
-/// Every author of the base, sorted by name: the names the cards list, with the details of
-/// authors.toml, then the entries of authors.toml no card lists. A paper that lists a name twice
-/// counts once. A missing or malformed authors.toml counts as empty (the writes refuse it).
-pub fn list(root: &Path) -> Vec<AuthorInfo> {
-    list_with(&card_authors(root), &load(root))
-}
-
-fn list_with(cards: &[CardAuthors], details: &BTreeMap<String, Entry>) -> Vec<AuthorInfo> {
-    let mut by_name: BTreeMap<String, AuthorInfo> = BTreeMap::new();
-    for (key, folder, names) in cards {
-        for (name, full) in names {
-            let a = by_name.entry(name.clone()).or_insert_with(|| AuthorInfo::new(name, true));
-            if let Some(f) = full {
-                let better = match &a.full_name {
-                    None => true,
-                    Some(c) => (std::cmp::Reverse(f.chars().count()), f) < (std::cmp::Reverse(c.chars().count()), c),
-                };
-                if better {
-                    a.full_name = Some(f.clone());
-                }
-            }
-            if !a.papers.iter().any(|p| &p.key == key) {
-                a.papers.push(PaperRef { key: key.clone(), folder: folder.clone() });
-            }
-        }
-    }
-    for (name, e) in details {
-        let a = by_name.entry(name.clone()).or_insert_with(|| AuthorInfo::new(name, false));
-        if !e.full_name.is_empty() {
-            a.full_name = Some(e.full_name.clone());
-        }
-        a.orcid = some(&e.orcid);
-        a.orcid_source = some(&e.orcid_source);
-        a.affiliation = some(&e.affiliation);
-        a.affiliation_source = some(&e.affiliation_source);
-        a.email = some(&e.email);
-    }
-    by_name
-        .into_values()
-        .map(|mut a| {
-            a.count = a.papers.len();
-            a
-        })
-        .collect()
-}
-
-// ---- authors.toml: the author details (ADR 0004; tools/base/authors.py is the reference) ----
-
-pub const FILE: &str = "authors.toml";
-
-/// authors.py `HEADER`, byte for byte.
-const HEADER: &str = "# Author details: one [\"Surname I.\"] table per author, the name as the cards write it.\n\
-# Fields (all optional): full_name, orcid, orcid_source, affiliation, affiliation_source, email.\n\
-# *_source is crossref, openalex or manual. Edit here or in the Dashboard Authors view;\n\
-# `python tools/base/build.py db` copies full_name, orcid, affiliation and email into records.sql.\n";
-
-/// authors.py `FIELDS`: the order the file writes them in.
-pub const FIELDS: [&str; 6] = ["full_name", "orcid", "orcid_source", "affiliation", "affiliation_source", "email"];
-const SOURCES: [&str; 3] = ["crossref", "openalex", "manual"];
 /// Longest value the editor accepts (characters).
 const MAX_VALUE: usize = 300;
-
-/// The details of one author; an empty string is an absent field.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Entry {
-    pub full_name: String,
-    pub orcid: String,
-    pub orcid_source: String,
-    pub affiliation: String,
-    pub affiliation_source: String,
-    pub email: String,
-}
-
-impl Entry {
-    pub fn get(&self, field: &str) -> &str {
-        match field {
-            "full_name" => &self.full_name,
-            "orcid" => &self.orcid,
-            "orcid_source" => &self.orcid_source,
-            "affiliation" => &self.affiliation,
-            "affiliation_source" => &self.affiliation_source,
-            "email" => &self.email,
-            _ => "",
-        }
-    }
-    fn set(&mut self, field: &str, value: String) {
-        match field {
-            "full_name" => self.full_name = value,
-            "orcid" => self.orcid = value,
-            "orcid_source" => self.orcid_source = value,
-            "affiliation" => self.affiliation = value,
-            "affiliation_source" => self.affiliation_source = value,
-            "email" => self.email = value,
-            _ => {}
-        }
-    }
-    fn is_empty(&self) -> bool {
-        FIELDS.iter().all(|f| self.get(f).is_empty())
-    }
-}
-
-/// authors.py `_quote`: a TOML basic string written as `json.dumps(text, ensure_ascii=False)`
-/// does, with U+007F as `\u007f`.
-fn quote(text: &str) -> String {
-    let mut out = String::from("\"");
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            c if (c as u32) < 0x20 || c == '\u{7f}' => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
-/// authors.py `dump`: the header, then the entries sorted by name, fields in `FIELDS` order, empty
-/// fields and empty entries left out. The same details give the same bytes as Python writes.
-pub fn render(details: &BTreeMap<String, Entry>) -> String {
-    let mut out = String::from(HEADER);
-    for (name, e) in details {
-        let lines: Vec<String> =
-            FIELDS.iter().filter(|f| !e.get(f).is_empty()).map(|f| format!("{f} = {}", quote(e.get(f)))).collect();
-        if !lines.is_empty() {
-            out.push_str(&format!("\n[{}]\n{}\n", quote(name), lines.join("\n")));
-        }
-    }
-    out
-}
-
-/// authors.py `load`: `{name: entry}` of the text, empty fields dropped. Err (with the reason) on
-/// malformed TOML, a value that is not a table, an unknown field or a field that is not a string.
-fn parse(text: &str) -> Result<BTreeMap<String, Entry>, String> {
-    let doc = text.parse::<toml::Table>().map_err(|e| format!("not valid TOML ({})", e.message()))?;
-    let mut out = BTreeMap::new();
-    for (name, value) in doc {
-        let table = value.as_table().ok_or_else(|| format!("'{name}' must be a table (write [\"{name}\"])"))?;
-        let mut entry = Entry::default();
-        for (field, v) in table {
-            if !FIELDS.contains(&field.as_str()) {
-                return Err(format!("'{name}': unknown field {field} (allowed: {})", FIELDS.join(", ")));
-            }
-            let text = v.as_str().ok_or_else(|| format!("'{name}': {field} must be a string"))?;
-            entry.set(field, text.to_string());
-        }
-        if !entry.is_empty() {
-            out.insert(name, entry);
-        }
-    }
-    Ok(out)
-}
-
-/// The entries of authors.toml; empty when the file is missing or malformed (check.py says why).
-pub fn load(root: &Path) -> BTreeMap<String, Entry> {
-    fs::read(root.join(FILE))
-        .ok()
-        .and_then(|b| String::from_utf8(b).ok())
-        .and_then(|t| parse(&t).ok())
-        .unwrap_or_default()
-}
 
 #[derive(Debug)]
 pub enum AuthorError {
@@ -537,6 +41,7 @@ pub enum AuthorError {
 }
 
 /// What merging `from` into the existing author `into` would give.
+#[cfg_attr(test, derive(tsify::Tsify))]
 #[derive(Debug, Serialize, PartialEq)]
 pub struct MergePreview {
     pub from: String,
@@ -550,6 +55,7 @@ pub struct MergePreview {
     pub cards: Vec<CardRef>,
 }
 
+#[cfg_attr(test, derive(tsify::Tsify))]
 #[derive(Debug, Serialize, PartialEq)]
 pub struct MergeField {
     pub field: String,
@@ -567,49 +73,7 @@ fn load_strict(root: &Path) -> Result<BTreeMap<String, Entry>, AuthorError> {
     }
 }
 
-// ---- validation, as authors.py `validate` ----
-
-/// ISO 7064 mod 11-2 check character of the first fifteen digits.
-fn orcid_checksum(digits15: &[u32]) -> char {
-    let total = digits15.iter().fold(0, |t, d| (t + d) * 2);
-    match (12 - total % 11) % 11 {
-        10 => 'X',
-        r => char::from_digit(r, 10).unwrap_or('0'),
-    }
-}
-
-/// `dddd-dddd-dddd-dddX` with a correct checksum; Err says which rule failed.
-pub fn check_orcid(v: &str) -> Result<(), String> {
-    let b: Vec<char> = v.chars().collect();
-    let shape = b.len() == 19
-        && b.iter().enumerate().all(|(i, c)| match i {
-            4 | 9 | 14 => *c == '-',
-            18 => c.is_ascii_digit() || *c == 'X',
-            _ => c.is_ascii_digit(),
-        });
-    if !shape {
-        return Err(format!("orcid '{v}' is not of the form dddd-dddd-dddd-dddX"));
-    }
-    let digits: Vec<u32> = b[..18].iter().filter_map(|c| c.to_digit(10)).collect();
-    if orcid_checksum(&digits) == b[18] {
-        Ok(())
-    } else {
-        Err(format!("orcid '{v}' has a wrong checksum"))
-    }
-}
-
-/// `local@domain.tld`, no white space, as authors.py `EMAIL_RE`.
-pub fn check_email(v: &str) -> Result<(), String> {
-    let ok = !v.contains(char::is_whitespace)
-        && v.split_once('@').is_some_and(|(local, domain)| {
-            !local.is_empty() && !domain.contains('@') && domain.rfind('.').is_some_and(|d| d > 0 && d + 1 < domain.len())
-        });
-    if ok {
-        Ok(())
-    } else {
-        Err(format!("email '{v}' is not of the form local@domain.tld"))
-    }
-}
+// ---- validation: the rules of authors.toml are the core's (`check_orcid`, `check_email`) ----
 
 fn check_text(v: &str) -> Result<(), String> {
     if v.chars().any(char::is_control) {
@@ -649,8 +113,9 @@ fn check_name(name: &str) -> Result<(), String> {
 // ---- writes ----
 
 /// The outcome of a write.
+#[cfg_attr(test, derive(tsify::Tsify))]
 #[derive(Debug, Serialize)]
-pub struct Written {
+pub struct AuthorsWritten {
     /// Every author after the write (as `list`).
     pub authors: Vec<AuthorInfo>,
     /// The author written, under its final name; None after a delete or an accept.
@@ -683,7 +148,7 @@ impl Update {
     }
 }
 
-/// One accepted proposal of `authors.py fetch` (extra fields of the proposal are ignored).
+/// One accepted proposal of `literarthur authors fetch` (extra fields of the proposal are ignored).
 #[derive(Debug, serde::Deserialize)]
 pub struct Accepted {
     pub name: String,
@@ -760,52 +225,58 @@ struct UpdatePlan {
 }
 
 /// The cards listing `old` (names compared whitespace-collapsed), rewritten on their `authors:`
-/// line only with `new` in its place, each checked to read back as intended.
-fn plan_cards(root: &Path, old: &str, new: &str) -> Result<Vec<CardEdit>, AuthorError> {
-    let Ok(entries) = fs::read_dir(root.join("papers")) else { return Ok(vec![]) };
-    let mut dirs: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.join("card.md").is_file()).collect();
-    dirs.sort();
+/// line only with `new` in its place, in folder order. The cards are those of the author list
+/// (`cards`, from [`card_authors`]), read as it reads them (the check's reader): a card the list
+/// leaves out (a BOM, no key, an `authors:` that is not a list) is left out here too. A listed card
+/// that cannot be rewritten, or does not read back with `new` in place and every other field
+/// unchanged, refuses the whole change (nothing is saved).
+fn plan_cards(root: &Path, cards: &[CardAuthors], old: &str, new: &str) -> Result<Vec<CardEdit>, AuthorError> {
+    let mut listing: Vec<(&String, &String)> = cards
+        .iter()
+        .filter(|(_, _, names)| names.iter().any(|(n, _)| n == old))
+        .map(|(key, folder, _)| (folder, key))
+        .collect();
+    listing.sort();
+    let read = |text: &str| frontmatter::parse_check(&pytext::universal_newlines(text));
     let mut out = vec![];
-    for dir in dirs {
-        let folder = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let path = dir.join("card.md");
-        let before = fs::read(&path).map_err(|e| AuthorError::Failed(format!("cannot read {folder}/card.md: {e}")))?;
-        let Ok(doc) = String::from_utf8(before.clone()) else { continue };
-        let (fm, body) = frontmatter::parse(&doc);
-        let Some(Value::List(names)) = fm.get("authors") else { continue };
-        if !names.iter().any(|n| normalise(n) == old) {
-            continue;
-        }
+    for (folder, key) in listing {
+        let refuse = |why: String| AuthorError::Failed(format!("{folder}/card.md lists {old} but {why}; nothing saved"));
+        let path = root.join("papers").join(folder).join("card.md");
+        let before = fs::read(&path).map_err(|e| refuse(format!("cannot be read: {e}")))?;
+        let doc = String::from_utf8(before.clone()).map_err(|_| refuse("is not UTF-8 text".into()))?;
+        let fm = read(&doc).ok_or_else(|| refuse("its frontmatter no longer reads".into()))?;
+        let Some(Value::List(names)) = fm.get("authors") else {
+            return Err(refuse("its authors line is no longer a list".into()));
+        };
         let new_names: Vec<String> =
             names.iter().map(|n| if normalise(n) == old { new.to_string() } else { n.clone() }).collect();
-        let new_doc = cardmeta::rewrite_list(&doc, "authors", &new_names)
-            .map_err(|e| AuthorError::Failed(format!("{folder}/card.md: {e}")))?;
-        let (new_fm, new_body) = frontmatter::parse(&new_doc);
-        let others_same = fm.iter().all(|(n, v)| n == "authors" || new_fm.get(n) == Some(v));
-        if new_body != body || new_fm.get("authors") != Some(&Value::List(new_names)) || !others_same {
-            return Err(AuthorError::Failed(format!(
-                "internal: {folder}/card.md does not read back as intended; nothing saved"
-            )));
+        let new_doc =
+            cardmeta::rewrite_list(&doc, "authors", &new_names).map_err(|e| refuse(format!("cannot be rewritten: {e}")))?;
+        let reads_back = read(&new_doc).is_some_and(|new_fm| {
+            new_fm.len() == fm.len()
+                && new_fm.get("authors") == Some(&Value::List(new_names))
+                && fm.iter().all(|(n, v)| n == "authors" || new_fm.get(n) == Some(v))
+        });
+        if !reads_back {
+            return Err(refuse("does not read back as intended once rewritten".into()));
         }
-        let key = match fm.get("key") {
-            Some(Value::Text(k)) => k.clone(),
-            _ => String::new(),
-        };
-        out.push(CardEdit { path, bytes: new_doc.into_bytes(), who: CardRef { key, folder }, before });
+        let who = CardRef { key: key.clone(), folder: folder.clone() };
+        out.push(CardEdit { path, bytes: new_doc.into_bytes(), who, before });
     }
     Ok(out)
 }
 
 /// Write authors.toml (when its text changes) and the edited cards, then rebuild (`index`, `bib`
-/// and `db` when cards changed, `db` alone otherwise); everything is put back on failure.
+/// and `db` when cards changed, `db` alone otherwise; `db` runs in-process, see
+/// [`cardmeta::write_and_run`]); everything is put back on failure.
 fn commit(
     root: &Path,
     builder: &Builder,
     details: &BTreeMap<String, Entry>,
     cards: Vec<CardEdit>,
     shown: Option<&str>,
-) -> Result<Written, AuthorError> {
-    let text = render(details);
+) -> Result<AuthorsWritten, AuthorError> {
+    let text = dump(details);
     // The file must read back as the details we mean.
     if parse(&text).as_ref() != Ok(details) {
         return Err(AuthorError::Failed("internal: authors.toml does not read back as intended; nothing saved".into()));
@@ -834,16 +305,16 @@ fn commit(
         steps.push(vec!["db".into()]);
         cardmeta::write_and_run(root, builder, &files, &steps).map_err(AuthorError::Failed)?;
     }
-    let authors = list(root);
-    let author = shown.and_then(|n| authors.iter().find(|a| a.name == n)).map(AuthorInfo::duplicate);
-    Ok(Written { authors, author, changed })
+    let authors = literarthur_core::authors::list(&DiskSource::new(root));
+    let author = shown.and_then(|n| authors.iter().find(|a| a.name == n)).cloned();
+    Ok(AuthorsWritten { authors, author, changed })
 }
 
 /// Save the details of `name`, and rename it when the body carries another name (the `authors:` line
 /// of every card using it is rewritten). A rename onto an existing author needs `merge: true`: the
 /// target's non-empty fields win, its empty ones are filled; two different ORCIDs or e-mails refuse
 /// the merge. A changed ORCID or affiliation gets the source `manual`.
-pub fn update(root: &Path, builder: &Builder, live: bool, name: &str, body: &Update) -> Result<Written, AuthorError> {
+pub fn update(root: &Path, builder: &Builder, live: bool, name: &str, body: &Update) -> Result<AuthorsWritten, AuthorError> {
     guard(live)?;
     let plan = plan_update(root, name, body)?;
     commit(root, builder, &plan.details, plan.edits, Some(&plan.shown))
@@ -872,7 +343,7 @@ pub fn preview_rename(root: &Path, live: bool, name: &str, new: &str, merge: boo
 fn plan_update(root: &Path, name: &str, body: &Update) -> Result<UpdatePlan, AuthorError> {
     let name = normalise(name);
     let mut details = load_strict(root)?;
-    let cards = card_authors(root);
+    let cards = card_authors(&DiskSource::new(root));
     let listed = list_with(&cards, &details);
     let known = |n: &str| listed.iter().any(|a| a.name == n);
     let Some(current) = listed.iter().find(|a| a.name == name) else {
@@ -921,7 +392,7 @@ fn plan_update(root: &Path, name: &str, body: &Update) -> Result<UpdatePlan, Aut
         }
         return Ok(UpdatePlan { details, edits: vec![], shown: name, merge: None });
     };
-    let edits = plan_cards(root, &name, &new)?;
+    let edits = plan_cards(root, &cards, &name, &new)?;
     let mut merge = None;
     if known(&new) {
         let target = details.get(&new).cloned().unwrap_or_default();
@@ -948,11 +419,11 @@ fn plan_update(root: &Path, name: &str, body: &Update) -> Result<UpdatePlan, Aut
 }
 
 /// Remove the details of `name` from authors.toml; refused while a card lists the name.
-pub fn remove(root: &Path, builder: &Builder, live: bool, name: &str) -> Result<Written, AuthorError> {
+pub fn remove(root: &Path, builder: &Builder, live: bool, name: &str) -> Result<AuthorsWritten, AuthorError> {
     guard(live)?;
     let name = normalise(name);
     let mut details = load_strict(root)?;
-    let papers = card_authors(root).iter().filter(|(_, _, names)| names.iter().any(|(n, _)| *n == name)).count();
+    let papers = card_authors(&DiskSource::new(root)).iter().filter(|(_, _, names)| names.iter().any(|(n, _)| *n == name)).count();
     if papers > 0 {
         return Err(AuthorError::Conflict(format!(
             "'{name}' is used by {papers} paper(s); rename or merge the author, or clear its fields, instead"
@@ -964,12 +435,12 @@ pub fn remove(root: &Path, builder: &Builder, live: bool, name: &str) -> Result<
     commit(root, builder, &details, vec![], None)
 }
 
-/// Write accepted proposals of `authors.py fetch` (orcid, affiliation, full_name) with their source;
+/// Write accepted proposals of `literarthur authors fetch` (orcid, affiliation, full_name) with their source;
 /// all or nothing.
-pub fn accept(root: &Path, builder: &Builder, live: bool, rows: &[Accepted]) -> Result<Written, AuthorError> {
+pub fn accept(root: &Path, builder: &Builder, live: bool, rows: &[Accepted]) -> Result<AuthorsWritten, AuthorError> {
     guard(live)?;
     let mut details = load_strict(root)?;
-    let listed = list_with(&card_authors(root), &details);
+    let listed = list_with(&card_authors(&DiskSource::new(root)), &details);
     let mut problems: Vec<(String, String)> = vec![];
     let mut seen: Vec<(String, String)> = vec![];
     if rows.is_empty() {
@@ -1028,55 +499,6 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
     }
 
-    #[test]
-    fn surnames_and_initials() {
-        assert_eq!(card_surname("da Silva G."), "da Silva");
-        assert_eq!(card_surname("Jay-Gerin J.-P."), "Jay-Gerin");
-        assert_eq!(card_surname("Cui J."), "Cui");
-        assert_eq!(card_surname("Smith J.R."), "Smith");
-        assert_eq!(card_surname("Madonna"), "Madonna");
-        assert_eq!(normalise("  Cui   J. "), "Cui J.");
-        assert_eq!(fold("Müller-Ñandú"), fold("muller nandu"));
-        let b = bib_authors("{Cui, Junkui and {da Silva}, Gabriel and Jay-Gerin, Jean-Paul and others}");
-        assert_eq!(b.len(), 3);
-        assert_eq!(b[1], ("da Silva".to_string(), "da Silva, Gabriel".to_string()));
-    }
-
-    #[test]
-    fn full_name_by_position_and_longest_wins() {
-        let root = std::env::temp_dir().join(format!("literarthur-authors-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        for (folder, key, authors) in [
-            ("a", "A_2001", "[Cui J., Müller K., Solo S.]"),
-            ("b", "B_2002", "[Cui J., Cui J.]"),
-            ("c", "C_2003", "[Other O., Cui   J.]"),
-        ] {
-            fs::create_dir_all(root.join("papers").join(folder)).unwrap();
-            fs::write(
-                root.join("papers").join(folder).join("card.md"),
-                format!("---\nkey: {key}\ntitle: T\nauthors: {authors}\n---\n"),
-            )
-            .unwrap();
-        }
-        fs::write(
-            root.join("library.bib"),
-            "@article{A_2001,\n  author = {Cui, J. and Mueller, Karl and Solo, Sam},\n}\n\
-             @article{B_2002,\n  author = {Cui, Junkui and Cui, Jun},\n}\n\
-             @article{C_2003,\n  author = \"Other, Olga and Zed, Zoe\",\n}\n",
-        )
-        .unwrap();
-        let l = list(&root);
-        let _ = fs::remove_dir_all(&root);
-        let find = |n: &str| l.iter().find(|a| a.name == n).unwrap();
-        // longest full name wins; same-position surname mismatch (Müller / Mueller) gives none
-        assert_eq!(find("Cui J.").full_name.as_deref(), Some("Cui, Junkui"));
-        assert_eq!(find("Cui J.").count, 3);
-        assert_eq!(find("Müller K.").full_name, None);
-        assert_eq!(find("Solo S.").full_name.as_deref(), Some("Solo, Sam"));
-        assert_eq!(find("Other O.").full_name.as_deref(), Some("Other, Olga"));
-        assert_eq!(l.len(), 4);
-    }
-
     /// The SQL literals of `INSERT INTO authors (...) VALUES (a, b, ...);`: NULL or 'text' (`''` is a quote).
     fn sql_values(rest: &str) -> Vec<Option<String>> {
         let rest = rest.strip_suffix(");").unwrap();
@@ -1111,7 +533,7 @@ mod tests {
         out
     }
 
-    /// The `authors` rows of records.sql (the Python rule's output) against this implementation:
+    /// The `authors` rows of the committed records.sql (as `build db` wrote them) against the list:
     /// name, full name, ORCID, affiliation and e-mail of every author a card lists.
     #[test]
     fn agrees_with_records_sql_on_the_real_repo() {
@@ -1128,7 +550,7 @@ mod tests {
         }
         assert!(want.len() > 50, "only {} authors in records.sql", want.len());
         // records.sql has a row per name a card lists, none for an authors.toml entry no card lists
-        let got: Vec<Vec<Option<String>>> = list(&root)
+        let got: Vec<Vec<Option<String>>> = literarthur_core::authors::list(&DiskSource::new(&root))
             .into_iter()
             .filter(|a| a.used)
             .map(|a| vec![Some(a.name), a.full_name, a.orcid, a.affiliation, a.email])
@@ -1137,85 +559,5 @@ mod tests {
         let find = |n: &str| got.iter().find(|a| a[0].as_deref() == Some(n)).unwrap()[1].clone();
         assert_eq!(find("da Silva G."), Some("da Silva, Gabriel".to_string()));
         assert_eq!(find("Jay-Gerin J.-P."), Some("Jay-Gerin, Jean-Paul".to_string()));
-    }
-
-    fn entry(full_name: &str, orcid: &str, orcid_source: &str, affiliation: &str, email: &str) -> Entry {
-        Entry {
-            full_name: full_name.into(),
-            orcid: orcid.into(),
-            orcid_source: orcid_source.into(),
-            affiliation: affiliation.into(),
-            affiliation_source: if affiliation.is_empty() { "" } else { "openalex" }.into(),
-            email: email.into(),
-        }
-    }
-
-    #[test]
-    fn orcid_and_email_rules_are_the_python_ones() {
-        assert!(check_orcid("0000-0002-1825-0097").is_ok());
-        assert!(check_orcid("0000-0002-1694-233X").is_ok());
-        assert!(check_orcid("0000-0002-1825-0098").unwrap_err().contains("checksum"));
-        assert!(check_orcid("0000-0002-1825-009").unwrap_err().contains("form"));
-        assert!(check_orcid("0000-0002-1694-233x").is_err());
-        assert!(check_orcid("https://orcid.org/0000-0002-1825-0097").is_err());
-        assert!(check_email("a.b@example.org").is_ok());
-        for bad in ["a@b", "a b@c.d", "@c.d", "a@@c.d", "a@c.", "a@.c", "plain"] {
-            assert!(check_email(bad).is_err(), "{bad}");
-        }
-    }
-
-    #[test]
-    fn the_file_layout_is_sorted_ordered_and_quoted() {
-        let mut d = BTreeMap::new();
-        d.insert("Zed Z.".to_string(), entry("Zed, Zoe", "", "", "", ""));
-        d.insert(
-            "Cui J.".to_string(),
-            entry("Cui, Junkui", "0000-0002-1825-0097", "crossref", "Univ. \"X\", C:\\lab\tó\u{7f}\u{1}", "j@x.org"),
-        );
-        d.insert("Empty E.".to_string(), Entry::default());
-        let text = render(&d);
-        assert!(text.starts_with("# Author details: one [\"Surname I.\"] table per author"));
-        let want_tail = "\n[\"Cui J.\"]\nfull_name = \"Cui, Junkui\"\norcid = \"0000-0002-1825-0097\"\norcid_source = \"crossref\"\n\
-affiliation = \"Univ. \\\"X\\\", C:\\\\lab\\tó\\u007f\\u0001\"\naffiliation_source = \"openalex\"\nemail = \"j@x.org\"\n\
-\n[\"Zed Z.\"]\nfull_name = \"Zed, Zoe\"\n";
-        assert!(text.ends_with(want_tail), "{text}");
-        // it reads back, and the empty entry is gone
-        let mut want = d.clone();
-        want.remove("Empty E.");
-        assert_eq!(parse(&text).unwrap(), want);
-        assert_eq!(render(&parse(&text).unwrap()), text);
-    }
-
-    /// Rust and `authors.py dump` write the same bytes for the same details.
-    #[test]
-    fn the_file_bytes_equal_what_authors_py_dump_writes() {
-        let mut d = BTreeMap::new();
-        d.insert(
-            "Müller K.".to_string(),
-            entry("Müller, Karl-Ĥ.", "0000-0002-1694-233X", "manual", "Ünï, \\ \"q\" \u{8}\u{c}\r\n\u{1f}\u{7f}\u{2028}", "k.m@uni.example"),
-        );
-        d.insert("Cui J.".to_string(), entry("Cui, Junkui", "", "", "日本語 Univ.", ""));
-        d.insert("O'Brien P.".to_string(), entry("", "0000-0002-1825-0097", "openalex", "", "p@o.ie"));
-        d.insert("A. B.".to_string(), entry("", "", "", "", "a@b.co"));
-        let json = serde_json::to_string(
-            &d.iter()
-                .map(|(n, e)| {
-                    (n.clone(), FIELDS.iter().map(|f| (f.to_string(), e.get(f).to_string())).collect::<BTreeMap<_, _>>())
-                })
-                .collect::<BTreeMap<_, _>>(),
-        )
-        .unwrap();
-        let script = "import sys, json\nsys.path.insert(0, sys.argv[1])\nimport authors\nsys.stdout.buffer.write(authors.dump(json.loads(sys.stdin.buffer.read().decode('utf-8'))).encode('utf-8'))\n";
-        let mut child = std::process::Command::new("python")
-            .args(["-c", script])
-            .arg(repo_root().join("tools/base"))
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .expect("python");
-        std::io::Write::write_all(child.stdin.as_mut().unwrap(), json.as_bytes()).unwrap();
-        let out = child.wait_with_output().unwrap();
-        assert!(out.status.success());
-        assert_eq!(String::from_utf8(out.stdout).unwrap(), render(&d));
     }
 }

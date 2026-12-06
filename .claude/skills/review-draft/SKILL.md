@@ -21,14 +21,14 @@ its prose, accept a proposal, or convert units.
 ## 1. Resolve the citations
 
 ```
-python tools/base/review.py resolve <draft.md> > .scratch/review-resolve.json
+literarthur review resolve <draft.md> > .scratch/review-resolve.json
 ```
 
 (`.scratch/` is gitignored; create it when missing.) Each entry has `raw`, `key`,
 `record`, `suffix`, `line`, `sentence`, plus `folder`, `card`, `page`, `page_text`,
 `record_data` (value, unit, conditions, `verified`) and `errors` (malformed
-citation, unknown key, unknown record, missing page). Details: the docstring of
-`tools/base/review.py`. A citation with `errors` is a mismatch (step 3); fix
+citation, unknown key, unknown record, missing page). Details: the header of
+`crates/cli/src/review.rs` (`literarthur review --help` lists the commands). A citation with `errors` is a mismatch (step 3); fix
 nothing in the draft for it.
 
 ## 2. Judge each claim
@@ -63,8 +63,8 @@ supports it: mismatch. Do not edit the draft for the suggestion.
 
 **Record that matches.** Verify on use, never from OCR text alone:
 
-1. `python tools/base/page.py <Key> <page> --png` prints the PDF path, the page and
-   a PNG path. `pdf_store` not set in the machine settings or the PDF or `pypdfium2` missing →
+1. `literarthur page <Key> <page> --png` prints the PDF path, the page and
+   a PNG path. `pdf_store` not set in the machine settings, or the PDF missing →
    stop verifying, leave the record unverified, say so in the report.
 2. Read the PNG (Claude: Read the image). Compare value, unit and conditions with
    the record. Use the page where you saw the value; it may differ from the
@@ -76,18 +76,18 @@ supports it: mismatch. Do not edit the draft for the suggestion.
    Already `verified` → leave it.
 4. It disagrees with the PDF → set no `verified`, change no value, file an issue
    (below) naming the record.
-5. After the last record, once: `python tools/base/build.py db`.
+5. After the last record, once: `literarthur build db`.
 
 **Each mismatch** gets one open issue, one per mismatch (never one per review):
 
 ```
-python -I -c "import sys; sys.path.insert(0, 'tools/base'); from pathlib import Path; import issues; print(issues.file_issue(Path('.'), '<Key>', None, '<short title>', '<body>'))"
+literarthur issue file --paper <Key> --title "<short title>" --body-file -   # body on standard input
 ```
 
 `paper` is the card key. `title` names the claim in a few words. The `body` gives
 the draft path and line, the claim sentence, the citation, what the source says
-(quote it) with the PDF page, and why it does not match. Quote safely (use a
-heredoc or a Python script file in `.scratch/` when the body holds quotes). Agents
+(quote it) with the PDF page, and why it does not match. Quote safely (pipe a
+heredoc into the command when the body holds quotes). Agents
 file `open` issues only; never set `decided`. For a citation with an unknown key
 use the key as written. Collect each issue's path for the report.
 
@@ -98,8 +98,9 @@ citation and need one (not definitions, the draft's own results, or its
 reasoning). For each:
 
 1. Pick 2 to 5 distinctive terms (species, quantity, method, condition values).
-2. `python tools/base/review.py search <terms...> [--limit N]` returns candidate
-   `records` (from `records.sqlite`) and `cards`, ranked by terms matched.
+2. `literarthur review search <terms...> [--limit N]` returns candidate
+   `records` (from the papers' `records.yaml`) and `cards`, ranked by terms matched.
+   A term that starts with `-` follows `--`.
 3. Read the best candidates' card lines and `.lite.md` page; choose the paper only
    if its text supports the sentence. Nothing supports it → leave the sentence
    alone and list it as "no candidate found".
@@ -108,13 +109,13 @@ reasoning). For each:
    only when a record holds the stated value. Insert nothing else.
 
 The user accepts a proposal by deleting `, proposed`. Warn in the report that
-`check.py` rejects `, proposed` in a draft under `synthesis/`, until accepted.
+`literarthur check` rejects `, proposed` in a draft under `synthesis/`, until accepted.
 
 ## 5. Related-work draft
 
 Draft a related-work passage on the draft's subject, only from the base:
 
-- numbers from records: `python tools/base/review.py search <terms...>` lists
+- numbers from records: `literarthur review search <terms...>` lists
   records with their `verified` state (re-read it after step 3). Cite
   `[@Key#type-N]` when verified, `[@Key#type-N, unverified]` when not.
 - framing from cards and `synthesis/` pages: `[@Key, card]`, `[@Key, PDF p. N]`.
@@ -143,7 +144,7 @@ name without extension. Sections, in this order:
 Cite in the report with `[@Key]` forms too. Then finish with:
 
 ```
-python tools/base/check.py
+literarthur check
 ```
 
 Fix every error it reports that your edits caused (a `records.yaml`, a stale

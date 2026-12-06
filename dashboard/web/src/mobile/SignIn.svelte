@@ -1,13 +1,19 @@
-<script>
+<script lang="ts">
   // First launch: paste a GitHub token, then the first Sync runs (its progress shown here).
   // The parent owns the token and the Sync: `onsubmit(token)` stores it and syncs.
-  let { busy = false, progress = '', error = '', onsubmit } = $props();
+  interface Props {
+    busy?: boolean;
+    progress?: string;
+    error?: string;
+    onsubmit: (token: string) => Promise<void>;
+  }
+  let { busy = false, progress = '', error = '', onsubmit }: Props = $props();
 
   let token = $state('');
 
-  function submit(e) {
+  function submit(e: SubmitEvent): void {
     e.preventDefault();
-    if (!busy && token.trim()) onsubmit(token);
+    if (!busy && token.trim()) void onsubmit(token);
   }
 </script>
 

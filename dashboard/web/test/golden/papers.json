@@ -21,6 +21,15 @@
     "papers": [
       {
         "added": null,
+        "authors": [],
+        "folder": ".authorrules",
+        "key": "Lukasz_2090",
+        "tags": [],
+        "title": "Author name rules",
+        "year": null
+      },
+      {
+        "added": null,
         "authors": [
           "Mathauthor M.",
           "van der Berg J.",

@@ -13,7 +13,7 @@ use std::process::{Command, Output, Stdio};
 
 use serde::Serialize;
 
-use crate::frontmatter::{self, Value};
+use literarthur_core::frontmatter::{self, Value};
 
 /// The paths Publish commits: directories end with `/`.
 pub const SCOPE: &[&str] = &[
@@ -43,6 +43,7 @@ pub struct Pending {
     pub ahead: usize,
 }
 
+#[cfg_attr(test, derive(tsify::Tsify))]
 #[derive(Debug, Serialize, PartialEq)]
 pub struct Published {
     /// Short hash of the new commit; None when there was nothing to commit and only a push.

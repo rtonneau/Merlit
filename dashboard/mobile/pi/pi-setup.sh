@@ -15,8 +15,8 @@
 #
 # Steps (each skipped when already done):
 #   1. checks the system: Debian or Raspberry Pi OS, arm64 (aarch64) or armv7l, systemd, tailscale
-#   2. installs git, curl, xz-utils, ca-certificates, util-linux (flock) and openssh-client with
-#      apt when missing
+#   2. installs git, curl, xz-utils, ca-certificates, util-linux (flock), openssh-client, and
+#      build-essential, pkg-config and libssl-dev (to build wasm-bindgen-cli) with apt when missing
 #   3. installs Node.js 22 LTS from nodejs.org (checksum verified) into /usr/local when `node` is
 #      missing or older than 22 (dashboard/web/package.json: engines node >= 22)
 #   4. creates the deploy key ~/.ssh/literarthur_deploy and prints the `gh repo deploy-key add`
@@ -24,9 +24,16 @@
 #      GitHub uses only that key and GitHub's published ed25519 host key, pinned in
 #      ~/.ssh/literarthur_known_hosts (no trust on first use)
 #   5. clones LiterArthur over SSH into ~/literarthur-mobile/repo (branch main), using that key
-#   6. copies rebuild.sh and rollback.sh into ~/literarthur-mobile/bin and installs
+#   6. installs the Rust toolchain the build needs for the wasm read core (crates/wasm, built by
+#      `npm run build:wasm`, which `build:mobile` runs): rustup (stable, minimal profile, in
+#      ~/.cargo and ~/.rustup; the installer script from https://sh.rustup.rs, over HTTPS, has no
+#      published checksum), the wasm32-unknown-unknown target, and wasm-bindgen-cli at exactly the
+#      version crates/wasm/Cargo.toml pins (`cargo install --locked`; the first install compiles
+#      it, several minutes on a Pi). A pin bump on main needs this script re-run: until then the
+#      rebuild fails with build:wasm's message and the served app stays as it was
+#   7. copies rebuild.sh and rollback.sh into ~/literarthur-mobile/bin and installs
 #      literarthur-mobile.service and .timer (every 15 minutes) for this user
-#   7. runs a first build through the service (`systemctl start`, which waits for it), enables
+#   8. runs a first build through the service (`systemctl start`, which waits for it), enables
 #      the timer only once that succeeded, and serves ~/literarthur-mobile/current on the tailnet with
 #      `sudo tailscale serve --bg <home>/current` (HTTPS at the root `/` of the Pi's MagicDNS name)
 #
@@ -49,6 +56,11 @@ KNOWN_HOSTS=$HOME/.ssh/literarthur_known_hosts
 # (fingerprint SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU, checked 2026-11-25).
 GITHUB_HOST_KEY='github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl'
 UNIT=literarthur-mobile
+WASM_TARGET=wasm32-unknown-unknown
+# The wasm-bindgen pin of crates/wasm/Cargo.toml, used while the clone's main has no crates/wasm yet
+# (main before the wasm read core merged); test-rebuild.sh checks it equals the crate's pin.
+WASM_BINDGEN_DEFAULT=0.2.130
+CARGO_BIN=${CARGO_HOME:-$HOME/.cargo}/bin
 
 step() { printf '\n== %s\n' "$*"; }
 log() { printf '   %s\n' "$*"; }
@@ -88,14 +100,17 @@ command -v xz >/dev/null || missing+=(xz-utils)
 [ -f /etc/ssl/certs/ca-certificates.crt ] || missing+=(ca-certificates)
 command -v flock >/dev/null || missing+=(util-linux)
 command -v ssh-keygen >/dev/null || missing+=(openssh-client)
+command -v cc >/dev/null || missing+=(build-essential)
+command -v pkg-config >/dev/null || missing+=(pkg-config)
+dpkg -s libssl-dev >/dev/null 2>&1 || missing+=(libssl-dev)
 if [ ${#missing[@]} -gt 0 ]; then
   log "installing ${missing[*]}"
   sudo apt-get update -q
   sudo apt-get install -y -q "${missing[@]}"
 else
-  log "git, curl, xz, ca-certificates, flock, ssh-keygen present"
+  log "git, curl, xz, ca-certificates, flock, ssh-keygen, cc, pkg-config, libssl-dev present"
 fi
-for c in git curl xz flock ssh ssh-keygen; do
+for c in git curl xz flock ssh ssh-keygen cc pkg-config; do
   command -v "$c" >/dev/null || die "$c is still missing after apt-get install"
 done
 
@@ -181,7 +196,37 @@ else
   log "cloned $REPO_URL ($BRANCH) into $APP_HOME/repo"
 fi
 
-# --- 6. scripts and units ---------------------------------------------------------------------
+# --- 6. Rust toolchain ------------------------------------------------------------------------
+step "Rust toolchain (the wasm read core)"
+export PATH=$CARGO_BIN:$PATH
+if command -v rustup >/dev/null; then
+  log "rustup $(rustup --version 2>/dev/null | head -n1 | cut -d' ' -f2) present"
+  # Keep stable current: a later Cargo.lock bump may raise the minimum Rust version.
+  rustup update stable --no-self-update || log "rustup update failed (offline?); keeping the current toolchain"
+else
+  command -v cargo >/dev/null && die "cargo is installed without rustup (a distribution Rust?): remove it (rustup manages the wasm32 target), then re-run"
+  log "installing rustup (stable, minimal profile)"
+  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+    | sh -s -- -y --profile minimal --default-toolchain stable --no-modify-path
+  hash -r
+fi
+rustup show active-toolchain >/dev/null 2>&1 || rustup default stable
+rustup target add "$WASM_TARGET"
+pin=$(sed -n 's/^wasm-bindgen *= *"=\([0-9][0-9.]*\)".*/\1/p' "$APP_HOME/repo/crates/wasm/Cargo.toml" 2>/dev/null | head -n1) || pin=
+if [ -z "$pin" ]; then
+  pin=$WASM_BINDGEN_DEFAULT
+  log "$BRANCH has no crates/wasm yet: wasm-bindgen-cli $pin (this script's default)"
+fi
+have=$(wasm-bindgen --version 2>/dev/null | cut -d' ' -f2 || true)
+if [ "$have" = "$pin" ]; then
+  log "wasm-bindgen-cli $have present"
+else
+  log "installing wasm-bindgen-cli $pin${have:+ (replacing $have)}: compiles it, several minutes"
+  cargo install wasm-bindgen-cli --version "$pin" --locked --force
+fi
+log "$(rustc --version), target $WASM_TARGET, $(wasm-bindgen --version)"
+
+# --- 7. scripts and units ---------------------------------------------------------------------
 step "Scripts and systemd units"
 # Copies, not the repository's files: a change to rebuild.sh on main reaches the Pi only when
 # this script is re-run, so a bad commit cannot break the rebuild loop itself.
@@ -198,7 +243,7 @@ done
 sudo systemctl daemon-reload
 log "installed $APP_HOME/bin/{rebuild,rollback}.sh and $UNIT.{service,timer} (User=$USER_NAME)"
 
-# --- 7. first build and serve -----------------------------------------------------------------
+# --- 8. first build and serve -----------------------------------------------------------------
 step "First build"
 if [ -L "$APP_HOME/current" ]; then
   log "current -> $(readlink "$APP_HOME/current"); rebuilding only if the app changed"
@@ -225,7 +270,7 @@ sudo tailscale serve status || true
 cat <<EOF
 
 Done. The Mobile Dashboard is served at the HTTPS URL above (the Pi's MagicDNS name, root /),
-on the tailnet only. The timer rebuilds it every 15 minutes when dashboard/web/ changes on $BRANCH:
+on the tailnet only. The timer rebuilds it every 15 minutes when dashboard/web/ or crates/ changes on $BRANCH:
   systemctl list-timers $UNIT.timer
   journalctl -u $UNIT -n 50
   $APP_HOME/bin/rollback.sh          (back to the previous release)
