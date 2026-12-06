@@ -130,8 +130,8 @@ IS_WINDOWS = os.name == "nt"
 ISSUE_GLOB = "issues/*.md"
 READ_TOOLS = ("Read", "Glob", "Grep")
 # Explicit Bash rules, never a wildcard over tools/base/: `literarthur flatten` writes to the PDF store,
-# `literarthur install-hooks` rewrites the shared git hook, tasks.py would launch a batch, `build.py lite`
-# rewrites papers, and a bare `*` would let `..` leave the folder. `literarthur build index|bib` get no
+# `literarthur install-hooks` rewrites the shared git hook, tasks.py would launch a batch, `literarthur build
+# lite` rewrites papers, and a bare `*` would let `..` leave the folder. `literarthur build index|bib` get no
 # argument: `--root` could write INDEX.md elsewhere.
 BASH_RULES = (
     "Bash(python tools/base/check.py)", "Bash(python tools/base/check.py *)",
@@ -291,7 +291,7 @@ def allowed_tools(task):
     if any(_is_crossref(d) for d in task.web):
         rules += list(CROSSREF_RULES)
     if FOLDER_RE.fullmatch(task.paper) and f"{PAPERS_DIR}/{task.paper}/{task.paper}.lite.md" in task.allowed:
-        rules.append(f"Bash(python tools/base/build.py lite {task.paper})")  # that one paper's text, no `--all`
+        rules.append(f"Bash(literarthur build lite {task.paper})")  # that one paper's text: no `--all`, `--force`, `--root`
     # Edit(glob) covers every file-writing tool (Write included); a Write(glob) rule is ignored by claude.
     rules += [f"Edit({glob})" for glob in list(task.allowed) + [ISSUE_GLOB]]
     rules += [f"WebFetch(domain:{d})" for d in webfetch_domains(task)]
@@ -341,6 +341,20 @@ def kill_tree(pid):
             pass
 
 
+def worktree_env():
+    """The environment of an agent or `done` command in a task worktree: no .pyc written there, and the
+    main checkout's `literarthur` (a worktree has no target/ of its own) as LITERARTHUR_BIN and first
+    on PATH, so `literarthur ...` and check.py find it. Unchanged when no binary is found."""
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+    try:
+        exe = Path(literarthur_bin()).resolve()
+    except (RuntimeError, OSError):
+        return env
+    env["LITERARTHUR_BIN"] = str(exe)
+    env["PATH"] = str(exe.parent) + os.pathsep + env.get("PATH", "")
+    return env
+
+
 def run_agent(task, cwd, timeout=DEFAULT_TIMEOUT, log=None, budget=DEFAULT_BUDGET):
     """Run one task's agent in `cwd`; return (exit code, tail of its output).
 
@@ -359,7 +373,7 @@ def run_agent(task, cwd, timeout=DEFAULT_TIMEOUT, log=None, budget=DEFAULT_BUDGE
             proc = subprocess.Popen(agent_command(task, claude, budget), stdin=subprocess.PIPE, stdout=out,
                                     stderr=subprocess.STDOUT, cwd=str(cwd), creationflags=flags,
                                     start_new_session=not IS_WINDOWS,
-                                    env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))  # no .pyc in the worktree
+                                    env=worktree_env())
             try:
                 proc.communicate(input=task.body.encode("utf-8"), timeout=timeout)
                 rc = proc.returncode
@@ -453,7 +467,7 @@ def run_shell(command, cwd, timeout=DONE_TIMEOUT):
         try:
             proc = subprocess.Popen(command, shell=True, cwd=str(cwd), stdin=subprocess.DEVNULL, stdout=out,
                                     stderr=subprocess.STDOUT, creationflags=flags, start_new_session=not IS_WINDOWS,
-                                    env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))  # no .pyc in the worktree
+                                    env=worktree_env())
         except OSError as e:
             return 126, f"could not start: {e}"
         try:
@@ -918,6 +932,8 @@ SYNTHESIS_DIR = check_mod.SYNTHESIS_DIR
 INGEST_SKILL = ".claude/skills/ingest-papers/SKILL.md"
 MECHANICAL = (KIND_CARD_FIELD, KIND_STALE_TAG, KIND_CORRECTION_STALE)  # fixable by an agent from the base itself
 SKIPPED_KINDS = ("generated",)  # INDEX.md / library.bib out of date: every task and `accept` regenerates them
+# "tooling" (the `literarthur` command could not run) is not the base's fault: warned about, never filed
+SKIPPED_KINDS += ("tooling",)
 RULING_RE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(primary|rename)[ \t]*:[ \t]*([\w.\-]+)[ \t]*$", re.I | re.M)
 PDF_PAGE_RE = re.compile(rb"/Type\s*/Page(?!s)\b")
 # A value of a task's frontmatter: the flat parser splits lists on commas and reads nothing else.
@@ -1047,12 +1063,12 @@ def issue_task(root, existing, titles, path):
                 "to the front if the card has it, add it there if not, and keep the other tags in their order. "
                 "The paper keeps its folder; the card has no `topic:` field.")
     elif verb == "ruling":
-        # the two texts only so that `build.py lite` may rewrite them after a corrections.yaml change
+        # the two texts only so that `literarthur build lite` may rewrite them after a corrections.yaml change
         allowed = [f"{base}/card.md", f"{base}/corrections.yaml", f"{base}/records.yaml",
                    f"{base}/{folder}.lite.md", f"{base}/{folder}.si.lite.md"]
         todo = ("The ruling is the text of the issue's `## Decision` section, in the user's own words. Carry it out "
                 f"by editing only the paper's `card.md`, `corrections.yaml` and `records.yaml`. Never edit a `.lite.md` "
-                f"by hand: after a `corrections.yaml` change run `python tools/base/build.py lite {folder}`, which "
+                f"by hand: after a `corrections.yaml` change run `literarthur build lite {folder}`, which "
                 "rewrites it. If the ruling needs anything else (another file, a tag added to tags.toml, a "
                 "synthesis page, a folder rename), or you cannot tell what it asks, change nothing and file an issue "
                 "that says why.")
@@ -1159,7 +1175,7 @@ FIX_STEPS = {
         "list, stop and file an issue."),
     KIND_CORRECTION_STALE: (
         "The paper's `corrections.yaml` is valid but its `.lite.md` does not carry the corrections. Run "
-        "`python tools/base/build.py lite {folder}` (from this worktree's root); it rewrites "
+        "`literarthur build lite {folder}` (from this worktree's root); it rewrites "
         "`{lite}` (and the supplement's `.si.lite.md`, when the paper has one). When it reports a difference and writes nothing, the text was edited by hand or the correction "
         "no longer matches: stop and file an issue; never edit the `.lite.md` or `corrections.yaml` yourself."),
 }
@@ -1176,7 +1192,7 @@ def fix_task(root, existing, paper, kinds):
     lite = f"{folder}/{paper}.lite.md"
     card = f"{folder}/card.md"
     allowed = ([card] if KIND_CARD_FIELD in kinds or KIND_STALE_TAG in kinds else []) \
-        + ([lite, f"{folder}/{paper}.si.lite.md"] if KIND_CORRECTION_STALE in kinds else [])  # build.py lite rewrites both
+        + ([lite, f"{folder}/{paper}.si.lite.md"] if KIND_CORRECTION_STALE in kinds else [])  # build lite rewrites both
     try:
         table = load_tag_table(Path(root))
     except ValueError:
@@ -1240,6 +1256,8 @@ def generate_from_check(root, existing, titles):
     papers = {}
     for e in check_errors(root):
         kind = getattr(e, "kind", "other")
+        if kind == "tooling":
+            print(f"warning: {relative_message(root, str(e))}", file=sys.stderr)
         if kind not in SKIPPED_KINDS:
             papers.setdefault(getattr(e, "paper", None), {}).setdefault(kind, []).append(relative_message(root, str(e)))
     results = []

@@ -16,7 +16,10 @@
 //! - [`digitise`]: WebPlotDigitizer exports as digitised records (`read_points`, `append_points`) and
 //!   the check of a digitised record against its file (`digitised_errors`);
 //! - [`dedup`]: is a PDF already in the base? (`match_text`, `match_identity`, `card_record`);
-//! - [`pytext`]: Python-compatible `strip` / `splitlines` / `repr` for code ported from Python;
+//! - [`pytext`]: Python-compatible `strip` / `splitlines` / `repr` and regex classes for code ported from Python;
+//! - [`lite`]: a paper's `.lite.md` text from its OCR response (`lite_text`, the converter's pipeline with
+//!   [`mdtrim`]'s `trim`) and the rebuild decision (`rebuild`); [`corrections`]: `corrections.yaml`
+//!   (`parse`, `apply`, the check heuristic `unchecked_errors`); [`difflib`]: Python's `unified_diff`;
 //! - [`citations`]: `base_papers` and `for_paper` (citations inside the base);
 //! - [`tags`]: `load` and `list` (`tags.toml` and the cards using each tag);
 //! - [`authors`]: `list` and `load` (the Author entries and `authors.toml`), `validate` and `dump`;
@@ -30,11 +33,15 @@ pub mod authors;
 pub mod bib;
 pub mod citation_ref;
 pub mod citations;
+pub mod corrections;
 pub mod dedup;
+pub mod difflib;
 pub mod digitise;
 pub mod frontmatter;
 pub mod index;
 pub mod issues;
+pub mod lite;
+pub mod mdtrim;
 pub mod papers;
 pub mod pytext;
 pub mod records;

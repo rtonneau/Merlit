@@ -53,7 +53,7 @@ the PDF store.
 `literarthur` (Rust, `crates/cli`) is replacing the Python tools one ticket at a time; so far
 `literarthur settings` (print the machine settings), `literarthur issue file` (file an open issue,
 see Issues), `literarthur page` (a PDF page, see Reading a question), `literarthur review extract|resolve|search`
-(the draft-review helper, see Reviewing a draft), `literarthur flatten` (the one-time topic-folder flattening of the repo and the PDF store; `--help`), `literarthur dedup records|match-text|match-identity|stored-copies` (the duplicate checks, answering JSON; the PDF text layer is read by `tools/base/dedup.py` until ticket 23), `literarthur build db|migrate` (the records database and the `records.yaml` schema upgrades, see Records), `literarthur build index|bib` (`INDEX.md` and `library.bib` from the cards, see Writing into the base), `literarthur authors fetch|dump|validate` (see Authors), `literarthur digitise` and `digitise-check` (see Records) and `literarthur install-hooks [--force]` (the git pre-commit hook). Install it once per
+(the draft-review helper, see Reviewing a draft), `literarthur flatten` (the one-time topic-folder flattening of the repo and the PDF store; `--help`), `literarthur dedup records|match-text|match-identity|stored-copies` (the duplicate checks, answering JSON; the PDF text layer is read by `tools/base/dedup.py` until ticket 23), `literarthur build db|migrate` (the records database and the `records.yaml` schema upgrades, see Records), `literarthur build index|bib` (`INDEX.md` and `library.bib` from the cards, see Writing into the base), `literarthur build lite` and `corrections-check` (a paper's `.lite.md` from its OCR response and `corrections.yaml`, and the check of those corrections that `check.py` runs until ticket 22; see Page markers and Writing into the base), `literarthur authors fetch|dump|validate` (see Authors), `literarthur digitise` and `digitise-check` (see Records) and `literarthur install-hooks [--force]` (the git pre-commit hook). Install it once per
 machine with `dashboard/install.ps1` (it runs `cargo install --path crates/cli`), which puts it on
 `PATH`; commands find the repository from the working directory, or from `--root <path>`. A caller
 that cannot find the command stops with an error naming that step: `tools/base/tasks.py` looks at
@@ -87,8 +87,8 @@ with its own markers: `N` is then the page index in the **SI PDF**, not the main
 check apply to it. Cite an SI page as "SI p. N". A paper with no SI has no such file.
 
 Markers are part of the generated text: rebuild them with
-`python tools/base/build.py lite <folder>` (or `--all`), which re-runs the
-converter's own pipeline on `assets/ocr.json` (the local copy, else the PDF
+`literarthur build lite <folder>` (or `--all`), which re-runs the
+converter's own pipeline (ported to `crates/core/src/lite.rs` and `mdtrim.rs`) on `assets/ocr.json` (the local copy, else the PDF
 store's), then applies the paper's `corrections.yaml`. It writes a paper only when
 the rebuilt text equals the current one apart from the markers and the
 corrections, and reports the difference otherwise. When the paper has a supplement,
@@ -173,15 +173,15 @@ new paper's entry comes from its card alone, so put `volume`, `number`, `pages`,
 
 Converted text (`*.md`, `*.lite.md`) and `assets/` (including `ocr.json` and `ocr.si.json`) are never
 edited by hand. A `.lite.md` (and the `.si.lite.md`) changes only through
-`python tools/base/build.py lite`, which re-applies the paper's `corrections.yaml`.
+`literarthur build lite`, which re-applies the paper's `corrections.yaml`.
 
 - **OCR error** (the PDF says one thing, the text another): once confirmed against
   the PDF, record it in the paper's `corrections.yaml` as `wrong`, `right` and the
   PDF `page`, then rebuild. An error in the supplement text goes in the same file with
   `source: si` (its `page` is an SI PDF page index); without `source` an entry is for the
   main text. Format, matching rules and what the check reports:
-  `python tools/base/build.py` docstring. A `wrong` text not found on its page,
-  or found more than once there, makes `build.py lite` fail; `check.py` reports
+  the `crates/core/src/corrections.rs` docs. A `wrong` text not found on its page,
+  or found more than once there, makes `literarthur build lite` fail; `check.py` reports
   the same only on a machine that has the paper's local `assets/ocr.json`
   (`ocr.si.json` for an SI entry; neither is tracked by git). Elsewhere it runs a heuristic on the committed text that
   cannot see ambiguity.
@@ -191,7 +191,7 @@ edited by hand. A `.lite.md` (and the `.si.lite.md`) changes only through
   New entries may go anywhere in the list; an entry applies to the text the
   entries before it produced.
 - **Retracting or editing a correction** (remove an entry, fix a typo in `right`):
-  change `corrections.yaml`, then run `python tools/base/build.py lite --force
+  change `corrections.yaml`, then run `literarthur build lite --force
   <folder>`. Without `--force` the rebuild refuses, because the text no longer
   matches the corrections it was built with. `--force` prints the diff first;
   read it, it must show only that correction.
@@ -317,7 +317,7 @@ Conversion scripts, in `tools/ocr/` (this repository's own copy; see `tools/ocr/
   PDF → paper folder (`.lite.md` with page markers, `assets/`, `not_to_use/`),
   renamed `<Year>_<Author>_<keywords>`. Run `--dry-run` first. `--from-json --force
   --no-rename` rebuilds a folder from its `assets/ocr.json` with no new OCR.
-- `python tools/base/build.py lite <folder>` is how a `.lite.md` is rebuilt in this
+- `literarthur build lite <folder>` is how a `.lite.md` is rebuilt in this
   base (from `assets/ocr.json`, with page markers and the paper's `corrections.yaml`).
 - `mistral-trim-md.py` is a standalone helper, not part of the ingest: it trims an
   existing `.md` (logic in `mdtrim.py`, shared with `mistral-ocr`) and writes

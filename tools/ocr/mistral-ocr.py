@@ -63,9 +63,9 @@ not_to_use/. Writes, in that folder (never renamed, the main text never touched)
   assets/ocr.si.json     raw OCR response of the SI (--from-json rebuilds from it)
   assets/<image>         SI figures, only those whose name is still free
   not_to_use/<stem>.si.pdf  the SI PDF, moved there
-The text is exactly what `python tools/base/build.py lite <stem>` rebuilds from
-assets/ocr.si.json; run that command afterwards when corrections.yaml has SI
-corrections. A folder that already holds assets/ocr.si.json is left alone unless
+The text is exactly what `literarthur build lite <stem>` rebuilds from
+assets/ocr.si.json (crates/core/src/lite.rs ports this converter's pipeline); run that
+command afterwards when corrections.yaml has SI corrections. A folder that already holds assets/ocr.si.json is left alone unless
 --force (which replaces only the SI files). No references, no Crossref, no rename.
 
 Duplicate guard: in a papers/ folder that holds cards, a full conversion first OCRs pages 1-3
@@ -1390,8 +1390,8 @@ def prefix_si_images(doc):
 
     Mistral names figures img-N.jpeg in every PDF, so the SI's would clash with the main text's
     files in assets/. The ids and their markdown references are renamed before conversion; the
-    saved assets/ocr.si.json keeps the original ids. Shared by convert_si and build.py lite, so
-    both give the same text."""
+    saved assets/ocr.si.json keeps the original ids. `literarthur build lite` does the same
+    (crates/core/src/lite.rs, prefix_si_images), so both give the same text."""
     doc = json.loads(json.dumps(doc))
     for page in doc.get("pages") or []:
         text = page.get("markdown") or ""
@@ -1490,7 +1490,7 @@ def convert_si(pdf, args, ui, get_client):
     if cache:
         long_path(cache).unlink()
     if (out / "corrections.yaml").is_file():
-        ui.warn(f"{stem} has a corrections.yaml: run `python tools/base/build.py lite {stem}` "
+        ui.warn(f"{stem} has a corrections.yaml: run `literarthur build lite {stem}` "
                 "so its SI corrections are applied.")
     ui.summary(f"Converted SI of {stem}", [("Pages", conv.pages), ("Figures", len(conv.images)),
                                            (lite, human_size(len(files[lite].encode("utf-8"))))])

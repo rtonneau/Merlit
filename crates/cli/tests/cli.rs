@@ -176,6 +176,7 @@ fn git(repo: &Path, args: &[&str]) -> Output {
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE")
+        .env("LITERARTHUR_BIN", env!("CARGO_BIN_EXE_literarthur"))
         .output()
         .unwrap()
 }
@@ -195,7 +196,8 @@ fn installed_hook_blocks_a_commit_that_breaks_the_base() {
         }
     }
     std::fs::create_dir_all(work.join("tools").join("base")).unwrap();
-    for tool in ["check.py", "build.py", "records.py", "settings.py", "authors.py"] {
+    // check.py runs `literarthur corrections-check` (the fixture has a corrections.yaml), found by tasks.py
+    for tool in ["check.py", "build.py", "records.py", "settings.py", "authors.py", "tasks.py"] {
         std::fs::copy(repo.join("tools/base").join(tool), work.join("tools/base").join(tool)).unwrap();
     }
     assert!(git(&work, &["init", "-q"]).status.success());

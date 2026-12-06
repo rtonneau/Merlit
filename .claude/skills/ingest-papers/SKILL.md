@@ -271,7 +271,7 @@ card and `<folder>.lite.md`):
    convert. It writes `<folder>.si.lite.md` (page markers = the SI PDF's page index) and
    `assets/ocr.si.json` in that folder; it never renames the folder or touches the main text,
    and moves the PDF to `papers/<folder>/not_to_use/<folder>.si.pdf`. Rebuild for free with
-   `--from-json --force`. The text is what `python tools/base/build.py lite <folder>` rebuilds.
+   `--from-json --force`. The text is what `literarthur build lite <folder>` rebuilds.
 2. Move `papers/<folder>/not_to_use/<folder>.si.pdf` to
    `<pdf_store>/papers/<folder>/not_to_use/<folder>.si.pdf`, and copy
    `assets/ocr.si.json` to `<pdf_store>/papers/<folder>/assets/ocr.si.json`

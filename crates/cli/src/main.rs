@@ -83,6 +83,11 @@ enum Command {
         /// The paper folder under papers/
         folder: String,
     },
+    /// Check a paper's corrections.yaml against its texts (exact with its local assets/ocr.json, else a heuristic); prints a JSON list of [kind, message] (exit 1 when there are some)
+    CorrectionsCheck {
+        /// The paper folder under papers/
+        folder: String,
+    },
     /// Files generated from the papers: INDEX.md, library.bib, the records database, records.yaml schema upgrades
     Build {
         #[command(subcommand)]
@@ -160,6 +165,18 @@ enum BuildCommand {
     Db,
     /// Upgrade every records.yaml to the current schema (rewritten canonically: comments are lost)
     Migrate,
+    /// Rebuild a paper's .lite.md (and .si.lite.md) from its assets/ocr.json (else the PDF store's copy) and corrections.yaml
+    Lite {
+        /// The paper folder (its name, or its path papers/<folder>, which also gives the root)
+        #[arg(required_unless_present = "all", conflicts_with = "all")]
+        folder: Option<PathBuf>,
+        /// Rebuild every paper folder that holds a card.md
+        #[arg(long)]
+        all: bool,
+        /// Overwrite a text that differs from the rebuild apart from page markers and corrections
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -612,7 +629,8 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         | Command::Build { .. }
         | Command::Authors { .. }
         | Command::Digitise(_)
-        | Command::DigitiseCheck { .. } => {
+        | Command::DigitiseCheck { .. }
+        | Command::CorrectionsCheck { .. } => {
             unreachable!("handled in main")
         }
         Command::InstallHooks { force } => println!("installed {}", hooks::install(&root, *force)?.display()),
@@ -625,6 +643,19 @@ fn main() -> ExitCode {
     // These print as the scripts they replace did, with their own exit codes (crossref: 3 for a DOI
     // not on Crossref; the tests: 1 for a failed check; build: 1 when nothing was written).
     let code = match &cli.command {
+        Command::Build { action: BuildCommand::Lite { folder, all, force } } => {
+            let target = match folder {
+                Some(f) if !*all => build::lite::Target::Folder(f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
+                _ => build::lite::Target::All,
+            };
+            // as build.py: a folder given as papers/<folder> names the root, unless --root does
+            let parent = folder.as_ref().and_then(|f| f.parent()).filter(|p| p.file_name().is_some_and(|n| n == "papers"));
+            let root = match (&cli.root, parent) {
+                (None, Some(papers)) => Ok(papers.parent().map(PathBuf::from).unwrap_or_default()),
+                _ => root_of(&cli),
+            };
+            Some(root.map_err(Failure::from).map(|root| build::lite::run(&root, &target, *force, &mut std::io::stdout().lock(), &mut std::io::stderr().lock())))
+        }
         Command::Build { action } => Some(root_of(&cli).map_err(Failure::from).map(|root| {
             let out = &mut std::io::stdout().lock();
             match action {
@@ -635,6 +666,7 @@ fn main() -> ExitCode {
                 }
                 BuildCommand::Db => build::db::run(&root, out),
                 BuildCommand::Migrate => build::migrate::run(&root, literarthur_core::records::MIGRATIONS, literarthur_core::records::SCHEMA_VERSION, out),
+                BuildCommand::Lite { .. } => unreachable!("handled above"),
             }
         })),
         Command::Digitise(a) => Some(root_of(&cli).map_err(Failure::from).map(|root| run_digitise(&root, a))),
@@ -642,6 +674,9 @@ fn main() -> ExitCode {
             let errors = digitise::check(&root, folder);
             errors.iter().for_each(|e| println!("{e}"));
             u8::from(!errors.is_empty())
+        })),
+        Command::CorrectionsCheck { folder } => Some(root_of(&cli).map_err(Failure::from).map(|root| {
+            build::lite::run_check(&root, folder, &mut std::io::stdout().lock(), &mut std::io::stderr().lock())
         })),
         Command::Authors { action } => Some(root_of(&cli).map_err(Failure::from).map(|root| run_authors(root, action))),
         Command::Apikeys { action } => Some(Ok(run_apikeys(action))),

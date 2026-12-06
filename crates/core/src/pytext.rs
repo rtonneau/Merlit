@@ -2,9 +2,82 @@
 //! (`strip`, `splitlines`, universal newlines), so that parsers ported from them keep their results
 //! on odd input (a form feed, U+2028, a lone CR).
 
+use std::sync::OnceLock;
+
+use regex::Regex;
+
 /// `str.isspace` / the regex `\s` of Python: Unicode White_Space plus the separators U+001C to U+001F.
 pub fn is_space(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
+}
+
+/// Python's regex `\s` (a `str` pattern) as a Rust regex class: [`is_space`].
+pub const RE_SPACE: &str = r"[\s\x1C-\x1F]";
+/// Python's regex `\w` (a `str` pattern: `str.isalnum()` or `_`) as a Rust regex class: the
+/// letters, the numbers (`Nd`, `Nl`, `No`: `²` is a word character) and `_`.
+pub const RE_WORD: &str = r"[\p{L}\p{N}_]";
+
+/// A character of Python's regex `\w` ([`RE_WORD`]).
+pub fn is_word(c: char) -> bool {
+    static WORD: OnceLock<Regex> = OnceLock::new();
+    c == '_' || c.is_ascii_alphanumeric() || WORD.get_or_init(|| Regex::new(r"^[\p{L}\p{N}]$").expect("word class")).is_match(c.encode_utf8(&mut [0; 4]))
+}
+
+/// A Python regex written with `\s` and `\w` (outside character classes) as a Rust regex with the
+/// classes Python gives them ([`RE_SPACE`], [`RE_WORD`]); `\S`, `\W` and `\b` are not used by the
+/// ported patterns and are refused.
+pub fn py_regex(pattern: &str) -> Regex {
+    let mut out = String::with_capacity(pattern.len() + 32);
+    let mut chars = pattern.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('s') => out.push_str(RE_SPACE),
+            Some('w') => out.push_str(RE_WORD),
+            Some(e @ ('S' | 'W' | 'b' | 'B')) => panic!("py_regex: \\{e} is not supported"),
+            Some(e) => {
+                out.push('\\');
+                out.push(e);
+            }
+            None => out.push('\\'),
+        }
+    }
+    Regex::new(&out).unwrap_or_else(|e| panic!("py_regex {pattern}: {e}"))
+}
+
+/// The value of a decimal digit as Python's `int()` reads it: `0`-`9` and every other Unicode
+/// decimal digit (`Nd`, what the regex `\d` matches: `١`, `９`, `𝟗`). Unicode assigns them in
+/// runs of ten from 0 to 9, so a digit's value is its distance from the first digit of its run.
+pub fn digit_value(c: char) -> Option<u32> {
+    if c.is_ascii_digit() {
+        return Some(c as u32 - '0' as u32);
+    }
+    static ND: OnceLock<Regex> = OnceLock::new();
+    let nd = ND.get_or_init(|| Regex::new(r"^\p{Nd}$").expect("Nd class"));
+    let is_nd = |c: char| nd.is_match(c.encode_utf8(&mut [0; 4]));
+    if !is_nd(c) {
+        return None;
+    }
+    let mut first = c as u32;
+    while let Some(prev) = first.checked_sub(1).and_then(char::from_u32) {
+        if !is_nd(prev) {
+            break;
+        }
+        first -= 1;
+    }
+    Some((c as u32 - first) % 10)
+}
+
+/// `int(s)` of a run of decimal digits (the text a `\d+` matched); None for anything else. A value
+/// past `u64` saturates (no page or reference number comes near it).
+pub fn int_of_digits(s: &str) -> Option<u64> {
+    if s.is_empty() {
+        return None;
+    }
+    s.chars().try_fold(0u64, |n, c| digit_value(c).map(|d| n.saturating_mul(10).saturating_add(u64::from(d))))
 }
 
 /// `str.strip()`

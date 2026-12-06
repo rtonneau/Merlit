@@ -23,7 +23,6 @@ def load(name, path):
 
 
 check = load("check", TOOLS / "base" / "check.py")
-build = load("build", TOOLS / "base" / "build.py")
 tasks = load("tasks", TOOLS / "base" / "tasks.py")
 converter = load("mistral_ocr", TOOLS / "ocr" / "mistral-ocr.py")
 scan = load("scan", SKILL / "scan.py")
@@ -55,6 +54,14 @@ def root(tmp_path):
     dst = tmp_path / "base"
     shutil.copytree(FIXTURE, dst)
     return dst
+
+
+def build_lite(root, folder):
+    """The stdout of `literarthur build lite <folder>` on the test root."""
+    run = subprocess.run([tasks.literarthur_bin(), "--root", str(root), "build", "lite", folder],
+                         capture_output=True, encoding="utf-8")
+    assert run.stderr == "", run.stderr
+    return run.stdout
 
 
 def convert(root, name=NEW):
@@ -156,9 +163,10 @@ def test_si_from_json_matches_build_lite(root):
     assert re.findall(r"^<!-- page (\d+) -->$", si, re.M) == ["1", "2"]
     assert (folder / f"{PAPER}.lite.md").read_bytes() == main_before
     assert (folder / "assets" / "ocr.json").is_file() and folder.name == PAPER
-    # exactly what `build.py lite` rebuilds (the fixture's SI correction aside)
-    assert build.lite_text(__import__("json").loads(SI_JSON.read_text(encoding="utf-8")), si=True)[0] == si
-    (folder / "corrections.yaml").unlink()  # the fixture's SI correction is applied by build.py lite
+    # exactly what `literarthur build lite` rebuilds (the fixture's SI correction aside: it would apply it)
+    (folder / "corrections.yaml").unlink()
+    assert f"unchanged {PAPER} (SI)\n" in build_lite(root, PAPER)
+    assert (folder / f"{PAPER}.si.lite.md").read_text(encoding="utf-8") == si
     errors, _ = check.check(root)
     assert errors == []
 
@@ -212,8 +220,8 @@ def test_si_figures_get_si_prefix_and_match_build_lite(root, tmp_path):
     assert re.findall(r"\]\(([^)]*)\)", si) == ["assets/si-img-0.jpeg"]
     assert (folder / "assets" / "si-img-0.jpeg").read_bytes() == b"SI FIGURE"
     assert main_figure.read_bytes() == b"MAIN FIGURE"
-    # the saved response keeps Mistral's own ids; build.py lite reproduces the converter's text
+    # the saved response keeps Mistral's own ids; `literarthur build lite` reproduces the converter's text
+    # (prefixing the SI's ids, not the main text's: crates/core/src/lite.rs si_figures_get_the_si_prefix)
     assert json.loads((folder / "assets" / "ocr.si.json").read_text(encoding="utf-8")) == doc
-    assert build.rebuild_lite(root, PAPER, si=True)[0] == "unchanged"
-    assert build.lite_text(doc, si=True)[0] == si
-    assert "assets/img-0.jpeg" in build.lite_text(doc)[0]
+    assert f"unchanged {PAPER} (SI)\n" in build_lite(root, PAPER)
+    assert (folder / f"{PAPER}.si.lite.md").read_text(encoding="utf-8") == si

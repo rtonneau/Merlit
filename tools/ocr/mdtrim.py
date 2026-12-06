@@ -1,6 +1,9 @@
 """Trim Mistral OCR markdown: drop page furniture and back matter.
 
-Shared by mistral-trim-md.py and mistral-ocr.py (--lite).
+Shared by mistral-trim-md.py and mistral-ocr.py (--lite). Ported line for line to
+crates/core/src/mdtrim.rs, which `literarthur build lite` uses: the two must give the same text
+(the Rust tests port tests/test_lite.py's mdtrim cases) until mistral-ocr.py is ported (ticket 23)
+and this file goes.
 
 Page markers: a line `<!-- page N -->` (N = 1-based page index in the PDF)
 opens each page's text. Trimming never counts them as text, and a marker whose

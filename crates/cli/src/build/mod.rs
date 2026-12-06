@@ -1,14 +1,15 @@
 //! `literarthur build`: the files of the base generated from the papers. `index` writes `INDEX.md`
 //! and `bib` writes `library.bib` from the cards; `db` writes the records database (`records.sql`,
-//! `records.sqlite`) and `migrate` upgrades the `records.yaml` files to the current schema. They
-//! port `tools/base/build.py index`, `bib`, `db` and `migrate`; `lite` is still
-//! `python tools/base/build.py lite` until its own ticket.
+//! `records.sqlite`), `migrate` upgrades the `records.yaml` files to the current schema and `lite`
+//! rebuilds a paper's `.lite.md` from its OCR response and `corrections.yaml`. They port
+//! `tools/base/build.py index`, `bib`, `db`, `migrate` and `lite`.
 //!
 //! The Dashboard server runs the steps in-process through [`run_step`] after an edit.
 
 pub mod bib;
 pub mod db;
 pub mod index;
+pub mod lite;
 pub mod migrate;
 
 use std::fs;

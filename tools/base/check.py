@@ -13,8 +13,9 @@ records.sqlite (`literarthur build db`) as soon as the base has a records.yaml. 
 .lite.md must carry page markers (`<!-- page N -->`, N = PDF page index) in
 strictly increasing order; so must the page markers of a paper's supplement text
 <folder>.si.lite.md (SI PDF page index), whose `source: si` records and corrections and whose
-`[@Key, SI p. N]` citations are checked against them. A paper's corrections.yaml (see build.py) must parse
-and every correction must hold. The exact checks (wrong text found exactly once
+`[@Key, SI p. N]` citations are checked against them. A paper's corrections.yaml (format in
+crates/core/src/corrections.rs) must parse and every correction must hold; `literarthur corrections-check`
+runs that check until this one is ported (ticket 22). The exact checks (wrong text found exactly once
 on its page, so no ambiguous or unmatched entry; .lite.md equal to the rebuild
 with the corrections) need the paper's local assets/ocr.json (assets/ocr.si.json for the SI), which is not
 tracked by git, so they run on a machine that has it. Without it the check falls
@@ -44,6 +45,7 @@ paper) and `.kind` (what failed, see the KIND_* names). `tasks.py generate` read
 them to tell the mechanical failures from the judgement ones.
 """
 import datetime
+import json
 import re
 import subprocess
 import sys
@@ -76,6 +78,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 KIND_CARD_FIELD = "card-field"  # a required card field is missing
 KIND_STALE_TAG = "stale-tag"  # a card tag is not in the AGENTS.md list
 KIND_CORRECTION_STALE = "correction-stale"  # corrections.yaml is valid but not applied to the .lite.md
+KIND_TOOLING = "tooling"  # the `literarthur` command could not run, or is too old: reinstall it, nothing to file
 
 
 class Failure(str):
@@ -85,6 +88,31 @@ class Failure(str):
         obj = super().__new__(cls, message)
         obj.paper, obj.kind = paper, kind
         return obj
+
+
+def tooling_failure(what, problem, paper):
+    """A check the `literarthur` command runs could not run: no binary, not a program, or a binary older
+    than the subcommand. The base is not at fault, so the kind is KIND_TOOLING (tasks.py files nothing)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import tasks
+    return Failure(f"{what} not checked: {problem} ({tasks.INSTALL_HINT})", paper, KIND_TOOLING)
+
+
+def literarthur_check(what, folder, subcommand):
+    """Run `literarthur --root <root> <subcommand> <folder>`; (completed process, None) or (None, tooling Failure)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import tasks  # imports this module: loaded late, only when a paper needs the command
+    try:
+        cmd = [tasks.literarthur_bin(), "--root", str(folder.parent.parent), subcommand, folder.name]
+    except RuntimeError as e:
+        return None, tooling_failure(what, e, folder.name)
+    try:
+        r = subprocess.run(cmd, capture_output=True)
+    except OSError as e:  # e.g. a LITERARTHUR_BIN that is not a program
+        return None, tooling_failure(what, f"cannot run {cmd[0]}: {e}", folder.name)
+    if r.returncode == 2 and b"unrecognized subcommand" in r.stderr:
+        return None, tooling_failure(what, f"{cmd[0]} has no `{subcommand}` (an older build)", folder.name)
+    return r, None
 
 
 def tagged(errors, paper, kind):
@@ -213,7 +241,7 @@ def marker_errors(lite):
             errors.append(f"{lite}:{number}: page marker {page} does not follow page {previous} (must be strictly increasing)")
         previous = max(previous, page)
     if not found and not errors:
-        errors.append(f"{lite}: no page markers; run `python tools/base/build.py lite <folder>`")
+        errors.append(f"{lite}: no page markers; run `literarthur build lite <folder>`")
     return errors
 
 
@@ -252,7 +280,10 @@ def records_errors(folder, key):
         si_pages = marker_pages(si) if si.is_file() else set()  # no SI text: no page is valid
         errors = [f"{path}: {e}" for e in records.validate_records(doc, key, pages, si_pages)]
         if not errors:
-            errors = [f"{path}: {e}" for e in digitised_errors(folder, doc)]
+            found = digitised_errors(folder, doc)
+            if any(isinstance(e, Failure) for e in found):
+                return [e for e in found if isinstance(e, Failure)]
+            errors = [f"{path}: {e}" for e in found]
     return [Failure(e, folder.name, "records") for e in errors]
 
 
@@ -264,13 +295,9 @@ def digitised_errors(folder, doc):
     until the base check itself is ported (ticket 22)."""
     if not any(isinstance(r.get("figure"), dict) for r in doc.get("records") or []):
         return []
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import tasks  # imports this module: loaded late, only when a paper has digitised records
-    try:
-        cmd = [tasks.literarthur_bin(), "--root", str(folder.parent.parent), "digitise-check", folder.name]
-    except RuntimeError as e:
-        return [f"digitised records not checked: {e}"]
-    r = subprocess.run(cmd, capture_output=True)
+    r, tooling = literarthur_check("digitised records", folder, "digitise-check")
+    if tooling:
+        return [tooling]  # a Failure: records_errors passes it on as is
     lines = [ln for ln in r.stdout.decode("utf-8", "replace").splitlines() if ln.strip()]
     if r.returncode not in (0, 1) or (r.returncode == 1 and not lines):
         return [f"digitised records not checked: `literarthur digitise-check` failed: "
@@ -281,69 +308,28 @@ def digitised_errors(folder, doc):
 def correction_errors(root, folder):
     """Errors for a paper's corrections.yaml: unparsable, unmatched, ambiguous or not applied, for the main
     text and (entries marked `source: si`) for the SI text. Each is a Failure whose kind says what to do:
-    KIND_CORRECTION_STALE (valid, only to re-apply with `build.py lite`) or "correction" (a human has to
-    look)."""
+    KIND_CORRECTION_STALE (valid, only to re-apply with `literarthur build lite`) or "correction" (a human
+    has to look). The check is `literarthur corrections-check` (crates/cli/src/build/lite.rs, on the core's
+    corrections.rs); this runs it, and only for a paper that has a corrections.yaml, until the base check
+    itself is ported (ticket 22), on the folder's own root (`root`, which holds it)."""
     name = folder.name
-
-    def judgement(messages):
-        return [Failure(m, name, "correction") for m in messages]
-
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import build
-    corrections, errors = build.load_corrections(folder)
-    path = folder / build.CORRECTIONS_NAME
-    if errors or not path.is_file():
-        return judgement(errors)
-    found = []
-    for si in (False, True):
-        lite = folder / build.lite_name(name, si)
-        entries = build.of_source(corrections, si)
-        if not lite.is_file():  # the main text's absence is reported by the layout check
-            if si:
-                found.extend(judgement([f"{path}: line {c['line']}: the entry is marked `source: si` but the paper "
-                                        f"has no {lite.name}" for c in entries]))
-            continue
-        found.extend(_text_correction_errors(root, folder, lite, entries, si))
-    return found
-
-
-def _text_correction_errors(root, folder, lite, corrections, si):
-    """correction_errors for one text of the paper: the main one or, with si, the SI one."""
-    import build
-    name = folder.name
-    path = folder / build.CORRECTIONS_NAME
-    text = lite.read_bytes().decode("utf-8")
-    rebuilt = build.corrected_lite(root, name, local_only=True, si=si)
-    if rebuilt is not None:  # the raw text is at hand: the real test
-        states, problems, _ = rebuilt
-        if problems:
-            return [Failure(m, name, "correction") for m in problems]
-        if states[-1] != text:
-            return [Failure(f"{lite}: differs from a rebuild with {path.name}; run `python tools/base/build.py lite "
-                            f"{name}` (add --force when it reports a difference, e.g. after retracting a "
-                            "correction)", name, KIND_CORRECTION_STALE)]
+    if not (folder / "corrections.yaml").is_file():
         return []
-    # No ocr.json here (it is not tracked): a heuristic on the committed text.
-    # It cannot see ambiguity, and cannot tell "unmatched" from "applied" when a
-    # later entry of the same page rewrites this one's right text (a chain).
-    errors = []
-    where = "SI page" if si else "page"
-    for i, c in enumerate(corrections):
-        label = f"{path}: line {c['line']} ({where} {c['page']})"
-        span = build.page_span(text, c["page"])
-        body = text[span[0]:span[1]] if span else None
-        if body is None:
-            errors.append(Failure(f"{label}: page {c['page']} has no text in the {lite.name}", name, "correction"))
-            continue
-        chained = any(d["page"] == c["page"] and (c["right"] in d["wrong"] or d["wrong"] in c["right"])
-                      for d in corrections[i + 1:])
-        pending = c["wrong"] in body and c["wrong"] not in c["right"]
-        if pending or (c["right"] not in body and not chained):
-            stale = c["wrong"] in body
-            state = "not applied" if stale else "unmatched: neither wrong nor right text found"
-            errors.append(Failure(f"{label}: correction {state}; run `python tools/base/build.py lite {name}`",
-                                  name, KIND_CORRECTION_STALE if stale else "correction"))
-    return errors
+
+    def failure(message):
+        return [Failure(f"corrections not checked: {message}", name, "correction")]
+
+    r, tooling = literarthur_check("corrections", folder, "corrections-check")
+    if tooling:
+        return [tooling]
+    try:
+        found = json.loads(r.stdout.decode("utf-8"))
+    except ValueError:
+        found = None
+    if r.returncode not in (0, 1) or not isinstance(found, list) or bool(found) != (r.returncode == 1):
+        return failure(f"`literarthur corrections-check` failed: "
+                       f"{r.stderr.decode('utf-8', 'replace').strip() or r.returncode}")
+    return [Failure(message, name, kind) for kind, message in found]
 
 
 def task_errors(root):

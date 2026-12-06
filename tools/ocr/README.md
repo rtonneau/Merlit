@@ -6,20 +6,20 @@ through a gps session; the library's text is the output of these files.
 | File | Role |
 |---|---|
 | `mistral-ocr.py` | PDF to paper folder (`.lite.md`, `assets/`, `not_to_use/`); `--from-json` rebuilds from `assets/ocr.json` with no new OCR |
-| `mdtrim.py` | Makes the lite text from the full Markdown (used by both scripts) |
+| `mdtrim.py` | Makes the lite text from the full Markdown (used by both scripts; `crates/core/src/mdtrim.rs` is its Rust port, which `literarthur build lite` uses) |
 | `mistral-trim-md.py` | Standalone helper: trims an existing `.md` into `<name>_lite.md`, with no page markers; not part of the ingest |
 | `mistralkey.py` | Reads the Mistral API key (`MISTRAL_API_KEY`, else the OS keyring); holds no secret |
 
-In this base a paper's `.lite.md` is rebuilt with `python tools/base/build.py lite
-<folder>` (from `assets/ocr.json`, with page markers and `corrections.yaml`), not
-with `mistral-trim-md.py`. New PDFs are dropped loose in `papers/`;
+In this base a paper's `.lite.md` is rebuilt with `literarthur build lite
+<folder>` (from `assets/ocr.json`, with page markers and `corrections.yaml`; the converter's
+pipeline ported to `crates/core/src/lite.rs`), not with `mistral-trim-md.py`. New PDFs are dropped loose in `papers/`;
 `mistral-ocr.py` writes `papers/<stem>/` next to each one (see the
 `ingest-papers` skill).
 
 `mistral-ocr.py --si <pdf>` converts a paper's supplement (SI) PDF that sits inside its
 paper folder: it writes `<folder>.si.lite.md` and `assets/ocr.si.json` there (no
 rename, main text untouched) and moves the PDF to `not_to_use/<folder>.si.pdf`;
-`--from-json` rebuilds from `assets/ocr.si.json`. The text equals what `build.py lite`
+`--from-json` rebuilds from `assets/ocr.si.json`. The text equals what `literarthur build lite`
 rebuilds.
 
 Before the full OCR of a paper, `mistral-ocr.py` OCRs pages 1-3 and stops if the paper is already

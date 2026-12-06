@@ -299,6 +299,9 @@ def test_agent_command_isolation_flags(repo):
     "python tools/base/install-hooks.py --force",
     "python tools/base/tasks.py run --ocr-cap 5",
     "python tools/base/build.py lite --all",
+    "literarthur build lite --all",
+    "literarthur build lite --force 2099_Testauthor_synthetic_paper",
+    "literarthur --root /elsewhere build lite 2099_Testauthor_synthetic_paper",
     "python tools/base/build.py index",
     "literarthur --root /elsewhere build index",
     "literarthur build index --root /elsewhere",
@@ -1230,9 +1233,9 @@ def test_generate_makes_a_task_from_a_free_text_ruling(repo, capsys):
                               f"{GEN_PAPER}/{PAPER}.lite.md", f"{GEN_PAPER}/{PAPER}.si.lite.md"],
                   "done": [f"python tools/base/check.py --paper {PAPER}"], "ocr_pages": "0"}
     assert "`## Decision` section" in body and "add the tag geant4-dna" in body and "file an issue" in body
-    assert f"build.py lite {PAPER}" in body and check.task_errors(repo) == []
+    assert f"literarthur build lite {PAPER}" in body and check.task_errors(repo) == []
     task = tasks.Task(repo, repo / "tasks" / f"{name}.md")
-    assert f"Bash(python tools/base/build.py lite {PAPER})" in tasks.allowed_tools(task)
+    assert f"Bash(literarthur build lite {PAPER})" in tasks.allowed_tools(task)
 
 
 def test_a_structured_line_wins_over_the_free_text(repo, capsys):
@@ -1356,10 +1359,10 @@ def test_generate_makes_one_fix_task_per_paper_for_its_mechanical_failures(repo,
     fm, body = task_fields(repo, name)
     assert fm["paper"] == PAPER and fm["ocr_pages"] == "0" and fm["status"] == "queued"
     assert fm["allowed"] == [f"{GEN_PAPER}/card.md", f"{GEN_PAPER}/{PAPER}.lite.md",
-                             f"{GEN_PAPER}/{PAPER}.si.lite.md"]  # all files, one task; build.py lite rewrites the SI too
+                             f"{GEN_PAPER}/{PAPER}.si.lite.md"]  # all files, one task; build lite rewrites the SI too
     assert fm["done"] == [f"python tools/base/check.py --paper {PAPER}"]
     assert "missing field 'doi'" in body and "tag 'bogus'" in body and "flash" in body  # the valid tags are listed
-    assert f"build.py lite {PAPER}" in body and body.index("1. ") < body.index("2. ") < body.index("3. ")
+    assert f"literarthur build lite {PAPER}" in body and body.index("1. ") < body.index("2. ") < body.index("3. ")
     assert str(repo) not in body and check.task_errors(repo) == []  # no machine path in a task
     assert new_issues(repo) == []
 
@@ -1387,13 +1390,17 @@ def test_a_plain_mechanical_failure_in_one_paper_does_not_depend_on_another_pape
 def test_only_a_task_that_may_write_the_lite_text_may_run_build_lite(repo, capsys):
     edit_card(repo, "tags: [flash,", "tags: [bogus, flash,")  # a card-only fix task
     ((card_only),) = generate(repo, capsys)["created"]
-    rule = f"Bash(python tools/base/build.py lite {PAPER})"
+    rule = f"Bash(literarthur build lite {PAPER})"
     assert rule not in tasks.allowed_tools(tasks.Task(repo, repo / "tasks" / f"{card_only}.md"))
     lite = repo / LITE
     lite.write_text(lite.read_text(encoding="utf-8").replace("Body text of", "Body tcxt of"), encoding="utf-8", newline="\n")
     ((both),) = generate(repo, capsys)["created"]
-    assert rule in tasks.allowed_tools(tasks.Task(repo, repo / "tasks" / f"{both}.md"))
-    assert not [r for r in tasks.allowed_tools(tasks.Task(repo, repo / "tasks" / "a.md")) if "build.py lite" in r]
+    task = tasks.Task(repo, repo / "tasks" / f"{both}.md")
+    assert rule in tasks.allowed_tools(task)
+    for command in (f"literarthur build lite --force {PAPER}", "literarthur build lite --all",
+                    f"literarthur --root /elsewhere build lite {PAPER}", f"literarthur build lite {PAPER} --force"):
+        assert not matches(command, bash_patterns(task)), command  # that one paper, never forced
+    assert not [r for r in tasks.allowed_tools(tasks.Task(repo, repo / "tasks" / "a.md")) if "build lite" in r]
 
 
 def test_generate_twice_creates_nothing_new(repo, capsys):
@@ -1469,7 +1476,7 @@ def paper_kinds(repo):
 
 @pytest.mark.parametrize("with_ocr_json", [True, False])
 def test_only_a_correction_to_reapply_is_stale(repo, with_ocr_json):
-    """A correction that cannot apply (even if its message says "not applied") needs a human, not `build.py lite`."""
+    """A correction that cannot apply (even if its message says "not applied") needs a human, not `literarthur build lite`."""
     if not with_ocr_json:
         (repo / GEN_PAPER / "assets" / "ocr.json").unlink()
     good = (repo / GEN_PAPER / "corrections.yaml").read_text(encoding="utf-8")
@@ -1621,6 +1628,8 @@ def test_a_decided_issue_about_an_unsafe_folder_makes_an_issue_not_a_task(repo, 
 def test_two_unrelated_mechanical_kinds_in_one_paper_cannot_block_each_other(repo, capsys, monkeypatch):
     """The `done` gate is absolute for the paper: the one task fixes both kinds, so it can pass."""
     shutil.copytree(TESTS.parent / "tools", repo / "tools", ignore=shutil.ignore_patterns("__pycache__"))  # the real `done`
+    # whose corrections check is `literarthur corrections-check`: this repository's binary, not the copy's
+    monkeypatch.setenv("LITERARTHUR_BIN", tasks.literarthur_bin())
     commit_everything(repo, "tools")
     break_mechanical(repo)
     ((name),) = generate(repo, capsys)["created"]
