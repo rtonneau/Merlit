@@ -13,7 +13,7 @@
   /** What `PUT /api/settings` answers: the view, or an error body (`{error}`, with the view's problems on a refusal). */
   type SaveAnswer = Partial<SettingsView>;
 
-  /** An API key's state (tools/base/apikeys.py status); never its value. */
+  /** An API key's state (`literarthur apikeys status`); never its value. */
   interface KeyInfo {
     label: string;
     env: string;
@@ -22,7 +22,7 @@
   }
   type KeyMap = Partial<Record<string, KeyInfo>>;
 
-  /** The Crossref access (tools/base/crossref.py, Access.status). */
+  /** The Crossref access (`literarthur crossref status --json`). */
   interface Crossref {
     mode: string;
     label: string;
@@ -35,7 +35,7 @@
     warnings?: string[] | null;
   }
 
-  /** The Crossref connection test (crossref.py, Client.test). */
+  /** The Crossref connection test (`literarthur crossref test --json`). */
   interface CrossrefTest {
     ok: boolean;
     message: string;
@@ -45,7 +45,7 @@
     concurrency?: string | null;
   }
 
-  /** The OpenAlex connection test (tools/base/openalex.py). */
+  /** The OpenAlex connection test (`literarthur openalex test --json`). */
   interface OpenAlexTest {
     ok: boolean;
     state: string;
@@ -97,7 +97,7 @@
       .catch((e: unknown) => (failure = errorText(e)));
   });
 
-  // API keys (ADR 0005): kept in the OS keyring by tools/base/apikeys.py; the server never sends a value.
+  // API keys (ADR 0005): kept in the OS keyring by `literarthur apikeys`; the server never sends a value.
   let keys = $state<KeyMap | null>(null); // { name: { label, env, set, source } }
   let keysFailure = $state('');
   let keyInput = $state<Partial<Record<string, string>>>({});
@@ -141,7 +141,7 @@
     }
   }
 
-  // Crossref access (tools/base/crossref.py): the pool is Metadata Plus with the API key, else Polite with a
+  // Crossref access (`literarthur crossref`): the pool is Metadata Plus with the API key, else Polite with a
   // Contact e-mail (crossref_mailto in the machine settings, ADR 0006), else Public.
   const POOL_TEXT: Partial<Record<string, string>> = {
     plus: 'Metadata Plus: the paid API key is sent with each request.',
@@ -188,7 +188,7 @@
     }
   }
 
-  // OpenAlex (tools/base/openalex.py): whether the API key is set and accepted.
+  // OpenAlex (`literarthur openalex`): whether the API key is set and accepted.
   let oaReport = $state<OpenAlexTest | null>(null); // { ok, state, key_set, key_source, status, budget_usd, remaining_usd, resets_at, message }
   let oaError = $state('');
 

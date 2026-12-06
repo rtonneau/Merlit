@@ -1270,7 +1270,7 @@ def test_generate_makes_one_ingestion_task_per_loose_pdf(repo, capsys, monkeypat
     task = tasks.Task(repo, repo / "tasks" / f"{created[0]}.md")
     assert tasks.OCR_RULE in tasks.allowed_tools(task) and "Edit(papers/**)" in tasks.allowed_tools(task)
     assert set(tasks.CROSSREF_RULES) <= set(tasks.allowed_tools(task))
-    assert "python tools/base/crossref.py work <DOI>" in body and "api.crossref.org/works" not in body
+    assert "literarthur crossref work <DOI>" in body and "api.crossref.org/works" not in body
     assert generate(repo, capsys) == {"created": [], "exists": created, "skipped": [], "issue filed": []}
 
 
@@ -1280,15 +1280,15 @@ def test_a_crossref_web_entry_grants_the_shared_client_not_webfetch(repo):
     cmd = tasks.agent_command(task)
     rules = allowed_rules(cmd)
     assert set(tasks.CROSSREF_RULES) <= set(rules)
-    assert tasks.CROSSREF_RULES == ("Bash(python tools/base/crossref.py work *)",
-                                    "Bash(python tools/base/crossref.py search *)",
-                                    "Bash(python tools/base/crossref.py bibtex *)")
+    assert tasks.CROSSREF_RULES == ("Bash(literarthur crossref work *)",
+                                    "Bash(literarthur crossref search *)",
+                                    "Bash(literarthur crossref bibtex *)")
     assert "WebFetch(domain:doi.org)" in rules and "WebFetch(domain:api.crossref.org)" not in rules
     assert cmd[cmd.index("--tools") + 1].endswith(",WebFetch")
     notes = cmd[cmd.index("--append-system-prompt") + 1]
-    assert "python tools/base/crossref.py work *" in notes
-    assert matches('python tools/base/crossref.py search "Some title, with a comma"', bash_patterns(task))
-    assert not matches("python tools/base/crossref.py status", bash_patterns(task))
+    assert "literarthur crossref work *" in notes
+    assert matches('literarthur crossref search "Some title, with a comma"', bash_patterns(task))
+    assert not matches("literarthur crossref status", bash_patterns(task))
     task.web = ["crossref.org"]  # Crossref only: no WebFetch tool at all
     cmd = tasks.agent_command(task)
     assert cmd[cmd.index("--tools") + 1] == "Read,Glob,Grep,Edit,Write,Bash"

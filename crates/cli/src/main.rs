@@ -10,7 +10,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
-use literarthur_cli::{dedup, find_root, flatten, hooks, issue, page, review, settings};
+use literarthur_cli::apikeys::{self, Keys};
+use literarthur_cli::{crossref, dedup, find_root, flatten, hooks, issue, net, openalex, page, review, settings};
 
 #[derive(Parser)]
 #[command(name = "literarthur", version, about = "The LiterArthur knowledge-base tool")]
@@ -59,6 +60,21 @@ enum Command {
     Dedup {
         #[command(subcommand)]
         action: DedupCommand,
+    },
+    /// API keys of outside services in the OS keyring (ADR 0005); never prints a value
+    Apikeys {
+        #[command(subcommand)]
+        action: ApikeysCommand,
+    },
+    /// Crossref REST API access of the base: pools, pacing, the 30-day cache (exit 3: DOI not on Crossref)
+    Crossref {
+        #[command(subcommand)]
+        action: CrossrefCommand,
+    },
+    /// OpenAlex connection test: is the API key set and accepted?
+    Openalex {
+        #[command(subcommand)]
+        action: OpenalexCommand,
     },
     /// Install the git pre-commit hook that runs the base check
     InstallHooks {
@@ -136,6 +152,88 @@ enum DedupCommand {
         /// The PDFs to look for
         #[arg(required = true)]
         pdfs: Vec<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+enum ApikeysCommand {
+    /// Which keys are set, and where from (never the value)
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Store a key in the OS keyring; the value is read from standard input (a hidden prompt on a terminal)
+    Set {
+        #[arg(value_parser = KEY_NAMES)]
+        name: String,
+    },
+    /// Remove a key from the OS keyring
+    Clear {
+        #[arg(value_parser = KEY_NAMES)]
+        name: String,
+    },
+}
+
+const KEY_NAMES: [&str; 2] = [apikeys::KEYS[0].name, apikeys::KEYS[1].name];
+
+#[derive(Args)]
+struct CrossrefOpts {
+    /// Do not read or write the response cache
+    #[arg(long)]
+    no_cache: bool,
+    /// Whose machine settings to read (default: this computer)
+    #[arg(long)]
+    machine: Option<String>,
+}
+
+#[derive(Subcommand)]
+enum CrossrefCommand {
+    /// The pool in use, the Contact e-mail, the key's source (never the key)
+    Status {
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        opts: CrossrefOpts,
+    },
+    /// One uncached request; checks the pool Crossref reports in its x-api-pool header
+    Test {
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        opts: CrossrefOpts,
+    },
+    /// A work's metadata as JSON (trimmed unless --full)
+    Work {
+        doi: String,
+        /// The whole Crossref record, not the trimmed fields
+        #[arg(long)]
+        full: bool,
+        #[command(flatten)]
+        opts: CrossrefOpts,
+    },
+    /// Candidate works for a title
+    Search {
+        #[arg(allow_hyphen_values = true)]
+        title: String,
+        #[arg(long, default_value_t = 3, value_parser = clap::value_parser!(u32).range(1..))]
+        rows: u32,
+        #[command(flatten)]
+        opts: CrossrefOpts,
+    },
+    /// A work's BibTeX
+    Bibtex {
+        doi: String,
+        #[command(flatten)]
+        opts: CrossrefOpts,
+    },
+}
+
+#[derive(Subcommand)]
+enum OpenalexCommand {
+    /// One uncached request; reports whether OpenAlex accepts the API key
+    Test {
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -250,6 +348,55 @@ fn run_flatten(cli: &Cli, a: &FlattenArgs) -> Result<(), Failure> {
     })
 }
 
+/// A key value from standard input: a hidden prompt on a terminal, else everything piped in.
+fn key_value() -> Result<String, String> {
+    use std::io::IsTerminal;
+    if std::io::stdin().is_terminal() {
+        return rpassword::prompt_password("Key (hidden): ").map_err(|e| format!("cannot read the key: {e}"));
+    }
+    let mut s = String::new();
+    std::io::stdin().read_to_string(&mut s).map_err(|e| format!("cannot read standard input: {e}"))?;
+    Ok(s)
+}
+
+/// `apikeys status|set|clear`; an error prints as `error: ...` (exit 1), as apikeys.py did.
+fn run_apikeys(action: &ApikeysCommand) -> u8 {
+    let keys = Keys::system();
+    let done = match action {
+        ApikeysCommand::Status { json: true } => Ok(keys.status().dumps() + "\n"),
+        ApikeysCommand::Status { json: false } => Ok(keys.status_text()),
+        ApikeysCommand::Set { name } => {
+            #[cfg(target_os = "linux")]
+            eprintln!("literarthur: warning: on Linux the key is kept in the kernel keyring (keyutils), which is lost at reboot; prefer the environment variable");
+            key_value().and_then(|v| keys.store(name, &v)).and_then(|()| keys.status_of(name)).map(|st| st.dumps() + "\n")
+        }
+        ApikeysCommand::Clear { name } => keys.clear(name).and_then(|()| keys.status_of(name)).map(|st| st.dumps() + "\n"),
+    };
+    match done {
+        Ok(text) => {
+            print!("{text}");
+            0
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            1
+        }
+    }
+}
+
+fn run_crossref(cli: &Cli, action: &CrossrefCommand) -> Result<u8, Failure> {
+    let (command, opts) = match action {
+        CrossrefCommand::Status { json, opts } => (crossref::Command::Status { json: *json }, opts),
+        CrossrefCommand::Test { json, opts } => (crossref::Command::Test { json: *json }, opts),
+        CrossrefCommand::Work { doi, full, opts } => (crossref::Command::Work { doi: doi.clone(), full: *full }, opts),
+        CrossrefCommand::Search { title, rows, opts } => (crossref::Command::Search { title: title.clone(), rows: *rows }, opts),
+        CrossrefCommand::Bibtex { doi, opts } => (crossref::Command::Bibtex { doi: doi.clone() }, opts),
+    };
+    let machine = opts.machine.clone().unwrap_or_else(settings::machine_name);
+    let ctx = crossref::Context::system(root_of(cli)?, machine, !opts.no_cache);
+    Ok(crossref::run(&command, &ctx, &mut std::io::stdout().lock(), &mut std::io::stderr().lock()))
+}
+
 fn run(cli: &Cli) -> Result<(), Failure> {
     // `flatten` and the stdin-driven `dedup` checks need no `papers/` folder.
     match &cli.command {
@@ -311,6 +458,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             println!("{}", dedup::records(&papers));
         }
         Command::Flatten(_) | Command::Dedup { .. } => unreachable!("handled above"),
+        Command::Apikeys { .. } | Command::Crossref { .. } | Command::Openalex { .. } => unreachable!("handled in main"),
         Command::InstallHooks { force } => println!("installed {}", hooks::install(&root, *force)?.display()),
     }
     Ok(())
@@ -318,6 +466,26 @@ fn run(cli: &Cli) -> Result<(), Failure> {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    // These print as the scripts they replace did, with their own exit codes (crossref: 3 for a DOI
+    // not on Crossref; the tests: 1 for a failed check).
+    let code = match &cli.command {
+        Command::Apikeys { action } => Some(Ok(run_apikeys(action))),
+        Command::Crossref { action } => Some(run_crossref(&cli, action)),
+        Command::Openalex { action: OpenalexCommand::Test { json } } => {
+            let root = net::api_root(openalex::API_ENV, openalex::API_ROOT);
+            Some(Ok(openalex::run(*json, &Keys::system(), &net::Https::new(), &root, &mut std::io::stdout().lock())))
+        }
+        _ => None,
+    };
+    if let Some(code) = code {
+        return match code {
+            Ok(c) => ExitCode::from(c),
+            Err(e) => {
+                eprintln!("literarthur: {}", e.message);
+                ExitCode::from(e.code)
+            }
+        };
+    }
     match run(&cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

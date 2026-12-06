@@ -33,7 +33,7 @@ or manual, and an e-mail not shaped local@domain.tld; a warning for an entry tha
 DOI, a User-Agent, the OpenAlex API key and the Crossref access below) and prints what it would change; it
 never writes a file. See `fetch_details`. The OpenAlex API key is optional and comes from `apikeys.py`
 (ADR 0005: OS keyring, or the OPENALEX_API_KEY environment variable; set it with
-`python tools/base/apikeys.py set openalex` or in the Dashboard Settings view) and is sent as the `api_key`
+`literarthur apikeys set openalex` or in the Dashboard Settings view) and is sent as the `api_key`
 query parameter; without it fetch prints a warning on stderr and OpenAlex is asked unauthenticated.
 Crossref is asked through `crossref.py`, the shared client: its pool is Metadata Plus with the Crossref API
 key, else the free Polite pool with a Contact e-mail (`crossref_mailto` in the machine settings, or
@@ -424,7 +424,7 @@ def fetch_text(result):
 
 
 OPENALEX_WARNING = ("WARNING no OpenAlex API key: requests go unauthenticated (set one with "
-                    "`python tools/base/apikeys.py set openalex` or in the Dashboard Settings view)")
+                    "`literarthur apikeys set openalex` or in the Dashboard Settings view)")
 CROSSREF_PUBLIC_NOTE = ("NOTE Crossref is asked through its Public pool: set a Contact e-mail for the free Polite "
                         "pool, no account needed (Dashboard Settings, External services; or `crossref_mailto` in "
                         "the machine settings, or the CROSSREF_MAILTO environment variable)")

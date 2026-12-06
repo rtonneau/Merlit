@@ -61,9 +61,9 @@ BASH_RULES = (
     "Bash(literarthur page *)",
     "Bash(python tools/base/check.py)", "Bash(python tools/base/check.py *)",
     f"Bash({INGEST} mark *)", f"Bash({INGEST} store *)", f"Bash({INGEST} duplicate *)",
-) + tasks_mod.CROSSREF_RULES  # Crossref through the shared client (tools/base/crossref.py), not WebFetch
+) + tasks_mod.CROSSREF_RULES  # Crossref through the shared client (`literarthur crossref`), not WebFetch
 EDIT_GLOBS = (f"{PAPERS_DIR}/**", "issues/*.md", "AGENTS.md")
-WEB_DOMAINS = ("doi.org",)  # only for a DOI Crossref does not know (crossref.py exits 3)
+WEB_DOMAINS = ("doi.org",)  # only for a DOI Crossref does not know (`literarthur crossref` exits 3)
 
 
 # ---- status file -------------------------------------------------------------

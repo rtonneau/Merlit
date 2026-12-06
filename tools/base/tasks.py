@@ -139,10 +139,10 @@ BASH_RULES = (
     "Bash(literarthur page *)",
 )
 OCR_RULE = "Bash(python tools/ocr/mistral-ocr.py *)"  # only for tasks with ocr_pages > 0
-# Crossref is reached through tools/base/crossref.py (the shared client: Contact e-mail, Metadata Plus key,
+# Crossref is reached through `literarthur crossref` (the shared client: Contact e-mail, Metadata Plus key,
 # backoff, cache), never by WebFetch: a `web` entry naming one of these domains grants these rules instead.
 CROSSREF_DOMAINS = ("api.crossref.org", "crossref.org")
-CROSSREF_CLI = "python tools/base/crossref.py"
+CROSSREF_CLI = "literarthur crossref"
 CROSSREF_RULES = tuple(f"Bash({CROSSREF_CLI} {cmd} *)" for cmd in ("work", "search", "bibtex"))
 FOLDER_RE = re.compile(r"[A-Za-z0-9_.\-]+")
 DB_FILES = ("records.sql", "records.sqlite")  # generated from the records.yaml files (build.py db)
@@ -1091,7 +1091,7 @@ Follow `{INGEST_SKILL}` (and AGENTS.md), with these changes because you run unat
   also moves the PDF into that folder's `not_to_use/`. Never pass `--force`. Never read or print the API key.
 - Step 4 (DOI, duplicates): look the DOI up with `{CROSSREF_CLI} work <DOI>` (which also gives volume, issue,
   pages, publisher and URL), find a missing DOI with `{CROSSREF_CLI} search "<title>"` and get its BibTeX with
-  `{CROSSREF_CLI} bibtex <DOI>`. Use WebFetch on `https://doi.org/<DOI>` only when the script exits 3 (the DOI is
+  `{CROSSREF_CLI} bibtex <DOI>`. Use WebFetch on `https://doi.org/<DOI>` only when the command exits 3 (the DOI is
   not on Crossref); curl is not available. If the DOI is already in `library.bib` or in
   another card, this PDF is a duplicate: write no card, and file an issue (`issues/README.md`) naming both
   folders; the launcher will then reject the task, which is what is wanted.

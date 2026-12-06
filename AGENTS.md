@@ -306,8 +306,8 @@ PDF and a copy of `assets/ocr.json` to the PDF store, writes the `card.md`
 `build.py bib`, and ends with `tools/base/check.py`.
 Conversion costs Mistral credits, so run it only when the user asks for ingestion.
 Crossref lookups (a DOI from a title, a DOI's metadata or BibTeX) go through
-`python tools/base/crossref.py search|work|bibtex`, never WebFetch or curl to api.crossref.org;
-doi.org is asked only for a DOI the script reports not on Crossref (exit 3).
+`literarthur crossref search|work|bibtex`, never WebFetch or curl to api.crossref.org;
+doi.org is asked only for a DOI the command reports not on Crossref (exit 3).
 
 Conversion scripts, in `tools/ocr/` (this repository's own copy; see `tools/ocr/README.md`):
 
@@ -375,16 +375,18 @@ one per paper. Format and rules: the `tools/base/authors.py` docstring.
   OpenAlex ORCIDs can come from automatic matching, so check one before relying on it.
 - API keys (ADR 0005): an OpenAlex API key and a Crossref Metadata Plus API key, both optional, live in the OS
   keyring (or the `OPENALEX_API_KEY` / `CROSSREF_PLUS_TOKEN` environment variables), never in a file of
-  the repository. Set them in the Dashboard Settings view or with `python tools/base/apikeys.py set
-  openalex|crossref` (the value is read from stdin); `apikeys.py status` shows which are set. Without
-  the OpenAlex key `fetch` warns and asks OpenAlex unauthenticated. `python tools/base/openalex.py test`
+  the repository. Set them in the Dashboard Settings view or with `literarthur apikeys set
+  openalex|crossref` (the value is read from stdin; on Linux the keyring entry does not survive a reboot, so prefer the
+  environment variable there); `literarthur apikeys status` shows which are set. Without
+  the OpenAlex key `fetch` warns and asks OpenAlex unauthenticated. `literarthur openalex test`
   sends one request and says whether the key is set and accepted, with its daily budget.
-- Crossref (every request goes through `tools/base/crossref.py`): its pool is Metadata Plus with the
+- Crossref (every request goes through the shared client: `literarthur crossref`, and `tools/base/crossref.py`
+  for the Python tools that still ask Crossref): its pool is Metadata Plus with the
   Crossref API key (header `crossref-api-key: Bearer <key>`), else the free Polite pool with a Contact
   e-mail (no account; `crossref_mailto` in the machine settings, ADR 0006, or the `CROSSREF_MAILTO`
   environment variable), else Public. All three serve the same metadata; Plus is never required. A
   rejected key (HTTP 401) warns once and falls back. Answers are cached 30 days in `.scratch/cache/crossref/`.
-  `python tools/base/crossref.py status` shows the pool, `crossref.py test` checks it against Crossref's
+  `literarthur crossref status` shows the pool, `literarthur crossref test` checks it against Crossref's
   `x-api-pool` header.
 - The Dashboard Authors view edits entries, renames or merges names (rewriting the cards'
   `authors:` lines) and reviews fetch proposals before writing them.

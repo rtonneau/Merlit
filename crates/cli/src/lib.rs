@@ -1,12 +1,18 @@
-//! The file-system side of the `literarthur` command: machine settings, issue files, the git
-//! hook. The Dashboard server links this library, so the settings are parsed in one place. The
-//! core (`literarthur-core`) stays pure and never comes here.
+//! The file-system and network side of the `literarthur` command: machine settings, issue files,
+//! the git hook, and the outside services (the OS keyring for API keys, Crossref, OpenAlex; HTTP in
+//! `net`). The Dashboard server links this library, so the settings are parsed and the services
+//! asked in one place. The core (`literarthur-core`) stays pure and never comes here.
 
+pub mod apikeys;
+pub mod crossref;
 pub mod dedup;
 pub mod flatten;
 pub mod hooks;
 pub mod issue;
+pub mod net;
+pub mod openalex;
 pub mod page;
+pub mod pyjson;
 pub mod review;
 pub mod settings;
 

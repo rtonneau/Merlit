@@ -359,26 +359,6 @@ impl Builder {
         Self::outcome(name, args, out)
     }
 
-    /// `run_sibling` with `input` written to the script's stdin (for a secret, which must never be
-    /// an argument: other processes can read a command line).
-    pub fn run_sibling_input(&self, name: &str, root: &Path, args: &[String], input: &str) -> Result<String, String> {
-        use std::io::Write;
-        use std::process::Stdio;
-        let script = self.script.with_file_name(name);
-        let mut child = self
-            .command(&script, root, args, false)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("cannot run {}: {e}", self.python))?;
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin.write_all(input.as_bytes()).map_err(|e| format!("cannot write to {name}: {e}"))?;
-        } // dropped here: the script sees end of input
-        let out = child.wait_with_output().map_err(|e| format!("cannot run {}: {e}", self.python))?;
-        Self::outcome(name, args, out)
-    }
-
     fn outcome(name: &str, args: &[String], out: std::process::Output) -> Result<String, String> {
         if out.status.success() {
             Ok(String::from_utf8_lossy(&out.stdout).into_owned())

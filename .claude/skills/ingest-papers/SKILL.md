@@ -104,11 +104,11 @@ Done when every selected PDF is either converted, stopped as a duplicate or list
 
 For each new or backfilled paper, find its DOI: first in `assets/ocr.json` /
 the first page of the `.lite.md`, else from Crossref by title with
-`python tools/base/crossref.py search "<title>"` (3 candidates as JSON; accept only
-an exact title match). `python tools/base/crossref.py work <DOI>` gives its
+`literarthur crossref search "<title>"` (3 candidates as JSON; accept only
+an exact title match). `literarthur crossref work <DOI>` gives its
 journal, volume, issue, pages, publisher and URL, and
-`python tools/base/crossref.py bibtex <DOI>` its BibTeX; both are only a source
-for the card's frontmatter (step 6), never pasted into `library.bib`. The script
+`literarthur crossref bibtex <DOI>` its BibTeX; both are only a source
+for the card's frontmatter (step 6), never pasted into `library.bib`. The command
 is the base's one Crossref client (this machine's Contact e-mail or Metadata Plus
 key, backoff, 30-day cache). When it exits 3 the DOI is not on Crossref (a DataCite
 DOI): only then ask doi.org, with
@@ -317,9 +317,9 @@ differences:
 - **Store** (steps 5 and 9.2): `python tools/base/ingest.py store <folder>` (`--si` for a
   supplement) moves the PDF and copies the OCR JSON, never overwriting; its output names any
   conflict, which goes into the card's `## OCR caveats`.
-- **DOI, BibTeX** (step 4): run `python tools/base/crossref.py search "<title>"`,
-  `python tools/base/crossref.py work <DOI>` and `python tools/base/crossref.py bibtex <DOI>` as
-  written (the allowed rules); WebFetch reaches only `https://doi.org/<DOI>`, for a DOI the script
+- **DOI, BibTeX** (step 4): run `literarthur crossref search "<title>"`,
+  `literarthur crossref work <DOI>` and `literarthur crossref bibtex <DOI>` as
+  written (the allowed rules); WebFetch reaches only `https://doi.org/<DOI>`, for a DOI the command
   reports not on Crossref (exit 3). curl is not available.
 - **Doubtful Primary tag** (step 6): put the more likely tag first, write the card, and file an open
   issue by writing `issues/<YYYY-MM-DD>_<slug>.md` by hand (format: `issues/README.md`,

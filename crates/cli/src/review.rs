@@ -26,6 +26,8 @@ use literarthur_core::frontmatter::{self, Value as Fm};
 use literarthur_core::pytext::{self, splitlines, strip, universal_newlines};
 use literarthur_core::records::{self, Doc, Record, Scalar, Value};
 
+use crate::pyjson::py_float;
+
 const PAPERS_DIR: &str = "papers";
 const TEXT_FIELDS: [&str; 4] = ["reaction", "species", "particle", "statement"];
 const QUANTITY_FIELDS: [&str; 3] = ["k", "g", "energy"];
@@ -111,36 +113,6 @@ fn write_str(out: &mut String, s: &str) {
         }
     }
     out.push('"');
-}
-
-/// Python's `repr(float)`.
-fn py_float(f: f64) -> String {
-    if f.is_nan() {
-        return "NaN".into();
-    }
-    if f.is_infinite() {
-        return if f > 0.0 { "Infinity" } else { "-Infinity" }.into();
-    }
-    let sci = format!("{:e}", f.abs());
-    let (mant, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
-    let exp: i32 = exp.parse().unwrap_or(0);
-    let digits: String = mant.chars().filter(|c| *c != '.').collect();
-    let sign = if f.is_sign_negative() { "-" } else { "" };
-    if (-4..16).contains(&exp) {
-        if exp >= 0 {
-            let e = exp as usize;
-            if digits.len() <= e + 1 {
-                format!("{sign}{digits}{}.0", "0".repeat(e + 1 - digits.len()))
-            } else {
-                format!("{sign}{}.{}", &digits[..e + 1], &digits[e + 1..])
-            }
-        } else {
-            format!("{sign}0.{}{digits}", "0".repeat((-exp - 1) as usize))
-        }
-    } else {
-        let m = if digits.len() > 1 { format!("{}.{}", &digits[..1], &digits[1..]) } else { digits };
-        format!("{sign}{m}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs())
-    }
 }
 
 fn scalar_json(s: &Scalar) -> Json {

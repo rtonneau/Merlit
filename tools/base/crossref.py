@@ -27,24 +27,15 @@ carries `mailto=<address>` (in plus mode too) and the User-Agent `LiterArthur/0.
   headers of the last response of the same kind (DOI lookup or query); before the first, the
   public limits (5/s for a DOI lookup, 1/s for a query);
 - cache: 200 responses are kept 30 days in `.scratch/cache/crossref/` (gitignored), keyed by the
-  URL without `mailto` and by the Accept header; `cache=False` (CLI `--no-cache`) bypasses it.
+  URL without `mailto` and by the Accept header; `cache=False` bypasses it.
 No message, warning or output holds the key, and URLs are shown without `mailto`.
 
-Usage:
-    python tools/base/crossref.py status [--json]            the pool in use, the Contact e-mail and the
-                                                             key's source (never the key)
-    python tools/base/crossref.py test [--json]              one uncached request; checks the pool Crossref
-                                                             reports in its x-api-pool header
-    python tools/base/crossref.py work <DOI> [--full]        the work's metadata as JSON (trimmed unless --full)
-    python tools/base/crossref.py search <title> [--rows N]  candidate works for a title (default 3 rows)
-    python tools/base/crossref.py bibtex <DOI>               the work's BibTeX
-Every command takes --no-cache, --root ROOT (default: this repository) and --machine NAME (whose
-machine settings to read; default: this computer, as settings.py). Exit 0 ok, 1 error,
-2 usage error, 3 the DOI is not on Crossref (try https://doi.org/<DOI>: DataCite DOIs are not on
-Crossref). `test` exits 1 when its report is not ok, except with --json, which always prints it.
+The command line is `literarthur crossref status|test|work|search|bibtex` (crates/cli/src/crossref.rs,
+the same pools, pacing, 401 fallback and cache: same key, same file layout). This module stays as the
+library of the Python tools that still ask Crossref: authors.py `fetch` (until tickets 20/22) and
+tools/ocr/mistral-ocr.py (until ticket 23); it goes with the last of them.
 """
 
-import argparse
 import hashlib
 import json
 import os
@@ -75,7 +66,6 @@ CACHE_TTL = 30 * 24 * 3600            # seconds
 RETRIES = 4                           # after the first try, for a 429 or 503
 MAX_WAIT = 60.0                       # seconds, the cap on Retry-After
 PUBLIC_RATE = {"single": 5.0, "list": 1.0}  # requests per second before any rate-limit header
-EXIT_NOT_FOUND = 3
 MASK = "***"
 
 
@@ -117,13 +107,6 @@ class Access:
 
     def without_key(self):
         return Access(mailto=self.mailto, mailto_source=self.mailto_source, warnings=self.warnings)
-
-    def status(self):
-        """The access as plain data for `status --json` and the Dashboard; never holds the key."""
-        return {"mode": self.mode, "label": MODES[self.mode], "mailto": self.mailto or None,
-                "mailto_source": self.mailto_source, "mailto_env": MAILTO_ENV, "key_set": bool(self._key),
-                "key_source": self.key_source, "key_env": apikeys.KEYS[KEY_NAME]["env"],
-                "warnings": list(self.warnings)}
 
     def __repr__(self):
         return f"Access(mode={self.mode!r}, mailto_source={self.mailto_source!r}, key_source={self.key_source!r})"
@@ -298,7 +281,7 @@ class Client:
         self.key_rejected = True
         self.warn(f"WARNING Crossref rejected the Metadata Plus API key (HTTP 401): the rest of this run uses "
                   f"the {MODES[self.mode]} pool. Replace or clear the key in the Dashboard (Settings, External "
-                  "services) or with `python tools/base/apikeys.py clear crossref`.")
+                  "services) or with `literarthur apikeys clear crossref`.")
 
     def fetch(self, path, params=None, accept="application/json", kind="single", retries=RETRIES, fallback=True):
         """The body (text) of one uncached GET, with pacing, the 401 fallback (unless `fallback` is False:
@@ -405,165 +388,3 @@ class Client:
         """The BibTeX of a DOI (Crossref's transform); NotFound when Crossref does not know it."""
         return self.get(f"/works/{quote_doi(doi)}/transform/application/x-bibtex", accept="application/x-bibtex",
                         kind="single", cache=cache).strip()
-
-    def test(self):
-        """One uncached GET /works?rows=0 (no retry, no fallback): a report of the pool Crossref answers from.
-
-        {mode, label, expected, pool, ok, status, rate_limit, interval, concurrency, key_rejected, message}:
-        ok when the answer is 200 and the leading word of x-api-pool (public-single, polite-list, plus, ...)
-        is the expected mode."""
-        expected = self.mode
-        report = {"mode": expected, "label": MODES[expected], "expected": expected, "pool": None, "ok": False,
-                  "status": None, "rate_limit": None, "interval": None, "concurrency": None,
-                  "key_rejected": False, "message": ""}
-        self.last = {}
-        try:
-            self.fetch("/works", {"rows": 0}, kind="list", retries=0, fallback=False)
-            report["status"] = 200
-        except CrossrefError as e:
-            report["status"] = e.status
-            if e.status == 401 and self.config._key:
-                report["key_rejected"] = True
-                rest = MODES["polite" if self.config.mailto else "public"]
-                report["message"] = (f"Crossref rejected the Metadata Plus API key (HTTP 401): fetches fall back to "
-                                     f"the {rest} pool. Replace or clear the key.")
-            else:
-                report["message"] = self.redact(str(e))
-        report.update({k: self.last.get(k) for k in ("pool", "rate_limit", "interval", "concurrency")})
-        if report["status"] == 200:
-            pool = report["pool"] or ""
-            got = pool.split("-")[0].strip().lower()
-            if not pool:
-                report["message"] = "Crossref answered but sent no x-api-pool header"
-            elif got == expected:
-                report["ok"] = True
-                report["message"] = f"Crossref answered from the {MODES[expected]} pool (x-api-pool: {pool})"
-            else:
-                report["message"] = (f"Expected the {MODES[expected]} pool, but Crossref answered with x-api-pool: "
-                                     f"{pool}")
-        return report
-
-
-# ---- trimmed records for agents ------------------------------------------------
-
-def _first(value):
-    if isinstance(value, list):
-        return value[0] if value else None
-    return value
-
-
-def _year(msg):
-    for field in ("issued", "published-print", "published-online", "published", "created"):
-        parts = (msg.get(field) or {}).get("date-parts") or [[None]]
-        if parts and parts[0] and parts[0][0]:
-            return parts[0][0]
-    return None
-
-
-def _person(a):
-    out = {k: a[k] for k in ("family", "given", "name") if a.get(k)}
-    if a.get("ORCID"):
-        out["ORCID"] = str(a["ORCID"]).rstrip("/").rsplit("/", 1)[-1]
-    return out
-
-
-def trim_work(msg):
-    """The fields a card needs from a Crossref record: DOI, title, authors, year, container, volume,
-    issue, page, publisher, URL, type (absent ones are None)."""
-    return {"DOI": msg.get("DOI"), "title": _first(msg.get("title")),
-            "authors": [_person(a) for a in msg.get("author") or [] if isinstance(a, dict)],
-            "year": _year(msg), "container": _first(msg.get("container-title")), "volume": msg.get("volume"),
-            "issue": msg.get("issue"), "page": msg.get("page"), "publisher": msg.get("publisher"),
-            "URL": msg.get("URL"), "type": msg.get("type")}
-
-
-def trim_candidate(item):
-    authors = [a for a in item.get("author") or [] if isinstance(a, dict)]
-    first = next((a for a in authors if a.get("sequence") == "first"), authors[0] if authors else None)
-    return {"DOI": item.get("DOI"), "title": _first(item.get("title")), "year": _year(item),
-            "first_author": (first.get("family") or first.get("name")) if first else None,
-            "container": _first(item.get("container-title"))}
-
-
-SEARCH_SELECT = "DOI,title,issued,author,container-title"
-
-
-# ---- CLI -----------------------------------------------------------------------
-
-def _status_text(st):
-    lines = [f"Crossref pool: {st['label']}"]
-    if st["mailto"]:
-        where = f"env var {st['mailto_env']}" if st["mailto_source"] == "env" else "machine settings"
-        lines.append(f"Contact e-mail: {st['mailto']} ({where})")
-    else:
-        lines.append(f"Contact e-mail: not set (set `{MAILTO_SETTING}` in the Dashboard, Settings, External services, "
-                     f"or the {st['mailto_env']} environment variable, for the free Polite pool)")
-    lines.append("Metadata Plus API key: " + (f"set ({st['key_source']})" if st["key_set"] else "not set (optional)"))
-    return "\n".join(lines)
-
-
-def _test_text(r):
-    lines = [("OK " if r["ok"] else "FAILED ") + r["message"]]
-    if r["rate_limit"] or r["concurrency"]:
-        lines.append(f"rate limit {r['rate_limit']} per {r['interval']}, concurrency {r['concurrency']}")
-    return "\n".join(lines)
-
-
-def main(argv=None, client_factory=None):
-    """The CLI; `client_factory(root, cache=...)` builds the Client (tests inject one with a fake opener)."""
-    common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--no-cache", action="store_true", help="do not read or write the response cache")
-    common.add_argument("--root", default=str(REPO_ROOT), help="the repository root (machine settings, cache)")
-    common.add_argument("--machine", default=None, help="whose machine settings to read (default: this computer)")
-    parser = argparse.ArgumentParser(description="Crossref REST API access of the base (polite pool, cache).")
-    sub = parser.add_subparsers(dest="command", required=True)
-    p = sub.add_parser("status", parents=[common], help="the pool in use, the Contact e-mail, the key's source")
-    p.add_argument("--json", action="store_true")
-    p = sub.add_parser("test", parents=[common], help="one uncached request; checks the x-api-pool header")
-    p.add_argument("--json", action="store_true")
-    p = sub.add_parser("work", parents=[common], help="a work's metadata as JSON")
-    p.add_argument("doi")
-    p.add_argument("--full", action="store_true", help="the whole Crossref record, not the trimmed fields")
-    p = sub.add_parser("search", parents=[common], help="candidate works for a title")
-    p.add_argument("title")
-    p.add_argument("--rows", type=int, default=3)
-    p = sub.add_parser("bibtex", parents=[common], help="a work's BibTeX")
-    p.add_argument("doi")
-    args = parser.parse_args(argv)
-    if args.command == "search" and args.rows < 1:
-        parser.error("--rows must be at least 1")
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8")
-    root = Path(args.root)
-    if args.command == "status":
-        st = access(root, machine=args.machine).status()
-        print(json.dumps(st, ensure_ascii=False) if args.json else _status_text(st))
-        return 0
-    if client_factory is None:
-        client = Client(root, config=access(root, machine=args.machine), cache=not args.no_cache)
-    else:
-        client = client_factory(root, cache=not args.no_cache)
-    try:
-        if args.command == "test":
-            report = client.test()
-            print(json.dumps(report, ensure_ascii=False) if args.json else _test_text(report))
-            return 0 if report["ok"] or args.json else 1
-        if args.command == "work":
-            msg = client.work(args.doi)
-            print(json.dumps(msg if args.full else trim_work(msg), ensure_ascii=False, indent=2))
-        elif args.command == "search":
-            items = client.search(args.title, rows=args.rows, select=SEARCH_SELECT)
-            print(json.dumps([trim_candidate(i) for i in items], ensure_ascii=False, indent=2))
-        else:
-            print(client.bibtex(args.doi))
-    except NotFound as e:
-        print(f"error: {client.redact(e)} (try https://doi.org/<DOI>: it may be a DataCite DOI)", file=sys.stderr)
-        return EXIT_NOT_FOUND
-    except CrossrefError as e:
-        print(f"error: {client.redact(e)}", file=sys.stderr)
-        return 1
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

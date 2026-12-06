@@ -89,6 +89,10 @@ struct AppState {
     build_script: Arc<PathBuf>,
     /// How a Loose PDF is removed: the OS Recycle Bin (a folder under the temp directory in tests).
     remover: ingest::Remover,
+    /// The API keys (the OS keyring and the environment; a keyring file in tests).
+    keys: literarthur_cli::apikeys::Keys,
+    /// The network of the Settings view's tests (canned answers in tests).
+    net: settings::NetFactory,
 }
 
 fn error(status: StatusCode, msg: impl Into<String>) -> Response {
@@ -716,36 +720,25 @@ async fn accept_authors(State(st): State<AppState>, Json(body): Json<AcceptBody>
     link::noted(res, note)
 }
 
-// ---- API keys (ADR 0005): kept by tools/base/apikeys.py in the OS keyring, never sent back ----
+// ---- API keys (ADR 0005): kept by `literarthur_cli::apikeys` in the OS keyring, never sent back ----
 
-/// The keys `apikeys.py` knows (its `KEYS`); any other name is a 404.
-const API_KEYS: [&str; 2] = ["openalex", "crossref"];
+/// The keys `literarthur apikeys` knows; any other name is a 404.
+const API_KEYS: [&str; 2] = [literarthur_cli::apikeys::KEYS[0].name, literarthur_cli::apikeys::KEYS[1].name];
 
-/// Run `apikeys.py <args>` (with `input` on stdin when given) and return its JSON; an error text
-/// never holds `input`.
-async fn apikeys_call(st: AppState, args: Vec<String>, input: Option<String>) -> Response {
-    sibling_json(st, "apikeys.py", args, input).await
-}
-
-/// Run the sibling script `name` of build.py with `args` (and `input` on stdin when given) and return
-/// the JSON it prints; an error text never holds `input`.
-async fn sibling_json(st: AppState, name: &'static str, args: Vec<String>, input: Option<String>) -> Response {
-    let secret = input.clone();
-    let res = tokio::task::spawn_blocking(move || {
-        let b = builder_of(&st);
-        let out = match &input {
-            Some(v) => b.run_sibling_input(name, &st.root, &args, v),
-            None => b.run_sibling(name, &st.root, &args),
-        }?;
-        serde_json::from_str::<Value>(&out).map_err(|e| format!("{name} printed no JSON: {e}"))
-    })
-    .await;
+/// Run `op` (keyring and network calls) in a blocking thread and answer its JSON; an error text
+/// never holds `secret`.
+async fn external_json(
+    st: AppState,
+    secret: Option<String>,
+    op: impl FnOnce(&AppState) -> Result<literarthur_cli::pyjson::Value, String> + Send + 'static,
+) -> Response {
+    let res = tokio::task::spawn_blocking(move || op(&st)).await;
     let redact = |m: String| match secret.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(s) => m.replace(s, "***"),
         None => m,
     };
     match res {
-        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Ok(v)) => Json(v.to_serde()).into_response(),
         Ok(Err(m)) => error(StatusCode::INTERNAL_SERVER_ERROR, redact(m)),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
@@ -753,7 +746,7 @@ async fn sibling_json(st: AppState, name: &'static str, args: Vec<String>, input
 
 /// Which API keys are set and where from (`env` or `keyring`); never a value.
 async fn list_keys(State(st): State<AppState>) -> Response {
-    apikeys_call(st, vec!["status".into(), "--json".into()], None).await
+    external_json(st, None, |st| Ok(st.keys.status())).await
 }
 
 #[derive(serde::Deserialize)]
@@ -762,7 +755,7 @@ struct KeyBody {
     value: String,
 }
 
-/// Store an API key in the OS keyring (the value goes to apikeys.py on stdin) and return its status.
+/// Store an API key in the OS keyring and return its status.
 async fn set_key(State(st): State<AppState>, UrlPath(name): UrlPath<String>, Json(body): Json<KeyBody>) -> Response {
     if !API_KEYS.contains(&name.as_str()) {
         return error(StatusCode::NOT_FOUND, format!("unknown API key {name}"));
@@ -771,7 +764,12 @@ async fn set_key(State(st): State<AppState>, UrlPath(name): UrlPath<String>, Jso
     if value.is_empty() {
         return error(StatusCode::UNPROCESSABLE_ENTITY, "the key is empty");
     }
-    apikeys_call(st, vec!["set".into(), name], Some(value)).await
+    let secret = Some(value.clone());
+    external_json(st, secret, move |st| {
+        st.keys.store(&name, &value)?;
+        st.keys.status_of(&name)
+    })
+    .await
 }
 
 /// Remove an API key from the OS keyring and return its status.
@@ -779,29 +777,37 @@ async fn clear_key(State(st): State<AppState>, UrlPath(name): UrlPath<String>) -
     if !API_KEYS.contains(&name.as_str()) {
         return error(StatusCode::NOT_FOUND, format!("unknown API key {name}"));
     }
-    apikeys_call(st, vec!["clear".into(), name], None).await
+    external_json(st, None, move |st| {
+        st.keys.clear(&name)?;
+        st.keys.status_of(&name)
+    })
+    .await
 }
 
-// ---- Crossref (tools/base/crossref.py owns the pool rule; ADR 0005, ADR 0006) ----
+// ---- Crossref (`literarthur_cli::crossref` owns the pool rule; ADR 0005, ADR 0006) ----
 
-/// Run `crossref.py <command> --json --root <root> --machine <machine>` (the settings file this app
-/// edits) and return its JSON.
-async fn crossref_call(st: AppState, command: &str) -> Response {
-    let args = vec![
-        command.to_string(),
-        "--json".into(),
-        "--root".into(),
-        st.root.display().to_string(),
-        "--machine".into(),
-        st.machine.to_string(),
-    ];
-    sibling_json(st, "crossref.py", args, None).await
+/// The Crossref context of this app: its root, the settings file it edits, its keys and network.
+fn crossref_context(st: &AppState) -> literarthur_cli::crossref::Context {
+    literarthur_cli::crossref::Context {
+        root: st.root.as_ref().clone(),
+        machine: st.machine.to_string(),
+        keys: st.keys.clone(),
+        transport: (st.net)(),
+        clock: Arc::new(literarthur_cli::net::SystemClock::default()),
+        api_root: literarthur_cli::crossref::API_ROOT.into(),
+        cache: true,
+    }
 }
 
-/// The Crossref pool in use, the Contact e-mail and its source, whether the Metadata Plus key is set
-/// (`crossref.py status --json`; never the key).
+/// The Crossref status: `{mode, label, mailto, mailto_source, mailto_env, key_set, key_source,
+/// key_env, warnings}` (`literarthur crossref status --json`; never the key).
+async fn crossref_status_json(st: AppState) -> Response {
+    external_json(st, None, |st| Ok(crossref_context(st).access(&mut |_| {}).status())).await
+}
+
+/// The Crossref pool in use, the Contact e-mail and its source, whether the Metadata Plus key is set.
 async fn crossref_status(State(st): State<AppState>) -> Response {
-    crossref_call(st, "status").await
+    crossref_status_json(st).await
 }
 
 #[derive(serde::Deserialize)]
@@ -830,19 +836,23 @@ async fn set_crossref_mailto(State(st): State<AppState>, Json(body): Json<Mailto
             return error(StatusCode::INTERNAL_SERVER_ERROR, e);
         }
     }
-    crossref_call(st, "status").await
+    crossref_status_json(st).await
 }
 
 /// One uncached request to Crossref: the pool it answers from (`x-api-pool`) against the expected one
-/// (`crossref.py test --json`).
+/// (`literarthur crossref test --json`).
 async fn crossref_test(State(st): State<AppState>) -> Response {
-    crossref_call(st, "test").await
+    external_json(st, None, |st| Ok(crossref_context(st).client(Box::new(|_| {})).test())).await
 }
 
 /// One uncached request to OpenAlex: whether the API key is set and accepted, with its daily budget
-/// (`openalex.py test --json`; never the key).
+/// (`literarthur openalex test --json`; never the key).
 async fn openalex_test(State(st): State<AppState>) -> Response {
-    sibling_json(st, "openalex.py", vec!["test".into(), "--json".into()], None).await
+    external_json(st, None, |st| {
+        let (key, source) = st.keys.lookup("openalex")?;
+        Ok(literarthur_cli::openalex::test(&key, source, (st.net)().as_ref(), literarthur_cli::openalex::API_ROOT))
+    })
+    .await
 }
 
 /// The tag list with, for each tag, its description and the cards that use it.
@@ -1327,6 +1337,7 @@ fn router(
     link: Arc<link::Link>,
 ) -> Router {
     let build_script = root.join("tools").join("base").join("build.py");
+    let keys = settings::keys(&root);
     let state = AppState {
         root: Arc::new(root),
         machine: Arc::new(machine),
@@ -1339,6 +1350,8 @@ fn router(
         write_lock: Arc::new(Mutex::new(())),
         build_script: Arc::new(build_script),
         remover: ingest::REMOVER,
+        keys,
+        net: settings::NET,
     };
     Router::new()
         .route("/api/health", get(health))
@@ -2597,24 +2610,31 @@ flash = \"only\"
     }
 
     #[tokio::test]
-    async fn api_keys_run_apikeys_py_with_the_value_on_stdin() {
+    async fn api_keys_are_kept_in_the_keyring_and_never_sent_back() {
+        use literarthur_cli::apikeys::{spec, FileVault, Vault};
         let root = authors_fixture("api-keys");
-        // a stand-in for apikeys.py: it echoes its arguments and whether stdin held the value
-        std::fs::write(
-            root.join("tools/base/apikeys.py"),
-            "import sys, json\nargs = sys.argv[1:]\ndata = sys.stdin.read() if args[0] == 'set' else ''\n\
-             print(json.dumps({'args': args, 'stdin_ok': data == 's3cret-k'}))\n",
-        )
-        .unwrap();
+        // the test build keeps keys in this file, never in the OS keyring
+        let vault = FileVault::new(root.join(".scratch/test-keyring.json"));
         let (st, v) = send(&root, "GET", "/api/keys", None).await;
         assert_eq!(st, StatusCode::OK, "{v}");
-        assert_eq!(v["args"], json!(["status", "--json"]));
+        assert_eq!(
+            v,
+            json!({ "openalex": { "label": "OpenAlex API key", "env": "OPENALEX_API_KEY", "set": false, "source": null },
+                    "crossref": { "label": "Crossref Metadata Plus API key", "env": "CROSSREF_PLUS_TOKEN", "set": false, "source": null } })
+        );
         let (st, v) = send(&root, "PUT", "/api/keys/openalex", Some(json!({ "value": "  s3cret-k " }))).await;
         assert_eq!(st, StatusCode::OK, "{v}");
-        assert_eq!(v, json!({ "args": ["set", "openalex"], "stdin_ok": true })); // never in argv
+        assert_eq!(v, json!({ "label": "OpenAlex API key", "env": "OPENALEX_API_KEY", "set": true, "source": "keyring" }));
+        assert_eq!(vault.read_own(spec("openalex").unwrap()).unwrap().as_deref(), Some("s3cret-k"));
+        // a key the Python tools stored is found, and a clear removes it
+        vault.write_legacy(spec("crossref").unwrap(), "old-k").unwrap();
+        let (_, v) = send(&root, "GET", "/api/keys", None).await;
+        assert_eq!(v["crossref"]["set"], true);
+        assert!(!v.to_string().contains("s3cret-k") && !v.to_string().contains("old-k"));
         let (st, v) = send(&root, "DELETE", "/api/keys/crossref", None).await;
         assert_eq!(st, StatusCode::OK, "{v}");
-        assert_eq!(v["args"], json!(["clear", "crossref"]));
+        assert_eq!(v["set"], false);
+        assert_eq!(vault.read_legacy(spec("crossref").unwrap()).unwrap(), None);
         // unknown name, empty value, extra field
         let (st, _) = send(&root, "PUT", "/api/keys/mistral", Some(json!({ "value": "x" }))).await;
         assert_eq!(st, StatusCode::NOT_FOUND);
@@ -2624,41 +2644,36 @@ flash = \"only\"
         assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
         let (st, _) = send(&root, "PUT", "/api/keys/openalex", Some(json!({ "value": "x", "y": 1 }))).await;
         assert!(st.is_client_error());
-        // a failing script that echoes the value: the error text never holds it
-        std::fs::write(root.join("tools/base/apikeys.py"), "import sys\nprint('bad ' + sys.stdin.read(), file=sys.stderr)\nsys.exit(1)\n").unwrap();
-        let (st, v) = send(&root, "PUT", "/api/keys/openalex", Some(json!({ "value": "s3cret-k" }))).await;
+        // a refused value: the error text never holds it, and the stored key is kept
+        let (st, v) = send(&root, "PUT", "/api/keys/openalex", Some(json!({ "value": "s3cret k2" }))).await;
         assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
         let msg = v["error"].as_str().unwrap();
-        assert!(msg.contains("bad ***") && !msg.contains("s3cret-k"), "{msg}");
+        assert!(msg.contains("white space") && !msg.contains("s3cret"), "{msg}");
+        assert_eq!(vault.read_own(spec("openalex").unwrap()).unwrap().as_deref(), Some("s3cret-k"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]
-    async fn crossref_routes_run_crossref_py_and_save_the_contact_email() {
+    async fn crossref_routes_report_the_pool_and_save_the_contact_email() {
         let root = authors_fixture("api-crossref");
-        // a stand-in for crossref.py: it echoes its arguments and the Contact e-mail of the settings file
-        // they name (the real one would ask the keyring and, for `test`, the network)
-        std::fs::write(
-            root.join("tools/base/crossref.py"),
-            "import sys, json, tomllib, pathlib\nargs = sys.argv[1:]\n\
-             root = pathlib.Path(args[args.index('--root') + 1])\nmachine = args[args.index('--machine') + 1]\n\
-             p = root / 'env' / machine / 'settings.toml'\n\
-             mailto = tomllib.loads(p.read_text(encoding='utf-8')).get('crossref_mailto') if p.is_file() else None\n\
-             print(json.dumps({'args': args, 'mailto': mailto}))\n",
-        )
-        .unwrap();
         let (st, v) = send(&root, "GET", "/api/crossref", None).await;
         assert_eq!(st, StatusCode::OK, "{v}");
-        let root_arg = root.display().to_string();
-        assert_eq!(v["args"], json!(["status", "--json", "--root", root_arg, "--machine", TEST_MACHINE]));
-        assert!(v["mailto"].is_null());
+        assert_eq!(
+            v,
+            json!({ "mode": "public", "label": "Public", "mailto": null, "mailto_source": null, "mailto_env": "CROSSREF_MAILTO",
+                    "key_set": false, "key_source": null, "key_env": "CROSSREF_PLUS_TOKEN", "warnings": [] })
+        );
         // a malformed address is refused and nothing is written
         let (st, v) = send(&root, "PUT", "/api/crossref/mailto", Some(json!({ "value": "not an address" }))).await;
         assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
         assert!(!settings::path(&root, TEST_MACHINE).exists());
         let (st, v) = send(&root, "PUT", "/api/crossref/mailto", Some(json!({ "value": " me@example.org " }))).await;
         assert_eq!(st, StatusCode::OK, "{v}");
-        assert_eq!(v["mailto"], "me@example.org");
+        assert_eq!((v["mailto"].clone(), v["mode"].clone(), v["mailto_source"].clone()), (json!("me@example.org"), json!("polite"), json!("settings")));
+        // the connection test asks the pool of these settings (canned answers in tests)
+        let (st, v) = send(&root, "POST", "/api/crossref/test", None).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!((v["ok"].clone(), v["pool"].clone(), v["expected"].clone()), (json!(true), json!("polite-list"), json!("polite")));
         // the Settings form's save carries no crossref_mailto: the stored one is kept
         let (st, v) = send(&root, "PUT", "/api/settings", Some(json!({ "default_ocr_cap": 2 }))).await;
         assert_eq!(st, StatusCode::OK, "{v}");
@@ -2673,9 +2688,12 @@ flash = \"only\"
         assert!(v["mailto"].is_null());
         let s = settings::load(&root, TEST_MACHINE).unwrap();
         assert_eq!((s.crossref_mailto.as_deref(), s.default_ocr_cap), (None, Some(2)));
+        // with the Metadata Plus key the pool is plus
+        let (st, _) = send(&root, "PUT", "/api/keys/crossref", Some(json!({ "value": "k" }))).await;
+        assert_eq!(st, StatusCode::OK);
         let (st, v) = send(&root, "POST", "/api/crossref/test", None).await;
         assert_eq!(st, StatusCode::OK, "{v}");
-        assert_eq!(v["args"][0], "test");
+        assert_eq!((v["ok"].clone(), v["mode"].clone(), v["pool"].clone()), (json!(true), json!("plus"), json!("plus")));
         let (st, _) = send(&root, "PUT", "/api/crossref/mailto", Some(json!({ "value": "a@b.org", "x": 1 }))).await;
         assert!(st.is_client_error());
         let _ = std::fs::remove_dir_all(&root);
@@ -2739,20 +2757,19 @@ flash = \"only\"
     }
 
     #[tokio::test]
-    async fn openalex_test_runs_openalex_py_and_returns_its_json() {
+    async fn openalex_test_reports_whether_the_key_is_accepted() {
         let root = authors_fixture("api-openalex");
-        // a stand-in for openalex.py: it echoes its arguments (the real one asks the keyring and the network)
-        std::fs::write(
-            root.join("tools/base/openalex.py"),
-            "import sys, json
-print(json.dumps({'args': sys.argv[1:], 'ok': True, 'state': 'accepted'}))
-",
-        )
-        .unwrap();
         let (st, v) = send(&root, "POST", "/api/openalex/test", None).await;
         assert_eq!(st, StatusCode::OK, "{v}");
-        assert_eq!(v["args"], json!(["test", "--json"]));
-        assert_eq!(v["state"], "accepted");
+        assert_eq!((v["ok"].clone(), v["state"].clone(), v["key_set"].clone()), (json!(false), json!("no_key"), json!(false)));
+        assert_eq!((v["budget_usd"].clone(), v["remaining_usd"].clone()), (json!(0.1), json!(0.05)));
+        let (st, _) = send(&root, "PUT", "/api/keys/openalex", Some(json!({ "value": "s3cret-oa" }))).await;
+        assert_eq!(st, StatusCode::OK);
+        let (st, v) = send(&root, "POST", "/api/openalex/test", None).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!((v["ok"].clone(), v["state"].clone(), v["key_source"].clone()), (json!(true), json!("accepted"), json!("keyring")));
+        assert_eq!(v["message"], "OpenAlex accepted the API key (OS keyring): USD 0.5 of USD 1 left today, resets 2026-12-07T00:00:00Z");
+        assert!(!v.to_string().contains("s3cret-oa"));
         let _ = std::fs::remove_dir_all(&root);
     }
 

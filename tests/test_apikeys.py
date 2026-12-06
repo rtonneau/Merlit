@@ -1,7 +1,8 @@
-"""apikeys.py: API keys from the environment or the OS keyring, with a fake keyring (never the real one)."""
+"""apikeys.py: API keys from the environment or the OS keyring, with a fake keyring (never the real one).
+
+Only the read side is left in Python; `set`, `clear`, `status` and their tests moved to
+`literarthur apikeys` (crates/cli/tests/apikeys.rs, crates/cli/src/apikeys.rs)."""
 import importlib.util
-import io
-import json
 from pathlib import Path
 
 import pytest
@@ -64,63 +65,16 @@ def test_missing_or_failing_keyring_is_absent(monkeypatch, kr):
     assert apikeys.get("openalex") == ""
 
 
-def test_store_without_keyring_raises(monkeypatch, kr):
-    monkeypatch.setattr(apikeys, "_keyring", lambda: None)
-    with pytest.raises(apikeys.ApiKeyError, match="keyring"):
-        apikeys.store("openalex", "abc")
+def test_the_rust_entry_comes_before_the_python_one(kr):
+    kr.store[("literarthur-openalex", "api_key")] = " from-rust "
+    kr.store[("openalex", "api_key")] = "from-python"
+    assert apikeys.lookup("openalex") == ("from-rust", "keyring")
+    del kr.store[("literarthur-openalex", "api_key")]
+    assert apikeys.lookup("openalex") == ("from-python", "keyring")
+    kr.store[("literarthur-crossref", "api_key")] = "rust-only"
+    assert apikeys.get("crossref") == "rust-only"
 
 
-def test_status_never_holds_a_value(kr):
-    kr.store[("openalex", "api_key")] = "secret-value-123"
-    st = apikeys.status()
-    assert set(st) == {"openalex", "crossref"}
-    assert st["openalex"] == {"label": "OpenAlex API key", "env": "OPENALEX_API_KEY", "set": True, "source": "keyring"}
-    assert st["crossref"]["set"] is False and st["crossref"]["source"] is None
-    assert "secret-value-123" not in json.dumps(st)
-
-
-def test_store_and_clear(kr):
-    apikeys.store("openalex", " abc \n")
-    assert kr.store[("openalex", "api_key")] == "abc"
-    apikeys.clear("openalex")
-    assert ("openalex", "api_key") not in kr.store
-    apikeys.clear("openalex")  # clearing an absent key is fine
-
-
-@pytest.mark.parametrize("name,value,match", [("nope", "x", "unknown"), ("openalex", "  ", "empty"),
-                                              ("openalex", "a b", "white space")])
-def test_store_refuses(kr, name, value, match):
-    with pytest.raises(apikeys.ApiKeyError, match=match):
-        apikeys.store(name, value)
-
-
-def test_redact(kr, monkeypatch):
-    kr.store[("openalex", "api_key")] = "oakey"
-    monkeypatch.setenv("CROSSREF_PLUS_TOKEN", "crtok")
-    text = "https://x/?api_key=oakey and Bearer crtok and extra"
-    assert apikeys.redact(text, extra=["extra"]) == "https://x/?api_key=*** and Bearer *** and ***"
-
-
-def test_cli_set_reads_stdin_and_prints_status(kr, capsys):
-    assert apikeys.main(["set", "crossref"], stdin=io.StringIO("tok-1\n")) == 0
-    assert kr.store[("crossref", "api_key")] == "tok-1"
-    out = capsys.readouterr().out
-    assert json.loads(out) == {"label": "Crossref Metadata Plus API key", "env": "CROSSREF_PLUS_TOKEN", "set": True,
-                               "source": "keyring"}
-    assert "tok-1" not in out
-
-
-def test_cli_status_json_and_clear(kr, capsys):
-    kr.store[("openalex", "api_key")] = "k"
-    assert apikeys.main(["status", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["openalex"]["set"] is True
-    assert apikeys.main(["clear", "openalex"]) == 0
-    assert json.loads(capsys.readouterr().out)["set"] is False
-
-
-def test_cli_errors(kr, capsys):
-    assert apikeys.main(["set", "openalex"], stdin=io.StringIO("")) == 1
-    assert "empty" in capsys.readouterr().err
-    with pytest.raises(SystemExit) as e:
-        apikeys.main(["set", "nope"])
-    assert e.value.code == 2
+def test_an_unknown_name_raises(kr):
+    with pytest.raises(apikeys.ApiKeyError, match="unknown"):
+        apikeys.get("nope")

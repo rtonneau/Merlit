@@ -234,35 +234,38 @@ The Settings view's second card, **External services**, holds what the Authors v
 ingestion send to OpenAlex and Crossref, all of it optional.
 
 API keys: the OpenAlex API key and the Crossref Metadata Plus API key. They are kept in the OS keyring by
-`tools/base/apikeys.py`, never in `settings.toml`, which is tracked (ADR 0005). The `OPENALEX_API_KEY` or
+the code behind `literarthur apikeys` (`literarthur_cli::apikeys`, in-process), never in `settings.toml`, which is
+tracked (ADR 0005). A key the former `tools/base/apikeys.py` stored is still read, and clearing a key removes that
+entry too. The `OPENALEX_API_KEY` or
 `CROSSREF_PLUS_TOKEN` environment variable overrides the keyring, and a key that comes from one is shown read-only.
-The server runs `apikeys.py` and never returns a key value. A value goes to the script on stdin, never on its
-command line, and error texts are redacted.
+The server never returns a key value, and error texts are redacted.
 
 - `GET /api/keys`: `{name: {label, env, set, source}}` for `openalex` and `crossref` (`source` is `env`, `keyring` or null).
-- `PUT /api/keys/{name}` with `{"value": "..."}`: stores the key and returns its status. An empty value is 422 and an
-  unknown name is 404.
+- `PUT /api/keys/{name}` with `{"value": "..."}`: stores the key and returns its status. An empty value is 422, a value with white space is
+  500 (the message never holds it) and an unknown name is 404.
 - `DELETE /api/keys/{name}`: removes the key from the keyring and returns its status.
 
-Crossref: every Crossref request of the base goes through `tools/base/crossref.py`, which picks the pool from what is
+Crossref: every Crossref request of the base goes through the shared client (`literarthur crossref`; the Python
+tools that still ask Crossref use `tools/base/crossref.py`, with the same rules and cache), which picks the pool from what is
 set. With the Metadata Plus key it uses **Metadata Plus** (paid). Otherwise, with a Contact e-mail, it uses **Polite**,
 which is free and needs no account. With neither it uses **Public**. All three serve the same metadata. The Contact
 e-mail is `crossref_mailto` in the machine settings (ADR 0006: tracked, not a secret); the `CROSSREF_MAILTO`
 environment variable overrides it and is then shown read-only. The card shows the pool in use, the e-mail, the Plus
-key control and a **Test connection** button. The routes run `crossref.py --json --root <root> --machine <machine>`,
-so the script reads the settings file this server edits; no response holds the key.
+key control and a **Test connection** button. The routes call the code behind
+`literarthur crossref --root <root> ... --machine <machine>` in-process, so it reads the settings file this server
+edits; no response holds the key.
 
-- `GET /api/crossref`: `crossref.py status`, i.e. `{mode, label, mailto, mailto_source, mailto_env, key_set,
+- `GET /api/crossref`: `literarthur crossref status --json`, i.e. `{mode, label, mailto, mailto_source, mailto_env, key_set,
   key_source, key_env, warnings}` (`mode` is `plus`, `polite` or `public`; `mailto_source` is `env`, `settings` or null).
 - `PUT /api/crossref/mailto` with `{"value": "..."}`: saves the Contact e-mail (an empty value removes it) and returns
   the new status. An address not shaped `local@domain.tld` is 422 and nothing is written.
-- `POST /api/crossref/test`: `crossref.py test`. It sends one uncached request and returns `{mode, expected, pool, ok,
+- `POST /api/crossref/test`: `literarthur crossref test --json`. It sends one uncached request and returns `{mode, expected, pool, ok,
   status, rate_limit, interval, concurrency, key_rejected, message}`, where `pool` is Crossref's `x-api-pool` header and
   `ok` means its leading word is the expected pool.
 
 The **Test connection** button also tests OpenAlex, and shows one result line per service:
 
-- `POST /api/openalex/test`: `openalex.py test --json`. It sends one uncached request and returns `{ok, state, key_set,
+- `POST /api/openalex/test`: `literarthur openalex test --json`. It sends one uncached request and returns `{ok, state, key_set,
   key_source, status, budget_usd, remaining_usd, resets_at, message}`. With a key it asks `/rate-limit`: `state` is
   `accepted` (200, with the key's daily budget) or `rejected` (401). Without one it asks `/works` unauthenticated:
   `no_key`, with the free budget OpenAlex shares among the clients of this IP address. Anything else is `failed`. `ok`

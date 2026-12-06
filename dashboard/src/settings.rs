@@ -60,6 +60,78 @@ pub fn validate(s: &Settings) -> Vec<(&'static str, String)> {
     out
 }
 
+// ---- External services (Settings view): API keys, Crossref, OpenAlex (`literarthur_cli`) ----
+
+/// A transport for one request handler. The reqwest client is built and dropped in the blocking
+/// thread that uses it (a blocking client must not be dropped inside the async runtime).
+pub type NetFactory = fn() -> std::sync::Arc<dyn literarthur_cli::net::Transport>;
+
+/// The API keys the server reads and writes: the OS keyring and the process environment.
+#[cfg(not(test))]
+pub fn keys(_root: &Path) -> literarthur_cli::apikeys::Keys {
+    literarthur_cli::apikeys::Keys::system()
+}
+
+/// In tests: a keyring file under the root and no environment, so no test touches the real keyring
+/// or reads the developer's keys.
+#[cfg(test)]
+pub fn keys(root: &Path) -> literarthur_cli::apikeys::Keys {
+    let vault = literarthur_cli::apikeys::FileVault::new(root.join(".scratch").join("test-keyring.json"));
+    literarthur_cli::apikeys::Keys::new(std::sync::Arc::new(vault), std::sync::Arc::new(|_| None))
+}
+
+#[cfg(not(test))]
+fn https() -> std::sync::Arc<dyn literarthur_cli::net::Transport> {
+    std::sync::Arc::new(literarthur_cli::net::Https::new())
+}
+
+/// The network of this build: HTTPS, or in tests canned answers (never the network).
+#[cfg(not(test))]
+pub const NET: NetFactory = https;
+#[cfg(test)]
+pub const NET: NetFactory = test_net::factory;
+
+#[cfg(test)]
+pub mod test_net {
+    use literarthur_cli::net::{Request, Response, Transport};
+    use std::sync::Arc;
+
+    /// Crossref's `/works?rows=0` answers from the pool the request asks for (plus with the key
+    /// header, polite with a mailto, else public); OpenAlex answers a key with its budget and an
+    /// unauthenticated request with the shared one.
+    pub struct Canned;
+
+    pub fn factory() -> Arc<dyn Transport> {
+        Arc::new(Canned)
+    }
+
+    impl Transport for Canned {
+        fn get(&self, request: &Request, _timeout: std::time::Duration) -> Result<Response, String> {
+            let header = |k: &str, v: &str| (k.to_string(), v.to_string());
+            let url = &request.url;
+            let ok = |headers: Vec<(String, String)>, body: &str| Response { status: 200, reason: "OK".into(), headers, body: body.into() };
+            if url.starts_with("https://api.crossref.org/works?rows=0") {
+                let pool = if request.headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("crossref-api-key")) {
+                    "plus"
+                } else if url.contains("mailto=") {
+                    "polite-list"
+                } else {
+                    "public-list"
+                };
+                return Ok(ok(vec![header("x-api-pool", pool)], "{}"));
+            }
+            if url.starts_with("https://api.openalex.org/rate-limit?api_key=") {
+                let body = r#"{"rate_limit": {"daily_budget_usd": 1, "daily_remaining_usd": 0.5, "resets_at": "2026-12-07T00:00:00Z"}}"#;
+                return Ok(ok(vec![], body));
+            }
+            if url.starts_with("https://api.openalex.org/works?") {
+                return Ok(ok(vec![header("X-RateLimit-Limit-USD", "0.1"), header("X-RateLimit-Remaining-USD", "0.05")], "{}"));
+            }
+            Err(format!("no canned answer for {url}"))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

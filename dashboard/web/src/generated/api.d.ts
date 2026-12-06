@@ -501,7 +501,7 @@ export interface Settings {
     last_viewer?: string;
     /**
      * The Contact e-mail sent to Crossref as `mailto` for its free Polite pool (ADR 0006); not a secret.
-     * `CROSSREF_MAILTO` overrides it (read by tools/base/crossref.py).
+     * `CROSSREF_MAILTO` overrides it (read by `literarthur crossref` and tools/base/crossref.py).
      */
     crossref_mailto?: string;
 }

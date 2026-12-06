@@ -1,4 +1,7 @@
-"""crossref.py: the shared Crossref client, with a fake opener, clock and keyring (never the network or the real keyring)."""
+"""crossref.py: the shared Crossref client, with a fake opener, clock and keyring (never the network or the real keyring).
+
+The connection test (`Client.test`), the status data and the CLI moved to `literarthur crossref`; their
+tests are in crates/cli/tests/crossref.rs."""
 import email.message
 import importlib.util
 import io
@@ -137,11 +140,7 @@ def make(root, opener, clock=None, cache=True, warnings=None):
 
 def test_public_when_nothing_is_set(root):
     a = crossref.access(root, warn=pytest.fail)
-    assert a.mode == "public"
-    st = a.status()
-    assert st["mode"] == "public" and st["label"] == "Public"
-    assert st["mailto"] is None and st["key_set"] is False and st["key_source"] is None
-    assert st["mailto_env"] == "CROSSREF_MAILTO" and st["key_env"] == "CROSSREF_PLUS_TOKEN"
+    assert (a.mode, a.mailto, a.mailto_source, a.key_source, a.warnings) == ("public", "", None, None, [])
 
 
 def test_polite_from_the_machine_settings(root):
@@ -185,7 +184,7 @@ def test_a_malformed_mailto_is_ignored_with_one_warning(root, monkeypatch, where
     a = crossref.access(root, warn=warnings.append)
     assert a.mode == "public" and a.mailto == ""
     assert len(warnings) == 1 and bad not in warnings[0]
-    assert a.status()["warnings"] == warnings
+    assert a.warnings == warnings
 
 
 def test_a_malformed_env_mailto_falls_back_to_the_settings(root, monkeypatch):
@@ -196,10 +195,15 @@ def test_a_malformed_env_mailto_falls_back_to_the_settings(root, monkeypatch):
     assert (a.mailto, a.mailto_source) == ("file@example.org", "settings") and len(warnings) == 1
 
 
-def test_status_and_repr_never_hold_the_key(root, isolated):
+def test_repr_never_holds_the_key(root, isolated):
     isolated.store[("crossref", "api_key")] = "secret-key-123"
     a = crossref.access(root)
-    assert "secret-key-123" not in json.dumps(a.status()) and "secret-key-123" not in repr(a)
+    assert "secret-key-123" not in repr(a) and a.mode == "plus"
+
+
+def test_the_rust_keyring_entry_gives_plus(root, isolated):
+    isolated.store[("literarthur-crossref", "api_key")] = "rust-key"
+    assert crossref.access(root).key_source == "keyring" and crossref.access(root).mode == "plus"
 
 
 # ---- requests -----------------------------------------------------------------
@@ -374,14 +378,6 @@ def test_accept_is_part_of_the_cache_key(root):
     assert opener.requests[1]["url"].endswith("/works/10.1000/xyz(1)/transform/application/x-bibtex")
 
 
-def test_the_connection_test_never_uses_the_cache(root):
-    opener = Opener(Response("{}", {"x-api-pool": "public-list"}), Response("{}", {"x-api-pool": "public-list"}))
-    c = make(root, opener)
-    c.test()
-    c.test()
-    assert len(opener.requests) == 2 and not (root / ".scratch").exists()
-
-
 # ---- redaction ----------------------------------------------------------------
 
 def test_errors_never_hold_the_key_or_the_mailto(root, isolated):
@@ -397,145 +393,6 @@ def test_errors_never_hold_the_key_or_the_mailto(root, isolated):
     with pytest.raises(crossref.CrossrefError) as e:
         c.search("t")
     assert "mailto" not in str(e.value) and "query.bibliographic=t" in str(e.value)
-
-
-# ---- the connection test ------------------------------------------------------
-
-def test_the_connection_test_reports_the_pool(root):
-    set_mailto(root, "me@example.org")
-    hdrs = {"x-api-pool": "polite-list", "x-rate-limit-limit": "3", "x-rate-limit-interval": "1s",
-            "x-concurrency-limit": "3"}
-    opener = Opener(Response('{"message": {"total-results": 1}}', hdrs))
-    r = make(root, opener).test()
-    assert r["ok"] and r["mode"] == "polite" and r["pool"] == "polite-list" and r["status"] == 200
-    assert (r["rate_limit"], r["interval"], r["concurrency"]) == ("3", "1s", "3")
-    assert opener.requests[0]["url"] == "https://api.crossref.org/works?rows=0&mailto=me%40example.org"
-
-
-def test_the_connection_test_flags_another_pool(root):
-    set_mailto(root, "me@example.org")
-    r = make(root, Opener(Response("{}", {"x-api-pool": "public-list"}))).test()
-    assert not r["ok"] and "Expected the Polite pool" in r["message"]
-
-
-def test_the_connection_test_reports_a_rejected_key(root, isolated):
-    isolated.store[("crossref", "api_key")] = "bad-key"
-    opener = Opener(http_error(401))
-    r = make(root, opener).test()
-    assert r["key_rejected"] and not r["ok"] and r["status"] == 401 and r["mode"] == "plus"
-    assert "rejected" in r["message"] and "Public" in r["message"] and "bad-key" not in json.dumps(r)
-    assert len(opener.requests) == 1
-
-
-def test_the_connection_test_does_not_retry(root):
-    opener = Opener(http_error(429, {"x-api-pool": "public-list"}))
-    r = make(root, opener).test()
-    assert r["status"] == 429 and not r["ok"] and r["pool"] == "public-list" and len(opener.requests) == 1
-
-
-def test_plus_matches_the_plus_pool(root, isolated):
-    isolated.store[("crossref", "api_key")] = "k"
-    assert make(root, Opener(Response("{}", {"x-api-pool": "plus"}))).test()["ok"]
-
-
-# ---- CLI ----------------------------------------------------------------------
-
-def run_cli(root, args, *answers, capsys):
-    opener = Opener(*answers)
-    made = {}
-
-    def factory(r, cache):
-        made["cache"] = cache
-        return make(r, opener, cache=cache)
-
-    code = crossref.main(args + ["--root", str(root)], client_factory=factory)
-    out, err = capsys.readouterr()
-    return code, out, err, made
-
-
-def test_cli_status_json(root, capsys):
-    set_mailto(root, "me@example.org")
-    code, out, _, _ = run_cli(root, ["status", "--json"], capsys=capsys)
-    st = json.loads(out)
-    assert code == 0 and st["mode"] == "polite" and st["mailto_source"] == "settings"
-
-
-def test_cli_machine_names_the_settings_file(root, capsys):
-    d = root / "env" / "OTHER-PC"
-    d.mkdir(parents=True)
-    (d / "settings.toml").write_text('crossref_mailto = "other@example.org"\n', encoding="utf-8")
-    code, out, _, _ = run_cli(root, ["status", "--json", "--machine", "OTHER-PC"], capsys=capsys)
-    assert code == 0 and json.loads(out)["mailto"] == "other@example.org"
-    code, out, _, _ = run_cli(root, ["status", "--json"], capsys=capsys)  # this computer (TESTPC): none
-    assert json.loads(out)["mailto"] is None
-
-
-def test_cli_status_text_without_anything(root, capsys):
-    code, out, _, _ = run_cli(root, ["status"], capsys=capsys)
-    assert code == 0 and "Crossref pool: Public" in out and "not set" in out
-
-
-def test_cli_work_is_trimmed_unless_full(root, capsys):
-    code, out, _, made = run_cli(root, ["work", "https://doi.org/" + DOI], Response(work_doc()), capsys=capsys)
-    w = json.loads(out)
-    assert code == 0 and made["cache"] is True
-    assert w == {"DOI": DOI, "title": "A title",
-                 "authors": [{"family": "Cui", "given": "J.", "ORCID": "0000-0002-1825-0097"}], "year": 2020,
-                 "container": "J. Test", "volume": "12", "issue": "3", "page": "1-9", "publisher": "Pub",
-                 "URL": f"https://doi.org/{DOI}", "type": "journal-article"}
-    code, out, _, made = run_cli(root, ["work", DOI, "--full", "--no-cache"], Response(work_doc()), capsys=capsys)
-    assert code == 0 and made["cache"] is False and len(json.loads(out)["reference"]) == 50
-
-
-def test_cli_search_lists_candidates(root, capsys):
-    items = {"message": {"items": [{"DOI": "10.1/a", "title": ["Alpha"], "issued": {"date-parts": [[2021]]},
-                                    "author": [{"family": "B", "sequence": "additional"},
-                                               {"family": "A", "sequence": "first"}],
-                                    "container-title": ["J."]}]}}
-    code, out, _, _ = run_cli(root, ["search", "Alpha", "--rows", "1"], Response(json.dumps(items)), capsys=capsys)
-    assert code == 0
-    assert json.loads(out) == [{"DOI": "10.1/a", "title": "Alpha", "year": 2021, "first_author": "A",
-                                "container": "J."}]
-
-
-def test_cli_search_selects_fields(root, capsys):
-    opener = Opener(Response(json.dumps({"message": {"items": []}})))
-    crossref.main(["search", "x", "--root", str(root)], client_factory=lambda r, cache: make(r, opener, cache=cache))
-    capsys.readouterr()
-    assert "select=DOI%2Ctitle%2Cissued%2Cauthor%2Ccontainer-title" in opener.requests[0]["url"]
-    assert "rows=3" in opener.requests[0]["url"]
-
-
-def test_cli_bibtex(root, capsys):
-    code, out, _, _ = run_cli(root, ["bibtex", DOI], Response(" @article{k,\n title={T}}\n"), capsys=capsys)
-    assert code == 0 and out == "@article{k,\n title={T}}\n"
-
-
-def test_cli_not_found_exits_3(root, capsys):
-    code, _, err, _ = run_cli(root, ["bibtex", DOI], http_error(404), capsys=capsys)
-    assert code == crossref.EXIT_NOT_FOUND == 3 and "doi.org" in err
-
-
-def test_cli_error_exits_1_and_is_redacted(root, isolated, capsys):
-    isolated.store[("crossref", "api_key")] = "cli-secret"
-    code, out, err, _ = run_cli(root, ["work", DOI], urllib.error.URLError("cli-secret down"), capsys=capsys)
-    assert code == 1 and "cli-secret" not in out + err and "error:" in err
-
-
-def test_cli_test_json_always_prints_and_exits_0(root, capsys):
-    code, out, _, _ = run_cli(root, ["test", "--json"], http_error(500), capsys=capsys)
-    assert code == 0 and json.loads(out)["ok"] is False
-    code, out, _, _ = run_cli(root, ["test"], http_error(500), capsys=capsys)
-    assert code == 1 and out.startswith("FAILED")
-
-
-def test_cli_usage_errors_exit_2(root, capsys):
-    with pytest.raises(SystemExit) as e:
-        crossref.main(["search", "x", "--rows", "0", "--root", str(root)])
-    assert e.value.code == 2
-    with pytest.raises(SystemExit) as e:
-        crossref.main(["nope"])
-    assert e.value.code == 2
 
 
 def test_clean_doi():

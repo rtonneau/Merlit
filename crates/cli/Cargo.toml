@@ -27,6 +27,11 @@ wasm-bindgen = { version = "0.2.130", optional = true }
 hayro = "0.9.0"
 sha2 = "0.11"
 serde_json = "1"
+# `apikeys`, `crossref`, `openalex`: the OS keyring (Windows Credential Manager, macOS Keychain,
+# Linux keyutils) and blocking HTTPS with rustls. Only these modules touch the network.
+keyring = { version = "3", features = ["windows-native", "apple-native", "linux-native"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "rustls-tls-native-roots"] }
+rpassword = "7"
 
 [features]
 ts = ["dep:tsify", "dep:wasm-bindgen"]
