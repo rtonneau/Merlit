@@ -1,3 +1,6 @@
+"""build.py `index_text` / `bib_text`, the library check.py compares INDEX.md and library.bib with (until
+ticket 22). The command is `literarthur build index|bib` (crates/cli/tests/build_bib_index.rs ports every
+case here, plus --card-wins)."""
 import importlib.util
 import shutil
 from pathlib import Path
@@ -76,58 +79,6 @@ def test_bib_keeps_fields_the_card_lacks(root):
     assert fields["volume"] == "{7}" and fields["pages"] == "{1--9}" and fields["month"] == "Nov"
     assert fields["author"] == "{Testauthor, Anna and Example, Bob}"  # full names kept
     assert fields["doi"] == "{10.0000/FIXTURE.2099.001}"  # same DOI up to case: untouched
-
-
-BIB_WITH_FULL_NAMES = (
-    "@article{Testauthor_2099, title={A synthetic paper for testing the base check},\n"
-    " author={Testauthor, Anna and Example, Bob}, journal={Journal of Fixtures}, year={2099},\n"
-    " volume={7}, pages={1--9}, doi={10.0000/fixture.2099.001} }\n")
-
-
-def test_card_wins_overrides_only_the_named_fields(root):
-    (root / "library.bib").write_text(BIB_WITH_FULL_NAMES, encoding="utf-8")
-    card = root / PAPER / "card.md"
-    text = card.read_text(encoding="utf-8")
-    card.write_text(text.replace('journal: "Journal of Fixtures"', 'journal: "J. Fixt."')
-                    .replace("type: article\n", "type: article\nvolume: 8\npages: \"2--3\"\n"),
-                    encoding="utf-8")
-    plain = dict(build.parse_bib(build.bib_text(root))["Testauthor_2099"][1])
-    assert plain["journal"] == "{Journal of Fixtures}" and plain["volume"] == "{7}"  # bib kept
-    fields = dict(build.parse_bib(build.bib_text(root, ("Testauthor_2099", ["journal", "volume"])))
-                  ["Testauthor_2099"][1])
-    assert fields["journal"] == "{J. Fixt.}" and fields["volume"] == "{8}"
-    assert fields["pages"] == "{1--9}"  # not named: kept
-    assert fields["author"] == "{Testauthor, Anna and Example, Bob}"
-
-
-def test_card_wins_author_and_empty_field(root):
-    (root / "library.bib").write_text(BIB_WITH_FULL_NAMES, encoding="utf-8")
-    fields = dict(build.parse_bib(build.bib_text(root, ("Testauthor_2099", ["author", "pages"])))
-                  ["Testauthor_2099"][1])
-    assert fields["author"] == "{Testauthor A. and Example B.}"
-    assert "pages" not in fields  # the card has no pages: removed
-
-
-def test_card_wins_without_option_is_unchanged(root):
-    (root / "library.bib").write_text(BIB_WITH_FULL_NAMES, encoding="utf-8")
-    assert build.bib_text(root, None) == build.bib_text(root)
-
-
-@pytest.mark.parametrize("wins", [("Nobody_2000", ["journal"]), ("Testauthor_2099", ["month"]),
-                                  ("Testauthor_2099", [])])
-def test_card_wins_refuses_bad_key_or_field(root, wins):
-    with pytest.raises(ValueError):
-        build.bib_text(root, wins)
-
-
-def test_card_wins_cli(root):
-    (root / "library.bib").write_text(BIB_WITH_FULL_NAMES, encoding="utf-8")
-    assert build.main(["build.py", "bib", "--card-wins", "Testauthor_2099", "author", str(root)]) == 0
-    assert "Testauthor A. and Example B." in (root / "library.bib").read_text(encoding="utf-8")
-    before = (root / "library.bib").read_bytes()
-    assert build.main(["build.py", "bib", "--card-wins", "Testauthor_2099", "month", str(root)]) == 2
-    assert build.main(["build.py", "bib", "--card-wins", "Testauthor_2099"]) == 2
-    assert (root / "library.bib").read_bytes() == before
 
 
 def test_new_entry_takes_optional_card_fields(root):

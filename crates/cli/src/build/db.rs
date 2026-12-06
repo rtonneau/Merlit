@@ -49,20 +49,6 @@ pub fn records_docs(root: &Path) -> (Vec<(String, Doc)>, Vec<String>) {
     (docs, errors)
 }
 
-/// authors.py `load`: the entries of `root/authors.toml` (none when it is missing), or the error,
-/// `<path>: ...`.
-fn author_details(root: &Path) -> Result<std::collections::BTreeMap<String, authors::Entry>, String> {
-    let path = root.join(authors::FILE);
-    if !path.is_file() {
-        return Ok(Default::default());
-    }
-    let parsed = std::fs::read(&path)
-        .map_err(|e| e.to_string())
-        .and_then(|b| String::from_utf8(b).map_err(|e| format!("not valid TOML ({e})")))
-        .and_then(|t| authors::parse(&t));
-    parsed.map_err(|e| format!("{}: {e}", path.display()))
-}
-
 fn sql_value(c: &Cell) -> SqlValue {
     match c {
         Cell::Null => SqlValue::Null,
@@ -149,7 +135,7 @@ pub fn sqlite_dump(data: &[u8]) -> Result<String, String> {
 /// errors, then an authors.toml error).
 pub fn build(root: &Path) -> Result<Database, Vec<String>> {
     let (docs, mut errors) = records_docs(root);
-    let details = author_details(root).unwrap_or_else(|e| {
+    let details = crate::authors::read_details(root, false).unwrap_or_else(|e| {
         errors.push(e);
         Default::default()
     });

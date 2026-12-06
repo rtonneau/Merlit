@@ -248,13 +248,13 @@ paper that lacks a `records.yaml` (`tasks/README.md`, "Backfilling records").
 to them by hand. From the knowledge-base root:
 
 ```
-python tools/base/build.py index
-python tools/base/build.py bib
+literarthur build index
+literarthur build bib
 literarthur build db
 python tools/base/check.py
 ```
 
-`build.py bib` writes a new paper's entry from its card (title, authors,
+`literarthur build bib` writes a new paper's entry from its card (title, authors,
 journal, year, doi and the optional volume, number, pages, publisher, url) and
 keeps the fields already in `library.bib` that cards lack. Fix every error the check reports (a card
 missing a section, a tag not in the `AGENTS.md` list, a `.lite.md` without page

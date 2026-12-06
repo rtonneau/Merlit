@@ -1531,7 +1531,10 @@ mod tests {
     async fn a_failed_action_changes_nothing_and_says_why() {
         let bed = bed("failed", LONG);
         let tab = open_tab(&bed.app, 1).await;
-        fs::write(bed.root.join("tools/base/build.py"), "import sys\nprint('the rebuild broke')\nsys.exit(1)\n").unwrap();
+        crate::cardmeta::stub_build(&bed.root, |_, _, out| {
+            let _ = writeln!(out, "the rebuild broke");
+            1
+        });
         let before = snapshot(&bed.root);
         let asked = ask_ok(&bed, json!({ "action": "tag_rename", "tag": "pfas", "name": "pfoa" })).await;
         let (st, v) = send(&bed.app, answer_(asked["id"].as_str().unwrap(), "accept", json!({ "tab": tab.id }))).await;
@@ -1548,12 +1551,7 @@ mod tests {
     async fn an_accepted_request_ends_also_when_the_tab_stops_waiting_or_pauses() {
         let bed = bed("left", LONG);
         let tab = open_tab(&bed.app, 1).await;
-        fs::write(
-            bed.root.join("tools/base/build.py"),
-            "import pathlib, time\nhere = pathlib.Path(__file__).parent\n(here / 'started').write_text('x')\n\
-             end = time.time() + 30\nwhile not (here / 'go').exists() and time.time() < end:\n    time.sleep(0.02)\n",
-        )
-        .unwrap();
+        crate::cardmeta::stub_build(&bed.root, crate::link::tests::waiting_build);
         let asked = ask_ok(&bed, json!({ "action": "tag_remove", "tag": "spare" })).await;
         let id = asked["id"].as_str().unwrap().to_string();
         let request = waiting(&bed.app, answer_(&id, "accept", json!({ "tab": tab.id })));

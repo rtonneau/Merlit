@@ -11,7 +11,7 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 use literarthur_cli::apikeys::{self, Keys};
-use literarthur_cli::{build, crossref, dedup, digitise, find_root, flatten, hooks, issue, net, openalex, page, review, settings};
+use literarthur_cli::{authors, build, crossref, dedup, digitise, find_root, flatten, hooks, issue, net, openalex, page, review, settings};
 
 #[derive(Parser)]
 #[command(name = "literarthur", version, about = "The LiterArthur knowledge-base tool")]
@@ -83,10 +83,15 @@ enum Command {
         /// The paper folder under papers/
         folder: String,
     },
-    /// Files generated from the papers: the records database, records.yaml schema upgrades
+    /// Files generated from the papers: INDEX.md, library.bib, the records database, records.yaml schema upgrades
     Build {
         #[command(subcommand)]
         action: BuildCommand,
+    },
+    /// Author details (authors.toml): proposals from OpenAlex and Crossref, the canonical layout, the checks
+    Authors {
+        #[command(subcommand)]
+        action: AuthorsCommand,
     },
     /// Install the git pre-commit hook that runs the base check
     InstallHooks {
@@ -143,6 +148,14 @@ struct DigitiseArgs {
 
 #[derive(Subcommand)]
 enum BuildCommand {
+    /// Write INDEX.md from the cards
+    Index,
+    /// Write library.bib from the cards, keeping the fields of the current file the cards lack
+    Bib {
+        /// For one paper, let its card's value win over library.bib for these fields (comma-separated)
+        #[arg(long, num_args = 2, value_names = ["KEY", "FIELDS"], action = clap::ArgAction::Set)]
+        card_wins: Option<Vec<String>>,
+    },
     /// Write records.sqlite and records.sql from every records.yaml, the cards' authors and authors.toml
     Db,
     /// Upgrade every records.yaml to the current schema (rewritten canonically: comments are lost)
@@ -291,6 +304,25 @@ enum CrossrefCommand {
         #[command(flatten)]
         opts: CrossrefOpts,
     },
+}
+
+#[derive(Subcommand)]
+enum AuthorsCommand {
+    /// Propose ORCIDs, affiliations and full names from OpenAlex and Crossref; writes nothing
+    Fetch {
+        /// Only this card author name
+        #[arg(long)]
+        author: Option<String>,
+        #[arg(long)]
+        json: bool,
+        /// Do not read or write the Crossref response cache
+        #[arg(long)]
+        no_cache: bool,
+    },
+    /// Rewrite authors.toml in its canonical layout
+    Dump,
+    /// Check authors.toml (exit 1 on an error)
+    Validate,
 }
 
 #[derive(Subcommand)]
@@ -499,6 +531,20 @@ fn run_crossref(cli: &Cli, action: &CrossrefCommand) -> Result<u8, Failure> {
     Ok(crossref::run(&command, &ctx, &mut std::io::stdout().lock(), &mut std::io::stderr().lock()))
 }
 
+/// `authors fetch|dump|validate`, printing as authors.py did (exit 1 on a malformed authors.toml).
+fn run_authors(root: PathBuf, action: &AuthorsCommand) -> u8 {
+    let out = &mut std::io::stdout().lock();
+    match action {
+        AuthorsCommand::Fetch { author, json, no_cache } => {
+            let ctx = crossref::Context::system(root.clone(), settings::machine_name(), !no_cache);
+            let openalex_root = net::api_root(openalex::API_ENV, openalex::API_ROOT);
+            authors::run_fetch(&root, author.as_deref(), *json, &ctx, &openalex_root, out, &mut std::io::stderr().lock())
+        }
+        AuthorsCommand::Dump => authors::run_dump(&root, out),
+        AuthorsCommand::Validate => authors::run_validate(&root, out),
+    }
+}
+
 fn run(cli: &Cli) -> Result<(), Failure> {
     // `flatten` and the stdin-driven `dedup` checks need no `papers/` folder.
     match &cli.command {
@@ -564,6 +610,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         | Command::Crossref { .. }
         | Command::Openalex { .. }
         | Command::Build { .. }
+        | Command::Authors { .. }
         | Command::Digitise(_)
         | Command::DigitiseCheck { .. } => {
             unreachable!("handled in main")
@@ -581,6 +628,11 @@ fn main() -> ExitCode {
         Command::Build { action } => Some(root_of(&cli).map_err(Failure::from).map(|root| {
             let out = &mut std::io::stdout().lock();
             match action {
+                BuildCommand::Index => build::index::run(&root, out, &mut std::io::stderr().lock()),
+                BuildCommand::Bib { card_wins } => {
+                    let wins = card_wins.as_ref().map(|v| (v[0].as_str(), build::bib::split_fields(&v[1])));
+                    build::bib::run(&root, wins.as_ref().map(|(k, f)| (*k, f.as_slice())), out, &mut std::io::stderr().lock())
+                }
                 BuildCommand::Db => build::db::run(&root, out),
                 BuildCommand::Migrate => build::migrate::run(&root, literarthur_core::records::MIGRATIONS, literarthur_core::records::SCHEMA_VERSION, out),
             }
@@ -591,6 +643,7 @@ fn main() -> ExitCode {
             errors.iter().for_each(|e| println!("{e}"));
             u8::from(!errors.is_empty())
         })),
+        Command::Authors { action } => Some(root_of(&cli).map_err(Failure::from).map(|root| run_authors(root, action))),
         Command::Apikeys { action } => Some(Ok(run_apikeys(action))),
         Command::Crossref { action } => Some(run_crossref(&cli, action)),
         Command::Openalex { action: OpenalexCommand::Test { json } } => {

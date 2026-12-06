@@ -1,16 +1,49 @@
-//! `literarthur build`: the files of the base generated from the papers. `db` writes the records
-//! database (`records.sql`, `records.sqlite`) and `migrate` upgrades the `records.yaml` files to the
-//! current schema. They port `tools/base/build.py db` and `migrate`; `index`, `bib` and `lite` are
-//! still `python tools/base/build.py` until their own tickets.
+//! `literarthur build`: the files of the base generated from the papers. `index` writes `INDEX.md`
+//! and `bib` writes `library.bib` from the cards; `db` writes the records database (`records.sql`,
+//! `records.sqlite`) and `migrate` upgrades the `records.yaml` files to the current schema. They
+//! port `tools/base/build.py index`, `bib`, `db` and `migrate`; `lite` is still
+//! `python tools/base/build.py lite` until its own ticket.
+//!
+//! The Dashboard server runs the steps in-process through [`run_step`] after an edit.
 
+pub mod bib;
 pub mod db;
+pub mod index;
 pub mod migrate;
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use literarthur_core::frontmatter::{self, Value};
 use literarthur_core::pytext::{repr_str, universal_newlines};
+
+use crate::source::DiskSource;
+
+/// build.py `load_cards`: the cards with a key, in the order of their card paths, then sorted by
+/// year then key. Err names a card that is not UTF-8 text.
+pub fn load_cards(root: &Path) -> Result<Vec<literarthur_core::index::Card>, String> {
+    literarthur_core::index::load_cards(&DiskSource::new(root), &card_folders(root))
+}
+
+/// One step of `literarthur build`, as its arguments after `build`: `index`, `bib`,
+/// `bib --card-wins KEY FIELDS` or `db`. Prints what the command prints (its errors too) on `out`
+/// and returns its exit code (2 for arguments it does not take).
+pub fn run_step(root: &Path, args: &[String], out: &mut dyn Write) -> u8 {
+    let mut err = Vec::new();
+    let code = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["index"] => index::run(root, out, &mut err),
+        ["bib"] => bib::run(root, None, out, &mut err),
+        ["bib", "--card-wins", key, fields] => bib::run(root, Some((key, &bib::split_fields(fields))), out, &mut err),
+        ["db"] => db::run(root, out),
+        _ => {
+            let _ = writeln!(err, "usage: literarthur build index | bib [--card-wins KEY FIELD[,FIELD...]] | db");
+            2
+        }
+    };
+    let _ = out.write_all(&err);
+    code
+}
 
 /// The paper folders of `root/papers` that hold a `card.md`, in the order Python sorted their
 /// `card.md` paths (case-insensitively on Windows, where paths compare that way).

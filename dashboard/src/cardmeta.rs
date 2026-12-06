@@ -1,13 +1,12 @@
 //! Card metadata editor: read the editable frontmatter fields of a `card.md`,
 //! validate a change the way `tools/base/check.py` does, rewrite only the lines
 //! of the changed fields, then rebuild `INDEX.md` and `library.bib` with
-//! `build.py` (the changed bib fields win, `bib --card-wins`). On any failure
+//! `literarthur build` (the changed bib fields win, `bib --card-wins`). On any failure
 //! the card, INDEX.md and library.bib are put back. Nothing is committed.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde::Serialize;
 use serde_json::Value as Json;
@@ -23,7 +22,7 @@ pub const FIELDS: [&str; 13] = [
     "pages", "publisher", "url",
 ];
 const LISTS: [&str; 2] = ["authors", "tags"];
-/// Card field -> library.bib field, for the fields `build.py bib --card-wins` takes.
+/// Card field -> library.bib field, for the fields `literarthur build bib --card-wins` takes.
 const BIB: [(&str, &str); 10] = [
     ("title", "title"),
     ("authors", "author"),
@@ -313,103 +312,86 @@ fn key_warning(key: &str, fm: &frontmatter::Frontmatter) -> Option<String> {
 /// prints what it did to the writer and returns the command's exit code.
 pub type DbStep = fn(&Path, &mut dyn std::io::Write) -> u8;
 
-/// How the rebuild is run: `<python> <build.py> index|bib ... <root>`; the step `db` is
-/// `literarthur build db`, run in-process (`db`).
+/// A `literarthur build` step given its arguments after `build` (`index`, `bib [--card-wins KEY
+/// FIELDS]`): `literarthur_cli::build::run_step`, which prints what it did (its errors too) to the
+/// writer and returns the command's exit code.
+pub type StepFn = fn(&Path, &[String], &mut dyn std::io::Write) -> u8;
+
+/// How the rebuild is run: every step is `literarthur build <step>`, run in-process.
 pub struct Builder {
-    pub python: String,
-    pub script: PathBuf,
+    /// `literarthur_cli::build::run_step`; a test may put a stand-in here.
+    pub build: StepFn,
     /// `literarthur_cli::build::db::run`; a test may put a stand-in here.
     pub db: DbStep,
 }
 
-impl Builder {
-    /// A builder running `script` with `python`, and `literarthur build db` in-process.
-    pub fn new(python: String, script: PathBuf) -> Self {
-        Self { python, script, db: literarthur_cli::build::db::run }
+impl Default for Builder {
+    fn default() -> Self {
+        Self::new()
     }
+}
 
-    fn command(&self, script: &Path, root: &Path, args: &[String], root_last: bool) -> Command {
-        let mut cmd = Command::new(&self.python);
-        cmd.arg(script).args(args);
-        if root_last {
-            cmd.arg(root);
-        }
-        cmd.current_dir(root).env("PYTHONIOENCODING", "utf-8");
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        }
-        cmd
+impl Builder {
+    /// A builder running the steps of `literarthur build` in-process.
+    pub fn new() -> Self {
+        Self { build: literarthur_cli::build::run_step, db: literarthur_cli::build::db::run }
     }
 
     fn run(&self, root: &Path, args: &[String]) -> Result<(), String> {
         if args == ["db"] {
-            return build_db(self.db, root);
+            return in_process("literarthur build db", root, |root, out| (self.db)(root, out));
         }
-        let out = self
-            .command(&self.script, root, args, true)
-            .output()
-            .map_err(|e| format!("cannot run {}: {e}", self.python))?;
-        if out.status.success() {
-            Ok(())
-        } else {
-            Err(format!(
-                "build.py {} failed: {}{}",
-                args.join(" "),
-                String::from_utf8_lossy(&out.stderr),
-                String::from_utf8_lossy(&out.stdout)
-            ))
-        }
-    }
-
-    /// The sibling script `name` of build.py (`tools/base/<name>`), run with `args` (the root is
-    /// not appended); its stdout when it succeeds, else its stderr and stdout.
-    pub fn run_sibling(&self, name: &str, root: &Path, args: &[String]) -> Result<String, String> {
-        let script = self.script.with_file_name(name);
-        let out = self
-            .command(&script, root, args, false)
-            .output()
-            .map_err(|e| format!("cannot run {}: {e}", self.python))?;
-        Self::outcome(name, args, out)
-    }
-
-    fn outcome(name: &str, args: &[String], out: std::process::Output) -> Result<String, String> {
-        if out.status.success() {
-            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-        } else {
-            Err(format!(
-                "{name} {} failed: {}{}",
-                args.join(" "),
-                String::from_utf8_lossy(&out.stderr),
-                String::from_utf8_lossy(&out.stdout)
-            ))
-        }
+        in_process(&format!("literarthur build {}", args.join(" ")), root, |root, out| (self.build)(root, args, out))
     }
 }
 
-/// `literarthur build db` on `root`: records.sql and records.sqlite, or what stopped it (then
-/// nothing is written). A panic in it is an Err too, so the caller still puts the files back (as
-/// it did when the step was a Python process that crashed).
-fn build_db(db: DbStep, root: &Path) -> Result<(), String> {
+/// Run one step on `root`: Ok, or what stopped it (`<what> failed: <what it printed>`). A panic in it
+/// is an Err too, so the caller still puts the files back (as it did when the step was a Python
+/// process that crashed).
+fn in_process(what: &str, root: &Path, step: impl FnOnce(&Path, &mut Vec<u8>) -> u8) -> Result<(), String> {
     let mut out = Vec::new();
-    let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| db(root, &mut out)));
+    let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| step(root, &mut out)));
     let printed = String::from_utf8_lossy(&out);
     match ran {
         Ok(0) => Ok(()),
-        Ok(_) => Err(format!("literarthur build db failed: {printed}")),
+        Ok(_) => Err(format!("{what} failed: {printed}")),
         Err(panic) => {
             let why = panic
                 .downcast_ref::<&str>()
                 .map(|s| s.to_string())
                 .or_else(|| panic.downcast_ref::<String>().cloned())
                 .unwrap_or_else(|| "no message".into());
-            Err(format!("literarthur build db failed: internal error ({why}). {printed}").trim_end().to_string())
+            Err(format!("{what} failed: internal error ({why}). {printed}").trim_end().to_string())
         }
     }
 }
 
-/// Write `files`, then run `build.py index` and `build.py <bib_args>`, then `literarthur build db`
+/// Test stand-ins of the `build` step, per repository root (the server's tests run on temporary
+/// roots in parallel): a step that fails, logs or blocks, as the build.py stand-ins of the tests did.
+#[cfg(test)]
+static STUBS: std::sync::Mutex<Vec<(PathBuf, StepFn)>> = std::sync::Mutex::new(Vec::new());
+
+/// Make the server's builder for `root` run `step` instead of `literarthur build` (tests only).
+#[cfg(test)]
+pub fn stub_build(root: &Path, step: StepFn) {
+    let mut stubs = STUBS.lock().unwrap_or_else(|e| e.into_inner());
+    stubs.retain(|(r, _)| r != root);
+    stubs.push((root.to_path_buf(), step));
+}
+
+/// The builder of the server on `root`: [`Builder::new`], or in tests the stand-in [`stub_build`] set.
+#[cfg_attr(not(test), allow(unused_variables))]
+pub fn builder_for(root: &Path) -> Builder {
+    #[allow(unused_mut)]
+    let mut builder = Builder::new();
+    #[cfg(test)]
+    if let Some((_, step)) = STUBS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(r, _)| r == root) {
+        builder.build = *step;
+    }
+    builder
+}
+
+/// Write `files`, then run `literarthur build index` and `literarthur build <bib_args>`, then `literarthur build db`
 /// when `with_db` (the authors tables of records.sql and records.sqlite read the cards and library.bib).
 /// On any failure every file in `files`, INDEX.md, library.bib, records.sql and records.sqlite are
 /// put back (a file that did not exist is removed).
@@ -428,8 +410,8 @@ pub fn write_and_rebuild(
     write_and_run(root, builder, files, &steps)
 }
 
-/// Write `files`, then run each of `steps` in order: `build.py <step...>`, or `literarthur build db`
-/// for the step `db`. On any failure every
+/// Write `files`, then run each of `steps` in order: `literarthur build <step...>`, in-process.
+/// On any failure every
 /// file in `files`, INDEX.md, library.bib, records.sql and records.sqlite are put back (a file that
 /// did not exist is removed). Nothing is committed. The Err text says so.
 pub fn write_and_run(
@@ -562,7 +544,7 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("records.sql"), "before").unwrap();
         fs::write(root.join("card.md"), "old").unwrap();
-        let builder = Builder { db: panicking_db, ..Builder::new("python".into(), root.join("build.py")) };
+        let builder = Builder { db: panicking_db, ..Builder::new() };
         let files = [(root.join("card.md"), b"new".to_vec()), (root.join("added.md"), b"x".to_vec())];
         let err = write_and_run(&root, &builder, &files, &[vec!["db".into()]]).unwrap_err();
         assert!(err.contains("literarthur build db failed: internal error (boom). half way"), "{err}");

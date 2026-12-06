@@ -53,7 +53,7 @@ the PDF store.
 `literarthur` (Rust, `crates/cli`) is replacing the Python tools one ticket at a time; so far
 `literarthur settings` (print the machine settings), `literarthur issue file` (file an open issue,
 see Issues), `literarthur page` (a PDF page, see Reading a question), `literarthur review extract|resolve|search`
-(the draft-review helper, see Reviewing a draft) `literarthur flatten` (the one-time topic-folder flattening of the repo and the PDF store; `--help`), `literarthur dedup records|match-text|match-identity|stored-copies` (the duplicate checks, answering JSON; the PDF text layer is read by `tools/base/dedup.py` until ticket 23), `literarthur build db|migrate` (the records database and the `records.yaml` schema upgrades, see Records) and `literarthur install-hooks [--force]` (the git pre-commit hook). Install it once per
+(the draft-review helper, see Reviewing a draft), `literarthur flatten` (the one-time topic-folder flattening of the repo and the PDF store; `--help`), `literarthur dedup records|match-text|match-identity|stored-copies` (the duplicate checks, answering JSON; the PDF text layer is read by `tools/base/dedup.py` until ticket 23), `literarthur build db|migrate` (the records database and the `records.yaml` schema upgrades, see Records), `literarthur build index|bib` (`INDEX.md` and `library.bib` from the cards, see Writing into the base), `literarthur authors fetch|dump|validate` (see Authors), `literarthur digitise` and `digitise-check` (see Records) and `literarthur install-hooks [--force]` (the git pre-commit hook). Install it once per
 machine with `dashboard/install.ps1` (it runs `cargo install --path crates/cli`), which puts it on
 `PATH`; commands find the repository from the working directory, or from `--root <path>`. A caller
 that cannot find the command stops with an error naming that step: `tools/base/tasks.py` looks at
@@ -164,9 +164,9 @@ Agents write only these: `card.md` (including its `## Known issues` section),
 a paper's `corrections.yaml` and `records.yaml`, its `digitised/` folder (only through
 `literarthur digitise`, see Records), `authors.toml` (see Authors), and `notes/`.
 `INDEX.md` and `library.bib` are generated from the cards: never edit them by
-hand. After changing a card, run `python tools/base/build.py index` and
-`python tools/base/build.py bib`; `tools/base/check.py` fails when either
-file differs from a fresh build. `build.py bib` keeps the fields already in
+hand. After changing a card, run `literarthur build index` and
+`literarthur build bib`; `tools/base/check.py` fails when either
+file differs from a fresh build. `literarthur build bib` keeps the fields already in
 `library.bib` that cards lack (full author names, volume, pages, url, ...). A
 new paper's entry comes from its card alone, so put `volume`, `number`, `pages`,
 `publisher` and `url` in the card's frontmatter when they are known.
@@ -285,7 +285,7 @@ library.bib name "Surname, Given" when the bib author at the same position has t
 NULL; when two papers give different full names the longest wins, then the alphabetically first; `orcid`,
 `affiliation`, `email` = the `authors.toml` values, else NULL) and `paper_authors` (`paper` = card key, `author`, `position`,
 1-based, card order). Because `build db` also reads the cards and library.bib, re-run it after a card's
-authors change, after `build.py bib` or after an `authors.toml` change. Rows are sorted by paper, type, number (authors by name,
+authors change, after `literarthur build bib` or after an `authors.toml` change. Rows are sorted by paper, type, number (authors by name,
 paper_authors by paper, position); there are no
 timestamps, so two runs write the same bytes. `records.sql` is a text dump written by an ordered
 writer (`crates/core/src/records_db.rs`: the schema, then one INSERT per row) and gives readable diffs. Query
@@ -304,8 +304,8 @@ To convert and index them, follow `.claude/skills/ingest-papers/SKILL.md`
 (Claude: `/ingest-papers [path/to/file.pdf ...]`; default: every loose
 `papers/*.pdf`). The skill converts each PDF to `papers/<folder>/`, moves the
 PDF and a copy of `assets/ocr.json` to the PDF store, writes the `card.md`
-(tags ordered with the Primary tag first, decided from the title and abstract), runs `build.py index` and
-`build.py bib`, and ends with `tools/base/check.py`.
+(tags ordered with the Primary tag first, decided from the title and abstract), runs `literarthur build index` and
+`literarthur build bib`, and ends with `tools/base/check.py`.
 Conversion costs Mistral credits, so run it only when the user asks for ingestion.
 Crossref lookups (a DOI from a title, a DOI's metadata or BibTeX) go through
 `literarthur crossref search|work|bibtex`, never WebFetch or curl to api.crossref.org;
@@ -362,15 +362,15 @@ and keeps the other tags sorted. A new subject is a new tag: no code change is n
 cards (ADR 0004): one `["Surname I."]` table per author, keyed by the name exactly as the cards
 write it, with optional `full_name`, `orcid`, `orcid_source`, `affiliation`, `affiliation_source`
 and `email`. A source is `crossref`, `openalex` or `manual`. Each author has one affiliation, not
-one per paper. Format and rules: the `tools/base/authors.py` docstring.
+one per paper. Format and rules: the `crates/core/src/authors.rs` docs (`literarthur authors validate` checks the file).
 
 - Agents may add or correct an entry, e.g. an ORCID or e-mail printed on the paper's first page
   (source `manual`). Keep the file's layout (entries sorted by name, fields in the documented
-  order); `authors.dump` writes it. Then run `literarthur build db`.
+  order); `literarthur authors dump` rewrites it so. Then run `literarthur build db`.
 - `check.py` fails on malformed TOML, an unknown field, a name that is not normalised, an ORCID
   with a wrong form or checksum, an unknown source or a malformed e-mail. An entry no card uses
   is only a warning.
-- `python tools/base/authors.py fetch [--author NAME] [--json] [--no-cache]` proposes ORCID, affiliation and
+- `literarthur authors fetch [--author NAME] [--json] [--no-cache]` proposes ORCID, affiliation and
   full name from OpenAlex and Crossref, looked up by each card's DOI (only the DOI, the API keys and the
   Contact e-mail below are sent). It writes nothing: a Crossref ORCID wins over an OpenAlex one, the affiliation comes from the
   author's most recent paper, and different ORCIDs for one name are reported as a conflict.

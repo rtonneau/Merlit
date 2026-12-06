@@ -6,7 +6,7 @@
 //! - the repository (ROOT): each paper folder moves with `git mv` (a plain rename when ROOT is not
 //!   a git work tree or the folder holds nothing tracked); the old per-topic `INDEX.md` files are
 //!   removed (git history keeps them) and an interim root `INDEX.md` is written from the cards,
-//!   until `build.py index` generates the real one;
+//!   until `literarthur build index` generates the real one;
 //! - the PDF store (STORE, default: `pdf_store` of the machine settings): each paper folder is
 //!   renamed to `papers/<folder>/` under the store root.
 //!

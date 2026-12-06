@@ -32,8 +32,8 @@ No message, warning or output holds the key, and URLs are shown without `mailto`
 
 The command line is `literarthur crossref status|test|work|search|bibtex` (crates/cli/src/crossref.rs,
 the same pools, pacing, 401 fallback and cache: same key, same file layout). This module stays as the
-library of the Python tools that still ask Crossref: authors.py `fetch` (until tickets 20/22) and
-tools/ocr/mistral-ocr.py (until ticket 23); it goes with the last of them.
+library of the Python tool that still asks Crossref: tools/ocr/mistral-ocr.py (until ticket 23); it goes
+with it.
 """
 
 import hashlib

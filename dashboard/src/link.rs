@@ -2002,9 +2002,22 @@ pub(crate) mod tests {
 
     // ---- What an agent may do ----
 
+    /// A `literarthur build` step that writes `tools/base/started`, then waits (at most 30 s) for
+    /// `tools/base/go` and does nothing.
+    pub(crate) fn waiting_build(root: &std::path::Path, _: &[String], _: &mut dyn std::io::Write) -> u8 {
+        let here = root.join("tools/base");
+        std::fs::create_dir_all(&here).unwrap();
+        std::fs::write(here.join("started"), "x").unwrap();
+        let end = Instant::now() + Duration::from_secs(30);
+        while !here.join("go").exists() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        0
+    }
+
     /// A base on which the Dashboard's writes work, in git, with a stand-in for every script the
-    /// server runs: build.py does nothing, and those that would reach the OS keyring or an
-    /// outside service only leave a `.ran` file.
+    /// server runs (those that would reach the OS keyring or an outside service only leave a `.ran`
+    /// file) and for the `literarthur build` steps index and bib, which do nothing.
     pub(crate) fn base(name: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!("literarthur-link-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -2029,8 +2042,6 @@ pub(crate) mod tests {
         put("issues/decided.md", "---\nstatus: decided\npaper: 2099_T_p\n---\n# Decided\n\n## Decision\n\nDo it.\n");
         put("tasks/t1.md", "---\nstatus: done\npaper: 2099_T_p\n---\nbody\n");
         put(".scratch/dashboard/selection.json", "{\"tasks\": [\"t1\"]}\n");
-        put("tools/base/build.py", "");
-        put("tools/base/authors.py", "print('{\"proposals\": [], \"conflicts\": [], \"errors\": []}')\n");
         put(".claude/skills/ingest-papers/scan.py", "print('{\"papers\": [], \"supplements\": [], \"backfill\": []}')\n");
         for script in ["apikeys", "crossref", "openalex"] {
             put(
@@ -2039,6 +2050,7 @@ pub(crate) mod tests {
             );
         }
         put("tools/generate.py", "print('exists t1')\n");
+        crate::cardmeta::stub_build(&root, |_, _, _| 0);
         for args in [
             &["init", "-q", "-b", "main"][..],
             &["config", "user.name", "T"],
@@ -2621,12 +2633,7 @@ pub(crate) mod tests {
     async fn a_write_is_listed_and_told_when_the_agent_stops_waiting() {
         let root = base("abandoned");
         // a rebuild that says it has started, then waits for the test
-        std::fs::write(
-            root.join("tools/base/build.py"),
-            "import pathlib, time\nhere = pathlib.Path(__file__).parent\n(here / 'started').write_text('x')\n\
-             end = time.time() + 30\nwhile not (here / 'go').exists() and time.time() < end:\n    time.sleep(0.02)\n",
-        )
-        .unwrap();
+        crate::cardmeta::stub_build(&root, waiting_build);
         let app = app_on(&root);
         let request = waiting(&app, json_("POST", "/api/tags", Some(json!({ "name": "left-alone" })), true));
         let until = |what: &'static str, done: Box<dyn Fn() -> bool + Send>| {

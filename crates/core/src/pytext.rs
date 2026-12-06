@@ -61,6 +61,58 @@ pub fn split(s: &str) -> impl Iterator<Item = &str> {
     s.split(is_space).filter(|w| !w.is_empty())
 }
 
+/// `re.sub(r"\s+", " ", s)`: every run of white space ([`is_space`]) becomes one space.
+pub fn collapse_space(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut in_space = false;
+    for c in s.chars() {
+        if is_space(c) {
+            if !in_space {
+                out.push(' ');
+            }
+            in_space = true;
+        } else {
+            out.push(c);
+            in_space = false;
+        }
+    }
+    out
+}
+
+/// `str.casefold()`: the lowercase form, with the full case foldings that differ from it for the
+/// letters a name or a title may hold (`ß` and `ẞ` → `ss`, final `ς` → `σ`, the Greek symbol
+/// variants, `µ`, the long `ſ`, the Latin ligatures `ﬀ`–`ﬆ`, `ŉ`). The rarer foldings of
+/// Unicode's CaseFolding.txt (Armenian and Greek ligatures, Cherokee) are not covered.
+pub fn casefold(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\u{df}' | '\u{1e9e}' => out.push_str("ss"),
+            '\u{3c2}' => out.push('\u{3c3}'),
+            '\u{345}' | '\u{1fbe}' => out.push('\u{3b9}'),
+            '\u{3d0}' => out.push('\u{3b2}'),
+            '\u{3d1}' => out.push('\u{3b8}'),
+            '\u{3d5}' => out.push('\u{3c6}'),
+            '\u{3d6}' => out.push('\u{3c0}'),
+            '\u{3f0}' => out.push('\u{3ba}'),
+            '\u{3f1}' => out.push('\u{3c1}'),
+            '\u{3f5}' => out.push('\u{3b5}'),
+            '\u{b5}' => out.push('\u{3bc}'),
+            '\u{17f}' => out.push('s'),
+            '\u{1e9b}' => out.push('\u{1e61}'),
+            '\u{149}' => out.push_str("\u{2bc}n"),
+            '\u{fb00}' => out.push_str("ff"),
+            '\u{fb01}' => out.push_str("fi"),
+            '\u{fb02}' => out.push_str("fl"),
+            '\u{fb03}' => out.push_str("ffi"),
+            '\u{fb04}' => out.push_str("ffl"),
+            '\u{fb05}' | '\u{fb06}' => out.push_str("st"),
+            c => out.extend(c.to_lowercase()),
+        }
+    }
+    out
+}
+
 /// Python's `repr(float)`: the shortest text that reads back as `f`, in fixed notation for
 /// exponents -4 to 15 (`19000000000.0`, `0.0001`) and scientific notation otherwise (`1e+16`,
 /// `1.5e-05`); `inf`, `-inf` and `nan` for the others.
@@ -176,6 +228,23 @@ mod tests {
         assert_eq!(strip("\u{1c} x \u{a0}"), "x");
         assert_eq!(universal_newlines("a\r\nb\rc"), "a\nb\nc");
         assert_eq!(split(" a\u{1f}b  c\u{a0}").collect::<Vec<_>>(), ["a", "b", "c"]);
+    }
+
+    /// The values Python 3.13 gives.
+    #[test]
+    fn casefold_and_collapse_like_python() {
+        for (s, want) in [
+            ("Straße ẞ", "strasse ss"),
+            ("ΣΑΣ ς", "\u{3c3}\u{3b1}\u{3c3} \u{3c3}"),
+            ("ﬁﬂ ſ µ", "fifl s \u{3bc}"),
+            ("ŉ", "\u{2bc}n"),
+            ("İx", "i\u{307}x"),
+            ("Ǆ", "\u{1c6}"),
+            ("ϐϑϕϖϰϱϵ ẛ", "\u{3b2}\u{3b8}\u{3c6}\u{3c0}\u{3ba}\u{3c1}\u{3b5} \u{1e61}"),
+        ] {
+            assert_eq!(casefold(s), want, "{s}");
+        }
+        assert_eq!(collapse_space("a \u{1c}\u{a0}b\n\nc "), "a b c ");
     }
 
     #[test]

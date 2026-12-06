@@ -2,9 +2,8 @@
 """API keys of outside services, read side, for the Python tools that still need one (ADR 0005).
 
 The command line is `literarthur apikeys status|set|clear` (crates/cli/src/apikeys.rs): it stores,
-clears and reports the keys. This module only reads them, for authors.py `fetch` (until tickets
-20/22) and crossref.py, the library of authors.py and tools/ocr/mistral-ocr.py (until ticket 23); it
-goes with the last of them.
+clears and reports the keys. This module only reads them, for crossref.py, the library of
+tools/ocr/mistral-ocr.py (until ticket 23); it goes with it.
 
 A key is never written to a file of the repository: the machine settings file is tracked in git
 (ADR 0002). Each key is looked up in this order:
@@ -20,8 +19,8 @@ Known keys (name: label, environment variable):
     openalex   OpenAlex API key                 OPENALEX_API_KEY
     crossref   Crossref Metadata Plus API key   CROSSREF_PLUS_TOKEN
 
-`authors.py fetch` sends the OpenAlex key as the `api_key` query parameter. Every Crossref
-request goes through `crossref.py`, which sends the Metadata Plus key as the header
+`literarthur authors fetch` sends the OpenAlex key as the `api_key` query parameter. Every Crossref
+request of the Python tools goes through `crossref.py`, which sends the Metadata Plus key as the header
 `crossref-api-key: Bearer <key>`. Both keys are optional.
 """
 

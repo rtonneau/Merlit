@@ -1,3 +1,6 @@
+"""authors.py `load` / `validate`, the library check.py checks authors.toml with (until ticket 22). The
+command is `literarthur authors validate|dump|fetch`; its reader, rules and writer are the core's
+(crates/core/src/authors.rs tests port the dump cases that were here)."""
 import importlib.util
 import shutil
 from pathlib import Path
@@ -98,44 +101,17 @@ def test_validate_warns_about_an_entry_no_card_uses():
     assert errors == [] and len(warnings) == 1 and "Roe R." in warnings[0]
 
 
-# ---- dump -------------------------------------------------------------------
-
-def test_dump_sorts_orders_and_omits_empty_fields():
-    text = authors.dump({"Roe R.": {"email": "r@example.org", "orcid": GOOD, "full_name": "Roe, Rob", "affiliation": ""},
-                         "Cui J.": {"affiliation_source": "manual", "affiliation": 'Univ. "X"\\y'},
-                         "Nobody N.": {}})
-    assert text.startswith(authors.HEADER)
-    body = text[len(authors.HEADER):]
-    assert body == ('\n["Cui J."]\naffiliation = "Univ. \\"X\\"\\\\y"\naffiliation_source = "manual"\n'
-                    f'\n["Roe R."]\nfull_name = "Roe, Rob"\norcid = "{GOOD}"\nemail = "r@example.org"\n')
-
-
-def test_dump_is_deterministic_and_round_trips(root):
-    d = {"Müller K.": {"full_name": "Müller, Karl", "affiliation": "Universität Zürich\tInst."},
-         "da Silva G.": {"orcid": GOOD, "email": "g@example.org"}, "Doe J.": {"orcid_source": "openalex"}}
-    a = authors.dump(d)
-    assert authors.dump(dict(reversed(list(d.items())))) == a
-    write(root, a)
-    assert authors.load(root) == d
-    assert authors.dump(authors.load(root)) == a
-
-
-def test_the_committed_file_is_what_dump_writes():
-    f = TESTS.parent / "authors.toml"
-    assert f.read_bytes().decode("utf-8") == authors.dump(authors.load(TESTS.parent))
-
-
 # ---- check.py ---------------------------------------------------------------
 
 def test_check_passes_with_a_good_file(root):
-    write(root, authors.dump({"Testauthor A.": {"orcid": GOOD, "orcid_source": "manual"}}))
+    write(root, f'["Testauthor A."]\norcid = "{GOOD}"\norcid_source = "manual"\n')
     errors, _ = check.check(root)
     assert not [e for e in errors if "authors.toml" in e]
     assert check.authors_problems(root) == ([], [])
 
 
 def test_check_fails_on_a_bad_orcid(root):
-    write(root, authors.dump({"Testauthor A.": {"orcid": BAD}}))
+    write(root, f'["Testauthor A."]\norcid = "{BAD}"\n')
     errors, _ = check.check(root)
     assert any("authors.toml" in e and "checksum" in e for e in errors)
 
@@ -147,7 +123,7 @@ def test_check_fails_on_malformed_toml(root):
 
 
 def test_check_warns_about_an_orphan_without_failing(root):
-    write(root, authors.dump({"Nobody N.": {"orcid": GOOD}}))
+    write(root, f'["Nobody N."]\norcid = "{GOOD}"\n')
     errors, _ = check.check(root)
     assert not [e for e in errors if "authors.toml" in e]
     _, warnings = check.authors_problems(root)
@@ -155,7 +131,7 @@ def test_check_warns_about_an_orphan_without_failing(root):
 
 
 def test_check_main_prints_the_warning_and_still_passes(root, capsys):
-    write(root, authors.dump({"Nobody N.": {"orcid": GOOD}}))
+    write(root, f'["Nobody N."]\norcid = "{GOOD}"\n')
     assert check.main(["check.py", str(root)]) == 0
     out = capsys.readouterr().out
     assert "WARNING" in out and "Nobody N." in out and "OK:" in out

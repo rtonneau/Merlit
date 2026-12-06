@@ -19,17 +19,21 @@
 //! - [`pytext`]: Python-compatible `strip` / `splitlines` / `repr` for code ported from Python;
 //! - [`citations`]: `base_papers` and `for_paper` (citations inside the base);
 //! - [`tags`]: `load` and `list` (`tags.toml` and the cards using each tag);
-//! - [`authors`]: `list` and `load` (the Author entries and `authors.toml`);
+//! - [`authors`]: `list` and `load` (the Author entries and `authors.toml`), `validate` and `dump`;
+//! - [`index`] and [`bib`]: the generated `INDEX.md` and `library.bib` (`load_cards`, `index_text`,
+//!   `bib_text`);
 //! - [`issues`]: `list`, `get` and `context` (the issue queue and the passage an issue cites);
 //! - [`search::SearchIndex`]: the full-text index (`build`, `update_path`, `search`).
 
 pub mod api;
 pub mod authors;
+pub mod bib;
 pub mod citation_ref;
 pub mod citations;
 pub mod dedup;
 pub mod digitise;
 pub mod frontmatter;
+pub mod index;
 pub mod issues;
 pub mod papers;
 pub mod pytext;

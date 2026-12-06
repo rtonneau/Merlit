@@ -85,8 +85,6 @@ struct AppState {
     ingest: Arc<tasks::BatchSlot>,
     /// Serialises ruling saves, card metadata saves, tag list and author edits and task Selection / Start.
     write_lock: Arc<Mutex<()>>,
-    /// `tools/base/build.py`, run after a card metadata save.
-    build_script: Arc<PathBuf>,
     /// How a Loose PDF is removed: the OS Recycle Bin (a folder under the temp directory in tests).
     remover: ingest::Remover,
     /// The API keys (the OS keyring and the environment; a keyring file in tests).
@@ -564,9 +562,7 @@ async fn save_paper_meta(
     let res = tokio::task::spawn_blocking(move || {
         let _guard = st2.write_lock.lock().unwrap_or_else(|e| e.into_inner());
         let live = ingest::is_live(&st2.root, &st2.ingest);
-        let builder =
-            cardmeta::Builder::new(st2.ingest_launcher.program.clone(), st2.build_script.as_ref().clone());
-        cardmeta::save(&st2.root, &folder, &body, &builder, live)
+        cardmeta::save(&st2.root, &folder, &body, &builder_of(&st2), live)
     })
     .await;
     match res {
@@ -648,8 +644,9 @@ async fn author_write(
     locked(st, move |st| author_locked(st, op)).await
 }
 
+/// The rebuild of an edit: `literarthur build` in-process (a stand-in in some tests).
 fn builder_of(st: &AppState) -> cardmeta::Builder {
-    cardmeta::Builder::new(st.ingest_launcher.program.clone(), st.build_script.as_ref().clone())
+    cardmeta::builder_for(&st.root)
 }
 
 /// Save an author's details; with a new `name` rename it (the cards using it are rewritten) or, onto an
@@ -677,7 +674,8 @@ struct FetchBody {
     author: Option<String>,
 }
 
-/// Run `authors.py fetch --json` (OpenAlex and Crossref; writes nothing) and return its JSON.
+/// The proposals of `literarthur authors fetch --json` (OpenAlex and Crossref; writes nothing),
+/// computed in-process with the server's keys and network.
 async fn fetch_authors(State(st): State<AppState>, body: axum::body::Bytes) -> Response {
     let body: FetchBody = if body.iter().all(u8::is_ascii_whitespace) {
         FetchBody::default()
@@ -690,12 +688,18 @@ async fn fetch_authors(State(st): State<AppState>, body: axum::body::Bytes) -> R
     let author = body.author.as_deref().map(str::trim).filter(|a| !a.is_empty()).map(str::to_string);
     let note = format!("{}, nothing written", author.as_deref().unwrap_or("all authors"));
     let res = tokio::task::spawn_blocking(move || {
-        let mut args: Vec<String> = vec!["fetch".into(), "--json".into(), "--root".into(), st.root.display().to_string()];
-        if let Some(a) = author {
-            args.extend(["--author".into(), a]);
-        }
-        let out = builder_of(&st).run_sibling("authors.py", &st.root, &args)?;
-        serde_json::from_str::<Value>(&out).map_err(|e| format!("authors.py fetch printed no JSON: {e}"))
+        let ctx = crossref_context(&st);
+        let (openalex_key, _) = st.keys.lookup("openalex").unwrap_or_default();
+        let mut client = ctx.client(Box::new(|_| {}));
+        let mut services = literarthur_cli::authors::Services {
+            openalex: ctx.transport.as_ref(),
+            openalex_root: literarthur_cli::openalex::API_ROOT,
+            openalex_key: &openalex_key,
+            crossref: &mut client,
+        };
+        literarthur_cli::authors::fetch_details(&st.root, author.as_deref(), &mut services)
+            .map(|r| r.to_value().to_serde())
+            .map_err(|e| format!("literarthur authors fetch failed: ERROR {e}"))
     })
     .await;
     match res {
@@ -1334,7 +1338,6 @@ fn router(
     port: u16,
     link: Arc<link::Link>,
 ) -> Router {
-    let build_script = root.join("tools").join("base").join("build.py");
     let keys = settings::keys(&root);
     let state = AppState {
         root: Arc::new(root),
@@ -1346,7 +1349,6 @@ fn router(
         ingest_launcher: Arc::new(ingest_launcher),
         ingest: Arc::new(Mutex::new(None)),
         write_lock: Arc::new(Mutex::new(())),
-        build_script: Arc::new(build_script),
         remover: ingest::REMOVER,
         keys,
         net: settings::NET,
@@ -1902,7 +1904,12 @@ doi: {d}
         }
     }
 
-    /// The test fixture base plus the repo's tools/base and AGENTS.md, so build.py runs on it.
+    /// A `literarthur build` step that fails (exit 3) and writes nothing.
+    fn failing_build(_: &Path, _: &[String], _: &mut dyn std::io::Write) -> u8 {
+        3
+    }
+
+    /// The test fixture base plus the repo's tools/base and AGENTS.md, so check.py runs on it.
     fn meta_fixture(name: &str) -> PathBuf {
         let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
         let root = tmp(name);
@@ -1991,7 +1998,7 @@ doi: {d}
     #[tokio::test]
     async fn card_meta_failed_rebuild_puts_the_card_back() {
         let root = meta_fixture("meta-fail");
-        std::fs::write(root.join("tools/base/build.py"), "import sys\nsys.exit(3)\n").unwrap();
+        cardmeta::stub_build(&root, failing_build);
         let card = root.join("papers/2099_Testauthor_synthetic_paper/card.md");
         let before = std::fs::read(&card).unwrap();
         let (st, body, _) = call(app(root.clone()), put_meta(json!({ "tags": ["flash"] }))).await;
@@ -2207,7 +2214,7 @@ flash = \"only\"
         let root = tags_fixture("tags-fail");
         let files = ["tags.toml", FIRST, SECOND, THIRD, "INDEX.md", "library.bib"];
         let before: Vec<String> = files.iter().map(|f| read(&root, f)).collect();
-        std::fs::write(root.join("tools/base/build.py"), "import sys\nsys.exit(3)\n").unwrap();
+        cardmeta::stub_build(&root, failing_build);
         for (method, url, body) in [
             ("PUT", "/api/tags/flash", Some(json!({ "name": "flash-rt" }))),
             ("DELETE", "/api/tags/flash", None),
@@ -2244,8 +2251,7 @@ flash = \"only\"
             (out.status.success(), String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr))
         };
         for what in ["index", "bib"] {
-            let out = std::process::Command::new("python").args(["tools/base/build.py", what]).arg(&root).current_dir(&root).output().unwrap();
-            assert!(out.status.success(), "build.py {what}");
+            assert_eq!(literarthur_cli::build::run_step(&root, &[what.to_string()], &mut Vec::new()), 0, "literarthur build {what}");
         }
         let (ok, text) = check(&root);
         assert!(ok, "check.py fails on the fixture before the rename: {text}");
@@ -2295,20 +2301,17 @@ flash = \"only\"
     const ORCID_A: &str = "0000-0002-1825-0097";
     const ORCID_B: &str = "0000-0002-1694-233X";
 
-    /// Replace build.py by a wrapper that logs the sub-command it was given, then runs the real one.
+    /// A `literarthur build` step that logs its sub-command to `<root>/build-calls.log`, then runs.
+    fn logging_build(root: &Path, args: &[String], out: &mut dyn std::io::Write) -> u8 {
+        let mut log = std::fs::OpenOptions::new().create(true).append(true).open(root.join("build-calls.log")).unwrap();
+        std::io::Write::write_all(&mut log, format!("{}\n", args[0]).as_bytes()).unwrap();
+        literarthur_cli::build::run_step(root, args, out)
+    }
+
+    /// Make the server's `literarthur build` steps (not `db`) log their sub-command; the log's path.
     fn log_build_calls(root: &Path) -> PathBuf {
-        let base = root.join("tools/base");
-        std::fs::copy(base.join("build.py"), base.join("build_real.py")).unwrap();
-        let log = root.join("build-calls.log");
-        std::fs::write(
-            base.join("build.py"),
-            format!(
-                "import sys, runpy, pathlib\nopen(r'{}', 'a').write(sys.argv[1] + '\\n')\nrunpy.run_path(str(pathlib.Path(__file__).with_name('build_real.py')), run_name='__main__')\n",
-                log.display()
-            ),
-        )
-        .unwrap();
-        log
+        cardmeta::stub_build(root, logging_build);
+        root.join("build-calls.log")
     }
 
     fn calls(log: &Path) -> Vec<String> {
@@ -2354,7 +2357,7 @@ flash = \"only\"
         assert_eq!((a["affiliation"].as_str(), a["affiliation_source"].as_str()), (Some("Univ. Test, FR"), Some("manual")));
         assert_eq!((a["email"].as_str(), a["full_name"].as_str(), a["used"].as_bool()), (Some("t@x.org"), Some("Testauthor, Alice"), Some(true)));
         assert_eq!(v["changed"], json!([]));
-        // `db` runs in-process (`literarthur build db`): no build.py call, records.sql is written
+        // only `db` runs (`literarthur build db`): no index or bib step, records.sql is written
         assert!(calls(&log).is_empty());
         let toml = read(&root, "authors.toml");
         assert!(toml.ends_with(&format!(
@@ -2610,9 +2613,9 @@ flash = \"only\"
         assert_eq!(literarthur_cli::build::db::run(&root, &mut Vec::new()), 0);
         let before = snapshot(&root);
         assert!(before[6].is_some() && before[7].is_some());
-        // the failing step is the last one (`db`, in-process), after the cards and authors.toml were
-        // written: build.py (index, bib) succeeds and changes nothing; an invalid records.yaml stops `db`
-        std::fs::write(root.join("tools/base/build.py"), "import sys\nsys.exit(0)\n").unwrap();
+        // the failing step is the last one (`db`), after the cards and authors.toml were written:
+        // index and bib succeed and change nothing (a stand-in); an invalid records.yaml stops `db`
+        cardmeta::stub_build(&root, |_, _, _| 0);
         std::fs::write(root.join("papers/2097_Third_third_paper/records.yaml"), "schema_version: 2\nrecords:\n  - id: x\n").unwrap();
         for (method, url, body) in [
             ("PUT", "/api/authors/Testauthor%20A.", Some(json!({ "email": "t@x.org" }))),
@@ -2822,34 +2825,58 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// The fetch runs in-process (`literarthur authors fetch --json`) on the server's keys and network
+    /// (canned answers in tests: `settings::test_net`): OpenAlex and Crossref know only the work of
+    /// the first card.
     #[tokio::test]
-    async fn fetch_runs_authors_py_and_returns_its_json() {
+    async fn fetch_returns_the_proposals_of_literarthur_authors_fetch() {
         let root = authors_fixture("authors-fetch");
-        // a stand-in for authors.py: it echoes its arguments as a fetch result (the real one needs the network)
-        std::fs::write(
-            root.join("tools/base/authors.py"),
-            "import sys, json\nprint(json.dumps({'proposals': [], 'conflicts': [], 'errors': [{'doi': 'x', 'message': ' '.join(sys.argv[1:])}]}))\n",
-        )
-        .unwrap();
         let (st, v) = send(&root, "POST", "/api/authors/fetch", None).await;
         assert_eq!(st, StatusCode::OK, "{v}");
-        assert_eq!(v["proposals"], json!([]));
-        assert_eq!(v["errors"][0]["message"], format!("fetch --json --root {}", root.display()));
-        let (st, v) = send(&root, "POST", "/api/authors/fetch", Some(json!({ "author": "Cui J." }))).await;
+        let rows: Vec<(String, String, Value, String)> = v["proposals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| (format!("{} {}", p["name"].as_str().unwrap(), p["field"].as_str().unwrap()), p["proposed"].as_str().unwrap().to_string(), p["source"].clone(), p["paper"].as_str().unwrap().to_string()))
+            .collect();
+        let row = |what: &str, proposed: &str, source: &str| (what.to_string(), proposed.to_string(), json!(source), "Testauthor_2099".to_string());
+        assert_eq!(
+            rows,
+            [
+                row("Testauthor A. orcid", ORCID_A, "crossref"),
+                row("Testauthor A. affiliation", "Univ. Test, FR", "openalex"),
+                row("Testauthor A. full_name", "Testauthor, Alice", "crossref"),
+            ]
+        );
+        assert_eq!(v["proposals"][0]["current"], Value::Null);
+        assert_eq!(v["conflicts"], json!([]));
+        // the other two cards' DOIs are on neither service: one error per service and DOI
+        let errors: Vec<(String, String)> =
+            v["errors"].as_array().unwrap().iter().map(|e| (e["doi"].as_str().unwrap().into(), e["message"].as_str().unwrap().into())).collect();
+        assert_eq!(errors.len(), 4, "{v}");
+        assert_eq!(errors[0], ("10.0000/fixture.2097.001".to_string(), "OpenAlex: HTTPError: HTTP Error 404: Not Found".to_string()));
+        assert!(errors[1].0 == "10.0000/fixture.2097.001" && errors[1].1.starts_with("Crossref: NotFound: "), "{errors:?}");
+        assert_eq!(errors[2].0, "10.0000/fixture.2098.001");
+        // one author: only the cards that list it are asked
+        let (st, v) = send(&root, "POST", "/api/authors/fetch", Some(json!({ "author": " Example  B. " }))).await;
         assert_eq!(st, StatusCode::OK);
-        assert!(v["errors"][0]["message"].as_str().unwrap().ends_with("--author Cui J."), "{v}");
+        assert_eq!(v, json!({ "proposals": [], "conflicts": [], "errors": [] }));
         let (st, _) = send(&root, "POST", "/api/authors/fetch", Some(json!({ "author": "Cui J.", "x": 1 }))).await;
         assert!(st.is_client_error());
-        // a script that fails, or prints no JSON
-        std::fs::write(root.join("tools/base/authors.py"), "import sys\nprint('ERROR boom')\nsys.exit(1)\n").unwrap();
+        // the OpenAlex key goes with the request, never into the answer
+        let (st, _) = send(&root, "PUT", "/api/keys/openalex", Some(json!({ "value": "s3cret-oa" }))).await;
+        assert_eq!(st, StatusCode::OK);
         let (st, v) = send(&root, "POST", "/api/authors/fetch", None).await;
-        assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
-        assert!(v["error"].as_str().unwrap().contains("ERROR boom"));
-        std::fs::write(root.join("tools/base/authors.py"), "print('hello')\n").unwrap();
-        let (st, _) = send(&root, "POST", "/api/authors/fetch", None).await;
-        assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(v["proposals"].as_array().unwrap().len(), 3);
+        assert!(!v.to_string().contains("s3cret"));
         // fetch writes nothing
         assert!(!root.join("authors.toml").exists());
+        // a malformed authors.toml stops it
+        std::fs::write(root.join("authors.toml"), "[\"A B.\"\n").unwrap();
+        let (st, v) = send(&root, "POST", "/api/authors/fetch", None).await;
+        assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(v["error"].as_str().unwrap().contains("not valid TOML"), "{v}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -2891,7 +2918,7 @@ flash = \"only\"
         )
         .await;
         assert_eq!(st, StatusCode::OK, "{v}");
-        assert!(calls(&log).is_empty()); // `db` runs in-process
+        assert!(calls(&log).is_empty()); // only `db` runs
         assert!(read(&root, "records.sql").contains(&format!("VALUES ('Third A.', 'Third, Tim', '{ORCID_A}', 'Univ. B, FR', NULL);")));
         let t = author(&v, "Third A.");
         assert_eq!((t["orcid"].as_str(), t["orcid_source"].as_str()), (Some(ORCID_A), Some("crossref")));
@@ -2915,7 +2942,7 @@ flash = \"only\"
             (out.status.success(), String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr))
         };
         for what in ["index", "bib"] {
-            assert!(run(&["tools/base/build.py", what]).0, "build.py {what}");
+            assert_eq!(literarthur_cli::build::run_step(&root, &[what.to_string()], &mut Vec::new()), 0, "literarthur build {what}");
         }
         assert_eq!(literarthur_cli::build::db::run(&root, &mut Vec::new()), 0, "literarthur build db");
         let check = || run(&["tools/base/check.py"]);

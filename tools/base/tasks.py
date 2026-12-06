@@ -131,11 +131,11 @@ ISSUE_GLOB = "issues/*.md"
 READ_TOOLS = ("Read", "Glob", "Grep")
 # Explicit Bash rules, never a wildcard over tools/base/: `literarthur flatten` writes to the PDF store,
 # `literarthur install-hooks` rewrites the shared git hook, tasks.py would launch a batch, `build.py lite`
-# rewrites papers, and a bare `*` would let `..` leave the folder. build.py gets no argument:
-# its ROOT argument could write INDEX.md elsewhere.
+# rewrites papers, and a bare `*` would let `..` leave the folder. `literarthur build index|bib` get no
+# argument: `--root` could write INDEX.md elsewhere.
 BASH_RULES = (
     "Bash(python tools/base/check.py)", "Bash(python tools/base/check.py *)",
-    "Bash(python tools/base/build.py index)", "Bash(python tools/base/build.py bib)",
+    "Bash(literarthur build index)", "Bash(literarthur build bib)",
     "Bash(literarthur page *)",
 )
 OCR_RULE = "Bash(python tools/ocr/mistral-ocr.py *)"  # only for tasks with ocr_pages > 0
@@ -257,13 +257,16 @@ def restore_generated(wt):
 
 
 def regenerate(wt):
-    """Rewrite INDEX.md and library.bib of the worktree from its cards, and records.sql and records.sqlite
-    from its records.yaml files (`literarthur build db`) once the base has any; a records.yaml that does not
-    validate leaves the database alone (the command writes nothing, exit 1), check.py reports it."""
-    import build
+    """Rewrite INDEX.md and library.bib of the worktree from its cards (`literarthur build index`, `bib`), and
+    records.sql and records.sqlite from its records.yaml files (`literarthur build db`) once the base has any; a
+    records.yaml that does not validate leaves the database alone (the command writes nothing, exit 1), check.py
+    reports it. RuntimeError when index or bib fails."""
     wt = Path(wt)
-    build.write(wt / build.INDEX_NAME, build.index_text(wt))
-    build.write(wt / build.BIB_NAME, build.bib_text(wt))
+    for kind in ("index", "bib"):
+        r = subprocess.run([literarthur_bin(), "--root", str(wt), "build", kind], capture_output=True)
+        if r.returncode != 0:
+            out = (r.stdout + r.stderr).decode("utf-8", "replace").strip()
+            raise RuntimeError(f"literarthur build {kind} failed (exit {r.returncode}): {out}")
     if any(wt.glob(f"{PAPERS_DIR}/*/records.yaml")) or any((wt / n).is_file() for n in DB_FILES):
         r = subprocess.run([literarthur_bin(), "--root", str(wt), "build", "db"], capture_output=True)
         if r.returncode not in (0, 1):
@@ -1107,7 +1110,7 @@ Follow `{INGEST_SKILL}` (and AGENTS.md), with these changes because you run unat
   tag the list lacks, file an issue. When the Primary tag (the first tag) is genuinely doubtful, file an issue instead of asking.
 - Step 7 (records): write `records.yaml` as the skill says, unverified. Do not run `literarthur build db`: you may not, and the
   launcher rebuilds `records.sql` and `records.sqlite` itself.
-- Step 8: run `python tools/base/build.py index` and `python tools/base/build.py bib`, then `python tools/base/check.py --new`
+- Step 8: run `literarthur build index` and `literarthur build bib`, then `python tools/base/check.py --new`
   until it prints OK. It checks only the paper folder you added, so a failure elsewhere in the base is not yours to fix.
 - Step 9 (the report): skip it. Say nothing but what the launcher needs: the folder you wrote and any issue filed.
 """

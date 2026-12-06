@@ -98,7 +98,9 @@ pub mod test_net {
 
     /// Crossref's `/works?rows=0` answers from the pool the request asks for (plus with the key
     /// header, polite with a mailto, else public); OpenAlex answers a key with its budget and an
-    /// unauthenticated request with the shared one.
+    /// unauthenticated request with the shared one. The work of the fixture's DOI
+    /// `10.0000/fixture.2099.001` (author Alice Testauthor) is on both services; any other DOI is
+    /// a 404.
     pub struct Canned;
 
     pub fn factory() -> Arc<dyn Transport> {
@@ -122,6 +124,22 @@ pub mod test_net {
             }
             if url.starts_with("https://api.openalex.org/rate-limit?api_key=") {
                 let body = r#"{"rate_limit": {"daily_budget_usd": 1, "daily_remaining_usd": 0.5, "resets_at": "2026-12-07T00:00:00Z"}}"#;
+                return Ok(ok(vec![], body));
+            }
+            let not_found = || Response { status: 404, reason: "Not Found".into(), headers: vec![], body: "{}".into() };
+            if let Some(doi) = url.strip_prefix("https://api.openalex.org/works/doi:") {
+                if !doi.starts_with("10.0000/fixture.2099.001") {
+                    return Ok(not_found());
+                }
+                let body = r#"{"authorships": [{"author": {"display_name": "Alice Testauthor", "orcid": "https://orcid.org/0000-0002-1825-0097"},
+                    "institutions": [{"display_name": "Univ.  Test", "country_code": "FR"}]}]}"#;
+                return Ok(ok(vec![], body));
+            }
+            if let Some(doi) = url.strip_prefix("https://api.crossref.org/works/10.") {
+                if !doi.starts_with("0000/fixture.2099.001") {
+                    return Ok(not_found());
+                }
+                let body = r#"{"message": {"author": [{"family": "Testauthor", "given": "Alice", "ORCID": "http://orcid.org/0000-0002-1825-0097"}]}}"#;
                 return Ok(ok(vec![], body));
             }
             if url.starts_with("https://api.openalex.org/works?") {

@@ -54,7 +54,8 @@ the machine settings).
 tag checkboxes from the `tags.toml` list (the first tag is the Primary tag, marked ★; ☆ on another ticked tag makes
 it primary, and the other tags stay sorted after it; cards have no `topic:` field, ADR 0007) and the authors in one comma-separated line, laid out as name | control rows.
 **Save** sends only the changed fields; the server validates them as `check.py` does, rewrites only those lines of
-`card.md`, then runs `build.py index` and `build.py bib --card-wins <key> <changed fields>`, so the edit also wins over
+`card.md`, then runs `literarthur build index` and `literarthur build bib --card-wins <key> <changed fields>` (in-process:
+`literarthur_cli::build`), so the edit also wins over
 `library.bib`. Nothing is committed. On any failure the card, `INDEX.md` and `library.bib` are put back. A save is
 refused while an Ingest run is live. When the year or the first author no longer match the key, the save goes
 through with a warning (the key is never renamed).
@@ -107,13 +108,14 @@ paper view shows the full name, affiliation and ORCID.
 entry's papers, and Fetch, Save and Delete (Delete only for an unused entry). Save writes `authors.toml` (AGENTS.md,
 Authors) and runs `literarthur build db` (in-process: `literarthur_cli::build::db`); a changed ORCID or affiliation
 gets the source `manual`. A new Name renames the author: the `authors:` line of every card using it is rewritten, then
-`build.py index`, `bib` and `literarthur build db` run. Renaming
+`literarthur build index`, `bib` and `db` run (in-process). Renaming
 onto a name that exists already shows a merge preview first; the merge keeps the target's non-empty fields and fills
 its empty ones, and is refused when the two have different ORCIDs or e-mails. Every write puts all touched files back
 (cards, `authors.toml`, INDEX.md, library.bib, records.sql, records.sqlite) when the rebuild fails, and nothing is
 committed. A write is refused while an Ingest run is live.
 
-**Fetch** (in the panel) and **Fetch all** (above the table) run `python tools/base/authors.py fetch --json`, which
+**Fetch** (in the panel) and **Fetch all** (above the table) run `literarthur authors fetch --json` (in-process:
+`literarthur_cli::authors`, with the server's API keys and Contact e-mail), which
 looks up each card's DOI on OpenAlex and Crossref (only DOIs leave the machine) and proposes ORCID, affiliation and
 full name. A review table lists each proposal (current and proposed value, source, paper) with a checkbox, plus the
 conflicts (one name, different ORCIDs) and the DOIs that failed; only **Accept** writes the checked rows.
@@ -124,8 +126,8 @@ conflicts (one name, different ORCIDs) and the DOIs that failed; only **Accept**
   `library.bib` and `authors.toml`: the name is the card's, trimmed and with inner whitespace collapsed (variants are
   never merged); the full name is the `authors.toml` one when set, else the bib author "Surname, Given" at the same
   position when the surnames agree (diacritics, case and punctuation ignored); on a conflict the longest wins, then the
-  alphabetically first. A Rust test compares the result with the `authors` rows of `records.sql`, and another checks
-  that the Rust `authors.toml` writer gives the same bytes as `authors.dump` in Python.
+  alphabetically first. A Rust test compares the result with the `authors` rows of `records.sql`; the `authors.toml`
+  reader, rules and writer are the core's (`literarthur authors dump` writes the same bytes).
 - `PUT /api/authors/<name>` body `{name?, full_name?, orcid?, affiliation?, email?, merge?}` (a missing field stays,
   `""` clears it): 400 with `problems` per field, 409 with a `merge` preview (`from`, `into`, `can_merge`, `conflicts`,
   `fields`, `cards`) when the new name exists and `merge` is not `true`.
@@ -150,8 +152,8 @@ last tag of the list (`check.py` rejects an empty list). Tag badges in the Libra
 `tags.toml` is written by one deterministic writer: the header comment kept, `[tags]`, then one `name = "description"`
 line per tag in list order, descriptions escaped as TOML strings. A rename or a removal rewrites only the `tags:` line of
 each affected card (the inline list `[a, b]`, a trailing `# comment` and the line endings kept). Every write then runs
-`build.py index` and `build.py bib`; on any failure `tags.toml`, the cards, `INDEX.md` and `library.bib` are put back and the
-error is returned. Nothing is committed. A write is refused while an Ingest run is live. (`build.py bib` reads no tag today,
+`literarthur build index` and `literarthur build bib` (in-process); on any failure `tags.toml`, the cards, `INDEX.md` and `library.bib` are put back and the
+error is returned. Nothing is committed. A write is refused while an Ingest run is live. (`literarthur build bib` reads no tag today,
 so that run changes nothing; it is kept so both generated files are always rebuilt.)
 
 - `GET /api/tags` returns `tags`: for each tag `name`, `description`, `count` and `cards` (`key`, `folder`).
@@ -347,8 +349,8 @@ and `git push origin main`, with the machine's own git identity and credentials.
 - The pre-commit hook (`check.py`) runs as for any commit; when it fails nothing is committed, the paths Publish
   staged are unstaged again and the hook's output is shown.
 - A rebase conflict (two machines rewrote `INDEX.md`, say) is aborted: the local commit is kept and git's message
-  is shown; resolve it by hand (`git pull --rebase`, then `python tools/base/build.py index`/`bib` or
-  `literarthur build db` for a generated file).
+  is shown; resolve it by hand (`git pull --rebase`, then `literarthur build index`, `bib` or `db` for a
+  generated file).
 - A failed push keeps the commit; the button then shows `↑1`, and the next Publish only pushes.
 
 ## Dashboard link (agents)

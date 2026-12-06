@@ -299,7 +299,9 @@ def test_agent_command_isolation_flags(repo):
     "python tools/base/install-hooks.py --force",
     "python tools/base/tasks.py run --ocr-cap 5",
     "python tools/base/build.py lite --all",
-    "python tools/base/build.py index /elsewhere",
+    "python tools/base/build.py index",
+    "literarthur --root /elsewhere build index",
+    "literarthur build index --root /elsewhere",
     "python tools/base/../ocr/mistral-ocr.py x.pdf",
     "python tools/ocr/mistral-ocr.py x.pdf",  # not for a task without OCR pages
 ])
@@ -311,8 +313,8 @@ def test_bash_rules_exclude_dangerous_scripts(repo, command):
 
 def test_bash_rules_include_the_checks_and_ocr_only_for_ocr_tasks(repo):
     task = tasks.load_tasks(repo)[0]
-    for command in ("python tools/base/check.py", "python tools/base/check.py /x", "python tools/base/build.py index",
-                    "python tools/base/build.py bib", "literarthur page Chappuis_2024 3 --png"):
+    for command in ("python tools/base/check.py", "python tools/base/check.py /x", "literarthur build index",
+                    "literarthur build bib", "literarthur page Chappuis_2024 3 --png"):
         assert matches(command, bash_patterns(task)), command
     (repo / "tasks" / "a.md").write_text(task_text(9), encoding="utf-8", newline="\n")
     ocr = tasks.load_tasks(repo)[0]
@@ -1940,7 +1942,7 @@ def test_agent_prompt_lists_shell_commands_and_issue_form(repo):
     task = tasks.load_tasks(repo)[0]
     task.batch_date = "2000-01-01"
     notes = tasks.agent_command(task)[-1]
-    assert "python tools/base/check.py" in notes and "python tools/base/build.py index" in notes
+    assert "python tools/base/check.py" in notes and "literarthur build index" in notes
     assert "that one command only" in notes and "always run python tools/base/check.py" in notes
     assert "issues/2000-01-01_SLUG.md" in notes and f"task: {task.name}" in notes
     assert not any(c in notes for c in '"%<>|&\n')  # one plain line through the .cmd shim

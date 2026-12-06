@@ -24,7 +24,7 @@
   type Form = Record<Field, string>;
   type SortCol = 'name' | 'full_name' | 'orcid' | 'affiliation' | 'count';
 
-  /** A proposal of a Fetch (tools/base/authors.py fetch). */
+  /** A proposal of a Fetch (`literarthur authors fetch`). */
   interface Proposal {
     name: string;
     field: string;
@@ -343,7 +343,7 @@
   };
   $effect(() => views?.register('authors', controls));
 
-  // eslint-disable-next-line @typescript-eslint/no-base-to-string -- authors.py sends keys (strings); the fallback is kept as it was
+  // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the fetch sends keys (strings); the fallback is kept as it was
   const papersText = (ps: PaperRef[] | null | undefined) => (ps ?? []).map((p) => (p as { key?: string | null } | null)?.key ?? p).join(', ');
   let nChecked = $derived(review ? review.checked.filter(Boolean).length : 0);
   const labels: Partial<Record<string, string>> = { name: 'Name', full_name: 'Full name', orcid: 'ORCID', affiliation: 'Affiliation', email: 'E-mail' };

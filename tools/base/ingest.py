@@ -20,7 +20,7 @@ progress, one entry per PDF:
 ingest-papers skill (section "Headless (Dashboard)") on that PDF alone, with a USD budget each.
 The agent reports its steps with `mark`; when it ends, an entry still `processing` becomes `done`
 if its folder has a card.md, else `failed` (with the agent's exit code and output tail). After
-the last entry it runs `build.py index`, `bib`, `literarthur build db` and `check.py` once and records the result
+the last entry it runs `literarthur build index`, `bib`, `db` and `check.py` once and records the result
 in `final`. Nothing is committed. One run at a time: `.scratch/dashboard/ingest.lock` holds the
 launcher's PID; a lock whose process is gone is taken over.
 
@@ -50,7 +50,8 @@ STATES = ("queued", "processing", "done", "duplicate", "failed")
 DEFAULT_BUDGET = 3.0  # US dollars per PDF (claude --max-budget-usd)
 DEFAULT_TIMEOUT = 3600  # seconds per PDF
 # a tools/base script, or `literarthur <args>` (the records database: `literarthur build db`)
-FINAL_STEPS = (["build.py", "index"], ["build.py", "bib"], ["literarthur", "build", "db"], ["check.py"])
+FINAL_STEPS = (["literarthur", "build", "index"], ["literarthur", "build", "bib"], ["literarthur", "build", "db"],
+               ["check.py"])
 IS_WINDOWS = os.name == "nt"
 
 SKILL = ".claude/skills/ingest-papers/SKILL.md"

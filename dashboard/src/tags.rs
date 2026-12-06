@@ -6,7 +6,7 @@
 //! library.bib through `cardmeta::write_and_rebuild` (which puts every file back when it fails)
 //! and commits nothing.
 //!
-//! `build.py bib` reads no tag (library.bib has no keywords field, and without `--card-wins` it
+//! `literarthur build bib` reads no tag (library.bib has no keywords field, and without `--card-wins` it
 //! keeps the fields already there), so the bib run is a no-op today. It is still run, because the
 //! ticket asks for both rebuilds and it stays correct if a bib field is ever built from tags.
 

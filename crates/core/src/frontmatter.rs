@@ -15,6 +15,30 @@ pub enum Value {
     List(Vec<String>),
 }
 
+impl Value {
+    /// Python's `str()` of the value as check.py's reader returns it: the text, or a list as
+    /// `['a', 'b']`.
+    pub fn py_str(&self) -> String {
+        match self {
+            Value::Text(t) => t.clone(),
+            Value::List(items) => format!("[{}]", items.iter().map(|i| crate::pytext::repr_str(i)).collect::<Vec<_>>().join(", ")),
+        }
+    }
+
+    /// Python's truth value: a non-empty text or list.
+    pub fn truthy(&self) -> bool {
+        match self {
+            Value::Text(t) => !t.is_empty(),
+            Value::List(items) => !items.is_empty(),
+        }
+    }
+}
+
+/// `str(fm.get(name, ""))` of a check.py frontmatter.
+pub fn py_get(fm: &Frontmatter, name: &str) -> String {
+    fm.get(name).map(Value::py_str).unwrap_or_default()
+}
+
 pub type Frontmatter = BTreeMap<String, Value>;
 
 /// Split `---` delimited frontmatter from a document. Returns the parsed

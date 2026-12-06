@@ -4,6 +4,7 @@ and library.bib are built, and the check passes."""
 import importlib.util
 import re
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -23,6 +24,7 @@ def load(name, path):
 
 check = load("check", TOOLS / "base" / "check.py")
 build = load("build", TOOLS / "base" / "build.py")
+tasks = load("tasks", TOOLS / "base" / "tasks.py")
 converter = load("mistral_ocr", TOOLS / "ocr" / "mistral-ocr.py")
 scan = load("scan", SKILL / "scan.py")
 
@@ -74,8 +76,9 @@ def test_convert_writes_flat_folder_with_markers(root):
 def test_ingested_paper_passes_check(root):
     folder = convert(root)
     (folder / "card.md").write_text(CARD, encoding="utf-8")
-    build.main(["build.py", "index", str(root)])
-    build.main(["build.py", "bib", str(root)])
+    for kind in ("index", "bib"):
+        run = subprocess.run([tasks.literarthur_bin(), "--root", str(root), "build", kind], capture_output=True, text=True)
+        assert run.returncode == 0, run.stderr
     errors, n = check.check(root)
     assert errors == [] and n == 2
     index = (root / "INDEX.md").read_text(encoding="utf-8")

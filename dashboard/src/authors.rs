@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use literarthur_core::authors::{card_authors, list_with, parse, CardAuthors};
-pub use literarthur_core::authors::{normalise, AuthorInfo, Entry, FIELDS, FILE};
+use literarthur_core::authors::{card_authors, dump, list_with, parse, CardAuthors, SOURCES};
+pub use literarthur_core::authors::{check_email, check_orcid, normalise, AuthorInfo, Entry, FILE};
 use literarthur_core::frontmatter::{self, Value};
 use literarthur_core::pytext;
 use literarthur_core::tags::CardRef;
@@ -20,52 +20,10 @@ use literarthur_core::tags::CardRef;
 use crate::cardmeta::{self, Builder};
 use crate::source::DiskSource;
 
-// ---- authors.toml: the author details (ADR 0004; tools/base/authors.py is the reference) ----
+// ---- authors.toml: the author details (ADR 0004; its reader, rules and writer are the core's) ----
 
-/// authors.py `HEADER`, byte for byte.
-const HEADER: &str = "# Author details: one [\"Surname I.\"] table per author, the name as the cards write it.\n\
-# Fields (all optional): full_name, orcid, orcid_source, affiliation, affiliation_source, email.\n\
-# *_source is crossref, openalex or manual. Edit here or in the Dashboard Authors view;\n\
-# `python tools/base/build.py db` copies full_name, orcid, affiliation and email into records.sql.\n";
-
-const SOURCES: [&str; 3] = ["crossref", "openalex", "manual"];
 /// Longest value the editor accepts (characters).
 const MAX_VALUE: usize = 300;
-
-/// authors.py `_quote`: a TOML basic string written as `json.dumps(text, ensure_ascii=False)`
-/// does, with U+007F as `\u007f`.
-fn quote(text: &str) -> String {
-    let mut out = String::from("\"");
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            c if (c as u32) < 0x20 || c == '\u{7f}' => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
-/// authors.py `dump`: the header, then the entries sorted by name, fields in `FIELDS` order, empty
-/// fields and empty entries left out. The same details give the same bytes as Python writes.
-pub fn render(details: &BTreeMap<String, Entry>) -> String {
-    let mut out = String::from(HEADER);
-    for (name, e) in details {
-        let lines: Vec<String> =
-            FIELDS.iter().filter(|f| !e.get(f).is_empty()).map(|f| format!("{f} = {}", quote(e.get(f)))).collect();
-        if !lines.is_empty() {
-            out.push_str(&format!("\n[{}]\n{}\n", quote(name), lines.join("\n")));
-        }
-    }
-    out
-}
 
 #[derive(Debug)]
 pub enum AuthorError {
@@ -115,49 +73,7 @@ fn load_strict(root: &Path) -> Result<BTreeMap<String, Entry>, AuthorError> {
     }
 }
 
-// ---- validation, as authors.py `validate` ----
-
-/// ISO 7064 mod 11-2 check character of the first fifteen digits.
-fn orcid_checksum(digits15: &[u32]) -> char {
-    let total = digits15.iter().fold(0, |t, d| (t + d) * 2);
-    match (12 - total % 11) % 11 {
-        10 => 'X',
-        r => char::from_digit(r, 10).unwrap_or('0'),
-    }
-}
-
-/// `dddd-dddd-dddd-dddX` with a correct checksum; Err says which rule failed.
-pub fn check_orcid(v: &str) -> Result<(), String> {
-    let b: Vec<char> = v.chars().collect();
-    let shape = b.len() == 19
-        && b.iter().enumerate().all(|(i, c)| match i {
-            4 | 9 | 14 => *c == '-',
-            18 => c.is_ascii_digit() || *c == 'X',
-            _ => c.is_ascii_digit(),
-        });
-    if !shape {
-        return Err(format!("orcid '{v}' is not of the form dddd-dddd-dddd-dddX"));
-    }
-    let digits: Vec<u32> = b[..18].iter().filter_map(|c| c.to_digit(10)).collect();
-    if orcid_checksum(&digits) == b[18] {
-        Ok(())
-    } else {
-        Err(format!("orcid '{v}' has a wrong checksum"))
-    }
-}
-
-/// `local@domain.tld`, no white space, as authors.py `EMAIL_RE`.
-pub fn check_email(v: &str) -> Result<(), String> {
-    let ok = !v.contains(char::is_whitespace)
-        && v.split_once('@').is_some_and(|(local, domain)| {
-            !local.is_empty() && !domain.contains('@') && domain.rfind('.').is_some_and(|d| d > 0 && d + 1 < domain.len())
-        });
-    if ok {
-        Ok(())
-    } else {
-        Err(format!("email '{v}' is not of the form local@domain.tld"))
-    }
-}
+// ---- validation: the rules of authors.toml are the core's (`check_orcid`, `check_email`) ----
 
 fn check_text(v: &str) -> Result<(), String> {
     if v.chars().any(char::is_control) {
@@ -232,7 +148,7 @@ impl Update {
     }
 }
 
-/// One accepted proposal of `authors.py fetch` (extra fields of the proposal are ignored).
+/// One accepted proposal of `literarthur authors fetch` (extra fields of the proposal are ignored).
 #[derive(Debug, serde::Deserialize)]
 pub struct Accepted {
     pub name: String,
@@ -360,7 +276,7 @@ fn commit(
     cards: Vec<CardEdit>,
     shown: Option<&str>,
 ) -> Result<AuthorsWritten, AuthorError> {
-    let text = render(details);
+    let text = dump(details);
     // The file must read back as the details we mean.
     if parse(&text).as_ref() != Ok(details) {
         return Err(AuthorError::Failed("internal: authors.toml does not read back as intended; nothing saved".into()));
@@ -519,7 +435,7 @@ pub fn remove(root: &Path, builder: &Builder, live: bool, name: &str) -> Result<
     commit(root, builder, &details, vec![], None)
 }
 
-/// Write accepted proposals of `authors.py fetch` (orcid, affiliation, full_name) with their source;
+/// Write accepted proposals of `literarthur authors fetch` (orcid, affiliation, full_name) with their source;
 /// all or nothing.
 pub fn accept(root: &Path, builder: &Builder, live: bool, rows: &[Accepted]) -> Result<AuthorsWritten, AuthorError> {
     guard(live)?;
@@ -643,85 +559,5 @@ mod tests {
         let find = |n: &str| got.iter().find(|a| a[0].as_deref() == Some(n)).unwrap()[1].clone();
         assert_eq!(find("da Silva G."), Some("da Silva, Gabriel".to_string()));
         assert_eq!(find("Jay-Gerin J.-P."), Some("Jay-Gerin, Jean-Paul".to_string()));
-    }
-
-    fn entry(full_name: &str, orcid: &str, orcid_source: &str, affiliation: &str, email: &str) -> Entry {
-        Entry {
-            full_name: full_name.into(),
-            orcid: orcid.into(),
-            orcid_source: orcid_source.into(),
-            affiliation: affiliation.into(),
-            affiliation_source: if affiliation.is_empty() { "" } else { "openalex" }.into(),
-            email: email.into(),
-        }
-    }
-
-    #[test]
-    fn orcid_and_email_rules_are_the_python_ones() {
-        assert!(check_orcid("0000-0002-1825-0097").is_ok());
-        assert!(check_orcid("0000-0002-1694-233X").is_ok());
-        assert!(check_orcid("0000-0002-1825-0098").unwrap_err().contains("checksum"));
-        assert!(check_orcid("0000-0002-1825-009").unwrap_err().contains("form"));
-        assert!(check_orcid("0000-0002-1694-233x").is_err());
-        assert!(check_orcid("https://orcid.org/0000-0002-1825-0097").is_err());
-        assert!(check_email("a.b@example.org").is_ok());
-        for bad in ["a@b", "a b@c.d", "@c.d", "a@@c.d", "a@c.", "a@.c", "plain"] {
-            assert!(check_email(bad).is_err(), "{bad}");
-        }
-    }
-
-    #[test]
-    fn the_file_layout_is_sorted_ordered_and_quoted() {
-        let mut d = BTreeMap::new();
-        d.insert("Zed Z.".to_string(), entry("Zed, Zoe", "", "", "", ""));
-        d.insert(
-            "Cui J.".to_string(),
-            entry("Cui, Junkui", "0000-0002-1825-0097", "crossref", "Univ. \"X\", C:\\lab\tó\u{7f}\u{1}", "j@x.org"),
-        );
-        d.insert("Empty E.".to_string(), Entry::default());
-        let text = render(&d);
-        assert!(text.starts_with("# Author details: one [\"Surname I.\"] table per author"));
-        let want_tail = "\n[\"Cui J.\"]\nfull_name = \"Cui, Junkui\"\norcid = \"0000-0002-1825-0097\"\norcid_source = \"crossref\"\n\
-affiliation = \"Univ. \\\"X\\\", C:\\\\lab\\tó\\u007f\\u0001\"\naffiliation_source = \"openalex\"\nemail = \"j@x.org\"\n\
-\n[\"Zed Z.\"]\nfull_name = \"Zed, Zoe\"\n";
-        assert!(text.ends_with(want_tail), "{text}");
-        // it reads back, and the empty entry is gone
-        let mut want = d.clone();
-        want.remove("Empty E.");
-        assert_eq!(parse(&text).unwrap(), want);
-        assert_eq!(render(&parse(&text).unwrap()), text);
-    }
-
-    /// Rust and `authors.py dump` write the same bytes for the same details.
-    #[test]
-    fn the_file_bytes_equal_what_authors_py_dump_writes() {
-        let mut d = BTreeMap::new();
-        d.insert(
-            "Müller K.".to_string(),
-            entry("Müller, Karl-Ĥ.", "0000-0002-1694-233X", "manual", "Ünï, \\ \"q\" \u{8}\u{c}\r\n\u{1f}\u{7f}\u{2028}", "k.m@uni.example"),
-        );
-        d.insert("Cui J.".to_string(), entry("Cui, Junkui", "", "", "日本語 Univ.", ""));
-        d.insert("O'Brien P.".to_string(), entry("", "0000-0002-1825-0097", "openalex", "", "p@o.ie"));
-        d.insert("A. B.".to_string(), entry("", "", "", "", "a@b.co"));
-        let json = serde_json::to_string(
-            &d.iter()
-                .map(|(n, e)| {
-                    (n.clone(), FIELDS.iter().map(|f| (f.to_string(), e.get(f).to_string())).collect::<BTreeMap<_, _>>())
-                })
-                .collect::<BTreeMap<_, _>>(),
-        )
-        .unwrap();
-        let script = "import sys, json\nsys.path.insert(0, sys.argv[1])\nimport authors\nsys.stdout.buffer.write(authors.dump(json.loads(sys.stdin.buffer.read().decode('utf-8'))).encode('utf-8'))\n";
-        let mut child = std::process::Command::new("python")
-            .args(["-c", script])
-            .arg(repo_root().join("tools/base"))
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .expect("python");
-        std::io::Write::write_all(child.stdin.as_mut().unwrap(), json.as_bytes()).unwrap();
-        let out = child.wait_with_output().unwrap();
-        assert!(out.status.success());
-        assert_eq!(String::from_utf8(out.stdout).unwrap(), render(&d));
     }
 }
