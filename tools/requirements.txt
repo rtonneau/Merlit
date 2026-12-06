@@ -1,2 +1,5 @@
-pypdfium2>=4.30
+# literarthur ocr (the Rust converter) reads the Mistral API key from the keyring entry this package
+# stores: python -m keyring set mistral api_key
 keyring>=24
+# tools/base/tasks.py counts the pages of a loose PDF with it (else a /Type /Page count)
+pypdfium2>=4.30

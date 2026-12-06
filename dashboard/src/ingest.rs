@@ -1,7 +1,8 @@
-//! Ingest runs (glossary): the Library's "Add papers". The scan is `scan.py --json`; an upload
-//! saves PDFs loose in `papers/` (or in a paper folder, as its supplement); Start writes the
-//! run's status file (`.scratch/dashboard/ingest-<stamp>.json`, format: the docstring of
-//! `tools/base/ingest.py`) and launches `ingest.py run` detached. The Dashboard never ingests
+//! Ingest runs (glossary): the Library's "Add papers". The scan is `literarthur ingest scan --json`,
+//! run in-process (`literarthur_cli::ingest::scan_json`); an upload saves PDFs loose in `papers/` (or
+//! in a paper folder, as its supplement); Start writes the run's status file
+//! (`.scratch/dashboard/ingest-<stamp>.json`, format: the docs of `crates/cli/src/ingest.rs`) and
+//! launches `literarthur ingest run` detached. The Dashboard never ingests
 //! itself: it reads the status file the launcher and its agents update.
 //!
 //! Loose PDFs (glossary) can be removed: the bin of a scan row sends one to the OS Recycle Bin
@@ -13,7 +14,6 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -23,10 +23,9 @@ use crate::tasks::{self, BatchSlot, Launcher};
 
 const STATE_DIR: &str = ".scratch/dashboard";
 const LOCK_NAME: &str = "ingest.lock";
-pub const SCAN_SCRIPT: &str = ".claude/skills/ingest-papers/scan.py";
 /// Most bytes of the run log the Library receives.
 const LOG_TAIL_BYTES: u64 = 16 * 1024;
-/// Most bytes of one uploaded PDF (Mistral's own limit is 50 MiB; scan.py flags those).
+/// Most bytes of one uploaded PDF (Mistral's own limit is 50 MiB; the scan flags those).
 pub const MAX_UPLOAD_BYTES: usize = 200 * 1024 * 1024;
 /// The Upload record, in STATE_DIR.
 const UPLOADS_NAME: &str = "uploads.json";
@@ -71,25 +70,11 @@ pub enum IngestError {
     Io(String),
 }
 
-/// The scan table: `python -I scan.py --json --root <root>`.
-pub fn scan(root: &Path, python: &str) -> Result<Value, IngestError> {
-    let out = Command::new(python)
-        .arg("-I")
-        .arg(root.join(SCAN_SCRIPT))
-        .arg("--json")
-        .arg("--root")
-        .arg(root)
-        .current_dir(root)
-        .output()
-        .map_err(|e| IngestError::Io(format!("cannot run {python}: {e}")))?;
-    if !out.status.success() {
-        return Err(IngestError::Io(format!(
-            "scan.py failed: {}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        )));
-    }
-    serde_json::from_slice(&out.stdout).map_err(|e| IngestError::Io(format!("scan.py printed no JSON: {e}")))
+/// The scan table, as `literarthur ingest scan --json` prints it (run in-process): the loose PDFs
+/// and supplements with page counts, cost and duplicate checks against the base and `pdf_store`.
+pub fn scan(root: &Path, pdf_store: Option<&Path>) -> Value {
+    let rate = literarthur_cli::ingest::DEFAULT_RATE;
+    literarthur_cli::ingest::scan_json(root, &[], rate, pdf_store, &mut std::io::sink()).to_serde()
 }
 
 /// A file name kept to letters, digits, `.`, `-`, `_` and spaces, ending in `.pdf`.
@@ -143,7 +128,7 @@ pub fn save_upload(root: &Path, name: &str, bytes: &[u8], supplement_of: Option<
 }
 
 /// Is `pdf` shaped like a Loose PDF: `papers/<name>.pdf` or `papers/<folder>/<name>.pdf`, each part
-/// a safe name (same rules as `ingest.py`'s `entry_for`)?
+/// a safe name (same rules as `entry_for` of `literarthur ingest`)?
 fn loose_shape(pdf: &str) -> bool {
     let parts: Vec<&str> = pdf.split('/').collect();
     parts.first() == Some(&"papers")
@@ -163,7 +148,7 @@ fn check_loose(root: &Path, pdf: &str) -> Result<(), IngestError> {
     Ok(())
 }
 
-/// One queued entry for a chosen PDF (same rules as `ingest.py`'s `entry_for`).
+/// One queued entry for a chosen PDF (same rules as `entry_for` of `literarthur ingest`).
 fn entry(root: &Path, pdf: &str) -> Result<Value, IngestError> {
     check_loose(root, pdf)?;
     let parts: Vec<&str> = pdf.split('/').collect();
@@ -425,6 +410,7 @@ pub fn expire_uploads(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
     use std::sync::Mutex;
 
     fn tmp(name: &str) -> PathBuf {

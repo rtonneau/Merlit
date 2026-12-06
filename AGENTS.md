@@ -54,7 +54,7 @@ find it). The check reads only the repository, never the PDF store.
 `literarthur` (Rust, `crates/cli`) is replacing the Python tools one ticket at a time; so far
 `literarthur settings` (print the machine settings), `literarthur issue file` (file an open issue,
 see Issues), `literarthur page` (a PDF page, see Reading a question), `literarthur review extract|resolve|search`
-(the draft-review helper, see Reviewing a draft), `literarthur flatten` (the one-time topic-folder flattening of the repo and the PDF store; `--help`), `literarthur dedup records|match-text|match-identity|stored-copies` (the duplicate checks, answering JSON; the PDF text layer is read by `tools/base/dedup.py` until ticket 23), `literarthur build db|migrate` (the records database and the `records.yaml` schema upgrades, see Records), `literarthur build index|bib` (`INDEX.md` and `library.bib` from the cards, see Writing into the base), `literarthur build lite` (a paper's `.lite.md` from its OCR response and `corrections.yaml`, see Page markers and Writing into the base), `literarthur authors fetch|dump|validate` (see Authors), `literarthur digitise` (see Records), `literarthur records validate|parse` (a `records.yaml` checked, or read as JSON; see Records), `literarthur check` (the base check, see Layout) and `literarthur install-hooks [--force]` (the git pre-commit hook). Install it once per
+(the draft-review helper, see Reviewing a draft), `literarthur flatten` (the one-time topic-folder flattening of the repo and the PDF store; `--help`), `literarthur dedup records|match-text|match-identity|stored-copies` (the duplicate checks, answering JSON), `literarthur ocr`, `literarthur trim-md` and `literarthur ingest scan|new|run|mark|store|duplicate` (the converter and the ingest, see Adding papers), `literarthur build db|migrate` (the records database and the `records.yaml` schema upgrades, see Records), `literarthur build index|bib` (`INDEX.md` and `library.bib` from the cards, see Writing into the base), `literarthur build lite` (a paper's `.lite.md` from its OCR response and `corrections.yaml`, see Page markers and Writing into the base), `literarthur authors fetch|dump|validate` (see Authors), `literarthur digitise` (see Records), `literarthur records validate|parse` (a `records.yaml` checked, or read as JSON; see Records), `literarthur check` (the base check, see Layout) and `literarthur install-hooks [--force]` (the git pre-commit hook). Install it once per
 machine with `dashboard/install.ps1` (it runs `cargo install --path crates/cli`), which puts it on
 `PATH`; commands find the repository from the working directory, or from `--root <path>`. A caller
 that cannot find the command stops with an error naming that step: `tools/base/tasks.py` looks at
@@ -311,17 +311,22 @@ Crossref lookups (a DOI from a title, a DOI's metadata or BibTeX) go through
 `literarthur crossref search|work|bibtex`, never WebFetch or curl to api.crossref.org;
 doi.org is asked only for a DOI the command reports not on Crossref (exit 3).
 
-Conversion scripts, in `tools/ocr/` (this repository's own copy; see `tools/ocr/README.md`):
+Conversion commands (this repository's own converter; `literarthur ocr --help`):
 
-- `mistral-ocr.py` (run as `python tools/ocr/mistral-ocr.py`):
+- `literarthur ocr <pdf> ...`:
   PDF → paper folder (`.lite.md` with page markers, `assets/`, `not_to_use/`),
   renamed `<Year>_<Author>_<keywords>`. Run `--dry-run` first. `--from-json --force
-  --no-rename` rebuilds a folder from its `assets/ocr.json` with no new OCR.
+  --no-rename` rebuilds a folder from its `assets/ocr.json` with no new OCR; the folder
+  it replaces is kept as `<folder>.bak.<stamp>`, and the new one holds only the generated
+  files (no card, records or corrections). `--si` converts a supplement into its paper's
+  folder. It never writes to the PDF store (`literarthur ingest store` does).
 - `literarthur build lite <folder>` is how a `.lite.md` is rebuilt in this
   base (from `assets/ocr.json`, with page markers and the paper's `corrections.yaml`).
-- `mistral-trim-md.py` is a standalone helper, not part of the ingest: it trims an
-  existing `.md` (logic in `mdtrim.py`, shared with `mistral-ocr`) and writes
-  `<name>_lite.md` without page markers; do not use its output as a paper's `.lite.md`.
+- `literarthur trim-md <file.md> ...` is a standalone helper, not part of the ingest: it trims an
+  existing `.md` and writes `<name>_lite.md` without page markers; do not use its output as a paper's `.lite.md`.
+- `literarthur ingest scan` lists the PDFs to ingest (pages, cost, duplicate checks);
+  `literarthur ingest new|run|mark|store|duplicate` are the Dashboard's Ingest runs and the steps
+  their agents report (the skill's Headless section).
 
 ## Issues
 
@@ -382,8 +387,8 @@ one per paper. Format and rules: the `crates/core/src/authors.rs` docs (`literar
   environment variable there); `literarthur apikeys status` shows which are set. Without
   the OpenAlex key `fetch` warns and asks OpenAlex unauthenticated. `literarthur openalex test`
   sends one request and says whether the key is set and accepted, with its daily budget.
-- Crossref (every request goes through the shared client: `literarthur crossref`, and `tools/base/crossref.py`
-  for the Python tools that still ask Crossref): its pool is Metadata Plus with the
+- Crossref (every request goes through the shared client of `literarthur crossref`, which `literarthur ocr`
+  and `literarthur authors fetch` use too): its pool is Metadata Plus with the
   Crossref API key (header `crossref-api-key: Bearer <key>`), else the free Polite pool with a Contact
   e-mail (no account; `crossref_mailto` in the machine settings, ADR 0006, or the `CROSSREF_MAILTO`
   environment variable), else Public. All three serve the same metadata; Plus is never required. A

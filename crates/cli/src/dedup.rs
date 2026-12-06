@@ -1,6 +1,6 @@
 //! `literarthur dedup records|match-text|match-identity|stored-copies`: the duplicate checks of the
-//! base (rules: `literarthur_core::dedup`), for the callers that read PDFs and OCR text themselves
-//! (the ingest skill's `scan.py`, `tools/ocr/mistral-ocr.py`). Every answer is one JSON line.
+//! base (rules: `literarthur_core::dedup`), as JSON for outside callers; `literarthur ingest scan` and
+//! `literarthur ocr` call the same functions in-process. Every answer is one JSON line.
 //!
 //! - `records [--papers DIR]`: the cards of the base as `[{key, folder, title, doi}]`.
 //! - `match-text`: standard input `{"pages": [...], "records": [...]}` (the text of a PDF's first
@@ -9,8 +9,8 @@
 //! - `stored-copies --store DIR PDF...`: `{pdf: paper folder}` for the PDFs with a byte-identical
 //!   file in the PDF store (only stored files of the same size are read).
 //!
-//! A hit is a record plus `reason` and `description` (the line `scan.py` prints). Reading the text
-//! layer of a PDF stays in Python until ticket 23 (pypdfium2); the core has no PDF text reader.
+//! A hit is a record plus `reason` and `description` (the line the scan prints). The text layer of a
+//! PDF is read by `crate::pdftext` (the core has no PDF reader).
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -101,7 +101,7 @@ pub fn match_identity(input: &str) -> Result<Value, String> {
     Ok(json!({"hits": hits_json(&hits)}))
 }
 
-fn digest(path: &Path) -> std::io::Result<Vec<u8>> {
+pub(crate) fn digest(path: &Path) -> std::io::Result<Vec<u8>> {
     let mut file = std::fs::File::open(path)?;
     let mut hasher = Sha256::new();
     let mut block = vec![0u8; 1 << 20];
@@ -114,7 +114,7 @@ fn digest(path: &Path) -> std::io::Result<Vec<u8>> {
     }
 }
 
-fn io_message(e: &std::io::Error) -> String {
+pub(crate) fn io_message(e: &std::io::Error) -> String {
     // The reason alone, as Python's `strerror` has it ("Access is denied", no "(os error 5)").
     let text = e.to_string();
     text.split(" (os error").next().unwrap_or(&text).trim_end_matches('.').to_string()

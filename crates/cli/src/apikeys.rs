@@ -44,6 +44,12 @@ pub const KEYS: [KeySpec; 2] = [
     KeySpec { name: "crossref", label: "Crossref Metadata Plus API key", env: "CROSSREF_PLUS_TOKEN" },
 ];
 
+/// The Mistral API key of `literarthur ocr`. Not one of [`KEYS`]: `status`, `set` and `clear` do not
+/// manage it. It is read as the former `tools/ocr/mistralkey.py` read it ([`Keys::mistral`]): the
+/// `MISTRAL_API_KEY` environment variable (trimmed; it wins), else the python-keyring entry
+/// (service `mistral`, user `api_key`), stored with `python -m keyring set mistral api_key`.
+pub const MISTRAL: KeySpec = KeySpec { name: "mistral", label: "Mistral API key", env: "MISTRAL_API_KEY" };
+
 /// The keyring user name of every entry (this tool's and the Python tools').
 pub const USERNAME: &str = "api_key";
 /// This tool's keyring service is this prefix and the key's name.
@@ -327,6 +333,16 @@ impl Keys {
         Ok((strip(&value).to_string(), Some("keyring")))
     }
 
+    /// The Mistral API key, or "" when it is not set: [`MISTRAL`]'s environment variable, else its
+    /// python-keyring entry; a keyring that cannot be read counts as absent (mistralkey.py).
+    pub fn mistral(&self) -> String {
+        let env = self.var(MISTRAL.env).unwrap_or_default();
+        if !strip(&env).is_empty() {
+            return strip(&env).to_string();
+        }
+        strip(&self.vault.read_legacy(&MISTRAL).ok().flatten().unwrap_or_default()).to_string()
+    }
+
     /// The key, or "" when it is not set (or not known).
     pub fn get(&self, name: &str) -> String {
         self.lookup(name).map(|(v, _)| v).unwrap_or_default()
@@ -424,6 +440,21 @@ mod tests {
     fn keys_with(vault: Arc<Memory>, env: &[(&str, &str)]) -> Keys {
         let env: HashMap<String, String> = env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         Keys::new(vault, Arc::new(move |n| env.get(n).cloned()))
+    }
+
+    /// mistralkey.py: MISTRAL_API_KEY (trimmed) wins, else the python-keyring entry `mistral`;
+    /// never this tool's own entry; a failing keyring is absent.
+    #[test]
+    fn the_mistral_key_is_read_as_mistralkey_py_did() {
+        let m = Arc::new(Memory::default());
+        m.legacy.lock().unwrap().insert("mistral".into(), " from-python ".into());
+        m.own.lock().unwrap().insert("mistral".into(), "never-read".into());
+        assert_eq!(keys_with(m.clone(), &[("MISTRAL_API_KEY", "  from-env ")]).mistral(), "from-env");
+        assert_eq!(keys_with(m.clone(), &[("MISTRAL_API_KEY", "  ")]).mistral(), "from-python");
+        m.legacy.lock().unwrap().clear();
+        assert_eq!(keys_with(m, &[]).mistral(), "");
+        let failing = Arc::new(Memory { fail: true, ..Default::default() });
+        assert_eq!(keys_with(failing, &[]).mistral(), "");
     }
 
     #[test]

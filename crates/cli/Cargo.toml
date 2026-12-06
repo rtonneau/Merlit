@@ -25,6 +25,11 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 tsify = { version = "0.5.8", optional = true }
 wasm-bindgen = { version = "0.2.130", optional = true }
 hayro = "0.9.0"
+# `pdftext`: the page-count fallback inflates compressed object streams (as scan.py did with zlib).
+flate2 = "1"
+regex = "1"
+# `ocr`: paper names fold accents to ASCII (NFKC, NFKD), as mistral-ocr.py did with unicodedata.
+unicode-normalization = "0.1"
 sha2 = "0.11"
 serde_json = "1"
 # `apikeys`, `crossref`, `openalex`: the OS keyring (Windows Credential Manager, macOS Keychain,
@@ -38,6 +43,13 @@ rpassword = "7"
 # 3.53 stores a small integer, so a newer rusqlite writes other bytes for the same rows (the dump
 # is the same, the committed records.sqlite would not be).
 rusqlite ={ version = "0.40", default-features = false, features = ["bundled", "serialize"] }
+
+[target.'cfg(windows)'.dependencies]
+# `ingest run`: is the process holding the lock alive (OpenProcess, GetExitCodeProcess)?
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [features]
 ts = ["dep:tsify", "dep:wasm-bindgen"]

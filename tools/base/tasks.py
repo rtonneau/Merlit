@@ -261,7 +261,7 @@ BASH_RULES = (
     "Bash(literarthur build index)", "Bash(literarthur build bib)",
     "Bash(literarthur page *)",
 )
-OCR_RULE = "Bash(python tools/ocr/mistral-ocr.py *)"  # only for tasks with ocr_pages > 0
+OCR_RULE = "Bash(literarthur ocr *)"  # only for tasks with ocr_pages > 0
 # Crossref is reached through `literarthur crossref` (the shared client: Contact e-mail, Metadata Plus key,
 # backoff, cache), never by WebFetch: a `web` entry naming one of these domains grants these rules instead.
 CROSSREF_DOMAINS = ("api.crossref.org", "crossref.org")
@@ -1287,8 +1287,8 @@ Follow `{INGEST_SKILL}` (and AGENTS.md), with these changes because you run unat
 - The PDF is not in this worktree (PDFs are gitignored). It is in the user's checkout, three folders up from
   here: `{relpath}`. Step 1 (the scan) and step 2 (go / no-go) are done: the user queued this task and set the
   OCR page budget. Convert only this PDF.
-- Step 3: run `python tools/ocr/mistral-ocr.py "{relpath}" -o papers --dry-run` first, then the same command
-  without `--dry-run`. `-o papers` writes `papers/<Year>_<Author>_<keywords>/` here, in the worktree; the script
+- Step 3: run `literarthur ocr "{relpath}" -o papers --dry-run` first, then the same command
+  without `--dry-run`. `-o papers` writes `papers/<Year>_<Author>_<keywords>/` here, in the worktree; the command
   also moves the PDF into that folder's `not_to_use/`. Never pass `--force`. Never read or print the API key.
 - Step 4 (DOI, duplicates): look the DOI up with `{CROSSREF_CLI} work <DOI>` (which also gives volume, issue,
   pages, publisher and URL), find a missing DOI with `{CROSSREF_CLI} search "<title>"` and get its BibTeX with

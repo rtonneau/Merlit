@@ -1,10 +1,10 @@
 //! The `.lite.md` text of a paper from its raw OCR response (`assets/ocr.json`, or `assets/ocr.si.json`
 //! for its supplement), and the rebuild decision of `literarthur build lite`.
 //!
-//! [`lite_text`] is the converter's own pipeline, ported from `tools/ocr/mistral-ocr.py` (`convert`:
+//! [`lite_text`] is the converter's own pipeline, ported from the former `tools/ocr/mistral-ocr.py` (`convert`:
 //! pages joined behind their page markers, figure links pointed at `assets/`, linked tables inlined,
 //! the reference section replaced by a pointer to `assets/references.md`, numeric citations linked
-//! to it) followed by [`crate::mdtrim::trim`]. It gives the text mistral-ocr.py writes, byte for byte,
+//! to it) followed by [`crate::mdtrim::trim`]. It gives the text mistral-ocr.py wrote (and `literarthur ocr` writes), byte for byte,
 //! so a rebuild reproduces a converted paper. Only the text and the converter's warnings are made
 //! here: the figures and `references.md` are the converter's business.
 //!
@@ -118,33 +118,53 @@ fn path_name(id: &str) -> String {
     parts.rfind(|p| !p.is_empty() && *p != ".").unwrap_or("").to_string()
 }
 
-/// Python 3.14's `base64.b64decode(data, validate=True)` accepts `data`: base64 letters, then the
-/// padding that completes the last quad and nothing after it.
-fn strict_base64(data: &str) -> bool {
+/// Python 3.14's `base64.b64decode(data, validate=True)`: the bytes of `data` when it is base64
+/// letters, then the padding that completes the last quad and nothing after it; None otherwise.
+pub fn strict_base64(data: &str) -> Option<Vec<u8>> {
     let body = data.trim_end_matches('=');
     let pads = data.len() - body.len();
     if !body.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/') {
-        return false;
+        return None;
     }
-    matches!((body.len() % 4, pads), (0, 0) | (2, 2) | (3, 1))
+    if !matches!((body.len() % 4, pads), (0, 0) | (2, 2) | (3, 1)) {
+        return None;
+    }
+    let value = |b: u8| -> u32 {
+        match b {
+            b'A'..=b'Z' => u32::from(b - b'A'),
+            b'a'..=b'z' => u32::from(b - b'a') + 26,
+            b'0'..=b'9' => u32::from(b - b'0') + 52,
+            b'+' => 62,
+            _ => 63,
+        }
+    };
+    let mut out = Vec::with_capacity(body.len() * 3 / 4);
+    for quad in body.as_bytes().chunks(4) {
+        let n = quad.iter().enumerate().fold(0u32, |acc, (i, b)| acc | (value(*b) << (18 - 6 * i)));
+        let bytes = [(n >> 16) as u8, (n >> 8) as u8, n as u8];
+        out.extend_from_slice(&bytes[..quad.len() - 1]);
+    }
+    Some(out)
 }
 
-/// mistral-ocr.py `decode_image`: the figure's data is usable.
-fn usable_image(data: Option<&Value>) -> bool {
-    let Some(data) = data.and_then(Value::as_str).filter(|d| !d.is_empty()) else {
-        return false;
-    };
+/// mistral-ocr.py `decode_image`: the figure's bytes, or None when its data is not usable.
+fn decode_image(data: Option<&Value>) -> Option<Vec<u8>> {
+    let data = data.and_then(Value::as_str).filter(|d| !d.is_empty())?;
     let data = if data.starts_with("data:") { data.split_once(',').map_or(data, |(_, b)| b) } else { data };
     strict_base64(data)
 }
 
 // ---- conversion ---------------------------------------------------------------
 
-/// What the conversion of an OCR response made (mistral-ocr.py's `Conversion`, text side only).
+/// What the conversion of an OCR response made (mistral-ocr.py's `Conversion`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Conversion {
     /// The full Markdown text, with page markers.
     pub markdown: String,
+    /// The figures to write in `assets/`: (file name, bytes), in the order a Python dict keeps them.
+    pub images: Vec<(String, Vec<u8>)>,
+    /// The Markdown tables (their rule lines) in the text.
+    pub tables: usize,
     /// The reference list: (number, text).
     pub references: Vec<(u64, String)>,
     /// The reference list is numbered (citations can be linked).
@@ -183,9 +203,13 @@ pub fn assemble_pages(doc: &Value, conv: &mut Conversion) -> Result<String, Stri
                 name = format!("p{index}-{name}");
             }
             seen.insert(name.clone());
-            if !usable_image(get(image, "image_base64")) {
+            let Some(blob) = decode_image(get(image, "image_base64")) else {
                 conv.warnings.push(format!("Page {index}: image {image_id} has no usable data; its link is left as is."));
                 continue;
+            };
+            match conv.images.iter_mut().find(|(n, _)| *n == name) {
+                Some(slot) => slot.1 = blob,
+                None => conv.images.push((name.clone(), blob)),
             }
             text = link_re(&image_id).replace_all(&text, NoExpand(&format!("](assets/{name})"))).into_owned();
         }
@@ -208,7 +232,8 @@ pub fn assemble_pages(doc: &Value, conv: &mut Conversion) -> Result<String, Stri
     Ok(parts.join("\n\n"))
 }
 
-fn ref_heading() -> &'static Regex {
+/// mistral-ocr.py's `REF_HEADING`: a line (stripped) that heads a reference list.
+pub fn ref_heading() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         let words = "references(?: and notes)?|bibliography|literature cited|works cited|cited literature".replace('i', "[iıİ]");
@@ -410,12 +435,19 @@ pub fn link_citations(markdown: &str, conv: &mut Conversion) -> String {
     out
 }
 
-/// The conversion of an OCR response: pages joined, references split off, citations linked.
+fn table_rule() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| py_regex(r"(?m)^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$"))
+}
+
+/// The conversion of an OCR response: pages joined, figures decoded, references split off,
+/// citations linked, tables counted.
 pub fn convert(doc: &Value) -> Result<Conversion, String> {
     let mut conv = Conversion::default();
     let markdown = assemble_pages(doc, &mut conv)?;
     let markdown = split_references(&markdown, doc, &mut conv);
     let markdown = link_citations(&markdown, &mut conv);
+    conv.tables = table_rule().find_iter(&markdown).count();
     conv.markdown = format!("{}\n", strip(&mdtrim::collapse_blank_lines(&markdown)));
     if conv.references.is_empty() {
         conv.warnings.push(NO_REFERENCES.into());
@@ -579,8 +611,8 @@ pub fn rebuild(
 
 #[cfg(test)]
 mod tests {
-    //! tests/test_lite.py, converter section (the Python tests stay while mistral-ocr.py converts),
-    //! and the conversion details mistral-ocr.py gives (outputs of Python 3.14).
+    //! tests/test_lite.py, converter section (ported; mistral-ocr.py and test_lite.py are gone),
+    //! and the conversion details mistral-ocr.py gave (outputs of Python 3.14).
     use serde_json::json;
 
     use super::*;
@@ -659,8 +691,33 @@ mod tests {
             ("=", false), ("AB==\n", false), ("AB=C", false), ("ABC", false), ("AB===", false), ("ABC==", false),
             ("Q UJD", false), ("QUI=QUI=", false), ("QUJD", true), ("é", false),
         ] {
-            assert_eq!(strict_base64(s), ok, "{s:?}");
+            assert_eq!(strict_base64(s).is_some(), ok, "{s:?}");
         }
+        assert_eq!(strict_base64("aGVsbG8="), Some(b"hello".to_vec()));
+        assert_eq!(strict_base64("U0kgRklHVVJF"), Some(b"SI FIGURE".to_vec()));
+        assert_eq!(strict_base64("QUI="), Some(b"AB".to_vec()));
+    }
+
+    // mistral-ocr.py's Conversion.images and .tables (outputs of Python 3.14)
+    #[test]
+    fn figures_are_decoded_and_tables_counted() {
+        let doc = json!({"pages": [
+            {"index": 0, "markdown": "![a](img-0.jpeg)
+
+| a | b |
+|---|:---:|
+| 1 | 2 |
+
+[t](tbl-0.md)",
+             "images": [{"id": "img-0.jpeg", "image_base64": "data:image/jpeg;base64,aGVsbG8="}],
+             "tables": [{"id": "tbl-0.md", "content": "| x |
+|---|
+| y |"}]},
+            {"index": 1, "markdown": "![b](img-0.jpeg)", "images": [{"id": "img-0.jpeg", "image_base64": "QUI="}]},
+        ]});
+        let conv = convert(&doc).unwrap();
+        assert_eq!(conv.images, [("img-0.jpeg".to_string(), b"hello".to_vec()), ("p1-img-0.jpeg".to_string(), b"AB".to_vec())]);
+        assert_eq!(conv.tables, 2);
     }
 
     #[test]

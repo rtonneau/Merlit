@@ -484,7 +484,7 @@ export interface Settings {
      */
     default_ocr_cap?: number;
     /**
-     * US dollars an Ingest run's agent may spend per PDF (`ingest.py run --budget`); absent: 3.
+     * US dollars an Ingest run's agent may spend per PDF (`literarthur ingest run --budget`); absent: 3.
      */
     ingest_budget_usd?: number;
     /**
@@ -501,7 +501,7 @@ export interface Settings {
     last_viewer?: string;
     /**
      * The Contact e-mail sent to Crossref as `mailto` for its free Polite pool (ADR 0006); not a secret.
-     * `CROSSREF_MAILTO` overrides it (read by `literarthur crossref` and tools/base/crossref.py).
+     * `CROSSREF_MAILTO` overrides it (read by the shared Crossref client, `literarthur crossref`).
      */
     crossref_mailto?: string;
 }

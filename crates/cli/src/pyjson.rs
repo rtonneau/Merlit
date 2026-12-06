@@ -52,6 +52,49 @@ impl Value {
         }
     }
 
+    /// `dict.get(key)` on an object, mutable.
+    pub fn get_mut(&mut self, key: &str) -> Option<&mut Value> {
+        match self {
+            Value::Obj(items) => items.iter_mut().find(|(k, _)| k == key).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+
+    /// `d[key] = value` on an object: a known key keeps its place, a new one goes last. No effect
+    /// on a value that is not an object.
+    pub fn set(&mut self, key: &str, value: Value) {
+        if let Value::Obj(items) = self {
+            match items.iter_mut().find(|(k, _)| k == key) {
+                Some(slot) => slot.1 = value,
+                None => items.push((key.to_string(), value)),
+            }
+        }
+    }
+
+    /// The items of a list, or None.
+    pub fn as_arr(&self) -> Option<&Vec<Value>> {
+        match self {
+            Value::Arr(a) => Some(a),
+            _ => None,
+        }
+    }
+
+    /// The items of a list, mutable, or None.
+    pub fn as_arr_mut(&mut self) -> Option<&mut Vec<Value>> {
+        match self {
+            Value::Arr(a) => Some(a),
+            _ => None,
+        }
+    }
+
+    /// An integer (a JSON number without fraction or exponent), or None.
+    pub fn as_int(&self) -> Option<i128> {
+        match self {
+            Value::Int(i) => Some(*i),
+            _ => None,
+        }
+    }
+
     pub fn as_str(&self) -> Option<&str> {
         match self {
             Value::Str(s) => Some(s),
@@ -83,6 +126,13 @@ impl Value {
     pub fn dumps_indent(&self) -> String {
         let mut out = String::new();
         self.write(&mut out, Some(2), 0);
+        out
+    }
+
+    /// `json.dumps(self, ensure_ascii=False, indent=n)`.
+    pub fn dumps_indent_n(&self, n: usize) -> String {
+        let mut out = String::new();
+        self.write(&mut out, Some(n), 0);
         out
     }
 

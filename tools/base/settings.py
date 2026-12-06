@@ -11,7 +11,7 @@ host name). The file holds the paths that differ between desktops (ADR 0002):
     crossref_mailto = 'me@example.org'        # Contact e-mail for Crossref's free Polite pool (optional; ADR 0006)
 
 `crossref_mailto` is not a secret: Crossref receives it with every request. `literarthur
-crossref` and crossref.py read it, and lets the CROSSREF_MAILTO environment variable override it.
+crossref` reads it, and lets the CROSSREF_MAILTO environment variable override it.
 
 Edit it in the Dashboard's Settings view (gear icon) or by hand. Every tool reads
 it through this module; apart from CROSSREF_MAILTO there is no environment-variable

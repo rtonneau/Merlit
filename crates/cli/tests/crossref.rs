@@ -397,7 +397,7 @@ fn the_connection_test_never_uses_the_cache() {
     assert!(q.count() == 2 && !root.join(".scratch").exists());
 }
 
-/// An entry as tools/base/crossref.py writes it (sha256 of "<accept>\n<url>", compact JSON with a
+/// An entry as the former tools/base/crossref.py wrote it (sha256 of "<accept>\n<url>", compact JSON with a
 /// float time stamp) is a cache hit: the two share `.scratch/cache/crossref/`.
 #[test]
 fn a_cache_entry_written_by_crossref_py_is_read() {

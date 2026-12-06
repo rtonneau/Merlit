@@ -29,8 +29,8 @@
 //!   a query);
 //! - cache: 2xx answers are kept 30 days in `.scratch/cache/crossref/` (gitignored), one
 //!   `<sha256 of "<accept>\n<url>">.json` file each, keyed by the URL without `mailto` and by the
-//!   Accept header; `--no-cache` bypasses it. The files are those `tools/base/crossref.py` writes,
-//!   so the two share the cache.
+//!   Accept header; `--no-cache` bypasses it. The files are those the former `tools/base/crossref.py`
+//!   wrote, so its cache is still read.
 //!
 //! No message, warning or output holds the key, and URLs are shown without `mailto`.
 //!
@@ -41,7 +41,7 @@
 //! `--no-cache` and `--machine NAME` (whose machine settings to read; default this computer).
 //! Exit 0 ok, 1 error, 2 usage error, 3 the DOI is not on Crossref (try https://doi.org/<DOI>:
 //! DataCite DOIs are not on Crossref). `test` exits 1 when its report is not ok, except with
-//! --json, which always prints it. The output is what `tools/base/crossref.py` printed.
+//! --json, which always prints it. The output is what the former `tools/base/crossref.py` printed.
 
 use std::fmt;
 use std::io::Write;

@@ -1,10 +1,10 @@
 //! Is a PDF already in the base? The matching rules shared by the two duplicate checks (ported
-//! from `tools/base/dedup.py`; the file and PDF side is the CLI's, `literarthur dedup`).
+//! from the former `tools/base/dedup.py`; the file and PDF side is the CLI's, `literarthur dedup`).
 //!
-//! - Before the cost is approved (the ingest skill's `scan.py`, free): a byte-identical copy in the
+//! - Before the cost is approved (`literarthur ingest scan`, free): a byte-identical copy in the
 //!   PDF store, else the text layer of the PDF ([`match_text`]): its first DOI against the cards'
 //!   DOIs, and the cards' titles against page 1.
-//! - Before the full OCR (`tools/ocr/mistral-ocr.py`): the DOI and titles read from the OCR of the
+//! - Before the full OCR (`literarthur ocr`): the DOI and titles read from the OCR of the
 //!   first pages ([`match_identity`]).
 //!
 //! Titles are compared without case, accents, spaces and punctuation. A match is a likely

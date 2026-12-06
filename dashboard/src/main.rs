@@ -51,8 +51,8 @@ struct Args {
     #[arg(long, default_value = "python tools/base/tasks.py run")]
     launcher: String,
     /// Command "Add papers" runs from the repository root, split on white space; `run <status>
-    /// --budget B` is appended. Its program also runs scan.py. Default: the CLI's ingest launcher.
-    #[arg(long, default_value = "python tools/base/ingest.py")]
+    /// --budget B` is appended. Default: the CLI's ingest launcher (`literarthur ingest`).
+    #[arg(long, default_value = "literarthur ingest")]
     ingest_launcher: String,
     /// Command "Make task" and "Tasks from decided issues" run from the repository root, split on
     /// white space; `--issue issues/<id>.md` or `--issues` is appended. Default: the CLI's generator.
@@ -63,7 +63,7 @@ struct Args {
 /// The Ingest run launcher the tests' app uses (never started by them).
 #[cfg(test)]
 fn ingest_cli() -> tasks::Launcher {
-    tasks::Launcher { program: "python".into(), args: vec!["tools/base/ingest.py".into()] }
+    tasks::Launcher { program: "literarthur".into(), args: vec!["ingest".into()] }
 }
 
 #[derive(Clone)]
@@ -79,7 +79,7 @@ struct AppState {
     batch: Arc<tasks::BatchSlot>,
     /// What "Make task" runs (the CLI's `tasks.py generate`; a stub in tests).
     generator: Arc<tasks::Launcher>,
-    /// What "Add papers" runs (`python tools/base/ingest.py`; `run <status> --budget B` is appended).
+    /// What "Add papers" runs (`literarthur ingest`; `run <status> --budget B` is appended).
     ingest_launcher: Arc<tasks::Launcher>,
     /// The Ingest run launcher this server started last.
     ingest: Arc<tasks::BatchSlot>,
@@ -414,17 +414,17 @@ async fn ingest_scan(
                 }],
             })
         };
-        ingest::scan(&st.root, &st.ingest_launcher.program).map(|v| (v, expired))
+        let store = settings::load(&st.root, &st.machine).ok().and_then(|s| s.pdf_store());
+        (ingest::scan(&st.root, store.as_deref()), expired)
     })
     .await;
     match res {
-        Ok(Ok((mut v, expired))) => {
+        Ok((mut v, expired)) => {
             v["budget"] = json!(budget);
             v["expired"] = json!(expired.removed);
             v["expire_warnings"] = json!(expired.warnings);
             Json(v).into_response()
         }
-        Ok(Err(e)) => ingest_error(e),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
@@ -2760,7 +2760,7 @@ flash = \"only\"
             r#"{"uploads": [{"pdf": "papers/old.pdf", "uploaded": "2000-01-01T00:00:00"}]}"#,
         )
         .unwrap();
-        // the scan itself may fail here (no scan.py): the expiry runs before it
+        // the expiry runs before the scan itself
         let _ = send(&root, "GET", "/api/ingest/scan?expire=false", None).await;
         assert!(root.join("papers/old.pdf").is_file());
         let req = Request::get("/api/ingest/scan").header(link::AGENT_HEADER, "1").body(Body::empty()).unwrap();

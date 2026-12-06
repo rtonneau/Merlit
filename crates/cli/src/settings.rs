@@ -26,7 +26,7 @@ pub struct Settings {
     /// The Tasks view's OCR page cap pre-fill.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_ocr_cap: Option<u32>,
-    /// US dollars an Ingest run's agent may spend per PDF (`ingest.py run --budget`); absent: 3.
+    /// US dollars an Ingest run's agent may spend per PDF (`literarthur ingest run --budget`); absent: 3.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ingest_budget_usd: Option<f64>,
     /// The Dashboard colour theme: "system" | "light" | "dark"; absent means "system".
@@ -39,7 +39,7 @@ pub struct Settings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_viewer: Option<String>,
     /// The Contact e-mail sent to Crossref as `mailto` for its free Polite pool (ADR 0006); not a secret.
-    /// `CROSSREF_MAILTO` overrides it (read by `literarthur crossref` and tools/base/crossref.py).
+    /// `CROSSREF_MAILTO` overrides it (read by the shared Crossref client, `literarthur crossref`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crossref_mailto: Option<String>,
 }

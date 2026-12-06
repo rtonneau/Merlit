@@ -11,7 +11,7 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 use literarthur_cli::apikeys::{self, Keys};
-use literarthur_cli::{authors, build, check, crossref, dedup, digitise, find_root, flatten, hooks, issue, net, openalex, page, records, review, settings};
+use literarthur_cli::{authors, build, check, crossref, dedup, digitise, find_root, flatten, hooks, ingest, issue, net, ocr, openalex, page, records, review, settings};
 
 #[derive(Parser)]
 #[command(name = "literarthur", version, about = "The LiterArthur knowledge-base tool")]
@@ -105,12 +105,161 @@ enum Command {
         #[command(subcommand)]
         action: AuthorsCommand,
     },
+    /// Convert scientific PDFs to Markdown with the Mistral OCR API (paper folder, lite text, figures, references; exit 3: a duplicate)
+    #[command(long_about = OCR_HELP)]
+    Ocr(ocr::Args),
+    /// Trim converted Markdown for reading: running headers and footers, back matter; writes <name>_lite.md next to each file
+    TrimMd {
+        /// Markdown files
+        #[arg(required = true, value_name = "FILE.md")]
+        files: Vec<PathBuf>,
+    },
+    /// Ingest runs (the Dashboard's Add papers) and the scan of the PDFs to ingest
+    Ingest {
+        #[command(subcommand)]
+        action: IngestCommand,
+    },
     /// Install the git pre-commit hook that runs the base check
     InstallHooks {
         /// Replace a pre-commit hook this command did not write
         #[arg(long)]
         force: bool,
     },
+}
+
+const OCR_HELP: &str = "Convert scientific PDFs to Markdown with the Mistral OCR API.
+
+Each PDF argument is a file, a wildcard pattern the command expands itself (\"papers/*.pdf\" works in
+PowerShell too) or a folder (the *.pdf files directly inside it). Each PDF goes to <stem>/ next to it
+(or PARENT/<stem>/ with -o): <stem>.lite.md (the text to read), not_to_use/<stem>.pdf and the full
+not_to_use/<stem>.md, assets/img-* (figures), assets/references.md, assets/references.bib (resolved on
+Crossref through the shared client; --no-resolve, --no-cache) and assets/ocr.json (the raw response;
+--from-json rebuilds from it without calling Mistral). The PDF, the folder and the text are then renamed
+<year>_<Author>_<keywords> (--no-rename keeps the name). A converted PDF is not converted again
+(--force redoes the OCR, --from-json --force rebuilds for free). --si converts a paper's supplement
+into its folder (<stem>.si.lite.md, assets/ocr.si.json, not_to_use/<stem>.si.pdf).
+
+Duplicate guard: in a papers/ folder with cards, the first 3 pages are OCR'd first and compared with
+the base; a match stops there (exit 3, --allow-duplicate converts anyway). Nothing is billed before
+the PDF, the output folder and the API key are checked. The paid response is saved next to the PDF
+until the output is written; an error after the OCR names the --from-json command that rebuilds it.
+--dry-run previews every action with no network and no write. This command never writes to the PDF
+store (that is `literarthur ingest store`).
+
+The Mistral API key: MISTRAL_API_KEY, else the OS keyring (service mistral, user api_key; store it
+with: python -m keyring set mistral api_key). Not needed with --from-json. Exit 0 ok, 1 a PDF failed,
+2 usage error, 3 a duplicate.";
+
+#[derive(Subcommand)]
+enum IngestCommand {
+    /// List the PDFs to ingest (loose papers, supplements) with page counts, OCR cost and duplicate checks
+    Scan {
+        /// PDF paths (relative to the root or absolute); default every loose PDF in papers/
+        #[arg(value_name = "TARGET")]
+        targets: Vec<String>,
+        /// USD per 1000 pages
+        #[arg(long, default_value_t = ingest::DEFAULT_RATE)]
+        rate: f64,
+        /// Print one JSON object instead of tables (the Dashboard's scan)
+        #[arg(long)]
+        json: bool,
+    },
+    /// Write a status file for these PDFs and print its path
+    New {
+        #[arg(required = true, value_name = "PDF")]
+        pdfs: Vec<String>,
+        #[arg(long, default_value_t = ingest::DEFAULT_BUDGET)]
+        budget: f64,
+    },
+    /// Run the queued entries of a status file, one headless agent per PDF
+    Run {
+        status: PathBuf,
+        /// USD per PDF
+        #[arg(long, default_value_t = ingest::DEFAULT_BUDGET)]
+        budget: f64,
+        #[arg(long, default_value = "claude")]
+        claude: String,
+        /// Seconds per PDF
+        #[arg(long, default_value_t = ingest::DEFAULT_TIMEOUT)]
+        timeout: u64,
+    },
+    /// Set the state, step, folder or error of one entry of a status file; prints the entry
+    Mark {
+        status: PathBuf,
+        #[arg(allow_negative_numbers = true)]
+        index: i64,
+        #[arg(long, value_parser = ingest::STATES)]
+        state: Option<String>,
+        #[arg(long)]
+        step: Option<String>,
+        #[arg(long)]
+        folder: Option<String>,
+        #[arg(long)]
+        error: Option<String>,
+    },
+    /// Move a paper's PDF to the PDF store and copy its ocr.json there (never overwrites)
+    Store {
+        folder: String,
+        /// The supplement's PDF and ocr.si.json
+        #[arg(long)]
+        si: bool,
+    },
+    /// Move a duplicate's new folder out of the base, to .scratch/duplicates/
+    Duplicate { folder: String },
+}
+
+fn posix(p: &std::path::Path) -> String {
+    p.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/")
+}
+
+/// `literarthur ingest`: errors print `error: ...` on stdout, exit 1, as ingest.py did.
+fn run_ingest(root: &std::path::Path, action: &IngestCommand) -> u8 {
+    let root = &ocr::resolve(root);
+    let out = &mut std::io::stdout().lock();
+    let rooted = |p: &PathBuf| if p.is_absolute() { p.clone() } else { root.join(p) };
+    // a folder that is not one plain name could reach outside papers/: a usage error
+    if let IngestCommand::Store { folder, .. } | IngestCommand::Duplicate { folder } = action {
+        if !ingest::plain_folder(folder) {
+            println!("error: {}", ingest::not_plain(folder));
+            return 2;
+        }
+    }
+    let result: Result<u8, String> = match action {
+        IngestCommand::Scan { targets, rate, json } => {
+            let store = ingest::machine_pdf_store(root);
+            ingest::scan(root, targets, *rate, *json, store.as_deref(), out, &mut std::io::stderr().lock());
+            Ok(0)
+        }
+        IngestCommand::New { pdfs, budget } => ingest::new_status(root, pdfs, *budget, None).map(|p| {
+            println!("{}", posix(p.strip_prefix(root).unwrap_or(&p)));
+            0
+        }),
+        IngestCommand::Run { status, budget, claude, timeout } => {
+            if *budget <= 0.0 {
+                Err("--budget must be > 0".into())
+            } else {
+                ingest::run(root, &rooted(status), *budget, claude, *timeout, &mut ingest::Claude, out)
+            }
+        }
+        IngestCommand::Mark { status, index, state, step, folder, error } => {
+            ingest::mark(&rooted(status), *index, state.as_deref(), step.as_deref(), folder.as_deref(), error.as_deref()).map(|e| {
+                println!("{}", e.dumps());
+                0
+            })
+        }
+        IngestCommand::Store { folder, si } => ingest::store(root, folder, *si, ingest::machine_pdf_store(root).as_deref()).map(|lines| {
+            println!("{}", lines.join("\n"));
+            0
+        }),
+        IngestCommand::Duplicate { folder } => ingest::duplicate(root, folder).map(|d| {
+            println!("moved to {}", posix(d.strip_prefix(root).unwrap_or(&d)));
+            0
+        }),
+    };
+    result.unwrap_or_else(|e| {
+        println!("error: {e}");
+        1
+    })
 }
 
 #[derive(Args)]
@@ -651,7 +800,10 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         | Command::Authors { .. }
         | Command::Digitise(_)
         | Command::Check { .. }
-        | Command::Records { .. } => {
+        | Command::Records { .. }
+        | Command::Ocr(_)
+        | Command::TrimMd { .. }
+        | Command::Ingest { .. } => {
             unreachable!("handled in main")
         }
         Command::InstallHooks { force } => println!("installed {}", hooks::install(&root, *force)?.display()),
@@ -701,6 +853,15 @@ fn main() -> ExitCode {
         }
         Command::Authors { action } => Some(root_of(&cli).map_err(Failure::from).map(|root| run_authors(root, action))),
         Command::Apikeys { action } => Some(Ok(run_apikeys(action))),
+        Command::Ocr(a) => {
+            // Crossref's settings and cache: the repository, when there is one
+            let root = root_of(&cli).ok();
+            let cache = !a.no_cache && root.is_some();
+            let mut services = ocr::System::new(&root.unwrap_or_default(), cache);
+            Some(Ok(ocr::run(a, &mut services, &mut std::io::stdout().lock(), &mut std::io::stderr().lock())))
+        }
+        Command::TrimMd { files } => Some(ocr::trim_md(files, &mut std::io::stdout().lock()).map(|()| 0).map_err(Failure::from)),
+        Command::Ingest { action } => Some(root_of(&cli).map(|root| run_ingest(&root, action)).map_err(Failure::from)),
         Command::Crossref { action } => Some(run_crossref(&cli, action)),
         Command::Openalex { action: OpenalexCommand::Test { json } } => {
             let root = net::api_root(openalex::API_ENV, openalex::API_ROOT);

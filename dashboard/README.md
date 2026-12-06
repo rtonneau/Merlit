@@ -173,7 +173,7 @@ so that run changes nothing; it is kept so both generated files are always rebui
 The **Add papers** panel (opened by the nav's **Add papers** button, shown above the Library, **Close** hides it) scans for loose `papers/*.pdf` and supplements (PDFs inside a paper folder),
 uploads PDFs from the browser (several at once, as new papers or as the supplement of a paper), and starts an
 Ingest run on the ticked rows: the server writes `.scratch/dashboard/ingest-<stamp>.json` and launches
-`python tools/base/ingest.py run <status> --budget <ingest_budget_usd>` detached (`--ingest-launcher` overrides the
+`literarthur ingest run <status> --budget <ingest_budget_usd>` detached (`--ingest-launcher` overrides the
 command), which runs one headless `/ingest-papers` agent per PDF, then index, bib, db and check once. Nothing is
 committed. A run is refused while another run or a Batch started from this server is live, or while
 `.scratch/dashboard/ingest.lock` exists; a Batch is refused while a run is live.
@@ -185,7 +185,7 @@ and names them (an agent's scan, and a reload after an agent's action, never do)
 A PDF copied into `papers/` by hand is in no record and is never removed automatically; a PDF queued or processing in
 the live run is never removed (its bin is disabled).
 
-- `GET /api/ingest/scan` (`scan.py --json`: `rate`, `papers`, `supplements`, `backfill`; plus `budget`, `expired`: the
+- `GET /api/ingest/scan` (`literarthur ingest scan --json`, run in-process: `rate`, `papers`, `supplements`, `backfill`; plus `budget`, `expired`: the
   uploads just sent to the Recycle Bin, and `expire_warnings`; with `?expire=false`, or the agent header, none are sent).
 - `POST /api/ingest/upload`, multipart: an optional `supplement_of` field (a paper folder), then `file` parts; each is
   saved under a cleaned name, never overwriting, and recorded in the Upload record (`saved`: paths, `errors`: `name`,
@@ -248,8 +248,8 @@ The server never returns a key value, and error texts are redacted.
   500 (the message never holds it) and an unknown name is 404.
 - `DELETE /api/keys/{name}`: removes the key from the keyring and returns its status.
 
-Crossref: every Crossref request of the base goes through the shared client (`literarthur crossref`; the Python
-tools that still ask Crossref use `tools/base/crossref.py`, with the same rules and cache), which picks the pool from what is
+Crossref: every Crossref request of the base goes through the shared client (`literarthur crossref`, also used by
+`literarthur ocr` and the authors Fetch), which picks the pool from what is
 set. With the Metadata Plus key it uses **Metadata Plus** (paid). Otherwise, with a Contact e-mail, it uses **Polite**,
 which is free and needs no account. With neither it uses **Public**. All three serve the same metadata. The Contact
 e-mail is `crossref_mailto` in the machine settings (ADR 0006: tracked, not a secret); the `CROSSREF_MAILTO`
@@ -696,8 +696,8 @@ per action (`dto::PublishPreview`, `IngestPreview`, `BatchPreview`, `RulingPrevi
 `TagRenamePreview`, `TagRemovePreview`, `AuthorRenamePreview`) through `dto::to_value`, which gives the same
 sorted `Value` the old `json!` did (`dto::preview_bytes` tests it), and `Confirm['result']` is the union of the
 written / started answers. `ConfirmDialog.svelte` and `confirm/confirm.ts` only narrow those unions by action.
-Not generated, because the Rust side only passes them through as JSON: the Ingest scan and status (Python's
-`scan.py` and status file), the authors Fetch proposals, the API keys, and Crossref and OpenAlex answers (their
+Not generated, because the Rust side only passes them through as JSON: the Ingest scan and status (`literarthur ingest
+scan --json` and the status file), the authors Fetch proposals, the API keys, and Crossref and OpenAlex answers (their
 types stay local in `Ingest.svelte`, `Authors.svelte` and `Settings.svelte`).
 
 ## Wasm read core

@@ -306,8 +306,8 @@ def test_agent_command_isolation_flags(repo):
     "literarthur --root /elsewhere build lite 2099_Testauthor_synthetic_paper",
     "literarthur --root /elsewhere build index",
     "literarthur build index --root /elsewhere",
-    "python tools/base/../ocr/mistral-ocr.py x.pdf",
-    "python tools/ocr/mistral-ocr.py x.pdf",  # not for a task without OCR pages
+    "python tools/ocr/mistral-ocr.py x.pdf",
+    "literarthur ocr x.pdf",  # not for a task without OCR pages
 ])
 def test_bash_rules_exclude_dangerous_scripts(repo, command):
     task = tasks.load_tasks(repo)[0]
@@ -322,8 +322,8 @@ def test_bash_rules_include_the_checks_and_ocr_only_for_ocr_tasks(repo):
         assert matches(command, bash_patterns(task)), command
     (repo / "tasks" / "a.md").write_text(task_text(9), encoding="utf-8", newline="\n")
     ocr = tasks.load_tasks(repo)[0]
-    assert matches("python tools/ocr/mistral-ocr.py x.pdf", bash_patterns(ocr))
-    assert not matches("python tools/ocr/mistral-ocr.py x.pdf", bash_patterns(task))
+    assert matches("literarthur ocr x.pdf -o papers --dry-run", bash_patterns(ocr))
+    assert not matches("literarthur ocr x.pdf", bash_patterns(task))
 
 
 class FakeProc:

@@ -2042,7 +2042,6 @@ pub(crate) mod tests {
         put("issues/decided.md", "---\nstatus: decided\npaper: 2099_T_p\n---\n# Decided\n\n## Decision\n\nDo it.\n");
         put("tasks/t1.md", "---\nstatus: done\npaper: 2099_T_p\n---\nbody\n");
         put(".scratch/dashboard/selection.json", "{\"tasks\": [\"t1\"]}\n");
-        put(".claude/skills/ingest-papers/scan.py", "print('{\"papers\": [], \"supplements\": [], \"backfill\": []}')\n");
         for script in ["apikeys", "crossref", "openalex"] {
             put(
                 &format!("tools/base/{script}.py"),

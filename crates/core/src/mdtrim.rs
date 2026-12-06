@@ -1,5 +1,5 @@
-//! The lite text of a converted paper: page furniture and back matter dropped (`tools/ocr/mdtrim.py`,
-//! ported line for line; it gives the same text byte for byte).
+//! The lite text of a converted paper: page furniture and back matter dropped (the former
+//! `tools/ocr/mdtrim.py`, ported line for line; it gives the same text byte for byte).
 //!
 //! Page markers: a line `<!-- page N -->` (N = 1-based page index in the PDF) opens each page's
 //! text. Trimming never counts them as text, and a marker whose page was cut with a back-matter
@@ -188,7 +188,7 @@ pub fn trim(text: &str) -> Trimmed {
 
 #[cfg(test)]
 mod tests {
-    //! tests/test_lite.py, mdtrim section (the Python tests stay while mdtrim.py exists).
+    //! tests/test_lite.py, mdtrim section (ported; mdtrim.py and test_lite.py are gone).
     use super::*;
 
     // test_marker_and_strip_markers
