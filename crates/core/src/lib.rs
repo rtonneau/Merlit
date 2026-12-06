@@ -21,6 +21,7 @@
 //!   [`mdtrim`]'s `trim`) and the rebuild decision (`rebuild`); [`corrections`]: `corrections.yaml`
 //!   (`parse`, `apply`, the check heuristic `unchecked_errors`); [`difflib`]: Python's `unified_diff`;
 //! - [`citations`]: `base_papers` and `for_paper` (citations inside the base);
+//! - [`check`]: the base check (`check`: every rule of the base, as `Failure`s with a paper and a kind);
 //! - [`tags`]: `load` and `list` (`tags.toml` and the cards using each tag);
 //! - [`authors`]: `list` and `load` (the Author entries and `authors.toml`), `validate` and `dump`;
 //! - [`index`] and [`bib`]: the generated `INDEX.md` and `library.bib` (`load_cards`, `index_text`,
@@ -31,6 +32,7 @@
 pub mod api;
 pub mod authors;
 pub mod bib;
+pub mod check;
 pub mod citation_ref;
 pub mod citations;
 pub mod corrections;

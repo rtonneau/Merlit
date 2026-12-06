@@ -12,9 +12,7 @@ FIXTURE = TESTS / "fixture"
 spec = importlib.util.spec_from_file_location("tasks", TESTS.parent / "tools" / "base" / "tasks.py")
 tasks = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tasks)
-spec = importlib.util.spec_from_file_location("check", TESTS.parent / "tools" / "base" / "check.py")
-check = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(check)
+real_check_errors = tasks.check_errors  # `literarthur check --json`; the tests stub it (no_ocr_json_error)
 
 PAPER = "2099_Testauthor_synthetic_paper"
 DATE = "2026-03-04"
@@ -57,17 +55,22 @@ def worktree(root, date=DATE):
 
 
 def base_errors(root):
-    """check.py errors, minus the fixture's synthetic ocr.json, which is only exempt under tests/fixture/."""
-    return [e for e in check.check(root)[0] if "ocr.json tracked" not in e]
+    """`literarthur check` errors, minus the fixture's synthetic ocr.json, which is only exempt under tests/fixture/."""
+    return [e for e in real_check_errors(root) if "ocr.json tracked" not in e]
+
+
+def issue_errors(root):
+    """The errors `literarthur check` finds in issues/*.md."""
+    return [e for e in real_check_errors(root) if e.kind == "issue"]
 
 
 def status_of(path):
-    return check.parse_frontmatter(Path(path).read_text(encoding="utf-8"))["status"]
+    return tasks.parse_frontmatter(Path(path).read_text(encoding="utf-8"))["status"]
 
 
 @pytest.fixture(autouse=True)
 def no_ocr_json_error(monkeypatch):
-    """The guardrail's check.py run sees the fixture's synthetic ocr.json as tracked; ignore only that."""
+    """The guardrail's check sees the fixture's synthetic ocr.json as tracked; ignore only that."""
     monkeypatch.setattr(tasks, "check_errors", base_errors)
 
 
@@ -298,11 +301,9 @@ def test_agent_command_isolation_flags(repo):
     "literarthur flatten --reverse m.json",
     "python tools/base/install-hooks.py --force",
     "python tools/base/tasks.py run --ocr-cap 5",
-    "python tools/base/build.py lite --all",
     "literarthur build lite --all",
     "literarthur build lite --force 2099_Testauthor_synthetic_paper",
     "literarthur --root /elsewhere build lite 2099_Testauthor_synthetic_paper",
-    "python tools/base/build.py index",
     "literarthur --root /elsewhere build index",
     "literarthur build index --root /elsewhere",
     "python tools/base/../ocr/mistral-ocr.py x.pdf",
@@ -316,7 +317,7 @@ def test_bash_rules_exclude_dangerous_scripts(repo, command):
 
 def test_bash_rules_include_the_checks_and_ocr_only_for_ocr_tasks(repo):
     task = tasks.load_tasks(repo)[0]
-    for command in ("python tools/base/check.py", "python tools/base/check.py /x", "literarthur build index",
+    for command in ("literarthur check", f"literarthur check --paper {PAPER}", "literarthur build index",
                     "literarthur build bib", "literarthur page Chappuis_2024 3 --png"):
         assert matches(command, bash_patterns(task)), command
     (repo / "tasks" / "a.md").write_text(task_text(9), encoding="utf-8", newline="\n")
@@ -502,7 +503,7 @@ def assert_rejected(repo, name, note_part):
     assert f"task: {name} (done)" not in commit_subjects(repo) and f"task: {name} (failed)" in commit_subjects(repo)
     issues = new_issues(wt)
     assert len(issues) == 1
-    fm = check.parse_frontmatter(issues[0].read_text(encoding="utf-8"))
+    fm = tasks.parse_frontmatter(issues[0].read_text(encoding="utf-8"))
     assert fm["status"] == "open" and fm["paper"] == PAPER and fm["task"] == name
     assert note_part in issues[0].read_text(encoding="utf-8")
     assert note_part in report_of(wt)
@@ -565,7 +566,7 @@ def test_done_commands_run_in_the_worktree_after_the_commit(repo, monkeypatch):
 
 
 def test_failing_check_resets_the_commit_and_files_an_issue(repo, monkeypatch):
-    def broken_issue(wt):  # an allowed path that check.py rejects: an issue with no body
+    def broken_issue(wt):  # an allowed path that the check rejects: an issue with no body
         write(wt, "issues/2026-03-04_broken.md", f"---\nstatus: open\npaper: {PAPER}\n---\n")
 
     agent_doing(monkeypatch, {"a": broken_issue})
@@ -574,8 +575,8 @@ def test_failing_check_resets_the_commit_and_files_an_issue(repo, monkeypatch):
     assert status_of(wt / "tasks" / "a.md") == "failed" and not (wt / "notes" / "a.md").exists()
     assert not (wt / "issues" / "2026-03-04_broken.md").exists()  # reset with the commit
     issues = new_issues(wt)
-    assert len(issues) == 1 and "check.py failed" in issues[0].read_text(encoding="utf-8")
-    assert "check.py failed" in report_of(wt) and "empty body" in report_of(wt)
+    assert len(issues) == 1 and "literarthur check failed" in issues[0].read_text(encoding="utf-8")
+    assert "literarthur check failed" in report_of(wt) and "empty body" in report_of(wt)
     assert base_errors(wt) == []
     assert status_of(wt / "tasks" / "b.md") == "done"
 
@@ -701,12 +702,12 @@ def install_hook(repo, script):
 def test_rejecting_pre_commit_hook_does_not_pre_empt_the_guardrail(repo, monkeypatch):
     install_hook(repo, "if git diff --cached --name-only | grep -q broken; then echo rejected >&2; exit 1; fi\n")
 
-    def broken_issue(wt):  # check.py rejects it, and so does this hook
+    def broken_issue(wt):  # the check rejects it, and so does this hook
         write(wt, "issues/2026-03-04_broken.md", f"---\nstatus: open\npaper: {PAPER}\n---\n")
 
     agent_doing(monkeypatch, {"a": broken_issue})
     assert tasks.run(repo, date=DATE) == 0
-    wt = assert_rejected(repo, "a", "check.py failed")  # reset, marked, issue filed: not a bare commit error
+    wt = assert_rejected(repo, "a", "literarthur check failed")  # reset, marked, issue filed: not a bare commit error
     assert "git commit" not in report_of(wt) and status_of(wt / "tasks" / "b.md") == "done"
 
 
@@ -798,7 +799,7 @@ def test_stopped_by_agent_with_an_invalid_issue_goes_down_the_reject_path(repo, 
     tasks.run(repo, date=DATE)
     wt = worktree(repo)
     assert status_of(wt / "tasks" / "a.md") == "failed" and not (wt / "issues" / "2026-03-04_broken.md").exists()
-    assert "check.py failed" in report_of(wt) and "stopped by agent" not in report_of(wt)
+    assert "literarthur check failed" in report_of(wt) and "stopped by agent" not in report_of(wt)
     assert len(new_issues(wt)) == 1 and base_errors(wt) == []
 
 
@@ -1172,7 +1173,7 @@ def generate(repo, capsys, *flags):
 
 def task_fields(repo, name):
     path = repo / "tasks" / f"{name}.md"
-    return check.parse_frontmatter(path.read_text(encoding="utf-8")), tasks.Task(repo, path).body
+    return tasks.parse_frontmatter(path.read_text(encoding="utf-8")), tasks.Task(repo, path).body
 
 
 def decided_issue(repo, name, ruling, status="decided", paper=PAPER):
@@ -1206,7 +1207,7 @@ def test_failures_carry_their_paper_and_kind(repo):
     errors = [e for e in base_errors(repo) if e.kind != "generated"]  # INDEX and bib go stale with the card
     assert {(e.paper, e.kind) for e in errors} == {(PAPER, "card-field"), (PAPER, "stale-tag"), (PAPER, "card"),
                                                    (PAPER, "correction-stale")}
-    assert all(isinstance(e, str) and "\n" not in e for e in errors)  # still the messages check.py prints
+    assert all(isinstance(e, str) and "\n" not in e for e in errors)  # still the messages the check prints
 
 
 def test_generate_makes_a_task_from_a_decided_primary(repo, capsys):
@@ -1216,24 +1217,24 @@ def test_generate_makes_a_task_from_a_decided_primary(repo, capsys):
     assert generate(repo, capsys) == {"created": [name], "exists": [], "skipped": [vague], "issue filed": []}
     fm, body = task_fields(repo, name)
     assert fm == {"status": "queued", "paper": PAPER, "allowed": [f"{GEN_PAPER}/card.md"],
-                  "done": [f"python tools/base/check.py --paper {PAPER}"], "ocr_pages": "0"}
+                  "done": [f"literarthur check --paper {PAPER}"], "ocr_pages": "0"}
     assert "Make `pfas` the Primary tag" in body and "issues/2026-03-01_move.md" in body and "What was found." in body
-    assert check.task_errors(repo) == []
+    assert tasks.task_errors(repo) == []
     assert listing(repo) == sorted(["a.md", "b.md", f"{name}.md"])
 
 
 def test_generate_makes_a_task_from_a_free_text_ruling(repo, capsys):
     name = decided_issue(repo, "2026-03-01_free", "\n## Decision\n\n**Ruling (user, 2026-03-02):** add the tag geant4-dna.")
     empty = decided_issue(repo, "2026-03-01_empty", "\n## Decision\n\n")
-    # --issues: the empty Decision is also a check.py failure, which plain `generate` files as an issue
+    # --issues: the empty Decision is also a check failure, which plain `generate` files as an issue
     assert generate(repo, capsys, "--issues") == {"created": [name], "exists": [], "skipped": [empty], "issue filed": []}
     fm, body = task_fields(repo, name)
     assert fm == {"status": "queued", "paper": PAPER,
                   "allowed": [f"{GEN_PAPER}/card.md", f"{GEN_PAPER}/corrections.yaml", f"{GEN_PAPER}/records.yaml",
                               f"{GEN_PAPER}/{PAPER}.lite.md", f"{GEN_PAPER}/{PAPER}.si.lite.md"],
-                  "done": [f"python tools/base/check.py --paper {PAPER}"], "ocr_pages": "0"}
+                  "done": [f"literarthur check --paper {PAPER}"], "ocr_pages": "0"}
     assert "`## Decision` section" in body and "add the tag geant4-dna" in body and "file an issue" in body
-    assert f"literarthur build lite {PAPER}" in body and check.task_errors(repo) == []
+    assert f"literarthur build lite {PAPER}" in body and tasks.task_errors(repo) == []
     task = tasks.Task(repo, repo / "tasks" / f"{name}.md")
     assert f"Bash(literarthur build lite {PAPER})" in tasks.allowed_tools(task)
 
@@ -1278,7 +1279,7 @@ def test_generate_resolves_a_key_and_plans_a_rename(repo, capsys):
     assert generate(repo, capsys)["created"] == [name]
     fm, body = task_fields(repo, name)
     assert fm["paper"] == PAPER and fm["allowed"] == [f"{GEN_PAPER}/**", "papers/2099_Renamed_paper/**"]
-    assert "2099_Renamed_paper.lite.md" in body and check.task_errors(repo) == []
+    assert "2099_Renamed_paper.lite.md" in body and tasks.task_errors(repo) == []
 
 
 @pytest.mark.parametrize("ruling,paper", [("primary: nowhere", PAPER), (f"rename: {PAPER}", PAPER), ("primary: pfas", "Missing_2000"), ("move: pfas", PAPER)])
@@ -1301,7 +1302,7 @@ def test_generate_makes_one_ingestion_task_per_loose_pdf(repo, capsys, monkeypat
     assert fm["web"] == ["api.crossref.org", "doi.org"] and fm["paper"] == "Some_Paper_2024"
     assert ".claude/skills/ingest-papers/SKILL.md" in body and '"../../../papers/Some Paper, 2024.pdf" -o papers' in body
     assert "PDF store" in body and "outside this worktree" in body
-    assert check.task_errors(repo) == []
+    assert tasks.task_errors(repo) == []
     task = tasks.Task(repo, repo / "tasks" / f"{created[0]}.md")
     assert tasks.OCR_RULE in tasks.allowed_tools(task) and "Edit(papers/**)" in tasks.allowed_tools(task)
     assert set(tasks.CROSSREF_RULES) <= set(tasks.allowed_tools(task))
@@ -1360,10 +1361,10 @@ def test_generate_makes_one_fix_task_per_paper_for_its_mechanical_failures(repo,
     assert fm["paper"] == PAPER and fm["ocr_pages"] == "0" and fm["status"] == "queued"
     assert fm["allowed"] == [f"{GEN_PAPER}/card.md", f"{GEN_PAPER}/{PAPER}.lite.md",
                              f"{GEN_PAPER}/{PAPER}.si.lite.md"]  # all files, one task; build lite rewrites the SI too
-    assert fm["done"] == [f"python tools/base/check.py --paper {PAPER}"]
+    assert fm["done"] == [f"literarthur check --paper {PAPER}"]
     assert "missing field 'doi'" in body and "tag 'bogus'" in body and "flash" in body  # the valid tags are listed
     assert f"literarthur build lite {PAPER}" in body and body.index("1. ") < body.index("2. ") < body.index("3. ")
-    assert str(repo) not in body and check.task_errors(repo) == []  # no machine path in a task
+    assert str(repo) not in body and tasks.task_errors(repo) == []  # no machine path in a task
     assert new_issues(repo) == []
 
 
@@ -1372,10 +1373,10 @@ def test_a_paper_with_a_judgement_failure_gets_issues_and_no_fix_task(repo, caps
     result = generate(repo, capsys)
     assert result["created"] == [] and len(result["issue filed"]) == 4 and listing(repo) == ["a.md", "b.md"]
     texts = [f.read_text(encoding="utf-8") for f in new_issues(repo)]
-    assert all(check.parse_frontmatter(x)["paper"] == PAPER and check.parse_frontmatter(x)["status"] == "open" for x in texts)
+    assert all(tasks.parse_frontmatter(x)["paper"] == PAPER and tasks.parse_frontmatter(x)["status"] == "open" for x in texts)
     assert any("obsolete field 'topic'" in x for x in texts) and any("missing field 'doi'" in x for x in texts)
     assert all("also has failures that need your judgement" in x for x in texts)
-    assert any(f"# Check failure: card in {PAPER}" in x for x in texts) and check.issue_errors(repo) == []
+    assert any(f"# Check failure: card in {PAPER}" in x for x in texts) and issue_errors(repo) == []
     assert generate(repo, capsys)["issue filed"] == []  # they are open: no second round
 
 
@@ -1449,8 +1450,8 @@ def test_global_failures_become_issues_about_the_base(repo, capsys):
     write(repo, "papers/stray/inner/card.md", "x\n")
     result = generate(repo, capsys)
     assert result["created"] == [] and len(result["issue filed"]) >= 1
-    assert all(check.parse_frontmatter(f.read_text(encoding="utf-8"))["paper"] in ("base", "stray") for f in new_issues(repo))
-    assert check.issue_errors(repo) == []
+    assert all(tasks.parse_frontmatter(f.read_text(encoding="utf-8"))["paper"] in ("base", "stray") for f in new_issues(repo))
+    assert issue_errors(repo) == []
 
 
 def test_generated_tasks_run_through_the_launcher(repo, capsys, monkeypatch):
@@ -1488,7 +1489,7 @@ def test_only_a_correction_to_reapply_is_stale(repo, with_ocr_json):
     assert {k for k, _ in paper_kinds(repo)} == {"correction"}
     set_corrections(repo, good)
     (repo / LITE).write_bytes((repo / LITE).read_bytes().replace(b"Body text of", b"Body tcxt of"))  # not re-applied
-    assert {k for k, _ in paper_kinds(repo)} == {check.KIND_CORRECTION_STALE}
+    assert {k for k, _ in paper_kinds(repo)} == {tasks.KIND_CORRECTION_STALE}
 
 
 def test_generate_files_an_issue_not_a_fix_task_for_a_correction_that_cannot_apply(repo, capsys):
@@ -1515,26 +1516,20 @@ def test_a_check_failure_comes_back_after_its_issue_is_done(repo, capsys):
     assert len(generate(repo, capsys)["issue filed"]) == 1
 
 
-def test_check_py_paper_filter_keeps_the_default_output(repo, capsys):
-    def run_check(*args):
-        capsys.readouterr()
-        rc = check.main(["check.py", str(repo), *args])
-        return rc, capsys.readouterr().out
-
+def test_check_paper_filter_keeps_the_default_output(repo, capsys):
     break_the_card(repo)
-    rc, full = run_check()
+    rc, full = run_check(repo, capsys)
     assert rc == 1 and "missing field 'doi'" in full and "INDEX.md" in full
-    rc, one = run_check("--paper", PAPER)
+    rc, one = run_check(repo, capsys, "--paper", PAPER)
     assert rc == 1 and "missing field 'doi'" in one and "INDEX.md" not in one and "obsolete field 'topic'" in one
-    assert run_check("--paper", "Nope_2000")[0] == 2 and run_check("--paper")[0] == 2
+    assert run_check(repo, capsys, "--paper", "Nope_2000")[0] == 2 and run_check(repo, capsys, "--paper")[0] == 2
 
 
-def test_check_py_paper_filter_ignores_global_failures(repo, capsys):
+def test_check_paper_filter_ignores_global_failures(repo, capsys):
     write(repo, "papers/stray/inner/card.md", "x\n")
-    assert check.main(["check.py", str(repo)]) == 1
-    capsys.readouterr()
-    assert check.main(["check.py", str(repo), "--paper", PAPER]) == 0
-    assert "OK" in capsys.readouterr().out
+    assert run_check(repo, capsys)[0] == 1
+    rc, out = run_check(repo, capsys, "--paper", PAPER)
+    assert rc == 0 and "OK" in out
 
 
 def test_generated_done_commands_check_only_their_paper(repo, capsys, monkeypatch):
@@ -1546,10 +1541,10 @@ def test_generated_done_commands_check_only_their_paper(repo, capsys, monkeypatc
     created = generate(repo, capsys)["created"]
     done = {n.split("-")[0]: sorted(tuple(task_fields(repo, m)[0]["done"]) for m in created if m.startswith(n.split("-")[0] + "-"))
             for n in created}
-    assert done["ingest"] == [("python tools/base/check.py --new=HEAD~1",)]  # the folder is unknown before the OCR
-    assert done["fix"] == [(f"python tools/base/check.py --paper {PAPER}",)]
-    assert done["issue"] == sorted([(f"python tools/base/check.py --paper {PAPER}",),
-                                    ("python tools/base/check.py --paper 2099_Renamed_paper",)])
+    assert done["ingest"] == [("literarthur check --new=HEAD~1",)]  # the folder is unknown before the OCR
+    assert done["fix"] == [(f"literarthur check --paper {PAPER}",)]
+    assert done["issue"] == sorted([(f"literarthur check --paper {PAPER}",),
+                                    ("literarthur check --paper 2099_Renamed_paper",)])
 
 
 def test_issue_task_names_cannot_collide(repo, capsys):
@@ -1570,7 +1565,7 @@ def test_a_failure_that_was_there_before_the_agent_does_not_fail_the_task(repo, 
     assert tasks.run(repo, date=DATE) == 0
     wt = worktree(repo)
     assert status_of(wt / "tasks" / "a.md") == "done" and status_of(wt / "tasks" / "b.md") == "done"
-    assert "check.py failed" not in report_of(wt)
+    assert "literarthur check failed" not in report_of(wt)
 
 
 def test_a_new_error_still_fails_the_task_next_to_an_old_one(repo, monkeypatch):
@@ -1581,7 +1576,7 @@ def test_a_new_error_still_fails_the_task_next_to_an_old_one(repo, monkeypatch):
     wt = worktree(repo)
     assert status_of(wt / "tasks" / "a.md") == "failed" and status_of(wt / "tasks" / "b.md") == "done"
     report = report_of(wt)
-    assert "check.py failed (1 new errors)" in report and "bogus" in report and "missing field" not in report
+    assert "literarthur check failed (1 new errors)" in report and "bogus" in report and "missing field" not in report
     assert not (wt / "notes" / "a.md").exists()
 
 
@@ -1605,7 +1600,7 @@ def test_generate_builds_no_task_for_a_folder_name_the_shell_would_misread(repo,
     assert result["created"] == [] and listing(repo) == ["a.md", "b.md"]  # no task, whatever the failure
     assert len(result["issue filed"]) >= 1
     texts = [f.read_text(encoding="utf-8") for f in new_issues(repo)]
-    assert any("No fix task was made" in x and "is not plain" in x for x in texts) and check.issue_errors(repo) == []
+    assert any("No fix task was made" in x and "is not plain" in x for x in texts) and issue_errors(repo) == []
     assert generate(repo, capsys)["issue filed"] == []  # open: no second round
 
 
@@ -1613,7 +1608,7 @@ def test_check_paper_done_accepts_only_plain_folder_names():
     for bad in (UNSAFE, "x&echo hi", "a;b", "a b", "a|b", "$(x)", "a\"b", ""):
         with pytest.raises(ValueError):
             tasks.check_paper_done(bad)
-    assert tasks.check_paper_done(PAPER) == f"python tools/base/check.py --paper {PAPER}"
+    assert tasks.check_paper_done(PAPER) == f"literarthur check --paper {PAPER}"
 
 
 def test_a_decided_issue_about_an_unsafe_folder_makes_an_issue_not_a_task(repo, capsys):
@@ -1627,10 +1622,8 @@ def test_a_decided_issue_about_an_unsafe_folder_makes_an_issue_not_a_task(repo, 
 
 def test_two_unrelated_mechanical_kinds_in_one_paper_cannot_block_each_other(repo, capsys, monkeypatch):
     """The `done` gate is absolute for the paper: the one task fixes both kinds, so it can pass."""
-    shutil.copytree(TESTS.parent / "tools", repo / "tools", ignore=shutil.ignore_patterns("__pycache__"))  # the real `done`
-    # whose corrections check is `literarthur corrections-check`: this repository's binary, not the copy's
+    # the real `done` (`literarthur check --paper`): this repository's binary, which the launcher puts on PATH
     monkeypatch.setenv("LITERARTHUR_BIN", tasks.literarthur_bin())
-    commit_everything(repo, "tools")
     break_mechanical(repo)
     ((name),) = generate(repo, capsys)["created"]
     g(repo, "add", "-A")
@@ -1655,7 +1648,7 @@ def test_two_unrelated_mechanical_kinds_in_one_paper_cannot_block_each_other(rep
     assert status_of(wt / "tasks" / f"{name}.md") == "done", report_of(wt)
 
 
-# ---- check.py --new ------------------------------------------------------------------
+# ---- literarthur check --new -------------------------------------------------------
 def add_paper_folder(repo, name="2099_Newauthor_added_paper"):
     """A second paper folder, absent from HEAD (a copy of the fixture paper under another name)."""
     shutil.copytree(repo / "papers" / PAPER, repo / "papers" / name)
@@ -1664,18 +1657,20 @@ def add_paper_folder(repo, name="2099_Newauthor_added_paper"):
 
 
 def run_check(repo, capsys, *args):
-    capsys.readouterr()
-    rc = check.main(["check.py", str(repo), *args])
-    return rc, capsys.readouterr().out
+    """`literarthur check <args>` on the repo: (exit code, printed text). `capsys` is unused (the command
+    prints in its own process); it stays for the callers' signature."""
+    r = subprocess.run([tasks.literarthur_bin(), "--root", str(repo), "check", *args], capture_output=True,
+                       encoding="utf-8")
+    return r.returncode, r.stdout
 
 
-def test_check_py_new_without_a_new_folder_fails(repo, capsys):
+def test_check_new_without_a_new_folder_fails(repo, capsys):
     rc, out = run_check(repo, capsys, "--new")
     assert rc == 1 and "no paper folder is new" in out
     assert run_check(repo, capsys, "--new=HEAD")[0] == 1
 
 
-def test_check_py_new_reports_only_the_folders_absent_from_the_revision(repo, capsys):
+def test_check_new_reports_only_the_folders_absent_from_the_revision(repo, capsys):
     new = add_paper_folder(repo)
     edit_card(repo, "doi: 10.0000/fixture.2099.001\n", "")  # the old paper fails; it is not new
     new_card = repo / "papers" / new / "card.md"
@@ -1687,7 +1682,7 @@ def test_check_py_new_reports_only_the_folders_absent_from_the_revision(repo, ca
     assert rc_full == 1 and "missing field 'doi'" in full and "missing field 'year'" in full  # default output: both
 
 
-def test_check_py_new_revision_names_the_parent_of_a_committed_paper(repo, capsys):
+def test_check_new_revision_names_the_parent_of_a_committed_paper(repo, capsys):
     new = add_paper_folder(repo)
     g(repo, "add", "-A")
     g(repo, "commit", "-q", "-m", "added")
@@ -1703,11 +1698,11 @@ def test_the_ingestion_done_command_is_the_new_gate(repo, capsys, monkeypatch):
     (repo / "papers" / "x.pdf").write_bytes(b"/Type /Page")
     ((name),) = generate(repo, capsys)["created"]
     fm, body = task_fields(repo, name)
-    assert fm["done"] == [tasks.NEW_DONE] == ["python tools/base/check.py --new=HEAD~1"]
-    assert "python tools/base/check.py --new" in body and "python tools/base/check.py`" not in body
+    assert fm["done"] == [tasks.NEW_DONE] == ["literarthur check --new=HEAD~1"]
+    assert "literarthur check --new" in body and "literarthur check`" not in body
 
 
-def test_check_py_new_ignores_a_folder_left_with_only_ignored_files(repo, capsys):
+def test_check_new_ignores_a_folder_left_with_only_ignored_files(repo, capsys):
     new = add_paper_folder(repo)
     g(repo, "add", "-A")
     g(repo, "commit", "-q", "-m", "added")
@@ -1773,15 +1768,15 @@ def test_backfill_makes_one_task_per_cited_paper_without_records(repo, capsys):
     assert sorted(out["skipped"]) == sorted([records_name(SECOND), "Missing_1999"])  # has records; no such paper
     fm, body = task_fields(repo, name)
     assert fm == {"status": "queued", "paper": PAPER, "allowed": [f"{GEN_PAPER}/records.yaml"],
-                  "done": [f"python tools/base/records.py {GEN_PAPER}/records.yaml",
-                           f"python tools/base/check.py --paper {PAPER}"], "ocr_pages": "0"}
+                  "done": [f"literarthur records validate {GEN_PAPER}/records.yaml",
+                           f"literarthur check --paper {PAPER}"], "ocr_pages": "0"}
     assert "Does the fixture depend on dose rate?" in body and "synthesis/flash_test-question.md" in body
     assert "key `Testauthor_2099`" in body and "Never set or change `verified`" in body
-    assert check.task_errors(repo) == []
+    assert tasks.task_errors(repo) == []
     task = tasks.Task(repo, repo / "tasks" / f"{name}.md")
     rules = tasks.allowed_tools(task)
     assert f"Edit({GEN_PAPER}/records.yaml)" in rules and tasks.OCR_RULE not in rules and not task.web
-    assert "Bash(python tools/base/build.py db)" not in rules and not any("build db" in r for r in rules)
+    assert "Bash(literarthur build db)" not in rules and not any("build db" in r for r in rules)
     assert backfill(repo, capsys, "flash_test-question")[1]["exists"] == [name]  # a rerun makes nothing new
     assert listing(repo) == sorted(["a.md", "b.md", f"{name}.md"])
 
@@ -1824,19 +1819,18 @@ def test_regenerate_writes_the_records_database_only_once_the_base_has_records(r
     assert (repo / "records.sqlite").is_file()
     write(repo, f"{GEN_PAPER}/records.yaml", "not: valid\n")
     before = (repo / "records.sql").read_bytes()
-    tasks.regenerate(repo)  # check.py reports the bad file; the database is left alone
+    tasks.regenerate(repo)  # the check reports the bad file; the database is left alone
     assert (repo / "records.sql").read_bytes() == before
 
 
 def test_a_records_task_runs_through_the_launcher_and_the_database_follows(repo, capsys, monkeypatch):
     for name in ("a", "b"):
         (repo / "tasks" / f"{name}.md").unlink()
-    shutil.copytree(TESTS.parent / "tools" / "base", repo / "tools" / "base", ignore=shutil.ignore_patterns("__pycache__"))
     write(repo, PAGE, synthesis_page_text("Claim [@Testauthor_2099, card]."))
     assert backfill(repo, capsys, PAGE)[0] == 0
     name = records_name(PAPER)
     task_file = repo / "tasks" / f"{name}.md"  # the fixture's card is incomplete on purpose: keep only the records.yaml check
-    task_file.write_text(task_file.read_text(encoding="utf-8").replace(f", python tools/base/check.py --paper {PAPER}", ""),
+    task_file.write_text(task_file.read_text(encoding="utf-8").replace(f", literarthur check --paper {PAPER}", ""),
                          encoding="utf-8", newline="\n")
     g(repo, "add", "-A")
     g(repo, "commit", "-q", "-m", "generated")
@@ -1864,8 +1858,8 @@ def one_records_task(repo, capsys, monkeypatch, agent_writes):
     name = records_name(PAPER)
     task_file = repo / "tasks" / f"{name}.md"
     task_file.write_text(task_file.read_text(encoding="utf-8").replace(
-        f"done: [python tools/base/records.py {GEN_PAPER}/records.yaml, python tools/base/check.py --paper {PAPER}]",
-        "done: [python -c pass]"), encoding="utf-8", newline="\n")  # no tools/ in the fixture; the guardrail is under test
+        f"done: [literarthur records validate {GEN_PAPER}/records.yaml, literarthur check --paper {PAPER}]",
+        "done: [python -c pass]"), encoding="utf-8", newline="\n")  # the guardrail is under test
     g(repo, "add", "-A")
     g(repo, "commit", "-q", "-m", "generated")
 
@@ -1951,8 +1945,8 @@ def test_agent_prompt_lists_shell_commands_and_issue_form(repo):
     task = tasks.load_tasks(repo)[0]
     task.batch_date = "2000-01-01"
     notes = tasks.agent_command(task)[-1]
-    assert "python tools/base/check.py" in notes and "literarthur build index" in notes
-    assert "that one command only" in notes and "always run python tools/base/check.py" in notes
+    assert "literarthur check" in notes and "literarthur build index" in notes
+    assert "that one command only" in notes and "always run literarthur check" in notes
     assert "issues/2000-01-01_SLUG.md" in notes and f"task: {task.name}" in notes
     assert not any(c in notes for c in '"%<>|&\n')  # one plain line through the .cmd shim
 
@@ -1968,3 +1962,39 @@ def test_run_logs_progress_per_task_and_a_summary(repo, agent, capsys):
 
 def test_duration_format():
     assert tasks.duration(65) == "1m05s" and tasks.duration(3725) == "1h02m05s"
+
+
+# ---- the base's files as tasks.py reads them, and the check it runs -----------------------
+
+def test_tag_table_keeps_file_order_and_descriptions(tmp_path):
+    # moved from test_check.py: tasks.py has its own reader of tags.toml (check.py is gone)
+    (tmp_path / "tags.toml").write_text('[tags]\nzeta = "last letter"\nalpha = ""\n', encoding="utf-8")
+    assert list(tasks.load_tag_table(tmp_path).items()) == [("zeta", "last letter"), ("alpha", "")]
+
+
+def test_list_items_keep_inner_quotes():
+    # moved from test_check.py: tasks.py has its own frontmatter reader (check.py is gone)
+    fm = tasks.parse_frontmatter('---\ndone: [python -c "raise SystemExit(3)", "quoted", \'single\']\n---\n')
+    assert fm["done"] == ['python -c "raise SystemExit(3)"', "quoted", "single"]
+
+
+def test_check_errors_rebuild_failures_with_paper_and_kind(repo):
+    break_the_card(repo)
+    errors = real_check_errors(repo)
+    doi = next(e for e in errors if "missing field 'doi'" in e)
+    assert isinstance(doi, str) and (doi.paper, doi.kind) == (PAPER, tasks.KIND_CARD_FIELD)
+    assert any(e.paper is None and e.kind == "generated" for e in errors)
+
+
+@pytest.mark.parametrize("binary", ["missing", "not-literarthur"])
+def test_a_check_that_cannot_run_is_a_tooling_error_and_files_nothing(repo, capsys, monkeypatch, binary):
+    break_the_card(repo)
+    monkeypatch.setenv("LITERARTHUR_BIN", str(repo / "no-such-literarthur") if binary == "missing" else sys.executable)
+    with pytest.raises(RuntimeError, match="install.ps1"):
+        real_check_errors(repo)
+    monkeypatch.setattr(tasks, "check_errors", real_check_errors)
+    capsys.readouterr()
+    assert cli(repo, "generate") == 0
+    out, err = capsys.readouterr()
+    assert "warning: no task or issue from the check" in err and "install.ps1" in err
+    assert "issue filed" not in out and new_issues(repo) == [] and listing(repo) == ["a.md", "b.md"]

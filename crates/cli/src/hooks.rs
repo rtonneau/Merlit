@@ -1,12 +1,16 @@
 //! Install the git pre-commit hook that runs the base consistency check
 //! (`literarthur install-hooks`).
 //!
-//! The hook runs `python tools/base/check.py` from the top of the work tree and blocks the
-//! commit when the check fails (bypass once with `git commit --no-verify`). The check reads only
-//! the repository, never the PDF store, so the hook works without the store.
+//! The hook runs `literarthur check` from the top of the work tree and blocks the commit when the
+//! check fails (bypass once with `git commit --no-verify`). It finds the command as the Python
+//! tools do (`tasks.literarthur_bin`): `$LITERARTHUR_BIN`, else `literarthur` on `PATH`, else this
+//! checkout's cargo build (`target/release`, then `target/debug`); without one it says how to
+//! install it and blocks the commit. The check reads only the repository, never the PDF store, so
+//! the hook works without the store.
 //!
-//! Re-running is safe: a hook this command (or the former `tools/base/install-hooks.py`) wrote
-//! is replaced. A pre-commit hook written by anything else is left alone unless `force`.
+//! Re-running is safe: a hook this command wrote (any version, including the ones that ran
+//! `tools/base/check.py`) or the former `tools/base/install-hooks.py` wrote is replaced. A
+//! pre-commit hook written by anything else is left alone unless `force`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -15,17 +19,44 @@ use std::process::Command;
 pub const MARKER_PREFIX: &str = "# LiterArthur pre-commit hook (installed by";
 pub const MARKER: &str = "# LiterArthur pre-commit hook (installed by `literarthur install-hooks`)";
 
+/// What the hook prints when it finds no `literarthur` command (then it exits 1).
+pub const MISSING: &str = "pre-commit: the literarthur command is not installed; cannot run the base check (literarthur check).";
+/// How to install it, printed after [`MISSING`].
+pub const INSTALL: &str = "Install it with dashboard/install.ps1 (it runs `cargo install --path crates/cli`), or set LITERARTHUR_BIN to the binary.";
+
+/// What the hook prints when the command it found has no `check` (a build older than the hook).
+pub const STALE: &str = "pre-commit: this literarthur command has no `check` (an older build):";
+
 pub fn hook_text() -> String {
+    let install = INSTALL.replace('`', "\\`");
+    let stale = STALE.replace('`', "\\`");
     format!(
         "#!/bin/sh\n{MARKER}\n\
-# Runs the base consistency check; `git commit --no-verify` skips it once.\n\
+# Runs the base consistency check (`literarthur check`); `git commit --no-verify` skips it once.\n\
 cd \"$(git rev-parse --show-toplevel)\" || exit 1\n\
-for py in python python3; do\n\
-\x20 if command -v \"$py\" >/dev/null 2>&1; then\n\
-\x20   exec \"$py\" tools/base/check.py\n\
+run_check() {{\n\
+\x20 if ! \"$1\" check --help >/dev/null 2>&1; then\n\
+\x20   echo \"{stale} $1\" >&2\n\
+\x20   echo \"{install}\" >&2\n\
+\x20   exit 1\n\
 \x20 fi\n\
+\x20 exec \"$1\" --root . check\n\
+}}\n\
+if [ -n \"$LITERARTHUR_BIN\" ]; then\n\
+\x20 run_check \"$LITERARTHUR_BIN\"\n\
+fi\n\
+if command -v literarthur >/dev/null 2>&1; then\n\
+\x20 run_check literarthur\n\
+fi\n\
+for bin in target/release/literarthur target/debug/literarthur; do\n\
+\x20 for exe in \"$bin\" \"$bin.exe\"; do\n\
+\x20   if [ -f \"$exe\" ]; then\n\
+\x20     run_check \"./$exe\"\n\
+\x20   fi\n\
+\x20 done\n\
 done\n\
-echo \"pre-commit: python not found on PATH; cannot run tools/base/check.py\" >&2\n\
+echo \"{MISSING}\" >&2\n\
+echo \"{install}\" >&2\n\
 exit 1\n"
     )
 }
@@ -95,7 +126,10 @@ mod tests {
         assert_eq!(path.file_name().unwrap(), "pre-commit");
         assert_eq!(path.parent().unwrap().file_name().unwrap(), "hooks");
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains(MARKER) && text.contains("tools/base/check.py"));
+        assert!(text.contains(MARKER) && text.contains("--root . check"), "{text}");
+        assert!(!text.contains("tools/base/check.py") && !text.contains("python"), "{text}");
+        assert!(text.contains(MISSING) && text.contains("dashboard/install.ps1") && text.contains("LITERARTHUR_BIN"));
+        assert!(text.contains(r"has no \`check\` (an older build)") && text.contains("check --help"), "{text}");
         assert!(!text.contains('\r'));
         #[cfg(unix)]
         {
@@ -128,6 +162,19 @@ mod tests {
         std::fs::write(&old, "#!/bin/sh\n# LiterArthur pre-commit hook (installed by tools/base/install-hooks.py)\n").unwrap();
         install(&root, false).unwrap();
         assert!(std::fs::read_to_string(&old).unwrap().contains(MARKER));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_hook_of_an_earlier_version_that_ran_check_py_is_replaced_without_force() {
+        let root = git_repo("earlier");
+        let old = root.join(".git").join("hooks").join("pre-commit");
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        let earlier = format!("#!/bin/sh\n{MARKER}\ncd \"$(git rev-parse --show-toplevel)\" || exit 1\nexec python tools/base/check.py\n");
+        std::fs::write(&old, earlier).unwrap();
+        install(&root, false).unwrap();
+        let text = std::fs::read_to_string(&old).unwrap();
+        assert!(text.contains("--root . check") && !text.contains("tools/base/check.py"), "{text}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

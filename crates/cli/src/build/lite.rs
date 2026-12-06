@@ -1,21 +1,19 @@
 //! `literarthur build lite`: rebuild a paper's `.lite.md` (and its supplement's `.si.lite.md`) from
-//! its raw OCR response, then apply its `corrections.yaml`; and `literarthur corrections-check`, the
-//! check of a paper's corrections that `tools/base/check.py` runs until the base check is ported
-//! (ticket 22). Ported from `tools/base/build.py lite` and check.py's `correction_errors`; the text,
-//! the corrections and the rebuild decision are the core's (`literarthur_core::{lite, corrections}`).
+//! its raw OCR response, then apply its `corrections.yaml`. Ported from `tools/base/build.py lite`;
+//! the text, the corrections and the rebuild decision are the core's (`literarthur_core::{lite,
+//! corrections}`). The check of a paper's corrections is the base check's (`literarthur check`,
+//! `literarthur_core::check`).
 //!
 //! The OCR response is `papers/<folder>/assets/ocr.json` (`ocr.si.json` for the SI), else its copy
 //! in the PDF store (`pdf_store` of the machine settings; read, never written). A paper's SI text is
 //! rebuilt when it has one or an SI OCR response, and reported on its own line (`<folder> (SI)`).
-//! The check reads only the repository: without a local OCR response it falls back to a heuristic
-//! on the committed text.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
-use literarthur_core::corrections::{self, Correction, REBUILD_COMMAND};
+use literarthur_core::corrections::{self, Correction};
 use literarthur_core::lite::{self, Status};
 use serde_json::Value;
 
@@ -164,84 +162,4 @@ pub fn run(root: &Path, target: &Target, force: bool, out: &mut dyn Write, err: 
     let _ = writeln!(out, "{} ({} papers)", summary.join(", "), folders.len());
     let failed = ["differs", "skipped", "corrections"].iter().any(|s| counts.contains_key(s));
     u8::from(failed)
-}
-
-/// The kind of a corrections-check finding (check.py's `Failure.kind`): a correction to re-apply
-/// with the rebuild, or one a human has to look at.
-pub const KIND_STALE: &str = "correction-stale";
-pub const KIND_JUDGEMENT: &str = "correction";
-
-/// check.py's corrections check of one paper folder: `corrections.yaml` unparsable, unmatched,
-/// ambiguous or not applied, for the main text and (entries marked `source: si`) the SI text, as
-/// (kind, message). Exact when the paper has its local OCR response (never the store's): the texts
-/// must equal the rebuild with the corrections. Without it, a heuristic on the committed text.
-pub fn check(root: &Path, folder: &str) -> Result<Vec<(&'static str, String)>, String> {
-    let dir = paper_dir(root, folder);
-    let path = dir.join(corrections::NAME);
-    let all = match load_corrections(root, folder)? {
-        Err(errors) => return Ok(errors.into_iter().map(|e| (KIND_JUDGEMENT, e)).collect()),
-        Ok(all) => all,
-    };
-    if !path.is_file() {
-        return Ok(Vec::new());
-    }
-    let mut found = Vec::new();
-    for si in [false, true] {
-        let lite_path = dir.join(lite::lite_name(folder, si));
-        let entries = corrections::of_source(&all, si);
-        if !lite_path.is_file() {
-            // the main text's absence is reported by the layout check
-            if si {
-                let name = lite::lite_name(folder, true);
-                found.extend(entries.iter().map(|c| {
-                    (KIND_JUDGEMENT, format!("{}: line {}: the entry is marked `source: si` but the paper has no {name}", path.display(), c.line))
-                }));
-            }
-            continue;
-        }
-        let text = read_text(&lite_path)?;
-        if let Some(source) = ocr_json_path(root, folder, None, si) {
-            // the raw text is at hand: the real test
-            let (raw, _) = raw_lite(&source, si)?;
-            let (states, problems) = corrections::apply(&raw, &entries);
-            if !problems.is_empty() {
-                found.extend(problems.into_iter().map(|m| (KIND_JUDGEMENT, m)));
-            } else if states.last() != Some(&text) {
-                found.push((
-                    KIND_STALE,
-                    format!(
-                        "{}: differs from a rebuild with {}; run `{REBUILD_COMMAND} {folder}` (add --force when it reports a difference, e.g. after retracting a correction)",
-                        lite_path.display(),
-                        corrections::NAME
-                    ),
-                ));
-            }
-            continue;
-        }
-        let name = lite::lite_name(folder, si);
-        let shown = path.display().to_string();
-        found.extend(
-            corrections::unchecked_errors(&text, &entries, &shown, &name, folder, si)
-                .into_iter()
-                .map(|f| (if f.stale { KIND_STALE } else { KIND_JUDGEMENT }, f.message)),
-        );
-    }
-    Ok(found)
-}
-
-/// `literarthur corrections-check <folder>`: the findings of [`check`] as a JSON list of
-/// `[kind, message]` pairs on one line (exit 1 when there are some, 0 when none); an error on `err`
-/// (exit 2).
-pub fn run_check(root: &Path, folder: &str, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
-    match check(root, folder) {
-        Ok(found) => {
-            let list: Vec<Value> = found.iter().map(|(k, m)| Value::from(vec![Value::from(*k), Value::from(m.as_str())])).collect();
-            let _ = writeln!(out, "{}", Value::from(list));
-            u8::from(!found.is_empty())
-        }
-        Err(e) => {
-            let _ = writeln!(err, "error: {e}");
-            2
-        }
-    }
 }

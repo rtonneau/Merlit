@@ -215,8 +215,8 @@ where the paper is silent) and every finding carries a section reference.
 ## 7. Extract records (unverified)
 
 For each new or backfilled paper, write `papers/<folder>/records.yaml`: the numbers the paper
-reports as structured records (schema v2: `AGENTS.md`, section Records, and the docstring of
-`tools/base/records.py`). Read the `.lite.md` and the card's "Numbers worth reusing" and
+reports as structured records (schema v2: `AGENTS.md`, section Records, and the docs of
+`crates/core/src/records.rs`). Read the `.lite.md` and the card's "Numbers worth reusing" and
 "Key findings", then record:
 
 - every rate constant as a `rate` record (reaction `A + B -> C`, `k`),
@@ -232,7 +232,7 @@ a value is garbled, leave the record out and list it under the card's `## OCR ca
 that reports no extractable numbers gets `schema_version: 2` and `records: []`.
 
 Then, from the knowledge-base root, rebuild the database (`records.sql` and `records.sqlite`) so
-`check.py` finds it current:
+`literarthur check` finds it current:
 
 ```
 literarthur build db
@@ -251,7 +251,7 @@ to them by hand. From the knowledge-base root:
 literarthur build index
 literarthur build bib
 literarthur build db
-python tools/base/check.py
+literarthur check
 ```
 
 `literarthur build bib` writes a new paper's entry from its card (title, authors,
@@ -326,6 +326,6 @@ differences:
   `status: open`, `paper: <Key>`), saying which Primary tag was chosen and why it is doubtful.
   The user's ruling can then be a `primary: <tag>` line.
 - **Skip `literarthur build db` and step 8**: the launcher runs index, bib, db and check once after the
-  last PDF. Do run `python tools/base/check.py` to see your own card's errors and fix them.
+  last PDF. Do run `literarthur check` to see your own card's errors and fix them.
 - **No report** (step 11): when the card and `records.yaml` are written, stop; the launcher marks
   the entry `done` when its folder holds a `card.md`.

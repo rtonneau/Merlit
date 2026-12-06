@@ -1,5 +1,5 @@
 //! The tag list, write side: `tags.toml` at the repo root, a `[tags]` table of `name = "description"`
-//! (check.py `load_tag_table`). Reading it, and the cards that use each tag, is the core's
+//! (the check's `load_tag_table`). Reading it, and the cards that use each tag, is the core's
 //! (`literarthur_core::tags`, through a `DiskSource`).
 //! This module edits it: add a tag, describe or rename one, remove one. A rename or a removal
 //! rewrites only the `tags:` line of the cards that use the tag. Every edit rebuilds INDEX.md and
@@ -328,7 +328,7 @@ fn plan_remove(root: &Path, name: &str) -> Result<Plan, TagError> {
     let at = tags.iter().position(|(n, _)| n == name).ok_or(TagError::NotFound)?;
     if tags.len() == 1 {
         return Err(TagError::Conflict(format!(
-            "'{name}' is the last tag of {FILE}; check.py rejects an empty tag list. Add another tag first."
+            "'{name}' is the last tag of {FILE}; `literarthur check` rejects an empty tag list. Add another tag first."
         )));
     }
     tags.remove(at);
@@ -338,7 +338,7 @@ fn plan_remove(root: &Path, name: &str) -> Result<Plan, TagError> {
     let blocked: Vec<&str> = cards.iter().filter(|c| c.tags.is_empty()).map(|c| c.who.key.as_str()).collect();
     if !blocked.is_empty() {
         return Err(TagError::Conflict(format!(
-            "'{name}' is the only tag of {}; check.py requires every card to have a tag. Tag them differently first. Nothing was written.",
+            "'{name}' is the only tag of {}; `literarthur check` requires every card to have a tag. Tag them differently first. Nothing was written.",
             blocked.join(", ")
         )));
     }

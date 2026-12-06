@@ -2,7 +2,7 @@
 //! tests/fixture gives (rows, child tables, authors tables, sort order, same bytes twice), the
 //! command (writes both files, or nothing on an error) and the committed files of the repository.
 //! The rows and the SQL text are the core's (crates/core/src/records_db.rs, with the author-name
-//! conflict rule); the check.py tests of test_records_db.py stay in Python until check.py is ported.
+//! conflict rule); the check tests of test_records_db.py are in tests/check.rs.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

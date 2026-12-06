@@ -1856,7 +1856,7 @@ doi: {d}
     }
 
     fn task_doc(status: &str, paper: &str, ocr: u32) -> String {
-        format!("---\nstatus: {status}\npaper: {paper}\nallowed: [notes/*.md]\ndone: [python tools/base/check.py]\nocr_pages: {ocr}\n---\nDo it.\n")
+        format!("---\nstatus: {status}\npaper: {paper}\nallowed: [notes/*.md]\ndone: [literarthur check]\nocr_pages: {ocr}\n---\nDo it.\n")
     }
 
     /// A temp git repo: tasks a (failed), b (running), c (done), all committed, plus a README.
@@ -1909,14 +1909,18 @@ doi: {d}
         3
     }
 
-    /// The test fixture base plus the repo's tools/base and AGENTS.md, so check.py runs on it.
+    /// A temp copy of the test fixture base.
     fn meta_fixture(name: &str) -> PathBuf {
         let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
         let root = tmp(name);
         copy_dir(&repo.join("tests/fixture"), &root);
-        copy_dir(&repo.join("tools/base"), &root.join("tools/base"));
-        std::fs::copy(repo.join("AGENTS.md"), root.join("AGENTS.md")).unwrap();
         root
+    }
+
+    /// `literarthur check` on a temp base, in-process: whether it passes, and its errors.
+    fn base_check(root: &Path) -> (bool, String) {
+        let report = literarthur_cli::check::check(root);
+        (report.errors.is_empty(), report.errors.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("\n"))
     }
 
     fn put_meta(body: Value) -> Request<Body> {
@@ -2011,8 +2015,6 @@ doi: {d}
     /// The meta fixture plus a second card (a comment on its tags line, CRLF line ends) and a third.
     fn tags_fixture(name: &str) -> PathBuf {
         let root = meta_fixture(name);
-        // check.py rebuilds the fixture's text from its ocr.json with the converter in tools/ocr
-        copy_dir(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("tools/ocr"), &root.join("tools/ocr"));
         let dir = root.join("papers/2098_Otherauthor_second_paper");
         std::fs::create_dir_all(dir.join("assets")).unwrap();
         let card = "---\r\nkey: Otherauthor_2098\r\ntitle: \"A second paper\"\r\nauthors: [Otherauthor A.]\r\nyear: 2098\r\nadded: 2026-11-24\r\ndoi: 10.0000/fixture.2098.001\r\ntags: [pfas, flash]   # keep me\r\ntype: article\r\n---\r\n\r\n## One-line summary\r\nSecond.\r\n";
@@ -2242,24 +2244,21 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// A rename done through the API leaves a base that check.py accepts (run on the temp copy).
+    /// A rename done through the API leaves a base that `literarthur check` accepts (run on the temp copy).
     #[tokio::test]
-    async fn check_py_passes_after_a_rename() {
+    async fn check_passes_after_a_rename() {
         let root = tags_fixture("tags-check");
-        let check = |root: &Path| {
-            let out = std::process::Command::new("python").arg("tools/base/check.py").current_dir(root).output().unwrap();
-            (out.status.success(), String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr))
-        };
+        let check = base_check;
         for what in ["index", "bib"] {
             assert_eq!(literarthur_cli::build::run_step(&root, &[what.to_string()], &mut Vec::new()), 0, "literarthur build {what}");
         }
         let (ok, text) = check(&root);
-        assert!(ok, "check.py fails on the fixture before the rename: {text}");
+        assert!(ok, "the check fails on the fixture before the rename: {text}");
         let (st, _, _) = call(app(root.clone()), tag_req("PUT", "/api/tags/flash", Some(json!({ "name": "flash-rt" })))).await;
         assert_eq!(st, StatusCode::OK);
         let (ok, text) = check(&root);
         assert!(ok, "{text}");
-        // a removal that would leave a card without tags is refused, so check.py still passes
+        // a removal that would leave a card without tags is refused, so the check still passes
         let (st, _, _) = call(app(root.clone()), tag_req("DELETE", "/api/tags/thesis", None)).await;
         assert_eq!(st, StatusCode::CONFLICT);
         let (ok, text) = check(&root);
@@ -2449,7 +2448,7 @@ flash = \"only\"
     #[tokio::test]
     async fn a_rename_reads_the_cards_as_the_author_list_does() {
         let root = authors_fixture("authors-reader");
-        // an `authors:` list with no closing `]` reads as a list (check.py's reader): its names are
+        // an `authors:` list with no closing `]` reads as a list (the check's reader): its names are
         // listed, and a rename rewrites the line (now closed), not just the list
         let third = read(&root, THIRD);
         std::fs::write(root.join(THIRD), third.replace("authors: [Third A.]", "authors: [Open O., Close C.")).unwrap();
@@ -2461,7 +2460,7 @@ flash = \"only\"
         assert_eq!(read(&root, THIRD), third.replace("authors: [Third A.]", "authors: [Opal O., Close C.]"));
         assert!(!has_author(&v, "Open O.") && has_author(&v, "Opal O.") && has_author(&v, "Close C."), "{v}");
 
-        // a card that opens with a BOM does not read (check.py, build.py): its names are not
+        // a card that opens with a BOM does not read (the check, the builds): its names are not
         // listed, a rename of one of them is not found, and a rename of a name it shares with
         // another card rewrites that card only, as the preview says
         let first = format!(
@@ -2935,19 +2934,15 @@ flash = \"only\"
     }
 
     #[tokio::test]
-    async fn check_py_passes_after_author_saves_renames_merges_and_deletes() {
+    async fn check_passes_after_author_saves_renames_merges_and_deletes() {
         let root = authors_fixture("authors-check");
-        let run = |args: &[&str]| {
-            let out = std::process::Command::new("python").args(args).arg(&root).current_dir(&root).output().unwrap();
-            (out.status.success(), String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr))
-        };
         for what in ["index", "bib"] {
             assert_eq!(literarthur_cli::build::run_step(&root, &[what.to_string()], &mut Vec::new()), 0, "literarthur build {what}");
         }
         assert_eq!(literarthur_cli::build::db::run(&root, &mut Vec::new()), 0, "literarthur build db");
-        let check = || run(&["tools/base/check.py"]);
+        let check = || base_check(&root);
         let (ok, text) = check();
-        assert!(ok, "check.py fails on the fixture before the edits: {text}");
+        assert!(ok, "the check fails on the fixture before the edits: {text}");
         let (st, _) = send(&root, "PUT", "/api/authors/Testauthor%20A.", Some(json!({ "orcid": ORCID_A, "email": "t@x.org", "affiliation": "Univ. T" }))).await;
         assert_eq!(st, StatusCode::OK);
         let (ok, text) = check();

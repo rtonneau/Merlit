@@ -27,7 +27,7 @@ leaves its edits out and the task `failed`.
 
 Guardrail, after each task's commit: every changed path must match the task's
 `allowed` globs (or be the task file, INDEX.md, library.bib or a new issues/*.md);
-then each `done` command must exit 0 in the worktree and leave it clean, and check.py must pass.
+then each `done` command must exit 0 in the worktree and leave it clean, and `literarthur check` must pass.
 Any failure resets the commit, marks the task `failed` with the reason in the
 report, and files an issue (`literarthur issue file`, through file_issue). An agent that files an issue and
 changes no content is recorded `failed` (stopped by agent), its issue kept.
@@ -48,8 +48,8 @@ refuse to run when the index has staged changes or a file they would touch has u
 anything: a queued task for each `decided` issue (a `primary:` or `rename:` ruling line, else the free text
 of its `## Decision` section; `--issues` stops there, `--issue FILE` does that one issue only), one ingestion
 task for each loose papers/*.pdf (`ocr_pages` = its page count), one fix task for each mechanical
-single-paper check.py failure (missing card field, stale tag, correction to re-apply); every other
-check.py failure becomes an `open` issue. Task names are deterministic and a source whose task already
+single-paper `literarthur check` failure (missing card field, stale tag, correction to re-apply); every other
+failure becomes an `open` issue (a check that cannot run is a warning, and files nothing). Task names are deterministic and a source whose task already
 exists (any status), or whose issue was already filed, is skipped, so a rerun creates nothing new.
 Commit the new tasks before `run`. Details: tasks/README.md.
 
@@ -61,6 +61,7 @@ can replace them.
 """
 import argparse
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -68,14 +69,26 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from collections import namedtuple
 from datetime import date as _date
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import check as check_mod  # noqa: E402
-from check import (ISSUES_DIR, KIND_CARD_FIELD, KIND_CORRECTION_STALE, KIND_STALE_TAG, PAPERS_DIR, REPO_ROOT,  # noqa: E402
-                   TASKS_DIR, load_tag_table, parse_frontmatter, task_errors)
+REPO_ROOT = Path(__file__).resolve().parents[2]
+PAPERS_DIR = "papers"
+TASKS_DIR = "tasks"
+ISSUES_DIR = "issues"
+SYNTHESIS_DIR = "synthesis"
+TAGS_FILE = "tags.toml"
+TAG_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+TASK_STATUSES = ("queued", "running", "done", "failed", "accepted", "rejected")
+TASK_LISTS = ("allowed", "done")  # required, non-empty lists; `web` is an optional list
+ISSUE_DECISION_HEADING = "## Decision"
+# What a `literarthur check` failure is about (its `kind`). These three are the mechanical ones: an
+# agent can repair them from the base itself.
+KIND_CARD_FIELD = "card-field"  # a required card field is missing
+KIND_STALE_TAG = "stale-tag"  # a card tag is not in tags.toml
+KIND_CORRECTION_STALE = "correction-stale"  # corrections.yaml is valid but not applied to the .lite.md
 
 INSTALL_HINT = "run dashboard/install.ps1 (it runs `cargo install --path crates/cli`), or set LITERARTHUR_BIN"
 
@@ -95,6 +108,116 @@ def literarthur_bin():
     if not found:
         raise RuntimeError(f"the `literarthur` command is not installed: {INSTALL_HINT}")
     return found
+
+
+# ---- the base's files, read as `literarthur check` reads them -------------------
+
+def unquote(item):
+    """Drop one pair of quotes that wraps a whole list item; leave inner quotes alone, so
+    `python -c "x"` keeps its closing quote."""
+    if len(item) >= 2 and item[0] == item[-1] and item[0] in "\"'":
+        return item[1:-1]
+    return item
+
+
+def parse_frontmatter(text):
+    """Parse the flat `key: value` frontmatter block; None if absent (the reader of `literarthur check`,
+    crates/core/src/frontmatter.rs `parse_check`)."""
+    m = re.match(r"\A---\r?\n(.*?)\r?\n---\s*(?:\r?\n|\Z)", text, re.S)
+    if not m:
+        return None
+    data = {}
+    for line in m.group(1).splitlines():
+        km = re.match(r"^([A-Za-z_][\w-]*):\s*(.*)$", line)
+        if not km:
+            continue
+        name, val = km.group(1), km.group(2).strip()
+        if val.startswith("["):
+            end = val.rfind("]")
+            inner = val[1:end] if end != -1 else val[1:]
+            data[name] = [unquote(x.strip()) for x in inner.split(",") if x.strip()]
+        elif val[:1] in ("\"", "'"):
+            q = val[0]
+            end = val.find(q, 1)
+            data[name] = val[1:end] if end != -1 else val[1:]
+        else:
+            data[name] = re.sub(r"\s+#.*$", "", val).strip()
+    return data
+
+
+def load_tag_table(root):
+    """The tag list of `<root>/tags.toml` as {name: description}, in file order. Raises ValueError (with the
+    reason) when the file is missing or malformed, or a name is not kebab-case or a description not a string."""
+    f = Path(root) / TAGS_FILE
+    if not f.is_file():
+        raise ValueError(f"{f}: no tag list found")
+    try:
+        data = tomllib.loads(f.read_text(encoding="utf-8"))
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
+        raise ValueError(f"{f}: not valid TOML ({e})") from None
+    table = data.get("tags")
+    if not isinstance(table, dict) or not table:
+        raise ValueError(f"{f}: needs a non-empty [tags] table")
+    for name, desc in table.items():
+        if not TAG_NAME.fullmatch(name):
+            raise ValueError(f"{f}: tag '{name}' is not kebab-case (lowercase letters, digits, hyphens)")
+        if not isinstance(desc, str):
+            raise ValueError(f"{f}: the description of tag '{name}' must be a string")
+    return table
+
+
+def task_errors(root):
+    """The errors of tasks/*.md (README.md excluded), each `<path>: <problem>` with the path as `root` spells
+    it; a missing tasks/ folder is valid. The task-file rules of `literarthur check`
+    (crates/core/src/check/files.rs), which `run` applies to skip an invalid task before it starts."""
+    tasks = Path(root) / TASKS_DIR
+    if not tasks.is_dir():
+        return []
+    errors = []
+    for f in sorted(tasks.glob("*.md")):
+        if f.name.lower() == "readme.md":
+            continue
+        text = f.read_text(encoding="utf-8")
+        fm = parse_frontmatter(text)
+        if fm is None:
+            errors.append(f"{f}: no frontmatter")
+            continue
+        status = fm.get("status")
+        if not status:
+            errors.append(f"{f}: missing field 'status'")
+        elif status not in TASK_STATUSES:
+            errors.append(f"{f}: bad status '{status}' (want one of {', '.join(TASK_STATUSES)})")
+        if not fm.get("paper") or isinstance(fm.get("paper"), list):
+            errors.append(f"{f}: missing field 'paper'" if not fm.get("paper") else f"{f}: 'paper' must be a single value")
+        for name in TASK_LISTS:
+            v = fm.get(name)
+            if v is None or v == "" or v == []:
+                errors.append(f"{f}: missing field '{name}'")
+            elif not isinstance(v, list):
+                errors.append(f"{f}: '{name}' must be a list like [a, b]")
+        if "web" in fm and not isinstance(fm["web"], list):
+            errors.append(f"{f}: 'web' must be a list like [a, b]")
+        pages = fm.get("ocr_pages")
+        if pages is None or pages == "":
+            errors.append(f"{f}: missing field 'ocr_pages'")
+        elif not isinstance(pages, str) or not re.fullmatch(r"\d+", pages):
+            errors.append(f"{f}: bad ocr_pages '{pages}' (want an integer >= 0)")
+        body = re.sub(r"\A---\r?\n.*?\r?\n---\s*(?:\r?\n|\Z)", "", text, count=1, flags=re.S)
+        if not body.strip():
+            errors.append(f"{f}: empty body (the body is the agent's prompt)")
+    return errors
+
+
+def load_cards(root):
+    """[(frontmatter dict, folder name)] of the cards of papers/ that have a key, sorted by year then key
+    (the order of INDEX.md)."""
+    cards = []
+    for card in sorted((Path(root) / PAPERS_DIR).glob("*/card.md")):
+        fm = parse_frontmatter(card.read_text(encoding="utf-8"))
+        if fm and fm.get("key"):
+            cards.append((fm, card.parent.name))
+    cards.sort(key=lambda c: (str(c[0].get("year", "")), str(c[0]["key"])))
+    return cards
 
 
 def slugify(title):
@@ -134,7 +257,7 @@ READ_TOOLS = ("Read", "Glob", "Grep")
 # lite` rewrites papers, and a bare `*` would let `..` leave the folder. `literarthur build index|bib` get no
 # argument: `--root` could write INDEX.md elsewhere.
 BASH_RULES = (
-    "Bash(python tools/base/check.py)", "Bash(python tools/base/check.py *)",
+    "Bash(literarthur check)", "Bash(literarthur check *)",
     "Bash(literarthur build index)", "Bash(literarthur build bib)",
     "Bash(literarthur page *)",
 )
@@ -234,7 +357,7 @@ def add_worktree(root, path, branch):
 
 def commit_all(wt, message, verify=True):
     """Stage everything in the worktree, commit it, return the short hash. `verify=False` skips the
-    pre-commit hook (the launcher's guardrail runs check.py itself, so a rejection is handled there)."""
+    pre-commit hook (the launcher's guardrail runs `literarthur check` itself, so a rejection is handled there)."""
     git(wt, "add", "-A")
     git(wt, "commit", "-q", *([] if verify else ["--no-verify"]), "-m", message)
     return git(wt, "rev-parse", "--short", "HEAD").stdout.strip()
@@ -259,8 +382,8 @@ def restore_generated(wt):
 def regenerate(wt):
     """Rewrite INDEX.md and library.bib of the worktree from its cards (`literarthur build index`, `bib`), and
     records.sql and records.sqlite from its records.yaml files (`literarthur build db`) once the base has any; a
-    records.yaml that does not validate leaves the database alone (the command writes nothing, exit 1), check.py
-    reports it. RuntimeError when index or bib fails."""
+    records.yaml that does not validate leaves the database alone (the command writes nothing, exit 1),
+    `literarthur check` reports it. RuntimeError when index or bib fails."""
     wt = Path(wt)
     for kind in ("index", "bib"):
         r = subprocess.run([literarthur_bin(), "--root", str(wt), "build", kind], capture_output=True)
@@ -292,6 +415,8 @@ def allowed_tools(task):
         rules += list(CROSSREF_RULES)
     if FOLDER_RE.fullmatch(task.paper) and f"{PAPERS_DIR}/{task.paper}/{task.paper}.lite.md" in task.allowed:
         rules.append(f"Bash(literarthur build lite {task.paper})")  # that one paper's text: no `--all`, `--force`, `--root`
+    if FOLDER_RE.fullmatch(task.paper) and f"{PAPERS_DIR}/{task.paper}/records.yaml" in task.allowed:
+        rules.append(f"Bash(literarthur records validate {PAPERS_DIR}/{task.paper}/records.yaml)")  # read-only
     # Edit(glob) covers every file-writing tool (Write included); a Write(glob) rule is ignored by claude.
     rules += [f"Edit({glob})" for glob in list(task.allowed) + [ISSUE_GLOB]]
     rules += [f"WebFetch(domain:{d})" for d in webfetch_domains(task)]
@@ -309,7 +434,7 @@ def agent_command(task, claude="claude", budget=DEFAULT_BUDGET):
              f"The only shell commands allowed are these patterns, run as written from the worktree root: "
              f"{'; '.join(commands)}. Any other shell command is denied. A denial refuses that one "
              "command only: the shell is still available, so run the allowed ones, and always run "
-             "python tools/base/check.py before you finish. "
+             "literarthur check before you finish. "
              "If you cannot finish, stop and file an issue instead of guessing: write it by hand with the "
              f"Write tool as issues/{issue_day}_SLUG.md (SLUG: lowercase words joined by hyphens; add -2 "
              "if the name exists), with the frontmatter status: open, paper: {task.paper}, "
@@ -344,7 +469,7 @@ def kill_tree(pid):
 def worktree_env():
     """The environment of an agent or `done` command in a task worktree: no .pyc written there, and the
     main checkout's `literarthur` (a worktree has no target/ of its own) as LITERARTHUR_BIN and first
-    on PATH, so `literarthur ...` and check.py find it. Unchanged when no binary is found."""
+    on PATH, so `literarthur ...` finds it. Unchanged when no binary is found."""
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
     try:
         exe = Path(literarthur_bin()).resolve()
@@ -483,9 +608,52 @@ def run_shell(command, cwd, timeout=DONE_TIMEOUT):
         return rc, out.read().decode("utf-8", errors="replace")[-2000:] + note
 
 
+class Failure(str):
+    """A `literarthur check` error message that also says which paper it concerns (None: not one paper) and
+    what kind of failure it is."""
+
+    def __new__(cls, message, paper=None, kind="other"):
+        obj = super().__new__(cls, message)
+        obj.paper, obj.kind = paper, kind
+        return obj
+
+
+def literarthur_preflight():
+    """None when the `literarthur` command has the subcommands a batch runs (`check`, `records parse`);
+    else what is wrong (not installed, not a program, or an older build without them)."""
+    try:
+        exe = literarthur_bin()
+    except RuntimeError as e:
+        return str(e)
+    for sub in (["check"], ["records", "parse"]):
+        try:
+            r = subprocess.run([exe, *sub, "--help"], capture_output=True)
+        except OSError as e:
+            return f"cannot run {exe}: {e}"
+        if r.returncode != 0:
+            return f"{exe} has no `{' '.join(sub)}` (an older build?)"
+    return None
+
+
 def check_errors(wt):
-    """check.py's errors for the worktree (in process: the code the pre-commit hook runs)."""
-    return check_mod.check(Path(wt))[0]
+    """The errors `literarthur check` finds in the worktree (the check the pre-commit hook runs), as Failures.
+    RuntimeError, naming the install step, when the command cannot run: that is not the base's fault."""
+    try:
+        cmd = [literarthur_bin(), "--root", str(wt), "check", "--json"]
+    except RuntimeError as e:
+        raise RuntimeError(f"cannot run `literarthur check`: {e}") from None
+    try:
+        r = subprocess.run(cmd, capture_output=True)
+    except OSError as e:  # e.g. a LITERARTHUR_BIN that is not a program
+        raise RuntimeError(f"cannot run `literarthur check`: {cmd[0]}: {e} ({INSTALL_HINT})") from None
+    try:
+        if r.returncode not in (0, 1):
+            raise ValueError(f"exit {r.returncode}")
+        found = json.loads(r.stdout.decode("utf-8"))
+        return [Failure(e["message"], e.get("paper"), e.get("kind", "other")) for e in found["errors"]]
+    except (ValueError, KeyError, TypeError) as e:  # an older build without `check`, or a crash
+        out = one_line((r.stdout + r.stderr).decode("utf-8", "replace"), 300)
+        raise RuntimeError(f"`literarthur check` failed ({e}): {out} ({INSTALL_HINT})") from None
 
 
 def one_line(text, limit=200):
@@ -493,15 +661,15 @@ def one_line(text, limit=200):
 
 
 def check_failure(wt, baseline=None):
-    """A reason when check.py finds errors in the worktree, else "". With a `baseline` (the messages check.py
-    reported before the agent ran), only the errors that are not in it count: a failure that was already there
+    """A reason when `literarthur check` finds errors in the worktree, else "". With a `baseline` (the messages
+    it reported before the agent ran), only the errors that are not in it count: a failure that was already there
     is not the task's doing."""
     known = set(baseline or ())
     errors = [e for e in check_errors(wt) if str(e) not in known]
     if not errors:
         return ""
     first = "; ".join(one_line(e.replace(str(wt), "."), 120) for e in errors[:3])
-    return f"check.py failed ({len(errors)} new errors): {first}" if baseline is not None         else f"check.py failed ({len(errors)} errors): {first}"
+    return f"literarthur check failed ({len(errors)} new errors): {first}" if baseline is not None         else f"literarthur check failed ({len(errors)} errors): {first}"
 
 
 def untracked_or_modified(wt):
@@ -512,13 +680,20 @@ def untracked_or_modified(wt):
 
 def verified_records(text):
     """{id: record} of the records of a records.yaml text that carry a `verified` key (empty for text that does
-    not parse). Internal keys (`_...`) are dropped, so two copies of a record compare by their content."""
-    import records
-    doc, errors = records.parse_records(text)
-    if errors:
+    not parse), as `literarthur records parse` reads it. Two copies of a record compare by their content."""
+    r = subprocess.run([literarthur_bin(), "records", "parse", "-"], input=text.encode("utf-8"), capture_output=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"literarthur records parse failed (exit {r.returncode}): "
+                           f"{one_line(r.stderr.decode('utf-8', 'replace'))} ({INSTALL_HINT})")
+    doc = json.loads(r.stdout.decode("utf-8"))
+    if doc["errors"]:
         return {}
-    return {str(r.get("id")): {k: v for k, v in r.items() if not str(k).startswith("_")}
-            for r in doc.get("records") or [] if isinstance(r, dict) and "verified" in r}
+    found = {}
+    for rec in doc["records"]:
+        fields = dict(rec["fields"])
+        if "verified" in fields:
+            found[str(fields.get("id"))] = fields
+    return found
 
 
 def verified_ids(text):
@@ -544,7 +719,8 @@ def newly_verified(wt):
 
 def guardrail_failure(task, wt, timeout=DONE_TIMEOUT, baseline=None):
     """Run the guardrail on the commit just made at HEAD of the worktree. Returns a reason, or "" if it holds.
-    `baseline`: the check.py errors found before the agent ran; the check step then fails only on new ones."""
+    `baseline`: the `literarthur check` errors found before the agent ran; the check step then fails only on new
+    ones."""
     strays = stray_paths(task, changed_status(wt, "HEAD~1", "HEAD"))
     if strays:
         return f"paths outside allowed: {', '.join(strays[:5])}" + (f" (+{len(strays) - 5} more)" if len(strays) > 5 else "")
@@ -593,8 +769,8 @@ def run_task(task, wt, logs, timeout, budget=DEFAULT_BUDGET, date=None):
         last = output.strip().splitlines()[-1][:120] if output.strip() else "no output"
         discard_changes(wt)
         return fail_task(task, wt, f"agent exited {rc}: {last}")
-    # The candidate commits skip the pre-commit hook (it would run check.py too, but a rejection there
-    # would raise before the guardrail could reset, mark and file): the guardrail's check.py is the gate.
+    # The candidate commits skip the pre-commit hook (it would run `literarthur check` too, but a rejection
+    # there would raise before the guardrail could reset, mark and file): the guardrail's check is the gate.
     committed = False
     reason = note = ""
     try:
@@ -678,6 +854,10 @@ def run(root, ocr_cap=0, date=None, timeout=DEFAULT_TIMEOUT, budget=DEFAULT_BUDG
     if not is_ignored(root, rel):
         print(f"error: {rel} is not gitignored; add `.scratch/` to .gitignore first")
         return 1
+    missing = literarthur_preflight()  # an absent or older command would fail every task after its agent ran
+    if missing:
+        print(f"error: the `literarthur` command cannot run the checks a batch needs: {missing} ({INSTALL_HINT})")
+        return 1
     add_worktree(root, wt, branch)
     logs = wt.parent / f"batch-{date}-logs"
     logs.mkdir(parents=True, exist_ok=True)
@@ -692,7 +872,7 @@ def run(root, ocr_cap=0, date=None, timeout=DEFAULT_TIMEOUT, budget=DEFAULT_BUDG
         rows.append(row)
         bad = [e for e in errors if e.startswith(str(task.path) + ":")]
         if bad:
-            row.update(status="queued", note="skipped: invalid task file (run check.py)")
+            row.update(status="queued", note="skipped: invalid task file (run literarthur check)")
         elif spent + task.ocr_pages > ocr_cap:
             row.update(status="queued", note=f"skipped: {spent} + {task.ocr_pages} OCR pages would pass the cap of {ocr_cap}")
         else:
@@ -917,23 +1097,20 @@ def reject(root, date, names=()):
 
 # ---- generate ------------------------------------------------------------------
 
-NEW_DONE = "python tools/base/check.py --new=HEAD~1"  # run on the candidate commit: the papers absent from its parent
+NEW_DONE = "literarthur check --new=HEAD~1"  # run on the candidate commit: the papers absent from its parent
 
 
 def check_paper_done(folder):
-    """The `done` command of a task about one paper: check.py limited to that folder, so an unrelated
+    """The `done` command of a task about one paper: `literarthur check` limited to that folder, so an unrelated
     failure elsewhere in the base does not hide the fix. The command goes through the shell, so a folder
     name is accepted only when it is plain (FOLDER_RE); ValueError otherwise."""
     if not FOLDER_RE.fullmatch(folder):
         raise ValueError(f"the folder name {folder!r} is not plain (only letters, digits, `_`, `.`, `-`)")
-    return f"python tools/base/check.py --paper {folder}"
+    return f"literarthur check --paper {folder}"
 
-SYNTHESIS_DIR = check_mod.SYNTHESIS_DIR
 INGEST_SKILL = ".claude/skills/ingest-papers/SKILL.md"
 MECHANICAL = (KIND_CARD_FIELD, KIND_STALE_TAG, KIND_CORRECTION_STALE)  # fixable by an agent from the base itself
 SKIPPED_KINDS = ("generated",)  # INDEX.md / library.bib out of date: every task and `accept` regenerates them
-# "tooling" (the `literarthur` command could not run) is not the base's fault: warned about, never filed
-SKIPPED_KINDS += ("tooling",)
 RULING_RE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(primary|rename)[ \t]*:[ \t]*([\w.\-]+)[ \t]*$", re.I | re.M)
 PDF_PAGE_RE = re.compile(rb"/Type\s*/Page(?!s)\b")
 # A value of a task's frontmatter: the flat parser splits lists on commas and reads nothing else.
@@ -997,8 +1174,7 @@ def paper_folder(root, paper):
     """The folder name of papers/ that a `paper:` value (folder or key) designates, or None."""
     if (Path(root) / PAPERS_DIR / paper).is_dir():
         return paper
-    import build
-    return next((folder for fm, folder in build.load_cards(root) if fm["key"] == paper), None)
+    return next((folder for fm, folder in load_cards(root) if fm["key"] == paper), None)
 
 
 def issue_files(root):
@@ -1013,7 +1189,7 @@ def decision_text(text):
     for n, line in enumerate(lines):
         if re.match(r"\s*(```|~~~)", line):
             fenced = not fenced
-        elif not fenced and line.rstrip() == check_mod.ISSUE_DECISION_HEADING:
+        elif not fenced and line.rstrip() == ISSUE_DECISION_HEADING:
             head = n
     return None if head is None else "\n".join(lines[head + 1:]).strip()
 
@@ -1078,7 +1254,7 @@ def issue_task(root, existing, titles, path):
         allowed = [f"{base}/**", f"{PAPERS_DIR}/{target}/**"]
         todo = (f"Rename the folder `{base}` to `{PAPERS_DIR}/{target}`: the paper's files keep their relative "
                 f"paths, and `{folder}.lite.md` becomes `{target}.lite.md`, and a supplement's `{folder}.si.lite.md` "
-                f"becomes `{target}.si.lite.md` (check.py wants both named after their folder). Leave the card's `key:` as it is. You have no tool to delete or move a file: "
+                f"becomes `{target}.si.lite.md` (`literarthur check` wants both named after their folder). Leave the card's `key:` as it is. You have no tool to delete or move a file: "
                 "if you cannot finish the rename, stop and file an issue instead of leaving two folders.")
     body = (f"Carry out the ruling the user wrote in `{ISSUES_DIR}/{path.name}` for the paper `{paper}`.\n\n"
             f"{todo}\n\nWrite only the allowed paths; do not edit the issue (the user marks it `done` after "
@@ -1126,7 +1302,7 @@ Follow `{INGEST_SKILL}` (and AGENTS.md), with these changes because you run unat
   tag the list lacks, file an issue. When the Primary tag (the first tag) is genuinely doubtful, file an issue instead of asking.
 - Step 7 (records): write `records.yaml` as the skill says, unverified. Do not run `literarthur build db`: you may not, and the
   launcher rebuilds `records.sql` and `records.sqlite` itself.
-- Step 8: run `literarthur build index` and `literarthur build bib`, then `python tools/base/check.py --new`
+- Step 8: run `literarthur build index` and `literarthur build bib`, then `literarthur check --new`
   until it prints OK. It checks only the paper folder you added, so a failure elsewhere in the base is not yours to fix.
 - Step 9 (the report): skip it. Say nothing but what the launcher needs: the folder you wrote and any issue filed.
 """
@@ -1155,7 +1331,7 @@ def generate_from_pdfs(root, existing):
 
 
 def relative_message(root, message):
-    """A check.py message with the checkout's path taken off, so it reads the same on every machine."""
+    """A `literarthur check` message with the checkout's path taken off, so it reads the same on every machine."""
     root = str(Path(root).resolve())
     for prefix in (root + os.sep, root + "/"):
         message = message.replace(prefix, "")
@@ -1201,7 +1377,7 @@ def fix_task(root, existing, paper, kinds):
     steps = "\n".join(f"{i}. " + FIX_STEPS[k].format(card=card, lite=lite, folder=paper, tags=tags)
                       for i, k in enumerate((k for k in FIX_ORDER if k in kinds), 1))
     listing = "\n".join(f"- {m}" for m in messages)
-    body = (f"`python tools/base/check.py` reports {'a problem' if len(messages) == 1 else 'problems'} with the paper "
+    body = (f"`literarthur check` reports {'a problem' if len(messages) == 1 else 'problems'} with the paper "
             f"`{paper}` that can be fixed from the base itself:\n\n{listing}\n\n{steps}\n\n"
             f"Write only the allowed paths. Run `{done}` when done: it must print OK.\n")
     return make_task(root, existing, name, paper, allowed, [done], 0, body)
@@ -1223,7 +1399,7 @@ def file_generate_issue(root, titles, paper, title, body):
 def check_issue(root, titles, paper, kind, messages, note=""):
     """File an open issue for a failure that needs the user's judgement, unless one with this title exists."""
     title = f"Check failure: {kind}" + (f" in {paper}" if paper else "") + f" ({short_hash(kind, *messages)})"
-    body = (f"`python tools/base/check.py` reports a failure ({kind}) that no agent can repair from the base "
+    body = (f"`literarthur check` reports a failure ({kind}) that no agent can repair from the base "
             "alone:\n\n" + "\n".join(f"- {m}" for m in messages) + (f"\n\n{note}" if note else "")
             + "\n\nThe user rules on it.")
     return file_generate_issue(root, titles, paper or "base", title, body)
@@ -1254,10 +1430,13 @@ def generate_from_check(root, existing, titles):
     """A paper whose failures are all mechanical gets one fix task. A paper with any other failure gets
     issues instead, for all its failures: a fix task could not make its own `done` check pass."""
     papers = {}
-    for e in check_errors(root):
+    try:
+        errors = check_errors(root)
+    except RuntimeError as e:  # the command could not run: not the base's fault, so nothing is filed
+        print(f"warning: no task or issue from the check: {e}", file=sys.stderr)
+        errors = []
+    for e in errors:
         kind = getattr(e, "kind", "other")
-        if kind == "tooling":
-            print(f"warning: {relative_message(root, str(e))}", file=sys.stderr)
         if kind not in SKIPPED_KINDS:
             papers.setdefault(getattr(e, "paper", None), {}).setdefault(kind, []).append(relative_message(root, str(e)))
     results = []
@@ -1314,7 +1493,7 @@ CITED_KEY_RE = re.compile(r"\[@([^\]\s,#]+)")
 
 def cited_keys(text):
     """The card keys a synthesis page cites, in order of first use. Code spans and fenced blocks are not
-    read, as in check.py."""
+    read, as in `literarthur check`."""
     body = re.sub(r"^(```|~~~).*?^\1[ \t]*$", "", text, flags=re.S | re.M)
     body = re.sub(r"`[^`\n]*`", "", body)
     return list(dict.fromkeys(CITED_KEY_RE.findall(body)))
@@ -1335,7 +1514,7 @@ def synthesis_page(root, source):
 
 def records_done(folder):
     """The `done` commands of a records task: the file exists and parses, and the paper checks."""
-    return [f"python tools/base/records.py {PAPERS_DIR}/{folder}/records.yaml", check_paper_done(folder)]
+    return [f"literarthur records validate {PAPERS_DIR}/{folder}/records.yaml", check_paper_done(folder)]
 
 
 def records_body(folder, key, question, page):
@@ -1343,8 +1522,8 @@ def records_body(folder, key, question, page):
     where = f"The question comes from the synthesis page `{page}`.\n\n" if page else ""
     return (f"Extract the records of one paper, `{PAPERS_DIR}/{folder}/` (key `{key}`), which has no `records.yaml` yet. "
             f"A synthesis question needs its numbers:\n\n> {question}\n\n{where}"
-            f"Follow `{INGEST_SKILL}` step 7 and AGENTS.md, section Records (the schema is in the docstring of "
-            "`tools/base/records.py`):\n\n"
+            f"Follow `{INGEST_SKILL}` step 7 and AGENTS.md, section Records (the schema is in the docs of "
+            "`crates/core/src/records.rs`):\n\n"
             f"- Read `{PAPERS_DIR}/{folder}/card.md` and `{PAPERS_DIR}/{folder}/{folder}.lite.md`. Record the rate "
             "constants, G-values, beam parameters and findings that bear on the question, each with the PDF page "
             "whose `<!-- page N -->` marker holds it, in the paper's own units, with its conditions.\n"
@@ -1353,7 +1532,7 @@ def records_body(folder, key, question, page):
             "(`issues/README.md`).\n"
             f"- Write only `{PAPERS_DIR}/{folder}/records.yaml`. The launcher rebuilds `records.sql` and "
             "`records.sqlite`; do not run `literarthur build db`.\n"
-            f"- Run `python tools/base/records.py {PAPERS_DIR}/{folder}/records.yaml` and `{done}` until both are "
+            f"- Run `literarthur records validate {PAPERS_DIR}/{folder}/records.yaml` and `{done}` until both are "
             "clean. When the paper holds nothing for the question, write `schema_version: 2` and `records: []`.\n")
 
 
@@ -1390,10 +1569,9 @@ def backfill(root, source, papers=()):
         if not question or not wanted:
             print("error: give a synthesis page, or a question together with --paper KEY")
             return 2
-    import build
     keys = {}  # folder -> card key
     cards = {}  # card key -> folder
-    for fm, folder in build.load_cards(root):
+    for fm, folder in load_cards(root):
         cards[fm["key"]] = folder
         keys[folder] = fm["key"]
     existing = {t.name for t in load_tasks(root)}
@@ -1416,7 +1594,7 @@ def main(argv):
     p.add_argument("--root", default=str(REPO_ROOT), help="repository root (default: this repository)")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("list", help="list tasks")
-    gen = sub.add_parser("generate", help="create queued tasks (and open issues) from decided issues, loose PDFs and check.py failures")
+    gen = sub.add_parser("generate", help="create queued tasks (and open issues) from decided issues, loose PDFs and `literarthur check` failures")
     which = gen.add_mutually_exclusive_group()
     which.add_argument("--issues", action="store_true", help="from the decided issues only")
     which.add_argument("--issue", metavar="FILE", help="from this one issue (a path, or a file name under issues/)")

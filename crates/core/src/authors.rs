@@ -337,17 +337,16 @@ fn read_entries(text: &str, keep_empty: bool) -> Result<BTreeMap<String, Entry>,
     Ok(out)
 }
 
-/// The entries of authors.toml; empty when the file is missing or malformed (check.py says why).
+/// The entries of authors.toml; empty when the file is missing or malformed (`literarthur check` says why).
 pub fn load(src: &dyn FileSource) -> BTreeMap<String, Entry> {
     src.read_utf8(FILE).and_then(|t| parse(&t).ok()).unwrap_or_default()
 }
 
-/// The header of authors.toml, byte for byte as authors.py wrote it (the committed file must stay
-/// byte-identical, so it still names the Python command).
+/// The header of authors.toml, as authors.py wrote it but for the command it names.
 pub const HEADER: &str = "# Author details: one [\"Surname I.\"] table per author, the name as the cards write it.\n\
 # Fields (all optional): full_name, orcid, orcid_source, affiliation, affiliation_source, email.\n\
 # *_source is crossref, openalex or manual. Edit here or in the Dashboard Authors view;\n\
-# `python tools/base/build.py db` copies full_name, orcid, affiliation and email into records.sql.\n";
+# `literarthur build db` copies full_name, orcid, affiliation and email into records.sql.\n";
 
 /// `*_source`: where a value came from.
 pub const SOURCES: [&str; 3] = ["crossref", "openalex", "manual"];

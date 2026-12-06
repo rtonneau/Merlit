@@ -171,7 +171,7 @@
   let target = $derived(tags.find((t) => t.name === removing));
   // The cards that would have no tag at all once the tag is gone: the server refuses the removal.
   let emptied = $derived(target ? target.cards.filter((c) => (tagsOf[c.folder] ?? []).every((x) => x === target.name)) : []);
-  // check.py rejects an empty tag list, so the last tag stays.
+  // `literarthur check` rejects an empty tag list, so the last tag stays.
   let lastTag = $derived(tags.length === 1);
   let blocked = $derived(emptied.length > 0 || lastTag);
 </script>
@@ -319,12 +319,12 @@
                   <p class="mt-1 text-slate-600 dark:text-slate-300">No card uses it.</p>
                 {/if}
                 {#if lastTag}
-                  <p class="err mt-2">This is the last tag of the list; <code>check.py</code> rejects an empty tag list. Add another tag first.</p>
+                  <p class="err mt-2">This is the last tag of the list; <code>literarthur check</code> rejects an empty tag list. Add another tag first.</p>
                 {/if}
                 {#if emptied.length}
                   <p class="err mt-2">
                     Cannot remove it: {emptied.map((c) => c.key).join(', ')}
-                    {emptied.length === 1 ? 'has' : 'have'} no other tag, and <code>check.py</code> requires every card to have one. Give
+                    {emptied.length === 1 ? 'has' : 'have'} no other tag, and <code>literarthur check</code> requires every card to have one. Give
                     {emptied.length === 1 ? 'it' : 'them'} another tag first.
                   </p>
                 {/if}

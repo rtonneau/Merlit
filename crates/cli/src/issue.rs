@@ -93,7 +93,7 @@ mod tests {
         NewIssue { paper, task, title, body, severity: "error", today: Some("2026-01-02") }
     }
 
-    // test_file_issue_writes_open_issue (the check.py part is the integration test `issue_file_writes_an_issue_the_base_check_accepts`)
+    // test_file_issue_writes_open_issue (the check part is the integration test `issue_file_writes_an_issue_the_base_check_accepts`)
     #[test]
     fn file_issue_writes_open_issue() {
         let root = tmp("writes");

@@ -145,10 +145,6 @@ fn manifest_moves(manifest: &Path) -> Vec<(String, String, String)> {
         .collect()
 }
 
-fn python() -> Option<&'static str> {
-    ["python", "python3"].into_iter().find(|p| Command::new(p).arg("--version").output().is_ok_and(|o| o.status.success()))
-}
-
 fn git_in(repo: &Path, args: &[&str]) -> String {
     let o = Command::new("git")
         .arg("-C")
@@ -220,22 +216,17 @@ fn flatten_moves_repo_and_store_and_writes_manifest() {
     assert_eq!(moves, want);
     assert!(!std::fs::read_to_string(&manifest).unwrap().contains(&store.to_string_lossy().replace('\\', "\\\\")));
 
-    // The base passes the check once its indexes are generated (the Python test ran check.check/build).
-    if let Some(py) = python() {
-        let script = "import sys; sys.path.insert(0, sys.argv[1]); import check, build; from pathlib import Path\n\
-                      base = Path(sys.argv[2]); e, n = check.check(base); print(len(e))\n\
-                      build.write(base / 'INDEX.md', build.index_text(base)); build.write(base / 'library.bib', build.bib_text(base))\n\
-                      e, n = check.check(base); print(len(e), n)\n";
-        let out = Command::new(py)
-            .args(["-c", script])
-            .arg(repo_root().join("tools").join("base"))
-            .arg(&base)
-            .output()
-            .unwrap();
-        let text = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
-        // interim INDEX.md and missing library.bib: not generated yet; then clean, two papers
-        assert_eq!(text, "2\n0 2\n", "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    // The base passes the check once its indexes are generated (the Python test ran check.check and
+    // build.py; `literarthur check` and `literarthur build index|bib`, in-process, here).
+    // interim INDEX.md and missing library.bib: not generated yet; then clean, two papers
+    assert_eq!(literarthur_cli::check::check(&base).errors.len(), 2);
+    for step in ["index", "bib"] {
+        let mut out = Vec::new();
+        let code = literarthur_cli::build::run_step(&base, &[step.to_string()], &mut out);
+        assert_eq!(code, 0, "{}", String::from_utf8_lossy(&out));
     }
+    let report = literarthur_cli::check::check(&base);
+    assert!(report.errors.is_empty() && report.papers == 2, "{:?}", report.errors);
     let _ = std::fs::remove_dir_all(work);
 }
 

@@ -303,7 +303,8 @@ pub fn unchecked_errors(text: &str, corrections: &[Correction], path: &str, lite
 #[cfg(test)]
 mod tests {
     //! tests/test_corrections.py: the file format, applying, quoting and `source: si` (the Python
-    //! tests are gone with build.py's corrections code; the check-facing ones stay in Python).
+    //! tests are gone with build.py's corrections code; the check-facing ones are in
+    //! crates/cli/tests/check.rs and build_lite.rs).
     use super::*;
 
     fn c(wrong: &str, right: &str, page: u64, line: usize) -> Correction {

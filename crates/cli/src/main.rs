@@ -11,7 +11,7 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 use literarthur_cli::apikeys::{self, Keys};
-use literarthur_cli::{authors, build, crossref, dedup, digitise, find_root, flatten, hooks, issue, net, openalex, page, review, settings};
+use literarthur_cli::{authors, build, check, crossref, dedup, digitise, find_root, flatten, hooks, issue, net, openalex, page, records, review, settings};
 
 #[derive(Parser)]
 #[command(name = "literarthur", version, about = "The LiterArthur knowledge-base tool")]
@@ -78,15 +78,22 @@ enum Command {
     },
     /// Import WebPlotDigitizer curve points (JSON project or CSV export) into a paper's records.yaml as digitised records
     Digitise(DigitiseArgs),
-    /// Check a paper's digitised records against their digitised/ files; prints one error per line (exit 1 when there are some)
-    DigitiseCheck {
-        /// The paper folder under papers/
-        folder: String,
+    /// Check the base: layout, cards, tags, page markers, corrections, records, digitised records, synthesis citations, generated files, authors.toml (exit 1 on an error)
+    Check {
+        /// Report only the errors of this paper folder (or card key)
+        #[arg(long, value_name = "FOLDER|KEY", num_args = 0..=1, default_missing_value = check::NO_VALUE)]
+        paper: Option<String>,
+        /// Report only the errors of the paper folders absent from git revision REV (default HEAD)
+        #[arg(long, value_name = "REV", num_args = 0..=1, require_equals = true, default_missing_value = "HEAD")]
+        new: Option<String>,
+        /// Print the result as one JSON object: {"papers": N, "errors": [{"message", "paper", "kind"}], "warnings": [...]}
+        #[arg(long)]
+        json: bool,
     },
-    /// Check a paper's corrections.yaml against its texts (exact with its local assets/ocr.json, else a heuristic); prints a JSON list of [kind, message] (exit 1 when there are some)
-    CorrectionsCheck {
-        /// The paper folder under papers/
-        folder: String,
+    /// A paper's records.yaml: check it against the schema, or parse it for a script
+    Records {
+        #[command(subcommand)]
+        action: RecordsCommand,
     },
     /// Files generated from the papers: INDEX.md, library.bib, the records database, records.yaml schema upgrades
     Build {
@@ -149,6 +156,20 @@ struct DigitiseArgs {
     /// Replace a digitised/ file that has other content
     #[arg(long)]
     force: bool,
+}
+
+#[derive(Subcommand)]
+enum RecordsCommand {
+    /// Check records.yaml files against the schema (no card key or page check: `literarthur check` adds them); prints `ERROR <file>: <error>` lines (exit 1 when there are some)
+    Validate {
+        #[arg(required = true, value_name = "FILE")]
+        files: Vec<PathBuf>,
+    },
+    /// Parse a records.yaml (`-`: standard input) and print it as JSON: {"errors", "schema_version", "records": [{"line", "fields": [[key, value], ...]}]}
+    Parse {
+        #[arg(value_name = "FILE|-")]
+        file: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -629,8 +650,8 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         | Command::Build { .. }
         | Command::Authors { .. }
         | Command::Digitise(_)
-        | Command::DigitiseCheck { .. }
-        | Command::CorrectionsCheck { .. } => {
+        | Command::Check { .. }
+        | Command::Records { .. } => {
             unreachable!("handled in main")
         }
         Command::InstallHooks { force } => println!("installed {}", hooks::install(&root, *force)?.display()),
@@ -670,14 +691,14 @@ fn main() -> ExitCode {
             }
         })),
         Command::Digitise(a) => Some(root_of(&cli).map_err(Failure::from).map(|root| run_digitise(&root, a))),
-        Command::DigitiseCheck { folder } => Some(root_of(&cli).map_err(Failure::from).map(|root| {
-            let errors = digitise::check(&root, folder);
-            errors.iter().for_each(|e| println!("{e}"));
-            u8::from(!errors.is_empty())
+        Command::Check { paper, new, json } => Some(root_of(&cli).map_err(Failure::from).map(|root| {
+            let options = check::Options { paper: paper.clone(), new: new.clone(), json: *json };
+            check::run(&root, &options, &mut std::io::stdout().lock())
         })),
-        Command::CorrectionsCheck { folder } => Some(root_of(&cli).map_err(Failure::from).map(|root| {
-            build::lite::run_check(&root, folder, &mut std::io::stdout().lock(), &mut std::io::stderr().lock())
-        })),
+        Command::Records { action: RecordsCommand::Validate { files } } => Some(Ok(records::run_validate(files, &mut std::io::stdout().lock()))),
+        Command::Records { action: RecordsCommand::Parse { file } } => {
+            Some(Ok(records::run_parse(file, &mut std::io::stdout().lock(), &mut std::io::stderr().lock())))
+        }
         Command::Authors { action } => Some(root_of(&cli).map_err(Failure::from).map(|root| run_authors(root, action))),
         Command::Apikeys { action } => Some(Ok(run_apikeys(action))),
         Command::Crossref { action } => Some(run_crossref(&cli, action)),

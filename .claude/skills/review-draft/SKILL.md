@@ -109,7 +109,7 @@ reasoning). For each:
    only when a record holds the stated value. Insert nothing else.
 
 The user accepts a proposal by deleting `, proposed`. Warn in the report that
-`check.py` rejects `, proposed` in a draft under `synthesis/`, until accepted.
+`literarthur check` rejects `, proposed` in a draft under `synthesis/`, until accepted.
 
 ## 5. Related-work draft
 
@@ -144,7 +144,7 @@ name without extension. Sections, in this order:
 Cite in the report with `[@Key]` forms too. Then finish with:
 
 ```
-python tools/base/check.py
+literarthur check
 ```
 
 Fix every error it reports that your edits caused (a `records.yaml`, a stale

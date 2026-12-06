@@ -53,7 +53,7 @@ the machine settings).
 **Edit** on the Card tab edits the card's metadata: every frontmatter field but `key` (shown read only), with
 tag checkboxes from the `tags.toml` list (the first tag is the Primary tag, marked ★; ☆ on another ticked tag makes
 it primary, and the other tags stay sorted after it; cards have no `topic:` field, ADR 0007) and the authors in one comma-separated line, laid out as name | control rows.
-**Save** sends only the changed fields; the server validates them as `check.py` does, rewrites only those lines of
+**Save** sends only the changed fields; the server validates them as `literarthur check` does, rewrites only those lines of
 `card.md`, then runs `literarthur build index` and `literarthur build bib --card-wins <key> <changed fields>` (in-process:
 `literarthur_cli::build`), so the edit also wins over
 `library.bib`. Nothing is committed. On any failure the card, `INDEX.md` and `library.bib` are put back. A save is
@@ -142,12 +142,12 @@ conflicts (one name, different ORCIDs) and the DOIs that failed; only **Accept**
 
 The **Tags** button lists the tag list, `tags.toml` (ADR 0003), in file order: the tag (its badge), its description (edit it
 in the row; **Save** appears once it differs), the number of cards that use it (hover for their keys) and the actions.
-**Add a tag** takes a kebab-case name (check.py's `TAG_NAME`) and an optional description; the tag goes at the end of the
+**Add a tag** takes a kebab-case name (the check's `TAG_NAME`, `crates/core/src/tags.rs`) and an optional description; the tag goes at the end of the
 list. **Rename** rewrites the tag in the list (same place) and on every card that uses it; it is refused onto an existing
 tag (no merging). **Remove** first shows the cards it will change, then asks for confirmation; it strips the tag
-from those cards and from the list. It is refused (409, nothing written) when a card has no other tag, because `check.py`
+from those cards and from the list. It is refused (409, nothing written) when a card has no other tag, because `literarthur check`
 requires every card to have one (the confirmation lists those cards and disables **Remove the tag**), and when it is the
-last tag of the list (`check.py` rejects an empty list). Tag badges in the Library table and the paper header show the description as a tooltip.
+last tag of the list (`literarthur check` rejects an empty list). Tag badges in the Library table and the paper header show the description as a tooltip.
 
 `tags.toml` is written by one deterministic writer: the header comment kept, `[tags]`, then one `name = "description"`
 line per tag in list order, descriptions escaped as TOML strings. A rename or a removal rewrites only the `tags:` line of
@@ -346,7 +346,7 @@ and files staged outside the scope stay out) with a generated message: the subje
 papers, issues, tasks, synthesis pages, notes, tags and authors. Then `git pull --rebase --autostash origin main`
 and `git push origin main`, with the machine's own git identity and credentials.
 
-- The pre-commit hook (`check.py`) runs as for any commit; when it fails nothing is committed, the paths Publish
+- The pre-commit hook (`literarthur check`) runs as for any commit; when it fails nothing is committed, the paths Publish
   staged are unstaged again and the hook's output is shown.
 - A rebase conflict (two machines rewrote `INDEX.md`, say) is aborted: the local commit is kept and git's message
   is shown; resolve it by hand (`git pull --rebase`, then `literarthur build index`, `bib` or `db` for a

@@ -1,9 +1,9 @@
-//! `literarthur build lite` and `literarthur corrections-check` on temp copies of tests/fixture,
-//! ported from the rebuild, command and corrections-check cases of tests/test_lite.py and
-//! tests/test_corrections.py (build.py `lite` is gone). A Python `rebuild_lite(root, FOLDER, ...)`
-//! call is [`rebuild`] here (the library function the command runs per text), `build.main(["lite",
-//! ...])` is the command, and the corrections part of `check.check(root)` is the library function
-//! behind `corrections-check`, which check.py runs until ticket 22.
+//! `literarthur build lite` and the corrections part of `literarthur check` on temp copies of
+//! tests/fixture, ported from the rebuild, command and corrections-check cases of tests/test_lite.py
+//! and tests/test_corrections.py (build.py `lite` and check.py are gone). A Python
+//! `rebuild_lite(root, FOLDER, ...)` call is [`rebuild`] here (the library function the command runs
+//! per text), `build.main(["lite", ...])` is the command, and the corrections part of
+//! `check.check(root)` is the core's `correction_errors` (what `literarthur check` runs per paper).
 //!
 //! Python test (at the ticket base) → Rust test here:
 //! - test_lite.py test_fixture_lite_equals_a_rebuild_from_its_ocr_json → `fixture_lite_equals_a_rebuild_from_its_ocr_json`
@@ -46,14 +46,20 @@
 //! - test_an_si_correction_without_an_si_text_is_an_error → `an_si_correction_without_an_si_text_is_an_error`
 //! - test_the_si_heuristic_runs_without_ocr_si_json → `the_si_heuristic_runs_without_ocr_si_json`
 //!
+//! - test_corrections.py test_a_check_that_cannot_run_is_a_failure and
+//!   test_a_paper_without_corrections_is_not_checked → crates/cli/tests/check.rs
+//!
 //! The file-format, apply and mdtrim cases are unit tests of the core (`corrections.rs`,
-//! `mdtrim.rs`, `lite.rs`). The check.py cases of those files (page markers, SI naming, and the
-//! corrections check through `corrections-check`) stay in Python until ticket 22.
+//! `mdtrim.rs`, `lite.rs`). The marker and SI-naming cases of test_lite.py are in
+//! crates/cli/tests/check.rs.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use literarthur_cli::build::lite::{self, KIND_JUDGEMENT, KIND_STALE};
+use literarthur_cli::build::lite;
+use literarthur_cli::check::{paths_of, resolved_root};
+use literarthur_cli::source::DiskSource;
+use literarthur_core::check::{correction_errors, KIND_CORRECTION, KIND_CORRECTION_STALE};
 use literarthur_core::corrections;
 use literarthur_core::lite::Status;
 use literarthur_core::mdtrim::strip_markers;
@@ -176,9 +182,10 @@ fn corrected(root: &Path, si: bool) -> Vec<String> {
     states
 }
 
-/// The corrections errors of the paper as check.py reports them: (kind, message).
+/// The corrections errors of the paper as `literarthur check` reports them: (kind, message).
 fn check(root: &Path) -> Vec<(&'static str, String)> {
-    lite::check(root, FOLDER).unwrap()
+    let root = resolved_root(root);
+    correction_errors(&DiskSource::new(&root), &paths_of(&root), FOLDER).into_iter().map(|f| (f.kind, f.message)).collect()
 }
 
 fn messages(root: &Path) -> Vec<String> {
@@ -419,7 +426,7 @@ fn unparsable_corrections_block_the_rebuild() {
     assert_eq!(rebuild(&root), Status::Corrections);
 }
 
-// ---- tests/test_corrections.py: the check (corrections-check) ---------------------
+// ---- tests/test_corrections.py: the check ------------------------------------------
 
 #[test]
 fn check_accepts_the_fixture_with_and_without_known_issues() {
@@ -458,7 +465,7 @@ fn check_fails_when_the_lite_text_lacks_the_corrections() {
     write(&lite_path(&root), &raw());
     let found = check(&root);
     assert!(
-        found.iter().any(|(k, e)| *k == KIND_STALE && e.contains("differs from a rebuild") && e.contains(&format!("`literarthur build lite {FOLDER}`"))),
+        found.iter().any(|(k, e)| *k == KIND_CORRECTION_STALE && e.contains("differs from a rebuild") && e.contains(&format!("`literarthur build lite {FOLDER}`"))),
         "{found:?}"
     );
 }
@@ -646,7 +653,7 @@ fn retracting_an_si_correction_needs_force() {
 fn an_si_correction_without_an_si_text_is_an_error() {
     let root = base("si-missing");
     std::fs::remove_file(si_path(&root)).unwrap();
-    let errors: Vec<String> = check(&root).into_iter().filter(|(k, _)| *k == KIND_JUDGEMENT).map(|(_, m)| m).collect();
+    let errors: Vec<String> = check(&root).into_iter().filter(|(k, _)| *k == KIND_CORRECTION).map(|(_, m)| m).collect();
     assert!(
         errors.len() == 1 && errors[0].contains("source: si") && errors[0].contains(&format!("no {FOLDER}.si.lite.md")),
         "{errors:?}"
@@ -661,10 +668,10 @@ fn the_si_heuristic_runs_without_ocr_si_json() {
     write(&si_path(&root), &si_raw());
     let found = check(&root);
     assert!(found.len() == 1 && found[0].1.contains("SI page 2") && found[0].1.contains("not applied"), "{found:?}");
-    assert_eq!(found[0].0, KIND_STALE);
+    assert_eq!(found[0].0, KIND_CORRECTION_STALE);
 }
 
-// ---- the command's arguments and the corrections-check output ---------------------
+// ---- the command's arguments and the check's JSON output --------------------------
 
 /// A folder given as papers/<folder> names the root (build.py did the same); `--all` and a folder
 /// do not go together, and one of them is needed.
@@ -688,26 +695,28 @@ fn a_folder_path_names_the_root_and_the_arguments_are_checked() {
     }
 }
 
-/// `corrections-check` prints the findings as a JSON list of [kind, message] (exit 1), `[]` when
-/// there is none (exit 0).
+/// `literarthur check --json` gives each finding with its paper and kind (exit 1), and no error on
+/// the fixture (exit 0); formerly `corrections-check`'s JSON list of [kind, message].
 #[test]
-fn corrections_check_prints_kinds_and_messages_as_json() {
+fn check_json_gives_the_kind_and_message_of_a_correction_finding() {
     let root = base("check-json");
-    let out = run(&root, &["corrections-check", FOLDER]);
-    assert_eq!((out.status.code(), String::from_utf8(out.stdout).unwrap()), (Some(0), "[]\n".to_string()));
+    let out = run(&root, &["check", "--json", "--paper", FOLDER]);
+    let got: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!((out.status.code(), got["errors"].clone()), (Some(0), serde_json::json!([])));
     write(&lite_path(&root), &raw());
-    let out = run(&root, &["corrections-check", FOLDER]);
+    let out = run(&root, &["check", "--json", "--paper", FOLDER]);
     assert_eq!(out.status.code(), Some(1));
-    let found: Vec<(String, String)> = serde_json::from_slice(&out.stdout).unwrap();
-    let lite = paper(&root).join(format!("{FOLDER}.lite.md"));
+    let got: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let lite = resolved_root(&root).join("papers").join(FOLDER).join(format!("{FOLDER}.lite.md"));
     assert_eq!(
-        found,
-        [(
-            KIND_STALE.to_string(),
-            format!(
+        got["errors"],
+        serde_json::json!([{
+            "message": format!(
                 "{}: differs from a rebuild with corrections.yaml; run `literarthur build lite {FOLDER}` (add --force when it reports a difference, e.g. after retracting a correction)",
                 lite.display()
-            )
-        )]
+            ),
+            "paper": FOLDER,
+            "kind": KIND_CORRECTION_STALE,
+        }])
     );
 }

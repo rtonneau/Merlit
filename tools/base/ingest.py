@@ -20,7 +20,7 @@ progress, one entry per PDF:
 ingest-papers skill (section "Headless (Dashboard)") on that PDF alone, with a USD budget each.
 The agent reports its steps with `mark`; when it ends, an entry still `processing` becomes `done`
 if its folder has a card.md, else `failed` (with the agent's exit code and output tail). After
-the last entry it runs `literarthur build index`, `bib`, `db` and `check.py` once and records the result
+the last entry it runs `literarthur build index`, `bib`, `db` and `check` once and records the result
 in `final`. Nothing is committed. One run at a time: `.scratch/dashboard/ingest.lock` holds the
 launcher's PID; a lock whose process is gone is taken over.
 
@@ -41,7 +41,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import settings as settings_mod  # noqa: E402
 import tasks as tasks_mod  # noqa: E402
-from check import PAPERS_DIR, REPO_ROOT  # noqa: E402
+from tasks import PAPERS_DIR, REPO_ROOT  # noqa: E402
 
 STATE_DIR = ".scratch/dashboard"
 LOCK_NAME = "ingest.lock"
@@ -49,9 +49,9 @@ DUPLICATES_DIR = ".scratch/duplicates"
 STATES = ("queued", "processing", "done", "duplicate", "failed")
 DEFAULT_BUDGET = 3.0  # US dollars per PDF (claude --max-budget-usd)
 DEFAULT_TIMEOUT = 3600  # seconds per PDF
-# a tools/base script, or `literarthur <args>` (the records database: `literarthur build db`)
+# `literarthur <args>`, in this order, after the last entry
 FINAL_STEPS = (["literarthur", "build", "index"], ["literarthur", "build", "bib"], ["literarthur", "build", "db"],
-               ["check.py"])
+               ["literarthur", "check"])
 IS_WINDOWS = os.name == "nt"
 
 SKILL = ".claude/skills/ingest-papers/SKILL.md"
@@ -61,7 +61,7 @@ BASH_RULES = (
     "Bash(python tools/ocr/mistral-ocr.py *)",
     "Bash(literarthur settings)",
     "Bash(literarthur page *)",
-    "Bash(python tools/base/check.py)", "Bash(python tools/base/check.py *)",
+    "Bash(literarthur check)", "Bash(literarthur check *)",
     f"Bash({INGEST} mark *)", f"Bash({INGEST} store *)", f"Bash({INGEST} duplicate *)",
 ) + tasks_mod.CROSSREF_RULES  # Crossref through the shared client (`literarthur crossref`), not WebFetch
 EDIT_GLOBS = (f"{PAPERS_DIR}/**", "issues/*.md", "AGENTS.md")
@@ -255,15 +255,12 @@ def settle(root, entry, rc, tail):
 def final_steps(root):
     out, ok = [], True
     for step in FINAL_STEPS:
-        if step[0] == "literarthur":
-            try:
-                cmd = [tasks_mod.literarthur_bin(), "--root", str(root), *step[1:]]
-            except RuntimeError as e:  # the command is not installed
-                out.append(f"$ {' '.join(step)}\n{e}")
-                ok = False
-                break
-        else:
-            cmd = [sys.executable, str(Path(root) / "tools" / "base" / step[0]), *step[1:]]
+        try:
+            cmd = [tasks_mod.literarthur_bin(), "--root", str(root), *step[1:]]
+        except RuntimeError as e:  # the command is not installed
+            out.append(f"$ {' '.join(step)}\n{e}")
+            ok = False
+            break
         r = subprocess.run(cmd, cwd=str(root), capture_output=True, text=True, encoding="utf-8", errors="replace")
         out.append(f"$ {' '.join(step)} (exit {r.returncode})\n{(r.stdout + r.stderr).strip()[-1500:]}")
         if r.returncode != 0:

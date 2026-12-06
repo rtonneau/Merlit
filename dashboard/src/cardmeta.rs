@@ -1,5 +1,5 @@
 //! Card metadata editor: read the editable frontmatter fields of a `card.md`,
-//! validate a change the way `tools/base/check.py` does, rewrite only the lines
+//! validate a change the way `literarthur check` does, rewrite only the lines
 //! of the changed fields, then rebuild `INDEX.md` and `library.bib` with
 //! `literarthur build` (the changed bib fields win, `bib --card-wins`). On any failure
 //! the card, INDEX.md and library.bib are put back. Nothing is committed.
@@ -156,7 +156,7 @@ fn is_empty(v: &Value) -> bool {
     }
 }
 
-/// Problems with one field's new value, as check.py would report them.
+/// Problems with one field's new value, as `literarthur check` would report them.
 fn check_field(name: &str, v: &Value, tags_ok: &[String]) -> Option<String> {
     if is_empty(v) {
         return REQUIRED.contains(&name).then(|| "required".to_string());

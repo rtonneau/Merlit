@@ -586,7 +586,7 @@ export interface BatchTask {
      */
     runs: boolean;
     /**
-     * `invalid task file` (check.py's `task_errors` rejects it; it spends no OCR page) or
+     * `invalid task file` (the launcher's `task_errors` rejects it; it spends no OCR page) or
      * `over the OCR cap` (counted in the launcher's order).
      */
     skip: string | null;

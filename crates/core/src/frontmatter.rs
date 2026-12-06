@@ -143,23 +143,41 @@ fn drop_comment(v: &str) -> &str {
 
 /// The body of `\A---\r?\n(.*?)\r?\n---\s*(?:\r?\n|\Z)` (with `re.S`), or None.
 fn check_block(text: &str) -> Option<&str> {
+    check_match(text).map(|(block, _)| block)
+}
+
+/// The match of check.py's frontmatter regex `\A---\r?\n(.*?)\r?\n---\s*(?:\r?\n|\Z)` (with
+/// `re.S`): its group and the end of the whole match.
+fn check_match(text: &str) -> Option<(&str, usize)> {
     let rest = text.strip_prefix("---\n").or_else(|| text.strip_prefix("---\r\n"))?;
-    // the closing `---` starts a line and is followed by white space up to a line end or the end
+    let offset = text.len() - rest.len();
+    // the closing `---` starts a line and is followed by white space up to a line end or the end;
+    // the greedy `\s*` then gives back up to its last line break (or keeps the run up to the end)
     let closes = |after: &str| {
-        let run: String = after.chars().take_while(|c| is_space(*c)).collect();
-        run.len() == after.len() || run.contains('\n')
+        let run = after.char_indices().find(|&(_, c)| !is_space(c)).map_or(after.len(), |(i, _)| i);
+        if run == after.len() {
+            Some(run)
+        } else {
+            after[..run].rfind('\n').map(|nl| nl + 1)
+        }
     };
     for (i, _) in rest.char_indices().chain(std::iter::once((rest.len(), ' '))) {
         let tail = &rest[i..];
         for nl in ["\r\n---", "\n---"] {
             if let Some(after) = tail.strip_prefix(nl) {
-                if closes(after) {
-                    return Some(&rest[..i]);
+                if let Some(len) = closes(after) {
+                    return Some((&rest[..i], offset + i + nl.len() + len));
                 }
             }
         }
     }
     None
+}
+
+/// What check.py's `re.sub(<frontmatter regex>, "", text, count=1)` leaves: the text after the
+/// frontmatter block and the line break that closes it (the whole text when there is no block).
+pub fn check_body(text: &str) -> &str {
+    check_match(text).map_or(text, |(_, end)| &text[end..])
 }
 
 /// `^([A-Za-z_][\w-]*):\s*(.*)$`: the key and the value text of a frontmatter line.
@@ -239,6 +257,22 @@ mod tests {
         let (fm, body) = parse("just text\n");
         assert!(fm.is_empty());
         assert_eq!(body, "just text\n");
+    }
+
+    #[test]
+    fn check_body_is_what_the_regex_leaves() {
+        // the results of Python 3.14's re.sub(<the regex>, "", text, count=1, flags=re.S)
+        for (text, body) in [
+            ("---\nstatus: open\n---\nbody\n", "body\n"),
+            ("---\na: b\n---  \n\n  body", "  body"),
+            ("---\na: b\n--- \t ", ""),
+            ("---\r\na: b\r\n---\r\nbody", "body"),
+            ("---\na: b\n---x\nbody\n", "---\na: b\n---x\nbody\n"),
+            ("no block\n", "no block\n"),
+            ("---\na: b\n---\n \n \nlast", "last"),
+        ] {
+            assert_eq!(check_body(text), body, "{text:?}");
+        }
     }
 
     #[test]

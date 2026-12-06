@@ -987,7 +987,7 @@ mod tests {
         let root = base(&format!("confirm-{name}"));
         // as in the real base: the batch launcher refuses a worktree folder git does not ignore
         fs::write(root.join(".gitignore"), ".scratch/\n.stubs/\n").unwrap();
-        // a task file check.py takes (the launcher skips one it rejects)
+        // a task file the check takes (the launcher skips one it rejects)
         fs::write(root.join("tasks/t1.md"), task("done", 0)).unwrap();
         git(&root, &["add", ".gitignore", "tasks/t1.md"]);
         git(&root, &["commit", "-q", "-m", "ignore"]);
@@ -1585,10 +1585,10 @@ mod tests {
         git(&bed.root, &["commit", "-q", "-m", rel]);
     }
 
-    /// A task file check.py takes.
+    /// A task file the check takes.
     fn task(status: &str, pages: u32) -> String {
         format!(
-            "---\nstatus: {status}\npaper: 2099_T_p\nallowed: [notes/*.md]\ndone: [python tools/base/check.py]\nocr_pages: {pages}\n---\nbody\n"
+            "---\nstatus: {status}\npaper: 2099_T_p\nallowed: [notes/*.md]\ndone: [literarthur check]\nocr_pages: {pages}\n---\nbody\n"
         )
     }
 
@@ -1651,7 +1651,7 @@ mod tests {
         let _tab = open_tab(&bed.app, 1).await;
         commit(&bed, "tasks/x.md", &task("queued", 2));
         commit(&bed, "tasks/x-2.md", &task("queued", 2));
-        // check.py rejects it (no `allowed`): the launcher skips it and spends none of its pages
+        // the check rejects it (no `allowed`): the launcher skips it and spends none of its pages
         commit(&bed, "tasks/inv.md", "---\nstatus: queued\npaper: P\ndone: [true]\nocr_pages: 1\n---\nbody\n");
         let asked = ask_ok(&bed, json!({ "action": "batch", "ocr_cap": 3 })).await;
         let rows: Vec<(String, bool, Value)> = asked["preview"]["tasks"]

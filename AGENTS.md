@@ -10,7 +10,7 @@ Other subjects come in as tags (for example `geant4-dna` for Geant4-DNA method p
 
 The layout is flat: every paper has one folder, `papers/<folder>/`, whatever its
 subject. A paper's subject is its **Primary tag**: the first entry of the `tags:` list
-of its `card.md` (ADR 0007). Cards have no `topic:` field, and `check.py` rejects one.
+of its `card.md` (ADR 0007). Cards have no `topic:` field, and `literarthur check` rejects one.
 A paper relevant to other subjects carries their tags after the Primary tag; there is
 no cross-listing.
 
@@ -43,17 +43,18 @@ records.sqlite                all records.yaml as a SQLite database (generated, 
 records.sql                   the same database as sorted SQL text (generated)
 ```
 
-`python tools/base/check.py` validates this layout, every card and every synthesis page. A git
-pre-commit hook runs it before each commit; install it once per clone with
-`literarthur install-hooks`. The check reads only the repository, never
-the PDF store.
+`literarthur check` validates this layout, every card and every synthesis page (`--paper <folder|Key>`
+keeps one paper's errors, `--new[=REV]` those of the paper folders absent from git revision REV, `--json`
+prints each error with its paper and kind). A git pre-commit hook runs it before each commit; install it
+once per clone with `literarthur install-hooks` (the hook says how to install the command when it cannot
+find it). The check reads only the repository, never the PDF store.
 
 ## The `literarthur` command
 
 `literarthur` (Rust, `crates/cli`) is replacing the Python tools one ticket at a time; so far
 `literarthur settings` (print the machine settings), `literarthur issue file` (file an open issue,
 see Issues), `literarthur page` (a PDF page, see Reading a question), `literarthur review extract|resolve|search`
-(the draft-review helper, see Reviewing a draft), `literarthur flatten` (the one-time topic-folder flattening of the repo and the PDF store; `--help`), `literarthur dedup records|match-text|match-identity|stored-copies` (the duplicate checks, answering JSON; the PDF text layer is read by `tools/base/dedup.py` until ticket 23), `literarthur build db|migrate` (the records database and the `records.yaml` schema upgrades, see Records), `literarthur build index|bib` (`INDEX.md` and `library.bib` from the cards, see Writing into the base), `literarthur build lite` and `corrections-check` (a paper's `.lite.md` from its OCR response and `corrections.yaml`, and the check of those corrections that `check.py` runs until ticket 22; see Page markers and Writing into the base), `literarthur authors fetch|dump|validate` (see Authors), `literarthur digitise` and `digitise-check` (see Records) and `literarthur install-hooks [--force]` (the git pre-commit hook). Install it once per
+(the draft-review helper, see Reviewing a draft), `literarthur flatten` (the one-time topic-folder flattening of the repo and the PDF store; `--help`), `literarthur dedup records|match-text|match-identity|stored-copies` (the duplicate checks, answering JSON; the PDF text layer is read by `tools/base/dedup.py` until ticket 23), `literarthur build db|migrate` (the records database and the `records.yaml` schema upgrades, see Records), `literarthur build index|bib` (`INDEX.md` and `library.bib` from the cards, see Writing into the base), `literarthur build lite` (a paper's `.lite.md` from its OCR response and `corrections.yaml`, see Page markers and Writing into the base), `literarthur authors fetch|dump|validate` (see Authors), `literarthur digitise` (see Records), `literarthur records validate|parse` (a `records.yaml` checked, or read as JSON; see Records), `literarthur check` (the base check, see Layout) and `literarthur install-hooks [--force]` (the git pre-commit hook). Install it once per
 machine with `dashboard/install.ps1` (it runs `cargo install --path crates/cli`), which puts it on
 `PATH`; commands find the repository from the working directory, or from `--root <path>`. A caller
 that cannot find the command stops with an error naming that step: `tools/base/tasks.py` looks at
@@ -78,7 +79,7 @@ the page held only furniture or was cut as back matter. A page's text runs from
 its marker to the next one; a marker with no text after it (followed directly
 by the next marker, or at the end of the file) is a page whose text was all cut
 as back matter. Cite a page as
-"PDF p. N". `tools/base/check.py` fails when a `.lite.md` has no marker, a
+"PDF p. N". `literarthur check` fails when a `.lite.md` has no marker, a
 malformed one, or markers that do not strictly increase.
 
 A paper's supplement (SI) is a second text in the same folder, `<folder>.si.lite.md`,
@@ -165,7 +166,7 @@ a paper's `corrections.yaml` and `records.yaml`, its `digitised/` folder (only t
 `literarthur digitise`, see Records), `authors.toml` (see Authors), and `notes/`.
 `INDEX.md` and `library.bib` are generated from the cards: never edit them by
 hand. After changing a card, run `literarthur build index` and
-`literarthur build bib`; `tools/base/check.py` fails when either
+`literarthur build bib`; `literarthur check` fails when either
 file differs from a fresh build. `literarthur build bib` keeps the fields already in
 `library.bib` that cards lack (full author names, volume, pages, url, ...). A
 new paper's entry comes from its card alone, so put `volume`, `number`, `pages`,
@@ -181,7 +182,7 @@ edited by hand. A `.lite.md` (and the `.si.lite.md`) changes only through
   `source: si` (its `page` is an SI PDF page index); without `source` an entry is for the
   main text. Format, matching rules and what the check reports:
   the `crates/core/src/corrections.rs` docs. A `wrong` text not found on its page,
-  or found more than once there, makes `literarthur build lite` fail; `check.py` reports
+  or found more than once there, makes `literarthur build lite` fail; `literarthur check` reports
   the same only on a machine that has the paper's local `assets/ocr.json`
   (`ocr.si.json` for an SI entry; neither is tracked by git). Elsewhere it runs a heuristic on the committed text that
   cannot see ambiguity.
@@ -210,7 +211,7 @@ updated as the base grows (`notes/` keeps dated drafts). Agents write it; format
 forms and rules are in `synthesis/README.md`. In short, cite with `[@Key#type-N]` (a record),
 `[@Key, PDF p. N]` (the paper's text) or `[@Key, card]`; a record without `verified` must be
 cited as `[@Key#type-N, unverified]` so the mark is visible where the number is used. Cite only
-what the base contains. `check.py` fails on a citation to a missing record or page, or on a
+what the base contains. `literarthur check` fails on a citation to a missing record or page, or on a
 missing or wrong unverified mark. When a paper or record changes, update the pages citing it.
 
 ## Reviewing a draft
@@ -222,13 +223,13 @@ reading the PDF page render (then `literarthur build db`), and writes a report t
 `notes/YYYY-MM-DD_<tag>_review-<draft-stem>.md` with a cited related-work draft.
 For a sentence that needs a source it inserts `[@Key, proposed]` (or `[@Key#type-N, proposed]`) into the
 draft. `, proposed` is a suggestion, not a citation: the user accepts it by deleting `, proposed`, and
-`check.py` rejects it in `synthesis/` pages until then.
+`literarthur check` rejects it in `synthesis/` pages until then.
 
 ## Records
 
 `papers/<folder>/records.yaml` holds the numbers a paper reports as structured records, so
 they can be queried and traced to a PDF page. Schema v2 (full spec and field lists in the
-docstring of `tools/base/records.py`, ported to `crates/core/src/records.rs`; a strict YAML subset):
+docs of `crates/core/src/records.rs`; a strict YAML subset):
 
 - Top level: `schema_version: 2` and `records:` (a list). A v1 file is refused; `literarthur build migrate`
   upgrades every `records.yaml` to the current version (and rewrites it canonically: comments are lost).
@@ -251,8 +252,7 @@ docstring of `tools/base/records.py`, ported to `crates/core/src/records.rs`; a 
   (tracked in git, never edited by hand) and appends one record per curve point (next free IDs, `figure`, x in the
   named condition, y in the type's quantity, no `verified`); it refuses a file without axis calibration, repeating
   an import adds nothing, `--snap-x 0` records at 0 a point the calibration put
-  near it (within 1 % of the x range, noted in `note`), and the format subset it reads is in the docs of `crates/core/src/digitise.rs`. `check.py` (through
-  `literarthur digitise-check <folder>`) fails a
+  near it (within 1 % of the x range, noted in `note`), and the format subset it reads is in the docs of `crates/core/src/digitise.rs`. `literarthur check` fails a
   digitised record whose file is missing under `digitised/` or holds no point with the record's value and x
   condition (relative tolerance 1e-6 on the value; x the same or within 1 % of the file's x range). For a digitised record `verified` means
   a human compared the WPD calibration overlay (axis points, then the curve) with the figure on the PDF page
@@ -264,12 +264,13 @@ docstring of `tools/base/records.py`, ported to `crates/core/src/records.rs`; a 
 - `verified: {date: YYYY-MM-DD, page: N}` is set only after the value was checked against
   the PDF; absent means an unverified OCR extraction. Never set it from the OCR text alone.
 - An ID is never reused: a retired record keeps its number, a new one takes the next.
-  `check.py` cannot see history, so keep to this when editing; it only rejects duplicates
+  `literarthur check` cannot see history, so keep to this when editing; it only rejects duplicates
   and malformed records.
 - A value the authors printed wrong is recorded as printed and flagged in `note` and the
   card's `## Known issues`, as for any paper error.
 
-`python tools/base/check.py` validates every `records.yaml` (schema, version, IDs, pages).
+`literarthur check` validates every `records.yaml` (schema, version, IDs, pages);
+`literarthur records validate <path>` checks one file alone (schema and IDs, not pages).
 
 `records.sqlite` and `records.sql` at the repository root are generated from all the
 `records.yaml` files: never edit them by hand. After changing a `records.yaml`, run
@@ -292,10 +293,9 @@ writer (`crates/core/src/records_db.rs`: the schema, then one INSERT per row) an
 the database with, for example,
 `sqlite3 records.sqlite "SELECT r.id, q.value, q.unit FROM records r JOIN quantities q ON q.record_id = r.id WHERE r.reaction LIKE '%O2%'"`.
 The papers of an author: `sqlite3 records.sqlite "SELECT p.paper, p.position FROM paper_authors p WHERE p.author = 'Cui J.'"`.
-`check.py` fails when `records.sql` differs from a fresh dump, or when the content of
+`literarthur check` fails when `records.sql` differs from a fresh dump, or when the content of
 `records.sqlite` does (its header bytes depend on the SQLite version, so it is compared through
-the same dump, not byte for byte); it builds the database it compares with in `records.py`, which
-needs Python 3.11 or later (`sqlite3.Connection.serialize`).
+the same dump, not byte for byte).
 
 ## Adding papers
 
@@ -305,7 +305,7 @@ To convert and index them, follow `.claude/skills/ingest-papers/SKILL.md`
 `papers/*.pdf`). The skill converts each PDF to `papers/<folder>/`, moves the
 PDF and a copy of `assets/ocr.json` to the PDF store, writes the `card.md`
 (tags ordered with the Primary tag first, decided from the title and abstract), runs `literarthur build index` and
-`literarthur build bib`, and ends with `tools/base/check.py`.
+`literarthur build bib`, and ends with `literarthur check`.
 Conversion costs Mistral credits, so run it only when the user asks for ingestion.
 Crossref lookups (a DOI from a title, a DOI's metadata or BibTeX) go through
 `literarthur crossref search|work|bibtex`, never WebFetch or curl to api.crossref.org;
@@ -367,7 +367,7 @@ one per paper. Format and rules: the `crates/core/src/authors.rs` docs (`literar
 - Agents may add or correct an entry, e.g. an ORCID or e-mail printed on the paper's first page
   (source `manual`). Keep the file's layout (entries sorted by name, fields in the documented
   order); `literarthur authors dump` rewrites it so. Then run `literarthur build db`.
-- `check.py` fails on malformed TOML, an unknown field, a name that is not normalised, an ORCID
+- `literarthur check` fails on malformed TOML, an unknown field, a name that is not normalised, an ORCID
   with a wrong form or checksum, an unknown source or a malformed e-mail. An entry no card uses
   is only a warning.
 - `literarthur authors fetch [--author NAME] [--json] [--no-cache]` proposes ORCID, affiliation and

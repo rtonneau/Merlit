@@ -226,7 +226,7 @@ struct UpdatePlan {
 
 /// The cards listing `old` (names compared whitespace-collapsed), rewritten on their `authors:`
 /// line only with `new` in its place, in folder order. The cards are those of the author list
-/// (`cards`, from [`card_authors`]), read as it reads them (check.py's reader): a card the list
+/// (`cards`, from [`card_authors`]), read as it reads them (the check's reader): a card the list
 /// leaves out (a BOM, no key, an `authors:` that is not a list) is left out here too. A listed card
 /// that cannot be rewritten, or does not read back with `new` in place and every other field
 /// unchanged, refuses the whole change (nothing is saved).

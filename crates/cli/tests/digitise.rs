@@ -1,6 +1,6 @@
-//! `literarthur digitise` and `digitise-check` on temp copies of tests/fixture, ported from
-//! tests/test_digitise.py (the reader and checker cases are unit tests of the core,
-//! crates/core/src/digitise.rs).
+//! `literarthur digitise` and the digitised-records part of `literarthur check` on temp copies of
+//! tests/fixture, ported from tests/test_digitise.py (the reader and checker cases are unit tests of
+//! the core, crates/core/src/digitise.rs).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -54,9 +54,14 @@ impl Base {
         Command::new(env!("CARGO_BIN_EXE_literarthur")).arg("--root").arg(&self.root).arg("digitise").args(args).output().unwrap()
     }
 
+    /// `literarthur check --json --paper FOLDER`: its exit code and the messages of its records errors
+    /// (formerly `digitise-check`).
     fn check(&self) -> (i32, Vec<String>) {
-        let o = Command::new(env!("CARGO_BIN_EXE_literarthur")).arg("--root").arg(&self.root).args(["digitise-check", FOLDER]).output().unwrap();
-        (o.status.code().unwrap(), text(&o.stdout).lines().map(String::from).collect())
+        let o = Command::new(env!("CARGO_BIN_EXE_literarthur")).arg("--root").arg(&self.root).args(["check", "--json", "--paper", FOLDER]).output().unwrap();
+        let found: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap_or_else(|_| panic!("{}", text(&o.stdout)));
+        let errors = found["errors"].as_array().unwrap();
+        assert!(errors.iter().all(|e| e["kind"] == "records"), "{errors:?}");
+        (o.status.code().unwrap(), errors.iter().map(|e| e["message"].as_str().unwrap().to_string()).collect())
     }
 
     fn write(&self, rel: &str, content: &str) -> PathBuf {

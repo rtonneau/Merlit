@@ -37,10 +37,6 @@ fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().to_path_buf()
 }
 
-fn python() -> Option<&'static str> {
-    ["python", "python3"].into_iter().find(|p| Command::new(p).arg("--version").output().is_ok_and(|o| o.status.success()))
-}
-
 fn ok(o: &Output) -> String {
     assert!(o.status.success(), "stderr: {}", text(&o.stderr));
     text(&o.stdout)
@@ -92,7 +88,7 @@ fn the_root_is_found_from_the_working_directory() {
     let _ = std::fs::remove_dir_all(&lost);
 }
 
-// test_file_issue_writes_open_issue, with its check.issue_errors part: the base check accepts the file.
+// test_file_issue_writes_open_issue, with its check.issue_errors part: `literarthur check` accepts the file.
 #[test]
 fn issue_file_writes_an_issue_the_base_check_accepts() {
     let repo = repo_root();
@@ -112,10 +108,8 @@ fn issue_file_writes_an_issue_the_base_check_accepts() {
         std::fs::read(&file).unwrap(),
         b"---\nstatus: open\npaper: 2099_Testauthor_synthetic_paper\ntask: t1\n---\n# Wrong value, p. 3!\n\nG is 2.8, not 28.\n"
     );
-    if let Some(py) = python() {
-        let check = Command::new(py).arg(repo.join("tools/base/check.py")).arg(&work).output().unwrap();
-        assert!(check.status.success(), "{}{}", text(&check.stdout), text(&check.stderr));
-    }
+    let check = bin().arg("--root").arg(&work).arg("check").output().unwrap();
+    assert!(check.status.success(), "{}{}", text(&check.stdout), text(&check.stderr));
     let _ = std::fs::remove_dir_all(&work);
 }
 
@@ -182,10 +176,10 @@ fn git(repo: &Path, args: &[&str]) -> Output {
 }
 
 // test_hook_blocks_a_commit_that_breaks_the_base (of the former tests/test_flatten.py): the installed hook runs
-// tools/base/check.py in a copy of the fixture; a bad tag blocks the commit, --no-verify passes.
+// `literarthur check` (found through LITERARTHUR_BIN, see `git`) in a copy of the fixture; a bad tag blocks
+// the commit, --no-verify passes.
 #[test]
 fn installed_hook_blocks_a_commit_that_breaks_the_base() {
-    let Some(_) = python() else { return };
     let repo = repo_root();
     let work = tmp("hook-commit");
     copy_dir(&repo.join("tests").join("fixture"), &work);
@@ -194,11 +188,6 @@ fn installed_hook_blocks_a_commit_that_breaks_the_base() {
         for name in ["ocr.json", "ocr.si.json"] {
             let _ = std::fs::remove_file(assets.join(name));
         }
-    }
-    std::fs::create_dir_all(work.join("tools").join("base")).unwrap();
-    // check.py runs `literarthur corrections-check` (the fixture has a corrections.yaml), found by tasks.py
-    for tool in ["check.py", "build.py", "records.py", "settings.py", "authors.py", "tasks.py"] {
-        std::fs::copy(repo.join("tools/base").join(tool), work.join("tools/base").join(tool)).unwrap();
     }
     assert!(git(&work, &["init", "-q"]).status.success());
     ok(&bin().arg("--root").arg(&work).arg("install-hooks").output().unwrap());
@@ -214,6 +203,47 @@ fn installed_hook_blocks_a_commit_that_breaks_the_base() {
     assert!(!bad.status.success());
     assert!(text(&bad.stdout).contains("notatag") || text(&bad.stderr).contains("notatag"));
     assert!(git(&work, &["commit", "-q", "--no-verify", "-m", "forced"]).status.success());
+    let _ = std::fs::remove_dir_all(&work);
+}
+
+/// The directory on PATH that holds the program `name` (`name.exe` on Windows).
+fn dir_on_path(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).find(|d| d.join(name).is_file() || d.join(format!("{name}.exe")).is_file())
+}
+
+// The installed hook with no `literarthur` command to run (no LITERARTHUR_BIN, none on PATH, no cargo build
+// in the work tree) blocks the commit and says how to install the command.
+#[test]
+fn installed_hook_without_the_command_blocks_and_says_how_to_install_it() {
+    let work = tmp("hook-missing");
+    assert!(git(&work, &["init", "-q"]).status.success());
+    ok(&bin().arg("--root").arg(&work).arg("install-hooks").output().unwrap());
+    std::fs::write(work.join("a.txt"), "a\n").unwrap();
+    assert!(git(&work, &["add", "-A"]).status.success());
+    // PATH keeps only the folders of git and sh, so the hook finds git but no literarthur command
+    let dirs: Vec<PathBuf> = ["git", "sh"].into_iter().filter_map(dir_on_path).collect();
+    let has_command = |d: &PathBuf| d.join("literarthur").is_file() || d.join("literarthur.exe").is_file();
+    if dirs.is_empty() || dirs.iter().any(has_command) {
+        let _ = std::fs::remove_dir_all(&work);
+        return; // cannot hide the command on this machine
+    }
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(&work)
+        .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "x"])
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("LITERARTHUR_BIN")
+        .env("PATH", std::env::join_paths(&dirs).unwrap())
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{}", text(&out.stdout));
+    let err = text(&out.stderr);
+    assert!(err.contains(literarthur_cli::hooks::MISSING), "{err}");
+    assert!(err.contains("dashboard/install.ps1") && err.contains("LITERARTHUR_BIN"), "{err}");
+    assert!(err.contains("`cargo install --path crates/cli`"), "{err}");
     let _ = std::fs::remove_dir_all(&work);
 }
 

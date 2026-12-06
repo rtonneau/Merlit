@@ -1,7 +1,6 @@
 //! `literarthur digitise`: import WebPlotDigitizer curve points into a paper's records.yaml as
-//! digitised records (digitise.py, ported), and `digitise-check`: the check of a paper's digitised
-//! records against their files (the part of check.py that read them; check.py calls it until the
-//! base check is ported).
+//! digitised records (digitise.py, ported). The check of the digitised records against their files
+//! is the base check's (`literarthur check`, through `literarthur_core::digitise::digitised_errors`).
 //!
 //! Each export is copied to `papers/<folder>/digitised/<its file name>` (an existing file with other
 //! content is refused without `--force`) and every point of its datasets becomes one record appended
@@ -18,7 +17,6 @@ use literarthur_core::digitise::{self as core, Import, Points};
 use literarthur_core::records::{self, PlainDoc};
 
 use crate::build::{card_folders, card_key, load_records, paper_file};
-use crate::source::DiskSource;
 
 /// The options of an import.
 pub struct Args {
@@ -185,13 +183,3 @@ pub fn summary(added: usize, skipped: usize) -> String {
     )
 }
 
-/// The errors of the digitised records of the paper folder `folder`: missing or unusable files,
-/// values without a matching point. Empty when the paper has no records.yaml. Records that do not
-/// parse are reported as they are (check.py reports them itself before it asks).
-pub fn check(root: &Path, folder: &str) -> Vec<String> {
-    let Some((doc, errors)) = load_records(root, folder) else { return Vec::new() };
-    if !errors.is_empty() {
-        return errors;
-    }
-    core::digitised_errors(&DiskSource::new(root), folder, &doc)
-}

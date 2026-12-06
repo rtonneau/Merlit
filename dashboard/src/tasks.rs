@@ -698,8 +698,8 @@ pub fn slot_alive(slot: &BatchSlot) -> bool {
 
 // ---- What a Batch runs -------------------------------------------------------
 
-/// A task file as the batch launcher reads it (`tools/base/tasks.py`: `Task`, with check.py's
-/// `parse_frontmatter`; check.py's `task_errors` for `valid`).
+/// A task file as the batch launcher reads it (`tools/base/tasks.py`: `Task`, with its
+/// `parse_frontmatter`; its `task_errors`, the task rules of `literarthur check`, for `valid`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct LauncherView {
     /// "" without frontmatter or field; "[list]" when the field is a list (never "queued").
@@ -707,18 +707,18 @@ pub struct LauncherView {
     pub paper: String,
     /// `int(v)` when the field is all digits, else 0.
     pub ocr_pages: u64,
-    /// check.py's `task_errors` finds nothing wrong with it; None: its body holds only characters
+    /// `task_errors` finds nothing wrong with it; None: its body holds only characters
     /// whose whiteness Python and Rust may judge otherwise, so it cannot be told here.
     pub valid: Option<bool>,
 }
 
-/// A frontmatter value as check.py's parser keeps it: a text, or a list of so many items.
+/// A frontmatter value as the launcher's parser keeps it: a text, or a list of so many items.
 enum Fm {
     Text(String),
     List(usize),
 }
 
-/// check.py's `TASK_STATUSES`.
+/// The launcher's `TASK_STATUSES`.
 const TASK_STATUSES: [&str; 6] = ["queued", "running", "done", "failed", "accepted", "rejected"];
 
 /// `text` read as the launcher reads it: `read_text` makes every `\r\n` and lone `\r` a `\n`; then
@@ -791,7 +791,7 @@ pub fn launcher_view(text: &str) -> Result<LauncherView, String> {
     if let Some(p) = text_of("ocr_pages").filter(|p| digits(p)) {
         view.ocr_pages = p.parse().map_err(|_| format!("its ocr_pages {p} is too large"))?;
     }
-    // check.py `task_errors`, rule by rule.
+    // `task_errors`, rule by rule.
     let fields_ok = text_of("status").is_some_and(|s| TASK_STATUSES.contains(&s))
         && text_of("paper").is_some_and(|p| !p.is_empty())
         && ["allowed", "done"].iter().all(|k| matches!(fields.get(k), Some(Fm::List(n)) if *n > 0))
@@ -847,7 +847,7 @@ pub struct BatchTask {
     pub selected: bool,
     /// The launcher runs it; else `skip` says why it skips it.
     pub runs: bool,
-    /// `invalid task file` (check.py's `task_errors` rejects it; it spends no OCR page) or
+    /// `invalid task file` (the launcher's `task_errors` rejects it; it spends no OCR page) or
     /// `over the OCR cap` (counted in the launcher's order).
     pub skip: Option<&'static str>,
 }
@@ -995,7 +995,7 @@ pub fn batch_preview(root: &Path, date: &str, ocr_cap: u32) -> Result<BatchPrevi
             }
             continue;
         }
-        // As `run`: a task file check.py rejects is skipped first, and spends nothing.
+        // As `run`: a task file `task_errors` rejects is skipped first, and spends nothing.
         let Some(valid) = view.valid else {
             return Err(StartError::Invalid(format!(
                 "{rel}: its body holds only characters the launcher may read otherwise; nothing is shown"
@@ -1128,14 +1128,14 @@ pub fn spawn_gui(exe: &std::path::Path, file: &std::path::Path) -> std::io::Resu
 mod tests {
     use super::*;
 
-    /// The launcher's own code for a list of files (`tools/base/tasks.py` and `check.py` of this
-    /// repository, imported, nothing run): for each, `Task`'s status, paper and OCR pages, and whether
-    /// `check.task_errors` (as `run` uses it) has an error for it.
+    /// The launcher's own code for a list of files (`tools/base/tasks.py` of this repository,
+    /// imported, nothing run): for each, `Task`'s status, paper and OCR pages, and whether
+    /// `tasks.task_errors` (as `run` uses it) has an error for it.
     const LAUNCHER_READS: &str = r#"
 import json, sys, tempfile
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
-import check, tasks
+import tasks
 out = []
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
@@ -1146,7 +1146,7 @@ with tempfile.TemporaryDirectory() as tmp:
         path = root / "tasks" / f"t{i:03}.md"
         path.write_bytes(text.encode("utf-8"))
         paths.append(path)
-    errors = check.task_errors(root)
+    errors = tasks.task_errors(root)
     for path in sorted(paths):
         t = tasks.Task(root, path)
         bad = any(e.startswith(str(t.path) + ":") for e in errors)

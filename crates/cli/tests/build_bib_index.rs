@@ -1,6 +1,5 @@
 //! `literarthur build index` and `literarthur build bib [--card-wins KEY FIELDS]` on temp copies of
-//! tests/fixture, ported from the bib/index cases of tests/test_build.py (`index_text` and
-//! `bib_text` stay there, the library check.py compares with until ticket 22).
+//! tests/fixture, ported from the bib/index cases of tests/test_build.py (removed with build.py).
 //!
 //! Python test (test_build.py at the ticket base) → Rust test here:
 //! - test_fixture_files_are_current → `fixture_files_are_current`
@@ -14,9 +13,9 @@
 //! - test_card_wins_cli → `card_wins_cli`
 //! - test_new_entry_takes_optional_card_fields → `new_entry_takes_optional_card_fields`
 //! - test_card_wins_for_title_year_doi → `card_wins_for_title_year_doi`
-//! - test_rebuild_is_stable → `rebuild_is_stable` (the check.py half stays in test_build.py)
+//! - test_rebuild_is_stable → `rebuild_is_stable` (its check half: `generated_rebuild_is_stable_and_checks` of tests/check.rs)
 //!
-//! The check.py tests (stale or missing file, card changed without rebuild) stay in Python.
+//! The check tests (stale or missing file, card changed without rebuild) are in tests/check.rs.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

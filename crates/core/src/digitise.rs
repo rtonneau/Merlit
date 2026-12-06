@@ -4,8 +4,8 @@
 //! into records appended to a plain `records.yaml` document (written by the canonical writer
 //! `records::dump`); [`digitised_errors`] checks the digitised records of a paper (those with a
 //! `figure`) against their files under `digitised/`. The command (`literarthur digitise`) does the
-//! file I/O around them; check.py calls `literarthur digitise-check` for the check until the base
-//! check is ported.
+//! file I/O around them; `literarthur check` runs [`digitised_errors`] on every paper (the
+//! `records` kind).
 //!
 //! The WPD JSON subset read (nothing else of the format is interpreted):
 //!

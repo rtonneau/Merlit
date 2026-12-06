@@ -2,6 +2,7 @@
 from the fixture's saved OCR response (--from-json), a card is written, INDEX.md
 and library.bib are built, and the check passes."""
 import importlib.util
+import json
 import re
 import shutil
 import subprocess
@@ -22,7 +23,6 @@ def load(name, path):
     return mod
 
 
-check = load("check", TOOLS / "base" / "check.py")
 tasks = load("tasks", TOOLS / "base" / "tasks.py")
 converter = load("mistral_ocr", TOOLS / "ocr" / "mistral-ocr.py")
 scan = load("scan", SKILL / "scan.py")
@@ -56,6 +56,14 @@ def root(tmp_path):
     return dst
 
 
+def check(root):
+    """`literarthur check --json` on the test root: (the error messages, the number of papers)."""
+    run = subprocess.run([tasks.literarthur_bin(), "--root", str(root), "check", "--json"], capture_output=True)
+    assert run.returncode in (0, 1), run.stderr
+    found = json.loads(run.stdout.decode("utf-8"))
+    return [e["message"] for e in found["errors"]], found["papers"]
+
+
 def build_lite(root, folder):
     """The stdout of `literarthur build lite <folder>` on the test root."""
     run = subprocess.run([tasks.literarthur_bin(), "--root", str(root), "build", "lite", folder],
@@ -86,7 +94,7 @@ def test_ingested_paper_passes_check(root):
     for kind in ("index", "bib"):
         run = subprocess.run([tasks.literarthur_bin(), "--root", str(root), "build", kind], capture_output=True, text=True)
         assert run.returncode == 0, run.stderr
-    errors, n = check.check(root)
+    errors, n = check(root)
     assert errors == [] and n == 2
     index = (root / "INDEX.md").read_text(encoding="utf-8")
     assert "[@Newauthor_2098]" in index and "| pfas, flash, electron-beam |" in index
@@ -97,7 +105,7 @@ def test_ingested_paper_passes_check(root):
 def test_check_fails_without_regenerated_index(root):
     folder = convert(root)
     (folder / "card.md").write_text(CARD, encoding="utf-8")
-    errors, _ = check.check(root)
+    errors, _ = check(root)
     assert any("INDEX.md" in e for e in errors)
 
 
@@ -167,7 +175,7 @@ def test_si_from_json_matches_build_lite(root):
     (folder / "corrections.yaml").unlink()
     assert f"unchanged {PAPER} (SI)\n" in build_lite(root, PAPER)
     assert (folder / f"{PAPER}.si.lite.md").read_text(encoding="utf-8") == si
-    errors, _ = check.check(root)
+    errors, _ = check(root)
     assert errors == []
 
 
