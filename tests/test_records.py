@@ -1,5 +1,11 @@
+"""records.py, the records.yaml reader and validator check.py and digitise.py still use.
+
+The same cases run against the Rust port in crates/core/src/records.rs (`literarthur build db` and
+`literarthur build migrate` validate with it); the check.py tests stay here until check.py is ported.
+"""
 import importlib.util
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -18,7 +24,7 @@ def load(name):
 
 records = load("records")
 check = load("check")
-build = load("build")
+tasks = load("tasks")
 
 FOLDER = "2099_Testauthor_synthetic_paper"
 PAPER = f"papers/{FOLDER}"
@@ -165,7 +171,7 @@ def test_parse_errors_carry_line_numbers(text, needle):
 
 def test_missing_or_wrong_schema_version():
     assert_error(problems("records: []\n"), "missing 'schema_version'")
-    assert_error(problems("schema_version: 1\nrecords: []\n"), "line 1: unsupported schema_version 1", "build.py migrate")
+    assert_error(problems("schema_version: 1\nrecords: []\n"), "line 1: unsupported schema_version 1", "literarthur build migrate")
     assert_error(problems("schema_version: 3\nrecords: []\n"), "line 1: unsupported schema_version 3", "update the tools")
     assert_error(problems("schema_version: 2\n"), "missing 'records:'")
 
@@ -329,7 +335,9 @@ def test_check_ignores_a_paper_without_records(root):
 
 def test_check_accepts_valid_records(root):
     put(root, VALID)
-    assert build.db_main(root) == 0  # check.py also wants the generated records.sql / records.sqlite
+    # check.py also wants the generated records.sql / records.sqlite
+    run = subprocess.run([tasks.literarthur_bin(), "--root", str(root), "build", "db"], capture_output=True, text=True)
+    assert run.returncode == 0, run.stdout + run.stderr
     assert check.check(root)[0] == []
 
 
@@ -343,7 +351,7 @@ def test_check_reports_parse_error_with_path_and_line(root):
 
 def test_check_reports_wrong_version(root):
     put(root, "schema_version: 1\nrecords: []\n")
-    assert any("unsupported schema_version 1" in e and "build.py migrate" in e for e in record_errors(root))
+    assert any("unsupported schema_version 1" in e and "literarthur build migrate" in e for e in record_errors(root))
 
 
 def test_check_matches_ids_against_the_card_key(root):

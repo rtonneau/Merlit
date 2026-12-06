@@ -16,7 +16,7 @@ name exactly as the cards write it ("Surname I.", whitespace collapsed to single
     affiliation_source = "openalex"    # crossref | openalex | manual
     email = "j.cui@example.org"
 
-Every field is optional, a string, and an empty string counts as absent. `build.py db` copies
+Every field is optional, a string, and an empty string counts as absent. `literarthur build db` copies
 full_name (overriding the one derived from library.bib), orcid, affiliation and email into the
 `authors` table of records.sql / records.sqlite; the two `*_source` fields stay in this file.
 The Dashboard Authors view and agents write the file through `dump`, which fixes the order

@@ -10,9 +10,11 @@
 //! - [`strip::strip`]: Markdown and LaTeX markup to plain text, with a map back to the original;
 //! - [`papers`]: `scan` (the Library), `detail`, `page` and `full_text` (the paper view);
 //! - [`citation_ref`]: the `[@...]` citation grammar (`extract`, `parse`, `classify`, page markers);
-//! - [`records`]: the read-only `records.yaml` parser (`parse`, `Doc::find`);
+//! - [`records`]: the `records.yaml` spec: `parse`, `validate`, the canonical writer `dump` and
+//!   the schema migrations (`migrate`);
+//! - [`records_db`]: the rows, schema and SQL text of `records.sql` / `records.sqlite` (`rows`);
 //! - [`dedup`]: is a PDF already in the base? (`match_text`, `match_identity`, `card_record`);
-//! - [`pytext`]: Python-compatible `strip` / `splitlines` for parsers ported from Python;
+//! - [`pytext`]: Python-compatible `strip` / `splitlines` / `repr` for code ported from Python;
 //! - [`citations`]: `base_papers` and `for_paper` (citations inside the base);
 //! - [`tags`]: `load` and `list` (`tags.toml` and the cards using each tag);
 //! - [`authors`]: `list` and `load` (the Author entries and `authors.toml`);
@@ -29,6 +31,7 @@ pub mod issues;
 pub mod papers;
 pub mod pytext;
 pub mod records;
+pub mod records_db;
 pub mod search;
 pub mod source;
 pub mod strip;

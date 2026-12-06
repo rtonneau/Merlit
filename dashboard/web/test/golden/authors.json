@@ -34,6 +34,23 @@
         "affiliation": null,
         "affiliation_source": null,
         "count": 1,
+        "email": null,
+        "full_name": null,
+        "name": "Lukasz K.",
+        "orcid": null,
+        "orcid_source": null,
+        "papers": [
+          {
+            "folder": ".authorrules",
+            "key": "Lukasz_2090"
+          }
+        ],
+        "used": true
+      },
+      {
+        "affiliation": null,
+        "affiliation_source": null,
+        "count": 1,
         "email": "marie@example.org",
         "full_name": "Mathauthor, Marie",
         "name": "Mathauthor M.",
@@ -43,6 +60,23 @@
           {
             "folder": ".hiddenpaper",
             "key": "H_2092"
+          }
+        ],
+        "used": true
+      },
+      {
+        "affiliation": null,
+        "affiliation_source": null,
+        "count": 1,
+        "email": null,
+        "full_name": "Open, Olga",
+        "name": "Open O.",
+        "orcid": null,
+        "orcid_source": null,
+        "papers": [
+          {
+            "folder": ".authorrules",
+            "key": "Lukasz_2090"
           }
         ],
         "used": true

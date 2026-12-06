@@ -105,8 +105,9 @@ paper view shows the full name, affiliation and ORCID.
 
 **Edit** on a row opens a side panel (Escape closes it) with Name, Full name, ORCID, Affiliation and E-mail, the
 entry's papers, and Fetch, Save and Delete (Delete only for an unused entry). Save writes `authors.toml` (AGENTS.md,
-Authors) and runs `build.py db`; a changed ORCID or affiliation gets the source `manual`. A new Name renames the
-author: the `authors:` line of every card using it is rewritten, then `build.py index`, `bib` and `db` run. Renaming
+Authors) and runs `literarthur build db` (in-process: `literarthur_cli::build::db`); a changed ORCID or affiliation
+gets the source `manual`. A new Name renames the author: the `authors:` line of every card using it is rewritten, then
+`build.py index`, `bib` and `literarthur build db` run. Renaming
 onto a name that exists already shows a merge preview first; the merge keeps the target's non-empty fields and fills
 its empty ones, and is refused when the two have different ORCIDs or e-mails. Every write puts all touched files back
 (cards, `authors.toml`, INDEX.md, library.bib, records.sql, records.sqlite) when the rebuild fails, and nothing is
@@ -346,8 +347,8 @@ and `git push origin main`, with the machine's own git identity and credentials.
 - The pre-commit hook (`check.py`) runs as for any commit; when it fails nothing is committed, the paths Publish
   staged are unstaged again and the hook's output is shown.
 - A rebase conflict (two machines rewrote `INDEX.md`, say) is aborted: the local commit is kept and git's message
-  is shown; resolve it by hand (`git pull --rebase`, then `python tools/base/build.py index`/`bib`/`db` for a
-  generated file).
+  is shown; resolve it by hand (`git pull --rebase`, then `python tools/base/build.py index`/`bib` or
+  `literarthur build db` for a generated file).
 - A failed push keeps the commit; the button then shows `↑1`, and the next Publish only pushes.
 
 ## Dashboard link (agents)
@@ -654,10 +655,12 @@ The read side of the base lives in `crates/core` (`literarthur-core`), a library
 network or async code of its own, so it also builds for WebAssembly
 (`cargo check -p literarthur-core --target wasm32-unknown-unknown`). Its modules: `frontmatter`, `strip`,
 `papers` (Library, paper view, pages and texts), `citations`, `issues` (list, issue, cited passage, task
-name), `tags` and `authors` (read and parse), and `search` (the index, without a watcher). Each takes a
+name), `tags` and `authors` (read and parse), `records` (the `records.yaml` reader, validator, canonical writer
+and migrations) and `records_db` (the rows and SQL text of the records database), and `search` (the index,
+without a watcher). Each takes a
 `FileSource` (`crates/core/src/source.rs`): read a file, list a folder, is it a file or a folder, by a
 `/`-separated path relative to the repository root. The server's implementation is `DiskSource`
-(`src/source.rs`); the core's own `MemSource`, a map of paths to bytes, serves its unit tests, and a server
+(`crates/cli/src/source.rs`, shared with the `literarthur` command; `src/source.rs` re-exports it); the core's own `MemSource`, a map of paths to bytes, serves its unit tests, and a server
 test checks that both give the same answers on the golden corpus. The read routes call the core; the
 writes (tag rename, author rename and merge, card edit, rulings), the PDF store, figures and the watcher
 stay in the server and use the core's parsers. The read routes answer with the core's types (a few wrap

@@ -1,3 +1,9 @@
+"""The canonical records.yaml writer of records.py (still used by digitise.py) and the schema-version check.
+
+`literarthur build migrate` replaced `build.py migrate`: the migration tests (the steps, the registry, the
+command on copies of the pilot files) are cargo tests now, crates/core/src/records.rs and
+crates/cli/tests/migrate.rs.
+"""
 import importlib.util
 import re
 import shutil
@@ -19,23 +25,11 @@ def load(name):
 
 
 records = load("records")
-build = load("build")
 check = load("check")
 
 FOLDER = "2099_Testauthor_synthetic_paper"
 PAPER = f"papers/{FOLDER}"
 PILOTS = sorted((REPO / "papers").glob("*/records.yaml"))
-
-
-def step_2_to_3(doc):
-    """Test-only v2 -> v3 (there is no v3): `note` becomes `comment`, `page` is kept."""
-    for rec in doc["records"]:
-        if "note" in rec:
-            rec["comment"] = rec.pop("note")
-    return doc
-
-
-REGISTRY = {2: step_2_to_3}
 
 
 def parse(text):
@@ -60,9 +54,9 @@ def test_canonical_writer_round_trips_the_pilot_files():
         assert records.plain_doc(again) == records.plain_doc(doc)
         assert records.dump_records(again) == text
         assert records.validate_records(again) == []
-        for kind in records.TYPES:
-            text = text.replace(f"#{kind}-", "")
-        assert "#" not in text
+        # no comment: every text value, IDs included, is double-quoted, and a `#` inside one (a note's
+        # "site #4") is text; a comment could only sit outside the quotes
+        assert "#" not in re.sub(r'"(?:[^"\\]|\\.)*"', '""', text)
 
 
 def test_writer_orders_keys_and_quotes_strings():
@@ -75,102 +69,6 @@ def test_writer_orders_keys_and_quotes_strings():
                    '    o2: {unit: "%", value: 21}\n    verified: {date: 2026-11-24, page: 2}\n'
                    '    note: "it\'s \\"x\\""\n')
     assert records.dump_records(parse("schema_version: 2\nrecords: []\n")) == "schema_version: 2\nrecords: []\n"
-
-
-def test_migrate_doc_runs_the_registered_steps_in_order():
-    doc = parse("schema_version: 1\nrecords:\n  - id: K_2000#finding-1\n    type: finding\n    page: 1\n"
-                "    statement: s\n    note: n\n")
-    seen = []
-    registry = {1: lambda d: (seen.append(1), step_2_to_3(d))[1], 2: lambda d: (seen.append(2), d)[1]}
-    new, passed = records.migrate_doc(doc, 3, registry)
-    assert passed == [1, 2] and seen == [1, 2] and new["schema_version"] == 3
-    assert new["records"][0]["comment"] == "n" and "note" not in new["records"][0]
-    with pytest.raises(ValueError, match="no migration from schema_version 1"):
-        records.migrate_doc(doc, 2, {})
-    with pytest.raises(ValueError, match="cannot be migrated"):
-        records.migrate_doc(parse("schema_version: 5\nrecords: []\n"), 2, registry)
-
-
-def test_registry_holds_the_v1_to_v2_step():
-    assert records.SCHEMA_VERSION == 2
-    assert sorted(records.MIGRATIONS) == [1]
-
-
-def test_v1_to_v2_step_leaves_the_records_alone():
-    doc = parse("schema_version: 1\nrecords:\n  - id: K_2000#finding-1\n    type: finding\n    page: 1\n    statement: s\n")
-    new, passed = records.migrate_doc(doc)
-    assert passed == [1] and new["schema_version"] == 2
-    assert new["records"] == [{"id": "K_2000#finding-1", "type": "finding", "page": 1, "statement": "s"}]
-
-
-def test_real_migration_upgrades_v1_copies_of_the_pilot_files(root):
-    originals = {}
-    for path in PILOTS:
-        folder = root / "papers" / path.parent.name
-        folder.mkdir(parents=True, exist_ok=True)
-        shutil.copy(REPO / "papers" / path.parent.name / "card.md", folder / "card.md")
-        text = path.read_bytes().decode("utf-8")
-        v1 = re.sub(r"^schema_version: 2", "schema_version: 1", text, count=1, flags=re.M)
-        assert v1 != text
-        (folder / "records.yaml").write_bytes(v1.encode("utf-8"))
-        originals[path.parent.name] = records.plain_doc(parse(text))
-    first = parse((root / "papers" / next(iter(originals)) / "records.yaml").read_bytes().decode("utf-8"))
-    assert any("build.py migrate" in e for e in records.validate_records(first))  # v1 is refused
-    assert build.migrate_main(root) == 0
-    for name, before in originals.items():
-        text = (root / "papers" / name / "records.yaml").read_bytes().decode("utf-8")
-        after = parse(text)
-        assert after["schema_version"] == 2 and records.validate_records(after) == []
-        assert records.plain_doc(after)["records"] == before["records"]
-        assert records.dump_records(after) == text
-    assert build.migrate_main(root) == 0  # nothing left to do
-
-
-def test_custom_registry_migrates_copies_of_the_pilot_files(root):
-    originals = {}
-    for path in PILOTS:
-        folder = root / "papers" / path.parent.name
-        folder.mkdir(parents=True, exist_ok=True)
-        shutil.copy(REPO / "papers" / path.parent.name / "card.md", folder / "card.md")
-        shutil.copy(path, folder / "records.yaml")
-        originals[path.parent.name] = parse(path.read_bytes().decode("utf-8"))
-    assert build.migrate_main(root, REGISTRY, 3) == 0
-    for name, before in originals.items():
-        text = (root / "papers" / name / "records.yaml").read_bytes().decode("utf-8")
-        after = parse(text)
-        assert after["schema_version"] == 3
-        assert len(after["records"]) == len(before["records"])
-        for old, new in zip(before["records"], after["records"]):
-            assert new.get("comment") == old.get("note") and "note" not in new
-            assert {k: v for k, v in new.items() if not k.startswith("_") and k != "comment"} == \
-                   {k: v for k, v in old.items() if not k.startswith("_") and k != "note"}
-        assert records.dump_records(after) == text
-    # a second run finds nothing left to do
-    assert build.migrate_main(root, REGISTRY, 3) == 0
-
-
-def test_migrate_leaves_current_files_and_unknown_versions_alone(root, capsys):
-    path = root / PAPER / "records.yaml"
-    current = "# kept\nschema_version: 2\nrecords: []\n"
-    path.write_bytes(current.encode())
-    assert build.migrate_main(root) == 0
-    assert path.read_bytes().decode() == current
-    newer = "schema_version: 3\nrecords: []\n"
-    path.write_bytes(newer.encode())
-    assert build.migrate_main(root) == 1
-    assert path.read_bytes().decode() == newer
-    assert "cannot be migrated" in capsys.readouterr().out
-
-
-def test_migrate_writes_nothing_when_one_file_fails(root):
-    path = root / PAPER / "records.yaml"
-    path.write_bytes(b"schema_version: 1\nrecords: []\n")
-    other = root / "papers" / "2098_Other_x"
-    other.mkdir()
-    shutil.copy(root / PAPER / "card.md", other / "card.md")
-    (other / "records.yaml").write_bytes(b"schema_version: 1\nrecords:\n  - bad line\n")
-    assert build.migrate_main(root, REGISTRY, 2) == 1
-    assert path.read_bytes() == b"schema_version: 1\nrecords: []\n"
 
 
 def test_check_rejects_a_schema_version_other_than_current(root):

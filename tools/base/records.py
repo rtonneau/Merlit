@@ -31,7 +31,7 @@ starts with one of `|>[{&*!%@` or a backtick, holds `: ` or ` #`, or would read 
 unit "1"). Anything else (block maps, anchors, multi-line strings, tabs) is an error with its
 line number.
 
-Schema v2 (v1 files are refused: run `python tools/base/build.py migrate`)
+Schema v2 (v1 files are refused: run `literarthur build migrate`)
 ---------
 Top level: `schema_version: 2` (required, an integer) and `records:` (required, a list).
 
@@ -81,8 +81,8 @@ pulse or after the start of irradiation at which the value holds.
 
 Database
 --------
-`build.py db` turns every records.yaml into `records.sqlite` and `records.sql` at the repository
-root (see `build_db` below): one SQL schema, rows sorted by (paper, type, number), no
+`literarthur build db` turns every records.yaml into `records.sqlite` and `records.sql` at the
+repository root, as `build_db` below builds them (check.py builds them here to compare): one SQL schema, rows sorted by (paper, type, number), no
 timestamps, VACUUMed, so two runs give the same bytes. records.sql is the text dump written
 by `dump_sql`, a custom ordered writer (sqlite3's iterdump is not guaranteed stable); check.py
 compares it, and the content of records.sqlite, with a fresh build.
@@ -353,7 +353,7 @@ def validate_records(doc, key=None, pages=None, si_pages=None):
     if "schema_version" not in lines:
         errors.append(f"line 1: missing 'schema_version' (want schema_version: {SCHEMA_VERSION})")
     elif version is not None and version != SCHEMA_VERSION:
-        hint = "run `python tools/base/build.py migrate`" if version < SCHEMA_VERSION else "update the tools"
+        hint = "run `literarthur build migrate`" if version < SCHEMA_VERSION else "update the tools"
         errors.append(f"line {lines['schema_version']}: unsupported schema_version {version} "
                       f"(this tool reads only {SCHEMA_VERSION}; {hint})")
     if doc["records"] is None:
@@ -473,7 +473,7 @@ def _record_errors(rec, key, pages, si_pages, seen):
     return out
 
 
-# ---- canonical writer and migration -----------------------------------------
+# ---- canonical writer ---------------------------------------------------------
 
 def _number_text(v):
     return repr(v) if isinstance(v, float) else str(v)
@@ -519,7 +519,8 @@ def dump_records(doc):
     the fixed order (id, type, page, source, figure, the type's fields, conditions, verified, note;
     any other key last, sorted), strings double-quoted, no comments and no blank lines. Records keep their order.
     parse_records(dump_records(d)) holds the same data, and dumping that again gives the same text.
-    A migration rewrites files through this function, so the comments of a file are lost."""
+    digitise.py rewrites files through it (and `literarthur build migrate` through its Rust
+    port), so the comments of a file are lost."""
     out = [f"schema_version: {doc['schema_version']}\n"]
     if not doc["records"]:
         out.append("records: []\n")
@@ -534,36 +535,6 @@ def dump_records(doc):
                 value = {x: value[x] for x in FIGURE_KEYS if x in value} | {x: y for x, y in value.items() if x not in FIGURE_KEYS}
             out.append(f"{'  - ' if i == 0 else '    '}{k}: {_value_text(value)}\n")
     return "".join(out)
-
-
-def _migrate_1_to_2(doc):
-    """v1 -> v2: v2 only adds the optional `source` and `figure` fields, so the records are unchanged
-    (a record without `source` is a main-PDF record); the file is rewritten canonically."""
-    return doc
-
-
-# version -> step turning a plain doc of that version into one of the next (it returns the doc; the
-# runner sets schema_version). Tests pass their own registry.
-MIGRATIONS = {1: _migrate_1_to_2}
-
-
-def migrate_doc(doc, target=SCHEMA_VERSION, registry=None):
-    """(plain doc at version `target`, [versions passed through]); ValueError when the doc is newer
-    than target or a step is missing. `doc` is a parsed doc with a schema_version."""
-    registry = MIGRATIONS if registry is None else registry
-    doc = plain_doc(doc)
-    version = doc["schema_version"]
-    if version is None or version > target:
-        raise ValueError(f"schema_version {version} cannot be migrated to {target}")
-    passed = []
-    while doc["schema_version"] < target:
-        step = registry.get(doc["schema_version"])
-        if step is None:
-            raise ValueError(f"no migration from schema_version {doc['schema_version']}")
-        passed.append(doc["schema_version"])
-        doc = step(doc)
-        doc["schema_version"] = passed[-1] + 1
-    return doc, passed
 
 
 # ---- SQLite database --------------------------------------------------------

@@ -1,8 +1,9 @@
 //! Authors of the base, write side: `authors.toml` (the author details, ADR 0004) and the
 //! `authors:` line of the cards. The read side is the core's (`literarthur_core::authors`, through a
 //! `DiskSource`): the author list from the cards and `library.bib`, by the same rule as the
-//! `authors` table of records.sqlite, and the parser of `authors.toml`. The dashboard has no sqlite
-//! dependency, so a test here compares that rule with `records.sql`.
+//! `authors` table of records.sqlite, and the parser of `authors.toml`. A write ends with the step
+//! `db`, `literarthur build db` run in-process; a test here compares the list's rule with the
+//! committed `records.sql`.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -10,9 +11,10 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use literarthur_core::authors::{card_authors, list_with, parse};
+use literarthur_core::authors::{card_authors, list_with, parse, CardAuthors};
 pub use literarthur_core::authors::{normalise, AuthorInfo, Entry, FIELDS, FILE};
 use literarthur_core::frontmatter::{self, Value};
+use literarthur_core::pytext;
 use literarthur_core::tags::CardRef;
 
 use crate::cardmeta::{self, Builder};
@@ -307,44 +309,50 @@ struct UpdatePlan {
 }
 
 /// The cards listing `old` (names compared whitespace-collapsed), rewritten on their `authors:`
-/// line only with `new` in its place, each checked to read back as intended.
-fn plan_cards(root: &Path, old: &str, new: &str) -> Result<Vec<CardEdit>, AuthorError> {
-    let Ok(entries) = fs::read_dir(root.join("papers")) else { return Ok(vec![]) };
-    let mut dirs: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.join("card.md").is_file()).collect();
-    dirs.sort();
+/// line only with `new` in its place, in folder order. The cards are those of the author list
+/// (`cards`, from [`card_authors`]), read as it reads them (check.py's reader): a card the list
+/// leaves out (a BOM, no key, an `authors:` that is not a list) is left out here too. A listed card
+/// that cannot be rewritten, or does not read back with `new` in place and every other field
+/// unchanged, refuses the whole change (nothing is saved).
+fn plan_cards(root: &Path, cards: &[CardAuthors], old: &str, new: &str) -> Result<Vec<CardEdit>, AuthorError> {
+    let mut listing: Vec<(&String, &String)> = cards
+        .iter()
+        .filter(|(_, _, names)| names.iter().any(|(n, _)| n == old))
+        .map(|(key, folder, _)| (folder, key))
+        .collect();
+    listing.sort();
+    let read = |text: &str| frontmatter::parse_check(&pytext::universal_newlines(text));
     let mut out = vec![];
-    for dir in dirs {
-        let folder = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let path = dir.join("card.md");
-        let before = fs::read(&path).map_err(|e| AuthorError::Failed(format!("cannot read {folder}/card.md: {e}")))?;
-        let Ok(doc) = String::from_utf8(before.clone()) else { continue };
-        let (fm, body) = frontmatter::parse(&doc);
-        let Some(Value::List(names)) = fm.get("authors") else { continue };
-        if !names.iter().any(|n| normalise(n) == old) {
-            continue;
-        }
+    for (folder, key) in listing {
+        let refuse = |why: String| AuthorError::Failed(format!("{folder}/card.md lists {old} but {why}; nothing saved"));
+        let path = root.join("papers").join(folder).join("card.md");
+        let before = fs::read(&path).map_err(|e| refuse(format!("cannot be read: {e}")))?;
+        let doc = String::from_utf8(before.clone()).map_err(|_| refuse("is not UTF-8 text".into()))?;
+        let fm = read(&doc).ok_or_else(|| refuse("its frontmatter no longer reads".into()))?;
+        let Some(Value::List(names)) = fm.get("authors") else {
+            return Err(refuse("its authors line is no longer a list".into()));
+        };
         let new_names: Vec<String> =
             names.iter().map(|n| if normalise(n) == old { new.to_string() } else { n.clone() }).collect();
-        let new_doc = cardmeta::rewrite_list(&doc, "authors", &new_names)
-            .map_err(|e| AuthorError::Failed(format!("{folder}/card.md: {e}")))?;
-        let (new_fm, new_body) = frontmatter::parse(&new_doc);
-        let others_same = fm.iter().all(|(n, v)| n == "authors" || new_fm.get(n) == Some(v));
-        if new_body != body || new_fm.get("authors") != Some(&Value::List(new_names)) || !others_same {
-            return Err(AuthorError::Failed(format!(
-                "internal: {folder}/card.md does not read back as intended; nothing saved"
-            )));
+        let new_doc =
+            cardmeta::rewrite_list(&doc, "authors", &new_names).map_err(|e| refuse(format!("cannot be rewritten: {e}")))?;
+        let reads_back = read(&new_doc).is_some_and(|new_fm| {
+            new_fm.len() == fm.len()
+                && new_fm.get("authors") == Some(&Value::List(new_names))
+                && fm.iter().all(|(n, v)| n == "authors" || new_fm.get(n) == Some(v))
+        });
+        if !reads_back {
+            return Err(refuse("does not read back as intended once rewritten".into()));
         }
-        let key = match fm.get("key") {
-            Some(Value::Text(k)) => k.clone(),
-            _ => String::new(),
-        };
-        out.push(CardEdit { path, bytes: new_doc.into_bytes(), who: CardRef { key, folder }, before });
+        let who = CardRef { key: key.clone(), folder: folder.clone() };
+        out.push(CardEdit { path, bytes: new_doc.into_bytes(), who, before });
     }
     Ok(out)
 }
 
 /// Write authors.toml (when its text changes) and the edited cards, then rebuild (`index`, `bib`
-/// and `db` when cards changed, `db` alone otherwise); everything is put back on failure.
+/// and `db` when cards changed, `db` alone otherwise; `db` runs in-process, see
+/// [`cardmeta::write_and_run`]); everything is put back on failure.
 fn commit(
     root: &Path,
     builder: &Builder,
@@ -468,7 +476,7 @@ fn plan_update(root: &Path, name: &str, body: &Update) -> Result<UpdatePlan, Aut
         }
         return Ok(UpdatePlan { details, edits: vec![], shown: name, merge: None });
     };
-    let edits = plan_cards(root, &name, &new)?;
+    let edits = plan_cards(root, &cards, &name, &new)?;
     let mut merge = None;
     if known(&new) {
         let target = details.get(&new).cloned().unwrap_or_default();
@@ -609,7 +617,7 @@ mod tests {
         out
     }
 
-    /// The `authors` rows of records.sql (the Python rule's output) against this implementation:
+    /// The `authors` rows of the committed records.sql (as `build db` wrote them) against the list:
     /// name, full name, ORCID, affiliation and e-mail of every author a card lists.
     #[test]
     fn agrees_with_records_sql_on_the_real_repo() {

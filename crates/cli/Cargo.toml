@@ -32,6 +32,12 @@ serde_json = "1"
 keyring = { version = "3", features = ["windows-native", "apple-native", "linux-native"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "rustls-tls-native-roots"] }
 rpassword = "7"
+# `build db`: records.sqlite is built in memory and serialised, by an SQLite compiled into the
+# binary (no system library; `serialize` gives the file's bytes). Held at 0.40 (SQLite 3.53.x,
+# Python's line): SQLite 3.54 stores a whole REAL in an indexed table as an 8-byte float where
+# 3.53 stores a small integer, so a newer rusqlite writes other bytes for the same rows (the dump
+# is the same, the committed records.sqlite would not be).
+rusqlite ={ version = "0.40", default-features = false, features = ["bundled", "serialize"] }
 
 [features]
 ts = ["dep:tsify", "dep:wasm-bindgen"]

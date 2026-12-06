@@ -1096,6 +1096,36 @@ def test_a_failed_status_commit_restores_the_files(batch, capsys):
     assert status_of(batch / "tasks" / "a.md") == "queued"
 
 
+def half_regenerate(root):
+    """A regeneration that writes half of INDEX.md, then fails (no literarthur command, `build db` crashed)."""
+    (Path(root) / "INDEX.md").write_text("half\n", encoding="utf-8")
+    raise RuntimeError("literarthur build db failed (exit 101): boom")
+
+
+@pytest.mark.parametrize("names", [(), ("b",)])
+def test_a_failed_regeneration_of_conflicted_generated_files_aborts(batch, monkeypatch, capsys, names):
+    if not names:  # the user's branch moved on: the merge conflicts on INDEX.md (b alone conflicts anyway)
+        edit_card(batch, "year: 2099", "year: 2098")
+        commit_everything(batch, "user edit", regenerate=True)
+    head = g(batch, "rev-parse", "HEAD")
+    monkeypatch.setattr(tasks, "regenerate", half_regenerate)
+    assert cli(batch, "accept", DATE, *names) == 1
+    out = capsys.readouterr().out
+    assert "aborted, the checkout is as it was: could not regenerate" in out and "boom" in out
+    assert_untouched(batch, head)
+    assert status_of(batch / "tasks" / "b.md") == "queued"
+
+
+def test_a_failed_regeneration_before_the_accept_status_commit_restores_the_files(batch, monkeypatch, capsys):
+    monkeypatch.setattr(tasks, "regenerate", half_regenerate)
+    assert cli(batch, "accept", DATE) == 1  # no conflict: regenerate first runs before the status commit
+    out = capsys.readouterr().out
+    assert "could not commit the accepted status, files restored" in out and "boom" in out
+    assert g(batch, "log", "-1", "--format=%s") == f"accept: merge batch/{DATE}"
+    assert_untouched(batch, g(batch, "rev-parse", "HEAD"))  # the merge stays; INDEX.md and the statuses are back
+    assert [status_of(batch / "tasks" / f"{n}.md") for n in "ab"] == ["done", "done"]
+
+
 def test_an_earlier_batchs_commits_below_the_fork_are_not_swept_in(repo, monkeypatch):
     """The batch is read from its report, not from the merge-base with whatever branch is checked out."""
     g(repo, "branch", "side")  # a branch forked before an earlier batch's task was cherry-picked
@@ -1740,7 +1770,7 @@ def test_backfill_makes_one_task_per_cited_paper_without_records(repo, capsys):
     task = tasks.Task(repo, repo / "tasks" / f"{name}.md")
     rules = tasks.allowed_tools(task)
     assert f"Edit({GEN_PAPER}/records.yaml)" in rules and tasks.OCR_RULE not in rules and not task.web
-    assert "Bash(python tools/base/build.py db)" not in rules
+    assert "Bash(python tools/base/build.py db)" not in rules and not any("build db" in r for r in rules)
     assert backfill(repo, capsys, "flash_test-question")[1]["exists"] == [name]  # a rerun makes nothing new
     assert listing(repo) == sorted(["a.md", "b.md", f"{name}.md"])
 

@@ -564,10 +564,8 @@ async fn save_paper_meta(
     let res = tokio::task::spawn_blocking(move || {
         let _guard = st2.write_lock.lock().unwrap_or_else(|e| e.into_inner());
         let live = ingest::is_live(&st2.root, &st2.ingest);
-        let builder = cardmeta::Builder {
-            python: st2.ingest_launcher.program.clone(),
-            script: st2.build_script.as_ref().clone(),
-        };
+        let builder =
+            cardmeta::Builder::new(st2.ingest_launcher.program.clone(), st2.build_script.as_ref().clone());
         cardmeta::save(&st2.root, &folder, &body, &builder, live)
     })
     .await;
@@ -651,7 +649,7 @@ async fn author_write(
 }
 
 fn builder_of(st: &AppState) -> cardmeta::Builder {
-    cardmeta::Builder { python: st.ingest_launcher.program.clone(), script: st.build_script.as_ref().clone() }
+    cardmeta::Builder::new(st.ingest_launcher.program.clone(), st.build_script.as_ref().clone())
 }
 
 /// Save an author's details; with a new `name` rename it (the cards using it are rewritten) or, onto an
@@ -2356,7 +2354,8 @@ flash = \"only\"
         assert_eq!((a["affiliation"].as_str(), a["affiliation_source"].as_str()), (Some("Univ. Test, FR"), Some("manual")));
         assert_eq!((a["email"].as_str(), a["full_name"].as_str(), a["used"].as_bool()), (Some("t@x.org"), Some("Testauthor, Alice"), Some(true)));
         assert_eq!(v["changed"], json!([]));
-        assert_eq!(calls(&log), ["db"]);
+        // `db` runs in-process (`literarthur build db`): no build.py call, records.sql is written
+        assert!(calls(&log).is_empty());
         let toml = read(&root, "authors.toml");
         assert!(toml.ends_with(&format!(
             "\n[\"Testauthor A.\"]\nfull_name = \"Testauthor, Alice\"\norcid = \"{ORCID_A}\"\norcid_source = \"manual\"\naffiliation = \"Univ. Test, FR\"\naffiliation_source = \"manual\"\nemail = \"t@x.org\"\n"
@@ -2369,10 +2368,12 @@ flash = \"only\"
         assert_eq!(author(&v, "Testauthor A.")["orcid"], ORCID_A);
 
         // saving the same values again changes nothing (the source stays), not even a rebuild
+        std::fs::remove_file(root.join("records.sql")).unwrap();
         let (st, v) = send(&root, "PUT", url, Some(json!({ "orcid": ORCID_A, "affiliation": "Univ. Test, FR", "full_name": "Testauthor, Alice" }))).await;
         assert_eq!(st, StatusCode::OK);
         assert_eq!(v["author"]["orcid_source"], "manual");
-        assert_eq!(calls(&log), ["db"]);
+        assert!(calls(&log).is_empty());
+        assert!(!root.join("records.sql").exists(), "no rebuild");
 
         // a value of authors.toml that fetch wrote keeps its source until the user changes it
         std::fs::write(
@@ -2411,7 +2412,7 @@ flash = \"only\"
 
         let (st, v) = send(&root, "PUT", "/api/authors/Otherauthor%20A.", Some(json!({ "name": "  Other   Ann A. ", "email": "o@x.org" }))).await;
         assert_eq!(st, StatusCode::OK, "{v}");
-        assert_eq!(calls(&log), ["index", "bib", "db"]);
+        assert_eq!(calls(&log), ["index", "bib"]); // then `db`, in-process: records.sql below
         assert_eq!(v["changed"], json!([{ "key": "Otherauthor_2098", "folder": "2098_Otherauthor_second_paper" }]));
         // only the authors line changed: the comment and the CRLF line ends are kept
         assert_eq!(read(&root, SECOND), second.replace("authors: [Otherauthor A.]   # keep me", "authors: [Other Ann A.]   # keep me"));
@@ -2432,11 +2433,62 @@ flash = \"only\"
         // an unused entry of authors.toml moves without touching a card, with a `db` rebuild only
         std::fs::write(root.join("authors.toml"), format!("{}\n[\"Ghost G.\"]\nemail = \"g@x.org\"\n", read(&root, "authors.toml"))).unwrap();
         let n = calls(&log).len();
+        std::fs::remove_file(root.join("records.sql")).unwrap();
         let (st, v) = send(&root, "PUT", "/api/authors/Ghost%20G.", Some(json!({ "name": "Ghost Gh." }))).await;
         assert_eq!(st, StatusCode::OK);
-        assert_eq!(&calls(&log)[n..], ["db"]);
+        assert!(calls(&log)[n..].is_empty());
+        assert!(root.join("records.sql").is_file(), "the `db` rebuild ran");
         assert_eq!(v["changed"], json!([]));
         assert_eq!((v["author"]["used"].as_bool(), v["author"]["count"].as_u64()), (Some(false), Some(0)));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_rename_reads_the_cards_as_the_author_list_does() {
+        let root = authors_fixture("authors-reader");
+        // an `authors:` list with no closing `]` reads as a list (check.py's reader): its names are
+        // listed, and a rename rewrites the line (now closed), not just the list
+        let third = read(&root, THIRD);
+        std::fs::write(root.join(THIRD), third.replace("authors: [Third A.]", "authors: [Open O., Close C.")).unwrap();
+        let v = get_json(app(root.clone()), "/api/authors").await;
+        assert!(has_author(&v, "Open O.") && has_author(&v, "Close C."), "{v}");
+        let (st, v) = send(&root, "PUT", "/api/authors/Open%20O.", Some(json!({ "name": "Opal O." }))).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(v["changed"], json!([{ "key": "Third_2097", "folder": "2097_Third_third_paper" }]));
+        assert_eq!(read(&root, THIRD), third.replace("authors: [Third A.]", "authors: [Opal O., Close C.]"));
+        assert!(!has_author(&v, "Open O.") && has_author(&v, "Opal O.") && has_author(&v, "Close C."), "{v}");
+
+        // a card that opens with a BOM does not read (check.py, build.py): its names are not
+        // listed, a rename of one of them is not found, and a rename of a name it shares with
+        // another card rewrites that card only, as the preview says
+        let first = format!(
+            "\u{feff}{}",
+            read(&root, FIRST).replace("authors: [Testauthor A., Example B.]", "authors: [Testauthor A., Example B., Otherauthor A.]")
+        );
+        std::fs::write(root.join(FIRST), &first).unwrap();
+        let v = get_json(app(root.clone()), "/api/authors").await;
+        assert!(!has_author(&v, "Example B."), "{v}");
+        assert_eq!(author(&v, "Otherauthor A.")["count"], 1);
+        let (st, _) = send(&root, "PUT", "/api/authors/Example%20B.", Some(json!({ "name": "Example Bea B." }))).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        let planned = authors::preview_rename(&root, false, "Otherauthor A.", "Other Ann A.", false).unwrap();
+        assert_eq!(planned.cards.iter().map(|c| c.folder.as_str()).collect::<Vec<_>>(), ["2098_Otherauthor_second_paper"]);
+        let (st, v) = send(&root, "PUT", "/api/authors/Otherauthor%20A.", Some(json!({ "name": "Other Ann A." }))).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(v["changed"], json!([{ "key": "Otherauthor_2098", "folder": "2098_Otherauthor_second_paper" }]));
+        assert_eq!(read(&root, FIRST), first);
+
+        // a listed card that cannot be rewritten (lone CR line ends: the list reads them, the
+        // line rewriter does not) refuses the rename: nothing is written
+        std::fs::write(root.join(THIRD), read(&root, THIRD).replace('\n', "\r")).unwrap();
+        let v = get_json(app(root.clone()), "/api/authors").await;
+        assert!(has_author(&v, "Close C."), "{v}");
+        let before = snapshot(&root);
+        let (st, v) = send(&root, "PUT", "/api/authors/Close%20C.", Some(json!({ "name": "Closed C." }))).await;
+        assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR, "{v}");
+        let msg = v["error"].as_str().unwrap();
+        assert!(msg.contains("2097_Third_third_paper/card.md lists Close C. but cannot be rewritten") && msg.ends_with("nothing saved"), "{msg}");
+        assert_eq!(snapshot(&root), before);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -2555,16 +2607,13 @@ flash = \"only\"
         )
         .unwrap();
         // a database to put back
-        let out = std::process::Command::new("python").args(["tools/base/build.py", "db"]).arg(&root).current_dir(&root).output().unwrap();
-        assert!(out.status.success());
+        assert_eq!(literarthur_cli::build::db::run(&root, &mut Vec::new()), 0);
         let before = snapshot(&root);
         assert!(before[6].is_some() && before[7].is_some());
-        // the failing step is the last one (`db`), after the cards and authors.toml were written
-        std::fs::write(
-            root.join("tools/base/build.py"),
-            "import sys\nsys.exit(3 if sys.argv[1] == 'db' else 0)\n",
-        )
-        .unwrap();
+        // the failing step is the last one (`db`, in-process), after the cards and authors.toml were
+        // written: build.py (index, bib) succeeds and changes nothing; an invalid records.yaml stops `db`
+        std::fs::write(root.join("tools/base/build.py"), "import sys\nsys.exit(0)\n").unwrap();
+        std::fs::write(root.join("papers/2097_Third_third_paper/records.yaml"), "schema_version: 2\nrecords:\n  - id: x\n").unwrap();
         for (method, url, body) in [
             ("PUT", "/api/authors/Testauthor%20A.", Some(json!({ "email": "t@x.org" }))),
             ("PUT", "/api/authors/Otherauthor%20A.", Some(json!({ "name": "Other Ann A." }))),
@@ -2842,7 +2891,8 @@ flash = \"only\"
         )
         .await;
         assert_eq!(st, StatusCode::OK, "{v}");
-        assert_eq!(calls(&log), ["db"]);
+        assert!(calls(&log).is_empty()); // `db` runs in-process
+        assert!(read(&root, "records.sql").contains(&format!("VALUES ('Third A.', 'Third, Tim', '{ORCID_A}', 'Univ. B, FR', NULL);")));
         let t = author(&v, "Third A.");
         assert_eq!((t["orcid"].as_str(), t["orcid_source"].as_str()), (Some(ORCID_A), Some("crossref")));
         assert_eq!((t["affiliation"].as_str(), t["affiliation_source"].as_str()), (Some("Univ. B, FR"), Some("openalex")));
@@ -2864,9 +2914,10 @@ flash = \"only\"
             let out = std::process::Command::new("python").args(args).arg(&root).current_dir(&root).output().unwrap();
             (out.status.success(), String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr))
         };
-        for what in ["index", "bib", "db"] {
+        for what in ["index", "bib"] {
             assert!(run(&["tools/base/build.py", what]).0, "build.py {what}");
         }
+        assert_eq!(literarthur_cli::build::db::run(&root, &mut Vec::new()), 0, "literarthur build db");
         let check = || run(&["tools/base/check.py"]);
         let (ok, text) = check();
         assert!(ok, "check.py fails on the fixture before the edits: {text}");

@@ -11,7 +11,7 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 use literarthur_cli::apikeys::{self, Keys};
-use literarthur_cli::{crossref, dedup, find_root, flatten, hooks, issue, net, openalex, page, review, settings};
+use literarthur_cli::{build, crossref, dedup, find_root, flatten, hooks, issue, net, openalex, page, review, settings};
 
 #[derive(Parser)]
 #[command(name = "literarthur", version, about = "The LiterArthur knowledge-base tool")]
@@ -76,12 +76,25 @@ enum Command {
         #[command(subcommand)]
         action: OpenalexCommand,
     },
+    /// Files generated from the papers: the records database, records.yaml schema upgrades
+    Build {
+        #[command(subcommand)]
+        action: BuildCommand,
+    },
     /// Install the git pre-commit hook that runs the base check
     InstallHooks {
         /// Replace a pre-commit hook this command did not write
         #[arg(long)]
         force: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum BuildCommand {
+    /// Write records.sqlite and records.sql from every records.yaml, the cards' authors and authors.toml
+    Db,
+    /// Upgrade every records.yaml to the current schema (rewritten canonically: comments are lost)
+    Migrate,
 }
 
 #[derive(Subcommand)]
@@ -458,7 +471,9 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             println!("{}", dedup::records(&papers));
         }
         Command::Flatten(_) | Command::Dedup { .. } => unreachable!("handled above"),
-        Command::Apikeys { .. } | Command::Crossref { .. } | Command::Openalex { .. } => unreachable!("handled in main"),
+        Command::Apikeys { .. } | Command::Crossref { .. } | Command::Openalex { .. } | Command::Build { .. } => {
+            unreachable!("handled in main")
+        }
         Command::InstallHooks { force } => println!("installed {}", hooks::install(&root, *force)?.display()),
     }
     Ok(())
@@ -467,8 +482,15 @@ fn run(cli: &Cli) -> Result<(), Failure> {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     // These print as the scripts they replace did, with their own exit codes (crossref: 3 for a DOI
-    // not on Crossref; the tests: 1 for a failed check).
+    // not on Crossref; the tests: 1 for a failed check; build: 1 when nothing was written).
     let code = match &cli.command {
+        Command::Build { action } => Some(root_of(&cli).map_err(Failure::from).map(|root| {
+            let out = &mut std::io::stdout().lock();
+            match action {
+                BuildCommand::Db => build::db::run(&root, out),
+                BuildCommand::Migrate => build::migrate::run(&root, literarthur_core::records::MIGRATIONS, literarthur_core::records::SCHEMA_VERSION, out),
+            }
+        })),
         Command::Apikeys { action } => Some(Ok(run_apikeys(action))),
         Command::Crossref { action } => Some(run_crossref(&cli, action)),
         Command::Openalex { action: OpenalexCommand::Test { json } } => {

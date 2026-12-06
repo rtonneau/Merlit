@@ -1,7 +1,13 @@
 //! Minimal frontmatter parser: flat `key: value` lines and inline `[a, b]`
 //! lists, as in tasks/README.md. No nesting, no multi-line values.
+//!
+//! Two readings: [`parse`] (the Dashboard's, lenient: a BOM, indented keys) and [`parse_check`],
+//! check.py's `parse_frontmatter` exactly, which the generated files (`records.sql` and
+//! `records.sqlite`, then `INDEX.md` and `library.bib`) are built from.
 
 use std::collections::BTreeMap;
+
+use crate::pytext::{is_space, splitlines, strip};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
@@ -84,6 +90,94 @@ fn parse_value(v: &str) -> Value {
     }
 }
 
+/// check.py `unquote`: drop one pair of quotes that wraps a whole list item.
+fn unquote_item(item: &str) -> &str {
+    let mut c = item.chars();
+    match (c.next(), c.next_back()) {
+        (Some(a), Some(b)) if a == b && (a == '"' || a == '\'') => &item[1..item.len() - 1],
+        _ => item,
+    }
+}
+
+/// `re.sub(r"\s+#.*$", "", v)`: drop a trailing ` # comment`.
+fn drop_comment(v: &str) -> &str {
+    let mut run = None;
+    for (i, c) in v.char_indices() {
+        if is_space(c) {
+            run.get_or_insert(i);
+        } else {
+            if c == '#' {
+                if let Some(r) = run {
+                    return &v[..r];
+                }
+            }
+            run = None;
+        }
+    }
+    v
+}
+
+/// The body of `\A---\r?\n(.*?)\r?\n---\s*(?:\r?\n|\Z)` (with `re.S`), or None.
+fn check_block(text: &str) -> Option<&str> {
+    let rest = text.strip_prefix("---\n").or_else(|| text.strip_prefix("---\r\n"))?;
+    // the closing `---` starts a line and is followed by white space up to a line end or the end
+    let closes = |after: &str| {
+        let run: String = after.chars().take_while(|c| is_space(*c)).collect();
+        run.len() == after.len() || run.contains('\n')
+    };
+    for (i, _) in rest.char_indices().chain(std::iter::once((rest.len(), ' '))) {
+        let tail = &rest[i..];
+        for nl in ["\r\n---", "\n---"] {
+            if let Some(after) = tail.strip_prefix(nl) {
+                if closes(after) {
+                    return Some(&rest[..i]);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// `^([A-Za-z_][\w-]*):\s*(.*)$`: the key and the value text of a frontmatter line.
+fn check_line(line: &str) -> Option<(&str, &str)> {
+    let first = line.chars().next()?;
+    if !(first.is_ascii_alphabetic() || first == '_') {
+        return None;
+    }
+    let end = line.char_indices().find(|&(_, c)| !(c.is_alphanumeric() || c == '_' || c == '-')).map_or(line.len(), |(i, _)| i);
+    let value = line[end..].strip_prefix(':')?;
+    Some((&line[..end], value.trim_start_matches(is_space)))
+}
+
+/// check.py's `parse_frontmatter`: None when the text does not open with a `---` block. A line
+/// `key: value` at the start of the line; a value that starts with `[` is a list (up to its last
+/// `]`, split on commas, each item stripped and unquoted, empty items dropped), a quoted value
+/// runs to its closing quote, a plain one loses a trailing ` # comment`. A later key wins.
+pub fn parse_check(text: &str) -> Option<Frontmatter> {
+    let block = check_block(text)?;
+    let mut map = Frontmatter::new();
+    for line in splitlines(block) {
+        let Some((name, val)) = check_line(line) else {
+            continue;
+        };
+        let val = strip(val);
+        let value = if let Some(after) = val.strip_prefix('[') {
+            let inner = match val.rfind(']') {
+                Some(end) if end > 0 => &val[1..end],
+                _ => after,
+            };
+            Value::List(inner.split(',').filter(|x| !strip(x).is_empty()).map(|x| unquote_item(strip(x)).to_string()).collect())
+        } else if let Some(q) = val.chars().next().filter(|c| *c == '"' || *c == '\'') {
+            let body = &val[1..];
+            Value::Text(body.find(q).map_or(body, |end| &body[..end]).to_string())
+        } else {
+            Value::Text(strip(drop_comment(val)).to_string())
+        };
+        map.insert(name.to_string(), value);
+    }
+    Some(map)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,5 +215,26 @@ mod tests {
         let (fm, body) = parse("just text\n");
         assert!(fm.is_empty());
         assert_eq!(body, "just text\n");
+    }
+
+    #[test]
+    fn check_reads_as_check_py() {
+        let fm = parse_check("---\nkey: Cui_2020  # note\nauthors: [Cui J., \"Doe, J.\", '', ]\ntitle: \"A: b\" rest\nyear: '2020\n  indented: x\n---  \nbody").unwrap();
+        assert_eq!(fm["key"], Value::Text("Cui_2020".into()));
+        // commas split even inside quotes; an item of two quotes is an empty name
+        assert_eq!(fm["authors"], Value::List(vec!["Cui J.".into(), "\"Doe".into(), "J.\"".into(), "".into()]));
+        assert_eq!(fm["title"], Value::Text("A: b".into()));
+        assert_eq!(fm["year"], Value::Text("2020".into()));
+        assert!(!fm.contains_key("indented"));
+        // a list runs to its last `]`; a list without one runs to the end
+        let fm = parse_check("---\r\na: [x] # see [1]\r\nb: [y, z\r\n---\r\n").unwrap();
+        assert_eq!(fm["a"], Value::List(vec!["x] # see [1".into()]));
+        assert_eq!(fm["b"], Value::List(vec!["y".into(), "z".into()]));
+        // no block: a BOM, an empty block, a closer followed by text, no closer
+        for text in ["\u{feff}---\nkey: A\n---\n", "---\n---\n", "---\nkey: A\n---x\n", "---\nkey: A\n", "key: A\n"] {
+            assert_eq!(parse_check(text), None, "{text:?}");
+        }
+        assert_eq!(parse_check("---\n\n---").unwrap(), Frontmatter::new());
+        assert_eq!(parse_check("---\nkey: A\n---x\n---\n").unwrap()["key"], Value::Text("A".into()));
     }
 }

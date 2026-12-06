@@ -235,7 +235,7 @@ Then, from the knowledge-base root, rebuild the database (`records.sql` and `rec
 `check.py` finds it current:
 
 ```
-python tools/base/build.py db
+literarthur build db
 ```
 
 A synthesis question that needs records for papers already in the base is handled without this
@@ -250,7 +250,7 @@ to them by hand. From the knowledge-base root:
 ```
 python tools/base/build.py index
 python tools/base/build.py bib
-python tools/base/build.py db
+literarthur build db
 python tools/base/check.py
 ```
 
@@ -260,7 +260,7 @@ keeps the fields already in `library.bib` that cards lack. Fix every error the c
 missing a section, a tag not in the `AGENTS.md` list, a `.lite.md` without page
 markers) and re-run until it prints `OK`.
 
-`build.py db` runs here, after `bib`, because the authors tables read the cards and library.bib.
+`literarthur build db` runs here, after `bib`, because the authors tables read the cards and library.bib.
 
 ## 9. Supplements (SI)
 
@@ -325,7 +325,7 @@ differences:
   issue by writing `issues/<YYYY-MM-DD>_<slug>.md` by hand (format: `issues/README.md`,
   `status: open`, `paper: <Key>`), saying which Primary tag was chosen and why it is doubtful.
   The user's ruling can then be a `primary: <tag>` line.
-- **Skip `build.py db` and step 8**: the launcher runs index, bib, db and check once after the
+- **Skip `literarthur build db` and step 8**: the launcher runs index, bib, db and check once after the
   last PDF. Do run `python tools/base/check.py` to see your own card's errors and fix them.
 - **No report** (step 11): when the card and `records.yaml` are written, stop; the launcher marks
   the entry `done` when its folder holds a `card.md`.

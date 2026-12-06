@@ -363,7 +363,7 @@ def record_errors(root):
 def test_v1_records_are_refused_with_the_migrate_hint(root):
     put_records(root, V2_RECORD.replace("schema_version: 2", "schema_version: 1"))
     errors = record_errors(root)
-    assert len(errors) == 1 and "unsupported schema_version 1" in errors[0] and "build.py migrate" in errors[0]
+    assert len(errors) == 1 and "unsupported schema_version 1" in errors[0] and "literarthur build migrate" in errors[0]
 
 
 def test_v2_source_and_figure_fields_are_validated(root):

@@ -53,13 +53,13 @@ the PDF store.
 `literarthur` (Rust, `crates/cli`) is replacing the Python tools one ticket at a time; so far
 `literarthur settings` (print the machine settings), `literarthur issue file` (file an open issue,
 see Issues), `literarthur page` (a PDF page, see Reading a question), `literarthur review extract|resolve|search`
-(the draft-review helper, see Reviewing a draft) `literarthur flatten` (the one-time topic-folder flattening of the repo and the PDF store; `--help`), `literarthur dedup records|match-text|match-identity|stored-copies` (the duplicate checks, answering JSON; the PDF text layer is read by `tools/base/dedup.py` until ticket 23) and `literarthur install-hooks [--force]` (the git pre-commit hook). Install it once per
+(the draft-review helper, see Reviewing a draft) `literarthur flatten` (the one-time topic-folder flattening of the repo and the PDF store; `--help`), `literarthur dedup records|match-text|match-identity|stored-copies` (the duplicate checks, answering JSON; the PDF text layer is read by `tools/base/dedup.py` until ticket 23), `literarthur build db|migrate` (the records database and the `records.yaml` schema upgrades, see Records) and `literarthur install-hooks [--force]` (the git pre-commit hook). Install it once per
 machine with `dashboard/install.ps1` (it runs `cargo install --path crates/cli`), which puts it on
 `PATH`; commands find the repository from the working directory, or from `--root <path>`. A caller
 that cannot find the command stops with an error naming that step: `tools/base/tasks.py` looks at
 `$LITERARTHUR_BIN`, then `PATH`, then `target/release|debug` of this repository. Tests use the
 binary cargo built (`CARGO_BIN_EXE_literarthur`). The Dashboard server links the same `settings`
-module and does not run the command.
+and `build` modules and does not run the command.
 
 ## Page markers
 
@@ -218,7 +218,7 @@ missing or wrong unverified mark. When a paper or record changes, update the pag
 `/review-draft <path.md>` (`.claude/skills/review-draft/SKILL.md`) checks any Markdown draft against the
 base. It resolves each `[@...]` citation with `literarthur review resolve|search`, judges the
 claim against its source, files one open issue per mismatch, sets `verified` on a record only after
-reading the PDF page render (then `build.py db`), and writes a report to
+reading the PDF page render (then `literarthur build db`), and writes a report to
 `notes/YYYY-MM-DD_<tag>_review-<draft-stem>.md` with a cited related-work draft.
 For a sentence that needs a source it inserts `[@Key, proposed]` (or `[@Key#type-N, proposed]`) into the
 draft. `, proposed` is a suggestion, not a citation: the user accepts it by deleting `, proposed`, and
@@ -228,9 +228,9 @@ draft. `, proposed` is a suggestion, not a citation: the user accepts it by dele
 
 `papers/<folder>/records.yaml` holds the numbers a paper reports as structured records, so
 they can be queried and traced to a PDF page. Schema v2 (full spec and field lists in the
-docstring of `tools/base/records.py`; stdlib parser, a strict YAML subset):
+docstring of `tools/base/records.py`, ported to `crates/core/src/records.rs`; a strict YAML subset):
 
-- Top level: `schema_version: 2` and `records:` (a list). A v1 file is refused; `python tools/base/build.py migrate`
+- Top level: `schema_version: 2` and `records:` (a list). A v1 file is refused; `literarthur build migrate`
   upgrades every `records.yaml` to the current version (and rewrites it canonically: comments are lost).
 - Five types: `rate` (reaction `A + B -> C` + rate constant `k`), `gvalue` (species + `g`),
   `beam` (particle, optional `energy`), `amount` (species + `amount`: a mass, concentration or
@@ -272,7 +272,7 @@ docstring of `tools/base/records.py`; stdlib parser, a strict YAML subset):
 
 `records.sqlite` and `records.sql` at the repository root are generated from all the
 `records.yaml` files: never edit them by hand. After changing a `records.yaml`, run
-`python tools/base/build.py db` and commit both files. Tables: `records` (one row per record:
+`literarthur build db` and commit both files. Tables: `records` (one row per record:
 `id`, `paper` = card key, `type`, `num`, `page`, `source` (`main` or `si`), `figure_name` and
 `figure_file` (NULL unless digitised), the type's text field (`reaction`, `species`,
 `particle` or `statement`), `verified_date`, `verified_page`, `note`), `quantities` (the
@@ -283,17 +283,18 @@ collapsed, variants never merged; `full_name` = the `full_name` of its `authors.
 library.bib name "Surname, Given" when the bib author at the same position has the card author's surname, else
 NULL; when two papers give different full names the longest wins, then the alphabetically first; `orcid`,
 `affiliation`, `email` = the `authors.toml` values, else NULL) and `paper_authors` (`paper` = card key, `author`, `position`,
-1-based, card order). Because `build.py db` also reads the cards and library.bib, re-run it after a card's
+1-based, card order). Because `build db` also reads the cards and library.bib, re-run it after a card's
 authors change, after `build.py bib` or after an `authors.toml` change. Rows are sorted by paper, type, number (authors by name,
 paper_authors by paper, position); there are no
 timestamps, so two runs write the same bytes. `records.sql` is a text dump written by an ordered
-writer in `records.py` (the schema, then one INSERT per row) and gives readable diffs. Query
+writer (`crates/core/src/records_db.rs`: the schema, then one INSERT per row) and gives readable diffs. Query
 the database with, for example,
 `sqlite3 records.sqlite "SELECT r.id, q.value, q.unit FROM records r JOIN quantities q ON q.record_id = r.id WHERE r.reaction LIKE '%O2%'"`.
 The papers of an author: `sqlite3 records.sqlite "SELECT p.paper, p.position FROM paper_authors p WHERE p.author = 'Cui J.'"`.
 `check.py` fails when `records.sql` differs from a fresh dump, or when the content of
 `records.sqlite` does (its header bytes depend on the SQLite version, so it is compared through
-the same dump, not byte for byte). It needs Python 3.11 or later (`sqlite3.Connection.serialize`).
+the same dump, not byte for byte); it builds the database it compares with in `records.py`, which
+needs Python 3.11 or later (`sqlite3.Connection.serialize`).
 
 ## Adding papers
 
@@ -364,7 +365,7 @@ one per paper. Format and rules: the `tools/base/authors.py` docstring.
 
 - Agents may add or correct an entry, e.g. an ORCID or e-mail printed on the paper's first page
   (source `manual`). Keep the file's layout (entries sorted by name, fields in the documented
-  order); `authors.dump` writes it. Then run `python tools/base/build.py db`.
+  order); `authors.dump` writes it. Then run `literarthur build db`.
 - `check.py` fails on malformed TOML, an unknown field, a name that is not normalised, an ORCID
   with a wrong form or checksum, an unknown source or a malformed e-mail. An entry no card uses
   is only a warning.

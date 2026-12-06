@@ -134,7 +134,9 @@ fn cases() -> Vec<(String, String)> {
         add(name, uri);
     }
 
-    // tags.toml and authors.toml of fixture-extra (escapes, skipped names, unused entries); the
+    // tags.toml and authors.toml of fixture-extra (escapes, skipped names, unused entries), and
+    // the author rule of papers/.authorrules (an `authors:` list with no closing `]` is a list; a
+    // card's `Lukasz K.` takes no full name from the bib's `Łukasz`, which NFKD does not split); the
     // paper cases above carry the citations (fixture-extra references.md and references.bib).
     add("tags", "/api/tags".into());
     add("authors", "/api/authors".into());

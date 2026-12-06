@@ -267,7 +267,7 @@ def import_points(folder, files, *, page, kind, x_name, x_unit, y_unit, figure_n
     if doc is None:
         doc = {"schema_version": records.SCHEMA_VERSION, "records": []}
     elif doc["schema_version"] != records.SCHEMA_VERSION:
-        raise DigitiseError(f"records.yaml is schema {doc['schema_version']}: run `python tools/base/build.py migrate` first")
+        raise DigitiseError(f"records.yaml is schema {doc['schema_version']}: run `literarthur build migrate` first")
     doc = records.plain_doc(doc)
     numbers = _next_numbers(doc["records"], key)
 

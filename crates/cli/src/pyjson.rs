@@ -168,24 +168,11 @@ fn close(out: &mut String, indent: Option<usize>, depth: usize) {
 
 /// A JSON string as `json.dumps(s, ensure_ascii=False)` writes it.
 pub fn write_str(out: &mut String, s: &str) {
-    out.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            c if c < ' ' => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
+    out.push_str(&literarthur_core::pytext::json_str(s));
 }
 
-/// Python's `repr(float)`.
+/// Python's `repr(float)`, as `json.dumps` writes a float (`NaN`, `Infinity`, `-Infinity` for the
+/// others).
 pub fn py_float(f: f64) -> String {
     if f.is_nan() {
         return "NaN".into();
@@ -193,26 +180,7 @@ pub fn py_float(f: f64) -> String {
     if f.is_infinite() {
         return if f > 0.0 { "Infinity" } else { "-Infinity" }.into();
     }
-    let sci = format!("{:e}", f.abs());
-    let (mant, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
-    let exp: i32 = exp.parse().unwrap_or(0);
-    let digits: String = mant.chars().filter(|c| *c != '.').collect();
-    let sign = if f.is_sign_negative() { "-" } else { "" };
-    if (-4..16).contains(&exp) {
-        if exp >= 0 {
-            let e = exp as usize;
-            if digits.len() <= e + 1 {
-                format!("{sign}{digits}{}.0", "0".repeat(e + 1 - digits.len()))
-            } else {
-                format!("{sign}{}.{}", &digits[..e + 1], &digits[e + 1..])
-            }
-        } else {
-            format!("{sign}0.{}{digits}", "0".repeat((-exp - 1) as usize))
-        }
-    } else {
-        let m = if digits.len() > 1 { format!("{}.{}", &digits[..1], &digits[1..]) } else { digits };
-        format!("{sign}{m}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs())
-    }
+    literarthur_core::pytext::float_repr(f)
 }
 
 impl<'de> Deserialize<'de> for Value {

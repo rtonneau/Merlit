@@ -76,7 +76,7 @@ supports it: mismatch. Do not edit the draft for the suggestion.
    Already `verified` → leave it.
 4. It disagrees with the PDF → set no `verified`, change no value, file an issue
    (below) naming the record.
-5. After the last record, once: `python tools/base/build.py db`.
+5. After the last record, once: `literarthur build db`.
 
 **Each mismatch** gets one open issue, one per mismatch (never one per review):
 

@@ -309,13 +309,25 @@ fn key_warning(key: &str, fm: &frontmatter::Frontmatter) -> Option<String> {
     (!problems.is_empty()).then(|| format!("The key {key} no longer matches the card: {}. The key was not changed.", problems.join("; ")))
 }
 
-/// How the rebuild is run: `<python> <build.py> index|bib ... <root>`.
+/// The `db` step: the code of `literarthur build db` (`literarthur_cli::build::db::run`), which
+/// prints what it did to the writer and returns the command's exit code.
+pub type DbStep = fn(&Path, &mut dyn std::io::Write) -> u8;
+
+/// How the rebuild is run: `<python> <build.py> index|bib ... <root>`; the step `db` is
+/// `literarthur build db`, run in-process (`db`).
 pub struct Builder {
     pub python: String,
     pub script: PathBuf,
+    /// `literarthur_cli::build::db::run`; a test may put a stand-in here.
+    pub db: DbStep,
 }
 
 impl Builder {
+    /// A builder running `script` with `python`, and `literarthur build db` in-process.
+    pub fn new(python: String, script: PathBuf) -> Self {
+        Self { python, script, db: literarthur_cli::build::db::run }
+    }
+
     fn command(&self, script: &Path, root: &Path, args: &[String], root_last: bool) -> Command {
         let mut cmd = Command::new(&self.python);
         cmd.arg(script).args(args);
@@ -332,6 +344,9 @@ impl Builder {
     }
 
     fn run(&self, root: &Path, args: &[String]) -> Result<(), String> {
+        if args == ["db"] {
+            return build_db(self.db, root);
+        }
         let out = self
             .command(&self.script, root, args, true)
             .output()
@@ -373,8 +388,29 @@ impl Builder {
     }
 }
 
-/// Write `files`, then run `build.py index` and `build.py <bib_args>`, then `build.py db` when
-/// `with_db` (the authors tables of records.sql and records.sqlite read the cards and library.bib).
+/// `literarthur build db` on `root`: records.sql and records.sqlite, or what stopped it (then
+/// nothing is written). A panic in it is an Err too, so the caller still puts the files back (as
+/// it did when the step was a Python process that crashed).
+fn build_db(db: DbStep, root: &Path) -> Result<(), String> {
+    let mut out = Vec::new();
+    let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| db(root, &mut out)));
+    let printed = String::from_utf8_lossy(&out);
+    match ran {
+        Ok(0) => Ok(()),
+        Ok(_) => Err(format!("literarthur build db failed: {printed}")),
+        Err(panic) => {
+            let why = panic
+                .downcast_ref::<&str>()
+                .map(|s| s.to_string())
+                .or_else(|| panic.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "no message".into());
+            Err(format!("literarthur build db failed: internal error ({why}). {printed}").trim_end().to_string())
+        }
+    }
+}
+
+/// Write `files`, then run `build.py index` and `build.py <bib_args>`, then `literarthur build db`
+/// when `with_db` (the authors tables of records.sql and records.sqlite read the cards and library.bib).
 /// On any failure every file in `files`, INDEX.md, library.bib, records.sql and records.sqlite are
 /// put back (a file that did not exist is removed).
 /// Nothing is committed. The Err text says so.
@@ -392,7 +428,8 @@ pub fn write_and_rebuild(
     write_and_run(root, builder, files, &steps)
 }
 
-/// Write `files`, then run each of `steps` as `build.py <step...>` in order. On any failure every
+/// Write `files`, then run each of `steps` in order: `build.py <step...>`, or `literarthur build db`
+/// for the step `db`. On any failure every
 /// file in `files`, INDEX.md, library.bib, records.sql and records.sqlite are put back (a file that
 /// did not exist is removed). Nothing is committed. The Err text says so.
 pub fn write_and_run(
@@ -509,6 +546,31 @@ mod tests {
 
     fn t(s: &str) -> Value {
         Value::Text(s.into())
+    }
+
+    /// A `db` step that writes half a records.sql, then panics.
+    fn panicking_db(root: &Path, out: &mut dyn std::io::Write) -> u8 {
+        let _ = writeln!(out, "half way");
+        fs::write(root.join("records.sql"), "half-written").unwrap();
+        panic!("boom");
+    }
+
+    #[test]
+    fn a_panicking_db_step_is_an_error_and_puts_the_files_back() {
+        let root = std::env::temp_dir().join(format!("literarthur-cardmeta-panic-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("records.sql"), "before").unwrap();
+        fs::write(root.join("card.md"), "old").unwrap();
+        let builder = Builder { db: panicking_db, ..Builder::new("python".into(), root.join("build.py")) };
+        let files = [(root.join("card.md"), b"new".to_vec()), (root.join("added.md"), b"x".to_vec())];
+        let err = write_and_run(&root, &builder, &files, &[vec!["db".into()]]).unwrap_err();
+        assert!(err.contains("literarthur build db failed: internal error (boom). half way"), "{err}");
+        assert!(err.ends_with("were put back."), "{err}");
+        assert_eq!(fs::read_to_string(root.join("records.sql")).unwrap(), "before");
+        assert_eq!(fs::read_to_string(root.join("card.md")).unwrap(), "old");
+        assert!(!root.join("added.md").exists() && !root.join("records.sqlite").exists());
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

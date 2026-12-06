@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate INDEX.md, library.bib and the .lite.md texts of the LiterArthur base.
 
-Usage: python tools/base/build.py index|bib|db|migrate [ROOT]
+Usage: python tools/base/build.py index|bib [ROOT]
        python tools/base/build.py bib --card-wins KEY FIELD[,FIELD...] [ROOT]
        python tools/base/build.py lite [--force] (FOLDER | --all) [ROOT]
 
@@ -20,19 +20,6 @@ bib    library.bib, one entry per card, key = card key, sorted by year then key.
        publisher, url, title, year, doi); a field the card leaves empty is
        removed from the entry. The Dashboard's card editor passes the fields
        it changed, so untouched fields (full author names) stay as they are.
-db     records.sqlite and records.sql at the root, from every papers/*/records.yaml
-       (schema in records.py) and the author details of authors.toml (authors.py;
-       orcid, affiliation, email columns, full_name overriding the bib-derived one): rows sorted by paper, type, number, no timestamps,
-       VACUUMed, so two runs write the same bytes. records.sql is a text dump of
-       the database; check.py fails when it, or the content of records.sqlite,
-       differs from a fresh build. An invalid records.yaml writes nothing (exit 1).
-migrate every papers/*/records.yaml older than the current schema is upgraded through
-       the registered steps (records.MIGRATIONS, one per version) and rewritten
-       canonically (records.dump_records): key order fixed, strings double-quoted,
-       and COMMENTS DROPPED, so review the diff. Files already at the current
-       version are left untouched (comments kept). A file that does not parse,
-       is newer than the tools, or does not validate after migrating stops the
-       run before anything is written (exit 1). Run `db` afterwards.
 lite   rebuild papers/<folder>/<folder>.lite.md from assets/ocr.json (the local
        file, else the PDF store copy) through the converter's own pipeline
        (mistral-ocr.py, mdtrim.py), with page markers, then apply the paper's
@@ -52,6 +39,11 @@ lite   rebuild papers/<folder>/<folder>.lite.md from assets/ocr.json (the local
        remove or change the entry in corrections.yaml, then run
        `build.py lite --force <folder>`, and read the printed diff (it must
        show only that correction). Entries that cannot apply still block it.
+
+The records database (records.sql, records.sqlite) and the records.yaml schema
+upgrades are `literarthur build db` and `literarthur build migrate` (crates/cli).
+`records_db` below still builds the database for check.py, which compares the
+committed files with it, until check.py is ported.
 
 corrections.yaml (optional, next to card.md) lists confirmed OCR errors, a YAML
 list of entries with three keys; ocr.json is never touched:
@@ -231,67 +223,6 @@ def records_db(root):
         return records.dump_sql(conn), records.db_bytes(conn), []
     finally:
         conn.close()
-
-
-def db_main(root):
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import records
-    sql, data, errors = records_db(root)
-    if errors:
-        for e in errors:
-            print(f"ERROR {e}")
-        print("not written: fix records.yaml first")
-        return 1
-    write(root / records.DB_SQL_NAME, sql)
-    (root / records.DB_NAME).write_bytes(data)
-    print(f"wrote {records.DB_NAME} and {records.DB_SQL_NAME}")
-    return 0
-
-
-def migrate_main(root, registry=None, target=None):
-    """Upgrade every records.yaml below target (default: the current schema); registry and target
-    default to records.MIGRATIONS and records.SCHEMA_VERSION (tests pass their own)."""
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import records
-    target = records.SCHEMA_VERSION if target is None else target
-    plan, errors = [], []
-    for card in sorted((Path(root) / PAPERS_DIR).glob("*/card.md")):
-        path = card.parent / records.RECORDS_NAME
-        doc, errs = records.load_records(card.parent)
-        if doc is None:
-            continue
-        if errs:
-            errors.extend(errs)
-            continue
-        version = doc["schema_version"]
-        if version is None:
-            errors.append(f"{path}: missing schema_version")
-            continue
-        if version == target:
-            continue
-        try:
-            new, passed = records.migrate_doc(doc, target, registry)
-        except ValueError as e:
-            errors.append(f"{path}: {e}")
-            continue
-        text = records.dump_records(new)
-        if target == records.SCHEMA_VERSION:
-            parsed, errs = records.parse_records(text)
-            key = (parse_frontmatter(card.read_text(encoding="utf-8")) or {}).get("key")
-            errs = errs or records.validate_records(parsed, key)
-            errors.extend(f"{path}: migrated text: {e}" for e in errs)
-        plan.append((path, text, version))
-    if errors:
-        for e in errors:
-            print(f"ERROR {e}")
-        print("nothing migrated")
-        return 1
-    for path, text, version in plan:
-        write(path, text)
-        print(f"migrated {path} (schema {version} -> {target})")
-    if not plan:
-        print("nothing to migrate")
-    return 0
 
 
 # ---- BibTeX reading -------------------------------------------------------
@@ -775,7 +706,7 @@ def lite_main(args):
 
 
 def main(argv):
-    if len(argv) < 2 or argv[1] not in ("index", "bib", "db", "migrate", "lite"):
+    if len(argv) < 2 or argv[1] not in ("index", "bib", "lite"):
         print(__doc__)
         return 2
     if argv[1] == "lite":
@@ -788,10 +719,6 @@ def main(argv):
         card_wins = (argv[3], [f.strip() for f in argv[4].split(",") if f.strip()])
         argv = argv[:2] + argv[5:]
     root = Path(argv[2]) if len(argv) > 2 else REPO_ROOT
-    if argv[1] == "db":
-        return db_main(root)
-    if argv[1] == "migrate":
-        return migrate_main(root)
     if argv[1] == "index":
         write(root / INDEX_NAME, index_text(root))
     else:

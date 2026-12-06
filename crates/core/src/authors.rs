@@ -1,5 +1,6 @@
-//! Authors of the base, from the cards and `library.bib`, by the same rule as the `authors`
-//! table of records.sqlite (`tools/base/build.py`: `card_authors`, and `records.build_db`):
+//! Authors of the base, from the cards and `library.bib`, by the rule of the `authors` table of
+//! records.sqlite: [`card_authors`] feeds `literarthur build db` (it ports build.py `card_authors`,
+//! which `records.build_db` read, exactly):
 //!
 //! - a name is the card's "Surname I." form, trimmed and with inner whitespace collapsed;
 //!   variants are never merged;
@@ -15,61 +16,43 @@
 //! Entry points: [`list`] (every Author entry) and [`load`] (authors.toml).
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::OnceLock;
 
+use regex::Regex;
 use serde::Serialize;
+use unicode_normalization::char::is_combining_mark;
+use unicode_normalization::UnicodeNormalization;
 
 use crate::frontmatter::{self, Value};
+use crate::pytext;
 use crate::source::FileSource;
 
-/// A card author as the database stores it: trimmed, inner whitespace collapsed.
+/// A card author as the database stores it: trimmed, inner whitespace collapsed (build.py
+/// `normalise_author`: `" ".join(name.split())`).
 pub fn normalise(name: &str) -> String {
-    name.split_whitespace().collect::<Vec<_>>().join(" ")
+    pytext::split(name).collect::<Vec<_>>().join(" ")
 }
 
-/// Diacritics removed from the letters the base is likely to meet (what NFKD + dropping the
-/// combining marks gives in Python).
-const BASES: [(&str, &str); 22] = [
-    ("àáâãäåāăąǎ", "a"),
-    ("çćĉċč", "c"),
-    ("ďđ", "d"),
-    ("èéêëēĕėęě", "e"),
-    ("ĝğġģ", "g"),
-    ("ĥħ", "h"),
-    ("ìíîïĩīĭįıǐ", "i"),
-    ("ĵ", "j"),
-    ("ķ", "k"),
-    ("ĺļľŀł", "l"),
-    ("ñńņňŉ", "n"),
-    ("òóôõöøōŏőǒ", "o"),
-    ("ŕŗř", "r"),
-    ("śŝşš", "s"),
-    ("ţťŧ", "t"),
-    ("ùúûüũūŭůűųǔ", "u"),
-    ("ŵ", "w"),
-    ("ýÿŷ", "y"),
-    ("źżž", "z"),
-    ("ß", "ss"),
-    ("æ", "ae"),
-    ("œ", "oe"),
-];
-
-fn fold_char(c: char, out: &mut String) {
-    for l in c.to_lowercase() {
-        match BASES.iter().find(|(set, _)| set.contains(l)) {
-            Some((_, base)) => out.push_str(base),
-            None if l.is_alphanumeric() => out.push(l),
-            None => {}
-        }
+/// Python's `str.casefold()` of one character, where it differs from `to_lowercase` on
+/// NFKD-normalised text.
+fn casefold(c: char, out: &mut Vec<char>) {
+    match c {
+        '\u{df}' | '\u{1e9e}' => out.extend(['s', 's']),
+        '\u{3c2}' => out.push('\u{3c3}'),
+        '\u{345}' => out.push('\u{3b9}'),
+        c => out.extend(c.to_lowercase()),
     }
 }
 
-/// Surname for comparing: diacritics, case, braces, spaces and punctuation ignored.
+/// Surname for comparing: diacritics, case, braces, spaces and punctuation ignored. build.py
+/// `_fold`: NFKD, casefold, then the alphanumeric characters only (a combining mark is not one,
+/// so `Müller` folds to `muller`, while `Ø` and `ł`, which NFKD does not split, stay letters).
 fn fold(text: &str) -> String {
-    let mut out = String::new();
-    for c in text.chars() {
-        fold_char(c, &mut out);
+    let mut chars = Vec::new();
+    for c in text.nfkd() {
+        casefold(c, &mut chars);
     }
-    out
+    chars.into_iter().filter(|c| c.is_alphanumeric() && !is_combining_mark(*c)).collect()
 }
 
 /// `J.`, `J`, `J.-P.`, `J-P`, `JP.`-style tokens: one letter (with an optional dot and an
@@ -100,30 +83,25 @@ fn is_initials(token: &str) -> bool {
 
 /// 'da Silva G.' -> 'da Silva': the card name without its trailing initials.
 fn card_surname(name: &str) -> String {
-    let mut parts: Vec<&str> = name.split_whitespace().collect();
+    let mut parts: Vec<&str> = pytext::split(name).collect();
     while parts.len() > 1 && is_initials(parts[parts.len() - 1]) {
         parts.pop();
     }
     parts.join(" ")
 }
 
-/// [(surname, 'Surname, Given' as in the bib)] of a bib author value, delimiters and braces removed.
+/// [(surname, 'Surname, Given' as in the bib)] of a bib author value, delimiters and braces removed
+/// (build.py `bib_authors`: one leading `{` or `"` and one trailing `}` or `"` dropped, split on
+/// `\s+and\s+`, then braces removed and white space collapsed; `others` and empty names skipped).
 fn bib_authors(raw: &str) -> Vec<(String, String)> {
-    let v = raw.trim();
+    static AND: OnceLock<Regex> = OnceLock::new();
+    let and = AND.get_or_init(|| Regex::new(r"\s+and\s+").expect("a valid regex"));
+    let v = pytext::strip(raw);
     let v = v.strip_prefix(['{', '"']).unwrap_or(v);
     let v = v.strip_suffix(['}', '"']).unwrap_or(v);
-    let mut parts: Vec<Vec<&str>> = vec![vec![]];
-    for w in v.split_whitespace() {
-        if w == "and" {
-            parts.push(vec![]);
-        } else {
-            parts.last_mut().unwrap().push(w);
-        }
-    }
     let mut out = vec![];
-    for words in parts {
-        let part = words.join(" ").replace(['{', '}'], "");
-        let part = normalise(&part);
+    for part in and.split(v) {
+        let part = normalise(&part.replace(['{', '}'], ""));
         if part.is_empty() || part == "others" {
             continue;
         }
@@ -140,11 +118,13 @@ fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-/// `{ bib key -> raw author value }` of a BibTeX text (only the `author` field is kept).
-fn bib_author_fields(text: &str) -> HashMap<String, String> {
+/// `{ bib key -> raw author value }` of a BibTeX text, as build.py `parse_bib` reads it (only the
+/// `author` field is kept; None for an entry without one, so a later entry with the same key
+/// replaces an earlier one).
+fn bib_author_fields(text: &str) -> HashMap<String, Option<String>> {
     let s: Vec<char> = text.chars().collect();
     let skip_ws = |mut i: usize| {
-        while i < s.len() && s[i].is_whitespace() {
+        while i < s.len() && pytext::is_space(s[i]) {
             i += 1;
         }
         i
@@ -243,9 +223,7 @@ fn bib_author_fields(text: &str) -> HashMap<String, String> {
                 author = Some(raw);
             }
         }
-        if let Some(a) = author {
-            entries.insert(key, a);
-        }
+        entries.insert(key, author);
         // A text that ends inside an entry leaves `i` past the end: clamp it so `s[pos..]` stays in bounds.
         pos = i.min(s.len()).max(at + 1);
     }
@@ -266,14 +244,17 @@ pub fn card_authors(src: &dyn FileSource) -> Vec<CardAuthors> {
         let Ok(doc) = src.read_text(&format!("papers/{folder}/card.md")) else {
             continue;
         };
-        let (fm, _) = frontmatter::parse(&doc);
-        let Some(Value::Text(key)) = fm.get("key") else {
+        // check.py's reading of a card (`Path.read_text` turns CR LF and a lone CR into LF)
+        let Some(fm) = frontmatter::parse_check(&pytext::universal_newlines(&doc)) else {
+            continue;
+        };
+        let Some(Value::Text(key)) = fm.get("key").filter(|k| !matches!(k, Value::Text(t) if t.is_empty())) else {
             continue;
         };
         let Some(Value::List(names)) = fm.get("authors") else {
             continue;
         };
-        let from_bib = bib.get(key).map(|a| bib_authors(a)).unwrap_or_default();
+        let from_bib = bib.get(key).and_then(|a| a.as_deref()).map(bib_authors).unwrap_or_default();
         let row = names
             .iter()
             .enumerate()
@@ -440,11 +421,13 @@ pub fn parse(text: &str) -> Result<BTreeMap<String, Entry>, String> {
     let mut out = BTreeMap::new();
     for (name, value) in doc {
         let table = value.as_table().ok_or_else(|| format!("'{name}' must be a table (write [\"{name}\"])"))?;
+        let mut unknown: Vec<&str> = table.keys().map(String::as_str).filter(|f| !FIELDS.contains(f)).collect();
+        unknown.sort_unstable();
+        if !unknown.is_empty() {
+            return Err(format!("'{name}': unknown field(s) {} (allowed: {})", unknown.join(", "), FIELDS.join(", ")));
+        }
         let mut entry = Entry::default();
         for (field, v) in table {
-            if !FIELDS.contains(&field.as_str()) {
-                return Err(format!("'{name}': unknown field {field} (allowed: {})", FIELDS.join(", ")));
-            }
             let text = v.as_str().ok_or_else(|| format!("'{name}': {field} must be a string"))?;
             entry.set(field, text.to_string());
         }
@@ -473,7 +456,7 @@ mod tests {
         // a complete entry before the truncated one is still read
         let got = bib_author_fields("@a{k1, author = {Doe, J.}}
 @a{k2, title={");
-        assert_eq!(got.get("k1").map(String::as_str), Some("{Doe, J.}"));
+        assert_eq!(got.get("k1").cloned().flatten().as_deref(), Some("{Doe, J.}"));
     }
 
     #[test]
@@ -500,10 +483,34 @@ mod tests {
             assert!(!is_initials(bad), "{bad}");
         }
         assert_eq!(card_surname("J."), "J.");
-        assert_eq!(fold("Ünal-Øster {ß}"), "unalosterss");
         let got = bib_authors("{Smith, John and {de la Cruz}, Ana and Jane Doe and others}");
         let want = [("Smith", "Smith, John"), ("de la Cruz", "de la Cruz, Ana"), ("Doe", "Jane Doe")];
         assert_eq!(got, want.map(|(a, b)| (a.to_string(), b.to_string())));
+    }
+
+    /// The values build.py's `_fold` and `bib_authors` give (Python 3.14).
+    #[test]
+    fn folding_and_bib_names_are_build_pys() {
+        for (text, want) in [
+            ("Ünal-Øster {ß}", "unaløsterss"), // NFKD does not split Ø
+            ("Müller-Ñandú", "mullernandu"),
+            ("Łukasz", "łukasz"),
+            ("ǅemal", "dzemal"),
+            ("\u{1f60}\u{345}", "ωι"),
+            ("ΣΑΣ ς", "σασσ"),
+            ("Æsir", "æsir"),
+            ("ﬁ", "fi"),
+            ("Ⓐb²", "ab2"),
+        ] {
+            assert_eq!(fold(text), want, "{text}");
+        }
+        let pairs = |v: &[(&str, &str)]| v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+        assert_eq!(bib_authors("{A and and B and}"), pairs(&[("A", "A"), ("and", "and B and")]));
+        assert_eq!(bib_authors("and X"), pairs(&[("X", "and X")]));
+        assert_eq!(bib_authors("\"Doe, J. and  Roe,   R.\""), pairs(&[("Doe", "Doe, J."), ("Roe", "Roe, R.")]));
+        // a later entry with the key replaces an earlier one, also when it has no author
+        let got = bib_author_fields("@a{k, author = {Doe, J.}}\n@a{k, title = {T}}\n");
+        assert_eq!(got.get("k"), Some(&None));
     }
 
     #[test]

@@ -1,9 +1,12 @@
 //! The file-system and network side of the `literarthur` command: machine settings, issue files,
-//! the git hook, and the outside services (the OS keyring for API keys, Crossref, OpenAlex; HTTP in
+//! the git hook, the generated files (`build`: the records database and the records.yaml
+//! migration; the database is built with a bundled SQLite), the disk reader of the core's files
+//! (`source`), and the outside services (the OS keyring for API keys, Crossref, OpenAlex; HTTP in
 //! `net`). The Dashboard server links this library, so the settings are parsed and the services
 //! asked in one place. The core (`literarthur-core`) stays pure and never comes here.
 
 pub mod apikeys;
+pub mod build;
 pub mod crossref;
 pub mod dedup;
 pub mod flatten;
@@ -15,6 +18,7 @@ pub mod page;
 pub mod pyjson;
 pub mod review;
 pub mod settings;
+pub mod source;
 
 use std::path::{Path, PathBuf};
 

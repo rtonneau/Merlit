@@ -145,7 +145,7 @@ CROSSREF_DOMAINS = ("api.crossref.org", "crossref.org")
 CROSSREF_CLI = "literarthur crossref"
 CROSSREF_RULES = tuple(f"Bash({CROSSREF_CLI} {cmd} *)" for cmd in ("work", "search", "bibtex"))
 FOLDER_RE = re.compile(r"[A-Za-z0-9_.\-]+")
-DB_FILES = ("records.sql", "records.sqlite")  # generated from the records.yaml files (build.py db)
+DB_FILES = ("records.sql", "records.sqlite")  # generated from the records.yaml files (literarthur build db)
 
 
 class Task:
@@ -258,18 +258,17 @@ def restore_generated(wt):
 
 def regenerate(wt):
     """Rewrite INDEX.md and library.bib of the worktree from its cards, and records.sql and records.sqlite
-    from its records.yaml files (as `build.py db` does) once the base has any; a records.yaml that does not
-    validate leaves the database alone, check.py reports it."""
+    from its records.yaml files (`literarthur build db`) once the base has any; a records.yaml that does not
+    validate leaves the database alone (the command writes nothing, exit 1), check.py reports it."""
     import build
-    import records
     wt = Path(wt)
     build.write(wt / build.INDEX_NAME, build.index_text(wt))
     build.write(wt / build.BIB_NAME, build.bib_text(wt))
-    if any(wt.glob(f"{PAPERS_DIR}/*/{records.RECORDS_NAME}")) or any((wt / n).is_file() for n in DB_FILES):
-        sql, data, errors = build.records_db(wt)
-        if not errors:
-            build.write(wt / records.DB_SQL_NAME, sql)
-            (wt / records.DB_NAME).write_bytes(data)
+    if any(wt.glob(f"{PAPERS_DIR}/*/records.yaml")) or any((wt / n).is_file() for n in DB_FILES):
+        r = subprocess.run([literarthur_bin(), "--root", str(wt), "build", "db"], capture_output=True)
+        if r.returncode not in (0, 1):
+            out = (r.stdout + r.stderr).decode("utf-8", "replace").strip()
+            raise RuntimeError(f"literarthur build db failed (exit {r.returncode}): {out}")
 
 
 # ---- agent (small and replaceable) -------------------------------------------
@@ -797,9 +796,10 @@ def current_status(root, name):
 
 
 def git_operation(root, args, cont, abort):
-    """Run a git command that may stop on conflicts. A conflict limited to INDEX.md and library.bib is
-    resolved by taking our side and regenerating both from the cards; then `cont` carries on. Any other
-    conflict or failure runs `abort` (which restores the checkout) and raises UserError."""
+    """Run a git command that may stop on conflicts. A conflict limited to the generated files (INDEX.md,
+    library.bib, the records database) is resolved by taking our side and regenerating them; then `cont`
+    carries on. Any other conflict or failure, the regeneration's included, runs `abort` (which restores
+    the checkout) and raises UserError."""
     r = git(root, *args, check=False)
     while r.returncode != 0:
         conflicted = git(root, "diff", "--name-only", "-z", "--diff-filter=U", check=False).stdout.split("\0")
@@ -810,25 +810,31 @@ def git_operation(root, args, cont, abort):
             raise UserError(f"git {args[0]} aborted, the checkout is as it was: "
                             + (f"conflicts in {', '.join(other[:5])}" if other else one_line(r.stderr or r.stdout)))
         git(root, "checkout", "--ours", "--", *conflicted)
-        regenerate(root)
+        try:
+            regenerate(root)
+        except (RuntimeError, OSError) as e:  # no literarthur command, or `build db` crashed
+            git(root, *abort, check=False)
+            raise UserError(f"git {args[0]} aborted, the checkout is as it was: "
+                            f"could not regenerate {', '.join(conflicted[:5])}: {one_line(e, 200)}") from None
         git(root, "add", "--", *generated_files(root))
         r = git(root, "-c", "core.editor=true", *cont, check=False)
 
 
 def commit_status(root, names, status, message, regen=False):
-    """Set `status` in the task files of `names` (with `regen`, also regenerate INDEX.md and library.bib,
-    in case the merge left them stale) and commit. When the commit fails (the pre-commit hook), the files
-    go back to HEAD and UserError is raised."""
+    """Set `status` in the task files of `names` (with `regen`, also regenerate the generated files, in
+    case the merge left them stale) and commit. When the regeneration or the commit fails (the pre-commit
+    hook), the files go back to HEAD and UserError is raised."""
     for name in names:
         set_status(Path(root) / TASKS_DIR / f"{name}.md", status)
     paths = [f"{TASKS_DIR}/{n}.md" for n in names]
-    if regen:
-        regenerate(root)
-        paths += generated_files(root)
     try:
+        if regen:
+            paths += generated_files(root)
+            regenerate(root)
+            paths += [n for n in generated_files(root) if n not in paths]  # a database it created
         git(root, "add", "--", *paths)
         git(root, "commit", "-q", "-m", message)
-    except RuntimeError as e:
+    except (RuntimeError, OSError) as e:
         git(root, "reset", "-q", "HEAD", "--", *paths, check=False)
         git(root, "checkout", "--", *paths, check=False)
         raise UserError(f"could not commit the {status} status, files restored: {one_line(e, 200)}") from None
@@ -1099,7 +1105,7 @@ Follow `{INGEST_SKILL}` (and AGENTS.md), with these changes because you run unat
   `assets/ocr.json` where they are (both gitignored); the user moves them to the store after accepting the batch.
 - Step 6: write `card.md`. Use only the tags of the AGENTS.md list and never edit AGENTS.md: when the paper needs a
   tag the list lacks, file an issue. When the Primary tag (the first tag) is genuinely doubtful, file an issue instead of asking.
-- Step 7 (records): write `records.yaml` as the skill says, unverified. Do not run `build.py db`: you may not, and the
+- Step 7 (records): write `records.yaml` as the skill says, unverified. Do not run `literarthur build db`: you may not, and the
   launcher rebuilds `records.sql` and `records.sqlite` itself.
 - Step 8: run `python tools/base/build.py index` and `python tools/base/build.py bib`, then `python tools/base/check.py --new`
   until it prints OK. It checks only the paper folder you added, so a failure elsewhere in the base is not yours to fix.
@@ -1325,7 +1331,7 @@ def records_body(folder, key, question, page):
             "only interactively, after a PDF check. When the OCR of a value looks garbled, leave that record out and file an issue "
             "(`issues/README.md`).\n"
             f"- Write only `{PAPERS_DIR}/{folder}/records.yaml`. The launcher rebuilds `records.sql` and "
-            "`records.sqlite`; do not run `build.py db`.\n"
+            "`records.sqlite`; do not run `literarthur build db`.\n"
             f"- Run `python tools/base/records.py {PAPERS_DIR}/{folder}/records.yaml` and `{done}` until both are "
             "clean. When the paper holds nothing for the question, write `schema_version: 2` and `records: []`.\n")
 

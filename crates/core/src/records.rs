@@ -1,16 +1,120 @@
-//! Read a paper's `records.yaml` (schema v2): the strict YAML subset of `tools/base/records.py`.
+//! A paper's `records.yaml` (schema v2): the numbers the paper reports, as structured records,
+//! each anchored to a PDF page. This module is the spec, and ports `tools/base/records.py`: the
+//! strict YAML subset ([`parse`]), the schema checks ([`validate`]), the canonical writer
+//! ([`dump`]) and the schema migrations ([`migrate`]). It is pure: the database files built from
+//! the records (`records.sql`, `records.sqlite`) are [`crate::records_db`] plus
+//! `literarthur build db`, and the commands that read and write files live in the CLI.
 //!
-//! Read-only and pure: [`parse`] takes the text and returns the [`Doc`] it could read plus the
-//! `line N: ...` parse errors (the same texts as `records.parse_records`; a field that fails to
-//! parse is left out of its record). [`Doc::find`] looks a record up by its ID. This module only
-//! parses; the schema checks (types, required fields, ID shape, pages) are the validator's job.
+//! Layout of a file (comments with `#`, blank lines are free):
 //!
-//! The subset: top-level `schema_version: <int>` and `records:` (a list of `- ` items, or `[]`);
-//! every record is a `- ` item whose `key: value` lines follow at any deeper indent; a value is a
-//! number, a plain, 'single-quoted' or "double-quoted" string, or a one-level flow map
-//! `{value: 2, unit: Gy}` of those. Comments (`#`) and blank lines are free.
+//! ```yaml
+//! schema_version: 2
+//! records:
+//!   - id: Chappuis_2024#rate-1
+//!     type: rate
+//!     page: 5                                  # PDF page index, as in <!-- page N -->
+//!     source: main                             # optional: main (default) | si
+//!     reaction: "e-aq + O2 -> O2.-"
+//!     k: {value: 1.9e10, unit: "M-1 s-1"}
+//!     o2: {value: 21, unit: "%"}               # optional condition
+//!     verified: {date: 2026-11-24, page: 5}    # optional
+//!     note: "measured at 25 C"                 # optional
+//! ```
+//!
+//! `records: []` is a valid empty list. Every record is one `- ` item whose `key: value` lines
+//! follow at any deeper indent; nothing nests deeper than one flow map, `{value: 2, unit: Gy}`.
+//! A value is a number, a plain, 'single-quoted' or "double-quoted" string, or a one-level flow
+//! map of those. In double quotes a backslash starts an escape (`"\n"`, `"\u00b5"`), so write
+//! backslashes and LaTeX in single quotes, where a quote is doubled (`''`). Quote any text that
+//! starts with one of ``|>[{&*!%@`` or a backtick, holds `: ` or ` #`, or would read as a number (a
+//! unit "1"). Anything else (block maps, anchors, multi-line strings, tabs) is an error with its
+//! line number.
+//!
+//! # Schema v2
+//!
+//! v1 files are refused: run `literarthur build migrate`. Top level: `schema_version: 2`
+//! (required, an integer) and `records:` (required, a list).
+//!
+//! Common fields of a record:
+//!
+//! - `id`, required: `<Key>#<type>-<N>`. Key is the card key of the paper, type one of the five
+//!   types, N a positive integer without leading zeros (`Chappuis_2024#rate-3`). N counts per
+//!   paper and per type. An ID is never reused: a retired record keeps its number and a new
+//!   record takes the next one, because syntheses and other papers cite IDs. (The check sees only
+//!   the current file, so it cannot enforce this; it only rejects a duplicate ID inside one file.)
+//! - `type`, required: `rate | gvalue | beam | amount | finding`. Must match the type inside the id.
+//! - `page`, required: PDF page index (integer >= 1, as in the page markers) that holds the value;
+//!   the base check requires a `<!-- page N -->` marker with that N in the `.lite.md` (in the SI
+//!   text when `source` is `si`).
+//! - `source`, optional: `main` (default: the paper's main PDF) or `si` (the paper's supplement,
+//!   whose page markers `page` and `verified.page` then refer to).
+//! - `figure`, optional: `{name: "Fig. 35", file: "fig-35.json"}`: the record is one point read
+//!   off a curve of that figure (digitised). `name` is non-empty text, `file` the name of a `.json`
+//!   or `.csv` file (no directory part) in the paper's `digitised/` folder. This module validates
+//!   only the shape; the base check also reads the file. Put the x value of the point in a
+//!   condition (`dose`, `time`, `dpp`, ...) and the read-off uncertainty in `note`.
+//! - `verified`, optional: `{date: YYYY-MM-DD, page: N}`: checked against the PDF on that date, on
+//!   PDF page N (also a marker page). Absent = unverified OCR extraction.
+//! - `note`, optional: free text (a string), e.g. what a qualifier or range in the paper was.
+//!
+//! A quantity is `{value: <number>, unit: <string>}`, in the paper's own units: no conversion, no
+//! qualifier in `value` (put "<" or a range in `note`). A dimensionless unit is written "" for a
+//! ratio and pH for pH. Value and unit are both required.
+//!
+//! Fields per type (X = required, o = optional; all quantities are `{value, unit}`):
+//!
+//! | type    |   | field     | what |
+//! |---------|---|-----------|------|
+//! | rate    | X | reaction  | string `A + B -> C`: species separated by " + ", one " -> ", at least one species on each side (a coefficient stays in the species text: `2 OH -> H2O2`) |
+//! |         | X | k         | quantity: the rate constant, e.g. `{value: 1.9e10, unit: "M-1 s-1"}` |
+//! | gvalue  | X | species   | string: the species the yield is of |
+//! |         | X | g         | quantity: the G-value, e.g. `{value: 2.7, unit: "molecules/100 eV"}` |
+//! | beam    | X | particle  | string, e.g. electron, proton |
+//! |         | o | energy    | quantity |
+//! | amount  | X | species   | string: the compound or species measured |
+//! |         | X | amount    | quantity: how much of it, a mass, concentration or fraction in the paper's unit ("ng", "mg/L", "M", "%"), e.g. a point of a decay curve |
+//! | finding | X | statement | string: the paper's claim, one sentence |
+//!
+//! Conditions, optional on every type, each a quantity (no other key is accepted): `dose`,
+//! `dose_rate`, `dpp`, `pulse_length`, `frequency`, `o2`, `ph`, `temperature`, `time`. `dpp` is
+//! the dose per pulse, `frequency` the repetition frequency, `time` the time after the pulse or
+//! after the start of irradiation at which the value holds.
 
-use crate::pytext::{head, is_space, lstrip, rstrip, splitlines, strip};
+use std::collections::{BTreeSet, HashMap};
+use std::sync::OnceLock;
+
+use regex::Regex;
+
+use crate::pytext::{float_repr, head, is_space, json_str, lstrip, repr_str, rstrip, splitlines, strip};
+
+/// The schema version this module reads and writes.
+pub const SCHEMA_VERSION: i64 = 2;
+/// A paper's records file, next to its card.md.
+pub const RECORDS_NAME: &str = "records.yaml";
+pub const TYPES: [&str; 5] = ["rate", "gvalue", "beam", "amount", "finding"];
+pub const CONDITIONS: [&str; 9] = ["dose", "dose_rate", "dpp", "pulse_length", "frequency", "o2", "ph", "temperature", "time"];
+pub const SOURCES: [&str; 2] = ["main", "si"];
+pub const FIGURE_KEYS: [&str; 2] = ["name", "file"];
+pub const COMMON_KEYS: [&str; 7] = ["id", "type", "page", "source", "figure", "verified", "note"];
+const STRING_KEYS: [&str; 5] = ["reaction", "species", "particle", "statement", "note"];
+/// The quantities of a record that are not conditions (the `quantities` table of the database).
+pub const MEASURES: [&str; 4] = ["k", "g", "energy", "amount"];
+
+/// (required keys, optional keys besides the conditions and the common keys) of a type.
+pub fn fields(kind: &str) -> Option<(&'static [&'static str], &'static [&'static str])> {
+    Some(match kind {
+        "rate" => (&["reaction", "k"], &[]),
+        "gvalue" => (&["species", "g"], &[]),
+        "beam" => (&["particle"], &["energy"]),
+        "amount" => (&["species", "amount"], &[]),
+        "finding" => (&["statement"], &[]),
+        _ => return None,
+    })
+}
+
+fn is_quantity_key(k: &str) -> bool {
+    MEASURES.contains(&k) || CONDITIONS.contains(&k)
+}
 
 /// A parsed scalar. An integer keeps its (normalised) digits, so a long one loses nothing.
 #[derive(Debug, Clone, PartialEq)]
@@ -520,6 +624,462 @@ pub fn parse(text: &str) -> (Doc, Vec<String>) {
     (doc, errors)
 }
 
+// ---- the schema checks (records.py `validate_records`) ----
+
+/// Python's `$` at the end of a pattern also matches before a final `\n`: the text a `^...\z`
+/// pattern is tried on (none of these patterns can match a `\n` themselves).
+fn py_end(s: &str) -> &str {
+    s.strip_suffix('\n').unwrap_or(s)
+}
+
+/// `^([^#\s]+)#([a-z]+)-([1-9]\d*)$` (Python's `\s` also holds U+001C..U+001F).
+fn id_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^([^#\s\x1c-\x1f]+)#([a-z]+)-([1-9]\d*)\z").expect("a valid regex"))
+}
+
+fn date_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^\d{4}-\d{2}-\d{2}\z").expect("a valid regex"))
+}
+
+/// `<Key>#<type>-<N>`: the key, the type and the number (its digits) of a record ID; None when the
+/// ID does not have that shape (N a positive integer without leading zeros).
+pub fn split_id(id: &str) -> Option<(&str, &str, &str)> {
+    let c = id_re().captures(py_end(id))?;
+    Some((c.get(1)?.as_str(), c.get(2)?.as_str(), c.get(3)?.as_str()))
+}
+
+/// Text shaped as a date `YYYY-MM-DD` (records.py `DATE_RE`; the writer leaves it unquoted).
+fn date_shaped(s: &str) -> bool {
+    date_re().is_match(py_end(s))
+}
+
+/// `datetime.date.fromisoformat` of a text: true for a real date written `YYYY-MM-DD` in ASCII
+/// digits, year 1 or later.
+fn real_date(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+        return false;
+    }
+    let num = |r: std::ops::Range<usize>| -> Option<u32> {
+        let t = &s[r];
+        if t.bytes().all(|c| c.is_ascii_digit()) {
+            t.parse().ok()
+        } else {
+            None
+        }
+    };
+    let (Some(y), Some(m), Some(d)) = (num(0..4), num(5..7), num(8..10)) else {
+        return false;
+    };
+    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    let days = match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    y >= 1 && (1..=days).contains(&d)
+}
+
+/// `str(x)` of a scalar in a message: the text itself, the integer, `repr(float)`.
+fn scalar_str(s: &Scalar) -> String {
+    match s {
+        Scalar::Int(d) => d.clone(),
+        Scalar::Float(f) => float_repr(*f),
+        Scalar::Text(t) => t.clone(),
+    }
+}
+
+/// `str(x)` of a value in a message; a flow map prints as a Python dict.
+fn py_str(v: &Value) -> String {
+    match v {
+        Value::Scalar(s) => scalar_str(s),
+        Value::Map(m) => {
+            let items: Vec<String> = m
+                .iter()
+                .map(|(k, x)| {
+                    let x = match x {
+                        Scalar::Text(t) => repr_str(t),
+                        other => scalar_str(other),
+                    };
+                    format!("{}: {x}", repr_str(k))
+                })
+                .collect();
+            format!("{{{}}}", items.join(", "))
+        }
+    }
+}
+
+fn quantity_error(v: &Value) -> Option<String> {
+    let Value::Map(m) = v else {
+        return Some("must be a quantity {value: <number>, unit: <text>}".into());
+    };
+    let mut extra: Vec<&str> = m.iter().map(|(k, _)| k.as_str()).filter(|k| *k != "value" && *k != "unit").collect();
+    extra.sort_unstable();
+    if let Some(k) = extra.first() {
+        return Some(format!("unknown quantity key '{k}' (want value, unit)"));
+    }
+    let (Some(value), Some(unit)) = (v.entry("value"), v.entry("unit")) else {
+        return Some("a quantity needs both value and unit".into());
+    };
+    match value {
+        Scalar::Text(_) => return Some("value must be a number (put a qualifier or a range in note)".into()),
+        Scalar::Float(f) if !f.is_finite() => return Some("value must be finite".into()),
+        _ => {}
+    }
+    if !matches!(unit, Scalar::Text(_)) {
+        return Some("unit must be text (quote it, e.g. unit: \"1\"; write \"\" for a ratio)".into());
+    }
+    None
+}
+
+/// `^\S(.*\S)?$`: one species, no white space at its ends (`.` stops at a line break).
+fn species_shaped(s: &str) -> bool {
+    let c = py_end(s);
+    !c.is_empty() && !c.contains('\n') && !c.starts_with(is_space) && !c.ends_with(is_space)
+}
+
+fn reaction_error(s: &str) -> Option<&'static str> {
+    if s.matches(" -> ").count() != 1 {
+        return Some("reaction must be 'A + B -> C' (exactly one ' -> ')");
+    }
+    for side in s.split(" -> ") {
+        for species in side.split(" + ") {
+            if !species_shaped(species) || crate::pytext::split(species).any(|w| w == "+") {
+                return Some("reaction must be 'A + B -> C' (species joined by ' + ', at least one on each side)");
+            }
+        }
+    }
+    None
+}
+
+/// The page markers a record's pages must be among (None: not checked), and the name of that text.
+#[derive(Clone, Copy)]
+struct Markers<'a> {
+    pages: Option<&'a BTreeSet<i64>>,
+    text: &'static str,
+}
+
+fn page_error(value: Option<&Scalar>, what: &str, markers: Markers<'_>) -> Option<String> {
+    let Some(Scalar::Int(d)) = value.filter(|v| matches!(v, Scalar::Int(d) if !d.starts_with('-') && d != "0")) else {
+        return Some(format!("{what} must be a PDF page index, an integer >= 1"));
+    };
+    let pages = markers.pages?;
+    if d.parse::<i64>().is_ok_and(|n| pages.contains(&n)) {
+        return None;
+    }
+    Some(format!("{what} {d} has no '<!-- page {d} -->' marker in the {}", markers.text))
+}
+
+fn figure_error(v: &Value) -> Option<&'static str> {
+    let shape = matches!(v, Value::Map(m) if m.len() == FIGURE_KEYS.len() && FIGURE_KEYS.iter().all(|k| v.entry(k).is_some()));
+    if !shape {
+        return Some("figure must be {name: \"Fig. 35\", file: \"fig-35.json\"}");
+    }
+    if !matches!(v.entry("name"), Some(Scalar::Text(n)) if !strip(n).is_empty()) {
+        return Some("figure name must be non-empty text");
+    }
+    let file_ok = matches!(v.entry("file"), Some(Scalar::Text(f))
+        if (f.ends_with(".json") || f.ends_with(".csv")) && !f.starts_with('.') && !f.contains(['/', '\\']));
+    if !file_ok {
+        return Some("figure file must be the name of a .json or .csv file in digitised/ (no directory part)");
+    }
+    None
+}
+
+/// The checks of one record; `seen` holds the IDs of the records before it, with their lines.
+fn record_errors(rec: &Record, key: Option<&str>, markers: (Markers<'_>, Markers<'_>), seen: &mut HashMap<String, usize>) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut err = |k: &str, message: String| out.push(format!("line {}: {message}", rec.line_of(k).unwrap_or(rec.line)));
+    let types = TYPES.join(", ");
+    let mut kind = None;
+    match rec.get("type") {
+        None => err("type", format!("missing 'type' (want {types})")),
+        Some(v) => match v.as_text().filter(|t| TYPES.contains(t)) {
+            Some(t) => kind = Some(t),
+            None => err("type", format!("unknown type '{}' (want {types})", py_str(v))),
+        },
+    }
+    match rec.get("id") {
+        None => err("id", "missing 'id' (want <Key>#<type>-<N>)".into()),
+        Some(v) => match v.as_text().and_then(|t| split_id(t).map(|parts| (t, parts))) {
+            None => err("id", format!("bad id '{}' (want <Key>#<type>-<N>, N a positive integer without leading zeros)", py_str(v))),
+            Some((ident, (id_key, id_type, _))) => {
+                if let Some(k) = key.filter(|k| *k != id_key) {
+                    err("id", format!("id '{ident}' does not start with the card key '{k}'"));
+                }
+                if let Some(kd) = kind.filter(|kd| *kd != id_type) {
+                    err("id", format!("id '{ident}' says type '{id_type}', the record says '{kd}'"));
+                }
+                match seen.get(ident) {
+                    Some(first) => err("id", format!("duplicate id '{ident}' (first on line {first})")),
+                    None => {
+                        seen.insert(ident.to_string(), rec.line_of("id").unwrap_or(rec.line));
+                    }
+                }
+            }
+        },
+    }
+    let mut si = false;
+    if let Some(v) = rec.get("source") {
+        match v.as_text().filter(|t| SOURCES.contains(t)) {
+            Some(t) => si = t == "si",
+            None => err("source", format!("unknown source '{}' (want {})", py_str(v), SOURCES.join(", "))),
+        }
+    }
+    if let Some(message) = rec.get("figure").and_then(figure_error) {
+        err("figure", message.into());
+    }
+    let markers = if si { markers.1 } else { markers.0 };
+    let scalar = |v: &Value| match v {
+        Value::Scalar(s) => Some(s.clone()),
+        Value::Map(_) => None,
+    };
+    match rec.get("page") {
+        None => err("page", "missing 'page' (the PDF page index of the value)".into()),
+        Some(v) => {
+            if let Some(message) = page_error(scalar(v).as_ref(), "page", markers) {
+                err("page", message);
+            }
+        }
+    }
+    if let Some(v) = rec.get("verified") {
+        match v {
+            Value::Map(m) if m.len() == 2 && v.entry("date").is_some() && v.entry("page").is_some() => {
+                if !matches!(v.entry("date"), Some(Scalar::Text(d)) if date_shaped(d) && real_date(d)) {
+                    err("verified", "verified date must be a real date written YYYY-MM-DD".into());
+                }
+                if let Some(message) = page_error(v.entry("page"), "verified page", markers) {
+                    err("verified", message);
+                }
+            }
+            _ => err("verified", "verified must be {date: YYYY-MM-DD, page: N}".into()),
+        }
+    }
+    let (required, optional) = kind.and_then(fields).unwrap_or((&[], &[]));
+    let allowed = |k: &str| COMMON_KEYS.contains(&k) || required.contains(&k) || optional.contains(&k) || CONDITIONS.contains(&k);
+    for (k, _) in rec.fields() {
+        if allowed(k) {
+            continue;
+        }
+        match kind {
+            Some(kd) => {
+                let mut want: Vec<&str> = required.iter().chain(optional).chain(CONDITIONS.iter()).copied().collect();
+                want.sort_unstable();
+                err(k, format!("unknown key '{k}' for a {kd} record (want {})", want.join(", ")));
+            }
+            None => err(k, format!("unknown key '{k}'")),
+        }
+    }
+    for k in required {
+        if rec.get(k).is_none() {
+            err(k, format!("missing '{k}' (required for a {} record)", kind.unwrap_or_default()));
+        }
+    }
+    for (k, v) in rec.fields() {
+        if !allowed(k) {
+            continue;
+        }
+        if STRING_KEYS.contains(&k) {
+            match v.as_text().filter(|t| !strip(t).is_empty()) {
+                None => err(k, format!("{k} must be non-empty text")),
+                Some(t) if k == "reaction" => {
+                    if let Some(message) = reaction_error(t) {
+                        err(k, message.into());
+                    }
+                }
+                Some(_) => {}
+            }
+        } else if is_quantity_key(k) {
+            if let Some(message) = quantity_error(v) {
+                err(k, format!("{k}: {message}"));
+            }
+        }
+    }
+    out
+}
+
+/// The schema errors of a parsed `records.yaml` (see [`parse`]), each `line N: ...`. `key` is the
+/// paper's card key (record IDs must start with it; None skips that check); `pages` the page-marker
+/// numbers of its `.lite.md` and `si_pages` those of its SI text, used for `source: si` records
+/// (None skips that page check).
+pub fn validate(doc: &Doc, key: Option<&str>, pages: Option<&BTreeSet<i64>>, si_pages: Option<&BTreeSet<i64>>) -> Vec<String> {
+    let mut errors = Vec::new();
+    match doc.line_of("schema_version") {
+        None => errors.push(format!("line 1: missing 'schema_version' (want schema_version: {SCHEMA_VERSION})")),
+        Some(line) => {
+            if let Some(version) = doc.schema_version.filter(|v| *v != SCHEMA_VERSION) {
+                let hint = if version < SCHEMA_VERSION { "run `literarthur build migrate`" } else { "update the tools" };
+                errors.push(format!("line {line}: unsupported schema_version {version} (this tool reads only {SCHEMA_VERSION}; {hint})"));
+            }
+        }
+    }
+    let Some(records) = &doc.records else {
+        errors.push("line 1: missing 'records:' list (write 'records: []' for none)".into());
+        return errors;
+    };
+    let markers = (Markers { pages, text: ".lite.md" }, Markers { pages: si_pages, text: "SI text" });
+    let mut seen = HashMap::new();
+    for rec in records {
+        errors.extend(record_errors(rec, key, markers, &mut seen));
+    }
+    errors
+}
+
+// ---- the canonical writer (records.py `dump_records`) and the migrations (its former `migrate_doc`) ----
+
+/// A record without its line numbers: its fields in order.
+pub type PlainRecord = Vec<(String, Value)>;
+
+/// A records file without the parser's bookkeeping (records.py `plain_doc`): what the writer and
+/// the migrations work on.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PlainDoc {
+    pub schema_version: Option<i64>,
+    pub records: Vec<PlainRecord>,
+}
+
+/// The value of `key` in a plain record.
+pub fn plain_get<'a>(rec: &'a PlainRecord, key: &str) -> Option<&'a Value> {
+    rec.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+}
+
+impl Doc {
+    /// The line of a top-level key.
+    pub fn line_of(&self, key: &str) -> Option<usize> {
+        self.lines.iter().find(|(k, _)| k == key).map(|(_, l)| *l)
+    }
+
+    /// The document without its line numbers; a field whose key starts with `_` is dropped, as
+    /// records.py dropped its bookkeeping keys (no records when there is no `records:` list).
+    pub fn plain(&self) -> PlainDoc {
+        let record = |r: &Record| r.fields().filter(|(k, _)| !k.starts_with('_')).map(|(k, v)| (k.to_string(), v.clone())).collect();
+        PlainDoc { schema_version: self.schema_version, records: self.records().iter().map(record).collect() }
+    }
+}
+
+/// The canonical text of a scalar: a number as Python writes it, text double-quoted (a date under
+/// the key `date` bare), with U+0085, U+2028 and U+2029 escaped since the parser breaks lines there.
+fn scalar_text(s: &Scalar, key: Option<&str>) -> String {
+    match s {
+        Scalar::Int(d) => d.clone(),
+        Scalar::Float(f) => float_repr(*f),
+        Scalar::Text(t) if key == Some("date") && date_shaped(t) => t.clone(),
+        Scalar::Text(t) => json_str(t).replace('\u{85}', "\\u0085").replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029"),
+    }
+}
+
+fn value_text(v: &Value) -> String {
+    match v {
+        Value::Scalar(s) => scalar_text(s, None),
+        Value::Map(m) => {
+            let items: Vec<String> = m.iter().map(|(k, x)| format!("{k}: {}", scalar_text(x, Some(k)))).collect();
+            format!("{{{}}}", items.join(", "))
+        }
+    }
+}
+
+/// id, type, page, source, figure, the type's fields, the conditions, verified, note; any other
+/// key last, sorted (a key starting with `_` is left out).
+fn key_order(rec: &PlainRecord) -> Vec<&str> {
+    let mut known: Vec<&str> = vec!["id", "type", "page", "source", "figure"];
+    if let Some((required, optional)) = plain_get(rec, "type").and_then(Value::as_text).and_then(fields) {
+        known.extend(required);
+        known.extend(optional);
+    }
+    known.extend(CONDITIONS);
+    known.extend(["verified", "note"]);
+    let mut out: Vec<&str> = known.iter().copied().filter(|k| plain_get(rec, k).is_some()).collect();
+    let mut rest: Vec<&str> = rec.iter().map(|(k, _)| k.as_str()).filter(|k| !known.contains(k) && !k.starts_with('_')).collect();
+    rest.sort_unstable();
+    out.extend(rest);
+    out
+}
+
+/// The canonical text of a records file: `schema_version`, `records:`, each record's keys in the
+/// fixed order (id, type, page, source, figure, the type's fields, conditions, verified, note; any
+/// other key last, sorted), strings double-quoted, no comments and no blank lines. Records keep
+/// their order. `parse(dump(d))` holds the same data, and dumping that again gives the same text.
+/// A migration rewrites files through this function, so the comments of a file are lost. Err for
+/// a record with no field, which has no text.
+pub fn dump(doc: &PlainDoc) -> Result<String, String> {
+    let version = doc.schema_version.map_or_else(|| "None".to_string(), |v| v.to_string());
+    let mut out = format!("schema_version: {version}\n");
+    if doc.records.is_empty() {
+        out.push_str("records: []\n");
+        return Ok(out);
+    }
+    out.push_str("records:\n");
+    for rec in &doc.records {
+        let order = key_order(rec);
+        if order.is_empty() {
+            return Err("an empty record has no records.yaml form".into());
+        }
+        for (i, k) in order.iter().enumerate() {
+            let Some(value) = plain_get(rec, k) else { continue };
+            let text = match value {
+                Value::Map(m) if *k == "figure" => {
+                    let mut sorted: Vec<(String, Scalar)> =
+                        FIGURE_KEYS.iter().filter_map(|f| value.entry(f).map(|x| (f.to_string(), x.clone()))).collect();
+                    sorted.extend(m.iter().filter(|(f, _)| !FIGURE_KEYS.contains(&f.as_str())).cloned());
+                    value_text(&Value::Map(sorted))
+                }
+                _ => value_text(value),
+            };
+            out.push_str(if i == 0 { "  - " } else { "    " });
+            out.push_str(k);
+            out.push_str(": ");
+            out.push_str(&text);
+            out.push('\n');
+        }
+    }
+    Ok(out)
+}
+
+/// One migration step: a document of one version turned into one of the next (the runner then
+/// sets its `schema_version`).
+pub type Step<'a> = &'a dyn Fn(PlainDoc) -> PlainDoc;
+
+/// v1 -> v2: v2 only adds the optional `source` and `figure` fields, so the records are unchanged
+/// (a record without `source` is a main-PDF record); the file is rewritten canonically.
+fn migrate_1_to_2(doc: PlainDoc) -> PlainDoc {
+    doc
+}
+
+/// The registered steps, by the version they start from (tests pass their own registry).
+pub const MIGRATIONS: &[(i64, Step<'static>)] = &[(1, &migrate_1_to_2)];
+
+/// The document at version `target` and the versions it passed through, by the steps of
+/// `registry`. Err when it has no `records:` list, no `schema_version`, is newer than `target`,
+/// or a step is missing.
+pub fn migrate(doc: &Doc, target: i64, registry: &[(i64, Step<'_>)]) -> Result<(PlainDoc, Vec<i64>), String> {
+    if doc.records.is_none() {
+        return Err("missing 'records:' list (write 'records: []' for none)".into());
+    }
+    let mut plain = doc.plain();
+    let mut version = match plain.schema_version {
+        Some(v) if v <= target => v,
+        other => {
+            let shown = other.map_or_else(|| "None".to_string(), |v| v.to_string());
+            return Err(format!("schema_version {shown} cannot be migrated to {target}"));
+        }
+    };
+    let mut passed = Vec::new();
+    while version < target {
+        let Some(step) = registry.iter().find(|(from, _)| *from == version).map(|(_, s)| *s) else {
+            return Err(format!("no migration from schema_version {version}"));
+        };
+        passed.push(version);
+        plain = step(plain);
+        version += 1;
+        plain.schema_version = Some(version);
+    }
+    Ok((plain, passed))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -628,5 +1188,484 @@ mod tests {
     fn the_last_record_with_an_id_wins() {
         let (doc, _) = parse("records:\n  - id: a#x-1\n    n: 1\n  - id: a#x-1\n    n: 2\n");
         assert_eq!(doc.find("a#x-1").unwrap().get("n"), Some(&Value::Scalar(Scalar::Int("2".into()))));
+    }
+
+    // ---- tests/test_records.py, ported: the validator (the check.py cases stay in Python) ----
+
+    const KEY: &str = "Testauthor_2099";
+
+    const VALID: &str = r##"# a comment
+schema_version: 2
+records:
+  - id: Testauthor_2099#rate-1
+    type: rate
+    page: 2
+    reaction: "e-aq + O2 -> O2.-"
+    k: {value: 1.9e10, unit: "M-1 s-1"}
+    o2: {value: 21, unit: "%"}   # trailing comment
+    ph: {value: 7, unit: pH}
+    verified: {date: 2026-11-24, page: 2}
+    note: 'it''s "measured"'
+  - id: Testauthor_2099#gvalue-1
+    type: gvalue
+    page: 1
+    species: •OH
+    g: {value: 2.7, unit: molecules/100 eV}
+    dose: {value: 2, unit: Gy}
+    dpp: {value: 1.5, unit: Gy}
+  - id: Testauthor_2099#beam-1
+    type: beam
+    page: 2
+    particle: electron
+    energy: {value: 6, unit: MeV}
+    pulse_length: {value: 1, unit: "µs"}
+    frequency: {value: 100, unit: Hz}
+    dose_rate: {value: 1e6, unit: Gy/s}
+  - id: Testauthor_2099#finding-1
+    type: finding
+    page: 2
+    statement: "Oxygen is depleted within the pulse."
+    time: {value: 0, unit: ""}
+"##;
+
+    fn set(pages: &[i64]) -> BTreeSet<i64> {
+        pages.iter().copied().collect()
+    }
+
+    /// The parse errors of `text`, else its schema errors with the key and the pages {1, 2}.
+    fn problems(text: &str) -> Vec<String> {
+        let (doc, errors) = parse(text);
+        if !errors.is_empty() {
+            return errors;
+        }
+        validate(&doc, Some(KEY), Some(&set(&[1, 2])), None)
+    }
+
+    /// A single rate record with the given fields replaced (None removes a field; a new key goes last).
+    fn one(fields: &[(&str, Option<&str>)]) -> String {
+        let mut base: Vec<(String, String)> =
+            [("id", "Testauthor_2099#rate-1"), ("type", "rate"), ("page", "2"), ("reaction", "\"A + B -> C\""), ("k", "{value: 1, unit: s-1}")]
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+        for (k, v) in fields {
+            let at = base.iter().position(|(b, _)| b == k);
+            match (v, at) {
+                (None, Some(i)) => {
+                    base.remove(i);
+                }
+                (None, None) => {}
+                (Some(v), Some(i)) => base[i].1 = v.to_string(),
+                (Some(v), None) => base.push((k.to_string(), v.to_string())),
+            }
+        }
+        let id = base.remove(0).1;
+        let mut out = format!("schema_version: 2\nrecords:\n  - id: {id}");
+        for (k, v) in base {
+            out += &format!("\n    {k}: {v}");
+        }
+        out + "\n"
+    }
+
+    fn assert_error(errors: &[String], needles: &[&str]) {
+        assert!(!errors.is_empty(), "expected an error");
+        let text = errors.join("\n");
+        for n in needles {
+            assert!(text.contains(n), "{n:?} not in {text:?}");
+        }
+        assert!(errors.iter().all(|e| e.starts_with("line ")), "{errors:?}");
+    }
+
+    fn text(s: &str) -> Value {
+        Value::Scalar(Scalar::Text(s.into()))
+    }
+
+    fn int(s: &str) -> Scalar {
+        Scalar::Int(s.into())
+    }
+
+    #[test]
+    fn valid_file_parses_and_validates() {
+        let (doc, errors) = parse(VALID);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(doc.schema_version, Some(2));
+        let ids: Vec<&str> = doc.records().iter().filter_map(Record::id).collect();
+        assert_eq!(ids, ["Testauthor_2099#rate-1", "Testauthor_2099#gvalue-1", "Testauthor_2099#beam-1", "Testauthor_2099#finding-1"]);
+        let first = &doc.records()[0];
+        assert_eq!(first.get("k"), Some(&Value::Map(vec![("value".into(), Scalar::Float(1.9e10)), ("unit".into(), Scalar::Text("M-1 s-1".into()))])));
+        assert_eq!(first.get("o2"), Some(&Value::Map(vec![("value".into(), int("21")), ("unit".into(), Scalar::Text("%".into()))])));
+        assert_eq!(first.get("verified"), Some(&Value::Map(vec![("date".into(), Scalar::Text("2026-11-24".into())), ("page".into(), int("2"))])));
+        assert_eq!(first.text("note"), Some("it's \"measured\""));
+        assert_eq!((first.line, first.line_of("k")), (4, Some(8)));
+        assert_eq!(doc.records()[1].text("species"), Some("•OH"));
+        assert!(validate(&doc, Some(KEY), Some(&set(&[1, 2])), None).is_empty());
+    }
+
+    #[test]
+    fn empty_record_list_is_valid() {
+        assert!(problems("schema_version: 2\nrecords: []\n").is_empty());
+        assert!(problems("schema_version: 2\nrecords:\n").is_empty());
+    }
+
+    #[test]
+    fn unindented_list_and_crlf_are_valid() {
+        let text = VALID.replace("  - id", "- id").replace("\n    ", "\n  ").replace('\n', "\r\n");
+        assert_eq!(problems(&text), Vec::<String>::new());
+    }
+
+    #[test]
+    fn validation_without_key_or_pages_skips_those_checks() {
+        let (doc, errors) = parse(&VALID.replace("Testauthor_2099", "Other_2000"));
+        assert!(errors.is_empty());
+        assert!(validate(&doc, None, None, None).is_empty());
+    }
+
+    #[test]
+    fn parse_errors_carry_line_numbers() {
+        for (text, needle) in [
+            ("schema_version: 2\nrecords:\n  - id: x\n    k: {value: 1, unit: s\n", "line 4: k: flow map not closed"),
+            ("schema_version: 2\nrecords:\n  - id: x\n    k: {value 1}\n", "line 4: k: expected ':'"),
+            ("schema_version: 2\nrecords:\n  - id: x\n    k: {a: {b: 1}}\n", "line 4: k:"),
+            ("schema_version: 2\nrecords:\n  - id: x\n    k:\n      value: 1\n", "line 4: k: missing value"),
+            ("schema_version: 2\nrecords:\n  - id: x\n    note: \"open\n", "line 4: note: unterminated"),
+            ("schema_version: 2\nrecords:\n  - id: x\n    note: 'a' b\n", "line 4: note: trailing text"),
+            ("schema_version: 2\nrecords:\n  - id: x\n    note: a: b\n", "line 4: note: ': ' inside"),
+            ("schema_version: 2\nrecords:\n  - id: x\n    note: [a, b]\n", "line 4: note: unsupported YAML"),
+            ("schema_version: 2\nrecords:\n  - id: x\n    note: \"\\q\"\n", "line 4: note: bad escape"),
+            ("schema_version: 2\nrecords:\n  - id: x\n    note: 'a\tb'\n", "line 4: note: literal tab"),
+            ("schema_version: 2\nrecords:\n  - id: x\n  \tpage: 1\n", "line 4: tab in the indentation"),
+            ("schema_version: 2\nrecords:\n  - id: x\n    id: y\n", "line 4: 'id' given twice"),
+            ("schema_version: 2\nrecords:\n  - id: x\n    this is not yaml\n", "line 4: expected '<key>: <value>'"),
+            ("schema_version: 2\nrecords: oops\n", "line 2: 'records' must be a list"),
+            ("schema_version: 2\nschema_version: 2\nrecords: []\n", "line 2: 'schema_version' given twice"),
+            ("schema_version: one\nrecords: []\n", "line 1: schema_version must be an integer"),
+            ("schema_version: 2\nextra: 1\nrecords: []\n", "line 2: unknown top-level key 'extra'"),
+            ("schema_version: 2\n- id: x\nrecords: []\n", "line 2: record outside 'records:'"),
+            ("schema_version: 2\nrecords:\n    page: 1\n", "line 3: 'page' outside a '- ' record"),
+        ] {
+            let errors = parse(text).1;
+            assert!(errors.iter().any(|e| e.contains(needle)), "{needle}: {errors:?}");
+        }
+    }
+
+    #[test]
+    fn missing_or_wrong_schema_version() {
+        assert_error(&problems("records: []\n"), &["missing 'schema_version'"]);
+        assert_error(&problems("schema_version: 1\nrecords: []\n"), &["line 1: unsupported schema_version 1", "literarthur build migrate"]);
+        assert_error(&problems("schema_version: 3\nrecords: []\n"), &["line 1: unsupported schema_version 3", "update the tools"]);
+        assert_error(&problems("schema_version: 2\n"), &["missing 'records:'"]);
+    }
+
+    #[test]
+    fn one_valid_record_baseline() {
+        assert_eq!(problems(&one(&[])), Vec::<String>::new());
+    }
+
+    #[test]
+    fn bad_type_and_id() {
+        assert_error(&problems(&one(&[("type", Some("measure"))])), &["line 4: unknown type 'measure'"]);
+        assert_error(&problems(&one(&[("type", None)])), &["missing 'type'"]);
+        assert_error(&problems(&one(&[("id", Some("Testauthor_2099#gvalue-1"))])), &["says type 'gvalue', the record says 'rate'"]);
+        assert_error(&problems(&one(&[("id", Some("Other_2000#rate-1"))])), &["does not start with the card key 'Testauthor_2099'"]);
+        for bad in ["Testauthor_2099#rate-0", "Testauthor_2099#rate-01", "Testauthor_2099#rate", "rate-1", "Testauthor_2099#rate-x"] {
+            assert_error(&problems(&one(&[("id", Some(bad))])), &["bad id"]);
+        }
+    }
+
+    #[test]
+    fn duplicate_ids() {
+        let text = one(&[]) + "  - id: Testauthor_2099#rate-1\n    type: rate\n    page: 1\n    reaction: A -> B\n    k: {value: 1, unit: s-1}\n";
+        assert_error(&problems(&text), &["line 8: duplicate id 'Testauthor_2099#rate-1' (first on line 3)"]);
+    }
+
+    #[test]
+    fn page_required_integer_and_in_markers() {
+        assert_error(&problems(&one(&[("page", None)])), &["missing 'page'"]);
+        for bad in ["0", "two", "1.5"] {
+            assert_error(&problems(&one(&[("page", Some(bad))])), &["page must be a PDF page index"]);
+        }
+        assert_error(&problems(&one(&[("page", Some("3"))])), &["line 5: page 3 has no '<!-- page 3 -->' marker"]);
+    }
+
+    #[test]
+    fn source_main_si_and_default() {
+        assert!(problems(&one(&[("source", Some("main"))])).is_empty());
+        assert_eq!(problems(&one(&[])), problems(&one(&[("source", Some("main"))])));
+        assert_error(&problems(&one(&[("source", Some("supplement"))])), &["line 8: unknown source 'supplement' (want main, si)"]);
+        assert_error(&problems(&one(&[("source", Some("\"\""))])), &["unknown source"]);
+    }
+
+    #[test]
+    fn si_records_are_checked_against_the_si_markers() {
+        let (doc, errors) = parse(&one(&[("source", Some("si")), ("page", Some("4")), ("verified", Some("{date: 2026-11-24, page: 4}"))]));
+        assert!(errors.is_empty());
+        let main = set(&[1, 2]);
+        assert!(validate(&doc, Some(KEY), Some(&main), None).is_empty());
+        assert!(validate(&doc, Some(KEY), Some(&main), Some(&set(&[4]))).is_empty());
+        assert_error(
+            &validate(&doc, Some(KEY), Some(&main), Some(&set(&[1, 2]))),
+            &["page 4 has no '<!-- page 4 -->' marker in the SI text", "verified page 4 has no"],
+        );
+        let (main_doc, _) = parse(&one(&[("page", Some("4"))]));
+        assert_error(&validate(&main_doc, Some(KEY), Some(&main), Some(&set(&[4]))), &["page 4 has no '<!-- page 4 -->' marker in the .lite.md"]);
+    }
+
+    #[test]
+    fn figure_shape() {
+        assert!(problems(&one(&[("figure", Some("{name: \"Fig. 35\", file: \"fig-35.json\"}"))])).is_empty());
+        assert!(problems(&one(&[("figure", Some("{file: fig-35.json, name: 'Fig. 35'}"))])).is_empty());
+        for (bad, needle) in [
+            (r#"{name: "Fig. 35"}"#, "figure must be"),
+            (r#"{file: "fig-35.json"}"#, "figure must be"),
+            (r#"{name: "Fig. 35", file: "fig-35.json", dpi: 3}"#, "figure must be"),
+            (r#""Fig. 35""#, "figure must be"),
+            (r#"{name: "", file: "fig-35.json"}"#, "figure name must be non-empty text"),
+            (r#"{name: 35, file: "fig-35.json"}"#, "figure name must be non-empty text"),
+            (r#"{name: "Fig. 35", file: "fig-35.txt"}"#, "figure file must be the name of a .json or .csv file"),
+            (r#"{name: "Fig. 35", file: "digitised/fig-35.json"}"#, "figure file must be the name of a .json or .csv file"),
+            (r#"{name: "Fig. 35", file: "..\fig-35.json"}"#, "figure file must be the name of a .json or .csv file"),
+            (r#"{name: "Fig. 35", file: ".json"}"#, "figure file must be the name of a .json or .csv file"),
+            (r#"{name: "Fig. 35", file: 35}"#, "figure file must be the name of a .json or .csv file"),
+        ] {
+            assert_error(&problems(&one(&[("figure", Some(bad))])), &["line 8:", needle]);
+        }
+    }
+
+    #[test]
+    fn v2_fields_round_trip_through_the_writer() {
+        let (doc, errors) = parse(&one(&[("source", Some("si")), ("page", Some("1")), ("figure", Some("{file: fig-35.json, name: 'Fig. 35'}"))]));
+        assert!(errors.is_empty());
+        let out = dump(&doc.plain()).unwrap();
+        assert_eq!(
+            out,
+            "schema_version: 2\nrecords:\n  - id: \"Testauthor_2099#rate-1\"\n    type: \"rate\"\n    page: 1\n    source: \"si\"\n    \
+             figure: {name: \"Fig. 35\", file: \"fig-35.json\"}\n    reaction: \"A + B -> C\"\n    k: {value: 1, unit: \"s-1\"}\n"
+        );
+        let (again, errors) = parse(&out);
+        assert!(errors.is_empty());
+        assert_eq!(dump(&again.plain()).unwrap(), out);
+    }
+
+    #[test]
+    fn verified() {
+        assert!(problems(&one(&[("verified", Some("{date: 2026-11-24, page: 2}"))])).is_empty());
+        for (bad, needle) in [
+            ("{date: 2026-13-45, page: 2}", "real date"),
+            ("{date: 24/11/2026, page: 2}", "real date"),
+            ("{date: 2026-11-24}", "verified must be"),
+            ("{date: 2026-11-24, page: 2, by: me}", "verified must be"),
+            ("yes", "verified must be"),
+            ("{date: 2026-11-24, page: 9}", "verified page 9 has no"),
+        ] {
+            assert_error(&problems(&one(&[("verified", Some(bad))])), &[needle]);
+        }
+    }
+
+    #[test]
+    fn required_and_unknown_keys() {
+        assert_error(&problems(&one(&[("reaction", None)])), &["missing 'reaction' (required for a rate record)"]);
+        assert_error(&problems(&one(&[("k", None)])), &["missing 'k'"]);
+        assert_error(&problems(&one(&[("species", Some("\"OH\""))])), &["unknown key 'species' for a rate record"]);
+        assert_error(&problems(&one(&[("color", Some("red"))])), &["unknown key 'color'"]);
+        assert_error(&problems(&one(&[("g", Some("{value: 1, unit: x}"))])), &["unknown key 'g' for a rate record"]);
+    }
+
+    #[test]
+    fn bad_quantities() {
+        for (quantity, needle) in [
+            ("{value: 1}", "needs both value and unit"),
+            ("{unit: s-1}", "needs both value and unit"),
+            ("{value: 1, unit: s-1, error: 2}", "unknown quantity key 'error'"),
+            ("{value: high, unit: s-1}", "value must be a number"),
+            ("{value: \"1\", unit: s-1}", "value must be a number"),
+            ("{value: 1, unit: 1}", "unit must be text"),
+            ("12", "must be a quantity"),
+            ("text", "must be a quantity"),
+        ] {
+            assert_error(&problems(&one(&[("k", Some(quantity))])), &["k:", needle]);
+        }
+    }
+
+    #[test]
+    fn bad_quantity_in_a_condition() {
+        assert_error(&problems(&one(&[("dose", Some("{value: 2}"))])), &["dose:", "needs both"]);
+        assert_error(&problems(&one(&[("pulse_length", Some("3"))])), &["pulse_length:", "must be a quantity"]);
+    }
+
+    #[test]
+    fn bad_reactions() {
+        for reaction in ["\"A + B\"", "\"A -> B -> C\"", "\"-> B\"", "\"A ->\"", "\"A + -> B\"", "\"A ->B\"", "\"A  +  B -> C\"", "\"\""] {
+            assert_error(&problems(&one(&[("reaction", Some(reaction))])), &["reaction"]);
+        }
+    }
+
+    #[test]
+    fn good_reactions() {
+        for reaction in ["\"e-aq + O2 -> O2.-\"", "H2O2 -> 2 OH", "\"•OH + •OH -> H2O2\"", "\"H+ + e-aq -> H\""] {
+            assert!(problems(&one(&[("reaction", Some(reaction))])).is_empty(), "{reaction}");
+        }
+    }
+
+    #[test]
+    fn empty_strings_rejected() {
+        assert_error(&problems(&one(&[("note", Some("\"\""))])), &["note must be non-empty text"]);
+    }
+
+    #[test]
+    fn all_errors_of_a_file_are_reported_together() {
+        let text = one(&[("page", Some("0")), ("k", Some("{value: x, unit: s-1}")), ("extra", Some("1"))]);
+        assert_eq!(problems(&text).len(), 3);
+    }
+
+    #[test]
+    fn amount_type_needs_species_and_amount() {
+        let amount = [("id", Some("Testauthor_2099#amount-1")), ("type", Some("amount")), ("reaction", None), ("k", None)];
+        let with = |more: &[(&'static str, Option<&'static str>)]| one(&[&amount[..], more].concat());
+        let ok = with(&[("species", Some("\"PFOS\"")), ("amount", Some("{value: 3853.4, unit: ng}")), ("dose", Some("{value: 0, unit: kGy}"))]);
+        assert!(problems(&ok).is_empty());
+        assert_error(&problems(&with(&[("species", Some("\"PFOS\""))])), &["amount"]);
+        assert_error(&problems(&with(&[("amount", Some("{value: 1, unit: ng}"))])), &["species"]);
+    }
+
+    /// The exact texts of records.py (checked against Python 3.13): `str()` of a non-text value in a
+    /// message, `$` before a final newline, Python's `\s`, real dates.
+    #[test]
+    fn messages_and_edges_are_records_pys() {
+        let errs = problems(&one(&[("type", Some("{a: x, n: 1.0}")), ("source", Some("2"))]));
+        assert_eq!(
+            errs,
+            [
+                "line 4: unknown type '{'a': 'x', 'n': 1.0}' (want rate, gvalue, beam, amount, finding)",
+                "line 8: unknown source '2' (want main, si)",
+                "line 6: unknown key 'reaction'",
+                "line 7: unknown key 'k'"
+            ]
+        );
+        let errs = problems(&one(&[("id", Some("1e3"))]));
+        assert_eq!(errs, ["line 3: bad id '1000.0' (want <Key>#<type>-<N>, N a positive integer without leading zeros)"]);
+        let errs = problems(&one(&[("color", Some("red")), ("type", Some("finding")), ("id", Some("Testauthor_2099#finding-1"))]));
+        let want = "for a finding record (want dose, dose_rate, dpp, frequency, o2, ph, pulse_length, statement, temperature, time)";
+        assert_eq!(
+            errs,
+            [
+                format!("line 6: unknown key 'reaction' {want}"),
+                format!("line 7: unknown key 'k' {want}"),
+                format!("line 8: unknown key 'color' {want}"),
+                "line 3: missing 'statement' (required for a finding record)".to_string(),
+            ]
+        );
+        assert_eq!(split_id("K_1#rate-1\n"), Some(("K_1", "rate", "1")));
+        assert_eq!(split_id("K\u{1c}1#rate-1"), None);
+        assert_eq!(split_id("K_1#rate-1\n\n"), None);
+        assert!(real_date("2024-02-29") && !real_date("2023-02-29") && !real_date("0000-01-01") && !real_date("2026-11-24\n"));
+        assert!(date_shaped("2026-11-24\n") && !date_shaped("2026-1-24"));
+        assert!(species_shaped("A\n") && !species_shaped("A \n") && !species_shaped("A\nB") && species_shaped("A\rB"));
+    }
+
+    // ---- tests/test_migrate.py, ported: the writer and the migrations (the file cases are the CLI's) ----
+
+    fn parsed(text: &str) -> Doc {
+        let (doc, errors) = parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        doc
+    }
+
+    /// Test-only v2 -> v3 (there is no v3): `note` becomes `comment`, `page` is kept.
+    fn step_2_to_3(mut doc: PlainDoc) -> PlainDoc {
+        for rec in &mut doc.records {
+            if let Some(i) = rec.iter().position(|(k, _)| k == "note") {
+                let (_, v) = rec.remove(i);
+                rec.push(("comment".into(), v));
+            }
+        }
+        doc
+    }
+
+    #[test]
+    fn writer_orders_keys_and_quotes_strings() {
+        let text = "schema_version: 2\nrecords:\n  - note: it's \"x\"\n    o2: {unit: \"%\", value: 21}\n    \
+                    k: {value: 1.9e10, unit: M-1 s-1}\n    reaction: \"A -> B\"\n    page: 2\n    type: rate\n    \
+                    id: K_2000#rate-1\n    verified: {date: 2026-11-24, page: 2}\n";
+        assert_eq!(
+            dump(&parsed(text).plain()).unwrap(),
+            "schema_version: 2\nrecords:\n  - id: \"K_2000#rate-1\"\n    type: \"rate\"\n    page: 2\n    \
+             reaction: \"A -> B\"\n    k: {value: 19000000000.0, unit: \"M-1 s-1\"}\n    \
+             o2: {unit: \"%\", value: 21}\n    verified: {date: 2026-11-24, page: 2}\n    note: \"it's \\\"x\\\"\"\n"
+        );
+        assert_eq!(dump(&parsed("schema_version: 2\nrecords: []\n").plain()).unwrap(), "schema_version: 2\nrecords: []\n");
+    }
+
+    #[test]
+    fn migrate_runs_the_registered_steps_in_order() {
+        let doc = parsed("schema_version: 1\nrecords:\n  - id: K_2000#finding-1\n    type: finding\n    page: 1\n    statement: s\n    note: n\n");
+        let seen = std::cell::RefCell::new(vec![]);
+        let first = |d: PlainDoc| {
+            seen.borrow_mut().push(1);
+            step_2_to_3(d)
+        };
+        let second = |d: PlainDoc| {
+            seen.borrow_mut().push(2);
+            d
+        };
+        let registry: [(i64, Step); 2] = [(1, &first), (2, &second)];
+        let (new, passed) = migrate(&doc, 3, &registry).unwrap();
+        assert_eq!((passed, seen.borrow().clone(), new.schema_version), (vec![1, 2], vec![1, 2], Some(3)));
+        assert_eq!(plain_get(&new.records[0], "comment"), Some(&text("n")));
+        assert_eq!(plain_get(&new.records[0], "note"), None);
+        assert_eq!(migrate(&doc, 2, &[]).unwrap_err(), "no migration from schema_version 1");
+        let newer = parsed("schema_version: 5\nrecords: []\n");
+        assert_eq!(migrate(&newer, 2, &registry).unwrap_err(), "schema_version 5 cannot be migrated to 2");
+        assert_eq!(migrate(&parsed("records: []\n"), 2, &registry).unwrap_err(), "schema_version None cannot be migrated to 2");
+    }
+
+    #[test]
+    fn registry_holds_the_v1_to_v2_step() {
+        assert_eq!(SCHEMA_VERSION, 2);
+        assert_eq!(MIGRATIONS.iter().map(|(from, _)| *from).collect::<Vec<_>>(), [1]);
+    }
+
+    #[test]
+    fn v1_to_v2_step_leaves_the_records_alone() {
+        let doc = parsed("schema_version: 1\nrecords:\n  - id: K_2000#finding-1\n    type: finding\n    page: 1\n    statement: s\n");
+        let (new, passed) = migrate(&doc, SCHEMA_VERSION, MIGRATIONS).unwrap();
+        assert_eq!((passed, new.schema_version), (vec![1], Some(2)));
+        let want: PlainRecord = vec![
+            ("id".into(), text("K_2000#finding-1")),
+            ("type".into(), text("finding")),
+            ("page".into(), Value::Scalar(int("1"))),
+            ("statement".into(), text("s")),
+        ];
+        assert_eq!(new.records, [want]);
+    }
+
+    #[test]
+    fn check_rejects_a_schema_version_other_than_current() {
+        for version in [0, 1, 3] {
+            let errors = problems(&format!("schema_version: {version}\nrecords: []\n"));
+            assert!(errors.iter().any(|e| e.contains("unsupported schema_version")), "{errors:?}");
+        }
+    }
+
+    #[test]
+    fn writer_escapes_line_separator_characters() {
+        for ch in ['\u{85}', '\u{2028}', '\u{2029}'] {
+            let note = format!("a{ch}b");
+            let rec: PlainRecord =
+                vec![("id".into(), text("X_2020#finding-1")), ("type".into(), text("finding")), ("page".into(), Value::Scalar(int("1"))), ("note".into(), text(&note))];
+            let out = dump(&PlainDoc { schema_version: Some(2), records: vec![rec] }).unwrap();
+            assert!(!out.contains(ch));
+            assert_eq!(parsed(&out).records()[0].text("note"), Some(note.as_str()));
+        }
+    }
+
+    #[test]
+    fn writer_refuses_an_empty_record() {
+        assert!(dump(&PlainDoc { schema_version: Some(2), records: vec![vec![]] }).is_err());
+    }
+
+    #[test]
+    fn plain_drops_underscore_keys_as_plain_doc_did() {
+        let doc = parsed("schema_version: 2\nrecords:\n  - id: K_2000#finding-1\n    _x: 1\n");
+        assert_eq!(doc.plain().records, [vec![("id".to_string(), text("K_2000#finding-1"))]]);
     }
 }

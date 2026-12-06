@@ -1,9 +1,15 @@
+"""records.sql and records.sqlite: the database build.py `records_db` builds for check.py, and check.py's
+comparison of the committed files with it.
+
+`literarthur build db` writes the files now (`build.py db` is gone). Its tests, ported from the ones here,
+are crates/cli/tests/records_db.rs (the database, the command, the committed files, the authors tables)
+and crates/core/src/records_db.rs (the author-name conflict rule); the tests below that build the
+files run the command, and the ones of the Python builder stay while check.py builds with it.
+"""
 import importlib.util
-import os
 import shutil
 import sqlite3
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -24,6 +30,7 @@ def load(name):
 records = load("records")
 build = load("build")
 check = load("check")
+tasks = load("tasks")
 
 FOLDER = "2099_Testauthor_synthetic_paper"
 PAPER = f"papers/{FOLDER}"
@@ -83,10 +90,17 @@ def put(root, text=TEXT):
     (root / PAPER / "records.yaml").write_bytes(text.encode("utf-8"))
 
 
+def build_db(root):
+    """`literarthur build db` on root: (exit code, printed text)."""
+    run = subprocess.run([tasks.literarthur_bin(), "--root", str(root), "build", "db"], capture_output=True, text=True,
+                         encoding="utf-8")
+    return run.returncode, run.stdout + run.stderr
+
+
 def fresh(root, text=TEXT):
     """Write records.yaml and build the db files; return the root."""
     put(root, text)
-    assert build.db_main(root) == 0
+    assert build_db(root)[0] == 0
     return root
 
 
@@ -146,6 +160,16 @@ def test_source_and_figure_columns(root):
         conn.execute("UPDATE records SET source = 'appendix'")
 
 
+def test_the_command_writes_what_the_python_build_gives(root):
+    # check.py compares the files the command writes with the Python build: records.sql byte for byte,
+    # records.sqlite by content
+    put(root, TEXT)
+    sql, data, _ = build.records_db(root)
+    assert build_db(root) == (0, "wrote records.sqlite and records.sql\n")
+    assert (root / "records.sql").read_bytes() == sql.encode("utf-8")
+    assert records.sqlite_dump((root / "records.sqlite").read_bytes()) == (sql, None)
+
+
 def test_the_sqlite_file_holds_what_the_sql_says(root):
     put(root)
     sql, data, _ = build.records_db(root)
@@ -181,40 +205,11 @@ def test_two_builds_give_the_same_bytes(root):
     assert "20" not in sql.split("BEGIN;")[0].replace("2099", "")  # no date or timestamp in the header
 
 
-def test_two_runs_of_the_command_give_identical_files(root, tmp_path):
-    put(root)
-    # the tool reads papers/ under ROOT; run it as a separate process each time
-    env = {k: v for k, v in os.environ.items() if k != "PYTHONHASHSEED"}
-    outs = []
-    for seed in ("1", "2"):
-        for name in ("records.sql", "records.sqlite"):
-            (root / name).unlink(missing_ok=True)
-        run = subprocess.run([sys.executable, str(TOOLS / "build.py"), "db", str(root)], env={**env, "PYTHONHASHSEED": seed},
-                             capture_output=True, text=True)
-        assert run.returncode == 0, run.stdout + run.stderr
-        outs.append(((root / "records.sql").read_bytes(), (root / "records.sqlite").read_bytes()))
-    assert outs[0] == outs[1]
-
-
 def test_a_base_without_records_gives_an_empty_database(root):
     sql, data, errors = build.records_db(root)
     assert errors == []
     assert connect(sql).execute("SELECT count(*) FROM records").fetchone() == (0,)
     assert records.sqlite_dump(data) == (sql, None)
-
-
-def test_invalid_records_write_nothing(root, capsys):
-    put(root, "schema_version: 2\nrecords:\n  - id: x\n    k: {value 1}\n")
-    assert build.db_main(root) == 1
-    assert "records.yaml: line 4" in capsys.readouterr().out
-    assert not (root / "records.sql").exists() and not (root / "records.sqlite").exists()
-
-
-def test_main_runs_the_db_command(root, capsys):
-    put(root)
-    assert build.main(["build.py", "db", str(root)]) == 0
-    assert (root / "records.sql").is_file() and (root / "records.sqlite").is_file()
-    assert "wrote records.sqlite and records.sql" in capsys.readouterr().out
 
 
 # ---- check.py ---------------------------------------------------------------
@@ -232,7 +227,7 @@ def test_check_fails_when_the_files_are_missing(root):
     put(root)
     errors = db_errors(root)
     assert any("records.sql: missing" in e for e in errors) and any("records.sqlite: missing" in e for e in errors)
-    assert all("build.py db" in e for e in errors)
+    assert all("literarthur build db" in e for e in errors)
 
 
 def test_check_fails_when_records_sql_differs(root):
@@ -301,6 +296,7 @@ def test_db_errors_are_not_about_a_paper(root):
 # ---- the repository ---------------------------------------------------------
 
 def test_the_committed_files_are_fresh():
+    # `literarthur build db` wrote them; the Python build check.py compares them with agrees
     assert (REPO / "records.sql").is_file() and (REPO / "records.sqlite").is_file()
     assert db_errors(REPO) == []
 
@@ -353,19 +349,12 @@ def test_authors_toml_adds_columns_and_overrides_the_full_name(root):
     assert build.records_db(root)[:2] == (sql, data)
 
 
-def test_a_malformed_authors_toml_writes_nothing(root, capsys):
-    (root / "authors.toml").write_text("[broken\n", encoding="utf-8")
-    assert build.db_main(root) == 1
-    assert "authors.toml" in capsys.readouterr().out
-    assert not (root / "records.sql").exists()
-
-
 def test_check_fails_when_authors_toml_changed_after_the_build(root):
     fresh(root)
     assert db_errors(root) == []
     (root / "authors.toml").write_text('["Testauthor A."]\nemail = "a@example.org"\n', encoding="utf-8")
     assert db_errors(root) != []
-    assert build.db_main(root) == 0
+    assert build_db(root)[0] == 0
     assert db_errors(root) == []
 
 
@@ -390,5 +379,5 @@ def test_check_fails_when_the_authors_tables_are_stale(root):
     card = root / PAPER / "card.md"
     card.write_text(card.read_text(encoding="utf-8").replace("Example B.", "Newcomer N."), encoding="utf-8")
     assert db_errors(root) != []
-    assert build.db_main(root) == 0
+    assert build_db(root)[0] == 0
     assert db_errors(root) == []
