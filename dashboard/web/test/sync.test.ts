@@ -161,7 +161,7 @@ function baseFiles(): Record<string, Content> {
     'authors.toml': '["A B."]\norcid_source = "manual"\n',
     'library.bib': '@article{A_2024, author = {A, B}}\n',
     'records.sql': 'CREATE TABLE records ();\n',
-    'tools/base/tasks.py': 'pass\n',
+    'tools/base/dashboard_mcp.py': 'pass\n',
   };
 }
 
@@ -193,7 +193,7 @@ test('isSnapshotPath keeps what the views read and nothing else', () => {
     'papers/x/digitised/fig.json',
     'issues/sub/a.md',
     'issues/a.txt',
-    'tools/base/tasks.py',
+    'tools/base/dashboard_mcp.py',
     'README.md',
     'records.sql',
     'records.sqlite',

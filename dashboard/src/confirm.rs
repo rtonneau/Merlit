@@ -1703,12 +1703,8 @@ mod tests {
                 assert_eq!(status_of(&app).await["confirm"], Value::Null);
             }
         };
-        // a task at HEAD whose frontmatter the launcher may read otherwise
-        commit(&bed, "tasks/t7.md", "---\nstatus: queued\npaper: caf\u{a0}x\n---\nbody\n");
-        refused_with("tasks/t7.md: its frontmatter holds U+00A0", StatusCode::UNPROCESSABLE_ENTITY).await;
-        git(&bed.root, &["rm", "-q", "tasks/t7.md"]);
-        git(&bed.root, &["commit", "-q", "-m", "rm"]);
-        // a file name its glob may read otherwise
+        // (a task file's text is read by the runner's own code, so none is refused for its reading)
+        // a file name the runner's listing may read otherwise
         commit(&bed, "tasks/Odd.MD", &task("queued", 0));
         refused_with("tasks/Odd.MD is a file name the batch launcher may read otherwise", StatusCode::UNPROCESSABLE_ENTITY).await;
         git(&bed.root, &["rm", "-q", "tasks/Odd.MD"]);

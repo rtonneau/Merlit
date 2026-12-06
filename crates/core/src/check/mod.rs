@@ -19,7 +19,7 @@
 //!
 //! [`check`] returns every error as a [`Failure`]: its message (what check.py printed), the paper
 //! folder it concerns (None when it is not about one paper) and its kind (what failed; the
-//! `KIND_*` names are the mechanical ones `tasks.py generate` repairs). Messages name files by
+//! `KIND_*` names are the mechanical ones `literarthur tasks generate` repairs). Messages name files by
 //! their path under the root as [`Paths`] spells them (check.py's resolved paths).
 //!
 //! What needs more than the files, git and the SQLite database, comes from an [`Env`].
@@ -43,6 +43,7 @@ use crate::pytext::universal_newlines;
 use crate::source::FileSource;
 
 pub use corrections::correction_errors;
+pub use files::task_text_errors;
 pub use generated::{authors_problems, load_authors};
 
 /// The folder of the papers, at the root.

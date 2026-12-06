@@ -127,7 +127,7 @@ export interface Issue {
      */
     raised_by: string | null;
     /**
-     * The task `tasks.py generate` made for this issue (by its name), when its file exists.
+     * The task `literarthur tasks generate` made for this issue (by its name), when its file exists.
      * Filled by `list` and `get`; `parse_issue` leaves it None.
      */
     task: IssueTask | null;
@@ -387,7 +387,7 @@ export interface TaskError {
 }
 
 /**
- * One line of what `tasks.py generate` prints: `created <name>`, `exists <name>`,
+ * One line of what `literarthur tasks generate` prints: `created <name>`, `exists <name>`,
  * `issue filed <name>` or `skipped <name>: <reason>`.
  */
 export interface Generated {
@@ -586,8 +586,8 @@ export interface BatchTask {
      */
     runs: boolean;
     /**
-     * `invalid task file` (the launcher's `task_errors` rejects it; it spends no OCR page) or
-     * `over the OCR cap` (counted in the launcher's order).
+     * `invalid task file` (the runner's `task_errors` rejects it; it spends no OCR page) or
+     * `over the OCR cap` (counted in the runner's order).
      */
     skip: string | null;
 }

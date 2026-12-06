@@ -2,8 +2,8 @@
 //! (`literarthur install-hooks`).
 //!
 //! The hook runs `literarthur check` from the top of the work tree and blocks the commit when the
-//! check fails (bypass once with `git commit --no-verify`). It finds the command as the Python
-//! tools do (`tasks.literarthur_bin`): `$LITERARTHUR_BIN`, else `literarthur` on `PATH`, else this
+//! check fails (bypass once with `git commit --no-verify`). It finds the command as the former
+//! tools/base/tasks.py did (`literarthur_bin`): `$LITERARTHUR_BIN`, else `literarthur` on `PATH`, else this
 //! checkout's cargo build (`target/release`, then `target/debug`); without one it says how to
 //! install it and blocks the commit. The check reads only the repository, never the PDF store, so
 //! the hook works without the store.

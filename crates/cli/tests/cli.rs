@@ -42,7 +42,7 @@ fn ok(o: &Output) -> String {
     text(&o.stdout)
 }
 
-// CLI part of the settings: `python tools/base/settings.py` printed the path and every key.
+// CLI part of the settings: the former `python tools/base/settings.py` printed the path and every key.
 #[test]
 fn settings_prints_the_path_and_every_key() {
     let root = tmp("settings");

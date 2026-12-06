@@ -26,7 +26,7 @@ pub struct Issue {
     pub paper: String,
     /// The `task:` frontmatter line: the task that raised the issue.
     pub raised_by: Option<String>,
-    /// The task `tasks.py generate` made for this issue (by its name), when its file exists.
+    /// The task `literarthur tasks generate` made for this issue (by its name), when its file exists.
     /// Filled by `list` and `get`; `parse_issue` leaves it None.
     pub task: Option<IssueTask>,
     /// `error` (the default when the field is absent) or `warning`.
@@ -227,7 +227,7 @@ pub fn slugify(title: &str) -> String {
 }
 
 /// SHA-1 of `data` as 40 hex digits (the task name's hash is `hashlib.sha1`).
-fn sha1_hex(data: &[u8]) -> String {
+pub(crate) fn sha1_hex(data: &[u8]) -> String {
     let mut h: [u32; 5] = [0x6745_2301, 0xEFCD_AB89, 0x98BA_DCFE, 0x1032_5476, 0xC3D2_E1F0];
     let mut msg = data.to_vec();
     msg.push(0x80);
@@ -265,12 +265,12 @@ fn sha1_hex(data: &[u8]) -> String {
     h.iter().map(|x| format!("{x:08x}")).collect()
 }
 
-/// Python's `short_hash(name)` of `tools/base/tasks.py` for one part: the first 6 hex digits of its SHA-1.
+/// `short_hash(name)` of `literarthur tasks` (formerly tools/base/tasks.py) for one part: the first 6 hex digits of its SHA-1.
 pub(crate) fn short_hash(name: &str) -> String {
     sha1_hex(name.as_bytes())[..6].to_string()
 }
 
-/// The name `tasks.py generate` gives the task of an issue (`issue_task_name`):
+/// The name `literarthur tasks generate` gives the task of an issue (`issue_task_name`):
 /// `issue-<slugify(stem)>-<short_hash(file name)>`; `id` is the file name without `.md`.
 pub fn issue_task_name(id: &str) -> String {
     format!("issue-{}-{}", slugify(id), short_hash(&format!("{id}.md")))

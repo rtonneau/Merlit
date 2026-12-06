@@ -238,7 +238,7 @@ literarthur build db
 ```
 
 A synthesis question that needs records for papers already in the base is handled without this
-skill: `python tools/base/tasks.py backfill <synthesis page>` queues one extraction task per
+skill: `literarthur tasks backfill <synthesis page>` queues one extraction task per
 paper that lacks a `records.yaml` (`tasks/README.md`, "Backfilling records").
 
 ## 8. Rebuild INDEX.md and library.bib, then check

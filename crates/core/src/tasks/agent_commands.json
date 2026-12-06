@@ -1,0 +1,1064 @@
+[
+ {
+  "name": "a",
+  "text": "---\nstatus: accepted\npaper: 2099_Testauthor_synthetic_paper\nallowed: [notes/*.md, papers/2099_Testauthor_synthetic_paper/card.md]\ndone: [exit 0]\nocr_pages: 0\n---\nWrite a note.\n",
+  "allowed": [
+   "Read",
+   "Glob",
+   "Grep",
+   "Bash(literarthur check)",
+   "Bash(literarthur check *)",
+   "Bash(literarthur build index)",
+   "Bash(literarthur build bib)",
+   "Bash(literarthur page *)",
+   "Edit(notes/*.md)",
+   "Edit(papers/2099_Testauthor_synthetic_paper/card.md)",
+   "Edit(issues/*.md)"
+  ],
+  "runs": [
+   {
+    "budget": 2.0,
+    "day": "2026-03-04",
+    "command": [
+     "claude",
+     "-p",
+     "--restricted",
+     "--permission-mode",
+     "dontAsk",
+     "--tools",
+     "Read,Glob,Grep,Edit,Write,Bash",
+     "--allowedTools",
+     "Read,Glob,Grep,Bash(literarthur check),Bash(literarthur check *),Bash(literarthur build index),Bash(literarthur build bib),Bash(literarthur page *),Edit(notes/*.md),Edit(papers/2099_Testauthor_synthetic_paper/card.md),Edit(issues/*.md)",
+     "--disallowedTools",
+     "Bash(git *)",
+     "--max-budget-usd",
+     "2",
+     "--strict-mcp-config",
+     "--no-session-persistence",
+     "--append-system-prompt",
+     "You run unattended as the batch task a in this git worktree. Follow AGENTS.md. Write only files matching: notes/*.md, papers/2099_Testauthor_synthetic_paper/card.md, issues/*.md. Do not run git; the launcher commits. The only shell commands allowed are these patterns, run as written from the worktree root: literarthur check; literarthur check *; literarthur build index; literarthur build bib; literarthur page *. Any other shell command is denied. A denial refuses that one command only: the shell is still available, so run the allowed ones, and always run literarthur check before you finish. If you cannot finish, stop and file an issue instead of guessing: write it by hand with the Write tool as issues/2026-03-04_SLUG.md (SLUG: lowercase words joined by hyphens; add -2 if the name exists), with the frontmatter status: open, paper: {task.paper}, task: a, then a # title line and the body (format: issues/README.md). Do not try to call file_issue: python -c is not allowed."
+    ]
+   },
+   {
+    "budget": 0.25,
+    "day": "2026-12-31",
+    "command": [
+     "claude",
+     "-p",
+     "--restricted",
+     "--permission-mode",
+     "dontAsk",
+     "--tools",
+     "Read,Glob,Grep,Edit,Write,Bash",
+     "--allowedTools",
+     "Read,Glob,Grep,Bash(literarthur check),Bash(literarthur check *),Bash(literarthur build index),Bash(literarthur build bib),Bash(literarthur page *),Edit(notes/*.md),Edit(papers/2099_Testauthor_synthetic_paper/card.md),Edit(issues/*.md)",
+     "--disallowedTools",
+     "Bash(git *)",
+     "--max-budget-usd",
+     "0.25",
+     "--strict-mcp-config",
+     "--no-session-persistence",
+     "--append-system-prompt",
+     "You run unattended as the batch task a in this git worktree. Follow AGENTS.md. Write only files matching: notes/*.md, papers/2099_Testauthor_synthetic_paper/card.md, issues/*.md. Do not run git; the launcher commits. The only shell commands allowed are these patterns, run as written from the worktree root: literarthur check; literarthur check *; literarthur build index; literarthur build bib; literarthur page *. Any other shell command is denied. A denial refuses that one command only: the shell is still available, so run the allowed ones, and always run literarthur check before you finish. If you cannot finish, stop and file an issue instead of guessing: write it by hand with the Write tool as issues/2026-12-31_SLUG.md (SLUG: lowercase words joined by hyphens; add -2 if the name exists), with the frontmatter status: open, paper: {task.paper}, task: a, then a # title line and the body (format: issues/README.md). Do not try to call file_issue: python -c is not allowed."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "b",
+  "text": "---\nstatus: rejected\npaper: 2099_Testauthor_synthetic_paper\nallowed: [notes/*.md, papers/2099_Testauthor_synthetic_paper/card.md]\ndone: [exit 0]\nocr_pages: 0\nweb: [doi.org, api.crossref.org]\n---\nWrite a note.\n",
+  "allowed": [
+   "Read",
+   "Glob",
+   "Grep",
+   "Bash(literarthur check)",
+   "Bash(literarthur check *)",
+   "Bash(literarthur build index)",
+   "Bash(literarthur build bib)",
+   "Bash(literarthur page *)",
+   "Bash(literarthur crossref work *)",
+   "Bash(literarthur crossref search *)",
+   "Bash(literarthur crossref bibtex *)",
+   "Edit(notes/*.md)",
+   "Edit(papers/2099_Testauthor_synthetic_paper/card.md)",
+   "Edit(issues/*.md)",
+   "WebFetch(domain:doi.org)"
+  ],
+  "runs": [
+   {
+    "budget": 2.0,
+    "day": "2026-03-04",
+    "command": [
+     "claude",
+     "-p",
+     "--restricted",
+     "--permission-mode",
+     "dontAsk",
+     "--tools",
+     "Read,Glob,Grep,Edit,Write,Bash,WebFetch",
+     "--allowedTools",
+     "Read,Glob,Grep,Bash(literarthur check),Bash(literarthur check *),Bash(literarthur build index),Bash(literarthur build bib),Bash(literarthur page *),Bash(literarthur crossref work *),Bash(literarthur crossref search *),Bash(literarthur crossref bibtex *),Edit(notes/*.md),Edit(papers/2099_Testauthor_synthetic_paper/card.md),Edit(issues/*.md),WebFetch(domain:doi.org)",
+     "--disallowedTools",
+     "Bash(git *)",
+     "--max-budget-usd",
+     "2",
+     "--strict-mcp-config",
+     "--no-session-persistence",
+     "--append-system-prompt",
+     "You run unattended as the batch task b in this git worktree. Follow AGENTS.md. Write only files matching: notes/*.md, papers/2099_Testauthor_synthetic_paper/card.md, issues/*.md. Do not run git; the launcher commits. The only shell commands allowed are these patterns, run as written from the worktree root: literarthur check; literarthur check *; literarthur build index; literarthur build bib; literarthur page *; literarthur crossref work *; literarthur crossref search *; literarthur crossref bibtex *. Any other shell command is denied. A denial refuses that one command only: the shell is still available, so run the allowed ones, and always run literarthur check before you finish. If you cannot finish, stop and file an issue instead of guessing: write it by hand with the Write tool as issues/2026-03-04_SLUG.md (SLUG: lowercase words joined by hyphens; add -2 if the name exists), with the frontmatter status: open, paper: {task.paper}, task: b, then a # title line and the body (format: issues/README.md). Do not try to call file_issue: python -c is not allowed."
+    ]
+   },
+   {
+    "budget": 0.25,
+    "day": "2026-12-31",
+    "command": [
+     "claude",
+     "-p",
+     "--restricted",
+     "--permission-mode",
+     "dontAsk",
+     "--tools",
+     "Read,Glob,Grep,Edit,Write,Bash,WebFetch",
+     "--allowedTools",
+     "Read,Glob,Grep,Bash(literarthur check),Bash(literarthur check *),Bash(literarthur build index),Bash(literarthur build bib),Bash(literarthur page *),Bash(literarthur crossref work *),Bash(literarthur crossref search *),Bash(literarthur crossref bibtex *),Edit(notes/*.md),Edit(papers/2099_Testauthor_synthetic_paper/card.md),Edit(issues/*.md),WebFetch(domain:doi.org)",
+     "--disallowedTools",
+     "Bash(git *)",
+     "--max-budget-usd",
+     "0.25",
+     "--strict-mcp-config",
+     "--no-session-persistence",
+     "--append-system-prompt",
+     "You run unattended as the batch task b in this git worktree. Follow AGENTS.md. Write only files matching: notes/*.md, papers/2099_Testauthor_synthetic_paper/card.md, issues/*.md. Do not run git; the launcher commits. The only shell commands allowed are these patterns, run as written from the worktree root: literarthur check; literarthur check *; literarthur build index; literarthur build bib; literarthur page *; literarthur crossref work *; literarthur crossref search *; literarthur crossref bibtex *. Any other shell command is denied. A denial refuses that one command only: the shell is still available, so run the allowed ones, and always run literarthur check before you finish. If you cannot finish, stop and file an issue instead of guessing: write it by hand with the Write tool as issues/2026-12-31_SLUG.md (SLUG: lowercase words joined by hyphens; add -2 if the name exists), with the frontmatter status: open, paper: {task.paper}, task: b, then a # title line and the body (format: issues/README.md). Do not try to call file_issue: python -c is not allowed."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "c",
+  "text": "---\nstatus: queued\npaper: 2099_Testauthor_synthetic_paper\nallowed: [notes/*.md, papers/2099_Testauthor_synthetic_paper/card.md]\ndone: [exit 0]\nocr_pages: 9\n---\nWrite a note.\n",
+  "allowed": [
+   "Read",
+   "Glob",
+   "Grep",
+   "Bash(literarthur check)",
+   "Bash(literarthur check *)",
+   "Bash(literarthur build index)",
+   "Bash(literarthur build bib)",
+   "Bash(literarthur page *)",
+   "Bash(literarthur ocr *)",
+   "Edit(notes/*.md)",
+   "Edit(papers/2099_Testauthor_synthetic_paper/card.md)",
+   "Edit(issues/*.md)"
+  ],
+  "runs": [
+   {
+    "budget": 2.0,
+    "day": "2026-03-04",
+    "command": [
+     "claude",
+     "-p",
+     "--restricted",
+     "--permission-mode",
+     "dontAsk",
+     "--tools",
+     "Read,Glob,Grep,Edit,Write,Bash",
+     "--allowedTools",
+     "Read,Glob,Grep,Bash(literarthur check),Bash(literarthur check *),Bash(literarthur build index),Bash(literarthur build bib),Bash(literarthur page *),Bash(literarthur ocr *),Edit(notes/*.md),Edit(papers/2099_Testauthor_synthetic_paper/card.md),Edit(issues/*.md)",
+     "--disallowedTools",
+     "Bash(git *)",
+     "--max-budget-usd",
+     "2",
+     "--strict-mcp-config",
+     "--no-session-persistence",
+     "--append-system-prompt",
+     "You run unattended as the batch task c in this git worktree. Follow AGENTS.md. Write only files matching: notes/*.md, papers/2099_Testauthor_synthetic_paper/card.md, issues/*.md. Do not run git; the launcher commits. The only shell commands allowed are these patterns, run as written from the worktree root: literarthur check; literarthur check *; literarthur build index; literarthur build bib; literarthur page *; literarthur ocr *. Any other shell command is denied. A denial refuses that one command only: the shell is still available, so run the allowed ones, and always run literarthur check before you finish. If you cannot finish, stop and file an issue instead of guessing: write it by hand with the Write tool as issues/2026-03-04_SLUG.md (SLUG: lowercase words joined by hyphens; add -2 if the name exists), with the frontmatter status: open, paper: {task.paper}, task: c, then a # title line and the body (format: issues/README.md). Do not try to call file_issue: python -c is not allowed."
+    ]
+   },
+   {
+    "budget": 0.25,
+    "day": "2026-12-31",
+    "command": [
+     "claude",
+     "-p",
+     "--restricted",
+     "--permission-mode",
+     "dontAsk",
+     "--tools",
+     "Read,Glob,Grep,Edit,Write,Bash",
+     "--allowedTools",
+     "Read,Glob,Grep,Bash(literarthur check),Bash(literarthur check *),Bash(literarthur build index),Bash(literarthur build bib),Bash(literarthur page *),Bash(literarthur ocr *),Edit(notes/*.md),Edit(papers/2099_Testauthor_synthetic_paper/card.md),Edit(issues/*.md)",
+     "--disallowedTools",
+     "Bash(git *)",
+     "--max-budget-usd",
+     "0.25",
+     "--strict-mcp-config",
+     "--no-session-persistence",
+     "--append-system-prompt",
+     "You run unattended as the batch task c in this git worktree. Follow AGENTS.md. Write only files matching: notes/*.md, papers/2099_Testauthor_synthetic_paper/card.md, issues/*.md. Do not run git; the launcher commits. The only shell commands allowed are these patterns, run as written from the worktree root: literarthur check; literarthur check *; literarthur build index; literarthur build bib; literarthur page *; literarthur ocr *. Any other shell command is denied. A denial refuses that one command only: the shell is still available, so run the allowed ones, and always run literarthur check before you finish. If you cannot finish, stop and file an issue instead of guessing: write it by hand with the Write tool as issues/2026-12-31_SLUG.md (SLUG: lowercase words joined by hyphens; add -2 if the name exists), with the frontmatter status: open, paper: {task.paper}, task: c, then a # title line and the body (format: issues/README.md). Do not try to call file_issue: python -c is not allowed."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "d",
+  "text": "---\nstatus: accepted\npaper: 2099_Testauthor_synthetic_paper\nallowed: [notes/*.md, papers/2099_Testauthor_synthetic_paper/card.md]\ndone: [exit 0]\nocr_pages: 0\n---\nWrite a note.\n",
+  "allowed": [
+   "Read",
+   "Glob",
+   "Grep",
+   "Bash(literarthur check)",
+   "Bash(literarthur check *)",
+   "Bash(literarthur build index)",
+   "Bash(literarthur build bib)",
+   "Bash(literarthur page *)",
+   "Edit(notes/*.md)",
+   "Edit(papers/2099_Testauthor_synthetic_paper/card.md)",
+   "Edit(issues/*.md)"
+  ],
+  "runs": [
+   {
+    "budget": 2.0,
+    "day": "2026-03-04",
+    "command": [
+     "claude",
+     "-p",
+     "--restricted",
+     "--permission-mode",
+     "dontAsk",
+     "--tools",
+     "Read,Glob,Grep,Edit,Write,Bash",
+     "--allowedTools",
+     "Read,Glob,Grep,Bash(literarthur check),Bash(literarthur check *),Bash(literarthur build index),Bash(literarthur build bib),Bash(literarthur page *),Edit(notes/*.md),Edit(papers/2099_Testauthor_synthetic_paper/card.md),Edit(issues/*.md)",
+     "--disallowedTools",
+     "Bash(git *)",
+     "--max-budget-usd",
+     "2",
+     "--strict-mcp-config",
+     "--no-session-persistence",
+     "--append-system-prompt",
+     "You run unattended as the batch task d in this git worktree. Follow AGENTS.md. Write only files matching: notes/*.md, papers/2099_Testauthor_synthetic_paper/card.md, issues/*.md. Do not run git; the launcher commits. The only shell commands allowed are these patterns, run as written from the worktree root: literarthur check; literarthur check *; literarthur build index; literarthur build bib; literarthur page *. Any other shell command is denied. A denial refuses that one command only: the shell is still available, so run the allowed ones, and always run literarthur check before you finish. If you cannot finish, stop and file an issue instead of guessing: write it by hand with the Write tool as issues/2026-03-04_SLUG.md (SLUG: lowercase words joined by hyphens; add -2 if the name exists), with the frontmatter status: open, paper: {task.paper}, task: d, then a # title line and the body (format: issues/README.md). Do not try to call file_issue: python -c is not allowed."
+    ]
+   },
+   {
+    "budget": 0.25,
+    "day": "2026-12-31",
+    "command": [
+     "claude",
+     "-p",
+     "--restricted",
+     "--permission-mode",
+     "dontAsk",
+     "--tools",
+     "Read,Glob,Grep,Edit,Write,Bash",
+     "--allowedTools",
+     "Read,Glob,Grep,Bash(literarthur check),Bash(literarthur check *),Bash(literarthur build index),Bash(literarthur build bib),Bash(literarthur page *),Edit(notes/*.md),Edit(papers/2099_Testauthor_synthetic_paper/card.md),Edit(issues/*.md)",
+     "--disallowedTools",
+     "Bash(git *)",
+     "--max-budget-usd",
+     "0.25",
+     "--strict-mcp-config",
+     "--no-session-persistence",
+     "--append-system-prompt",
+     "You run unattended as the batch task d in this git worktree. Follow AGENTS.md. Write only files matching: notes/*.md, papers/2099_Testauthor_synthetic_paper/card.md, issues/*.md. Do not run git; the launcher commits. The only shell commands allowed are these patterns, run as written from the worktree root: literarthur check; literarthur check *; literarthur build index; literarthur build bib; literarthur page *. Any other shell command is denied. A denial refuses that one command only: the shell is still available, so run the allowed ones, and always run literarthur check before you finish. If you cannot finish, stop and file an issue instead of guessing: write it by hand with the Write tool as issues/2026-12-31_SLUG.md (SLUG: lowercase words joined by hyphens; add -2 if the name exists), with the frontmatter status: open, paper: {task.paper}, task: d, then a # title line and the body (format: issues/README.md). Do not try to call file_issue: python -c is not allowed."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "fix-2099-testauthor-synthetic-paper-04516a",
+  "text": "---\nstatus: queued\npaper: 2099_Testauthor_synthetic_paper\nallowed: [papers/2099_Testauthor_synthetic_paper/card.md, papers/2099_Testauthor_synthetic_paper/2099_Testauthor_synthetic_paper.lite.md, papers/2099_Testauthor_synthetic_paper/2099_Testauthor_synthetic_paper.si.lite.md]\ndone: [literarthur check --paper 2099_Testauthor_synthetic_paper]\nocr_pages: 0\n---\n`literarthur check` reports problems with the paper `2099_Testauthor_synthetic_paper` that can be fixed from the base itself:\n\n- papers/2099_Testauthor_synthetic_paper/2099_Testauthor_synthetic_paper.lite.md: differs from a rebuild with corrections.yaml; run `literarthur build lite 2099_Testauthor_synthetic_paper` (add --force when it reports a difference, e.g. after retracting a correction)\n- papers/2099_Testauthor_synthetic_paper/card.md: missing field 'doi'\n- papers/2099_Testauthor_synthetic_paper/card.md: tag 'bogus' not in tags.toml\n\n1. Fill every missing field in `papers/2099_Testauthor_synthetic_paper/card.md`. Take each value from the paper itself (the first page of its `.lite.md`, `assets/references.md`) or, for a DOI, from `literarthur crossref work <DOI>` or `literarthur crossref search \"<title>\"` when the task has Crossref access; never guess. `doi: none` when the paper prints no DOI. The card format is step 6 of `.claude/skills/ingest-papers/SKILL.md`. When a value cannot be found, stop and file an issue.\n2. Fix the tags of `papers/2099_Testauthor_synthetic_paper/card.md`. A tag the list lacks is replaced by the list tag that means the same, or dropped when another tag already says it; the list is `tags.toml`, which you must not edit. The tags in the list: antioxidants, by-products, cell-survival, defluorination, dna-damage, dose-per-pulse, electron-beam, experiment, flash, geant4-dna, kinetics, monte-carlo, oxygen-depletion, pfas, proton, pulse-structure, radiolysis, review, ros, scwo, thermal-destruction, thesis, topas-nbio. When the paper truly needs a tag that is not in the list, stop and file an issue.\n3. The paper's `corrections.yaml` is valid but its `.lite.md` does not carry the corrections. Run `literarthur build lite 2099_Testauthor_synthetic_paper` (from this worktree's root); it rewrites `papers/2099_Testauthor_synthetic_paper/2099_Testauthor_synthetic_paper.lite.md` (and the supplement's `.si.lite.md`, when the paper has one). When it reports a difference and writes nothing, the text was edited by hand or the correction no longer matches: stop and file an issue; never edit the `.lite.md` or `corrections.yaml` yourself.\n\nWrite only the allowed paths. Run `literarthur check --paper 2099_Testauthor_synthetic_paper` when done: it must print OK.\n",
+  "allowed": [
+   "Read",
+   "Glob",
+   "Grep",
+   "Bash(literarthur check)",
+   "Bash(literarthur check *)",
+   "Bash(literarthur build index)",
+   "Bash(literarthur build bib)",
+   "Bash(literarthur page *)",
+   "Bash(literarthur build lite 2099_Testauthor_synthetic_paper)",
+   "Edit(papers/2099_Testauthor_synthetic_paper/card.md)",
+   "Edit(papers/2099_Testauthor_synthetic_paper/2099_Testauthor_synthetic_paper.lite.md)",
+   "Edit(papers/2099_Testauthor_synthetic_paper/2099_Testauthor_synthetic_paper.si.lite.md)",
+   "Edit(issues/*.md)"
+  ],
+  "runs": [
+   {
+    "budget": 2.0,
+    "day": "2026-03-04",
+    "command": [
+     "claude",
+     "-p",
+     "--restricted",
+     "--permission-mode",
+     "dontAsk",
+     "--tools",
+     "Read,Glob,Grep,Edit,Write,Bash",
+     "--allowedTools",
+     "Read,Glob,Grep,Bash(literarthur check),Bash(literarthur check *),Bash(literarthur build index),Bash(literarthur build bib),Bash(literarthur page *),Bash(literarthur build lite 2099_Testauthor_synthetic_paper),Edit(papers/2099_Testauthor_synthetic_paper/card.md),Edit(papers/2099_Testauthor_synthetic_paper/2099_Testauthor_synthetic_paper.lite.md),Edit(papers/2099_Testauthor_synthetic_paper/2099_Testauthor_synthetic_paper.si.lite.md),Edit(issues/*.md)",
+     "--disallowedTools",
+     "Bash(git *)",
+     "--max-budget-usd",
+     "2",
+     "--strict-mcp-config",
+     "--no-session-persistence",
+     "--append-system-prompt",
+     "You run unattended as the batch task fix-2099-testauthor-synthetic-paper-04516a in this git worktree. Follow AGENTS.md. Write only files matching: papers/2099_Testauthor_synthetic_paper/card.md, papers/2099_Testauthor_synthetic_paper/2099_Testauthor_synthetic_paper.lite.md, papers/2099_Testauthor_synthetic_paper/2099_Testauthor_synthetic_paper.si.lite.md, issues/*.md. Do not run git; the launcher commits. The only shell commands allowed are these patterns, run as written from the worktree root: literarthur check; literarthur check *; literarthur build index; literarthur build bib; literarthur page *; literarthur build lite 2099_Testauthor_synthetic_paper. Any other shell command is denied. A denial refuses that one command only: the shell is still available, so run the allowed ones, and always run literarthur check before you finish. If you cannot finish, stop and file an issue instead of guessing: write it by hand with the Write tool as issues/2026-03-04_SLUG.md (SLUG: lowercase words joined by hyphens; add -2 if the name exists), with the frontmatter status: open, paper: {task.paper}, task: fix-2099-testauthor-synthetic-paper-04516a, then a # title line and the body (format: issues/README.md). Do not try to call file_issue: python -c is not allowed."
+    ]
+   },
+   {
+    "budget": 0.25,
+    "day": "2026-12-31",
+    "command": [
+     "claude",
+     "-p",
+     "--restricted",
+     "--permission-mode",
+     "dontAsk",
+     "--tools",
+     "Read,Glob,Grep,Edit,Write,Bash",
+     "--allowedTools",
+     "Read,Glob,Grep,Bash(literarthur check),Bash(literarthur check *),Bash(literarthur build index),Bash(literarthur build bib),Bash(literarthur page *),Bash(literarthur build lite 2099_Testauthor_synthetic_paper),Edit(papers/2099_Testauthor_synthetic_paper/card.md),Edit(papers/2099_Testauthor_synthetic_paper/2099_Testauthor_synthetic_paper.lite.md),Edit(papers/2099_Testauthor_synthetic_paper/2099_Testauthor_synthetic_paper.si.lite.md),Edit(issues/*.md)",
+     "--disallowedTools",
+     "Bash(git *)",
+     "--max-budget-usd",
+     "0.25",
+     "--strict-mcp-config",
+     "--no-session-persistence",
+     "--append-system-prompt",
+     "You run unattended as the batch task fix-2099-testauthor-synthetic-paper-04516a in this git worktree. Follow AGENTS.md. Write only files matching: papers/2099_Testauthor_synthetic_paper/card.md, papers/2099_Testauthor_synthetic_paper/2099_Testauthor_synthetic_paper.lite.md, papers/2099_Testauthor_synthetic_paper/2099_Testauthor_synthetic_paper.si.lite.md, issues/*.md. Do not run git; the launcher commits. The only shell commands allowed are these patterns, run as written from the worktree root: literarthur check; literarthur check *; literarthur build index; literarthur build bib; literarthur page *; literarthur build lite 2099_Testauthor_synthetic_paper. Any other shell command is denied. A denial refuses that one command only: the shell is still available, so run the allowed ones, and always run literarthur check before you finish. If you cannot finish, stop and file an issue instead of guessing: write it by hand with the Write tool as issues/2026-12-31_SLUG.md (SLUG: lowercase words joined by hyphens; add -2 if the name exists), with the frontmatter status: open, paper: {task.paper}, task: fix-2099-testauthor-synthetic-paper-04516a, then a # title line and the body (format: issues/README.md). Do not try to call file_issue: python -c is not allowed."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "ingest-some-paper-2024-56360e",
+  "text": "---\nstatus: queued\npaper: Some_Paper_2024\nallowed: [papers/**]\ndone: [literarthur check --new=HEAD~1]\nocr_pages: 2\nweb: [api.crossref.org, doi.org]\n---\nIngest one new paper into this knowledge base: the PDF `Some Paper, 2024.pdf`, dropped loose in the user's `papers/`.\nFollow `.claude/skills/ingest-papers/SKILL.md` (and AGENTS.md), with these changes because you run unattended in a batch worktree:\n\n- The PDF is not in this worktree (PDFs are gitignored). It is in the user's checkout, three folders up from\n  here: `../../../papers/Some Paper, 2024.pdf`. Step 1 (the scan) and step 2 (go / no-go) are done: the user queued this task and set the\n  OCR page budget. Convert only this PDF.\n- Step 3: run `literarthur ocr \"../../../papers/Some Paper, 2024.pdf\" -o papers --dry-run` first, then the same command\n  without `--dry-run`. `-o papers` writes `papers/<Year>_<Author>_<keywords>/` here, in the worktree; the command\n  also moves the PDF into that folder's `not_to_use/`. Never pass `--force`. Never read or print the API key.\n- Step 4 (DOI, duplicates): look the DOI up with `literarthur crossref work <DOI>` (which also gives volume, issue,\n  pages, publisher and URL), find a missing DOI with `literarthur crossref search \"<title>\"` and get its BibTeX with\n  `literarthur crossref bibtex <DOI>`. Use WebFetch on `https://doi.org/<DOI>` only when the command exits 3 (the DOI is\n  not on Crossref); curl is not available. If the DOI is already in `library.bib` or in\n  another card, this PDF is a duplicate: write no card, and file an issue (`issues/README.md`) naming both\n  folders; the launcher will then reject the task, which is what is wanted.\n- Step 5 (the PDF store) is not yours: the store is outside this worktree. Leave the PDF in `not_to_use/` and\n  `assets/ocr.json` where they are (both gitignored); the user moves them to the store after accepting the batch.\n- Step 6: write `card.md`. Use only the tags of the AGENTS.md list and never edit AGENTS.md: when the paper needs a\n  tag the list lacks, file an issue. When the Primary tag (the first tag) is genuinely doubtful, file an issue instead of asking.\n- Step 7 (records): write `records.yaml` as the skill says, unverified. Do not run `literarthur build db`: you may not, and the\n  launcher rebuilds `records.sql` and `records.sqlite` itself.\n- Step 8: run `literarthur build index` and `literarthur build bib`, then `literarthur check --new`\n  until it prints OK. It checks only the paper folder you added, so a failure elsewhere in the base is not yours to fix.\n- Step 9 (the report): skip it. Say nothing but what the launcher needs: the folder you wrote and any issue filed.\n",
+  "allowed": [
+   "Read",
+   "Glob",
+   "Grep",
+   "Bash(literarthur check)",
+   "Bash(literarthur check *)",
+   "Bash(literarthur build index)",
+   "Bash(literarthur build bib)",
+   "Bash(literarthur page *)",
+   "Bash(literarthur ocr *)",
+   "Bash(literarthur crossref work *)",
+   "Bash(literarthur crossref search *)",
+   "Bash(literarthur crossref bibtex *)",
+   "Edit(papers/**)",
+   "Edit(issues/*.md)",
+   "WebFetch(domain:doi.org)"
+  ],
+  "runs": [
+   {
+    "budget": 2.0,
+    "day": "2026-03-04",
+    "command": [
+     "claude",
+     "-p",
+     "--restricted",
+     "--permission-mode",
+     "dontAsk",
+     "--tools",
+     "Read,Glob,Grep,Edit,Write,Bash,WebFetch",
+     "--allowedTools",
+     "Read,Glob,Grep,Bash(literarthur check),Bash(literarthur check *),Bash(literarthur build index),Bash(literarthur build bib),Bash(literarthur page *),Bash(literarthur ocr *),Bash(literarthur crossref work *),Bash(literarthur crossref search *),Bash(literarthur crossref bibtex *),Edit(papers/**),Edit(issues/*.md),WebFetch(domain:doi.org)",
+     "--disallowedTools",
+     "Bash(git *)",
+     "--max-budget-usd",
+     "2",
+     "--strict-mcp-config",
+     "--no-session-persistence",
+     "--append-system-prompt",
+     "You run unattended as the batch task ingest-some-paper-2024-56360e in this git worktree. Follow AGENTS.md. Write only files matching: papers/**, issues/*.md. Do not run git; the launcher commits. The only shell commands allowed are these patterns, run as written from the worktree root: literarthur check; literarthur check *; literarthur build index; literarthur build bib; literarthur page *; literarthur ocr *; literarthur crossref work *; literarthur crossref search *; literarthur crossref bibtex *. Any other shell command is denied. A denial refuses that one command only: the shell is still available, so run the allowed ones, and always run literarthur check before you finish. If you cannot finish, stop and file an issue instead of guessing: write it by hand with the Write tool as issues/2026-03-04_SLUG.md (SLUG: lowercase words joined by hyphens; add -2 if the name exists), with the frontmatter status: open, paper: {task.paper}, task: ingest-some-paper-2024-56360e, then a # title line and the body (format: issues/README.md). Do not try to call file_issue: python -c is not allowed."
+    ]
+   },
+   {
+    "budget": 0.25,
+    "day": "2026-12-31",
+    "command": [
+     "claude",
+     "-p",
+     "--restricted",
+     "--permission-mode",
+     "dontAsk",
+     "--tools",
+     "Read,Glob,Grep,Edit,Write,Bash,WebFetch",
+     "--allowedTools",
+     "Read,Glob,Grep,Bash(literarthur check),Bash(literarthur check *),Bash(literarthur build index),Bash(literarthur build bib),Bash(literarthur page *),Bash(literarthur ocr *),Bash(literarthur crossref work *),Bash(literarthur crossref search *),Bash(literarthur crossref bibtex *),Edit(papers/**),Edit(issues/*.md),WebFetch(domain:doi.org)",
+     "--disallowedTools",
+     "Bash(git *)",
+     "--max-budget-usd",
+     "0.25",
+     "--strict-mcp-config",
+     "--no-session-persistence",
+     "--append-system-prompt",
+     "You run unattended as the batch task ingest-some-paper-2024-56360e in this git worktree. Follow AGENTS.md. Write only files matching: papers/**, issues/*.md. Do not run git; the launcher commits. The only shell commands allowed are these patterns, run as written from the worktree root: literarthur check; literarthur check *; literarthur build index; literarthur build bib; literarthur page *; literarthur ocr *; literarthur crossref work *; literarthur crossref search *; literarthur crossref bibtex *. Any other shell command is denied. A denial refuses that one command only: the shell is still available, so run the allowed ones, and always run literarthur check before you finish. If you cannot finish, stop and file an issue instead of guessing: write it by hand with the Write tool as issues/2026-12-31_SLUG.md (SLUG: lowercase words joined by hyphens; add -2 if the name exists), with the frontmatter status: open, paper: {task.paper}, task: ingest-some-paper-2024-56360e, then a # title line and the body (format: issues/README.md). Do not try to call file_issue: python -c is not allowed."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "issue-2026-03-01-free-35a9bc",
+  "text": "---\nstatus: queued\npaper: 2099_Testauthor_synthetic_paper\nallowed: [papers/2099_Testauthor_synthetic_paper/card.md, papers/2099_Testauthor_synthetic_paper/corrections.yaml, papers/2099_Testauthor_synthetic_paper/records.yaml, papers/2099_Testauthor_synthetic_paper/2099_Testauthor_synthetic_paper.lite.md, papers/2099_Testauthor_synthetic_paper/2099_Testauthor_synthetic_paper.si.lite.md]\ndone: [literarthur check --paper 2099_Testauthor_synthetic_paper]\nocr_pages: 0\n---\nCarry out the ruling the user wrote in `issues/2026-03-01_free.md` for the paper `2099_Testauthor_synthetic_paper`.\n\nThe ruling is the text of the issue's `## Decision` section, in the user's own words. Carry it out by editing only the paper's `card.md`, `corrections.yaml` and `records.yaml`. Never edit a `.lite.md` by hand: after a `corrections.yaml` change run `literarthur build lite 2099_Testauthor_synthetic_paper`, which rewrites it. If the ruling needs anything else (another file, a tag added to tags.toml, a synthesis page, a folder rename), or you cannot tell what it asks, change nothing and file an issue that says why.\n\nWrite only the allowed paths; do not edit the issue (the user marks it `done` after reviewing your work). Run `literarthur check --paper 2099_Testauthor_synthetic_paper` when done: it must print OK.\n\nThe issue, as the user left it:\n\n---\nstatus: decided\npaper: 2099_Testauthor_synthetic_paper\n---\n# Title\n\nWhat was found.\n\nRuling:\n\n## Decision\n\n**Ruling (user, 2026-03-02):** add the tag geant4-dna.\n",
+  "allowed": [
+   "Read",
+   "Glob",
+   "Grep",
+   "Bash(literarthur check)",
+   "Bash(literarthur check *)",
+   "Bash(literarthur build index)",
+   "Bash(literarthur build bib)",
+   "Bash(literarthur page *)",
+   "Bash(literarthur build lite 2099_Testauthor_synthetic_paper)",
+   "Bash(literarthur records validate papers/2099_Testauthor_synthetic_paper/records.yaml)",
+   "Edit(papers/2099_Testauthor_synthetic_paper/card.md)",
+   "Edit(papers/2099_Testauthor_synthetic_paper/corrections.yaml)",
+   "Edit(papers/2099_Testauthor_synthetic_paper/records.yaml)",
+   "Edit(papers/2099_Testauthor_synthetic_paper/2099_Testauthor_synthetic_paper.lite.md)",
+   "Edit(papers/2099_Testauthor_synthetic_paper/2099_Testauthor_synthetic_paper.si.lite.md)",
+   "Edit(issues/*.md)"
+  ],
+  "runs": [
+   {
+    "budget": 2.0,
+    "day": "2026-03-04",
+    "command": [
+     "claude",
+     "-p",
+     "--restricted",
+     "--permission-mode",
+     "dontAsk",
+     "--tools",
+     "Read,Glob,Grep,Edit,Write,Bash",
+     "--allowedTools",
+     "Read,Glob,Grep,Bash(literarthur check),Bash(literarthur check *),Bash(literarthur build index),Bash(literarthur build bib),Bash(literarthur page *),Bash(literarthur build lite 2099_Testauthor_synthetic_paper),Bash(literarthur records validate papers/2099_Testauthor_synthetic_paper/records.yaml),Edit(papers/2099_Testauthor_synthetic_paper/card.md),Edit(papers/2099_Testauthor_synthetic_paper/corrections.yaml),Edit(papers/2099_Testauthor_synthetic_paper/records.yaml),Edit(papers/2099_Testauthor_synthetic_paper/2099_Testauthor_synthetic_paper.lite.md),Edit(papers/2099_Testauthor_synthetic_paper/2099_Testauthor_synthetic_paper.si.lite.md),Edit(issues/*.md)",
+     "--disallowedTools",
+     "Bash(git *)",
+     "--max-budget-usd",
+     "2",
+     "--strict-mcp-config",
+     "--no-session-persistence",
+     "--append-system-prompt",
+     "You run unattended as the batch task issue-2026-03-01-free-35a9bc in this git worktree. Follow AGENTS.md. Write only files matching: papers/2099_Testauthor_synthetic_paper/card.md, papers/2099_Testauthor_synthetic_paper/corrections.yaml, papers/2099_Testauthor_synthetic_paper/records.yaml, papers/2099_Testauthor_synthetic_paper/2099_Testauthor_synthetic_paper.lite.md, papers/2099_Testauthor_synthetic_paper/2099_Testauthor_synthetic_paper.si.lite.md, issues/*.md. Do not run git; the launcher commits. The only shell commands allowed are these patterns, run as written from the worktree root: literarthur check; literarthur check *; literarthur build index; literarthur build bib; literarthur page *; literarthur build lite 2099_Testauthor_synthetic_paper; literarthur records validate papers/2099_Testauthor_synthetic_paper/records.yaml. Any other shell command is denied. A denial refuses that one command only: the shell is still available, so run the allowed ones, and always run literarthur check before you finish. If you cannot finish, stop and file an issue instead of guessing: write it by hand with the Write tool as issues/2026-03-04_SLUG.md (SLUG: lowercase words joined by hyphens; add -2 if the name exists), with the frontmatter status: open, paper: {task.paper}, task: issue-2026-03-01-free-35a9bc, then a # title line and the body (format: issues/README.md). Do not try to call file_issue: python -c is not allowed."
+    ]
+   },
+   {
+    "budget": 0.25,
+    "day": "2026-12-31",
+    "command": [
+     "claude",
+     "-p",
+     "--restricted",
+     "--permission-mode",
+     "dontAsk",
+     "--tools",
+     "Read,Glob,Grep,Edit,Write,Bash",
+     "--allowedTools",
+     "Read,Glob,Grep,Bash(literarthur check),Bash(literarthur check *),Bash(literarthur build index),Bash(literarthur build bib),Bash(literarthur page *),Bash(literarthur build lite 2099_Testauthor_synthetic_paper),Bash(literarthur records validate papers/2099_Testauthor_synthetic_paper/records.yaml),Edit(papers/2099_Testauthor_synthetic_paper/card.md),Edit(papers/2099_Testauthor_synthetic_paper/corrections.yaml),Edit(papers/2099_Testauthor_synthetic_paper/records.yaml),Edit(papers/2099_Testauthor_synthetic_paper/2099_Testauthor_synthetic_paper.lite.md),Edit(papers/2099_Testauthor_synthetic_paper/2099_Testauthor_synthetic_paper.si.lite.md),Edit(issues/*.md)",
+     "--disallowedTools",
+     "Bash(git *)",
+     "--max-budget-usd",
+     "0.25",
+     "--strict-mcp-config",
+     "--no-session-persistence",
+     "--append-system-prompt",
+     "You run unattended as the batch task issue-2026-03-01-free-35a9bc in this git worktree. Follow AGENTS.md. Write only files matching: papers/2099_Testauthor_synthetic_paper/card.md, papers/2099_Testauthor_synthetic_paper/corrections.yaml, papers/2099_Testauthor_synthetic_paper/records.yaml, papers/2099_Testauthor_synthetic_paper/2099_Testauthor_synthetic_paper.lite.md, papers/2099_Testauthor_synthetic_paper/2099_Testauthor_synthetic_paper.si.lite.md, issues/*.md. Do not run git; the launcher commits. The only shell commands allowed are these patterns, run as written from the worktree root: literarthur check; literarthur check *; literarthur build index; literarthur build bib; literarthur page *; literarthur build lite 2099_Testauthor_synthetic_paper; literarthur records validate papers/2099_Testauthor_synthetic_paper/records.yaml. Any other shell command is denied. A denial refuses that one command only: the shell is still available, so run the allowed ones, and always run literarthur check before you finish. If you cannot finish, stop and file an issue instead of guessing: write it by hand with the Write tool as issues/2026-12-31_SLUG.md (SLUG: lowercase words joined by hyphens; add -2 if the name exists), with the frontmatter status: open, paper: {task.paper}, task: issue-2026-03-01-free-35a9bc, then a # title line and the body (format: issues/README.md). Do not try to call file_issue: python -c is not allowed."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "issue-2026-03-01-move-81768f",
+  "text": "---\nstatus: queued\npaper: 2099_Testauthor_synthetic_paper\nallowed: [papers/2099_Testauthor_synthetic_paper/card.md]\ndone: [literarthur check --paper 2099_Testauthor_synthetic_paper]\nocr_pages: 0\n---\nCarry out the ruling the user wrote in `issues/2026-03-01_move.md` for the paper `2099_Testauthor_synthetic_paper`.\n\nMake `pfas` the Primary tag of `papers/2099_Testauthor_synthetic_paper/card.md`: the first entry of its `tags:` list. Move it to the front if the card has it, add it there if not, and keep the other tags in their order. The paper keeps its folder; the card has no `topic:` field.\n\nWrite only the allowed paths; do not edit the issue (the user marks it `done` after reviewing your work). Run `literarthur check --paper 2099_Testauthor_synthetic_paper` when done: it must print OK.\n\nThe issue, as the user left it:\n\n---\nstatus: decided\npaper: 2099_Testauthor_synthetic_paper\n---\n# Title\n\nWhat was found.\n\nRuling:\nprimary: pfas\n",
+  "allowed": [
+   "Read",
+   "Glob",
+   "Grep",
+   "Bash(literarthur check)",
+   "Bash(literarthur check *)",
+   "Bash(literarthur build index)",
+   "Bash(literarthur build bib)",
+   "Bash(literarthur page *)",
+   "Edit(papers/2099_Testauthor_synthetic_paper/card.md)",
+   "Edit(issues/*.md)"
+  ],
+  "runs": [
+   {
+    "budget": 2.0,
+    "day": "2026-03-04",
+    "command": [
+     "claude",
+     "-p",
+     "--restricted",
+     "--permission-mode",
+     "dontAsk",
+     "--tools",
+     "Read,Glob,Grep,Edit,Write,Bash",
+     "--allowedTools",
+     "Read,Glob,Grep,Bash(literarthur check),Bash(literarthur check *),Bash(literarthur build index),Bash(literarthur build bib),Bash(literarthur page *),Edit(papers/2099_Testauthor_synthetic_paper/card.md),Edit(issues/*.md)",
+     "--disallowedTools",
+     "Bash(git *)",
+     "--max-budget-usd",
+     "2",
+     "--strict-mcp-config",
+     "--no-session-persistence",
+     "--append-system-prompt",
+     "You run unattended as the batch task issue-2026-03-01-move-81768f in this git worktree. Follow AGENTS.md. Write only files matching: papers/2099_Testauthor_synthetic_paper/card.md, issues/*.md. Do not run git; the launcher commits. The only shell commands allowed are these patterns, run as written from the worktree root: literarthur check; literarthur check *; literarthur build index; literarthur build bib; literarthur page *. Any other shell command is denied. A denial refuses that one command only: the shell is still available, so run the allowed ones, and always run literarthur check before you finish. If you cannot finish, stop and file an issue instead of guessing: write it by hand with the Write tool as issues/2026-03-04_SLUG.md (SLUG: lowercase words joined by hyphens; add -2 if the name exists), with the frontmatter status: open, paper: {task.paper}, task: issue-2026-03-01-move-81768f, then a # title line and the body (format: issues/README.md). Do not try to call file_issue: python -c is not allowed."
+    ]
+   },
+   {
+    "budget": 0.25,
+    "day": "2026-12-31",
+    "command": [
+     "claude",
+     "-p",
+     "--restricted",
+     "--permission-mode",
+     "dontAsk",
+     "--tools",
+     "Read,Glob,Grep,Edit,Write,Bash",
+     "--allowedTools",
+     "Read,Glob,Grep,Bash(literarthur check),Bash(literarthur check *),Bash(literarthur build index),Bash(literarthur build bib),Bash(literarthur page *),Edit(papers/2099_Testauthor_synthetic_paper/card.md),Edit(issues/*.md)",
+     "--disallowedTools",
+     "Bash(git *)",
+     "--max-budget-usd",
+     "0.25",
+     "--strict-mcp-config",
+     "--no-session-persistence",
+     "--append-system-prompt",
+     "You run unattended as the batch task issue-2026-03-01-move-81768f in this git worktree. Follow AGENTS.md. Write only files matching: papers/2099_Testauthor_synthetic_paper/card.md, issues/*.md. Do not run git; the launcher commits. The only shell commands allowed are these patterns, run as written from the worktree root: literarthur check; literarthur check *; literarthur build index; literarthur build bib; literarthur page *. Any other shell command is denied. A denial refuses that one command only: the shell is still available, so run the allowed ones, and always run literarthur check before you finish. If you cannot finish, stop and file an issue instead of guessing: write it by hand with the Write tool as issues/2026-12-31_SLUG.md (SLUG: lowercase words joined by hyphens; add -2 if the name exists), with the frontmatter status: open, paper: {task.paper}, task: issue-2026-03-01-move-81768f, then a # title line and the body (format: issues/README.md). Do not try to call file_issue: python -c is not allowed."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "issue-2026-03-01-rename-d5ca81",
+  "text": "---\nstatus: queued\npaper: 2099_Testauthor_synthetic_paper\nallowed: [papers/2099_Testauthor_synthetic_paper/**, papers/2099_Renamed_paper/**]\ndone: [literarthur check --paper 2099_Renamed_paper]\nocr_pages: 0\n---\nCarry out the ruling the user wrote in `issues/2026-03-01_rename.md` for the paper `Testauthor_2099`.\n\nRename the folder `papers/2099_Testauthor_synthetic_paper` to `papers/2099_Renamed_paper`: the paper's files keep their relative paths, and `2099_Testauthor_synthetic_paper.lite.md` becomes `2099_Renamed_paper.lite.md`, and a supplement's `2099_Testauthor_synthetic_paper.si.lite.md` becomes `2099_Renamed_paper.si.lite.md` (`literarthur check` wants both named after their folder). Leave the card's `key:` as it is. You have no tool to delete or move a file: if you cannot finish the rename, stop and file an issue instead of leaving two folders.\n\nWrite only the allowed paths; do not edit the issue (the user marks it `done` after reviewing your work). Run `literarthur check --paper 2099_Renamed_paper` when done: it must print OK.\n\nThe issue, as the user left it:\n\n---\nstatus: decided\npaper: Testauthor_2099\n---\n# Title\n\nWhat was found.\n\nRuling:\n- rename: 2099_Renamed_paper\n",
+  "allowed": [
+   "Read",
+   "Glob",
+   "Grep",
+   "Bash(literarthur check)",
+   "Bash(literarthur check *)",
+   "Bash(literarthur build index)",
+   "Bash(literarthur build bib)",
+   "Bash(literarthur page *)",
+   "Edit(papers/2099_Testauthor_synthetic_paper/**)",
+   "Edit(papers/2099_Renamed_paper/**)",
+   "Edit(issues/*.md)"
+  ],
+  "runs": [
+   {
+    "budget": 2.0,
+    "day": "2026-03-04",
+    "command": [
+     "claude",
+     "-p",
+     "--restricted",
+     "--permission-mode",
+     "dontAsk",
+     "--tools",
+     "Read,Glob,Grep,Edit,Write,Bash",
+     "--allowedTools",
+     "Read,Glob,Grep,Bash(literarthur check),Bash(literarthur check *),Bash(literarthur build index),Bash(literarthur build bib),Bash(literarthur page *),Edit(papers/2099_Testauthor_synthetic_paper/**),Edit(papers/2099_Renamed_paper/**),Edit(issues/*.md)",
+     "--disallowedTools",
+     "Bash(git *)",
+     "--max-budget-usd",
+     "2",
+     "--strict-mcp-config",
+     "--no-session-persistence",
+     "--append-system-prompt",
+     "You run unattended as the batch task issue-2026-03-01-rename-d5ca81 in this git worktree. Follow AGENTS.md. Write only files matching: papers/2099_Testauthor_synthetic_paper/**, papers/2099_Renamed_paper/**, issues/*.md. Do not run git; the launcher commits. The only shell commands allowed are these patterns, run as written from the worktree root: literarthur check; literarthur check *; literarthur build index; literarthur build bib; literarthur page *. Any other shell command is denied. A denial refuses that one command only: the shell is still available, so run the allowed ones, and always run literarthur check before you finish. If you cannot finish, stop and file an issue instead of guessing: write it by hand with the Write tool as issues/2026-03-04_SLUG.md (SLUG: lowercase words joined by hyphens; add -2 if the name exists), with the frontmatter status: open, paper: {task.paper}, task: issue-2026-03-01-rename-d5ca81, then a # title line and the body (format: issues/README.md). Do not try to call file_issue: python -c is not allowed."
+    ]
+   },
+   {
+    "budget": 0.25,
+    "day": "2026-12-31",
+    "command": [
+     "claude",
+     "-p",
+     "--restricted",
+     "--permission-mode",
+     "dontAsk",
+     "--tools",
+     "Read,Glob,Grep,Edit,Write,Bash",
+     "--allowedTools",
+     "Read,Glob,Grep,Bash(literarthur check),Bash(literarthur check *),Bash(literarthur build index),Bash(literarthur build bib),Bash(literarthur page *),Edit(papers/2099_Testauthor_synthetic_paper/**),Edit(papers/2099_Renamed_paper/**),Edit(issues/*.md)",
+     "--disallowedTools",
+     "Bash(git *)",
+     "--max-budget-usd",
+     "0.25",
+     "--strict-mcp-config",
+     "--no-session-persistence",
+     "--append-system-prompt",
+     "You run unattended as the batch task issue-2026-03-01-rename-d5ca81 in this git worktree. Follow AGENTS.md. Write only files matching: papers/2099_Testauthor_synthetic_paper/**, papers/2099_Renamed_paper/**, issues/*.md. Do not run git; the launcher commits. The only shell commands allowed are these patterns, run as written from the worktree root: literarthur check; literarthur check *; literarthur build index; literarthur build bib; literarthur page *. Any other shell command is denied. A denial refuses that one command only: the shell is still available, so run the allowed ones, and always run literarthur check before you finish. If you cannot finish, stop and file an issue instead of guessing: write it by hand with the Write tool as issues/2026-12-31_SLUG.md (SLUG: lowercase words joined by hyphens; add -2 if the name exists), with the frontmatter status: open, paper: {task.paper}, task: issue-2026-03-01-rename-d5ca81, then a # title line and the body (format: issues/README.md). Do not try to call file_issue: python -c is not allowed."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "records-2099-second-synthetic-paper-63e79e",
+  "text": "---\nstatus: queued\npaper: 2099_Second_synthetic_paper\nallowed: [papers/2099_Second_synthetic_paper/records.yaml]\ndone: [literarthur records validate papers/2099_Second_synthetic_paper/records.yaml, literarthur check --paper 2099_Second_synthetic_paper]\nocr_pages: 0\n---\nExtract the records of one paper, `papers/2099_Second_synthetic_paper/` (key `Second_2099`), which has no `records.yaml` yet. A synthesis question needs its numbers:\n\n> Does the fixture depend on dose rate?\n\nThe question comes from the synthesis page `synthesis/flash_test-question.md`.\n\nFollow `.claude/skills/ingest-papers/SKILL.md` step 7 and AGENTS.md, section Records (the schema is in the docs of `crates/core/src/records.rs`):\n\n- Read `papers/2099_Second_synthetic_paper/card.md` and `papers/2099_Second_synthetic_paper/2099_Second_synthetic_paper.lite.md`. Record the rate constants, G-values, beam parameters and findings that bear on the question, each with the PDF page whose `<!-- page N -->` marker holds it, in the paper's own units, with its conditions.\n- Never set or change `verified`, nor edit a record that has it: an unattended task never does; it is set only interactively, after a PDF check. When the OCR of a value looks garbled, leave that record out and file an issue (`issues/README.md`).\n- Write only `papers/2099_Second_synthetic_paper/records.yaml`. The launcher rebuilds `records.sql` and `records.sqlite`; do not run `literarthur build db`.\n- Run `literarthur records validate papers/2099_Second_synthetic_paper/records.yaml` and `literarthur check --paper 2099_Second_synthetic_paper` until both are clean. When the paper holds nothing for the question, write `schema_version: 2` and `records: []`.\n",
+  "allowed": [
+   "Read",
+   "Glob",
+   "Grep",
+   "Bash(literarthur check)",
+   "Bash(literarthur check *)",
+   "Bash(literarthur build index)",
+   "Bash(literarthur build bib)",
+   "Bash(literarthur page *)",
+   "Bash(literarthur records validate papers/2099_Second_synthetic_paper/records.yaml)",
+   "Edit(papers/2099_Second_synthetic_paper/records.yaml)",
+   "Edit(issues/*.md)"
+  ],
+  "runs": [
+   {
+    "budget": 2.0,
+    "day": "2026-03-04",
+    "command": [
+     "claude",
+     "-p",
+     "--restricted",
+     "--permission-mode",
+     "dontAsk",
+     "--tools",
+     "Read,Glob,Grep,Edit,Write,Bash",
+     "--allowedTools",
+     "Read,Glob,Grep,Bash(literarthur check),Bash(literarthur check *),Bash(literarthur build index),Bash(literarthur build bib),Bash(literarthur page *),Bash(literarthur records validate papers/2099_Second_synthetic_paper/records.yaml),Edit(papers/2099_Second_synthetic_paper/records.yaml),Edit(issues/*.md)",
+     "--disallowedTools",
+     "Bash(git *)",
+     "--max-budget-usd",
+     "2",
+     "--strict-mcp-config",
+     "--no-session-persistence",
+     "--append-system-prompt",
+     "You run unattended as the batch task records-2099-second-synthetic-paper-63e79e in this git worktree. Follow AGENTS.md. Write only files matching: papers/2099_Second_synthetic_paper/records.yaml, issues/*.md. Do not run git; the launcher commits. The only shell commands allowed are these patterns, run as written from the worktree root: literarthur check; literarthur check *; literarthur build index; literarthur build bib; literarthur page *; literarthur records validate papers/2099_Second_synthetic_paper/records.yaml. Any other shell command is denied. A denial refuses that one command only: the shell is still available, so run the allowed ones, and always run literarthur check before you finish. If you cannot finish, stop and file an issue instead of guessing: write it by hand with the Write tool as issues/2026-03-04_SLUG.md (SLUG: lowercase words joined by hyphens; add -2 if the name exists), with the frontmatter status: open, paper: {task.paper}, task: records-2099-second-synthetic-paper-63e79e, then a # title line and the body (format: issues/README.md). Do not try to call file_issue: python -c is not allowed."
+    ]
+   },
+   {
+    "budget": 0.25,
+    "day": "2026-12-31",
+    "command": [
+     "claude",
+     "-p",
+     "--restricted",
+     "--permission-mode",
+     "dontAsk",
+     "--tools",
+     "Read,Glob,Grep,Edit,Write,Bash",
+     "--allowedTools",
+     "Read,Glob,Grep,Bash(literarthur check),Bash(literarthur check *),Bash(literarthur build index),Bash(literarthur build bib),Bash(literarthur page *),Bash(literarthur records validate papers/2099_Second_synthetic_paper/records.yaml),Edit(papers/2099_Second_synthetic_paper/records.yaml),Edit(issues/*.md)",
+     "--disallowedTools",
+     "Bash(git *)",
+     "--max-budget-usd",
+     "0.25",
+     "--strict-mcp-config",
+     "--no-session-persistence",
+     "--append-system-prompt",
+     "You run unattended as the batch task records-2099-second-synthetic-paper-63e79e in this git worktree. Follow AGENTS.md. Write only files matching: papers/2099_Second_synthetic_paper/records.yaml, issues/*.md. Do not run git; the launcher commits. The only shell commands allowed are these patterns, run as written from the worktree root: literarthur check; literarthur check *; literarthur build index; literarthur build bib; literarthur page *; literarthur records validate papers/2099_Second_synthetic_paper/records.yaml. Any other shell command is denied. A denial refuses that one command only: the shell is still available, so run the allowed ones, and always run literarthur check before you finish. If you cannot finish, stop and file an issue instead of guessing: write it by hand with the Write tool as issues/2026-12-31_SLUG.md (SLUG: lowercase words joined by hyphens; add -2 if the name exists), with the frontmatter status: open, paper: {task.paper}, task: records-2099-second-synthetic-paper-63e79e, then a # title line and the body (format: issues/README.md). Do not try to call file_issue: python -c is not allowed."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "records-2099-testauthor-synthetic-paper-a518c6",
+  "text": "---\nstatus: queued\npaper: 2099_Testauthor_synthetic_paper\nallowed: [papers/2099_Testauthor_synthetic_paper/records.yaml]\ndone: [literarthur records validate papers/2099_Testauthor_synthetic_paper/records.yaml, literarthur check --paper 2099_Testauthor_synthetic_paper]\nocr_pages: 0\n---\nExtract the records of one paper, `papers/2099_Testauthor_synthetic_paper/` (key `Testauthor_2099`), which has no `records.yaml` yet. A synthesis question needs its numbers:\n\n> Does the fixture depend on dose rate?\n\nThe question comes from the synthesis page `synthesis/flash_test-question.md`.\n\nFollow `.claude/skills/ingest-papers/SKILL.md` step 7 and AGENTS.md, section Records (the schema is in the docs of `crates/core/src/records.rs`):\n\n- Read `papers/2099_Testauthor_synthetic_paper/card.md` and `papers/2099_Testauthor_synthetic_paper/2099_Testauthor_synthetic_paper.lite.md`. Record the rate constants, G-values, beam parameters and findings that bear on the question, each with the PDF page whose `<!-- page N -->` marker holds it, in the paper's own units, with its conditions.\n- Never set or change `verified`, nor edit a record that has it: an unattended task never does; it is set only interactively, after a PDF check. When the OCR of a value looks garbled, leave that record out and file an issue (`issues/README.md`).\n- Write only `papers/2099_Testauthor_synthetic_paper/records.yaml`. The launcher rebuilds `records.sql` and `records.sqlite`; do not run `literarthur build db`.\n- Run `literarthur records validate papers/2099_Testauthor_synthetic_paper/records.yaml` and `literarthur check --paper 2099_Testauthor_synthetic_paper` until both are clean. When the paper holds nothing for the question, write `schema_version: 2` and `records: []`.\n",
+  "allowed": [
+   "Read",
+   "Glob",
+   "Grep",
+   "Bash(literarthur check)",
+   "Bash(literarthur check *)",
+   "Bash(literarthur build index)",
+   "Bash(literarthur build bib)",
+   "Bash(literarthur page *)",
+   "Bash(literarthur records validate papers/2099_Testauthor_synthetic_paper/records.yaml)",
+   "Edit(papers/2099_Testauthor_synthetic_paper/records.yaml)",
+   "Edit(issues/*.md)"
+  ],
+  "runs": [
+   {
+    "budget": 2.0,
+    "day": "2026-03-04",
+    "command": [
+     "claude",
+     "-p",
+     "--restricted",
+     "--permission-mode",
+     "dontAsk",
+     "--tools",
+     "Read,Glob,Grep,Edit,Write,Bash",
+     "--allowedTools",
+     "Read,Glob,Grep,Bash(literarthur check),Bash(literarthur check *),Bash(literarthur build index),Bash(literarthur build bib),Bash(literarthur page *),Bash(literarthur records validate papers/2099_Testauthor_synthetic_paper/records.yaml),Edit(papers/2099_Testauthor_synthetic_paper/records.yaml),Edit(issues/*.md)",
+     "--disallowedTools",
+     "Bash(git *)",
+     "--max-budget-usd",
+     "2",
+     "--strict-mcp-config",
+     "--no-session-persistence",
+     "--append-system-prompt",
+     "You run unattended as the batch task records-2099-testauthor-synthetic-paper-a518c6 in this git worktree. Follow AGENTS.md. Write only files matching: papers/2099_Testauthor_synthetic_paper/records.yaml, issues/*.md. Do not run git; the launcher commits. The only shell commands allowed are these patterns, run as written from the worktree root: literarthur check; literarthur check *; literarthur build index; literarthur build bib; literarthur page *; literarthur records validate papers/2099_Testauthor_synthetic_paper/records.yaml. Any other shell command is denied. A denial refuses that one command only: the shell is still available, so run the allowed ones, and always run literarthur check before you finish. If you cannot finish, stop and file an issue instead of guessing: write it by hand with the Write tool as issues/2026-03-04_SLUG.md (SLUG: lowercase words joined by hyphens; add -2 if the name exists), with the frontmatter status: open, paper: {task.paper}, task: records-2099-testauthor-synthetic-paper-a518c6, then a # title line and the body (format: issues/README.md). Do not try to call file_issue: python -c is not allowed."
+    ]
+   },
+   {
+    "budget": 0.25,
+    "day": "2026-12-31",
+    "command": [
+     "claude",
+     "-p",
+     "--restricted",
+     "--permission-mode",
+     "dontAsk",
+     "--tools",
+     "Read,Glob,Grep,Edit,Write,Bash",
+     "--allowedTools",
+     "Read,Glob,Grep,Bash(literarthur check),Bash(literarthur check *),Bash(literarthur build index),Bash(literarthur build bib),Bash(literarthur page *),Bash(literarthur records validate papers/2099_Testauthor_synthetic_paper/records.yaml),Edit(papers/2099_Testauthor_synthetic_paper/records.yaml),Edit(issues/*.md)",
+     "--disallowedTools",
+     "Bash(git *)",
+     "--max-budget-usd",
+     "0.25",
+     "--strict-mcp-config",
+     "--no-session-persistence",
+     "--append-system-prompt",
+     "You run unattended as the batch task records-2099-testauthor-synthetic-paper-a518c6 in this git worktree. Follow AGENTS.md. Write only files matching: papers/2099_Testauthor_synthetic_paper/records.yaml, issues/*.md. Do not run git; the launcher commits. The only shell commands allowed are these patterns, run as written from the worktree root: literarthur check; literarthur check *; literarthur build index; literarthur build bib; literarthur page *; literarthur records validate papers/2099_Testauthor_synthetic_paper/records.yaml. Any other shell command is denied. A denial refuses that one command only: the shell is still available, so run the allowed ones, and always run literarthur check before you finish. If you cannot finish, stop and file an issue instead of guessing: write it by hand with the Write tool as issues/2026-12-31_SLUG.md (SLUG: lowercase words joined by hyphens; add -2 if the name exists), with the frontmatter status: open, paper: {task.paper}, task: records-2099-testauthor-synthetic-paper-a518c6, then a # title line and the body (format: issues/README.md). Do not try to call file_issue: python -c is not allowed."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "empty",
+  "text": "---\nstatus: queued\n---\n",
+  "allowed": [
+   "Read",
+   "Glob",
+   "Grep",
+   "Bash(literarthur check)",
+   "Bash(literarthur check *)",
+   "Bash(literarthur build index)",
+   "Bash(literarthur build bib)",
+   "Bash(literarthur page *)",
+   "Edit(issues/*.md)"
+  ],
+  "runs": [
+   {
+    "budget": 2.0,
+    "day": "2026-03-04",
+    "command": [
+     "claude",
+     "-p",
+     "--restricted",
+     "--permission-mode",
+     "dontAsk",
+     "--tools",
+     "Read,Glob,Grep,Edit,Write,Bash",
+     "--allowedTools",
+     "Read,Glob,Grep,Bash(literarthur check),Bash(literarthur check *),Bash(literarthur build index),Bash(literarthur build bib),Bash(literarthur page *),Edit(issues/*.md)",
+     "--disallowedTools",
+     "Bash(git *)",
+     "--max-budget-usd",
+     "2",
+     "--strict-mcp-config",
+     "--no-session-persistence",
+     "--append-system-prompt",
+     "You run unattended as the batch task empty in this git worktree. Follow AGENTS.md. Write only files matching: issues/*.md. Do not run git; the launcher commits. The only shell commands allowed are these patterns, run as written from the worktree root: literarthur check; literarthur check *; literarthur build index; literarthur build bib; literarthur page *. Any other shell command is denied. A denial refuses that one command only: the shell is still available, so run the allowed ones, and always run literarthur check before you finish. If you cannot finish, stop and file an issue instead of guessing: write it by hand with the Write tool as issues/2026-03-04_SLUG.md (SLUG: lowercase words joined by hyphens; add -2 if the name exists), with the frontmatter status: open, paper: {task.paper}, task: empty, then a # title line and the body (format: issues/README.md). Do not try to call file_issue: python -c is not allowed."
+    ]
+   },
+   {
+    "budget": 0.25,
+    "day": "2026-12-31",
+    "command": [
+     "claude",
+     "-p",
+     "--restricted",
+     "--permission-mode",
+     "dontAsk",
+     "--tools",
+     "Read,Glob,Grep,Edit,Write,Bash",
+     "--allowedTools",
+     "Read,Glob,Grep,Bash(literarthur check),Bash(literarthur check *),Bash(literarthur build index),Bash(literarthur build bib),Bash(literarthur page *),Edit(issues/*.md)",
+     "--disallowedTools",
+     "Bash(git *)",
+     "--max-budget-usd",
+     "0.25",
+     "--strict-mcp-config",
+     "--no-session-persistence",
+     "--append-system-prompt",
+     "You run unattended as the batch task empty in this git worktree. Follow AGENTS.md. Write only files matching: issues/*.md. Do not run git; the launcher commits. The only shell commands allowed are these patterns, run as written from the worktree root: literarthur check; literarthur check *; literarthur build index; literarthur build bib; literarthur page *. Any other shell command is denied. A denial refuses that one command only: the shell is still available, so run the allowed ones, and always run literarthur check before you finish. If you cannot finish, stop and file an issue instead of guessing: write it by hand with the Write tool as issues/2026-12-31_SLUG.md (SLUG: lowercase words joined by hyphens; add -2 if the name exists), with the frontmatter status: open, paper: {task.paper}, task: empty, then a # title line and the body (format: issues/README.md). Do not try to call file_issue: python -c is not allowed."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "ocr",
+  "text": "---\nstatus: queued\npaper: P_x\nallowed: [papers/P_x/card.md, papers/P_x/P_x.lite.md]\ndone: [literarthur check --paper P_x]\nocr_pages: 12\n---\nBody\n",
+  "allowed": [
+   "Read",
+   "Glob",
+   "Grep",
+   "Bash(literarthur check)",
+   "Bash(literarthur check *)",
+   "Bash(literarthur build index)",
+   "Bash(literarthur build bib)",
+   "Bash(literarthur page *)",
+   "Bash(literarthur ocr *)",
+   "Bash(literarthur build lite P_x)",
+   "Edit(papers/P_x/card.md)",
+   "Edit(papers/P_x/P_x.lite.md)",
+   "Edit(issues/*.md)"
+  ],
+  "runs": [
+   {
+    "budget": 2.0,
+    "day": "2026-03-04",
+    "command": [
+     "claude",
+     "-p",
+     "--restricted",
+     "--permission-mode",
+     "dontAsk",
+     "--tools",
+     "Read,Glob,Grep,Edit,Write,Bash",
+     "--allowedTools",
+     "Read,Glob,Grep,Bash(literarthur check),Bash(literarthur check *),Bash(literarthur build index),Bash(literarthur build bib),Bash(literarthur page *),Bash(literarthur ocr *),Bash(literarthur build lite P_x),Edit(papers/P_x/card.md),Edit(papers/P_x/P_x.lite.md),Edit(issues/*.md)",
+     "--disallowedTools",
+     "Bash(git *)",
+     "--max-budget-usd",
+     "2",
+     "--strict-mcp-config",
+     "--no-session-persistence",
+     "--append-system-prompt",
+     "You run unattended as the batch task ocr in this git worktree. Follow AGENTS.md. Write only files matching: papers/P_x/card.md, papers/P_x/P_x.lite.md, issues/*.md. Do not run git; the launcher commits. The only shell commands allowed are these patterns, run as written from the worktree root: literarthur check; literarthur check *; literarthur build index; literarthur build bib; literarthur page *; literarthur ocr *; literarthur build lite P_x. Any other shell command is denied. A denial refuses that one command only: the shell is still available, so run the allowed ones, and always run literarthur check before you finish. If you cannot finish, stop and file an issue instead of guessing: write it by hand with the Write tool as issues/2026-03-04_SLUG.md (SLUG: lowercase words joined by hyphens; add -2 if the name exists), with the frontmatter status: open, paper: {task.paper}, task: ocr, then a # title line and the body (format: issues/README.md). Do not try to call file_issue: python -c is not allowed."
+    ]
+   },
+   {
+    "budget": 0.25,
+    "day": "2026-12-31",
+    "command": [
+     "claude",
+     "-p",
+     "--restricted",
+     "--permission-mode",
+     "dontAsk",
+     "--tools",
+     "Read,Glob,Grep,Edit,Write,Bash",
+     "--allowedTools",
+     "Read,Glob,Grep,Bash(literarthur check),Bash(literarthur check *),Bash(literarthur build index),Bash(literarthur build bib),Bash(literarthur page *),Bash(literarthur ocr *),Bash(literarthur build lite P_x),Edit(papers/P_x/card.md),Edit(papers/P_x/P_x.lite.md),Edit(issues/*.md)",
+     "--disallowedTools",
+     "Bash(git *)",
+     "--max-budget-usd",
+     "0.25",
+     "--strict-mcp-config",
+     "--no-session-persistence",
+     "--append-system-prompt",
+     "You run unattended as the batch task ocr in this git worktree. Follow AGENTS.md. Write only files matching: papers/P_x/card.md, papers/P_x/P_x.lite.md, issues/*.md. Do not run git; the launcher commits. The only shell commands allowed are these patterns, run as written from the worktree root: literarthur check; literarthur check *; literarthur build index; literarthur build bib; literarthur page *; literarthur ocr *; literarthur build lite P_x. Any other shell command is denied. A denial refuses that one command only: the shell is still available, so run the allowed ones, and always run literarthur check before you finish. If you cannot finish, stop and file an issue instead of guessing: write it by hand with the Write tool as issues/2026-12-31_SLUG.md (SLUG: lowercase words joined by hyphens; add -2 if the name exists), with the frontmatter status: open, paper: {task.paper}, task: ocr, then a # title line and the body (format: issues/README.md). Do not try to call file_issue: python -c is not allowed."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "odd",
+  "text": "---\nstatus: queued\npaper: \"P x\"\nallowed: ['notes/a b.md', \"notes/*.md\", issues/*.md]\ndone: []\nocr_pages: 0\n---\nBody with \"quotes\" and % signs\n",
+  "allowed": [
+   "Read",
+   "Glob",
+   "Grep",
+   "Bash(literarthur check)",
+   "Bash(literarthur check *)",
+   "Bash(literarthur build index)",
+   "Bash(literarthur build bib)",
+   "Bash(literarthur page *)",
+   "Edit(notes/a b.md)",
+   "Edit(notes/*.md)",
+   "Edit(issues/*.md)",
+   "Edit(issues/*.md)"
+  ],
+  "runs": [
+   {
+    "budget": 2.0,
+    "day": "2026-03-04",
+    "command": [
+     "claude",
+     "-p",
+     "--restricted",
+     "--permission-mode",
+     "dontAsk",
+     "--tools",
+     "Read,Glob,Grep,Edit,Write,Bash",
+     "--allowedTools",
+     "Read,Glob,Grep,Bash(literarthur check),Bash(literarthur check *),Bash(literarthur build index),Bash(literarthur build bib),Bash(literarthur page *),Edit(notes/a b.md),Edit(notes/*.md),Edit(issues/*.md),Edit(issues/*.md)",
+     "--disallowedTools",
+     "Bash(git *)",
+     "--max-budget-usd",
+     "2",
+     "--strict-mcp-config",
+     "--no-session-persistence",
+     "--append-system-prompt",
+     "You run unattended as the batch task odd in this git worktree. Follow AGENTS.md. Write only files matching: notes/a b.md, notes/*.md, issues/*.md, issues/*.md. Do not run git; the launcher commits. The only shell commands allowed are these patterns, run as written from the worktree root: literarthur check; literarthur check *; literarthur build index; literarthur build bib; literarthur page *. Any other shell command is denied. A denial refuses that one command only: the shell is still available, so run the allowed ones, and always run literarthur check before you finish. If you cannot finish, stop and file an issue instead of guessing: write it by hand with the Write tool as issues/2026-03-04_SLUG.md (SLUG: lowercase words joined by hyphens; add -2 if the name exists), with the frontmatter status: open, paper: {task.paper}, task: odd, then a # title line and the body (format: issues/README.md). Do not try to call file_issue: python -c is not allowed."
+    ]
+   },
+   {
+    "budget": 0.25,
+    "day": "2026-12-31",
+    "command": [
+     "claude",
+     "-p",
+     "--restricted",
+     "--permission-mode",
+     "dontAsk",
+     "--tools",
+     "Read,Glob,Grep,Edit,Write,Bash",
+     "--allowedTools",
+     "Read,Glob,Grep,Bash(literarthur check),Bash(literarthur check *),Bash(literarthur build index),Bash(literarthur build bib),Bash(literarthur page *),Edit(notes/a b.md),Edit(notes/*.md),Edit(issues/*.md),Edit(issues/*.md)",
+     "--disallowedTools",
+     "Bash(git *)",
+     "--max-budget-usd",
+     "0.25",
+     "--strict-mcp-config",
+     "--no-session-persistence",
+     "--append-system-prompt",
+     "You run unattended as the batch task odd in this git worktree. Follow AGENTS.md. Write only files matching: notes/a b.md, notes/*.md, issues/*.md, issues/*.md. Do not run git; the launcher commits. The only shell commands allowed are these patterns, run as written from the worktree root: literarthur check; literarthur check *; literarthur build index; literarthur build bib; literarthur page *. Any other shell command is denied. A denial refuses that one command only: the shell is still available, so run the allowed ones, and always run literarthur check before you finish. If you cannot finish, stop and file an issue instead of guessing: write it by hand with the Write tool as issues/2026-12-31_SLUG.md (SLUG: lowercase words joined by hyphens; add -2 if the name exists), with the frontmatter status: open, paper: {task.paper}, task: odd, then a # title line and the body (format: issues/README.md). Do not try to call file_issue: python -c is not allowed."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "web-crossref",
+  "text": "---\nstatus: queued\npaper: P_x\nallowed: [papers/**, notes/*.md]\ndone: [literarthur check]\nocr_pages: 3\nweb: [api.crossref.org, crossref.org, doi.org, example.com]\n---\nBody\n",
+  "allowed": [
+   "Read",
+   "Glob",
+   "Grep",
+   "Bash(literarthur check)",
+   "Bash(literarthur check *)",
+   "Bash(literarthur build index)",
+   "Bash(literarthur build bib)",
+   "Bash(literarthur page *)",
+   "Bash(literarthur ocr *)",
+   "Bash(literarthur crossref work *)",
+   "Bash(literarthur crossref search *)",
+   "Bash(literarthur crossref bibtex *)",
+   "Edit(papers/**)",
+   "Edit(notes/*.md)",
+   "Edit(issues/*.md)",
+   "WebFetch(domain:doi.org)",
+   "WebFetch(domain:example.com)"
+  ],
+  "runs": [
+   {
+    "budget": 2.0,
+    "day": "2026-03-04",
+    "command": [
+     "claude",
+     "-p",
+     "--restricted",
+     "--permission-mode",
+     "dontAsk",
+     "--tools",
+     "Read,Glob,Grep,Edit,Write,Bash,WebFetch",
+     "--allowedTools",
+     "Read,Glob,Grep,Bash(literarthur check),Bash(literarthur check *),Bash(literarthur build index),Bash(literarthur build bib),Bash(literarthur page *),Bash(literarthur ocr *),Bash(literarthur crossref work *),Bash(literarthur crossref search *),Bash(literarthur crossref bibtex *),Edit(papers/**),Edit(notes/*.md),Edit(issues/*.md),WebFetch(domain:doi.org),WebFetch(domain:example.com)",
+     "--disallowedTools",
+     "Bash(git *)",
+     "--max-budget-usd",
+     "2",
+     "--strict-mcp-config",
+     "--no-session-persistence",
+     "--append-system-prompt",
+     "You run unattended as the batch task web-crossref in this git worktree. Follow AGENTS.md. Write only files matching: papers/**, notes/*.md, issues/*.md. Do not run git; the launcher commits. The only shell commands allowed are these patterns, run as written from the worktree root: literarthur check; literarthur check *; literarthur build index; literarthur build bib; literarthur page *; literarthur ocr *; literarthur crossref work *; literarthur crossref search *; literarthur crossref bibtex *. Any other shell command is denied. A denial refuses that one command only: the shell is still available, so run the allowed ones, and always run literarthur check before you finish. If you cannot finish, stop and file an issue instead of guessing: write it by hand with the Write tool as issues/2026-03-04_SLUG.md (SLUG: lowercase words joined by hyphens; add -2 if the name exists), with the frontmatter status: open, paper: {task.paper}, task: web-crossref, then a # title line and the body (format: issues/README.md). Do not try to call file_issue: python -c is not allowed."
+    ]
+   },
+   {
+    "budget": 0.25,
+    "day": "2026-12-31",
+    "command": [
+     "claude",
+     "-p",
+     "--restricted",
+     "--permission-mode",
+     "dontAsk",
+     "--tools",
+     "Read,Glob,Grep,Edit,Write,Bash,WebFetch",
+     "--allowedTools",
+     "Read,Glob,Grep,Bash(literarthur check),Bash(literarthur check *),Bash(literarthur build index),Bash(literarthur build bib),Bash(literarthur page *),Bash(literarthur ocr *),Bash(literarthur crossref work *),Bash(literarthur crossref search *),Bash(literarthur crossref bibtex *),Edit(papers/**),Edit(notes/*.md),Edit(issues/*.md),WebFetch(domain:doi.org),WebFetch(domain:example.com)",
+     "--disallowedTools",
+     "Bash(git *)",
+     "--max-budget-usd",
+     "0.25",
+     "--strict-mcp-config",
+     "--no-session-persistence",
+     "--append-system-prompt",
+     "You run unattended as the batch task web-crossref in this git worktree. Follow AGENTS.md. Write only files matching: papers/**, notes/*.md, issues/*.md. Do not run git; the launcher commits. The only shell commands allowed are these patterns, run as written from the worktree root: literarthur check; literarthur check *; literarthur build index; literarthur build bib; literarthur page *; literarthur ocr *; literarthur crossref work *; literarthur crossref search *; literarthur crossref bibtex *. Any other shell command is denied. A denial refuses that one command only: the shell is still available, so run the allowed ones, and always run literarthur check before you finish. If you cannot finish, stop and file an issue instead of guessing: write it by hand with the Write tool as issues/2026-12-31_SLUG.md (SLUG: lowercase words joined by hyphens; add -2 if the name exists), with the frontmatter status: open, paper: {task.paper}, task: web-crossref, then a # title line and the body (format: issues/README.md). Do not try to call file_issue: python -c is not allowed."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "web-doi",
+  "text": "---\nstatus: queued\npaper: P_x\nallowed: [notes/*.md]\ndone: [exit 0]\nocr_pages: 0\nweb: [doi.org]\n---\nBody\n",
+  "allowed": [
+   "Read",
+   "Glob",
+   "Grep",
+   "Bash(literarthur check)",
+   "Bash(literarthur check *)",
+   "Bash(literarthur build index)",
+   "Bash(literarthur build bib)",
+   "Bash(literarthur page *)",
+   "Edit(notes/*.md)",
+   "Edit(issues/*.md)",
+   "WebFetch(domain:doi.org)"
+  ],
+  "runs": [
+   {
+    "budget": 2.0,
+    "day": "2026-03-04",
+    "command": [
+     "claude",
+     "-p",
+     "--restricted",
+     "--permission-mode",
+     "dontAsk",
+     "--tools",
+     "Read,Glob,Grep,Edit,Write,Bash,WebFetch",
+     "--allowedTools",
+     "Read,Glob,Grep,Bash(literarthur check),Bash(literarthur check *),Bash(literarthur build index),Bash(literarthur build bib),Bash(literarthur page *),Edit(notes/*.md),Edit(issues/*.md),WebFetch(domain:doi.org)",
+     "--disallowedTools",
+     "Bash(git *)",
+     "--max-budget-usd",
+     "2",
+     "--strict-mcp-config",
+     "--no-session-persistence",
+     "--append-system-prompt",
+     "You run unattended as the batch task web-doi in this git worktree. Follow AGENTS.md. Write only files matching: notes/*.md, issues/*.md. Do not run git; the launcher commits. The only shell commands allowed are these patterns, run as written from the worktree root: literarthur check; literarthur check *; literarthur build index; literarthur build bib; literarthur page *. Any other shell command is denied. A denial refuses that one command only: the shell is still available, so run the allowed ones, and always run literarthur check before you finish. If you cannot finish, stop and file an issue instead of guessing: write it by hand with the Write tool as issues/2026-03-04_SLUG.md (SLUG: lowercase words joined by hyphens; add -2 if the name exists), with the frontmatter status: open, paper: {task.paper}, task: web-doi, then a # title line and the body (format: issues/README.md). Do not try to call file_issue: python -c is not allowed."
+    ]
+   },
+   {
+    "budget": 0.25,
+    "day": "2026-12-31",
+    "command": [
+     "claude",
+     "-p",
+     "--restricted",
+     "--permission-mode",
+     "dontAsk",
+     "--tools",
+     "Read,Glob,Grep,Edit,Write,Bash,WebFetch",
+     "--allowedTools",
+     "Read,Glob,Grep,Bash(literarthur check),Bash(literarthur check *),Bash(literarthur build index),Bash(literarthur build bib),Bash(literarthur page *),Edit(notes/*.md),Edit(issues/*.md),WebFetch(domain:doi.org)",
+     "--disallowedTools",
+     "Bash(git *)",
+     "--max-budget-usd",
+     "0.25",
+     "--strict-mcp-config",
+     "--no-session-persistence",
+     "--append-system-prompt",
+     "You run unattended as the batch task web-doi in this git worktree. Follow AGENTS.md. Write only files matching: notes/*.md, issues/*.md. Do not run git; the launcher commits. The only shell commands allowed are these patterns, run as written from the worktree root: literarthur check; literarthur check *; literarthur build index; literarthur build bib; literarthur page *. Any other shell command is denied. A denial refuses that one command only: the shell is still available, so run the allowed ones, and always run literarthur check before you finish. If you cannot finish, stop and file an issue instead of guessing: write it by hand with the Write tool as issues/2026-12-31_SLUG.md (SLUG: lowercase words joined by hyphens; add -2 if the name exists), with the frontmatter status: open, paper: {task.paper}, task: web-doi, then a # title line and the body (format: issues/README.md). Do not try to call file_issue: python -c is not allowed."
+    ]
+   }
+  ]
+ }
+]

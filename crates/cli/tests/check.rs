@@ -11,7 +11,7 @@
 //! - test_tags_file_missing → `tags_file_missing`
 //! - test_tags_file_malformed[4 cases] → `tags_file_malformed`
 //! - test_tag_table_keeps_file_order_and_descriptions → `tag_table_keeps_file_order` (the descriptions:
-//!   tests/test_tasks.py test_tag_table_keeps_file_order_and_descriptions, tasks.py's own reader)
+//!   tests/tasks.rs `tag_table_keeps_file_order_and_descriptions`, the reader `literarthur tasks` uses)
 //! - test_missing_field → `missing_field`
 //! - test_missing_added → `missing_added`
 //! - test_bad_added[4 cases] → `bad_added`
@@ -46,8 +46,8 @@
 //! - test_issue_decision_malformed[3 cases] → `issue_decision_malformed`
 //! - test_issue_decision_in_code_fence_is_not_a_section → `issue_decision_in_code_fence_is_not_a_section`
 //! - test_issue_decided_without_decision_section_is_valid → `issue_decided_without_decision_section_is_valid`
-//! - test_list_items_keep_inner_quotes → `list_items_keep_inner_quotes` (and tests/test_tasks.py
-//!   test_list_items_keep_inner_quotes, tasks.py's own reader)
+//! - test_list_items_keep_inner_quotes → `list_items_keep_inner_quotes` (and the core's
+//!   `tasks::tests`, the task-file reader)
 //! - test_paper_option_accepts_card_key → `paper_option_accepts_card_key`
 //! - test_v1_records_are_refused_with_the_migrate_hint → `v1_records_are_refused_with_the_migrate_hint`
 //! - test_v2_source_and_figure_fields_are_validated → `v2_source_and_figure_fields_are_validated`
@@ -116,7 +116,7 @@
 //!
 //! The other cases of those files were ported earlier (build_bib_index.rs, build_lite.rs,
 //! migrate.rs, records_db.rs and the core's records.rs, records_db.rs, authors.rs); `--new` and the
-//! `--paper` output are tested through the batch launcher in tests/test_tasks.py.
+//! `--paper` output are tested through the batch launcher in tests/tasks.rs.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

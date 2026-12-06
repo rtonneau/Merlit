@@ -3,7 +3,7 @@
 //! validation and parsing (`records`), the WebPlotDigitizer import (`digitise`), the generated files (`build`: INDEX.md, library.bib, the records database and the
 //! records.yaml migration; the database is built with a bundled SQLite), authors.toml (`authors`), the disk reader of the core's files
 //! (`source`), the converter (`ocr`: PDFs through the Mistral OCR API to paper folders), the Ingest runs and their
-//! scan (`ingest`), the PDF text layer (`pdftext`), and the outside services (the OS keyring for API keys, Crossref, OpenAlex; HTTP in
+//! scan (`ingest`), the PDF text layer (`pdftext`), the task runner and its batches (`tasks`, formerly tasks.py), and the outside services (the OS keyring for API keys, Crossref, OpenAlex; HTTP in
 //! `net`). The Dashboard server links this library, so the settings are parsed and the services
 //! asked in one place. The core (`literarthur-core`) stays pure and never comes here.
 
@@ -28,8 +28,14 @@ pub mod records;
 pub mod review;
 pub mod settings;
 pub mod source;
+pub mod tasks;
 
 use std::path::{Path, PathBuf};
+
+/// The version `literarthur --version` prints after `literarthur `: the package version and the
+/// build id of the sources (`build.rs`). The Dashboard links this library and runs the installed
+/// `literarthur` for its batches: it refuses one whose `--version` is another build.
+pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (build ", env!("LITERARTHUR_BUILD_ID"), ")");
 
 /// The repository root: the nearest ancestor of `start` (itself included) that holds `papers/`
 /// and `tags.toml`. None outside a LiterArthur checkout.

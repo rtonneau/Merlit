@@ -1,6 +1,6 @@
 //! Task stack: `tasks/*.md` (format: tasks/README.md), the Selection of tasks the
 //! user ticked, and Start, which queues the selected tasks, commits only those
-//! files and launches the CLI's own launcher (`tasks.py run`) detached. The
+//! files and launches the CLI's own batch runner (`literarthur tasks run`) detached. The
 //! Dashboard never runs a batch itself: it tails the log the launcher writes and
 //! looks at the batch worktrees' task files for a `running` status.
 
@@ -203,23 +203,23 @@ pub struct Launcher {
 }
 
 impl Launcher {
-    /// The CLI's launcher: `python tools/base/tasks.py run` (the `--launcher` default; tests
-    /// that never start a batch use it as a placeholder).
+    /// The CLI's batch runner: `literarthur tasks run` (the `--launcher` default; tests that never
+    /// start a batch use it as a placeholder).
     #[cfg(test)]
     pub fn default_cli() -> Launcher {
         Launcher {
-            program: "python".into(),
-            args: vec!["tools/base/tasks.py".into(), "run".into()],
+            program: "literarthur".into(),
+            args: vec!["tasks".into(), "run".into()],
         }
     }
 
-    /// The CLI's generator: `python tools/base/tasks.py generate` (the `--generator` default;
-    /// tests that never make a task use it as a placeholder).
+    /// The CLI's generator: `literarthur tasks generate` (the `--generator` default; tests that
+    /// never make a task use it as a placeholder).
     #[cfg(test)]
     pub fn default_generator() -> Launcher {
         Launcher {
-            program: "python".into(),
-            args: vec!["tools/base/tasks.py".into(), "generate".into()],
+            program: "literarthur".into(),
+            args: vec!["tasks".into(), "generate".into()],
         }
     }
 
@@ -234,9 +234,60 @@ impl Launcher {
     }
 }
 
+/// How to put the matching `literarthur` on PATH, for the handshake's refusals.
+pub const CLI_INSTALL_HINT: &str =
+    "install the one this dashboard was built with: run dashboard/install.ps1, or `cargo install --path crates/cli --locked --force`";
+
+/// What `literarthur --version` prints for the CLI this server was built with (and links).
+pub fn cli_version_line() -> String {
+    format!("literarthur {}", literarthur_cli::VERSION)
+}
+
+/// `launcher` with its program resolved to an absolute path, looked up on PATH (as `shutil.which`
+/// does: on Windows `Command::new` would look in this server's own folder first, where a stale
+/// `literarthur.exe` may sit next to the dashboard's). When the program is `literarthur`, it must
+/// also be the build this server links: its `--version` must print [`cli_version_line`], or the
+/// launcher is refused with an install hint. Another program (a `--launcher` of the user's own)
+/// is only resolved. Nothing is written either way.
+pub fn checked_launcher(launcher: &Launcher) -> Result<Launcher, String> {
+    let program = &launcher.program;
+    let found = if program.contains('/') || (cfg!(windows) && program.contains('\\')) {
+        literarthur_cli::ingest::which(program)
+    } else {
+        // PATH only: not the working directory either (`which` looks there first on Windows)
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        std::env::split_paths(&path)
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .find_map(|dir| literarthur_cli::ingest::which(&dir.join(program).to_string_lossy()))
+    }
+    .ok_or_else(|| format!("`{program}` is not a program on PATH; {CLI_INSTALL_HINT}"))?;
+    let path = std::path::absolute(&found).unwrap_or(found);
+    let is_cli = path.file_stem().is_some_and(|s| s.to_string_lossy().eq_ignore_ascii_case("literarthur"));
+    if is_cli {
+        let mut cmd = Command::new(&path);
+        cmd.arg("--version").stdin(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        let out = cmd.output().map_err(|e| format!("cannot run `{} --version`: {e}; {CLI_INSTALL_HINT}", path.display()))?;
+        let said = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let want = cli_version_line();
+        if !out.status.success() || said != want {
+            let said = if said.is_empty() { "nothing".to_string() } else { format!("`{said}`") };
+            return Err(format!(
+                "{} is another build of literarthur than this dashboard's: its --version says {said}, this dashboard needs `{want}`; {CLI_INSTALL_HINT}",
+                path.display()
+            ));
+        }
+    }
+    Ok(Launcher { program: path.to_string_lossy().into_owned(), args: launcher.args.clone() })
+}
+
 // ---- Generator -------------------------------------------------------------
 
-/// One line of what `tasks.py generate` prints: `created <name>`, `exists <name>`,
+/// One line of what `literarthur tasks generate` prints: `created <name>`, `exists <name>`,
 /// `issue filed <name>` or `skipped <name>: <reason>`.
 #[cfg_attr(test, derive(tsify::Tsify))]
 #[derive(Debug, Serialize, PartialEq)]
@@ -278,11 +329,11 @@ pub fn parse_generated(stdout: &str) -> Vec<Generated> {
 /// Run the generator (`launcher` with `extra` appended) from the repository root and parse its
 /// output. Err: it did not start, or it exited with a failure (its own message is returned).
 pub fn run_generator(root: &Path, launcher: &Launcher, extra: &[String]) -> Result<Vec<Generated>, String> {
+    let launcher = &checked_launcher(launcher)?;
     let mut cmd = Command::new(&launcher.program);
     cmd.args(&launcher.args)
         .args(extra)
         .current_dir(root)
-        .env("PYTHONIOENCODING", "utf-8")
         .stdin(Stdio::null());
     #[cfg(windows)]
     {
@@ -428,9 +479,10 @@ fn put_back(originals: &[(PathBuf, String)]) {
 ///
 /// Refuses (changing nothing) when nothing is selected, the batch this server started last is
 /// still alive, a selected task is `running` (here or in a batch worktree), a selected file
-/// cannot be read or has staged changes, or the batch of `date` already exists. Otherwise sets
+/// cannot be read or has staged changes, the batch of `date` already exists, or the launcher is
+/// not on PATH or is another build of `literarthur` ([`checked_launcher`]). Otherwise sets
 /// `status: queued` in each selected file, commits those files only
-/// (`git commit -- <paths>`: other changes stay out), spawns the launcher detached with stdout
+/// (`git commit -- <paths>`: other changes stay out), spawns the launcher (by its resolved path) detached with stdout
 /// and stderr appended to `.scratch/dashboard/batch-<date>.log` and clears the Selection. When
 /// the commit fails, the files are put back as they were and the Selection is kept.
 pub fn start(
@@ -486,6 +538,8 @@ pub fn start(
     let rels: Vec<String> = names.iter().map(|n| format!("tasks/{n}.md")).collect();
     check_unstaged(root, &rels)?;
     check_batch_free(root, date)?;
+    // the runner that will be started, resolved and checked before anything is written
+    let launcher = &checked_launcher(launcher).map_err(StartError::Invalid)?;
 
     let mut queued: Vec<(PathBuf, String)> = Vec::new();
     for ((name, path), (_, text)) in paths.iter().zip(&originals) {
@@ -601,7 +655,6 @@ fn launcher_command(root: &Path, program: &str, args: &[String], log: &fs::File)
     let mut cmd = Command::new(program);
     cmd.args(args)
         .current_dir(root)
-        .env("PYTHONUNBUFFERED", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::from(out))
         .stderr(Stdio::from(err));
@@ -698,139 +751,16 @@ pub fn slot_alive(slot: &BatchSlot) -> bool {
 
 // ---- What a Batch runs -------------------------------------------------------
 
-/// A task file as the batch launcher reads it (`tools/base/tasks.py`: `Task`, with its
-/// `parse_frontmatter`; its `task_errors`, the task rules of `literarthur check`, for `valid`).
-#[derive(Debug, Clone, PartialEq)]
-pub struct LauncherView {
-    /// "" without frontmatter or field; "[list]" when the field is a list (never "queued").
-    pub status: String,
-    pub paper: String,
-    /// `int(v)` when the field is all digits, else 0.
-    pub ocr_pages: u64,
-    /// `task_errors` finds nothing wrong with it; None: its body holds only characters
-    /// whose whiteness Python and Rust may judge otherwise, so it cannot be told here.
-    pub valid: Option<bool>,
+/// A task file as the batch runner reads it (`literarthur tasks run`: the core's `Task::parse`, its
+/// status read lossily, and `task_errors`, the task rules of `literarthur check`): the task, and
+/// whether the runner takes it as valid (a file that is not UTF-8 is not).
+fn runner_view(name: &str, rel: &str, bytes: &[u8]) -> (literarthur_core::tasks::Task, bool) {
+    let task = literarthur_core::tasks::Task::parse(name, &String::from_utf8_lossy(bytes));
+    let valid = std::str::from_utf8(bytes).is_ok_and(|raw| literarthur_core::tasks::task_errors(rel, raw).is_empty());
+    (task, valid)
 }
 
-/// A frontmatter value as the launcher's parser keeps it: a text, or a list of so many items.
-enum Fm {
-    Text(String),
-    List(usize),
-}
-
-/// The launcher's `TASK_STATUSES`.
-const TASK_STATUSES: [&str; 6] = ["queued", "running", "done", "failed", "accepted", "rejected"];
-
-/// `text` read as the launcher reads it: `read_text` makes every `\r\n` and lone `\r` a `\n`; then
-/// `\A---\r?\n(.*?)\r?\n---\s*(?:\r?\n|\Z)`, each `^([A-Za-z_][\w-]*):\s*(.*)$` line, the last one of
-/// a name winning; a value in quotes up to its closing quote, a list from `[` (its non-empty items),
-/// else the value without a ` #` comment. Letters and signs beyond ASCII are read as they are. Err
-/// when the frontmatter holds a control character or white space other than a space or a tab, where
-/// Python's line splitting and `strip` could read it otherwise than this does, or when `ocr_pages`
-/// goes beyond ASCII (Python's `isdigit` takes other digits too).
-pub fn launcher_view(text: &str) -> Result<LauncherView, String> {
-    let text = text.replace("\r\n", "\n").replace('\r', "\n");
-    let mut view = LauncherView { status: String::new(), paper: String::new(), ocr_pages: 0, valid: Some(false) };
-    // A byte-order mark, or no `---` line first: no frontmatter for the launcher.
-    let Some(rest) = text.strip_prefix("---\n") else {
-        return Ok(view);
-    };
-    let mut lines = Vec::new();
-    let mut body = None;
-    let mut offset = 0;
-    for (i, line) in rest.split('\n').enumerate() {
-        if let Some(c) = line.chars().find(|c| !matches!(c, ' ' | '\t') && (c.is_control() || c.is_whitespace())) {
-            return Err(format!("its frontmatter holds U+{:04X}, which the launcher may read otherwise", c as u32));
-        }
-        // The closing line is never the first one (the regular expression needs a line break before it).
-        if i >= 1 && line.strip_prefix("---").is_some_and(|after| after.chars().all(|c| c == ' ' || c == '\t')) {
-            body = Some(rest.get(offset + line.len() + 1..).unwrap_or(""));
-            break;
-        }
-        lines.push(line);
-        offset += line.len() + 1;
-    }
-    let Some(body) = body else {
-        return Ok(view);
-    };
-    let mut fields = std::collections::HashMap::new();
-    for line in lines {
-        let key_len = line
-            .char_indices()
-            .take_while(|&(i, c)| if i == 0 { c.is_ascii_alphabetic() || c == '_' } else { c.is_ascii_alphanumeric() || c == '_' || c == '-' })
-            .count();
-        if key_len == 0 || line.as_bytes().get(key_len) != Some(&b':') {
-            continue;
-        }
-        let value = line[key_len + 1..].trim_matches([' ', '\t']);
-        let read = if let Some(list) = value.strip_prefix('[') {
-            let inner = list.rfind(']').map_or(list, |end| &list[..end]);
-            Fm::List(inner.split(',').filter(|item| !item.trim_matches([' ', '\t']).is_empty()).count())
-        } else if let Some(q) = value.chars().next().filter(|c| *c == '"' || *c == '\'') {
-            let inner = &value[1..];
-            Fm::Text(inner.find(q).map_or(inner, |end| &inner[..end]).to_string())
-        } else {
-            Fm::Text(without_comment(value).to_string())
-        };
-        fields.insert(&line[..key_len], read);
-    }
-    let text_of = |key: &str| match fields.get(key) {
-        Some(Fm::Text(s)) => Some(s.as_str()),
-        _ => None,
-    };
-    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    view.status = match fields.get("status") {
-        Some(Fm::Text(s)) => s.clone(),
-        Some(Fm::List(_)) => "[list]".into(),
-        None => String::new(),
-    };
-    view.paper = text_of("paper").unwrap_or_default().to_string();
-    if let Some(p) = text_of("ocr_pages").filter(|p| !p.is_ascii()) {
-        return Err(format!("its ocr_pages {p} is not plain ASCII, which the launcher may read otherwise"));
-    }
-    if let Some(p) = text_of("ocr_pages").filter(|p| digits(p)) {
-        view.ocr_pages = p.parse().map_err(|_| format!("its ocr_pages {p} is too large"))?;
-    }
-    // `task_errors`, rule by rule.
-    let fields_ok = text_of("status").is_some_and(|s| TASK_STATUSES.contains(&s))
-        && text_of("paper").is_some_and(|p| !p.is_empty())
-        && ["allowed", "done"].iter().all(|k| matches!(fields.get(k), Some(Fm::List(n)) if *n > 0))
-        && !matches!(fields.get("web"), Some(Fm::Text(_)))
-        && text_of("ocr_pages").is_some_and(digits);
-    // `body.strip()`: text after the frontmatter, other than white space.
-    let body_ok = if body.bytes().any(|b| b.is_ascii_graphic()) {
-        Some(true)
-    } else if body.chars().all(|c| matches!(c, ' ' | '\t' | '\n' | '\x0b' | '\x0c')) {
-        Some(false)
-    } else {
-        None
-    };
-    view.valid = if !fields_ok { Some(false) } else { body_ok };
-    Ok(view)
-}
-
-/// `re.sub(r"\s+#.*$", "", value).strip()` for an ASCII value with no line break.
-fn without_comment(value: &str) -> &str {
-    let bytes = value.as_bytes();
-    let blank = |b: u8| b == b' ' || b == b'\t';
-    let mut i = 0;
-    while i < bytes.len() {
-        if blank(bytes[i]) {
-            let start = i;
-            while i < bytes.len() && blank(bytes[i]) {
-                i += 1;
-            }
-            if bytes.get(i) == Some(&b'#') {
-                return value[..start].trim_matches([' ', '\t']);
-            }
-        } else {
-            i += 1;
-        }
-    }
-    value.trim_matches([' ', '\t'])
-}
-
-/// Why the launcher skips a queued task.
+/// Why the runner skips a queued task (the core's `Skip`).
 pub const INVALID_SKIP: &str = "invalid task file";
 pub const CAP_SKIP: &str = "over the OCR cap";
 
@@ -847,8 +777,8 @@ pub struct BatchTask {
     pub selected: bool,
     /// The launcher runs it; else `skip` says why it skips it.
     pub runs: bool,
-    /// `invalid task file` (the launcher's `task_errors` rejects it; it spends no OCR page) or
-    /// `over the OCR cap` (counted in the launcher's order).
+    /// `invalid task file` (the runner's `task_errors` rejects it; it spends no OCR page) or
+    /// `over the OCR cap` (counted in the runner's order).
     pub skip: Option<&'static str>,
 }
 
@@ -873,12 +803,13 @@ fn plain_name(name: &str) -> bool {
     !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
 }
 
-/// What `tasks.py run` would run after a Start of the Selection now, at `date` with `ocr_cap`:
-/// the selected tasks, which Start sets to queued and commits, and every other task queued at HEAD,
-/// which the launcher runs too (it reads the tasks of a worktree made from HEAD). Refused as Start
-/// refuses (nothing selected, a selected task missing, running or staged, the batch of `date`
-/// started), when the launcher would refuse (its worktree not gitignored), and when a file is not
-/// read here exactly as the launcher reads it.
+/// What `literarthur tasks run` would run after a Start of the Selection now, at `date` with
+/// `ocr_cap`: the selected tasks, which Start sets to queued and commits, and every other task
+/// queued at HEAD, which the runner runs too (it reads the tasks of a worktree made from HEAD). The
+/// files are read and the decisions made by the runner's own code (the core's `Task`,
+/// `task_errors` and `plan`). Refused as Start refuses (nothing selected, a selected task missing,
+/// running or staged, the batch of `date` started), when the runner would refuse (its worktree not
+/// gitignored), and on a task file name the runner may read otherwise.
 pub fn batch_preview(root: &Path, date: &str, ocr_cap: u32) -> Result<BatchPreview, StartError> {
     let names = selection(root);
     if names.is_empty() {
@@ -959,12 +890,14 @@ pub fn batch_preview(root: &Path, date: &str, ocr_cap: u32) -> Result<BatchPrevi
             all.push(n.clone());
         }
     }
-    // `sorted(Path.glob("*.md"))`: whole file names, so `x-2.md` comes before `x.md` (`-` < `.`);
-    // pathlib compares Windows paths in lower case.
-    all.sort_by_key(|n| if cfg!(windows) { format!("{n}.md").to_ascii_lowercase() } else { format!("{n}.md") });
-    let mut tasks = Vec::new();
+    // The runner's order (`load_tasks`): whole file names, so `x-2.md` comes before `x.md` (`-` <
+    // `.`); on Windows compared in lower case first.
+    all.sort_by_cached_key(|n| {
+        let file = format!("{n}.md");
+        (if cfg!(windows) { file.to_lowercase() } else { String::new() }, file)
+    });
+    let mut queued = Vec::new();
     let mut files = Vec::new();
-    let mut spent = 0u64;
     for name in all {
         let rel = format!("tasks/{name}.md");
         let selected = names.contains(&name);
@@ -983,37 +916,36 @@ pub fn batch_preview(root: &Path, date: &str, ocr_cap: u32) -> Result<BatchPrevi
             }
             (shown.stdout, String::new())
         };
-        let Ok(text) = std::str::from_utf8(&bytes) else {
-            return Err(StartError::Invalid(format!("{rel} is not UTF-8: the batch launcher cannot read it")));
-        };
-        let view = launcher_view(text).map_err(|why| StartError::Invalid(format!("{rel}: {why}; nothing is shown")))?;
-        if view.status != "queued" {
+        let (task, valid) = runner_view(&name, &rel, &bytes);
+        if task.status() != "queued" {
             if selected {
                 return Err(StartError::Invalid(format!(
-                    "{rel} would not read as queued to the batch launcher once Start has set it, so it would not run"
+                    "{rel} would not read as queued to the batch runner once Start has set it, so it would not run"
                 )));
             }
             continue;
         }
-        // As `run`: a task file `task_errors` rejects is skipped first, and spends nothing.
-        let Some(valid) = view.valid else {
-            return Err(StartError::Invalid(format!(
-                "{rel}: its body holds only characters the launcher may read otherwise; nothing is shown"
-            )));
-        };
-        let skip = if !valid {
-            Some(INVALID_SKIP)
-        } else if spent + view.ocr_pages > u64::from(ocr_cap) {
-            Some(CAP_SKIP)
-        } else {
-            spent += view.ocr_pages;
-            None
-        };
-        let status = if selected { now } else { view.status.clone() };
-        let (paper, ocr_pages) = (view.paper, view.ocr_pages);
-        tasks.push(BatchTask { name: name.clone(), paper, status, ocr_pages, selected, runs: skip.is_none(), skip });
+        let status = if selected { now } else { task.status().to_string() };
+        let paper = task.paper().to_string();
+        let row = BatchTask { name, paper, status, ocr_pages: task.ocr_pages(), selected, runs: true, skip: None };
+        queued.push((row, valid));
         files.push((rel, bytes));
     }
+    // As `run`: a task file `task_errors` rejects is skipped first and spends nothing; then the OCR cap.
+    let plan: Vec<(bool, u64)> = queued.iter().map(|(t, valid)| (*valid, t.ocr_pages)).collect();
+    let decisions = literarthur_core::tasks::plan(&plan, u64::from(ocr_cap));
+    let tasks = queued
+        .into_iter()
+        .zip(decisions)
+        .map(|((mut t, _), skip)| {
+            t.skip = skip.map(|s| match s {
+                literarthur_core::tasks::Skip::Invalid => INVALID_SKIP,
+                literarthur_core::tasks::Skip::Cap { .. } => CAP_SKIP,
+            });
+            t.runs = t.skip.is_none();
+            t
+        })
+        .collect();
     Ok(BatchPreview { date: date.to_string(), branch: format!("batch/{date}"), from, head, tasks, files })
 }
 
@@ -1128,171 +1060,54 @@ pub fn spawn_gui(exe: &std::path::Path, file: &std::path::Path) -> std::io::Resu
 mod tests {
     use super::*;
 
-    /// The launcher's own code for a list of files (`tools/base/tasks.py` of this repository,
-    /// imported, nothing run): for each, `Task`'s status, paper and OCR pages, and whether
-    /// `tasks.task_errors` (as `run` uses it) has an error for it.
-    const LAUNCHER_READS: &str = r#"
-import json, sys, tempfile
-from pathlib import Path
-sys.path.insert(0, sys.argv[1])
-import tasks
-out = []
-with tempfile.TemporaryDirectory() as tmp:
-    root = Path(tmp)
-    (root / "tasks").mkdir()
-    texts = json.load(sys.stdin)
-    paths = []
-    for i, text in enumerate(texts):
-        path = root / "tasks" / f"t{i:03}.md"
-        path.write_bytes(text.encode("utf-8"))
-        paths.append(path)
-    errors = tasks.task_errors(root)
-    for path in sorted(paths):
-        t = tasks.Task(root, path)
-        bad = any(e.startswith(str(t.path) + ":") for e in errors)
-        s, p = t.status, t.paper
-        out.append([s if isinstance(s, str) else "[list]", p if isinstance(p, str) else "", t.ocr_pages, not bad])
-print(json.dumps(out))
-"#;
-
-    /// Each text read by the launcher's own code and by `launcher_view`: the same status, paper, OCR
-    /// pages and validity.
-    #[test]
-    fn a_task_is_read_as_the_batch_launcher_reads_it() {
-        let valid = "---\nstatus: queued\npaper: P\nallowed: [a]\ndone: [b]\nocr_pages: 0\n---\nbody\n";
-        let samples = [
-            "---\nstatus: queued\n---\nbody\n",
-            "---\r\nstatus: queued\r\npaper: P_x\r\n---\r\n",
-            "\u{feff}---\nstatus: queued\n---\n",
-            "---\n---\nstatus: queued\n---\n",
-            "---\nstatus: done\nstatus: queued\n---\n",
-            "---\n status: queued\n---\n",
-            "---\nstatus:queued\n---\n",
-            "---\nstatus: queued # later\n---\n",
-            "---\nstatus: queued\t# x\n---\n",
-            "---\nstatus: queued#x\n---\n",
-            "---\nstatus: 'queued'\n---\n",
-            "---\nstatus: \"queued\n---\n",
-            "---\nstatus: \"que\" ued\n---\n",
-            "---\nstatus: [queued]\n---\n",
-            "---\nstatus: queued\n--- \n",
-            "---\nstatus: queued\n--- x\nstatus: done\n---\n",
-            "---\nstatus: queued\n----\nx\n---\n",
-            "---\nstatus: queued\n",
-            "---\nstatus: queued\n---",
-            "--- \nstatus: queued\n---\n",
-            "---\nocr_pages: 12\nstatus: queued\npaper: P_x\n---\n",
-            "---\nocr_pages: +5\nstatus: queued\n---\n",
-            "---\nocr_pages: '7'\n---\n",
-            "---\nocr_pages: 7 # pages\npaper: [a, b]\n---\n",
-            "---\nstatus: queued  \n---\n",
-            "---\n_status: queued\nstatus-x: done\n---\n",
-            "---\nstatus : queued\n---\n",
-            "---\nkey with space: v\nstatus: queued\n---\n",
-            "---\nstatus: queued\n\n---\nstatus: done\n",
-            "---\n# status: done\nstatus: queued\n---\n",
-            "no frontmatter\nstatus: queued\n",
-            // lone carriage returns: `read_text` makes each a line break
-            "---\rstatus: queued\rpaper: P\rallowed: [a]\rdone: [b]\rocr_pages: 1\r---\rbody\r",
-            "---\r\nstatus: queued\rpaper: P\n---\n",
-            "---\nstatus: done\rstatus: queued\n---\n",
-            "---\nstatus: queued\rx\n---\n",
-            "---\nstatus: queued\npaper: P\nallowed: [a]\ndone: [b]\nocr_pages: 2\n---\r\rbody",
-            // validity, as `task_errors` judges it
-            valid,
-            "---\nstatus: queued\npaper: P\ndone: [b]\nocr_pages: 0\n---\nbody\n",
-            "---\nstatus: queued\npaper: P\nallowed: []\ndone: [b]\nocr_pages: 0\n---\nbody\n",
-            "---\nstatus: queued\npaper: P\nallowed: [ , ]\ndone: [b]\nocr_pages: 0\n---\nbody\n",
-            "---\nstatus: queued\npaper: P\nallowed: a\ndone: [b]\nocr_pages: 0\n---\nbody\n",
-            "---\nstatus: queued\npaper: P\nallowed: [a\ndone: [b]\nocr_pages: 0\n---\nbody\n",
-            "---\nstatus: queued\npaper: P\nallowed: [a]\ndone: \"\"\nocr_pages: 0\n---\nbody\n",
-            "---\nstatus: queued\npaper: P\nallowed: [a]\ndone: [b]\nweb: x\nocr_pages: 0\n---\nbody\n",
-            "---\nstatus: queued\npaper: P\nallowed: [a]\ndone: [b]\nweb: []\nocr_pages: 0\n---\nbody\n",
-            "---\nstatus: queued\npaper: [P]\nallowed: [a]\ndone: [b]\nocr_pages: 0\n---\nbody\n",
-            "---\nstatus: queued\npaper: \"\"\nallowed: [a]\ndone: [b]\nocr_pages: 0\n---\nbody\n",
-            "---\nstatus: queued\npaper: P\nallowed: [a]\ndone: [b]\nocr_pages: x\n---\nbody\n",
-            "---\nstatus: queued\npaper: P\nallowed: [a]\ndone: [b]\nocr_pages: -1\n---\nbody\n",
-            "---\nstatus: queued\npaper: P\nallowed: [a]\ndone: [b]\nocr_pages: '5'\n---\nbody\n",
-            "---\nstatus: queued\npaper: P\nallowed: [a]\ndone: [b]\nocr_pages:\n---\nbody\n",
-            "---\nstatus: bogus\npaper: P\nallowed: [a]\ndone: [b]\nocr_pages: 0\n---\nbody\n",
-            "---\nstatus: queued\npaper: P\nallowed: [a]\ndone: [b]\nocr_pages: 0\n---\n\n  \t\n",
-            "---\nstatus: queued\npaper: P\nallowed: [a]\ndone: [b]\nocr_pages: 0\n---\n\u{c}\u{b}",
-            "---\nstatus: queued\npaper: P\nallowed: [a]\ndone: [b]\nocr_pages: 0\n---",
-            "---\nstatus: queued\npaper: P\nallowed: [a]\ndone: [b]\nocr_pages: 0\n---\n\u{e9}t\u{e9} x\n",
-            "---\nstatus: queued\npaper: M\u{fc}ller_2020\nallowed: [papers/M\u{fc}ller_2020/card.md]\ndone: [b]\nocr_pages: 4\n---\nbody\n",
-            "---\nstatus: queued\npaper: \u{e9}  # not\u{e9}\nstatus\u{e9}: done\nallowed: [\u{3b1}, \u{3b2}]\ndone: [\u{2014}]\nocr_pages: 0\n---\nbody\n",
-            "---\nstatus: \"queued\u{e9}\"\npaper: '\u{4e2d}'\nallowed: [a]\ndone: [b]\nocr_pages: 0\n---\nbody\n",
-        ];
-        let base = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("tools").join("base");
-        let mut child = Command::new("python")
-            // utf8: the samples arrive on stdin, which Windows would otherwise decode as cp1252
-            .args(["-I", "-X", "utf8", "-c", LAUNCHER_READS])
-            .arg(&base)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        use std::io::Write;
-        child.stdin.take().unwrap().write_all(serde_json::to_string(&samples[..]).unwrap().as_bytes()).unwrap();
-        let out = child.wait_with_output().unwrap();
-        assert!(out.status.success());
-        let python: Vec<(String, String, u64, bool)> = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(python.len(), samples.len());
-        let mut valid_seen = (0, 0);
-        for (text, (status, paper, pages, ok)) in samples.iter().zip(python) {
-            let view = launcher_view(text).unwrap_or_else(|e| panic!("{text:?}: {e}"));
-            assert_eq!((view.status, view.paper, view.ocr_pages, view.valid), (status, paper, pages, Some(ok)), "{text:?}");
-            if ok { valid_seen.0 += 1 } else { valid_seen.1 += 1 }
-        }
-        assert!(valid_seen.0 >= 4 && valid_seen.1 >= 10, "{valid_seen:?}");
-        // what may be read otherwise is refused, not guessed
-        for text in [
-            "---\npaper: a\u{a0}b\n---\n",
-            "---\nstatus: q\u{2028}\n---\n",
-            "---\nstatus: q\u{b}\n---\n",
-            "---\nstatus: q\u{1c}\n---\n",
-            "---\nstatus: q\u{85}\n---\n",
-            "---\nocr_pages: \u{663}\n---\n",
-        ] {
-            assert!(launcher_view(text).is_err(), "{text:?}");
-        }
-        // a body of characters only whose whiteness the two languages may judge otherwise
-        let body = valid.replace("body\n", "\u{3000}\u{1c}\n");
-        assert_eq!(launcher_view(&body).unwrap().valid, None);
-    }
-
-    /// `tasks.run` of tools/base/tasks.py on a repository, its decisions only: the agent call
-    /// (`run_task`) is a stub that runs nothing, as are the report text and the progress lines. Prints
-    /// each row it made (name, status, note), in its order, and the tasks it would have run.
-    const LAUNCHER_RUNS: &str = r#"
-import contextlib, io, json, sys
-from pathlib import Path
-sys.path.insert(0, sys.argv[1])
-import tasks
-root, cap, date = Path(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
-ran, rows = [], []
-def run_task(task, wt, logs, timeout, budget=None, date=None):
-    ran.append(task.name)
-    return ("done", "", "")
-def report_text(date, ocr_cap, spent, made):
-    rows.extend(made)
-    return ""
-tasks.run_task, tasks.report_text, tasks.progress = run_task, report_text, lambda line: None
-with contextlib.redirect_stdout(io.StringIO()):
-    code = tasks.run(root, ocr_cap=cap, date=date)
-print(json.dumps({"code": code, "rows": [[r["name"], r["status"], r["note"]] for r in rows], "ran": ran}))
-"#;
+    // How a task file is read (status, paper, OCR pages, validity) is the runner's own code, the
+    // core's `Task` and `task_errors`; the core's `a_task_is_read_as_tasks_py_read_it` holds that
+    // reading against the one tools/base/tasks.py made of the samples this module tested it with.
 
     fn git_in(root: &Path, args: &[&str]) {
         let out = Command::new("git").arg("-C").arg(root).args(args).output().unwrap();
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     }
 
-    /// What `batch_preview` says the launcher runs is what the launcher's own `run` decides, on the
+    /// The steps of `literarthur tasks run` with the agent replaced: it runs nothing, and the
+    /// check, the `done` commands and the regeneration pass. Records the tasks it was asked to run.
+    struct NoAgent {
+        exe: PathBuf,
+        ran: Vec<String>,
+    }
+
+    impl literarthur_cli::tasks::Hooks for NoAgent {
+        fn exe(&self) -> &Path {
+            &self.exe
+        }
+        fn run_agent(
+            &mut self,
+            task: &literarthur_core::tasks::Task,
+            _cwd: &Path,
+            _timeout: u64,
+            _log: &Path,
+            _budget: f64,
+            _day: &str,
+        ) -> Result<(i32, String), literarthur_cli::tasks::Fault> {
+            self.ran.push(task.name.clone());
+            Ok((0, String::new()))
+        }
+        fn check_errors(&mut self, _root: &Path) -> Result<Vec<literarthur_core::check::Failure>, literarthur_cli::tasks::Fault> {
+            Ok(vec![])
+        }
+        fn run_shell(&mut self, _command: &str, _cwd: &Path, _timeout: u64) -> Result<(i32, String), literarthur_cli::tasks::Fault> {
+            Ok((0, String::new()))
+        }
+        fn regenerate(&mut self, _root: &Path) -> Result<(), literarthur_cli::tasks::Fault> {
+            Ok(())
+        }
+    }
+
+    /// What `batch_preview` says the runner runs is what the runner's own `run` decides, on the
     /// same files: the order (`x-2` before `x`, case as the platform sorts it), invalid task files
     /// skipped without spending, the OCR cap, the working tree's copies of the others ignored.
     #[test]
-    fn the_batch_preview_is_what_the_launchers_own_run_decides() {
+    fn the_batch_preview_is_what_the_runners_own_run_decides() {
         let root = std::env::temp_dir().join(format!("literarthur-launcher-drift-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("tasks")).unwrap();
@@ -1310,7 +1125,10 @@ print(json.dumps({"code": code, "rows": [[r["name"], r["status"], r["note"]] for
             ("B-task", task("queued", 1)),
             ("inv", "---\nstatus: queued\npaper: P\ndone: [true]\nocr_pages: 1\n---\nno allowed\n".to_string()),
             ("empty", "---\nstatus: queued\npaper: P\nallowed: [a]\ndone: [true]\nocr_pages: 0\n---\n\n".to_string()),
-            ("cr", "---\rstatus: queued\rpaper: P\rallowed: [a]\rdone: [true]\rocr_pages: 1\r---\rlone CRs\r".to_string()),
+            // the launcher could not set these statuses (lone CRs; two status lines): both skipped as
+            // invalid, where tasks.py ran the first and stopped on it
+            ("cr", task("queued", 1).replace('\n', "\r")),
+            ("dup", task("queued", 1).replacen("paper:", "status: queued\npaper:", 1)),
             ("done-one", task("done", 0)),
             ("sel", task("failed", 0)),
             ("sel-big", task("done", 3)),
@@ -1318,11 +1136,15 @@ print(json.dumps({"code": code, "rows": [[r["name"], r["status"], r["note"]] for
         for (name, text) in &files {
             fs::write(root.join(format!("tasks/{name}.md")), text).unwrap();
         }
+        // not UTF-8: the runner reads its status lossily and takes it as invalid
+        let mut latin = task("queued", 0).into_bytes();
+        latin.extend(b"caf\xe9\n");
+        fs::write(root.join("tasks/latin.md"), latin).unwrap();
         fs::write(root.join("tasks/README.md"), "# Tasks\n").unwrap();
         fs::write(root.join(".gitignore"), ".scratch/\n").unwrap();
         git_in(&root, &["add", "-A"]);
         git_in(&root, &["commit", "-q", "-m", "init"]);
-        // the working tree's copies of tasks outside the Selection: the launcher reads HEAD's
+        // the working tree's copies of tasks outside the Selection: the runner reads HEAD's
         fs::write(root.join("tasks/x-2.md"), task("done", 2)).unwrap();
         fs::write(root.join("tasks/done-one.md"), task("queued", 0)).unwrap();
         set_selection(&root, &["sel".to_string(), "sel-big".to_string()]).unwrap();
@@ -1331,28 +1153,19 @@ print(json.dumps({"code": code, "rows": [[r["name"], r["status"], r["note"]] for
         let preview = batch_preview(&root, date, cap).unwrap();
         let shown: Vec<(String, bool, Option<&str>)> = preview.tasks.iter().map(|t| (t.name.clone(), t.runs, t.skip)).collect();
 
-        // Start, then the launcher's own decisions on what Start committed
+        // Start (its launcher a stand-in that does nothing), then the runner on what Start committed
         let slot = Mutex::new(None);
-        let stub = Launcher { program: "python".into(), args: vec!["-c".into(), "pass".into()] };
+        let stub = Launcher { program: "git".into(), args: vec!["--version".into()] };
         start(&root, &stub, date, cap, &slot).unwrap();
-        let base = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("tools").join("base");
-        let out = Command::new("python")
-            .args(["-I", "-c", LAUNCHER_RUNS])
-            .arg(&base)
-            .arg(&root)
-            .arg(cap.to_string())
-            .arg(date)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        let launcher: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(launcher["code"], 0, "{launcher}");
-        let decided: Vec<(String, bool, Option<&str>)> = launcher["rows"]
-            .as_array()
-            .unwrap()
+        let mut hooks = NoAgent { exe: std::env::current_exe().unwrap(), ran: vec![] };
+        let options = literarthur_cli::tasks::run::Options { ocr_cap: i64::from(cap), date: Some(date.into()), ..Default::default() };
+        let mut out = Vec::new();
+        let code = literarthur_cli::tasks::run::run(&root, &options, &mut hooks, &mut out).unwrap();
+        assert_eq!(code, 0, "{}", String::from_utf8_lossy(&out));
+        let rows = literarthur_cli::tasks::run::report_rows(&root, date).unwrap();
+        let decided: Vec<(String, bool, Option<&str>)> = rows
             .iter()
-            .map(|r| {
-                let note = r[2].as_str().unwrap();
+            .map(|(name, status, note)| {
                 let skip = if note.starts_with("skipped: invalid task file") {
                     Some(INVALID_SKIP)
                 } else if note.starts_with("skipped:") && note.contains("would pass the cap") {
@@ -1360,19 +1173,173 @@ print(json.dumps({"code": code, "rows": [[r["name"], r["status"], r["note"]] for
                 } else {
                     None
                 };
-                (r[0].as_str().unwrap().to_string(), r[1] == "done", skip)
+                (name.clone(), status == "done", skip)
             })
             .collect();
         assert_eq!(shown, decided);
-        let ran: Vec<&str> = launcher["ran"].as_array().unwrap().iter().map(|n| n.as_str().unwrap()).collect();
         let runs: Vec<&str> = preview.tasks.iter().filter(|t| t.runs).map(|t| t.name.as_str()).collect();
-        assert_eq!(ran, runs);
+        assert_eq!(hooks.ran, runs);
         // the case the test is about: both orders and every kind of skip are in it
         let names: Vec<&str> = shown.iter().map(|t| t.0.as_str()).collect();
         let at = |n: &str| names.iter().position(|m| *m == n).unwrap();
         assert!(at("x-2") < at("x"));
         assert!(shown.iter().any(|t| t.2 == Some(INVALID_SKIP)) && shown.iter().any(|t| t.2 == Some(CAP_SKIP)));
-        assert!(names.contains(&"x-2") && !names.contains(&"done-one") && names.contains(&"cr"));
+        assert!(names.contains(&"x-2") && !names.contains(&"done-one"));
+        for name in ["latin", "inv", "cr", "dup"] {
+            assert!(shown.iter().any(|t| t.0 == name && t.2 == Some(INVALID_SKIP)), "{name}");
+        }
+        let _ = Command::new("git").arg("-C").arg(&root).args(["worktree", "remove", "--force", &format!(".scratch/worktrees/batch-{date}")]).output();
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A stand-in for the batch runner that would run for a minute.
+    fn sleeping_runner() -> (&'static str, Vec<String>) {
+        if cfg!(windows) {
+            ("ping", vec!["-n".into(), "60".into(), "127.0.0.1".into()])
+        } else {
+            ("sleep", vec!["60".into()])
+        }
+    }
+
+    fn alive(pid: u32) -> bool {
+        if cfg!(windows) {
+            let out = Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"]).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\""))
+        } else {
+            Command::new("kill").args(["-0", &pid.to_string()]).status().is_ok_and(|s| s.success())
+        }
+    }
+
+    /// Run by `the_detached_runner_outlives_the_dashboard` in a process of its own, which stands for
+    /// the Dashboard: starts the stand-in runner as Start does (`spawn_detached_args`), writes its
+    /// process id, then waits to be killed. Does nothing when run alone.
+    #[test]
+    #[ignore = "a helper process of the_detached_runner_outlives_the_dashboard"]
+    fn detach_helper() {
+        let Some(dir) = std::env::var_os("LITERARTHUR_DETACH_TEST_DIR").map(PathBuf::from) else {
+            return;
+        };
+        let (program, args) = sleeping_runner();
+        let (child, warning) = spawn_detached_args(&dir, program, &args, &dir.join("runner.log")).unwrap();
+        fs::write(dir.join("runner.tmp"), format!("{}\n{}\n", child.id(), warning.unwrap_or_default())).unwrap();
+        fs::rename(dir.join("runner.tmp"), dir.join("runner.pid")).unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(120));
+    }
+
+    /// Start's runner is detached: when the Dashboard's process is killed, the runner keeps running
+    /// (Windows: `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP`, with `CREATE_BREAKAWAY_FROM_JOB` when
+    /// the job allows it; Unix: a process group of its own), with the same flags whatever the runner
+    /// program (they were tasks.py's and are now `literarthur tasks run`'s).
+    #[test]
+    fn the_detached_runner_outlives_the_dashboard() {
+        let dir = std::env::temp_dir().join(format!("literarthur-detach-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let mut parent = Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "tasks::tests::detach_helper", "--test-threads", "1"])
+            .env("LITERARTHUR_DETACH_TEST_DIR", &dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let written = loop {
+            if let Ok(text) = fs::read_to_string(dir.join("runner.pid")) {
+                break text;
+            }
+            assert!(std::time::Instant::now() < deadline, "the helper did not start the runner");
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        };
+        let pid: u32 = written.lines().next().unwrap().parse().unwrap();
+        assert!(alive(pid), "the runner did not start");
+        parent.kill().unwrap();
+        parent.wait().unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        let survived = alive(pid);
+        literarthur_cli::ingest::kill_tree(pid);
+        assert!(survived, "the runner died with the process that started it ({written})");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A stand-in `literarthur` in `dir` whose `--version` prints `said`.
+    fn fake_cli(dir: &Path, said: &str) -> PathBuf {
+        fs::create_dir_all(dir).unwrap();
+        if cfg!(windows) {
+            let path = dir.join("literarthur.cmd");
+            fs::write(&path, format!("@echo {said}\r\n")).unwrap();
+            path
+        } else {
+            let path = dir.join("literarthur");
+            fs::write(&path, format!("#!/bin/sh\necho '{said}'\n")).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            path
+        }
+    }
+
+    fn run_launcher(program: &Path) -> Launcher {
+        Launcher { program: program.display().to_string(), args: vec!["tasks".into(), "run".into()] }
+    }
+
+    #[test]
+    fn the_launcher_must_be_this_servers_build_of_the_cli() {
+        let dir = std::env::temp_dir().join(format!("literarthur-handshake-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        // the same build: run by its absolute path, its arguments kept
+        let same = fake_cli(&dir.join("same"), &cli_version_line());
+        let got = checked_launcher(&run_launcher(&same)).unwrap();
+        assert!(Path::new(&got.program).is_absolute(), "{}", got.program);
+        assert_eq!(fs::canonicalize(&got.program).unwrap(), fs::canonicalize(&same).unwrap());
+        assert_eq!(got.args, ["tasks", "run"]);
+        // a stale install: refused, with what it says and how to install the right one
+        let stale = fake_cli(&dir.join("stale"), "literarthur 0.1.0 (build 0000000000000000)");
+        let err = checked_launcher(&run_launcher(&stale)).unwrap_err();
+        for part in ["another build of literarthur", "says `literarthur 0.1.0 (build 0000000000000000)`", &cli_version_line(), "install.ps1"] {
+            assert!(err.contains(part), "{part}: {err}");
+        }
+        assert!(cli_version_line().starts_with("literarthur 0.1.0 (build ") && cli_version_line() != "literarthur 0.1.0 (build 0000000000000000)");
+        // no such program
+        let err = checked_launcher(&Launcher { program: "no-such-literarthur-launcher".into(), args: vec![] }).unwrap_err();
+        assert!(err.contains("not a program on PATH") && err.contains("install.ps1"), "{err}");
+        // another program (a launcher of the user's own) is only resolved
+        let git = checked_launcher(&Launcher { program: "git".into(), args: vec!["--version".into()] }).unwrap();
+        assert!(Path::new(&git.program).is_absolute() && git.args == ["--version"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn start_refuses_a_stale_cli_before_writing_anything() {
+        let root = std::env::temp_dir().join(format!("literarthur-stale-start-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("tasks")).unwrap();
+        git_in(&root, &["init", "-q", "-b", "main"]);
+        for (k, v) in [("user.name", "T"), ("user.email", "t@example.org"), ("commit.gpgsign", "false"), ("core.autocrlf", "false"), ("core.hooksPath", "no-hooks")] {
+            git_in(&root, &["config", k, v]);
+        }
+        let text = "---\nstatus: failed\npaper: P\nallowed: [notes/*.md]\ndone: [true]\nocr_pages: 0\n---\nDo it.\n";
+        fs::write(root.join("tasks/a.md"), text).unwrap();
+        fs::write(root.join(".gitignore"), ".scratch/\n").unwrap();
+        git_in(&root, &["add", "-A"]);
+        git_in(&root, &["commit", "-q", "-m", "init"]);
+        let head = || String::from_utf8(Command::new("git").arg("-C").arg(&root).args(["rev-parse", "HEAD"]).output().unwrap().stdout).unwrap();
+        let before = head();
+        set_selection(&root, &["a".to_string()]).unwrap();
+        let stale = fake_cli(&root.join(".scratch/bin"), "literarthur 0.0.9 (build 1)");
+        let slot = Mutex::new(None);
+        match start(&root, &run_launcher(&stale), "2099-01-02", 0, &slot) {
+            Err(StartError::Invalid(m)) => assert!(m.contains("another build of literarthur"), "{m}"),
+            Err(_) => panic!("refused, but not as a stale launcher"),
+            Ok(_) => panic!("started"),
+        }
+        assert_eq!(fs::read_to_string(root.join("tasks/a.md")).unwrap(), text);
+        assert_eq!(head(), before);
+        assert_eq!(selection(&root), ["a"]);
+        assert!(slot.lock().unwrap().is_none());
+        assert!(!root.join(".scratch/dashboard/batch-2099-01-02.log").exists());
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1451,9 +1418,9 @@ print(json.dumps({"code": code, "rows": [[r["name"], r["status"], r["note"]] for
 
     #[test]
     fn launcher_parse() {
-        let l = Launcher::parse("py -3 tools/base/tasks.py run").unwrap();
-        assert_eq!(l.program, "py");
-        assert_eq!(l.args, ["-3", "tools/base/tasks.py", "run"]);
+        let l = Launcher::parse("literarthur  tasks run").unwrap();
+        assert_eq!(l.program, "literarthur");
+        assert_eq!(l.args, ["tasks", "run"]);
         assert!(Launcher::parse("   ").is_none());
     }
 

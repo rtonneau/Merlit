@@ -624,7 +624,7 @@ class Bridge:
               ["name", "description"]),
           lambda a: ok(self.send("PUT", api("tags", segment(a["name"], "tag")), {"description": a["description"]})))
         T("make_issue_task",
-          AT_ONCE + " Makes the task of one decided issue (tasks.py generate) and adds it to the Selection; an "
+          AT_ONCE + " Makes the task of one decided issue (literarthur tasks generate) and adds it to the Selection; an "
           "undecided issue is skipped. Starting the Batch needs the user's click (confirm_batch).",
           obj({"issue": ISSUE}, ["issue"]),
           lambda a: ok(self.send("POST", api("issues", segment(a["issue"], "issue"), "task"))))

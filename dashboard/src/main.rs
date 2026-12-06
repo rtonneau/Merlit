@@ -48,7 +48,7 @@ struct Args {
     root: Option<PathBuf>,
     /// Command Start runs from the repository root, split on white space; `--ocr-cap N --date D`
     /// is appended. Default: the CLI's launcher.
-    #[arg(long, default_value = "python tools/base/tasks.py run")]
+    #[arg(long, default_value = "literarthur tasks run")]
     launcher: String,
     /// Command "Add papers" runs from the repository root, split on white space; `run <status>
     /// --budget B` is appended. Default: the CLI's ingest launcher (`literarthur ingest`).
@@ -56,7 +56,7 @@ struct Args {
     ingest_launcher: String,
     /// Command "Make task" and "Tasks from decided issues" run from the repository root, split on
     /// white space; `--issue issues/<id>.md` or `--issues` is appended. Default: the CLI's generator.
-    #[arg(long, default_value = "python tools/base/tasks.py generate")]
+    #[arg(long, default_value = "literarthur tasks generate")]
     generator: String,
 }
 
@@ -73,11 +73,11 @@ struct AppState {
     machine: Arc<String>,
     /// Full-text index of the base (kept current by a file watcher in `main`).
     search: Arc<search::SearchIndex>,
-    /// What Start runs (the CLI's `tasks.py run`; a stub in tests).
+    /// What Start runs (`literarthur tasks run`; a stub in tests).
     launcher: Arc<tasks::Launcher>,
     /// The launcher this server started last: a second Start is refused while it is alive.
     batch: Arc<tasks::BatchSlot>,
-    /// What "Make task" runs (the CLI's `tasks.py generate`; a stub in tests).
+    /// What "Make task" runs (`literarthur tasks generate`; a stub in tests).
     generator: Arc<tasks::Launcher>,
     /// What "Add papers" runs (`literarthur ingest`; `run <status> --budget B` is appended).
     ingest_launcher: Arc<tasks::Launcher>,
@@ -243,7 +243,7 @@ async fn generate_tasks(st: AppState, args: Vec<String>) -> Response {
     }
 }
 
-/// Make the task of one issue (`tasks.py generate --issue issues/<id>.md`).
+/// Make the task of one issue (`literarthur tasks generate --issue issues/<id>.md`).
 async fn make_issue_task(State(st): State<AppState>, UrlPath(id): UrlPath<String>) -> Response {
     let root = st.root.clone();
     let known = {
@@ -258,7 +258,7 @@ async fn make_issue_task(State(st): State<AppState>, UrlPath(id): UrlPath<String
     generate_tasks(st, vec!["--issue".into(), format!("issues/{id}.md")]).await
 }
 
-/// Make the tasks of every decided issue (`tasks.py generate --issues`).
+/// Make the tasks of every decided issue (`literarthur tasks generate --issues`).
 async fn make_issue_tasks(State(st): State<AppState>) -> Response {
     generate_tasks(st, vec!["--issues".into()]).await
 }
@@ -1249,7 +1249,7 @@ fn app_with(root: PathBuf, pdf_root: Option<PathBuf>) -> Router {
     app_with_launcher(root, pdf_root, tasks::Launcher::default_cli())
 }
 
-/// Tests give Start a stub command; none ever runs the real `tasks.py run`.
+/// Tests give Start a stub command; none ever runs the real `literarthur tasks run`.
 /// A `pdf_root` is written to the root's test-machine settings file first.
 #[cfg(test)]
 fn app_with_launcher(root: PathBuf, pdf_root: Option<PathBuf>, launcher: tasks::Launcher) -> Router {
@@ -1878,7 +1878,7 @@ doi: {d}
         root
     }
 
-    /// A stand-in for `tasks.py run`: prints its arguments and its directory, waits, prints again.
+    /// A stand-in for `literarthur tasks run`: prints its arguments and its directory, waits, prints again.
     fn stub_launcher(name: &str) -> tasks::Launcher {
         let dir = tmp(name);
         let script = dir.join("stub.py");
@@ -3165,7 +3165,7 @@ flash = \"only\"
     #[tokio::test]
     async fn start_refuses_a_task_running_in_a_batch_worktree() {
         let root = task_repo("api-tasks-worktree");
-        // tasks.py writes `running` only in the batch worktree; here the main copy says `failed`
+        // the runner writes `running` only in the batch worktree; here the main copy says `failed`
         let wt = root.join(".scratch/worktrees/batch-2020-01-01/tasks");
         std::fs::create_dir_all(&wt).unwrap();
         std::fs::write(wt.join("a.md"), task_doc("running", "P_a", 0)).unwrap();
@@ -3257,7 +3257,7 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// A stand-in for `tasks.py generate`: logs its arguments to `args.log` (beside the script),
+    /// A stand-in for `literarthur tasks generate`: logs its arguments to `args.log` (beside the script),
     /// creates `tasks/<name>.md` in its working directory for each `created <name>` line of
     /// `out.txt`, prints `out.txt` and exits with the number in `code.txt` (0 when absent).
     /// Returns the launcher and the folder holding those files.

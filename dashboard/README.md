@@ -206,7 +206,7 @@ cites ("PDF p. N") next to that PDF page (vendored pdf.js in `web/public/pdfjs/`
 saves a ruling: `status: open` becomes `decided` and a `## Decision` section is appended
 (format: `issues/README.md`). Nothing is committed. On a decided issue it shows
 **Make task** (or, once one exists, the name and status of the task made from it) and **Mark done**. Make task
-runs `tasks.py generate --issue issues/<id>.md` and adds the task to the Selection (see Task stack). Mark done sets
+runs `literarthur tasks generate --issue issues/<id>.md` and adds the task to the Selection (see Task stack). Mark done sets
 `status: decided` to `done` and changes nothing else. Neither commits.
 
 - `GET /api/issues`, `GET /api/issues/<id>` (issue plus passage; `raised_by` = the issue's `task:` line, `task` =
@@ -299,10 +299,10 @@ launcher: the Dashboard never runs a batch itself.
 
 Start refuses when nothing is selected, when the batch this server started last is still alive, when a
 selected task is `running` (in this checkout, or in a batch worktree `.scratch/worktrees/batch-<date>/tasks/`:
-`tasks.py` writes `running` only there), when a selected task file has staged changes, or when `batch/<today>`
+the runner writes `running` only there), when a selected task file has staged changes, or when `batch/<today>`
 or its worktree already exists. Otherwise it sets `status: queued` in the selected files, commits those files only
 (`git commit -- <paths>`, so other changes in the tree stay out; a new task file is added first; git runs with
-`--literal-pathspecs`), spawns `python tools/base/tasks.py run --ocr-cap N --date <today>` detached with stdout
+`--literal-pathspecs`), spawns `literarthur tasks run --ocr-cap N --date <today>` detached with stdout
 and stderr appended to `.scratch/dashboard/batch-<date>.log`, and clears the Selection. If the commit fails (the
 pre-commit hook, say) the files are put back as they were, the Selection is kept and the git message is shown.
 `N` is the OCR page cap typed in the view (default 0: tasks that declare OCR pages are skipped by the launcher, no
@@ -313,6 +313,15 @@ The batch keeps running if the server stops. On Windows the launcher gets no con
 `CREATE_BREAKAWAY_FROM_JOB`, to leave the job object of `cargo run`, which kills its children when the server
 stops. If the job forbids breakaway the launcher still starts, Start returns a warning, and the batch will stop
 with the server: **start batches from the built binary** (`target/release/literarthur-dashboard`), not `cargo run`.
+On Linux and macOS the launcher gets a process group of its own. The `literarthur` command must be on `PATH`
+(`dashboard/install.ps1` puts it there), as for Add papers. Start, Make task, Tasks from decided issues and Add
+papers look the program up on `PATH` only (not in the server's own folder, where Windows would look first and
+a stale `target/release/literarthur.exe` may sit) and run it by that path. When it is `literarthur`, its
+`--version` must print the version and build id of the CLI this server was built with
+(`literarthur 0.1.0 (build <id>)`, the id a hash of the CLI's and the core's sources): otherwise the action is
+refused, before anything is written, with what the installed one says and how to install the matching one
+(`dashboard/install.ps1` installs both from the same sources). A `--launcher` naming another program is only
+looked up.
 If the batch started but the Selection could not be cleared, that is a warning too, not an error.
 
 The server answers only requests whose `Host` is `127.0.0.1`, `localhost` or `[::1]` with its own port, and whose
@@ -321,13 +330,13 @@ DNS-rebinding name or a cross-site request.
 
 - `GET /api/tasks` (`tasks` with `batch_running`, `errors`, `selection`), `PUT /api/tasks/selection` with `{"tasks": [...]}`,
   `POST /api/tasks/start` with `{"ocr_cap": N}`, `GET /api/tasks/log` (the end of the newest batch log).
-- `POST /api/tasks/from-issues` (the **Tasks from decided issues** button) runs `tasks.py generate --issues`, the
+- `POST /api/tasks/from-issues` (the **Tasks from decided issues** button) runs `literarthur tasks generate --issues`, the
   decided issues only, never ingest or fix tasks. It answers `{"results": [{name, outcome, reason?}]}` (outcome
   `created`, `exists`, `skipped` or `issue filed`) and adds each created or existing task to the Selection. It
   commits nothing: Start does. A failing generator gives 500 with its output.
-- `--generator "<program> [args]"` (default `python tools/base/tasks.py generate`) replaces that command, as
+- `--generator "<program> [args]"` (default `literarthur tasks generate`) replaces that command, as
   `--launcher` does for the batch.
-- `--launcher "<program> [args]"` (default `python tools/base/tasks.py run`, run from the repository root,
+- `--launcher "<program> [args]"` (default `literarthur tasks run`, run from the repository root,
   split on white space) replaces the command; the tests use a stub and never start a real batch.
 
 ## Publish

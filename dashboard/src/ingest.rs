@@ -201,6 +201,8 @@ pub fn start(
     stamp: &str,
 ) -> Result<IngestStarted, IngestError> {
     let entries = check_start(root, pdfs, ingest, batch)?;
+    // the installed CLI must be this server's build (see `tasks::checked_launcher`)
+    let launcher = &tasks::checked_launcher(launcher).map_err(IngestError::Invalid)?;
     let rel = format!("{STATE_DIR}/ingest-{stamp}.json");
     let log = format!("{STATE_DIR}/ingest-{stamp}.log");
     if root.join(&rel).exists() {

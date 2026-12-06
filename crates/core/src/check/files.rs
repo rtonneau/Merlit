@@ -107,32 +107,48 @@ pub fn task_errors(src: &dyn FileSource, paths: &Paths) -> Vec<Failure> {
     }
     let mut errors = Vec::new();
     for (f, fm, body) in documents(src, paths, TASKS_DIR, &mut errors) {
-        status_errors(&f, &fm, &TASK_STATUSES, &mut errors);
-        paper_field_errors(&f, &fm, &mut errors);
-        for name in TASK_LISTS {
-            match fm.get(name) {
-                Some(v) if v.truthy() => {
-                    if !matches!(v, Value::List(_)) {
-                        errors.push(format!("{f}: '{name}' must be a list like [a, b]"));
-                    }
-                }
-                _ => errors.push(format!("{f}: missing field '{name}'")),
-            }
-        }
-        if matches!(fm.get("web"), Some(Value::Text(_))) {
-            errors.push(format!("{f}: 'web' must be a list like [a, b]"));
-        }
-        match fm.get("ocr_pages") {
-            None => errors.push(format!("{f}: missing field 'ocr_pages'")),
-            Some(Value::Text(t)) if t.is_empty() => errors.push(format!("{f}: missing field 'ocr_pages'")),
-            Some(Value::Text(t)) if all_digits(t, None) => {}
-            Some(v) => errors.push(format!("{f}: bad ocr_pages '{}' (want an integer >= 0)", v.py_str())),
-        }
-        if strip(&body).is_empty() {
-            errors.push(format!("{f}: empty body (the body is the agent's prompt)"));
-        }
+        task_doc_errors(&f, &fm, &body, &mut errors);
     }
     errors.into_iter().map(|e| Failure::new(e, None, "task")).collect()
+}
+
+/// The errors of one task file whose text (universal newlines, as `read_text` gives it) is `text`,
+/// each `<f>: <problem>`: the rules of [`task_errors`], which the batch launcher applies to skip an
+/// invalid task (`literarthur tasks run`) and the Dashboard to tell which task it would skip.
+pub fn task_text_errors(f: &str, text: &str) -> Vec<String> {
+    let mut errors = Vec::new();
+    match frontmatter::parse_check(text) {
+        None => errors.push(format!("{f}: no frontmatter")),
+        Some(fm) => task_doc_errors(f, &fm, frontmatter::check_body(text), &mut errors),
+    }
+    errors
+}
+
+fn task_doc_errors(f: &str, fm: &Frontmatter, body: &str, errors: &mut Vec<String>) {
+    status_errors(f, fm, &TASK_STATUSES, errors);
+    paper_field_errors(f, fm, errors);
+    for name in TASK_LISTS {
+        match fm.get(name) {
+            Some(v) if v.truthy() => {
+                if !matches!(v, Value::List(_)) {
+                    errors.push(format!("{f}: '{name}' must be a list like [a, b]"));
+                }
+            }
+            _ => errors.push(format!("{f}: missing field '{name}'")),
+        }
+    }
+    if matches!(fm.get("web"), Some(Value::Text(_))) {
+        errors.push(format!("{f}: 'web' must be a list like [a, b]"));
+    }
+    match fm.get("ocr_pages") {
+        None => errors.push(format!("{f}: missing field 'ocr_pages'")),
+        Some(Value::Text(t)) if t.is_empty() => errors.push(format!("{f}: missing field 'ocr_pages'")),
+        Some(Value::Text(t)) if all_digits(t, None) => {}
+        Some(v) => errors.push(format!("{f}: bad ocr_pages '{}' (want an integer >= 0)", v.py_str())),
+    }
+    if strip(body).is_empty() {
+        errors.push(format!("{f}: empty body (the body is the agent's prompt)"));
+    }
 }
 
 /// check.py `decision_errors`: the optional `## Decision` section of an issue may appear once,

@@ -5,7 +5,7 @@
 //! `--root`, else the nearest ancestor of the working directory that holds `papers/` and
 //! `tags.toml`.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -14,7 +14,7 @@ use literarthur_cli::apikeys::{self, Keys};
 use literarthur_cli::{authors, build, check, crossref, dedup, digitise, find_root, flatten, hooks, ingest, issue, net, ocr, openalex, page, records, review, settings};
 
 #[derive(Parser)]
-#[command(name = "literarthur", version, about = "The LiterArthur knowledge-base tool")]
+#[command(name = "literarthur", version = literarthur_cli::VERSION, about = "The LiterArthur knowledge-base tool")]
 struct Cli {
     /// The repository root (default: found from the working directory)
     #[arg(long, global = true)]
@@ -119,6 +119,11 @@ enum Command {
         #[command(subcommand)]
         action: IngestCommand,
     },
+    /// The task runner: list, generate, run a batch of queued tasks, accept or reject its work
+    Tasks {
+        #[command(subcommand)]
+        action: TasksCommand,
+    },
     /// Install the git pre-commit hook that runs the base check
     InstallHooks {
         /// Replace a pre-commit hook this command did not write
@@ -206,6 +211,91 @@ enum IngestCommand {
     },
     /// Move a duplicate's new folder out of the base, to .scratch/duplicates/
     Duplicate { folder: String },
+}
+
+#[derive(Subcommand)]
+enum TasksCommand {
+    /// List tasks
+    List,
+    /// Create queued tasks (and open issues) from decided issues, loose PDFs and `literarthur check` failures
+    Generate {
+        /// From the decided issues only
+        #[arg(long, conflicts_with = "issue")]
+        issues: bool,
+        /// From this one issue (a path, or a file name under issues/)
+        #[arg(long, value_name = "FILE")]
+        issue: Option<String>,
+    },
+    /// Create queued tasks that extract records for the papers a synthesis question needs
+    Backfill {
+        /// A synthesis page (path or name under synthesis/), or a question
+        source: String,
+        /// A paper (card key or folder) to include; repeatable; required with a bare question
+        #[arg(long, value_name = "KEY")]
+        paper: Vec<String>,
+    },
+    /// Merge batch/<date>, or cherry-pick the named tasks, and mark them accepted
+    Accept {
+        /// Batch date, YYYY-MM-DD
+        date: String,
+        /// Task names (default: the whole batch)
+        tasks: Vec<String>,
+    },
+    /// Mark the named tasks (default: every done one) of batch/<date> rejected
+    Reject {
+        /// Batch date, YYYY-MM-DD
+        date: String,
+        /// Task names (default: the whole batch)
+        tasks: Vec<String>,
+    },
+    /// Run the queued tasks in a batch worktree
+    Run {
+        /// Most OCR pages this batch may spend
+        #[arg(long, default_value_t = 0, allow_negative_numbers = true)]
+        ocr_cap: i64,
+        /// Batch date, YYYY-MM-DD (default today)
+        #[arg(long)]
+        date: Option<String>,
+        /// Seconds allowed per task
+        #[arg(long, default_value_t = literarthur_core::tasks::DEFAULT_TIMEOUT)]
+        timeout: u64,
+        /// Most API dollars one task may spend
+        #[arg(long = "max-budget-usd", default_value_t = literarthur_core::tasks::DEFAULT_BUDGET, allow_negative_numbers = true)]
+        budget: f64,
+        /// The agent program looked up on PATH
+        #[arg(long, default_value = "claude", hide = true)]
+        claude: String,
+    },
+}
+
+/// `literarthur tasks`: prints as tasks.py did. A refusal is `error: ...` on stdout and exit 1;
+/// an unexpected failure is reported on stderr (exit 1); a Ctrl-C during `run` exits 130.
+fn run_tasks(root: &std::path::Path, action: &TasksCommand) -> u8 {
+    use literarthur_cli::tasks::{self, Refusal};
+    // the root as Python's `Path(root)` shows it (separators normalised: `D:/x` prints as `D:\x` on Windows)
+    let root: &std::path::Path = &root.components().collect::<PathBuf>();
+    let out = &mut std::io::stdout().lock();
+    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("literarthur"));
+    let claude = match action {
+        TasksCommand::Run { claude, .. } => claude.clone(),
+        _ => "claude".into(),
+    };
+    let mut system = tasks::System { exe, claude };
+    let result: Result<u8, Refusal> = match action {
+        TasksCommand::List => Ok(tasks::list(root, out)),
+        TasksCommand::Generate { issues, issue } => tasks::generate::generate(root, *issues, issue.as_deref(), &mut system, out, &mut std::io::stderr().lock()),
+        TasksCommand::Backfill { source, paper } => tasks::generate::backfill(root, source, paper, out).map_err(Refusal::from),
+        TasksCommand::Accept { date, tasks: names } => tasks::accept::accept(root, date, names, &mut system, out),
+        TasksCommand::Reject { date, tasks: names } => tasks::accept::reject(root, date, names, &mut system, out),
+        TasksCommand::Run { ocr_cap, date, timeout, budget, .. } => {
+            tasks::proc::install_interrupt_handler();
+            // the log's first line names the runner, so a batch run by a stale install shows it
+            let _ = writeln!(out, "literarthur {} ({})", literarthur_cli::VERSION, system.exe.display());
+            let options = tasks::run::Options { ocr_cap: *ocr_cap, date: date.clone(), timeout: *timeout, budget: *budget };
+            tasks::run::run(root, &options, &mut system, out).map_err(Refusal::from)
+        }
+    };
+    tasks::finish(result, out, &mut std::io::stderr().lock())
 }
 
 fn posix(p: &std::path::Path) -> String {
@@ -803,7 +893,8 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         | Command::Records { .. }
         | Command::Ocr(_)
         | Command::TrimMd { .. }
-        | Command::Ingest { .. } => {
+        | Command::Ingest { .. }
+        | Command::Tasks { .. } => {
             unreachable!("handled in main")
         }
         Command::InstallHooks { force } => println!("installed {}", hooks::install(&root, *force)?.display()),
@@ -862,6 +953,7 @@ fn main() -> ExitCode {
         }
         Command::TrimMd { files } => Some(ocr::trim_md(files, &mut std::io::stdout().lock()).map(|()| 0).map_err(Failure::from)),
         Command::Ingest { action } => Some(root_of(&cli).map(|root| run_ingest(&root, action)).map_err(Failure::from)),
+        Command::Tasks { action } => Some(root_of(&cli).map(|root| run_tasks(&root, action)).map_err(Failure::from)),
         Command::Crossref { action } => Some(run_crossref(&cli, action)),
         Command::Openalex { action: OpenalexCommand::Test { json } } => {
             let root = net::api_root(openalex::API_ENV, openalex::API_ROOT);

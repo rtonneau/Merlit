@@ -54,11 +54,13 @@ find it). The check reads only the repository, never the PDF store.
 `literarthur` (Rust, `crates/cli`) is replacing the Python tools one ticket at a time; so far
 `literarthur settings` (print the machine settings), `literarthur issue file` (file an open issue,
 see Issues), `literarthur page` (a PDF page, see Reading a question), `literarthur review extract|resolve|search`
-(the draft-review helper, see Reviewing a draft), `literarthur flatten` (the one-time topic-folder flattening of the repo and the PDF store; `--help`), `literarthur dedup records|match-text|match-identity|stored-copies` (the duplicate checks, answering JSON), `literarthur ocr`, `literarthur trim-md` and `literarthur ingest scan|new|run|mark|store|duplicate` (the converter and the ingest, see Adding papers), `literarthur build db|migrate` (the records database and the `records.yaml` schema upgrades, see Records), `literarthur build index|bib` (`INDEX.md` and `library.bib` from the cards, see Writing into the base), `literarthur build lite` (a paper's `.lite.md` from its OCR response and `corrections.yaml`, see Page markers and Writing into the base), `literarthur authors fetch|dump|validate` (see Authors), `literarthur digitise` (see Records), `literarthur records validate|parse` (a `records.yaml` checked, or read as JSON; see Records), `literarthur check` (the base check, see Layout) and `literarthur install-hooks [--force]` (the git pre-commit hook). Install it once per
+(the draft-review helper, see Reviewing a draft), `literarthur flatten` (the one-time topic-folder flattening of the repo and the PDF store; `--help`), `literarthur dedup records|match-text|match-identity|stored-copies` (the duplicate checks, answering JSON), `literarthur ocr`, `literarthur trim-md` and `literarthur ingest scan|new|run|mark|store|duplicate` (the converter and the ingest, see Adding papers), `literarthur build db|migrate` (the records database and the `records.yaml` schema upgrades, see Records), `literarthur build index|bib` (`INDEX.md` and `library.bib` from the cards, see Writing into the base), `literarthur build lite` (a paper's `.lite.md` from its OCR response and `corrections.yaml`, see Page markers and Writing into the base), `literarthur authors fetch|dump|validate` (see Authors), `literarthur digitise` (see Records), `literarthur records validate|parse` (a `records.yaml` checked, or read as JSON; see Records), `literarthur check` (the base check, see Layout), `literarthur tasks list|generate|backfill|run|accept|reject` (the task runner and its batches, see `tasks/README.md`) and `literarthur install-hooks [--force]` (the git pre-commit hook). Install it once per
 machine with `dashboard/install.ps1` (it runs `cargo install --path crates/cli`), which puts it on
 `PATH`; commands find the repository from the working directory, or from `--root <path>`. A caller
-that cannot find the command stops with an error naming that step: `tools/base/tasks.py` looks at
-`$LITERARTHUR_BIN`, then `PATH`, then `target/release|debug` of this repository. Tests use the
+that cannot find the command stops with an error naming that step: the pre-commit hook looks at
+`$LITERARTHUR_BIN`, then `PATH`, then `target/release|debug` of this repository; a batch
+(`literarthur tasks run`) gives its agents and `done` commands its own binary, as `$LITERARTHUR_BIN`
+and first on `PATH`. Tests use the
 binary cargo built (`CARGO_BIN_EXE_literarthur`). The Dashboard server links the same `settings`
 and `build` modules and does not run the command.
 
@@ -103,8 +105,8 @@ path differs per desktop and is the `pdf_store` value of the **machine settings*
 `env/<MACHINE>/settings.toml` (MACHINE = the computer name upper-cased, `$env:COMPUTERNAME`;
 one tracked file per desktop, ADR 0002; `literarthur settings` prints the file and
 its values). Edit it in the dashboard's Settings view (gear icon) or by hand; tools read it
-through `tools/base/settings.py` (Python) or the CLI crate's `settings` module (Rust: the `literarthur`
-command and the Dashboard server), never from an environment variable. Below, `<pdf_store>`
+through the CLI crate's `settings` module (the `literarthur` command and the Dashboard server), never
+from an environment variable. Below, `<pdf_store>`
 stands for that path. The store mirrors this repository's `papers/` folder
 (`<pdf_store>/papers/<folder>/`) and also holds a backup copy of each
 `assets/ocr.json` (and of `assets/ocr.si.json`). A supplement PDF is kept there as
