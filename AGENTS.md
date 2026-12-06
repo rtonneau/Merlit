@@ -162,7 +162,7 @@ another way. Details and limits: `dashboard/README.md`, Dashboard link.
 
 Agents write only these: `card.md` (including its `## Known issues` section),
 a paper's `corrections.yaml` and `records.yaml`, its `digitised/` folder (only through
-`python tools/base/digitise.py`, see Records), `authors.toml` (see Authors), and `notes/`.
+`literarthur digitise`, see Records), `authors.toml` (see Authors), and `notes/`.
 `INDEX.md` and `library.bib` are generated from the cards: never edit them by
 hand. After changing a card, run `python tools/base/build.py index` and
 `python tools/base/build.py bib`; `tools/base/check.py` fails when either
@@ -245,13 +245,14 @@ docstring of `tools/base/records.py`, ported to `crates/core/src/records.rs`; a 
   read-off uncertainty in `note`.
 - Digitised records: the user digitises a curve in WebPlotDigitizer and exports the project as JSON
   (File > Export JSON, with the axes calibrated; preferred) or the datasets as CSV (then also keep the WPD
-  project file, the calibration evidence, next to it). `python tools/base/digitise.py <folder> <figure.json|.csv> --page N
+  project file, the calibration evidence, next to it). `literarthur digitise <folder> <figure.json|.csv> --page N
   --type gvalue|rate|beam|amount --x <condition> --x-unit U --y-unit U [--figure "Fig. 35"] [--source si] [--dataset NAME]
   [--species|--reaction|--particle TEXT] [--note TEXT] [--snap-x X]...` copies the export to `papers/<folder>/digitised/<figure>.json|.csv`
   (tracked in git, never edited by hand) and appends one record per curve point (next free IDs, `figure`, x in the
   named condition, y in the type's quantity, no `verified`); it refuses a file without axis calibration, repeating
   an import adds nothing, `--snap-x 0` records at 0 a point the calibration put
-  near it (within 1 % of the x range, noted in `note`), and the format subset it reads is in the `digitise.py` docstring. `check.py` fails a
+  near it (within 1 % of the x range, noted in `note`), and the format subset it reads is in the docs of `crates/core/src/digitise.rs`. `check.py` (through
+  `literarthur digitise-check <folder>`) fails a
   digitised record whose file is missing under `digitised/` or holds no point with the record's value and x
   condition (relative tolerance 1e-6 on the value; x the same or within 1 % of the file's x range). For a digitised record `verified` means
   a human compared the WPD calibration overlay (axis points, then the curve) with the figure on the PDF page

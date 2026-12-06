@@ -13,6 +13,8 @@
 //! - [`records`]: the `records.yaml` spec: `parse`, `validate`, the canonical writer `dump` and
 //!   the schema migrations (`migrate`);
 //! - [`records_db`]: the rows, schema and SQL text of `records.sql` / `records.sqlite` (`rows`);
+//! - [`digitise`]: WebPlotDigitizer exports as digitised records (`read_points`, `append_points`) and
+//!   the check of a digitised record against its file (`digitised_errors`);
 //! - [`dedup`]: is a PDF already in the base? (`match_text`, `match_identity`, `card_record`);
 //! - [`pytext`]: Python-compatible `strip` / `splitlines` / `repr` for code ported from Python;
 //! - [`citations`]: `base_papers` and `for_paper` (citations inside the base);
@@ -26,6 +28,7 @@ pub mod authors;
 pub mod citation_ref;
 pub mod citations;
 pub mod dedup;
+pub mod digitise;
 pub mod frontmatter;
 pub mod issues;
 pub mod papers;

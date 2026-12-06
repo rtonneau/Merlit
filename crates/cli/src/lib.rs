@@ -1,5 +1,5 @@
 //! The file-system and network side of the `literarthur` command: machine settings, issue files,
-//! the git hook, the generated files (`build`: the records database and the records.yaml
+//! the git hook, the WebPlotDigitizer import (`digitise`), the generated files (`build`: the records database and the records.yaml
 //! migration; the database is built with a bundled SQLite), the disk reader of the core's files
 //! (`source`), and the outside services (the OS keyring for API keys, Crossref, OpenAlex; HTTP in
 //! `net`). The Dashboard server links this library, so the settings are parsed and the services
@@ -9,6 +9,7 @@ pub mod apikeys;
 pub mod build;
 pub mod crossref;
 pub mod dedup;
+pub mod digitise;
 pub mod flatten;
 pub mod hooks;
 pub mod issue;

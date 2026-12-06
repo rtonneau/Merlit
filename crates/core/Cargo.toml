@@ -9,6 +9,8 @@ description = "Domain logic of the LiterArthur knowledge base, with no file-syst
 [dependencies]
 regex = "1.13.2"
 serde = { version = "1", features = ["derive"] }
+# `digitise`: the WebPlotDigitizer JSON export (float_roundtrip: a value is read as Python reads it, correctly rounded).
+serde_json = { version = "1", features = ["float_roundtrip"] }
 # preserve_order: tags.toml is read in file order (the Dashboard enables it too; the wasm build
 # has only this crate's features).
 toml = { version = "0.9", features = ["preserve_order"] }

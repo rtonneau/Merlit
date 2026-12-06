@@ -23,7 +23,7 @@ gone) that cannot see ambiguity. A paper's records.yaml (see records.py) must pa
 schema v2: every record id unique and made of the card key, the record type and a number, every
 `page` (and `verified` page) one of the .lite.md's page markers (the SI text's, for a `source: si` record).
 A digitised record (one with a `figure`) needs its file in the paper's `digitised/` folder (a WebPlotDigitizer
-export, see digitise.py) and a point of that file matching its value and condition (relative tolerance 1e-6). ROOT/authors.toml (authors.py) must be valid TOML with known fields, normalised names, a checksummed ORCID,
+export, see AGENTS.md) and a point of that file matching its value and condition (relative tolerance 1e-6). ROOT/authors.toml (authors.py) must be valid TOML with known fields, normalised names, a checksummed ORCID,
 a known source and a well-shaped e-mail; an entry no card lists is a WARNING line, not a failure. Every ROOT/tasks/*.md except README.md is a
 task and must follow the format in tasks/README.md; likewise ROOT/issues/*.md
 (issues/README.md). Every ROOT/synthesis/*.md except README.md is a synthesis page; each `[@...]`
@@ -252,9 +252,30 @@ def records_errors(folder, key):
         si_pages = marker_pages(si) if si.is_file() else set()  # no SI text: no page is valid
         errors = [f"{path}: {e}" for e in records.validate_records(doc, key, pages, si_pages)]
         if not errors:
-            import digitise
-            errors = [f"{path}: {e}" for e in digitise.digitised_errors(folder, doc)]
+            errors = [f"{path}: {e}" for e in digitised_errors(folder, doc)]
     return [Failure(e, folder.name, "records") for e in errors]
+
+
+def digitised_errors(folder, doc):
+    """Messages for the digitised records (those with a `figure`) of a validated records doc: the file
+    is missing under `folder/digitised/`, is not a usable WPD export, or holds no point matching the
+    record's value and condition. The reading and the matching are `literarthur digitise-check`
+    (crates/core/src/digitise.rs); this runs it, and only for a paper that has such a record,
+    until the base check itself is ported (ticket 22)."""
+    if not any(isinstance(r.get("figure"), dict) for r in doc.get("records") or []):
+        return []
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import tasks  # imports this module: loaded late, only when a paper has digitised records
+    try:
+        cmd = [tasks.literarthur_bin(), "--root", str(folder.parent.parent), "digitise-check", folder.name]
+    except RuntimeError as e:
+        return [f"digitised records not checked: {e}"]
+    r = subprocess.run(cmd, capture_output=True)
+    lines = [ln for ln in r.stdout.decode("utf-8", "replace").splitlines() if ln.strip()]
+    if r.returncode not in (0, 1) or (r.returncode == 1 and not lines):
+        return [f"digitised records not checked: `literarthur digitise-check` failed: "
+                f"{r.stderr.decode('utf-8', 'replace').strip() or r.returncode}"]
+    return lines
 
 
 def correction_errors(root, folder):

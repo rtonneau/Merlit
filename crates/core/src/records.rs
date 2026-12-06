@@ -685,7 +685,7 @@ fn real_date(s: &str) -> bool {
 }
 
 /// `str(x)` of a scalar in a message: the text itself, the integer, `repr(float)`.
-fn scalar_str(s: &Scalar) -> String {
+pub fn scalar_str(s: &Scalar) -> String {
     match s {
         Scalar::Int(d) => d.clone(),
         Scalar::Float(f) => float_repr(*f),

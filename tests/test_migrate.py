@@ -1,4 +1,4 @@
-"""The canonical records.yaml writer of records.py (still used by digitise.py) and the schema-version check.
+"""The canonical records.yaml writer of records.py (no longer used by a tool) and the schema-version check.
 
 `literarthur build migrate` replaced `build.py migrate`: the migration tests (the steps, the registry, the
 command on copies of the pilot files) are cargo tests now, crates/core/src/records.rs and

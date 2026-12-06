@@ -370,7 +370,7 @@ def test_v2_source_and_figure_fields_are_validated(root):
     put_records(root, V2_RECORD)
     assert record_errors(root) == []
     put_records(root, V2_RECORD + "    source: main\n    figure: {name: \"Fig. 1\", file: \"fig-1.json\"}\n")
-    # the shape is fine; reading the file is test_digitise.py's business
+    # the shape is fine; reading the file is `literarthur digitise-check`'s (crates/core/src/digitise.rs)
     assert [e for e in record_errors(root) if "missing file digitised/fig-1.json" not in e] == []
     put_records(root, V2_RECORD + "    source: appendix\n")
     assert any("unknown source 'appendix'" in e for e in record_errors(root))
@@ -404,3 +404,18 @@ def test_si_record_in_a_paper_without_si_text(root):
     assert any("SI text" in e for e in record_errors(root))
     put_records(root, V2_RECORD)  # main records are unaffected
     assert record_errors(root) == []
+
+
+def test_digitised_records_are_checked_against_their_file_by_the_cli(root):
+    # test_digitise.py's check tests are cargo tests (crates/core/src/digitise.rs); this one covers the call
+    (paper(root) / "digitised").mkdir()
+    shutil.copy(Path(__file__).parent / "fixture" / "wpd" / "fig-1.json", paper(root) / "digitised" / "fig-1.json")
+    text = ("schema_version: 2\nrecords:\n  - id: Testauthor_2099#gvalue-1\n    type: gvalue\n    page: 2\n"
+            "    figure: {name: \"Fig. 1\", file: \"fig-1.json\"}\n    species: OH\n    g: {value: %s, unit: u}\n"
+            "    dose: {value: 4.2341567, unit: Gy}\n")
+    put_records(root, text % "2.7183")
+    assert record_errors(root) == []
+    put_records(root, text % "2.8")
+    errors = record_errors(root)
+    assert len(errors) == 1 and "no point of digitised/fig-1.json matches g 2.8" in errors[0]
+    assert errors[0].startswith(str(paper(root) / "records.yaml") + ": line ")

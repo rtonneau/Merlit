@@ -1,4 +1,4 @@
-"""records.py, the records.yaml reader and validator check.py and digitise.py still use.
+"""records.py, the records.yaml reader and validator check.py still uses.
 
 The same cases run against the Rust port in crates/core/src/records.rs (`literarthur build db` and
 `literarthur build migrate` validate with it); the check.py tests stay here until check.py is ported.

@@ -11,7 +11,7 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 use literarthur_cli::apikeys::{self, Keys};
-use literarthur_cli::{build, crossref, dedup, find_root, flatten, hooks, issue, net, openalex, page, review, settings};
+use literarthur_cli::{build, crossref, dedup, digitise, find_root, flatten, hooks, issue, net, openalex, page, review, settings};
 
 #[derive(Parser)]
 #[command(name = "literarthur", version, about = "The LiterArthur knowledge-base tool")]
@@ -76,6 +76,13 @@ enum Command {
         #[command(subcommand)]
         action: OpenalexCommand,
     },
+    /// Import WebPlotDigitizer curve points (JSON project or CSV export) into a paper's records.yaml as digitised records
+    Digitise(DigitiseArgs),
+    /// Check a paper's digitised records against their digitised/ files; prints one error per line (exit 1 when there are some)
+    DigitiseCheck {
+        /// The paper folder under papers/
+        folder: String,
+    },
     /// Files generated from the papers: the records database, records.yaml schema upgrades
     Build {
         #[command(subcommand)]
@@ -87,6 +94,51 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
+}
+
+#[derive(Args)]
+struct DigitiseArgs {
+    /// The paper folder under papers/, or its card key
+    folder: String,
+    /// WPD export(s): JSON project or CSV
+    #[arg(required = true, value_name = "FIGURE.json|FIGURE.csv")]
+    files: Vec<PathBuf>,
+    /// PDF page index of the figure
+    #[arg(long)]
+    page: i64,
+    /// The record type; y is `g` (gvalue), `k` (rate), `energy` (beam) or `amount`
+    #[arg(long = "type", value_parser = literarthur_core::digitise::TYPES)]
+    kind: String,
+    /// The condition holding the x value
+    #[arg(long = "x", value_parser = literarthur_core::records::CONDITIONS)]
+    x_name: String,
+    #[arg(long)]
+    x_unit: String,
+    #[arg(long)]
+    y_unit: String,
+    /// Figure name, e.g. 'Fig. 35' (default: the file's stem)
+    #[arg(long)]
+    figure: Option<String>,
+    #[arg(long, default_value = "main", value_parser = literarthur_core::records::SOURCES)]
+    source: String,
+    /// Import only this dataset (repeatable; default all)
+    #[arg(long = "dataset")]
+    datasets: Vec<String>,
+    /// Text of the records, as the type needs it (default: the dataset's name)
+    #[arg(long)]
+    species: Option<String>,
+    #[arg(long)]
+    reaction: Option<String>,
+    #[arg(long)]
+    particle: Option<String>,
+    #[arg(long)]
+    note: Option<String>,
+    /// Nominal x value (repeatable): a point read within 1% of the file's x range of it is recorded at it
+    #[arg(long, allow_negative_numbers = true)]
+    snap_x: Vec<f64>,
+    /// Replace a digitised/ file that has other content
+    #[arg(long)]
+    force: bool,
 }
 
 #[derive(Subcommand)]
@@ -397,6 +449,43 @@ fn run_apikeys(action: &ApikeysCommand) -> u8 {
     }
 }
 
+/// `digitise`: prints what it did (exit 0), `error: ...` on standard error otherwise (exit 1; 2 for
+/// an unknown paper or a text option that does not go with the type).
+fn run_digitise(root: &std::path::Path, a: &DigitiseArgs) -> u8 {
+    let args = digitise::Args {
+        folder: a.folder.clone(),
+        files: a.files.clone(),
+        page: a.page,
+        kind: a.kind.clone(),
+        x_name: a.x_name.clone(),
+        x_unit: a.x_unit.clone(),
+        y_unit: a.y_unit.clone(),
+        figure: a.figure.clone(),
+        source: a.source.clone(),
+        datasets: a.datasets.clone(),
+        species: a.species.clone(),
+        reaction: a.reaction.clone(),
+        particle: a.particle.clone(),
+        note: a.note.clone(),
+        snap_x: a.snap_x.clone(),
+        force: a.force,
+    };
+    match digitise::run(root, &args) {
+        Ok((added, skipped)) => {
+            println!("{}", digitise::summary(added, skipped));
+            0
+        }
+        Err(digitise::Error::Usage(m)) => {
+            eprintln!("error: {m}");
+            2
+        }
+        Err(digitise::Error::Failed(m)) => {
+            eprintln!("error: {m}");
+            1
+        }
+    }
+}
+
 fn run_crossref(cli: &Cli, action: &CrossrefCommand) -> Result<u8, Failure> {
     let (command, opts) = match action {
         CrossrefCommand::Status { json, opts } => (crossref::Command::Status { json: *json }, opts),
@@ -471,7 +560,12 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             println!("{}", dedup::records(&papers));
         }
         Command::Flatten(_) | Command::Dedup { .. } => unreachable!("handled above"),
-        Command::Apikeys { .. } | Command::Crossref { .. } | Command::Openalex { .. } | Command::Build { .. } => {
+        Command::Apikeys { .. }
+        | Command::Crossref { .. }
+        | Command::Openalex { .. }
+        | Command::Build { .. }
+        | Command::Digitise(_)
+        | Command::DigitiseCheck { .. } => {
             unreachable!("handled in main")
         }
         Command::InstallHooks { force } => println!("installed {}", hooks::install(&root, *force)?.display()),
@@ -490,6 +584,12 @@ fn main() -> ExitCode {
                 BuildCommand::Db => build::db::run(&root, out),
                 BuildCommand::Migrate => build::migrate::run(&root, literarthur_core::records::MIGRATIONS, literarthur_core::records::SCHEMA_VERSION, out),
             }
+        })),
+        Command::Digitise(a) => Some(root_of(&cli).map_err(Failure::from).map(|root| run_digitise(&root, a))),
+        Command::DigitiseCheck { folder } => Some(root_of(&cli).map_err(Failure::from).map(|root| {
+            let errors = digitise::check(&root, folder);
+            errors.iter().for_each(|e| println!("{e}"));
+            u8::from(!errors.is_empty())
         })),
         Command::Apikeys { action } => Some(Ok(run_apikeys(action))),
         Command::Crossref { action } => Some(run_crossref(&cli, action)),

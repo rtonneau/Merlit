@@ -51,7 +51,7 @@ Common fields of a record:
     figure    optional. `{name: "Fig. 35", file: "fig-35.json"}`: the record is one point read
               off a curve of that figure (digitised). `name` is non-empty text, `file` the name
               of a .json or .csv file (no directory part) in the paper's `digitised/` folder. This module validates
-              only the shape; check.py also reads the file (see digitise.py). Put the x value of the point
+              only the shape; check.py also reads the file (`literarthur digitise-check`). Put the x value of the point
               in a condition (`dose`, `time`, `dpp`, ...) and the read-off uncertainty in `note`.
     verified  optional. `{date: YYYY-MM-DD, page: N}`: checked against the PDF on that date,
               on PDF page N (also a marker page). Absent = unverified OCR extraction.
@@ -519,8 +519,8 @@ def dump_records(doc):
     the fixed order (id, type, page, source, figure, the type's fields, conditions, verified, note;
     any other key last, sorted), strings double-quoted, no comments and no blank lines. Records keep their order.
     parse_records(dump_records(d)) holds the same data, and dumping that again gives the same text.
-    digitise.py rewrites files through it (and `literarthur build migrate` through its Rust
-    port), so the comments of a file are lost."""
+    `literarthur digitise` and `literarthur build migrate` rewrite files through the Rust port
+    of it, so the comments of a file are lost."""
     out = [f"schema_version: {doc['schema_version']}\n"]
     if not doc["records"]:
         out.append("records: []\n")
