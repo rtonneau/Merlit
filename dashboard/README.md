@@ -19,7 +19,7 @@ Build the front end before `cargo build`: the binary embeds `web/dist`.
 `install.ps1` also installs the `literarthur` command (`cargo install --path crates/cli --locked --force`,
 into `~/.cargo/bin`, which must be on `PATH`). The server does not run it: it links the CLI crate's
 `settings` module (`crates/cli/src/settings.rs`; `dashboard/src/settings.rs` re-exports it and adds the
-validation). Skills and the Python tools call `literarthur` from `PATH` and stop with an error naming
+validation). Skills and mcp-hub (`literarthur mcp`) call `literarthur` from `PATH` and stop with an error naming
 `install.ps1` when it is missing. Cargo tests use the binary they built (`CARGO_BIN_EXE_literarthur`).
 
 ## Run
@@ -366,11 +366,13 @@ and `git push origin main`, with the machine's own git identity and credentials.
 
 The Dashboard link lets an agent see and move the user's open Dashboard tab, search and read the base, and change it
 through the server ([ADR 0008](../.work/adr/0008-mcp-control-of-dashboard.md)). The agent's side is a stdio MCP server,
-`tools/base/dashboard_mcp.py` (standard library only), which calls this server and marks every request with the header
+`literarthur mcp` (`crates/cli/src/mcp/`, the `literarthur` command; it replaced `tools/base/dashboard_mcp.py` with the
+same tools, texts and answers), which calls this server and marks every request with the header
 `X-LiterArthur-Agent: 1`. It talks to `http://127.0.0.1:7878`; set `LITERARTHUR_DASHBOARD_URL` for another port (only
 an `http` URL of `127.0.0.1` or `localhost` with a port is accepted). It is a separate process, so its tools are there
-when the server is not running, and then say how to start it. It is registered through the dotfiles MCP manifest: the
-Hub-served entry `literarthur` runs a launcher that finds this repository through `DEV_DIR`.
+when the server is not running, and then say how to start it (naming the repository given with `--root`, else the one
+the command was built from). It is registered through the dotfiles MCP manifest: the Hub-served entry `literarthur`
+runs `literarthur mcp`, so the command must be on `PATH` (`./dashboard/install.ps1` installs it). It needs no Python.
 
 A Dashboard built before the link does not have it: stop the running one, rebuild with `./dashboard/install.ps1` and
 start it again (`-Run` starts it).

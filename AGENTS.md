@@ -51,10 +51,10 @@ find it). The check reads only the repository, never the PDF store.
 
 ## The `literarthur` command
 
-`literarthur` (Rust, `crates/cli`) is replacing the Python tools one ticket at a time; so far
+`literarthur` (Rust, `crates/cli`) has replaced the Python tools (none is left). Its commands:
 `literarthur settings` (print the machine settings), `literarthur issue file` (file an open issue,
 see Issues), `literarthur page` (a PDF page, see Reading a question), `literarthur review extract|resolve|search`
-(the draft-review helper, see Reviewing a draft), `literarthur flatten` (the one-time topic-folder flattening of the repo and the PDF store; `--help`), `literarthur dedup records|match-text|match-identity|stored-copies` (the duplicate checks, answering JSON), `literarthur ocr`, `literarthur trim-md` and `literarthur ingest scan|new|run|mark|store|duplicate` (the converter and the ingest, see Adding papers), `literarthur build db|migrate` (the records database and the `records.yaml` schema upgrades, see Records), `literarthur build index|bib` (`INDEX.md` and `library.bib` from the cards, see Writing into the base), `literarthur build lite` (a paper's `.lite.md` from its OCR response and `corrections.yaml`, see Page markers and Writing into the base), `literarthur authors fetch|dump|validate` (see Authors), `literarthur digitise` (see Records), `literarthur records validate|parse` (a `records.yaml` checked, or read as JSON; see Records), `literarthur check` (the base check, see Layout), `literarthur tasks list|generate|backfill|run|accept|reject` (the task runner and its batches, see `tasks/README.md`) and `literarthur install-hooks [--force]` (the git pre-commit hook). Install it once per
+(the draft-review helper, see Reviewing a draft), `literarthur flatten` (the one-time topic-folder flattening of the repo and the PDF store; `--help`), `literarthur dedup records|match-text|match-identity|stored-copies` (the duplicate checks, answering JSON), `literarthur ocr`, `literarthur trim-md` and `literarthur ingest scan|new|run|mark|store|duplicate` (the converter and the ingest, see Adding papers), `literarthur build db|migrate` (the records database and the `records.yaml` schema upgrades, see Records), `literarthur build index|bib` (`INDEX.md` and `library.bib` from the cards, see Writing into the base), `literarthur build lite` (a paper's `.lite.md` from its OCR response and `corrections.yaml`, see Page markers and Writing into the base), `literarthur authors fetch|dump|validate` (see Authors), `literarthur digitise` (see Records), `literarthur records validate|parse` (a `records.yaml` checked, or read as JSON; see Records), `literarthur check` (the base check, see Layout), `literarthur tasks list|generate|backfill|run|accept|reject` (the task runner and its batches, see `tasks/README.md`), `literarthur mcp` (the Dashboard link's MCP server, see Dashboard link) and `literarthur install-hooks [--force]` (the git pre-commit hook). Install it once per
 machine with `dashboard/install.ps1` (it runs `cargo install --path crates/cli`), which puts it on
 `PATH`; commands find the repository from the working directory, or from `--root <path>`. A caller
 that cannot find the command stops with an error naming that step: the pre-commit hook looks at
@@ -137,7 +137,7 @@ bibliography), not the paper itself; use them to follow a citation trail.
 ## Dashboard link
 
 When the user asks about what is on their screen, to be shown something in the Dashboard, or
-for a Dashboard action, use the Dashboard's MCP tools (`tools/base/dashboard_mcp.py`; server
+for a Dashboard action, use the Dashboard's MCP tools (`literarthur mcp`; server
 `literarthur` in mcp-hub) and start with `link_status`; otherwise read the files as above.
 Writes over the link follow the same rules as editing files (Writing into the base, Records,
 Issues, Tags, Authors). Some apply at once, so make them only when the task calls for them; the

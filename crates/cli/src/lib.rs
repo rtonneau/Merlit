@@ -3,7 +3,7 @@
 //! validation and parsing (`records`), the WebPlotDigitizer import (`digitise`), the generated files (`build`: INDEX.md, library.bib, the records database and the
 //! records.yaml migration; the database is built with a bundled SQLite), authors.toml (`authors`), the disk reader of the core's files
 //! (`source`), the converter (`ocr`: PDFs through the Mistral OCR API to paper folders), the Ingest runs and their
-//! scan (`ingest`), the PDF text layer (`pdftext`), the task runner and its batches (`tasks`, formerly tasks.py), and the outside services (the OS keyring for API keys, Crossref, OpenAlex; HTTP in
+//! scan (`ingest`), the PDF text layer (`pdftext`), the task runner and its batches (`tasks`, formerly tasks.py), the Dashboard link's MCP bridge (`mcp`, formerly dashboard_mcp.py), and the outside services (the OS keyring for API keys, Crossref, OpenAlex; HTTP in
 //! `net`). The Dashboard server links this library, so the settings are parsed and the services
 //! asked in one place. The core (`literarthur-core`) stays pure and never comes here.
 
@@ -18,6 +18,7 @@ pub mod flatten;
 pub mod hooks;
 pub mod ingest;
 pub mod issue;
+pub mod mcp;
 pub mod net;
 pub mod ocr;
 pub mod openalex;

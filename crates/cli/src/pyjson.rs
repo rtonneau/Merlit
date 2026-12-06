@@ -122,6 +122,41 @@ impl Value {
         out
     }
 
+    /// `json.dumps(self, ensure_ascii=False, separators=(",", ":"))`: no space after `,` or `:`.
+    pub fn dumps_compact(&self) -> String {
+        let mut out = String::new();
+        self.write_compact(&mut out);
+        out
+    }
+
+    fn write_compact(&self, out: &mut String) {
+        match self {
+            Value::Arr(items) => {
+                out.push('[');
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    item.write_compact(out);
+                }
+                out.push(']');
+            }
+            Value::Obj(items) => {
+                out.push('{');
+                for (i, (k, v)) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    write_str(out, k);
+                    out.push(':');
+                    v.write_compact(out);
+                }
+                out.push('}');
+            }
+            scalar => scalar.write(out, None, 0),
+        }
+    }
+
     /// `json.dumps(self, ensure_ascii=False, indent=2)`.
     pub fn dumps_indent(&self) -> String {
         let mut out = String::new();
@@ -301,6 +336,7 @@ mod tests {
             "{\n  \"b\": 2,\n  \"a\": [\n    1.0,\n    2.5e-05,\n    \"é\\u0001\",\n    null,\n    true\n  ],\n  \"c\": {},\n  \"d\": []\n}"
         );
         assert_eq!(v.to_serde()["a"][0], serde_json::json!(1.0));
+        assert_eq!(v.dumps_compact(), r#"{"b":2,"a":[1.0,2.5e-05,"é\u0001",null,true],"c":{},"d":[]}"#);
         assert!(Value::parse("{").is_err());
     }
 

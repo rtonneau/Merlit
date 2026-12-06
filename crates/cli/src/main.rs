@@ -11,7 +11,7 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 use literarthur_cli::apikeys::{self, Keys};
-use literarthur_cli::{authors, build, check, crossref, dedup, digitise, find_root, flatten, hooks, ingest, issue, net, ocr, openalex, page, records, review, settings};
+use literarthur_cli::{authors, build, check, crossref, dedup, digitise, find_root, flatten, hooks, ingest, issue, mcp, net, ocr, openalex, page, records, review, settings};
 
 #[derive(Parser)]
 #[command(name = "literarthur", version = literarthur_cli::VERSION, about = "The LiterArthur knowledge-base tool")]
@@ -124,6 +124,13 @@ enum Command {
         #[command(subcommand)]
         action: TasksCommand,
     },
+    /// The Dashboard link's MCP server on stdin and stdout (mcp-hub starts it): tools that see and move
+    /// the user's open Dashboard tab, search and read the base, and change it through the Dashboard
+    /// server, Publish and runs only after the user's click. LITERARTHUR_DASHBOARD_URL gives the server
+    /// (default http://127.0.0.1:7878; only http://127.0.0.1:<port> or http://localhost:<port>).
+    /// --root only names the repository in the hint given when the server is down (default: the
+    /// repository this binary was built from).
+    Mcp,
     /// Install the git pre-commit hook that runs the base check
     InstallHooks {
         /// Replace a pre-commit hook this command did not write
@@ -894,7 +901,8 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         | Command::Ocr(_)
         | Command::TrimMd { .. }
         | Command::Ingest { .. }
-        | Command::Tasks { .. } => {
+        | Command::Tasks { .. }
+        | Command::Mcp => {
             unreachable!("handled in main")
         }
         Command::InstallHooks { force } => println!("installed {}", hooks::install(&root, *force)?.display()),
@@ -954,6 +962,11 @@ fn main() -> ExitCode {
         Command::TrimMd { files } => Some(ocr::trim_md(files, &mut std::io::stdout().lock()).map(|()| 0).map_err(Failure::from)),
         Command::Ingest { action } => Some(root_of(&cli).map(|root| run_ingest(&root, action)).map_err(Failure::from)),
         Command::Tasks { action } => Some(root_of(&cli).map(|root| run_tasks(&root, action)).map_err(Failure::from)),
+        Command::Mcp => {
+            let repo = cli.root.as_deref().map_or_else(mcp::built_repo, |r| std::path::absolute(r).unwrap_or_else(|_| r.to_path_buf()));
+            mcp::serve(repo);
+            Some(Ok(0))
+        }
         Command::Crossref { action } => Some(run_crossref(&cli, action)),
         Command::Openalex { action: OpenalexCommand::Test { json } } => {
             let root = net::api_root(openalex::API_ENV, openalex::API_ROOT);

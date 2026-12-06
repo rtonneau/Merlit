@@ -76,7 +76,8 @@ The API key stays out of the agent's hands: the command reads it itself
 (`MISTRAL_API_KEY` if set, else the OS keyring entry service `mistral`, user
 `api_key`). Run the command as is; leave the key unread and unprinted. If the key
 check fails, stop and ask the user to store it themselves with
-`python -m keyring set mistral api_key` (hidden prompt).
+`python -m keyring set mistral api_key` (hidden prompt; it needs the Python package
+`keyring`, `pip install keyring`, which this repository no longer lists).
 
 Convert only the selected rows, passing each PDF by its path:
 
