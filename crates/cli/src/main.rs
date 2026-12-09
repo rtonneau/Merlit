@@ -11,7 +11,7 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 use literarthur_cli::apikeys::{self, Keys};
-use literarthur_cli::{authors, build, check, crossref, dedup, digitise, find_root, flatten, hooks, ingest, issue, mcp, net, ocr, openalex, page, records, review, settings};
+use literarthur_cli::{authors, build, check, crossref, dedup, digitise, find_root, flatten, hooks, ingest, issue, mcp, net, ocr, openalex, page, records, review, semantic, settings};
 
 #[derive(Parser)]
 #[command(name = "literarthur", version = literarthur_cli::VERSION, about = "The LiterArthur knowledge-base tool")]
@@ -53,6 +53,36 @@ enum Command {
     Review {
         #[command(subcommand)]
         action: ReviewCommand,
+    },
+    /// Refresh the Vector cache (embed the new or changed cards and passages); --full rebuilds it
+    Embed {
+        /// Forget the model's vectors first and embed everything
+        #[arg(long)]
+        full: bool,
+    },
+    /// Papers ranked by meaning for a query (refreshes the Vector cache first)
+    Semantic {
+        query: String,
+        /// Also fuse the BM25 term ranking (Hybrid search)
+        #[arg(long)]
+        hybrid: bool,
+        /// Papers to print
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// The papers whose cards are nearest to a paper's card (refreshes the Vector cache first)
+    Related {
+        /// The paper's key from its card (e.g. Chappuis_2024)
+        key: String,
+        /// Papers to print
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
     },
     /// Flatten the base: `<TOPIC>/<folder>/` becomes `papers/<folder>/`, in the repository and the PDF store
     Flatten(FlattenArgs),
@@ -874,6 +904,11 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             };
             println!("{}", issue::file(&root, &new)?.display());
         }
+        Command::Embed { full } => semantic::embed(&root, *full, &mut std::io::stdout().lock(), &mut std::io::stderr().lock())?,
+        Command::Semantic { query, hybrid, limit, json } => {
+            semantic::search(&root, query, *hybrid, *limit, *json, &mut std::io::stdout().lock(), &mut std::io::stderr().lock())?
+        }
+        Command::Related { key, limit, json } => semantic::related(&root, key, *limit, *json, &mut std::io::stdout().lock(), &mut std::io::stderr().lock())?,
         Command::Page { key, page, png, si } => {
             print!("{}", page::run(&root, &settings::machine_name(), key, *page, *png, *si)?.report());
         }

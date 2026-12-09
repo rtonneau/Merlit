@@ -1862,6 +1862,7 @@ dependencies = [
  "keyring",
  "libc",
  "literarthur-core",
+ "literarthur-semantic",
  "regex",
  "reqwest",
  "rpassword",

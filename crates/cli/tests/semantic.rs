@@ -1,0 +1,140 @@
+//! `literarthur embed|semantic|related` end to end on a temp copy of tests/fixture plus a second
+//! paper, with the fake embedder (the hidden hook `LITERARTHUR_SEMANTIC_FAKE=1`): no model needed.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use serde_json::Value;
+
+const KEY: &str = "Testauthor_2099";
+const OTHER: &str = "Other_2098";
+const OTHER_FOLDER: &str = "2098_Other_oxygen_depletion";
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().to_path_buf()
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let dest = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_dir(&e.path(), &dest);
+        } else {
+            std::fs::copy(e.path(), dest).unwrap();
+        }
+    }
+}
+
+struct Env {
+    base: PathBuf,
+    root: PathBuf,
+}
+
+impl Drop for Env {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.base);
+    }
+}
+
+fn env(name: &str) -> Env {
+    let base = std::env::temp_dir().join(format!("literarthur-semantic-it-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("base");
+    copy_dir(&repo_root().join("tests").join("fixture"), &root);
+    let dir = root.join("papers").join(OTHER_FOLDER);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("card.md"),
+        format!(
+            "---\nkey: {OTHER}\ntitle: \"Oxygen depletion in normal tissue\"\nauthors: [Other A.]\nyear: 2098\nadded: 2026-11-23\ntags: [flash]\ntype: article\n---\n\n## One-line summary\nOxygen depletion explains normal tissue sparing.\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join(format!("{OTHER_FOLDER}.lite.md")),
+        "<!-- page 1 -->\n\nOxygen depletion in normal tissue is the proposed mechanism of sparing at ultra high dose rate.\n",
+    )
+    .unwrap();
+    Env { base, root }
+}
+
+fn run(env: &Env, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_literarthur"))
+        .arg("--root")
+        .arg(&env.root)
+        .args(args)
+        .env("LITERARTHUR_SEMANTIC_FAKE", "1")
+        .output()
+        .unwrap()
+}
+
+fn text(b: &[u8]) -> String {
+    String::from_utf8_lossy(b).into_owned()
+}
+
+#[test]
+fn embed_then_embed_again_embeds_nothing() {
+    let e = env("embed");
+    let first = run(&e, &["embed"]);
+    assert!(first.status.success(), "{}", text(&first.stderr));
+    let err = text(&first.stderr);
+    assert!(err.contains("embedded ") && !err.contains("embedded 0 texts"), "{err}");
+    let second = run(&e, &["embed"]);
+    assert!(second.status.success());
+    let err = text(&second.stderr);
+    assert!(err.contains("embedded 0 texts"), "{err}");
+    assert!(!err.contains("0 up to date"), "{err}");
+    let full = run(&e, &["embed", "--full"]);
+    assert!(full.status.success());
+    assert!(!text(&full.stderr).contains("embedded 0 texts"), "{}", text(&full.stderr));
+}
+
+#[test]
+fn semantic_prints_ranked_papers_with_cited_passages() {
+    let e = env("semantic");
+    let o = run(&e, &["semantic", "oxygen depletion normal tissue", "--limit", "5"]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let out = text(&o.stdout);
+    assert!(out.lines().next().unwrap().starts_with(OTHER), "{out}");
+    assert!(out.contains(&format!("[@{OTHER}, PDF p. 1]")), "{out}");
+
+    let h = run(&e, &["semantic", "oxygen depletion", "--hybrid"]);
+    assert!(h.status.success(), "{}", text(&h.stderr));
+    assert!(text(&h.stdout).starts_with(OTHER), "{}", text(&h.stdout));
+
+    let si = run(&e, &["semantic", "supplementary text of the synthetic fixture paper"]);
+    assert!(text(&si.stdout).contains(&format!("[@{KEY}, SI p. 2]")), "{}", text(&si.stdout));
+}
+
+#[test]
+fn semantic_json_prints_the_dto() {
+    let e = env("json");
+    let o = run(&e, &["semantic", "oxygen depletion", "--json", "--limit", "1"]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let v: Value = serde_json::from_str(&text(&o.stdout)).unwrap();
+    assert_eq!(v["query"], "oxygen depletion");
+    assert_eq!(v["hybrid"], false);
+    let papers = v["papers"].as_array().unwrap();
+    assert_eq!(papers.len(), 1);
+    assert_eq!(papers[0]["key"], OTHER);
+    assert_eq!(papers[0]["passages"][0]["source"], "main");
+}
+
+#[test]
+fn related_lists_the_nearest_papers_and_rejects_an_unknown_key() {
+    let e = env("related");
+    let o = run(&e, &["related", KEY, "--json"]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let v: Value = serde_json::from_str(&text(&o.stdout)).unwrap();
+    assert_eq!(v["key"], KEY);
+    assert_eq!(v["papers"][0]["key"], OTHER);
+
+    let plain = run(&e, &["related", OTHER]);
+    assert!(text(&plain.stdout).contains(KEY), "{}", text(&plain.stdout));
+
+    let bad = run(&e, &["related", "Nobody_1900"]);
+    assert!(!bad.status.success());
+    assert!(text(&bad.stderr).contains("Nobody_1900"), "{}", text(&bad.stderr));
+}
