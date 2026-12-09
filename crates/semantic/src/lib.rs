@@ -30,11 +30,13 @@ use literarthur_core::FileSource;
 
 pub mod bm25;
 pub mod cache;
+pub mod minilm;
 pub mod passages;
 pub mod rank;
 
 pub use bm25::Bm25Index;
 pub use cache::{Cache, RefreshStats, Vectors};
+pub use minilm::MiniLm;
 pub use passages::{Passage, Source};
 pub use rank::{PaperHit, PassageHit, RelatedHit, RelatedResult, SemanticResult};
 

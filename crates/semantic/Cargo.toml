@@ -7,7 +7,7 @@ publish = false
 
 # Kept out of the core crate so the wasm build stays small (ADR 0011): the core and wasm crates
 # never depend on this one. The model itself (an `Embedder`) is behind a trait here; the real one
-# comes with a later ticket, and a deterministic fake (feature `fake`) serves the tests.
+# is `MiniLm` (minilm.rs), and a deterministic fake (feature `fake`) serves the tests.
 [dependencies]
 literarthur-core = { path = "../core" }
 serde = { version = "1", features = ["derive"] }
@@ -21,10 +21,16 @@ sha2 = "0.11"
 tsify = { version = "0.5.8", optional = true }
 wasm-bindgen = { version = "0.2.130", optional = true }
 
+# The model (MiniLm): candle's BERT on the CPU, pure Rust (no onnxruntime, no onig). The tokenizer
+# uses fancy-regex instead of onig, and hf-hub its blocking ureq client, whose TLS is rustls (no native-tls).
+candle-core = "0.11"
+candle-nn = "0.11"
+candle-transformers = "0.11"
+tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
+hf-hub = { version = "0.4", default-features = false, features = ["ureq"] }
+serde_json = "1"
+
 [features]
 ts = ["dep:tsify", "dep:wasm-bindgen"]
 # `FakeEmbedder`: a deterministic bag-of-words embedder for the tests of this crate and of its users.
 fake = []
-
-[dev-dependencies]
-serde_json = "1"
