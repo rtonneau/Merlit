@@ -1293,6 +1293,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "literarthur-semantic"
+version = "0.1.0"
+dependencies = [
+ "literarthur-core",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tsify",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "literarthur-wasm"
 version = "0.1.0"
 dependencies = [
