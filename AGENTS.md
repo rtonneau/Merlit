@@ -54,7 +54,7 @@ find it). The check reads only the repository, never the PDF store.
 `literarthur` (Rust, `crates/cli`) has replaced the Python tools (none is left). Its commands:
 `literarthur settings` (print the machine settings), `literarthur issue file` (file an open issue,
 see Issues), `literarthur page` (a PDF page, see Reading a question), `literarthur review extract|resolve|search`
-(the draft-review helper, see Reviewing a draft), `literarthur flatten` (the one-time topic-folder flattening of the repo and the PDF store; `--help`), `literarthur dedup records|match-text|match-identity|stored-copies` (the duplicate checks, answering JSON), `literarthur ocr`, `literarthur trim-md` and `literarthur ingest scan|new|run|mark|store|duplicate` (the converter and the ingest, see Adding papers), `literarthur build db|migrate` (the records database and the `records.yaml` schema upgrades, see Records), `literarthur build index|bib` (`INDEX.md` and `library.bib` from the cards, see Writing into the base), `literarthur build lite` (a paper's `.lite.md` from its OCR response and `corrections.yaml`, see Page markers and Writing into the base), `literarthur authors fetch|dump|validate` (see Authors), `literarthur digitise` (see Records), `literarthur records validate|parse` (a `records.yaml` checked, or read as JSON; see Records), `literarthur check` (the base check, see Layout), `literarthur tasks list|generate|backfill|run|accept|reject` (the task runner and its batches, see `tasks/README.md`), `literarthur mcp` (the Dashboard link's MCP server, see Dashboard link) and `literarthur install-hooks [--force]` (the git pre-commit hook). Install it once per
+(the draft-review helper, see Reviewing a draft), `literarthur flatten` (the one-time topic-folder flattening of the repo and the PDF store; `--help`), `literarthur dedup records|match-text|match-identity|stored-copies` (the duplicate checks, answering JSON), `literarthur ocr`, `literarthur trim-md` and `literarthur ingest scan|new|run|mark|store|duplicate` (the converter and the ingest, see Adding papers), `literarthur build db|migrate` (the records database and the `records.yaml` schema upgrades, see Records), `literarthur build index|bib` (`INDEX.md` and `library.bib` from the cards, see Writing into the base), `literarthur build lite` (a paper's `.lite.md` from its OCR response and `corrections.yaml`, see Page markers and Writing into the base), `literarthur authors fetch|dump|validate` (see Authors), `literarthur digitise` (see Records), `literarthur records validate|parse` (a `records.yaml` checked, or read as JSON; see Records), `literarthur check` (the base check, see Layout), `literarthur tasks list|generate|backfill|run|accept|reject` (the task runner and its batches, see `tasks/README.md`), `literarthur embed [--full]`, `literarthur semantic <query> [--hybrid]` and `literarthur related <Key>` (Semantic search, see Reading a question), `literarthur mcp` (the Dashboard link's MCP server, see Dashboard link) and `literarthur install-hooks [--force]` (the git pre-commit hook). Install it once per
 machine with `dashboard/install.ps1` (it runs `cargo install --path crates/cli`), which puts it on
 `PATH`; commands find the repository from the working directory, or from `--root <path>`. A caller
 that cannot find the command stops with an error naming that step: the pre-commit hook looks at
@@ -119,9 +119,20 @@ store.
 Read in this order, stopping when the question is answered:
 
 1. `INDEX.md`: pick candidate papers by title and tags (the first tag is the paper's subject).
+   When the right terms are unknown, also run `literarthur semantic "<question>"` (add
+   `--hybrid` to mix in term matching; MCP: `search_semantic`, `search_hybrid`) or
+   `literarthur related <Key>` (MCP: `find_related`) for candidate papers and passages.
 2. Their `card.md`: confirm relevance, locate the section that holds the answer.
 3. The `.lite.md`, at that section. Grep across `papers/*/*.lite.md` for terms the
-   cards do not cover (a species, a rate constant, a dose-per-pulse value).
+   cards do not cover (a species, a rate constant, a dose-per-pulse value). A semantic
+   passage hit names its page (`[@Key, PDF p. N]`): read that page in the `.lite.md` before
+   citing it; a passage is a lead, not a source.
+
+   Semantic search runs the Hugging Face model `sentence-transformers/all-MiniLM-L6-v2` in
+   the `literarthur` binary (candle). Its vectors (one per card, one per ~150-word window of
+   each page) live in the gitignored Vector cache `.scratch/cache/semantic/vectors.sqlite`,
+   refreshed incrementally before each query; the first build of a machine is
+   `literarthur embed` (about 10 minutes on CPU). Design: `.work/adr/0011-*.md`, `0012-*.md`.
 4. The PDF, only to verify an OCR-garbled equation, table or figure value. It is in
    the PDF store, at the same relative path: `<pdf_store>/papers/<folder>/not_to_use/<stem>.pdf`.
    `literarthur page <Key> <page> [--png]` prints that path and the PDF page

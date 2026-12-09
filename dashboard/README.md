@@ -291,6 +291,24 @@ new or removed file without a restart. The index is the Core crate's (`crates/co
   for cards and notes), `offset` and the original text `before`, `matched`, `after`.
   A match that ends inside a formula shows the whole formula.
 
+## Semantic view
+
+The Semantic view (desktop only; the Mobile Dashboard has no model) searches by meaning:
+a query box, a Semantic/Hybrid switch, results grouped by paper with their best passages
+(a passage opens the paper at its page), and a Related-papers lookup. The server loads
+`sentence-transformers/all-MiniLM-L6-v2` (candle) on the first request and refreshes the
+Vector cache (`.scratch/cache/semantic/vectors.sqlite`, gitignored, ADR 0011) after the file
+watcher sees a card or `.lite.md` change. A machine with no vectors yet is refused with a
+pointer to `literarthur embed` (the first build takes about 10 minutes).
+
+- `GET /api/semantic?q=<text>&hybrid=0|1&limit=<n>` (default 10, 1–50): papers ranked by
+  reciprocal rank fusion of card-vector, best-passage and (hybrid) BM25 term rankings, each
+  with up to 3 passages (`source`, `page`, `similarity`, `text`).
+- `GET /api/related?key=<Key>&limit=<n>`: the nearest papers by card vector.
+
+Both answer 400 without their parameter, 404 for an unknown Key, 503 when the model or the
+cache is not available. `/api/search` is unchanged.
+
 ## Task stack
 
 The Tasks view lists `tasks/*.md` (status, paper, OCR pages), keeps the tasks you tick as the
@@ -398,6 +416,7 @@ releases its channel and takes one again when it is focused or when one is free.
 | --- | --- | --- |
 | Link and screen state | `link_status`, `screen_read` (view, open paper and pages, filters, search, open issue, unsaved input, text highlighted in the paper view) | reads only |
 | Search and read | `search`, `list_papers`, `read_card`, `read_page`, `read_text`, `list_issues`, `read_issue`, `list_tasks`, `list_tags`, `list_authors`, `list_viewers`, `publish_status`, `ingest_scan`, `ingest_status` | reads only; no tab needed |
+| Semantic search | `search_semantic`, `search_hybrid`, `find_related` | reads only; run in the MCP process itself, so they work without the Dashboard (ADR 0012) |
 | Screen | `screen_view`, `screen_filter`, `screen_search`, `screen_open_paper`, `screen_open_issue`, `screen_refresh` | moves the target tab at once |
 | Apply at once | `edit_card`, `edit_author`, `fetch_author_details` (asks OpenAlex and Crossref, writes nothing), `save_author_proposals`, `add_tag`, `describe_tag`, `make_issue_task`, `select_tasks`, `open_pdf` | runs without a click |
 | Confirm requests | `confirm_publish`, `confirm_ingest`, `confirm_batch`, `confirm_ruling`, `confirm_mark_done`, `confirm_tag_rename`, `confirm_tag_remove`, `confirm_author_rename` | runs only after the user's click |
