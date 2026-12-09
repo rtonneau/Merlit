@@ -18,7 +18,9 @@ pub const FAKE_ENV: &str = "LITERARTHUR_SEMANTIC_FAKE";
 /// Characters of a Passage's text printed after its citation.
 const EXCERPT_CHARS: usize = 160;
 
-fn embedder() -> Result<Box<dyn Embedder>, String> {
+/// The embedder a command uses: the model, or the fake one under the test hook. `Send`, so that the
+/// MCP server can keep it between calls (`mcp/semantic.rs`).
+pub fn embedder() -> Result<Box<dyn Embedder + Send>, String> {
     if std::env::var(FAKE_ENV).is_ok_and(|v| v == "1") {
         return Ok(Box::new(FakeEmbedder::new()));
     }
@@ -66,7 +68,8 @@ fn excerpt(text: &str) -> String {
     format!("{cut}...")
 }
 
-fn citation(key: &str, p: &PassageHit) -> String {
+/// `[@Key, PDF p. N]` (`SI p. N` for a supplement page).
+pub fn citation(key: &str, p: &PassageHit) -> String {
     let which = match p.source {
         literarthur_semantic::Source::Main => "PDF",
         literarthur_semantic::Source::Si => "SI",

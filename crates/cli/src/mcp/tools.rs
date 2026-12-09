@@ -27,7 +27,7 @@ pub const CLICK: &str = "Needs the user's click: asks for a Confirm request, whi
                          confirm_outcome. One request waits at a time; it expires after 10 minutes, and is dropped \
                          when rejected, paused, when its tab closes, or when what it showed changes.";
 
-type Handler = fn(&Bridge, &V) -> R<V>;
+pub(super) type Handler = fn(&Bridge, &V) -> R<V>;
 
 /// One tool: what `tools/list` shows of it, and its handler.
 pub struct Tool {
@@ -41,9 +41,11 @@ pub struct Tool {
 pub struct Bridge {
     pub target: Option<Target>,
     pub url_error: Option<String>,
-    /// The repository the start hint names.
+    /// The repository the start hint names, and the root of the semantic tools (ADR 0012).
     pub repo: PathBuf,
     pub tools: Vec<Tool>,
+    /// The embedding model of the semantic tools, loaded on their first call (`semantic.rs`).
+    pub(super) semantic: super::semantic::Model,
 }
 
 // ------------------------------------------------------------------ schemas
@@ -51,7 +53,7 @@ fn props(items: Vec<(&str, V)>) -> V {
     V::Obj(items.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
 }
 
-fn obj(properties: Vec<(&str, V)>, required: &[&str]) -> V {
+pub(super) fn obj(properties: Vec<(&str, V)>, required: &[&str]) -> V {
     V::obj([
         ("type", V::str("object")),
         ("properties", props(properties)),
@@ -64,7 +66,7 @@ fn string(description: &str) -> V {
     V::obj([("type", V::str("string")), ("description", V::str(description))])
 }
 
-fn string_min(description: &str) -> V {
+pub(super) fn string_min(description: &str) -> V {
     let mut s = string(description);
     s.set("minLength", V::Int(1));
     s
@@ -76,7 +78,7 @@ fn string_enum(description: &str, choices: &[&str]) -> V {
     s
 }
 
-fn integer(description: &str, minimum: Option<i128>, maximum: Option<i128>) -> V {
+pub(super) fn integer(description: &str, minimum: Option<i128>, maximum: Option<i128>) -> V {
     let mut s = V::obj([("type", V::str("integer")), ("description", V::str(description))]);
     if let Some(m) = minimum {
         s.set("minimum", V::Int(m));
@@ -143,7 +145,7 @@ impl Bridge {
             Ok(t) => (Some(t), None),
             Err(e) => (None, Some(e)),
         };
-        let mut b = Bridge { target, url_error, repo, tools: Vec::new() };
+        let mut b = Bridge { target, url_error, repo, tools: Vec::new(), semantic: Default::default() };
         b.define();
         b
     }
@@ -165,7 +167,7 @@ impl Bridge {
         Ok(self.client()?.request(method, path, body, timeout)?.1)
     }
 
-    fn tool(&mut self, name: &'static str, description: String, schema: V, handler: Handler) {
+    pub(super) fn tool(&mut self, name: &'static str, description: String, schema: V, handler: Handler) {
         self.tools.push(Tool { name, description, schema, handler });
     }
 
@@ -780,6 +782,8 @@ impl Bridge {
             ),
             Bridge::confirm_outcome,
         );
+        // The last three tools run in this process, not through the Dashboard (ADR 0012).
+        self.define_semantic();
     }
 
     // -- handlers

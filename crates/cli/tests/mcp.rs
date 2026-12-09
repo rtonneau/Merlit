@@ -371,7 +371,15 @@ struct Proc {
 
 impl Proc {
     fn start(url: Option<&std::ffi::OsStr>, extra_env: &[(&str, &str)]) -> Proc {
+        Proc::start_in(url, extra_env, None)
+    }
+
+    /// `literarthur [--root <root>] mcp`.
+    fn start_in(url: Option<&std::ffi::OsStr>, extra_env: &[(&str, &str)], root: Option<&std::path::Path>) -> Proc {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_literarthur"));
+        if let Some(root) = root {
+            cmd.arg("--root").arg(root);
+        }
         cmd.arg("mcp").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         cmd.current_dir(std::env::temp_dir());
         for k in ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"] {
@@ -587,6 +595,8 @@ const CLICKS: [&str; 8] = [
     "confirm_publish", "confirm_ingest", "confirm_batch", "confirm_ruling", "confirm_mark_done", "confirm_tag_rename",
     "confirm_tag_remove", "confirm_author_rename",
 ];
+/// The three tools that run in the bridge itself (ADR 0012): no route, no Dashboard.
+const SEMANTICS: [&str; 3] = ["search_semantic", "search_hybrid", "find_related"];
 const FORBIDDEN_PREFIXES: [&str; 14] = [
     "/api/settings", "/api/keys", "/api/crossref", "/api/openalex", "/api/ingest/upload", "/api/ingest/remove",
     "/api/ingest/start", "/api/publish/", "/api/tasks/start", "/api/tasks/from-issues", "/api/link/pause", "/api/link/resume",
@@ -625,14 +635,16 @@ fn the_tool_list_is_the_agreed_one_and_says_what_needs_a_click() {
     let tools = list.get("result").and_then(|r| r.get("tools")).and_then(V::as_arr).unwrap().clone();
     let names: Vec<&str> = tools.iter().map(|t| t.get("name").and_then(V::as_str).unwrap()).collect();
     let mut want: Vec<&str> = samples().iter().map(|s| s.0).collect();
-    let mut groups: Vec<&str> = READS.iter().chain(&SCREENS).chain(&AT_ONCES).chain(&CLICKS).copied().collect();
+    let mut groups: Vec<&str> = READS.iter().chain(&SCREENS).chain(&AT_ONCES).chain(&CLICKS).chain(&SEMANTICS).copied().collect();
+    want.extend(SEMANTICS);
     let mut sorted = names.clone();
     sorted.sort();
     want.sort();
     groups.sort();
     assert_eq!(sorted, want);
     assert_eq!(sorted, groups);
-    assert_eq!(names.len(), 40);
+    assert_eq!(names.len(), 43);
+    assert_eq!(names[40..], SEMANTICS); // the 40 others come first, in their order
     let tool = |n: &str| tools.iter().find(|t| t.get("name").and_then(V::as_str) == Some(n)).unwrap();
     for t in &tools {
         let name = t.get("name").and_then(V::as_str).unwrap();
@@ -640,6 +652,10 @@ fn the_tool_list_is_the_agreed_one_and_says_what_needs_a_click() {
         let schema = t.get("inputSchema").unwrap();
         assert_eq!(schema.get("type").and_then(V::as_str), Some("object"));
         assert_eq!(schema.get("additionalProperties"), Some(&V::Bool(false)));
+        if SEMANTICS.contains(&name) {
+            assert!(d.contains("without the Dashboard") && d.contains("[@Key, PDF p. N]"), "{name}: {d}");
+            continue;
+        }
         let expected = if READS.contains(&name) {
             READ
         } else if SCREENS.contains(&name) {
@@ -1484,4 +1500,162 @@ fn a_url_that_is_not_unicode_is_refused_not_taken_as_unset() {
     let r = b.call("list_tags", empty());
     assert!(is_error(&r) && text(&r).contains(mcp::URL_ENV) && text(&r).contains("is not accepted"), "{}", text(&r));
     assert_eq!(f.count(), 0);
+}
+
+// ------------------------------------------------------------------ the semantic tools (ADR 0012)
+const OTHER: &str = "Other_2098";
+const OTHER_FOLDER: &str = "2098_Other_oxygen_depletion";
+
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let dest = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_dir(&e.path(), &dest);
+        } else {
+            std::fs::copy(e.path(), dest).unwrap();
+        }
+    }
+}
+
+fn add_paper(root: &std::path::Path, folder: &str, key: &str, title: &str, body: &str) {
+    let dir = root.join("papers").join(folder);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("card.md"),
+        format!("---\nkey: {key}\ntitle: \"{title}\"\nauthors: [Other A.]\nyear: 2098\nadded: 2026-11-23\ntags: [flash]\ntype: article\n---\n\n## One-line summary\n{body}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join(format!("{folder}.lite.md")), format!("<!-- page 1 -->\n\n{body}\n")).unwrap();
+}
+
+/// A temp copy of tests/fixture plus a second paper; removed on drop.
+struct Base {
+    dir: PathBuf,
+    root: PathBuf,
+}
+
+impl Base {
+    fn new(name: &str) -> Base {
+        let dir = std::env::temp_dir().join(format!("literarthur-mcp-semantic-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = dir.join("base");
+        copy_dir(&repo().join("tests").join("fixture"), &root);
+        add_paper(
+            &root,
+            OTHER_FOLDER,
+            OTHER,
+            "Oxygen depletion in normal tissue",
+            "Oxygen depletion in normal tissue is the proposed mechanism of sparing at ultra high dose rate.",
+        );
+        Base { dir, root }
+    }
+
+    /// The bridge on this base, with the fake embedder and a Dashboard URL that nobody listens on.
+    fn bridge(&self) -> Proc {
+        let url = format!("http://127.0.0.1:{}", free_port());
+        let mut b = Proc::start_in(Some(url.as_ref()), &[("LITERARTHUR_SEMANTIC_FAKE", "1")], Some(&self.root));
+        b.init("2025-06-18");
+        b
+    }
+}
+
+impl Drop for Base {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn keys_of(result: &V) -> Vec<String> {
+    body(result).get("papers").and_then(V::as_arr).unwrap().iter().map(|p| p.get("key").and_then(V::as_str).unwrap().to_string()).collect()
+}
+
+#[test]
+fn the_semantic_tools_work_with_the_dashboard_down_and_make_no_request_to_it() {
+    let f = fake();
+    let base = Base::new("down");
+    let mut b = Proc::start_in(Some(f.url.as_ref()), &[("LITERARTHUR_SEMANTIC_FAKE", "1")], Some(&base.root));
+    b.init("2025-06-18");
+    let mut down = base.bridge(); // its Dashboard is not there at all
+    for p in [&mut b, &mut down] {
+        let r = p.call("search_semantic", js(serde_json::json!({"query": "oxygen depletion normal tissue sparing", "limit": 5})));
+        assert_eq!(keys_of(&r)[0], OTHER, "{}", text(&r));
+        let answer = body(&r);
+        let top = &answer.get("papers").and_then(V::as_arr).unwrap()[0];
+        let passage = &top.get("passages").and_then(V::as_arr).unwrap()[0];
+        assert_eq!(passage.get("cite").and_then(V::as_str), Some("[@Other_2098, PDF p. 1]"));
+        assert_eq!(body(&r).get("hybrid"), Some(&V::Bool(false)));
+
+        let r = p.call("search_hybrid", js(serde_json::json!({"query": "oxygen depletion"})));
+        assert_eq!(keys_of(&r)[0], OTHER, "{}", text(&r));
+        assert_eq!(body(&r).get("hybrid"), Some(&V::Bool(true)));
+
+        let r = p.call("find_related", js(serde_json::json!({"key": KEY})));
+        let related = body(&r);
+        assert_eq!(related.get("key").and_then(V::as_str), Some(KEY));
+        let keys = keys_of(&r);
+        assert_eq!(keys, vec![OTHER.to_string()], "the paper itself is left out");
+    }
+    assert_eq!(f.count(), 0, "the semantic tools must not call the Dashboard: {:?}", f.requests());
+    assert!(base.root.join(".scratch/cache/semantic/vectors.sqlite").is_file(), "the cache is built under the root");
+}
+
+#[test]
+fn the_cache_is_refreshed_before_each_query() {
+    let base = Base::new("refresh");
+    let mut b = base.bridge();
+    let r = b.call("search_semantic", js(serde_json::json!({"query": "tungsten collimator"})));
+    assert!(!keys_of(&r).contains(&"Third_2097".to_string()));
+    // a paper added while the bridge (and its model) runs is found by the next call
+    add_paper(&base.root, "2097_Third_tungsten_collimator", "Third_2097", "A tungsten collimator", "A tungsten collimator shapes the electron beam.");
+    let r = b.call("search_semantic", js(serde_json::json!({"query": "tungsten collimator"})));
+    assert_eq!(keys_of(&r)[0], "Third_2097", "{}", text(&r));
+    let r = b.call("find_related", js(serde_json::json!({"key": "Third_2097"})));
+    assert!(!is_error(&r), "{}", text(&r));
+}
+
+#[test]
+fn semantic_failures_are_tool_errors_that_say_what_to_do() {
+    let base = Base::new("errors");
+    let mut b = base.bridge();
+    let r = b.call("find_related", js(serde_json::json!({"key": "Nobody_1900"})));
+    assert!(is_error(&r) && text(&r).contains("unknown paper key"), "{}", text(&r));
+    for args in [empty(), j(r#"{"query": ""}"#), j(r#"{"query": "x", "limit": 0}"#), j(r#"{"query": "x", "limit": 51}"#), j(r#"{"query": "x", "extra": 1}"#)] {
+        let r = b.call("search_semantic", args);
+        assert!(is_error(&r), "{}", text(&r));
+    }
+    // a large base with no vectors yet is not built inside a tool call
+    for n in 0..30 {
+        add_paper(&base.root, &format!("2090_Filler{n}_x"), &format!("Filler{n}_2090"), "Filler", "Filler text.");
+    }
+    let _ = std::fs::remove_dir_all(base.root.join(".scratch"));
+    let mut b = base.bridge();
+    let r = b.call("search_hybrid", js(serde_json::json!({"query": "filler"})));
+    assert!(is_error(&r) && text(&r).contains("literarthur embed"), "{}", text(&r));
+    assert!(b.alive());
+    // after `literarthur embed` has built it, the same call runs
+    let embed = Command::new(env!("CARGO_BIN_EXE_literarthur"))
+        .arg("--root")
+        .arg(&base.root)
+        .arg("embed")
+        .env("LITERARTHUR_SEMANTIC_FAKE", "1")
+        .output()
+        .unwrap();
+    assert!(embed.status.success(), "{}", String::from_utf8_lossy(&embed.stderr));
+    let r = b.call("search_hybrid", js(serde_json::json!({"query": "oxygen depletion"})));
+    assert_eq!(keys_of(&r)[0], OTHER, "{}", text(&r));
+}
+
+#[test]
+fn a_root_without_papers_is_refused_by_the_semantic_tools() {
+    let dir = std::env::temp_dir().join(format!("literarthur-mcp-semantic-noroot-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let url = format!("http://127.0.0.1:{}", free_port());
+    let mut b = Proc::start_in(Some(url.as_ref()), &[("LITERARTHUR_SEMANTIC_FAKE", "1")], Some(&dir));
+    b.init("2025-06-18");
+    let r = b.call("search_semantic", j(r#"{"query": "x"}"#));
+    assert!(is_error(&r) && text(&r).contains("papers/") && text(&r).contains("--root"), "{}", text(&r));
+    drop(b);
+    let _ = std::fs::remove_dir_all(&dir);
 }
