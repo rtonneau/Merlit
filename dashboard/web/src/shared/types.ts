@@ -13,4 +13,8 @@ export type FilterRequest = LibraryFilter & { n: number };
 export interface OpenRequest {
   folder: string;
   n: number;
+  /** PDF page index to open at (default 1). */
+  page?: number;
+  /** Open the supplement text instead of the main one. */
+  si?: boolean;
 }

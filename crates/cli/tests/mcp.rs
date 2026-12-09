@@ -536,7 +536,7 @@ fn samples() -> Vec<(&'static str, V, &'static str, String)> {
     vec![
         ("link_status", empty(), "GET", "/api/link/status".into()),
         ("screen_read", empty(), "GET", "/api/link/screen".into()),
-        ("screen_view", j(r#"{"view": "Issues"}"#), "POST", "/api/link/command".into()),
+        ("screen_view", j(r#"{"view": "Semantic"}"#), "POST", "/api/link/command".into()),
         ("screen_filter", j(r#"{"tag": "flash"}"#), "POST", "/api/link/command".into()),
         ("screen_search", j(r#"{"text": "radiolysis"}"#), "POST", "/api/link/command".into()),
         ("screen_open_paper", js(serde_json::json!({"paper": KEY, "page": 2, "tab": "text", "part": "main"})), "POST", "/api/link/command".into()),

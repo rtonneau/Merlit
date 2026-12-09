@@ -45,7 +45,7 @@
 
   // A paper to open, from the Authors view: { folder } plus a counter n.
   $effect(() => {
-    if (openRequest) open = { folder: openRequest.folder, page: 1, si: false };
+    if (openRequest) open = { folder: openRequest.folder, page: openRequest.page ?? 1, si: openRequest.si ?? false };
   });
 
   // The Library button goes back to the full Library: it closes a paper and clears every filter and
