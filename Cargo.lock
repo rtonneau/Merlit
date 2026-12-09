@@ -1901,6 +1901,7 @@ dependencies = [
  "http-body-util",
  "literarthur-cli",
  "literarthur-core",
+ "literarthur-semantic",
  "mime_guess",
  "notify",
  "rust-embed",

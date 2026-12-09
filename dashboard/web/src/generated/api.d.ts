@@ -278,6 +278,79 @@ export interface ApiError {
     error: string;
 }
 
+/**
+ * Which text of a paper a Passage comes from.
+ */
+export type Source = "main" | "si";
+
+/**
+ * One Passage of a result.
+ */
+export interface PassageHit {
+    source: Source;
+    /**
+     * PDF page index (of the supplement PDF when `source` is `si`).
+     */
+    page: number;
+    /**
+     * Cosine similarity to the query.
+     */
+    similarity: number;
+    text: string;
+}
+
+/**
+ * One paper of a Semantic or Hybrid search.
+ */
+export interface PaperHit {
+    key: string;
+    folder: string;
+    title: string;
+    /**
+     * The RRF score (higher is better).
+     */
+    score: number;
+    /**
+     * Similarity of the paper's Card vector to the query; null when it fell below the cut-off
+     * (a paper found by its text only).
+     */
+    card_similarity: number | null;
+    /**
+     * The paper's best Passages, best first; empty when none reached the cut-off.
+     */
+    passages: PassageHit[];
+}
+
+export interface SemanticResult {
+    query: string;
+    /**
+     * True when the BM25 term ranking took part.
+     */
+    hybrid: boolean;
+    papers: PaperHit[];
+}
+
+/**
+ * One paper of a Related papers lookup.
+ */
+export interface RelatedHit {
+    key: string;
+    folder: string;
+    title: string;
+    /**
+     * Cosine similarity of its Card vector to the paper's own.
+     */
+    similarity: number;
+}
+
+export interface RelatedResult {
+    /**
+     * The paper asked about.
+     */
+    key: string;
+    papers: RelatedHit[];
+}
+
 export interface MergeField {
     field: string;
     from: string;
