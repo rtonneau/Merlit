@@ -158,3 +158,27 @@ _Avoid_: approval, permission prompt
 **Core crate**:
 The Rust crate holding the base's domain logic (cards, frontmatter, authors, tags, citations, issues, records, search, page markers) with no file-system or network access of its own: it reads through a file source, and the Dashboard server, the `literarthur` CLI and the Mobile Dashboard (as WebAssembly) all call it.
 _Avoid_: shared lib, engine, read core (that was the JS port)
+
+**Semantic search**:
+Search by meaning: the query is embedded with all-MiniLM-L6-v2 and compared by cosine similarity with Card vectors and Passage vectors. Its results are papers ranked by fusion, each listing its best Passages.
+_Avoid_: AI search, vector search, embedding search
+
+**Card vector**:
+The one embedding of a paper, made from its card's title, one-line summary, key findings and tags (truncated to the model's 256 word-pieces). It ranks papers and finds Related papers.
+_Avoid_: paper embedding, abstract vector
+
+**Passage**:
+A window of about 150 words (30-word overlap) of a `.lite.md` or `.si.lite.md`. It never crosses a page marker, keeps its paper, source and page index, and has one embedding.
+_Avoid_: chunk, snippet (a snippet is display text around a text-search hit)
+
+**Related papers**:
+The papers whose Card vectors are nearest to a given paper's Card vector.
+_Avoid_: similar papers, neighbours
+
+**Hybrid search**:
+Paper ranking by reciprocal rank fusion (k = 60) of three lists: BM25 term ranking over cards and text, Card-vector ranking and best-Passage ranking.
+_Avoid_: combined search, library search
+
+**Vector cache**:
+The gitignored per-machine store of Card and Passage vectors under `.scratch/`, keyed by model revision and text hash, refreshed incrementally before each semantic query.
+_Avoid_: embedding index, vector DB
