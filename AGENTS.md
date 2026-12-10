@@ -303,9 +303,13 @@ collapsed, variants never merged; `full_name` = the `full_name` of its `authors.
 library.bib name "Surname, Given" when the bib author at the same position has the card author's surname, else
 NULL; when two papers give different full names the longest wins, then the alphabetically first; `orcid`,
 `affiliation`, `email` = the `authors.toml` values, else NULL) and `paper_authors` (`paper` = card key, `author`, `position`,
-1-based, card order). Because `build db` also reads the cards and library.bib, re-run it after a card's
-authors change, after `literarthur build bib` or after an `authors.toml` change. Rows are sorted by paper, type, number (authors by name,
-paper_authors by paper, position); there are no
+1-based, card order). Two more tables come from each paper's `figures.yaml` (its Figure list): `figures` (one row per
+figure: `paper`, `id`, `source`, `page`, `name`, `kind`, `panels` = the panel names joined by `, `, `hint`, `screened` =
+the list's `screened` date or NULL) and `digitisations` (one row per `digitised` block: `paper`, `figure_id`, `position` =
+1-based block order, `panel`, `export`, `method`, `by`, `tool`, `date`, `x_quantity`, `x_unit`, `y_quantity`, `y_unit`,
+`note`, `verified_date` = the block's `verified`); an invalid `figures.yaml` stops `build db`. Because `build db` also reads the cards and library.bib, re-run it after a card's
+authors change, after `literarthur build bib`, after an `authors.toml` change or after a `figures.yaml` change. Rows are sorted by paper, type, number (authors by name,
+paper_authors by paper, position; figures by paper, id; digitisations by paper, figure_id, position); there are no
 timestamps, so two runs write the same bytes. `records.sql` is a text dump written by an ordered
 writer (`crates/core/src/records_db.rs`: the schema, then one INSERT per row) and gives readable diffs. Query
 the database with, for example,
