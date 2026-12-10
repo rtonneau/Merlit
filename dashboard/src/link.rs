@@ -1090,6 +1090,8 @@ fn agent_rule(method: &Method, route: Option<&str>) -> AgentRule {
             | "/api/papers/{folder}/assets/{file}"
             | "/api/pdf/{folder}"
             | "/api/search"
+            | "/api/semantic"
+            | "/api/related"
             | "/api/authors"
             | "/api/tags"
             | "/api/viewers"
@@ -2178,6 +2180,9 @@ pub(crate) mod tests {
             row("DELETE", "/api/tags/{name}", "/api/tags/spare", None, Closed(TAG_REMOVAL_REASON)),
             get("/api/viewers", "/api/viewers", Read(200)),
             get("/api/search", "/api/search?q=First", Read(200)),
+            // no q / key: the 400 comes before any model load
+            get("/api/semantic", "/api/semantic", Read(400)),
+            get("/api/related", "/api/related", Read(400)),
             get("/api/issues", "/api/issues", Read(200)),
             get("/api/issues/{id}", "/api/issues/open", Read(200)),
             row("POST", "/api/issues/{id}/ruling", "/api/issues/open/ruling", Some(json!({ "text": "yes" })), Closed(RULING_REASON)),

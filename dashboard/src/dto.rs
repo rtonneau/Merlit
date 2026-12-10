@@ -337,6 +337,13 @@ mod typegen {
             <api::PageText as Tsify>::DECL,
             <api::FullText as Tsify>::DECL,
             <api::ApiError as Tsify>::DECL,
+            // semantic search (crates/semantic)
+            <literarthur_semantic::Source as Tsify>::DECL,
+            <literarthur_semantic::PassageHit as Tsify>::DECL,
+            <literarthur_semantic::PaperHit as Tsify>::DECL,
+            <literarthur_semantic::SemanticResult as Tsify>::DECL,
+            <literarthur_semantic::RelatedHit as Tsify>::DECL,
+            <literarthur_semantic::RelatedResult as Tsify>::DECL,
             // write side and the rest (this crate)
             <crate::authors::MergeField as Tsify>::DECL,
             <crate::authors::MergePreview as Tsify>::DECL,

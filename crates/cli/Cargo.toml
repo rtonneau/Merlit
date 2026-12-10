@@ -17,6 +17,9 @@ path = "src/main.rs"
 
 [dependencies]
 literarthur-core = { path = "../core" }
+# `embed`, `semantic`, `related` (ADR 0011). Feature `fake`: the deterministic embedder that the hidden
+# test hook LITERARTHUR_SEMANTIC_FAKE selects (it is tiny).
+literarthur-semantic = { path = "../semantic", features = ["fake"] }
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 toml = { version = "0.9", features = ["preserve_order"] }

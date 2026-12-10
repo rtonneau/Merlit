@@ -7,6 +7,7 @@ description = "Local dashboard for the LiterArthur knowledge base"
 [dependencies]
 literarthur-core = { path = "../crates/core" }
 literarthur-cli = { path = "../crates/cli" }
+literarthur-semantic = { path = "../crates/semantic" }
 axum = { version = "0.8", features = ["multipart"] }
 clap = { version = "4", features = ["derive"] }
 rust-embed = "8"
@@ -29,5 +30,6 @@ tower = { version = "0.5", features = ["util"] }
 # adds the derive to the core's DTOs for the test build only.
 literarthur-core = { path = "../crates/core", features = ["ts"] }
 literarthur-cli = { path = "../crates/cli", features = ["ts"] }
+literarthur-semantic = { path = "../crates/semantic", features = ["ts", "fake"] }
 tsify = "0.5.8"
 wasm-bindgen = "0.2.130"

@@ -27,6 +27,7 @@ pub mod pdftext;
 pub mod pyjson;
 pub mod records;
 pub mod review;
+pub mod semantic;
 pub mod settings;
 pub mod source;
 pub mod tasks;

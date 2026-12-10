@@ -1,0 +1,7 @@
+# Semantic search v2 uses bge-small, several vectors per card and a cross-encoder reranker
+
+_ADR 0013, recorded 2026-12-10 (session 2026-12-10__semantic-search-v2)._
+
+<!-- Format adapted from mattpocock-skills' domain-modeling (ADR-FORMAT.md): https://github.com/mattpocock/skills.git -->
+
+Evaluation on 29 questions showed all-MiniLM-L6-v2 saturated at paper level (recall 1.000) with mean reciprocal rank (MRR) 0.790, so ADR 0011's model choice is superseded: search now runs `BAAI/bge-small-en-v1.5` (pinned revision, 512 word-pieces, CLS pooling, query instruction on queries only), embeds each card as a head vector plus one vector per Key finding (card score 0.7 times the head plus 0.3 times the best finding), cuts passages into 200-word windows with 30-word overlap (300/50 truncated 26% of passages at 512 word-pieces), and reorders the top 30 papers with the cross-encoder `cross-encoder/ms-marco-MiniLM-L-6-v2` by reciprocal rank fusion (k = 60) of the earlier and cross-encoder rankings. Reranking is on by default (semantic MRR 0.827 to 0.845, hybrid 0.790 to 0.889) and costs about 2.5 s per query on CPU against about 40 ms without, so `--no-rerank`, MCP `rerank: false` and a Dashboard toggle turn it off; Related papers is not reranked. Consequences: the Vector cache is rebuilt once per machine for the new model, and the 29-question set is small, so its numbers (`eval/semantic-questions.yaml`, `literarthur semantic-eval`) guide the choice without proving it.

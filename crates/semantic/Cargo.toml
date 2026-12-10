@@ -1,0 +1,36 @@
+[package]
+name = "literarthur-semantic"
+version = "0.1.0"
+edition = "2021"
+description = "Semantic search of the LiterArthur knowledge base: Card vectors, Passages, the Vector cache and the rankings"
+publish = false
+
+# Kept out of the core crate so the wasm build stays small (ADR 0011): the core and wasm crates
+# never depend on this one. The model itself (an `Embedder`) is behind a trait here; the real one
+# is `Bge` (bge.rs), and a deterministic fake (feature `fake`) serves the tests.
+[dependencies]
+literarthur-core = { path = "../core" }
+serde = { version = "1", features = ["derive"] }
+# The Vector cache: the CLI's exact pin (see the comment in crates/cli/Cargo.toml: a newer
+# rusqlite is a different SQLite line).
+rusqlite = { version = "0.40", default-features = false, features = ["bundled", "serialize"] }
+# Text hashes that key the Vector cache.
+sha2 = "0.11"
+# Feature `ts`: the Dashboard's generated TypeScript types cover the result DTOs. Same versions as
+# the core and the CLI.
+tsify = { version = "0.5.8", optional = true }
+wasm-bindgen = { version = "0.2.130", optional = true }
+
+# The model (Bge): candle's BERT on the CPU, pure Rust (no onnxruntime, no onig). The tokenizer
+# uses fancy-regex instead of onig, and hf-hub its blocking ureq client, whose TLS is rustls (no native-tls).
+candle-core = "0.11"
+candle-nn = "0.11"
+candle-transformers = "0.11"
+tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
+hf-hub = { version = "0.4", default-features = false, features = ["ureq"] }
+serde_json = "1"
+
+[features]
+ts = ["dep:tsify", "dep:wasm-bindgen"]
+# `FakeEmbedder`: a deterministic bag-of-words embedder for the tests of this crate and of its users.
+fake = []

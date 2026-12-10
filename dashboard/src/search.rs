@@ -4,6 +4,7 @@
 //! matching and snippets: see the core module.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, Weak};
 use std::thread;
@@ -22,6 +23,9 @@ const DEBOUNCE: Duration = Duration::from_millis(150);
 pub struct SearchIndex {
     root: PathBuf,
     index: literarthur_core::search::SearchIndex,
+    /// Raised when a card or a `.lite.md` may have changed: the semantic search then refreshes its
+    /// Vector cache on the next request (`semantic.rs`). True at start.
+    semantic_stale: Arc<AtomicBool>,
 }
 
 impl SearchIndex {
@@ -30,7 +34,13 @@ impl SearchIndex {
         SearchIndex {
             root: root.to_path_buf(),
             index: literarthur_core::search::SearchIndex::build(&DiskSource::new(root)),
+            semantic_stale: Arc::new(AtomicBool::new(true)),
         }
+    }
+
+    /// The stale flag of the Vector cache, shared with `semantic::Semantic`.
+    pub fn semantic_stale(&self) -> Arc<AtomicBool> {
+        self.semantic_stale.clone()
     }
 
     pub fn file_count(&self) -> usize {
@@ -62,9 +72,20 @@ impl SearchIndex {
     /// renamed or removed. A path outside the root changes nothing.
     pub fn update_path(&self, path: &Path) {
         if let Some(rel) = self.rel(path) {
+            if marks_cache_stale(&rel) {
+                self.semantic_stale.store(true, Ordering::SeqCst);
+            }
             self.index.update_path(&DiskSource::new(&self.root), &rel);
         }
     }
+}
+
+/// Does a change at `rel` (relative, `/`-separated) touch what the Vector cache is built from: a
+/// card or a `.lite.md` (main or SI) under `papers/`, or a whole paper folder created, renamed or removed?
+fn marks_cache_stale(rel: &str) -> bool {
+    let Some(rest) = rel.strip_prefix("papers/") else { return false };
+    let name = rest.rsplit('/').next().unwrap_or("");
+    name == "card.md" || name.ends_with(".lite.md") || (!rest.contains('/') && !name.contains('.'))
 }
 
 /// Keeps the watcher (and its worker thread) alive; dropping it stops both.

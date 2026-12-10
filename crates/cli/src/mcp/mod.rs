@@ -7,9 +7,11 @@
 //! It is meant to be started by an MCP client (mcp-hub on this machine). It speaks newline-delimited
 //! JSON-RPC 2.0 on stdin and stdout, UTF-8 whatever the console code page, and writes nothing else on
 //! stdout (log lines go to stderr). It does not depend on the current directory. The server name,
-//! version, instructions, the 40 tools (names, descriptions, input schemas, in order) and every
-//! answer and error text are those of dashboard_mcp.py; the protocol loop is written by hand (no MCP
-//! SDK), so that the bytes on stdout stay the same.
+//! version, instructions, the first 40 of the 43 tools (names, descriptions, input schemas, in order)
+//! and every answer and error text of those are those of dashboard_mcp.py; the protocol loop is written
+//! by hand (no MCP SDK), so that the bytes on stdout stay the same. The last three tools
+//! (`search_semantic`, `search_hybrid`, `find_related`, in `semantic.rs`) are the exception of
+//! ADR 0012: they run the embedding model in this process and never call the Dashboard.
 //!
 //! Environment: `LITERARTHUR_DASHBOARD_URL`, the Dashboard server (default http://127.0.0.1:7878).
 //! Only a loopback URL is accepted: http, host 127.0.0.1 or localhost (the server listens on
@@ -30,6 +32,7 @@
 
 pub mod http;
 pub mod render;
+pub mod semantic;
 pub mod tools;
 
 use std::io::{BufRead, Write};

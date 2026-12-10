@@ -4,7 +4,7 @@
 // The views that are mounted register their controls here (`createViews`): `library`, `paper`
 // (the open paper), `ingest` (the Library's Add papers panel, refreshed with it; its `status`
 // reads the run's status only, after a confirmed Ingest run: change view "Ingest"), `issues`,
-// `tasks`, `tags`, `authors`, `settings`. Only the desktop App makes a registry, so in the Mobile
+// `tasks`, `tags`, `authors`, `semantic`, `settings`. Only the desktop App makes a registry, so in the Mobile
 // Dashboard the views register nothing.
 //
 // Commands (`args`) and their results; `screen` is the state below, without `selection`:
@@ -36,7 +36,7 @@
 import type { Hit, Issue, IssueList, Library, Paper, SearchResult } from '../generated/api.js';
 import type { LinkChange } from '../link/index.js';
 
-export const VIEWS = ['Library', 'Issues', 'Tasks', 'Tags', 'Authors', 'Settings'] as const;
+export const VIEWS = ['Library', 'Issues', 'Tasks', 'Tags', 'Authors', 'Semantic', 'Settings'] as const;
 /** A view of the header's nav. */
 export type ViewName = (typeof VIEWS)[number];
 
@@ -120,6 +120,7 @@ export interface ViewRegistry {
   tasks: ViewControls;
   tags: ViewControls;
   authors: ViewControls;
+  semantic: ViewControls;
   settings: ViewControls;
 }
 /** Most characters of highlighted text a screen read returns. */

@@ -10,6 +10,7 @@ mod link;
 mod papers;
 mod publish;
 mod search;
+mod semantic;
 mod settings;
 mod source;
 mod tags;
@@ -73,6 +74,8 @@ struct AppState {
     machine: Arc<String>,
     /// Full-text index of the base (kept current by a file watcher in `main`).
     search: Arc<search::SearchIndex>,
+    /// The embedding model and the Vector cache of the semantic search (loaded by the first request).
+    semantic: Arc<semantic::Semantic>,
     /// What Start runs (`literarthur tasks run`; a stub in tests).
     launcher: Arc<tasks::Launcher>,
     /// The launcher this server started last: a second Start is refused while it is alive.
@@ -142,6 +145,65 @@ async fn search(
     let index = st.search.clone();
     match tokio::task::spawn_blocking(move || index.search(&q, limit)).await {
         Ok(r) => Json(r).into_response(),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct SemanticParams {
+    q: Option<String>,
+    /// `1` or `true`: fuse the BM25 term ranking in (Hybrid search).
+    hybrid: Option<String>,
+    /// `0` or `false`: skip the cross-encoder reranking (on by default).
+    rerank: Option<String>,
+    limit: Option<usize>,
+}
+
+#[derive(serde::Deserialize)]
+struct RelatedParams {
+    key: Option<String>,
+    limit: Option<usize>,
+}
+
+/// Default and largest number of papers one semantic request returns (as the MCP tools).
+const SEMANTIC_LIMIT: usize = 10;
+const SEMANTIC_LIMIT_MAX: usize = 50;
+
+fn semantic_failure(f: semantic::Failure) -> Response {
+    use semantic::Failure::*;
+    match f {
+        BadRequest(m) => error(StatusCode::BAD_REQUEST, m),
+        NotFound(m) => error(StatusCode::NOT_FOUND, m),
+        Unavailable(m) => error(StatusCode::SERVICE_UNAVAILABLE, m),
+    }
+}
+
+async fn semantic_search(
+    State(st): State<AppState>,
+    axum::extract::Query(p): axum::extract::Query<SemanticParams>,
+) -> Response {
+    let q = p.q.unwrap_or_default();
+    let hybrid = matches!(p.hybrid.as_deref(), Some("1" | "true"));
+    let rerank = !matches!(p.rerank.as_deref(), Some("0" | "false"));
+    let limit = p.limit.unwrap_or(SEMANTIC_LIMIT).clamp(1, SEMANTIC_LIMIT_MAX);
+    let (root, model) = (st.root.clone(), st.semantic.clone());
+    match tokio::task::spawn_blocking(move || model.search(&root, &q, hybrid, limit, rerank)).await {
+        Ok(Ok(r)) => dto::sorted(&r).into_response(),
+        Ok(Err(f)) => semantic_failure(f),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+async fn related_papers(
+    State(st): State<AppState>,
+    axum::extract::Query(p): axum::extract::Query<RelatedParams>,
+) -> Response {
+    let key = p.key.unwrap_or_default();
+    let limit = p.limit.unwrap_or(SEMANTIC_LIMIT).clamp(1, SEMANTIC_LIMIT_MAX);
+    let (root, model) = (st.root.clone(), st.semantic.clone());
+    match tokio::task::spawn_blocking(move || model.related(&root, &key, limit)).await {
+        Ok(Ok(r)) => dto::sorted(&r).into_response(),
+        Ok(Err(f)) => semantic_failure(f),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
@@ -1327,6 +1389,18 @@ async fn guard_origin(
     next.run(req).await
 }
 
+/// The semantic search of `index`'s base; the tests' one embeds with the deterministic fake.
+fn semantic_of(index: &search::SearchIndex) -> semantic::Semantic {
+    #[cfg(test)]
+    return semantic::Semantic::with_factory(
+        index.semantic_stale(),
+        Box::new(|| Ok(Box::new(literarthur_semantic::fake::FakeEmbedder::new()))),
+        Box::new(|| Ok(Box::new(literarthur_semantic::rerank::fake::FakeReranker::new()))),
+    );
+    #[cfg(not(test))]
+    semantic::Semantic::new(index.semantic_stale())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn router(
     root: PathBuf,
@@ -1342,6 +1416,7 @@ fn router(
     let state = AppState {
         root: Arc::new(root),
         machine: Arc::new(machine),
+        semantic: Arc::new(semantic_of(&index)),
         search: index,
         launcher: Arc::new(launcher),
         batch: Arc::new(Mutex::new(None)),
@@ -1372,6 +1447,8 @@ fn router(
         .route("/api/tags/{name}", put(edit_tag).delete(remove_tag))
         .route("/api/viewers", get(list_viewers))
         .route("/api/search", get(search))
+        .route("/api/semantic", get(semantic_search))
+        .route("/api/related", get(related_papers))
         .route("/api/issues", get(list_issues))
         .route("/api/issues/{id}", get(get_issue))
         .route("/api/issues/{id}/ruling", post(save_ruling))
@@ -1817,6 +1894,77 @@ doi: {d}
             let ct = h[header::CONTENT_TYPE].to_str().unwrap().to_string();
             assert!(ct.contains("javascript"), "{f}: {ct}");
         }
+    }
+
+    fn add_paper(root: &Path, folder: &str, key: &str, title: &str, text: &str) {
+        let dir = root.join("papers").join(folder);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("card.md"), format!("---
+key: {key}
+title: {title}
+tags: [flash]
+---
+
+{title}
+")).unwrap();
+        std::fs::write(dir.join(format!("{folder}.lite.md")), format!("<!-- page 1 -->
+
+{text}
+")).unwrap();
+    }
+
+    #[tokio::test]
+    async fn semantic_and_related_endpoints_answer_with_the_dtos() {
+        let root = fixture("api-semantic");
+        add_paper(&root, "2099_A_oxygen", "A_2099", "Oxygen depletion in water", "Oxygen depletion in irradiated water.");
+        add_paper(&root, "2099_B_oxygen", "B_2099", "Oxygen depletion in tissue", "Oxygen depletion in irradiated tissue.");
+        add_paper(&root, "2099_C_pfas", "C_2099", "Fluorinated compounds", "Defluorination by hydrated electrons.");
+        let app = app_with(root.clone(), None);
+        let get = |u: &str| Request::get(u).body(Body::empty()).unwrap();
+        let (st, body, _) = call(app.clone(), get("/api/semantic?q=oxygen%20depletion&limit=2")).await;
+        assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["hybrid"], false);
+        assert_eq!(v["reranked"], true, "reranking is on by default");
+        assert_eq!(v["query"], "oxygen depletion");
+        let papers = v["papers"].as_array().unwrap();
+        assert!(!papers.is_empty() && papers.len() <= 2);
+        assert!(papers[0]["key"].is_string() && papers[0]["folder"].is_string() && papers[0]["passages"].is_array());
+        let (st, body, _) = call(app.clone(), get("/api/semantic?q=oxygen&rerank=0")).await;
+        assert_eq!(st, StatusCode::OK);
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["reranked"], false);
+        let (st, body, _) = call(app.clone(), get("/api/semantic?q=oxygen&hybrid=1")).await;
+        assert_eq!(st, StatusCode::OK);
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["hybrid"], true);
+        let (st, body, _) = call(app.clone(), get("/api/related?key=A_2099")).await;
+        assert_eq!(st, StatusCode::OK);
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["key"], "A_2099");
+        assert_eq!(v["papers"][0]["key"], "B_2099");
+        assert!(v["papers"][0]["similarity"].is_number());
+        let (st, _, _) = call(app.clone(), get("/api/related?key=Nobody_1")).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        let (st, _, _) = call(app.clone(), get("/api/semantic")).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        let (st, _, _) = call(app, get("/api/related")).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn semantic_endpoint_refuses_a_cold_large_base_with_a_503() {
+        let root = fixture("api-semantic-cold");
+        for i in 0..=literarthur_cli::mcp::semantic::COLD_BUILD_MAX_PAPERS {
+            add_paper(&root, &format!("2099_P{i}_x"), &format!("P{i}_2099"), "Title", "Text.");
+        }
+        let app = app_with(root.clone(), None);
+        let (st, body, _) = call(app, Request::get("/api/semantic?q=title").body(Body::empty()).unwrap()).await;
+        assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert!(v["error"].as_str().unwrap().contains("literarthur embed"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]

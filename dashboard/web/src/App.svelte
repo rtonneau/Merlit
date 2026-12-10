@@ -6,6 +6,7 @@
   import { Settings } from './settings/index.js';
   import { Tags } from './tags/index.js';
   import { Authors } from './authors/index.js';
+  import { Semantic } from './semantic/index.js';
   import { loadTagInfo } from './tagInfo.svelte.js';
   import { loadAuthorInfo } from './authorInfo.svelte.js';
   import { applyTheme } from './theme.js';
@@ -214,9 +215,9 @@
   }
 
   // The Authors view opens a paper of an author in the Library.
-  function showLibraryPaper(folder: string) {
+  function showLibraryPaper(folder: string, page?: number, si?: boolean) {
     filterRequest = null;
-    openRequest = { folder, n: ++filterCount };
+    openRequest = { folder, page, si, n: ++filterCount };
     switchTo('Library');
   }
 
@@ -262,6 +263,10 @@
           class="{tab} {current === 'Authors' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'}"
           title="the authors of the base, with their papers"
           onclick={() => { go('Authors'); }}>Authors</button>
+        <button
+          class="{tab} {current === 'Semantic' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'}"
+          title="search the base by meaning, and find related papers"
+          onclick={() => { go('Semantic'); }}>Semantic</button>
         <button
           class="{tab} text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
           title="scan, upload and ingest PDFs (Library panel)"
@@ -330,6 +335,8 @@
       <Tags {views} />
     {:else if current === 'Authors'}
       <Authors onfilter={showLibraryFiltered} onopen={showLibraryPaper} {views} />
+    {:else if current === 'Semantic'}
+      <Semantic onopen={showLibraryPaper} {views} />
     {:else}
       <Settings {views} />
     {/if}
