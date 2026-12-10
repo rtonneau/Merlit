@@ -397,6 +397,10 @@ fn cli(root: &Path, args: &[&str], hooks: &mut dyn Hooks) -> (u8, String, String
             let papers: Vec<String> = rest.iter().enumerate().filter(|(i, _)| *i > 0 && rest[i - 1] == "--paper").map(|(_, p)| p.clone()).collect();
             generate::backfill(root, &rest[0], &papers, &mut out).map_err(Refusal::from)
         }
+        "figures-tag" => {
+            let papers: Vec<String> = rest.iter().enumerate().filter(|(i, _)| *i > 0 && rest[i - 1] == "--paper").map(|(_, p)| p.clone()).collect();
+            generate::figures_tag(root, &papers, &mut out).map(|()| 0).map_err(Refusal::from)
+        }
         other => panic!("no verb {other}"),
     };
     let code = tasks::finish(result, &mut out, &mut err);
@@ -2761,4 +2765,33 @@ fn a_check_that_cannot_run_is_a_tooling_error_and_files_nothing() {
     assert!(err.contains("warning: no task or issue from the check") && err.contains("install.ps1"), "{err}");
     assert!(!out.contains("issue filed") && new_issues(&repo).is_empty());
     assert_eq!(listing(&repo), ["a.md", "b.md"]);
+}
+
+// ---- figures tag: one task per paper not screened yet ------------------------------------------
+
+#[test]
+fn figures_tag_makes_one_task_per_unscreened_paper_and_never_overwrites() {
+    let repo = repo();
+    add_second_paper(&repo, false);
+    write(&repo, &format!("papers/{SECOND}/figures.yaml"), "schema_version: 1\nscreened: 2026-12-10\nfigures: []\n");
+    let (rc, out) = cli0(&repo, &["figures-tag"]);
+    let name = literarthur_core::tasks::figures_tag_task_name(PAPER);
+    assert!(rc == 0 && outcomes(&out)["created"] == [name.clone()], "{out}"); // the screened paper gets none
+    let (fm, body) = task_fields(&repo, &name);
+    let want = fields(&[
+        ("status", text("queued")),
+        ("paper", text(PAPER)),
+        ("allowed", list(&[&format!("{GEN_PAPER}/figures.yaml"), "records.sql", "records.sqlite"])),
+        ("done", list(&["literarthur check"])),
+        ("ocr_pages", text("0")),
+    ]);
+    assert_eq!(fm, want);
+    assert!(body.contains("Tag figures") && body.contains("--screened") && body.contains("key `Testauthor_2099`"));
+    assert!(task_file_errors(&repo).is_empty());
+    let rules = allowed_tools(&task_of(&repo, &name));
+    assert!(rules.contains(&format!("Bash(literarthur figures tag {PAPER} *)")) && rules.contains(&format!("Edit({GEN_PAPER}/figures.yaml)")));
+    // a rerun, and a named paper, make nothing new; an unknown name is reported
+    assert_eq!(outcomes(&cli0(&repo, &["figures-tag"]).1)["exists"], [name.clone()]);
+    let out = cli0(&repo, &["figures-tag", "--paper", "Testauthor_2099", "--paper", "Nobody_1"]).1;
+    assert!(out.contains("skipped Nobody_1") && outcomes(&out)["exists"] == [name.clone()], "{out}");
 }

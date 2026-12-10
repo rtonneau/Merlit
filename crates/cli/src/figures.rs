@@ -790,3 +790,174 @@ pub fn import(root: &Path, a: &ImportArgs) -> Result<Imported, String> {
         unchanged: to_write.is_empty() && !records_changed && !figures_changed,
     })
 }
+
+// ---- list and tag ----
+
+/// An image of the paper with what `figures list` shows.
+#[derive(Debug)]
+pub struct Listed {
+    pub image: list::ImageInfo,
+    /// The pixel size of `assets/<id>`, None when it cannot be read.
+    pub size: Option<(u32, u32)>,
+    pub tag: Option<list::Figure>,
+}
+
+/// The OCR images of the paper (main text, then supplement): from the OCR response when there is
+/// one (local, else in the PDF store), else from the links of the `.lite.md`; a caption the OCR
+/// blocks lack comes from the text.
+fn paper_images(root: &Path, machine: &str, folder: &str) -> Vec<list::ImageInfo> {
+    let store = settings::load(root, machine).ok().and_then(|s| s.pdf_store());
+    let mut out = Vec::new();
+    for si in [false, true] {
+        let text = fs::read_to_string(paper_file(root, folder, &literarthur_core::lite::lite_name(folder, si))).ok();
+        let from_text = text.map(|t| list::lite_images(&t, si)).unwrap_or_default();
+        let ocr = ocr_json_path(root, folder, store.as_deref(), si)
+            .and_then(|p| fs::read_to_string(p).ok())
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .map(|v| list::ocr_images(&v, si));
+        let mut images = ocr.unwrap_or_else(|| from_text.clone());
+        for i in &mut images {
+            if i.caption.is_none() {
+                i.caption = from_text.iter().find(|t| t.id == i.id).and_then(|t| t.caption.clone());
+            }
+        }
+        out.extend(images);
+    }
+    out
+}
+
+/// The images of `paper` with their size and their tag in figures.yaml (if it has one).
+pub fn list_images(root: &Path, machine: &str, paper: &str) -> Result<Vec<Listed>, String> {
+    let folder = paper_by_key(root, paper).ok_or_else(|| format!("no paper {paper:?} under papers/ (a folder name or a card key)"))?;
+    let key = card_key(root, &folder).ok_or_else(|| format!("{folder}: the card has no key"))?;
+    let tags = if paper_file(root, &folder, FIGURES_NAME).is_file() { load_list(root, &folder, &key)?.figures } else { Vec::new() };
+    Ok(paper_images(root, machine, &folder)
+        .into_iter()
+        .map(|image| {
+            let size = fs::read(paper_file(root, &folder, &format!("assets/{}", image.id)))
+                .ok()
+                .and_then(|b| checked_image_bytes(&b, Path::new(&image.id)).ok())
+                .map(|(_, w, h)| (w, h));
+            let tag = tags.iter().find(|f| f.id == image.id).cloned();
+            Listed { image, size, tag }
+        })
+        .collect())
+}
+
+/// The text of `figures list`, or its JSON.
+pub fn list_report(listed: &[Listed], json: bool) -> String {
+    if json {
+        let items: Vec<Value> = listed
+            .iter()
+            .map(|l| {
+                let tag = l.tag.as_ref().map(|t| serde_json::json!({"name": t.name, "kind": t.kind, "hint": t.hint, "panels": t.panels}));
+                serde_json::json!({
+                    "id": l.image.id,
+                    "source": if l.image.si { "si" } else { "main" },
+                    "page": l.image.page,
+                    "width": l.size.map(|s| s.0),
+                    "height": l.size.map(|s| s.1),
+                    "caption": l.image.caption,
+                    "tag": tag,
+                })
+            })
+            .collect();
+        return format!("{}\n", serde_json::to_string_pretty(&items).unwrap_or_default());
+    }
+    let mut out = String::new();
+    for l in listed {
+        let size = l.size.map_or("?".to_string(), |(w, h)| format!("{w}x{h}"));
+        let tag = l.tag.as_ref().map_or("no tag".to_string(), |t| format!("{} {} hint {}", t.name, t.kind, t.hint));
+        let page = format!("{}p{}", if l.image.si { "SI " } else { "" }, l.image.page);
+        out.push_str(&format!("{}  {page}  {size}  {tag}\n", l.image.id));
+        if let Some(c) = &l.image.caption {
+            out.push_str(&format!("    {}\n", c.chars().take(160).collect::<String>()));
+        }
+    }
+    out
+}
+
+/// What `figures tag` is asked.
+#[derive(Debug, Default)]
+pub struct TagArgs {
+    pub paper: String,
+    /// The image to tag (`img-3` or `img-3.jpeg`); None with `screened` only.
+    pub id: Option<String>,
+    pub name: Option<String>,
+    pub kind: Option<String>,
+    pub hint: Option<String>,
+    pub panels: Option<Vec<String>>,
+    /// `main` or `si`: the text the image belongs to (default: either).
+    pub source: Option<String>,
+    pub screened: bool,
+}
+
+/// Add or update the entry of one image and/or set `screened` to today, validate the list against
+/// the paper's files, write figures.yaml and rebuild the records database. Returns what was done.
+pub fn tag(root: &Path, machine: &str, a: &TagArgs) -> Result<String, String> {
+    let folder = paper_by_key(root, &a.paper).ok_or_else(|| format!("no paper {:?} under papers/ (a folder name or a card key)", a.paper))?;
+    let key = card_key(root, &folder).ok_or_else(|| format!("{folder}: the card has no key"))?;
+    if a.id.is_none() && !a.screened {
+        return Err("give an image id to tag, or --screened".into());
+    }
+    let path = paper_file(root, &folder, FIGURES_NAME);
+    let before = if path.is_file() { load_list(root, &folder, &key)? } else { FigureList::default() };
+    let mut figures = before.clone();
+    let mut done = Vec::new();
+    if let Some(id) = &a.id {
+        let (Some(name), Some(kind), Some(hint)) = (&a.name, &a.kind, &a.hint) else {
+            return Err("tagging an image needs --name, --kind and --hint".into());
+        };
+        let id = if id.ends_with(".jpeg") { id.clone() } else { format!("{id}.jpeg") };
+        let found = paper_images(root, machine, &folder)
+            .into_iter()
+            .find(|i| i.id == id && a.source.as_deref().is_none_or(|s| (s == "si") == i.si))
+            .ok_or_else(|| format!("{folder} has no image {id:?}{}: `literarthur figures list {}` shows them", a.source.as_ref().map_or(String::new(), |s| format!(" in its {s} text")), a.paper))?;
+        let source = if found.si { "si" } else { "main" }.to_string();
+        let entry = figures.figures.iter_mut().find(|f| f.id == id);
+        match entry {
+            Some(f) => {
+                (f.source, f.page, f.name, f.kind, f.hint) = (source, found.page, name.clone(), kind.clone(), hint.clone());
+                if let Some(p) = &a.panels {
+                    f.panels = p.clone();
+                }
+            }
+            None => figures.figures.push(list::Figure {
+                id: id.clone(),
+                source,
+                page: found.page,
+                name: name.clone(),
+                kind: kind.clone(),
+                panels: a.panels.clone().unwrap_or_default(),
+                hint: hint.clone(),
+                digitised: Vec::new(),
+            }),
+        }
+        done.push(format!("tagged {id} as {name:?} ({kind}, hint {hint})"));
+    }
+    if a.screened {
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        done.push(format!("screened {today}"));
+        figures.screened = Some(today);
+    }
+
+    // Validate what would be on disk before writing.
+    let text = list::dump(&figures);
+    let reloaded = list::load(&text, Some(&key)).map_err(|errors| format!("the new {FIGURES_NAME} is invalid, nothing written:\n  {}", errors.join("\n  ")))?;
+    let doc = records::parse(&fs::read_to_string(paper_file(root, &folder, records::RECORDS_NAME)).unwrap_or_default()).0;
+    let (main, si) = paper_pages(root, &folder);
+    let has_records = paper_file(root, &folder, records::RECORDS_NAME).is_file();
+    let errors = list::file_errors(&DiskSource::new(root), &folder, &reloaded, has_records.then_some(&doc), main.as_ref(), &si);
+    if !errors.is_empty() {
+        return Err(format!("the result is invalid, nothing written:\n  {}", errors.join("\n  ")));
+    }
+    if reloaded == before && path.is_file() {
+        return Ok(format!("{FIGURES_NAME} unchanged\n"));
+    }
+    fs::write(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut out = Vec::new();
+    if crate::build::db::run(root, &mut out) != 0 {
+        return Err(format!("{FIGURES_NAME} is written, but the records database was not rebuilt:\n{}", String::from_utf8_lossy(&out)));
+    }
+    Ok(format!("{}\n", done.join("\n")))
+}

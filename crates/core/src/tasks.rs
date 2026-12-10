@@ -252,6 +252,11 @@ pub fn allowed_tools(task: &Task) -> Vec<String> {
         // read-only
         rules.push(format!("Bash(literarthur records validate {PAPERS_DIR}/{paper}/records.yaml)"));
     }
+    if plain_folder(paper) && allowed.contains(&format!("{PAPERS_DIR}/{paper}/figures.yaml")) {
+        // that one paper's figures: list, tag
+        rules.extend(["list", "tag"].map(|verb| format!("Bash(literarthur figures {verb} {paper} *)")));
+        rules.push(format!("Bash(literarthur figures list {paper})"));
+    }
     // Edit(glob) covers every file-writing tool (Write included); a Write(glob) rule is ignored by claude.
     rules.extend(allowed.iter().map(String::as_str).chain([ISSUE_GLOB]).map(|g| format!("Edit({g})")));
     rules.extend(webfetch_domains(task).into_iter().map(|d| format!("WebFetch(domain:{d})")));
@@ -911,6 +916,32 @@ pub fn records_body(folder: &str, key: &str, question: &str, page: &str, done: &
          `records.sqlite`; do not run `literarthur build db`.\n\
          - Run `literarthur records validate {PAPERS_DIR}/{folder}/records.yaml` and `{done}` until both are \
          clean. When the paper holds nothing for the question, write `schema_version: 2` and `records: []`.\n"
+    )
+}
+
+/// The name of the figure-tagging task of a paper folder.
+pub fn figures_tag_task_name(folder: &str) -> String {
+    format!("figures-{}-{}", pytext::head(&slugify(folder), 40), short_hash(&["figures", folder]))
+}
+
+/// The files a figure-tagging task writes: `figures tag` rebuilds the records database itself.
+pub fn figures_tag_allowed(folder: &str) -> Vec<String> {
+    vec![format!("{PAPERS_DIR}/{folder}/figures.yaml"), DB_FILES[0].to_string(), DB_FILES[1].to_string()]
+}
+
+/// The body of a figure-tagging task.
+pub fn figures_tag_body(folder: &str, key: &str) -> String {
+    format!(
+        "Tag the figures of one paper, `{PAPERS_DIR}/{folder}/` (key `{key}`), which has not been screened yet. \
+         Follow the step \"Tag figures\" of `{INGEST_SKILL}`:\n\n\
+         - Run `literarthur figures list {folder}`. For each image, Read `{PAPERS_DIR}/{folder}/assets/<id>` and its caption.\n\
+         - Tag a figure with calibrated axes and data marks (line, scatter, bar); not a schematic, photo, map or diagram: \
+         `literarthur figures tag {folder} <id> --name \"Fig. 3\" --kind line|scatter|bar|other --hint gvalue|rate|beam|amount|none \
+         [--panels a,c] [--source si]`. The hint is the record type the y axis could feed, else `none`.\n\
+         - Never extract data from a figure and never edit `figures.yaml` by hand; `figures tag` validates, writes and rebuilds \
+         `records.sql` and `records.sqlite`.\n\
+         - End with `literarthur figures tag {folder} --screened` (also when no figure was tagged), then run `literarthur check` \
+         until it is clean.\n"
     )
 }
 

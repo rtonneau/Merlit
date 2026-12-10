@@ -604,3 +604,108 @@ fn prepare_seeds_a_digitised_figure_from_its_stored_files() {
     assert_eq!((&back.calibration, &back.datasets, &back.metadata), (&was.calibration, &was.datasets, &was.metadata));
     assert_eq!((back.image_width, back.image_height), (was.image_width, was.image_height));
 }
+
+// ---- list and tag ----
+
+const TAG_OCR: &str = r##"{"pages": [
+  {"index": 0, "markdown": "# Synthetic paper", "images": [], "tables": []},
+  {"index": 1, "markdown": "Body tcxt of the synthetic fixture paper.", "tables": [], "dimensions": {"dpi": 36, "height": 150, "width": 100},
+   "images": [{"id": "img-0.jpeg", "top_left_x": 0, "top_left_y": 30, "bottom_right_x": 50, "bottom_right_y": 60},
+              {"id": "img-1.jpeg", "top_left_x": 0, "top_left_y": 100, "bottom_right_x": 50, "bottom_right_y": 130}],
+   "blocks": [{"type": "caption", "content": "Figure 1. A decay.", "top_left_y": 5, "bottom_right_y": 28},
+              {"type": "caption", "content": "Fig. 2. Bars.", "top_left_y": 70, "bottom_right_y": 98}]}]}"##;
+
+/// A copy of the fixture with the OCR images above (no figures.yaml) and the SI image `si-img-0.jpeg`.
+fn tagging(name: &str) -> Repo {
+    let root = std::env::temp_dir().join(format!("literarthur-figtag-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    copy_dir(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().join("tests").join("fixture"), &root);
+    let repo = Repo { root };
+    std::fs::write(repo.paper().join("assets").join("ocr.json"), TAG_OCR).unwrap();
+    std::fs::write(repo.paper().join("assets").join("ocr.si.json"), r##"{"pages": [{"index": 0, "markdown": "# Supplementary information", "images": [{"id": "img-0.jpeg"}], "tables": []}, {"index": 1, "markdown": "Supplementary tcxt of the synthetic fixture paper.", "images": [], "tables": []}]}"##).unwrap();
+    for id in ["img-0.jpeg", "img-1.jpeg", "si-img-0.jpeg"] {
+        std::fs::write(repo.paper().join("assets").join(id), hayro::vello_cpu::Pixmap::new(120, 80).into_png().unwrap()).unwrap();
+    }
+    repo
+}
+
+impl Repo {
+    /// `literarthur figures <args>`: success, stdout and stderr.
+    fn figures(&self, args: &[&str]) -> (bool, String) {
+        let o = Command::new(env!("CARGO_BIN_EXE_literarthur")).arg("--root").arg(&self.root).arg("figures").args(args).output().unwrap();
+        (o.status.success(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+    }
+}
+
+#[test]
+fn list_shows_each_image_with_its_nearest_caption_and_tag() {
+    let r = tagging("list");
+    let (ok, out) = r.figures(&["list", KEY]);
+    assert!(ok, "{out}");
+    assert!(out.contains("img-0.jpeg  p2  120x80  no tag\n    Figure 1. A decay.\n"), "{out}");
+    assert!(out.contains("img-1.jpeg  p2  120x80  no tag\n    Fig. 2. Bars.\n"), "{out}");
+    assert!(out.contains("si-img-0.jpeg  SI p1  120x80  no tag\n"), "{out}");
+    assert!(r.figures(&["tag", KEY, "img-0", "--name", "Fig. 1", "--kind", "line", "--hint", "gvalue"]).0);
+    let (_, json) = r.figures(&["list", KEY, "--json"]);
+    let found: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(found[0]["tag"]["name"], "Fig. 1");
+    assert_eq!((found[1]["tag"].is_null(), found[1]["caption"].as_str()), (true, Some("Fig. 2. Bars.")));
+    assert_eq!((found[2]["id"].as_str(), found[2]["source"].as_str(), found[2]["page"].as_i64()), (Some("si-img-0.jpeg"), Some("si"), Some(1)));
+}
+
+#[test]
+fn list_without_ocr_reads_the_captions_from_the_text() {
+    let r = tagging("list-text");
+    std::fs::remove_file(r.paper().join("assets").join("ocr.json")).unwrap();
+    std::fs::remove_file(r.paper().join("assets").join("ocr.si.json")).unwrap();
+    let lite = r.paper().join(format!("{FOLDER}.lite.md"));
+    let text = std::fs::read_to_string(&lite).unwrap();
+    std::fs::write(&lite, format!("{text}\n\nFigure 9. From the text.\n\n![x](assets/img-1.jpeg)\n")).unwrap();
+    let (ok, out) = r.figures(&["list", KEY]);
+    assert!(ok && out.contains("img-1.jpeg  p2  120x80  no tag\n    Figure 9. From the text.\n"), "{out}");
+}
+
+#[test]
+fn tag_adds_updates_screens_and_the_check_passes() {
+    let r = tagging("tag");
+    let (ok, out) = r.figures(&["tag", KEY, "img-0.jpeg", "--name", "Fig. 1", "--kind", "line", "--hint", "gvalue", "--panels", "a,c"]);
+    assert!(ok && out.contains("tagged img-0.jpeg"), "{out}");
+    assert_eq!(r.check(), (0, Vec::<String>::new()));
+    let l = r.list();
+    assert_eq!((l.figures[0].page, l.figures[0].panels.clone(), l.figures[0].source.as_str()), (2, vec!["a".to_string(), "c".to_string()], "main"));
+    assert!(l.screened.is_none());
+
+    // update: same image, new hint; the panels stay
+    assert!(r.figures(&["tag", KEY, "img-0", "--name", "Fig. 1b", "--kind", "scatter", "--hint", "none"]).0);
+    let l = r.list();
+    assert_eq!((l.figures.len(), l.figures[0].name.as_str(), l.figures[0].kind.as_str(), l.figures[0].panels.len()), (1, "Fig. 1b", "scatter", 2));
+
+    // a supplement image, then screened
+    assert!(r.figures(&["tag", KEY, "si-img-0", "--name", "Fig. S1", "--kind", "bar", "--hint", "rate", "--source", "si"]).0);
+    assert_eq!(r.list().figures[1].source, "si");
+    let (ok, out) = r.figures(&["tag", KEY, "--screened"]);
+    assert!(ok && out.contains("screened "), "{out}");
+    assert!(r.list().screened.is_some());
+    assert_eq!(r.check(), (0, Vec::<String>::new()));
+}
+
+#[test]
+fn screened_alone_works_with_no_figure_and_bad_tags_are_refused() {
+    let r = tagging("refuse");
+    assert!(r.figures(&["tag", KEY, "--screened"]).0);
+    assert!(r.list().figures.is_empty() && r.list().screened.is_some());
+    assert_eq!(r.check(), (0, Vec::<String>::new()));
+    let before = r.text("figures.yaml");
+    for args in [
+        vec!["tag", KEY, "img-9", "--name", "F", "--kind", "line", "--hint", "none"],
+        vec!["tag", KEY, "img-0", "--name", "F", "--kind", "line", "--hint", "none", "--source", "si"],
+        vec!["tag", KEY, "img-0", "--name", "F", "--kind", "pie", "--hint", "none"],
+        vec!["tag", KEY, "img-0", "--name", "F", "--kind", "line"],
+        vec!["tag", KEY, "img-0", "--name", "F", "--kind", "line", "--hint", "none", "--panels", "a,a"],
+        vec!["tag", KEY],
+    ] {
+        let (ok, out) = r.figures(&args);
+        assert!(!ok, "{args:?}: {out}");
+        assert_eq!(r.text("figures.yaml"), before, "{args:?}");
+    }
+}

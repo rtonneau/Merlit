@@ -396,6 +396,46 @@ fn records_task(root: &Path, known: &mut Known, folder: &str, key: &str, questio
     make_task(root, known, &name, &Fields { paper: folder, allowed: &allowed, done: &done, ocr_pages: 0, web: &[] }, &body)
 }
 
+/// `literarthur figures tasks --tag`: one queued task per paper (`papers` names them, else all) whose
+/// figures.yaml has no `screened` date. Never overwrites a task file.
+pub fn figures_tag(root: &Path, papers: &[String], out: &mut dyn Write) -> Result<(), Fault> {
+    let mut known = Known { tasks: load_tasks(root).into_iter().map(|(t, _)| t.name).collect(), titles: issue_titles(root)? };
+    let all = cards(root)?;
+    let wanted: Vec<(String, String)> = if papers.is_empty() {
+        all
+    } else {
+        let mut picked = Vec::new();
+        for p in papers {
+            match all.iter().find(|(key, folder)| key == p || folder == p) {
+                Some(card) => picked.push(card.clone()),
+                None => {
+                    let _ = writeln!(out, "skipped {p}: no paper {} in {PAPERS_DIR}/", repr_str(p));
+                }
+            }
+        }
+        picked
+    };
+    let mut results = Vec::new();
+    for (key, folder) in wanted {
+        let name = core::figures_tag_task_name(&folder);
+        let figures = root.join(PAPERS_DIR).join(&folder).join("figures.yaml");
+        let screened = std::fs::read_to_string(&figures).is_ok_and(|t| t.lines().any(|l| l.starts_with("screened:")));
+        if screened {
+            continue;
+        }
+        if let Err(e) = check_paper_done(&folder) {
+            results.push(unsafe_folder_issue(root, &mut known, &format!("{PAPERS_DIR}/{folder}"), &e));
+            continue;
+        }
+        let allowed = core::figures_tag_allowed(&folder);
+        let done = ["literarthur check".to_string()];
+        let body = core::figures_tag_body(&folder, &key);
+        results.push(make_task(root, &mut known, &name, &Fields { paper: &folder, allowed: &allowed, done: &done, ocr_pages: 0, web: &[] }, &body)?);
+    }
+    let _ = out.write_all(generated_text(&results).as_bytes());
+    Ok(())
+}
+
 /// `literarthur tasks backfill`: one queued task per paper a synthesis question needs that has no
 /// records.yaml. `source` is a synthesis page (its question, and the papers it cites plus `papers`)
 /// or the question itself (then `papers` names the papers). Exit code 2 on a bad call.

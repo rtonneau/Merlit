@@ -414,6 +414,46 @@ fn run_ingest(root: &std::path::Path, action: &IngestCommand) -> u8 {
 
 #[derive(Subcommand)]
 enum FiguresCommand {
+    /// List the OCR images of a paper (main text and supplement): id, page, size, caption and current tag
+    List {
+        /// The paper folder under papers/, or its card key
+        paper: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Tag an image of a paper as a digitisable plot (add or update its figures.yaml entry), and/or mark the paper's figures screened; validates, writes and rebuilds records.sql and records.sqlite
+    Tag {
+        /// The paper folder under papers/, or its card key
+        paper: String,
+        /// The image (img-3 or img-3.jpeg; si-img-3 for the supplement); omit with --screened
+        id: Option<String>,
+        /// The figure's name, e.g. "Fig. 3"
+        #[arg(long, requires = "id")]
+        name: Option<String>,
+        #[arg(long, requires = "id", value_parser = literarthur_core::figures::KINDS)]
+        kind: Option<String>,
+        /// The record type the y axis could feed, else none
+        #[arg(long, requires = "id", value_parser = literarthur_core::figures::HINTS)]
+        hint: Option<String>,
+        /// Panel labels, comma separated
+        #[arg(long, requires = "id", value_delimiter = ',')]
+        panels: Option<Vec<String>>,
+        /// The text the image belongs to
+        #[arg(long, requires = "id", value_parser = literarthur_core::records::SOURCES)]
+        source: Option<String>,
+        /// Set `screened` to today: every figure of the paper was looked at (also with none tagged)
+        #[arg(long)]
+        screened: bool,
+    },
+    /// Create queued tasks: with --tag, one per paper whose figures were not screened yet
+    Tasks {
+        /// Tag the figures of each such paper
+        #[arg(long, required = true)]
+        tag: bool,
+        /// Only this paper (card key or folder); repeatable
+        #[arg(long, value_name = "KEY")]
+        paper: Vec<String>,
+    },
     /// Build or complete .scratch/digiplot/<folder>.digiplot/: one Figure per tagged image (per panel) of figures.yaml, a 300 dpi crop of the PDF page with its metadata pre-filled; only missing Figures are added
     Prepare {
         /// The paper folder under papers/, or its card key
@@ -983,6 +1023,25 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         Command::Related { key, limit, json } => semantic::related(&root, key, *limit, *json, &mut std::io::stdout().lock(), &mut std::io::stderr().lock())?,
         Command::Page { key, page, png, si } => {
             print!("{}", page::run(&root, &settings::machine_name(), key, *page, *png, *si)?.report());
+        }
+        Command::Figures { action: FiguresCommand::List { paper, json } } => {
+            print!("{}", figures::list_report(&figures::list_images(&root, &settings::machine_name(), paper)?, *json));
+        }
+        Command::Figures { action: FiguresCommand::Tag { paper, id, name, kind, hint, panels, source, screened } } => {
+            let args = figures::TagArgs {
+                paper: paper.clone(),
+                id: id.clone(),
+                name: name.clone(),
+                kind: kind.clone(),
+                hint: hint.clone(),
+                panels: panels.clone(),
+                source: source.clone(),
+                screened: *screened,
+            };
+            print!("{}", figures::tag(&root, &settings::machine_name(), &args)?);
+        }
+        Command::Figures { action: FiguresCommand::Tasks { paper, .. } } => {
+            literarthur_cli::tasks::generate::figures_tag(&root, paper, &mut std::io::stdout().lock()).map_err(|f| format!("{f:?}"))?;
         }
         Command::Figures { action: FiguresCommand::Prepare { paper, ids } } => {
             let prepared = figures::prepare(&root, &settings::machine_name(), paper, ids)?;

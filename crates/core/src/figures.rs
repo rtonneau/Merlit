@@ -931,6 +931,107 @@ pub fn file_errors(
     out
 }
 
+// ---- the images of a paper ----
+
+/// One OCR image of a paper, as `literarthur figures list` shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImageInfo {
+    /// The image file under `assets/` (`img-3.jpeg`, `si-img-3.jpeg`).
+    pub id: String,
+    pub si: bool,
+    /// The PDF page index, of the main or the SI text.
+    pub page: i64,
+    pub caption: Option<String>,
+}
+
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The id as `assets/` names it: the supplement's images carry the `si-` prefix.
+fn asset_id(id: &str, si: bool) -> String {
+    if si && !id.starts_with(crate::lite::SI_IMAGE_PREFIX) {
+        format!("{}{id}", crate::lite::SI_IMAGE_PREFIX)
+    } else {
+        id.to_string()
+    }
+}
+
+/// The images of an OCR response (`ocr.json`, or `ocr.si.json` with `si`), in page order, each with
+/// the text of the `caption` block nearest to it on its page (None when the page has none).
+pub fn ocr_images(ocr: &serde_json::Value, si: bool) -> Vec<ImageInfo> {
+    let mut out = Vec::new();
+    let pages = ocr["pages"].as_array().map_or(&[][..], Vec::as_slice);
+    for (position, page) in pages.iter().enumerate() {
+        let index = page["index"].as_i64().unwrap_or(position as i64);
+        let blocks = page["blocks"].as_array().map_or(&[][..], Vec::as_slice);
+        let span = |b: &serde_json::Value| (b["top_left_y"].as_f64().unwrap_or(0.0), b["bottom_right_y"].as_f64().unwrap_or(0.0));
+        for image in page["images"].as_array().map_or(&[][..], Vec::as_slice) {
+            let Some(id) = image["id"].as_str().filter(|i| !i.is_empty()) else { continue };
+            // the box of the image: its own, else that of its `image` block
+            let own = blocks.iter().find(|b| b["type"] == "image" && b["image_id"] == id);
+            let (top, bottom) = span(if image["top_left_y"].is_number() { image } else { own.unwrap_or(image) });
+            let gap = |b: &serde_json::Value| {
+                let (t, u) = span(b);
+                (t - bottom).max(top - u).max(0.0)
+            };
+            let caption = blocks
+                .iter()
+                .filter(|b| b["type"] == "caption" && b["content"].as_str().is_some_and(|c| !c.trim().is_empty()))
+                .min_by(|a, b| gap(a).total_cmp(&gap(b)))
+                .and_then(|b| b["content"].as_str())
+                .map(one_line);
+            out.push(ImageInfo { id: asset_id(id, si), si, page: index + 1, caption });
+        }
+    }
+    out
+}
+
+fn caption_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?i)^(supplementary\s+)?fig(ure|\.)?\s*S?\d").expect("caption"))
+}
+
+fn image_link_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^!\[[^\]]*\]\(assets/([^)\s]+)\)$").expect("image link"))
+}
+
+/// The images a `.lite.md` (or `.si.lite.md` with `si`) links, in text order, each with its page and
+/// a caption: the paragraph before or after the image that starts like one ("Fig. 3", "Figure 2."),
+/// else the paragraph after it (None when that is another image or the page's end).
+pub fn lite_images(text: &str, si: bool) -> Vec<ImageInfo> {
+    let marker = Regex::new(r"^<!-- page (\d+) -->$").expect("marker");
+    let mut out = Vec::new();
+    let mut page = 0;
+    // the paragraphs of the current page
+    let mut paras: Vec<String> = Vec::new();
+    let flush = |page: i64, paras: &mut Vec<String>, out: &mut Vec<ImageInfo>| {
+        for (i, p) in paras.iter().enumerate() {
+            let Some(c) = image_link_re().captures(p) else { continue };
+            let near = |j: Option<usize>| j.and_then(|j| paras.get(j)).filter(|t| !image_link_re().is_match(t));
+            let caption = [i.checked_sub(1), Some(i + 1)]
+                .into_iter()
+                .find_map(|j| near(j).filter(|t| caption_re().is_match(t)))
+                .or_else(|| near(Some(i + 1)))
+                .map(|t| one_line(t));
+            out.push(ImageInfo { id: asset_id(&c[1], si), si, page, caption });
+        }
+        paras.clear();
+    };
+    for para in text.split("\n\n") {
+        let para = para.trim();
+        if let Some(c) = marker.captures(para) {
+            flush(page, &mut paras, &mut out);
+            page = c[1].parse().unwrap_or(0);
+        } else if !para.is_empty() {
+            paras.push(para.to_string());
+        }
+    }
+    flush(page, &mut paras, &mut out);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1244,5 +1345,28 @@ figures:
         let empty = records::Doc::default();
         assert_eq!(file_check(&src, &list, Some(&empty), &[5], &[2]).len(), 2);
         assert!(file_check(&src, &list, None, &[5], &[2]).is_empty());
+    }
+
+    #[test]
+    fn ocr_images_take_the_nearest_caption_and_prefix_the_supplement() {
+        let ocr: serde_json::Value = serde_json::from_str(
+            r#"{"pages": [{"index": 1, "images": [{"id": "img-0.jpeg", "top_left_y": 158, "bottom_right_y": 370}, {"id": "img-1.jpeg", "top_left_y": 566, "bottom_right_y": 921}],
+              "blocks": [{"type": "caption", "content": "Figure 1.  A", "top_left_y": 102, "bottom_right_y": 155},
+                         {"type": "caption", "content": "Figure 2. B", "top_left_y": 510, "bottom_right_y": 562}]},
+              {"index": 2, "images": [{"id": "img-2.jpeg", "top_left_y": 1, "bottom_right_y": 2}], "blocks": []}]}"#,
+        )
+        .unwrap();
+        let found = ocr_images(&ocr, false);
+        assert_eq!(found.iter().map(|i| (i.id.as_str(), i.page, i.caption.as_deref())).collect::<Vec<_>>(),
+            [("img-0.jpeg", 2, Some("Figure 1. A")), ("img-1.jpeg", 2, Some("Figure 2. B")), ("img-2.jpeg", 3, None)]);
+        assert_eq!(ocr_images(&ocr, true)[0].id, "si-img-0.jpeg");
+    }
+
+    #[test]
+    fn lite_images_prefer_a_figure_paragraph_before_or_after() {
+        let text = "<!-- page 1 -->\n\nbody\n\n![a](assets/img-0.jpeg)\n\nFig. 1. After.\n\n<!-- page 3 -->\n\nFigure 2. Before.\n\n![b](assets/img-1.jpeg)\n\nplain\n\n![c](assets/img-2.jpeg)\n";
+        let found = lite_images(text, false);
+        assert_eq!(found.iter().map(|i| (i.id.as_str(), i.page, i.caption.as_deref())).collect::<Vec<_>>(),
+            [("img-0.jpeg", 1, Some("Fig. 1. After.")), ("img-1.jpeg", 3, Some("Figure 2. Before.")), ("img-2.jpeg", 3, None)]);
     }
 }
