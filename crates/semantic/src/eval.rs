@@ -5,6 +5,8 @@
 //! The question file is a strict YAML subset (a list of `- question:` items with `expected: [Key, ...]`
 //! and an optional `note:`), parsed here by hand: the crate has no YAML dependency.
 
+use std::time::{Duration, Instant};
+
 use serde::Serialize;
 
 use crate::cache::Vectors;
@@ -38,10 +40,15 @@ pub struct QuestionResult {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct EvalReport {
     pub hybrid: bool,
+    /// True when the search under test reranked its candidates.
+    pub reranked: bool,
     pub questions: usize,
     pub recall_at_5: f64,
     pub recall_at_10: f64,
     pub mrr: f64,
+    /// Mean wall-clock time of one search, in milliseconds (the query embedding included, and
+    /// the reranking when `reranked`).
+    pub mean_query_ms: f64,
     pub results: Vec<QuestionResult>,
 }
 
@@ -131,11 +138,12 @@ pub fn report_of(results: Vec<QuestionResult>, hybrid: bool) -> EvalReport {
     let n = results.len().max(1) as f64;
     let at = |k: usize| results.iter().filter(|r| r.rank.is_some_and(|x| x <= k)).count() as f64 / n;
     let mrr = results.iter().map(|r| r.rank.map_or(0.0, |x| 1.0 / x as f64)).sum::<f64>() / n;
-    EvalReport { hybrid, questions: results.len(), recall_at_5: at(5), recall_at_10: at(10), mrr, results }
+    EvalReport { hybrid, reranked: false, questions: results.len(), recall_at_5: at(5), recall_at_10: at(10), mrr, mean_query_ms: 0.0, results }
 }
 
 /// Run every question through `search` (which returns the ranking for a query and a limit) and
-/// score it. The Keys are validated against `vectors` first.
+/// score it, timing each search. The Keys are validated against `vectors` first. `reranked` is
+/// taken from the rankings: true when they were reranked.
 pub fn evaluate(
     vectors: &Vectors,
     questions: &[Question],
@@ -144,8 +152,12 @@ pub fn evaluate(
 ) -> Result<EvalReport> {
     validate_keys(vectors, questions)?;
     let mut results = Vec::with_capacity(questions.len());
+    let (mut elapsed, mut reranked) = (Duration::ZERO, false);
     for q in questions {
+        let started = Instant::now();
         let r = search(&q.question, EVAL_LIMIT)?;
+        elapsed += started.elapsed();
+        reranked |= r.reranked;
         let keys: Vec<&str> = r.papers.iter().map(|p| p.key.as_str()).collect();
         let hit = first_hit(&keys, &q.expected);
         results.push(QuestionResult {
@@ -155,7 +167,10 @@ pub fn evaluate(
             found: hit.map(|h| h.1),
         });
     }
-    Ok(report_of(results, hybrid))
+    let mut report = report_of(results, hybrid);
+    report.reranked = reranked;
+    report.mean_query_ms = elapsed.as_secs_f64() * 1000.0 / questions.len().max(1) as f64;
+    Ok(report)
 }
 
 #[cfg(test)]
@@ -164,6 +179,7 @@ mod tests {
     use crate::cache::Cache;
     use crate::fake::{FakeEmbedder, MODEL_ID, REVISION};
     use crate::rank;
+    use crate::rerank::fake::FakeReranker;
     use literarthur_core::MemSource;
 
     const FILE: &str = "# header\n\n- question: \"how does oxygen vanish in water\"\n  expected: [A_1, C_3]\n  note: 'a note'\n- question: pulse length of the beam\n  expected: [B_2]\n";
@@ -220,6 +236,18 @@ mod tests {
         let rep = evaluate(&v, &qs, false, &|q, n| rank::semantic_search(&v, &e, q, n)).unwrap();
         assert_eq!(rep.results.iter().map(|r| r.rank).collect::<Vec<_>>(), [Some(1), Some(1)]);
         assert_eq!((rep.recall_at_5, rep.recall_at_10, rep.mrr), (1.0, 1.0, 1.0));
+        assert!(!rep.reranked && rep.mean_query_ms >= 0.0);
+    }
+
+    #[test]
+    fn a_reranked_search_is_reported_as_reranked() {
+        let (e, v) = vectors();
+        let r = FakeReranker::new();
+        let qs = vec![Question { question: "pulse length of the beam".into(), expected: vec!["B_2".into()], note: None }];
+        let rep = evaluate(&v, &qs, false, &|q, n| rank::semantic_search_with(&v, &e, Some(&r), q, n)).unwrap();
+        assert!(rep.reranked && !rep.hybrid);
+        assert_eq!(rep.results[0].rank, Some(1));
+        assert_eq!(r.texts_scored(), 2, "the card text and the Passage of B_2, the only paper the query reaches");
     }
 
     #[test]

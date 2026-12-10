@@ -9,7 +9,8 @@
 //!   ([`passages::paper_passages`]);
 //! - **Vector cache**: the gitignored per-machine SQLite store of both kinds of vector, keyed by
 //!   model and text hash ([`cache::Cache`]);
-//! - **Semantic search**, **Hybrid search**, **Related papers**: the rankings of [`rank`].
+//! - **Semantic search**, **Hybrid search**, **Related papers**: the rankings of [`rank`]; the first
+//!   two can be reranked by a cross-encoder ([`rerank::Reranker`]).
 //!
 //! The model is behind the [`Embedder`] trait; [`fake::FakeEmbedder`] (feature `fake`, or this
 //! crate's own tests) is a deterministic stand-in. A typical use:
@@ -35,12 +36,14 @@ pub mod cache;
 pub mod eval;
 pub mod passages;
 pub mod rank;
+pub mod rerank;
 
 pub use bge::Bge;
 pub use bm25::Bm25Index;
 pub use cache::{Cache, RefreshStats, Vectors};
 pub use passages::{Passage, Source};
 pub use rank::{PaperHit, PassageHit, RelatedHit, RelatedResult, SemanticResult};
+pub use rerank::{CrossEncoder, Reranker};
 
 /// Why a semantic operation failed.
 #[derive(Debug)]

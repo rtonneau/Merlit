@@ -35,8 +35,9 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
 const EMBED_BATCH: usize = 64;
 
 /// Layout of the tables: a different `user_version` in an existing file drops and recreates them
-/// (it is only a cache).
-const SCHEMA_VERSION: i64 = 2;
+/// (it is only a cache), except version 2, which only lacks the `text` column of `cards` (the
+/// reranker reads the card texts): it is added, and the next refresh fills it without embedding.
+const SCHEMA_VERSION: i64 = 3;
 
 /// Versions of the text recipes: changing how a card text is built, or how pages are windowed,
 /// changes the hashes and so re-embeds.
@@ -46,6 +47,7 @@ const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS cards (
     model TEXT NOT NULL, revision TEXT NOT NULL, key TEXT NOT NULL,
     idx INTEGER NOT NULL, folder TEXT NOT NULL, title TEXT NOT NULL, hash TEXT NOT NULL, vec BLOB NOT NULL,
+    text TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (model, revision, key, idx)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS pages (
@@ -87,6 +89,9 @@ pub struct CardVector {
     pub folder: String,
     pub title: String,
     pub vectors: Vec<Vec<f32>>,
+    /// The text each vector was made from, in the same order (for the reranker). May be empty
+    /// (or shorter than `vectors`) for vectors built by hand; a text is then not a candidate.
+    pub texts: Vec<String>,
 }
 
 impl CardVector {
@@ -196,7 +201,9 @@ impl Cache {
     fn init(mut conn: Connection) -> Result<Cache> {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version != SCHEMA_VERSION {
+        if version == 2 {
+            tx.execute_batch("ALTER TABLE cards ADD COLUMN text TEXT NOT NULL DEFAULT '';")?;
+        } else if version != SCHEMA_VERSION {
             tx.execute_batch("DROP TABLE IF EXISTS cards; DROP TABLE IF EXISTS pages; DROP TABLE IF EXISTS passages;")?;
         }
         tx.execute_batch(SCHEMA)?;
@@ -241,7 +248,7 @@ impl Cache {
             let card_hashes: Vec<String> = card.iter().map(|t| text_hash(CARD_RECIPE, t)).collect();
             let pages = passages::paper_pages(src, &paper.folder);
 
-            let (stored_hashes, stored_folder) = self.stored_card(model, rev, &paper.key)?;
+            let (stored_hashes, stored_texts, stored_folder) = self.stored_card(model, rev, &paper.key)?;
             let stored_pages = self.stored_pages(model, rev, &paper.key)?;
 
             // What to embed: the card when new or changed, the windows of each new or changed page.
@@ -275,13 +282,22 @@ impl Cache {
                 for (idx, hash) in card_hashes.iter().enumerate() {
                     let v = vectors.next().expect("one vector per text");
                     tx.execute(
-                        "INSERT INTO cards (model, revision, key, idx, folder, title, hash, vec) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                        params![model, rev, paper.key, idx as i64, paper.folder, paper.title, hash, encode_vector(&v)],
+                        "INSERT INTO cards (model, revision, key, idx, folder, title, hash, vec, text) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                        params![model, rev, paper.key, idx as i64, paper.folder, paper.title, hash, encode_vector(&v), card[idx]],
                     )?;
                     stats.cards_embedded += 1;
                 }
             } else {
                 stats.cards_unchanged += card_hashes.len();
+                if stored_texts != card {
+                    // a cache of the previous layout: the vectors stay, only the texts are written
+                    for (idx, text) in card.iter().enumerate() {
+                        tx.execute(
+                            "UPDATE cards SET text = ?5 WHERE model = ?1 AND revision = ?2 AND key = ?3 AND idx = ?4",
+                            params![model, rev, paper.key, idx as i64, text],
+                        )?;
+                    }
+                }
                 if stored_folder.as_deref() != Some(paper.folder.as_str()) {
                     tx.execute(
                         "UPDATE cards SET folder = ?4 WHERE model = ?1 AND revision = ?2 AND key = ?3",
@@ -314,19 +330,20 @@ impl Cache {
         Ok(stats)
     }
 
-    /// The hashes of one paper's stored card texts, in order, and its stored folder.
-    fn stored_card(&self, model: &str, rev: &str, key: &str) -> Result<(Vec<String>, Option<String>)> {
+    /// The hashes and the texts of one paper's stored card texts, in order, and its stored folder.
+    fn stored_card(&self, model: &str, rev: &str, key: &str) -> Result<(Vec<String>, Vec<String>, Option<String>)> {
         let mut q = self
             .conn
-            .prepare("SELECT hash, folder FROM cards WHERE model = ?1 AND revision = ?2 AND key = ?3 ORDER BY idx")?;
-        let mut hashes = Vec::new();
+            .prepare("SELECT hash, text, folder FROM cards WHERE model = ?1 AND revision = ?2 AND key = ?3 ORDER BY idx")?;
+        let (mut hashes, mut texts) = (Vec::new(), Vec::new());
         let mut folder = None;
-        for row in q.query_map(params![model, rev, key], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
-            let (h, f) = row?;
+        for row in q.query_map(params![model, rev, key], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))? {
+            let (h, t, f) = row?;
             hashes.push(h);
+            texts.push(t);
             folder = Some(f);
         }
-        Ok((hashes, folder))
+        Ok((hashes, texts, folder))
     }
 
     /// `(source, page) -> (hash, number of Passages stored)` of one paper.
@@ -382,18 +399,21 @@ impl Cache {
         let mut out = Vectors::default();
         let mut index: BTreeMap<String, usize> = BTreeMap::new();
         let mut q = self.conn.prepare(
-            "SELECT key, folder, title, vec FROM cards WHERE model = ?1 AND revision = ?2 ORDER BY key, idx",
+            "SELECT key, folder, title, vec, text FROM cards WHERE model = ?1 AND revision = ?2 ORDER BY key, idx",
         )?;
         for row in q.query_map(params![model, revision], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Vec<u8>>(3)?))
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Vec<u8>>(3)?, r.get::<_, String>(4)?))
         })? {
-            let (key, folder, title, blob) = row?;
+            let (key, folder, title, blob, text) = row?;
             let vector = decode_vector(&blob).ok_or_else(corrupt)?;
             match index.get(&key) {
-                Some(&i) => out.cards[i].vectors.push(vector),
+                Some(&i) => {
+                    out.cards[i].vectors.push(vector);
+                    out.cards[i].texts.push(text);
+                }
                 None => {
                     index.insert(key.clone(), out.cards.len());
-                    out.cards.push(CardVector { key, folder, title, vectors: vec![vector] });
+                    out.cards.push(CardVector { key, folder, title, vectors: vec![vector], texts: vec![text] });
                 }
             }
         }
@@ -550,6 +570,46 @@ S.
         let mut again = Cache::open_in_root(&root).unwrap();
         assert!(again.load(MODEL_ID, REVISION).unwrap().cards.is_empty(), "the old rows are gone");
         assert_eq!(again.refresh(&src, &e).unwrap().embedded(), 8, "everything is embedded again");
+        drop(again);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn card_texts_are_stored_and_loaded_with_their_vectors() {
+        let (src, e) = (base(), FakeEmbedder::new());
+        let mut cache = Cache::open_in_memory().unwrap();
+        cache.refresh(&src, &e).unwrap();
+        let v = cache.load(MODEL_ID, REVISION).unwrap();
+        let a = &v.cards[0];
+        assert_eq!(a.texts.len(), a.vectors.len());
+        assert!(a.texts[0].starts_with("Oxygen depletion") && a.texts[0].contains("Summary of Oxygen depletion."), "{:?}", a.texts[0]);
+        assert_eq!(a.texts[1], "Oxygen depletion
+Finding.");
+    }
+
+    #[test]
+    fn a_cache_of_schema_2_keeps_its_vectors_and_only_gains_the_card_texts() {
+        let root = std::env::temp_dir().join(format!("literarthur-semantic-schema2-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (src, e) = (base(), FakeEmbedder::new());
+        {
+            let mut cache = Cache::open_in_root(&root).unwrap();
+            cache.refresh(&src, &e).unwrap();
+        }
+        // make it a version-2 file: no `text` column on the cards
+        {
+            let conn = Connection::open(Cache::path_in_root(&root)).unwrap();
+            conn.execute_batch("ALTER TABLE cards DROP COLUMN text; PRAGMA user_version = 2;").unwrap();
+        }
+        let mut again = Cache::open_in_root(&root).unwrap();
+        let before = again.load(MODEL_ID, REVISION).unwrap();
+        assert_eq!(before.cards.len(), 2, "the vectors are kept");
+        assert!(before.cards.iter().all(|c| c.texts.iter().all(String::is_empty)), "the texts are not known yet");
+        let stats = again.refresh(&src, &e).unwrap();
+        assert_eq!(stats.embedded(), 0, "filling the texts embeds nothing");
+        let after = again.load(MODEL_ID, REVISION).unwrap();
+        assert!(after.cards.iter().all(|c| c.texts.len() == 2 && c.texts.iter().all(|t| !t.is_empty())));
+        assert_eq!(after.cards.iter().map(|c| &c.vectors).collect::<Vec<_>>(), before.cards.iter().map(|c| &c.vectors).collect::<Vec<_>>());
         drop(again);
         let _ = fs::remove_dir_all(&root);
     }

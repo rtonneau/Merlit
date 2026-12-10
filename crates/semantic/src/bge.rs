@@ -62,7 +62,7 @@ impl Bge {
     /// [`Bge::load`] with an explicit HF cache and, for tests, a Hub endpoint (default
     /// `https://huggingface.co`).
     pub fn load_with(cache: Cache, endpoint: Option<&str>) -> Result<Bge> {
-        let paths = locate(&cache, endpoint)?;
+        let paths = locate(&cache, endpoint, MODEL_ID, REVISION, &FILES)?;
         Bge::from_files(&paths[0], &paths[1], &paths[2])
     }
 
@@ -162,20 +162,21 @@ fn read(path: &Path) -> Result<Vec<u8>> {
     fs::read(path).map_err(|e| Error::embed(format!("{MODEL_ID}: reading {}: {e}", path.display())))
 }
 
-/// The folder of the pinned snapshot in an HF cache.
-fn snapshot_dir(cache: &Cache) -> PathBuf {
+/// The folder of a pinned snapshot in an HF cache.
+fn snapshot_dir(cache: &Cache, model_id: &str, revision: &str) -> PathBuf {
     cache
         .path()
-        .join(Repo::new(MODEL_ID.to_string(), RepoType::Model).folder_name())
+        .join(Repo::new(model_id.to_string(), RepoType::Model).folder_name())
         .join("snapshots")
-        .join(REVISION)
+        .join(revision)
 }
 
-/// The paths of [`FILES`] in the pinned snapshot, downloading what the cache lacks.
-fn locate(cache: &Cache, endpoint: Option<&str>) -> Result<Vec<PathBuf>> {
-    let dir = snapshot_dir(cache);
-    if FILES.iter().all(|f| dir.join(f).is_file()) {
-        return Ok(FILES.iter().map(|f| dir.join(f)).collect());
+/// The paths of `files` in the pinned snapshot of `model_id`, downloading what the cache lacks.
+/// Shared with the cross-encoder ([`crate::rerank`]).
+pub(crate) fn locate(cache: &Cache, endpoint: Option<&str>, model_id: &str, revision: &str, files: &[&str]) -> Result<Vec<PathBuf>> {
+    let dir = snapshot_dir(cache, model_id, revision);
+    if files.iter().all(|f| dir.join(f).is_file()) {
+        return Ok(files.iter().map(|f| dir.join(f)).collect());
     }
     let mut builder = ApiBuilder::from_cache(cache.clone()).with_progress(false);
     if let Some(endpoint) = endpoint {
@@ -183,22 +184,13 @@ fn locate(cache: &Cache, endpoint: Option<&str>) -> Result<Vec<PathBuf>> {
     }
     let download = |e: &dyn std::fmt::Display| {
         Error::embed(format!(
-            "the model {MODEL_ID} (revision {REVISION}) is not in the Hugging Face cache {} and \
-             could not be downloaded ({e}); connect to the network once, or copy the model folder \
-             from another machine's cache",
+            "the model {model_id} (revision {revision}) is not in the Hugging Face cache {} and              could not be downloaded ({e}); connect to the network once, or copy the model folder              from another machine's cache",
             cache.path().display()
         ))
     };
     let api = builder.build().map_err(|e| download(&e))?;
-    let repo = api.repo(Repo::with_revision(
-        MODEL_ID.to_string(),
-        RepoType::Model,
-        REVISION.to_string(),
-    ));
-    FILES
-        .iter()
-        .map(|f| repo.get(f).map_err(|e| download(&e)))
-        .collect()
+    let repo = api.repo(Repo::with_revision(model_id.to_string(), RepoType::Model, revision.to_string()));
+    files.iter().map(|f| repo.get(f).map_err(|e| download(&e))).collect()
 }
 
 #[cfg(test)]

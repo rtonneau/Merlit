@@ -13,6 +13,7 @@ test('the requests carry the query, the mode and the limit, encoded', () => {
 const result: SemanticResult = {
   query: 'q',
   hybrid: true,
+  reranked: false,
   papers: [
     {
       key: 'A_2020',
@@ -43,7 +44,7 @@ test('results are grouped by paper with at most 3 passages, page, source and sim
   });
   assert.equal(rows[1]?.card, null);
   assert.deepEqual(rows[1]?.passages, []);
-  assert.deepEqual(groupResults({ query: 'q', hybrid: false, papers: [] }), []);
+  assert.deepEqual(groupResults({ query: 'q', hybrid: false, reranked: false, papers: [] }), []);
 });
 
 test('related papers show the similarity to 2 decimals', () => {

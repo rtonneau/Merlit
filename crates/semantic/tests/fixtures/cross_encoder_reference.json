@@ -1,0 +1,43 @@
+{
+ "model": "cross-encoder/ms-marco-MiniLM-L-6-v2",
+ "revision": "233902d25c440f23af6f7d6e94d2946bac0bee0a",
+ "note": "raw logit (num_labels 1, Identity activation), pairs truncated at 256 word-pieces; word_pieces = length of the pair before the cut",
+ "pairs": [
+  {
+   "query": "how does ultra-high dose rate change the hydrogen peroxide yield",
+   "text": "At ultra-high dose rates the hydroxyl radicals recombine inside the track, which raises the yield of hydrogen peroxide.",
+   "word_pieces": 43,
+   "score": 8.200590133666992
+  },
+  {
+   "query": "how does ultra-high dose rate change the hydrogen peroxide yield",
+   "text": "The pulse length was one microsecond and the repetition frequency of the electron beam was 100 Hz.",
+   "word_pieces": 37,
+   "score": -11.324413299560547
+  },
+  {
+   "query": "defluorination of perfluorooctanoic acid by hydrated electrons",
+   "text": "Hydrated electrons e⁻ₐq attack the C–F bonds of PFOA: défluoration reached 85 % after 30 kGy (k = 1.7 × 10⁹ M⁻¹ s⁻¹).",
+   "word_pieces": 65,
+   "score": 3.320007085800171
+  },
+  {
+   "query": "what is the capital of France",
+   "text": "Oxygen depletion in irradiated water protects normal tissue.",
+   "word_pieces": 22,
+   "score": -11.113912582397461
+  },
+  {
+   "query": "hydrogen peroxide yield under ultra-high dose rate irradiation",
+   "text": "Water radiolysis under ultra-high dose rate irradiation changes the radical recombination kinetics and the yield of hydrogen peroxide, because the hydroxyl radicals react within the track before diffusing. Water radiolysis under ultra-high dose rate irradiation changes the radical recombination kinetics and the yield of hydrogen peroxide, because the hydroxyl radicals react within the track before diffusing. Water radiolysis under ultra-high dose rate irradiation changes the radical recombination kinetics and the yield of hydrogen peroxide, because the hydroxyl radicals react within the track before diffusing. Water radiolysis under ultra-high dose rate irradiation changes the radical recombination kinetics and the yield of hydrogen peroxide, because the hydroxyl radicals react within the track before diffusing. Water radiolysis under ultra-high dose rate irradiation changes the radical recombination kinetics and the yield of hydrogen peroxide, because the hydroxyl radicals react within the track before diffusing. Water radiolysis under ultra-high dose rate irradiation changes the radical recombination kinetics and the yield of hydrogen peroxide, because the hydroxyl radicals react within the track before diffusing. Water radiolysis under ultra-high dose rate irradiation changes the radical recombination kinetics and the yield of hydrogen peroxide, because the hydroxyl radicals react within the track before diffusing. Water radiolysis under ultra-high dose rate irradiation changes the radical recombination kinetics and the yield of hydrogen peroxide, because the hydroxyl radicals react within the track before diffusing. Water radiolysis under ultra-high dose rate irradiation changes the radical recombination kinetics and the yield of hydrogen peroxide, because the hydroxyl radicals react within the track before diffusing.",
+   "word_pieces": 412,
+   "score": 9.499093055725098
+  },
+  {
+   "query": "hydrogen peroxide yield under ultra-high dose rate irradiation",
+   "text": "Water radiolysis under ultra-high dose rate irradiation changes the radical recombination kinetics and the yield of hydrogen peroxide, because the hydroxyl radicals react within the track before diffusing. Water radiolysis under ultra-high dose rate irradiation changes the radical recombination kinetics and the yield of hydrogen peroxide, because the hydroxyl radicals react within the track before diffusing. Water radiolysis under ultra-high dose rate irradiation changes the radical recombination kinetics and the yield of hydrogen peroxide, because the hydroxyl radicals react within the track before diffusing. Water radiolysis under ultra-high dose rate irradiation changes the radical recombination kinetics and the yield of hydrogen peroxide, because the hydroxyl radicals react within the track before diffusing. Water radiolysis under ultra-high dose rate irradiation changes the radical recombination kinetics and the yield of hydrogen peroxide, because the hydroxyl radicals react within the track before diffusing. Water radiolysis under ultra-high dose rate irradiation changes the radical recombination kinetics and the yield of hydrogen peroxide, because the hydroxyl radicals react within the track before diffusing. Water radiolysis under ultra-high dose rate irradiation changes the radical recombination kinetics and the yield of hydrogen peroxide, because the hydroxyl radicals react within the track before diffusing. Water radiolysis under ultra-high dose rate irradiation changes the radical recombination kinetics and the yield of hydrogen peroxide, because the hydroxyl radicals react within the track before diffusing. Water radiolysis under ultra-high dose rate irradiation changes the radical recombination kinetics and the yield of hydrogen peroxide, because the hydroxyl radicals react within the track before diffusing. Water radiolysis under ultra-high dose rate irradiation changes the radical recombination kinetics and the yield of hydrogen peroxide, because the hydroxyl radicals react within the track before diffusing. Water radiolysis under ultra-high dose rate irradiation changes the radical recombination kinetics and the yield of hydrogen peroxide, because the hydroxyl radicals react within the track before diffusing. Water radiolysis under ultra-high dose rate irradiation changes the radical recombination kinetics and the yield of hydrogen peroxide, because the hydroxyl radicals react within the track before diffusing. Water radiolysis under ultra-high dose rate irradiation changes the radical recombination kinetics and the yield of hydrogen peroxide, because the hydroxyl radicals react within the track before diffusing. Water radiolysis under ultra-high dose rate irradiation changes the radical recombination kinetics and the yield of hydrogen peroxide, because the hydroxyl radicals react within the track before diffusing. Water radiolysis under ultra-high dose rate irradiation changes the radical recombination kinetics and the yield of hydrogen peroxide, because the hydroxyl radicals react within the track before diffusing. Water radiolysis under ultra-high dose rate irradiation changes the radical recombination kinetics and the yield of hydrogen peroxide, because the hydroxyl radicals react within the track before diffusing. Water radiolysis under ultra-high dose rate irradiation changes the radical recombination kinetics and the yield of hydrogen peroxide, because the hydroxyl radicals react within the track before diffusing. Water radiolysis under ultra-high dose rate irradiation changes the radical recombination kinetics and the yield of hydrogen peroxide, because the hydroxyl radicals react within the track before diffusing. Water radiolysis under ultra-high dose rate irradiation changes the radical recombination kinetics and the yield of hydrogen peroxide, because the hydroxyl radicals react within the track before diffusing. Water radiolysis under ultra-high dose rate irradiation changes the radical recombination kinetics and the yield of hydrogen peroxide, because the hydroxyl radicals react within the track before diffusing. Water radiolysis under ultra-high dose rate irradiation changes the radical recombination kinetics and the yield of hydrogen peroxide, because the hydroxyl radicals react within the track before diffusing. Water radiolysis under ultra-high dose rate irradiation changes the radical recombination kinetics and the yield of hydrogen peroxide, because the hydroxyl radicals react within the track before diffusing. Water radiolysis under ultra-high dose rate irradiation changes the radical recombination kinetics and the yield of hydrogen peroxide, because the hydroxyl radicals react within the track before diffusing. Water radiolysis under ultra-high dose rate irradiation changes the radical recombination kinetics and the yield of hydrogen peroxide, because the hydroxyl radicals react within the track before diffusing.",
+   "word_pieces": 1072,
+   "score": 9.499093055725098
+  }
+ ]
+}

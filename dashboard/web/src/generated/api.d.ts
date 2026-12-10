@@ -296,6 +296,11 @@ export interface PassageHit {
      * Cosine similarity to the query.
      */
     similarity: number;
+    /**
+     * The reranker's score of this Passage (a raw logit: only comparable within one search);
+     * absent when the search was not reranked or this Passage was not among its candidates.
+     */
+    rerank_score?: number;
     text: string;
 }
 
@@ -307,9 +312,16 @@ export interface PaperHit {
     folder: string;
     title: string;
     /**
-     * The RRF score (higher is better).
+     * The RRF score of the search before reranking (higher is better). A reranked search is
+     * ordered by the blend of this rank and the rank by `rerank_score`, the papers with no
+     * `rerank_score` following in the order of this score.
      */
     score: number;
+    /**
+     * The best reranker score among this paper's candidate texts (its best Passages and card
+     * text); absent when the search was not reranked or none of its texts was a candidate.
+     */
+    rerank_score?: number;
     /**
      * The paper's card score for the query (0.7 times the head Card vector's similarity plus 0.3
      * times the best finding Card vector's; the head's alone for a card without findings); null
@@ -328,6 +340,10 @@ export interface SemanticResult {
      * True when the BM25 term ranking took part.
      */
     hybrid: boolean;
+    /**
+     * True when a reranker reordered the candidates.
+     */
+    reranked: boolean;
     papers: PaperHit[];
 }
 
