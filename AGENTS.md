@@ -133,7 +133,11 @@ Read in this order, stopping when the question is answered:
    its head vector's similarity plus 0.3 times its best finding's;
    one per ~200-word window of each page) live in the gitignored Vector cache `.scratch/cache/semantic/vectors.sqlite`,
    refreshed incrementally before each query; the first build of a machine is
-   `literarthur embed` (about 10 minutes on CPU). Design: `.work/adr/0011-*.md`, `0012-*.md`.
+   `literarthur embed` (about 10 minutes on CPU). The top 30 papers are then reordered by a cross-encoder
+   (`cross-encoder/ms-marco-MiniLM-L-6-v2`, fused with the earlier order by reciprocal rank fusion): on by default,
+   about 2.5 s per query on CPU against about 40 ms without; `--no-rerank` (MCP: `rerank: false`) turns it off,
+   `related` is never reranked. `literarthur semantic-eval [--hybrid] [--json]` scores both orders on
+   `eval/semantic-questions.yaml` (29 questions: recall@5, recall@10, MRR). Design: `.work/adr/0011-*.md`, `0012-*.md`, `0013-*.md`.
 4. The PDF, only to verify an OCR-garbled equation, table or figure value. It is in
    the PDF store, at the same relative path: `<pdf_store>/papers/<folder>/not_to_use/<stem>.pdf`.
    `literarthur page <Key> <page> [--png]` prints that path and the PDF page

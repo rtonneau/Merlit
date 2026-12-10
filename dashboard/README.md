@@ -294,14 +294,17 @@ new or removed file without a restart. The index is the Core crate's (`crates/co
 ## Semantic view
 
 The Semantic view (desktop only; the Mobile Dashboard has no model) searches by meaning:
-a query box, a Semantic/Hybrid switch, results grouped by paper with their best passages
+a query box, a Semantic/Hybrid switch, a Rerank toggle (on by default), results grouped by paper with their best passages
 (a passage opens the paper at its page), and a Related-papers lookup. The server loads
 `BAAI/bge-small-en-v1.5` (candle) on the first request and refreshes the
 Vector cache (`.scratch/cache/semantic/vectors.sqlite`, gitignored, ADR 0011) after the file
 watcher sees a card or `.lite.md` change. A machine with no vectors yet is refused with a
 pointer to `literarthur embed` (the first build takes about 10 minutes).
+Reranking reorders the top 30 papers with the cross-encoder `cross-encoder/ms-marco-MiniLM-L-6-v2`
+(about 2.5 s per query on CPU, against about 40 ms without); Related papers is never reranked.
+`literarthur semantic-eval [--hybrid] [--json]` scores the ranking on `eval/semantic-questions.yaml` (ADR 0013).
 
-- `GET /api/semantic?q=<text>&hybrid=0|1&limit=<n>` (default 10, 1–50): papers ranked by
+- `GET /api/semantic?q=<text>&hybrid=0|1&rerank=0|1&limit=<n>` (default 10, 1–50; `rerank` defaults to 1): papers ranked by
   reciprocal rank fusion of card-vector, best-passage and (hybrid) BM25 term rankings, each
   with up to 3 passages (`source`, `page`, `similarity`, `text`).
 - `GET /api/related?key=<Key>&limit=<n>`: the nearest papers by card vector.
