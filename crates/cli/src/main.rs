@@ -340,7 +340,8 @@ fn run_tasks(root: &std::path::Path, action: &TasksCommand) -> u8 {
         TasksCommand::Run { claude, .. } => claude.clone(),
         _ => "claude".into(),
     };
-    let mut system = tasks::System { exe, claude };
+    let digiplot_exe = literarthur_cli::settings::load(root, &literarthur_cli::settings::machine_name()).ok().and_then(|s| s.digiplot_exe());
+    let mut system = tasks::System { exe, claude, digiplot_exe };
     let result: Result<u8, Refusal> = match action {
         TasksCommand::List => Ok(tasks::list(root, out)),
         TasksCommand::Generate { issues, issue } => tasks::generate::generate(root, *issues, issue.as_deref(), &mut system, out, &mut std::io::stderr().lock()),
@@ -445,11 +446,14 @@ enum FiguresCommand {
         #[arg(long)]
         screened: bool,
     },
-    /// Create queued tasks: with --tag, one per paper whose figures were not screened yet
+    /// Create queued tasks: with --tag, one per paper whose figures were not screened yet; with --digitise, one per paper with tagged figures that have no Digitisation
     Tasks {
         /// Tag the figures of each such paper
-        #[arg(long, required = true)]
+        #[arg(long, required_unless_present = "digitise", conflicts_with = "digitise")]
         tag: bool,
+        /// Digitise the tagged figures (and panels) of each such paper with digiplot
+        #[arg(long)]
+        digitise: bool,
         /// Only this paper (card key or folder); repeatable
         #[arg(long, value_name = "KEY")]
         paper: Vec<String>,
@@ -1040,8 +1044,14 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             };
             print!("{}", figures::tag(&root, &settings::machine_name(), &args)?);
         }
-        Command::Figures { action: FiguresCommand::Tasks { paper, .. } } => {
-            literarthur_cli::tasks::generate::figures_tag(&root, paper, &mut std::io::stdout().lock()).map_err(|f| format!("{f:?}"))?;
+        Command::Figures { action: FiguresCommand::Tasks { paper, digitise, .. } } => {
+            let out = &mut std::io::stdout().lock();
+            let made = if *digitise {
+                literarthur_cli::tasks::generate::figures_digitise(&root, paper, out)
+            } else {
+                literarthur_cli::tasks::generate::figures_tag(&root, paper, out)
+            };
+            made.map_err(|f| format!("{f:?}"))?;
         }
         Command::Figures { action: FiguresCommand::Prepare { paper, ids } } => {
             let prepared = figures::prepare(&root, &settings::machine_name(), paper, ids)?;

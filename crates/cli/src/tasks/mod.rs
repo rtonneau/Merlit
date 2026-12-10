@@ -91,8 +91,19 @@ pub trait Hooks {
     /// Run one task's agent in `cwd`: (exit code, tail of its output). `issue_day`: the date of the
     /// issues it files.
     fn run_agent(&mut self, task: &Task, cwd: &Path, timeout: u64, log: &Path, budget: f64, issue_day: &str) -> Result<(i32, String), Fault> {
-        let command = literarthur_core::tasks::agent_command(task, self.claude(), budget, issue_day);
+        let mcp = log.with_file_name(format!("{}.mcp.json", task.name));
+        let command = match agent_command(task, self.claude(), budget, issue_day, self.digiplot_exe().as_deref(), &mcp) {
+            Ok(command) => command,
+            // the task fails, the batch goes on
+            Err(why) => return Ok((1, why)),
+        };
         proc::run_agent(&command, &task.body, cwd, timeout, log, self.exe())
+    }
+
+    /// digiplot's desktop executable (the `digiplot_exe` machine setting): a digitising task starts
+    /// `digiplot-mcp` from the same folder.
+    fn digiplot_exe(&self) -> Option<PathBuf> {
+        None
     }
 
     /// The errors `literarthur check` finds under `root` (the check the pre-commit hook runs).
@@ -121,6 +132,7 @@ pub trait Hooks {
 pub struct System {
     pub exe: PathBuf,
     pub claude: String,
+    pub digiplot_exe: Option<PathBuf>,
 }
 
 impl Hooks for System {
@@ -131,6 +143,37 @@ impl Hooks for System {
     fn claude(&self) -> &str {
         &self.claude
     }
+
+    fn digiplot_exe(&self) -> Option<PathBuf> {
+        self.digiplot_exe.clone()
+    }
+}
+
+/// The `digiplot-mcp` program beside `digiplot_exe`.
+pub fn digiplot_mcp_exe(digiplot_exe: Option<&Path>) -> Result<PathBuf, String> {
+    let exe = digiplot_exe.ok_or("digiplot_exe is not set in the machine settings (env/<MACHINE>/settings.toml): a digitising task starts digiplot-mcp from its folder")?;
+    let mcp = exe.with_file_name(if cfg!(windows) { "digiplot-mcp.exe" } else { "digiplot-mcp" });
+    if mcp.is_file() {
+        Ok(mcp)
+    } else {
+        Err(format!("{} is not a file: digiplot-mcp must sit beside digiplot_exe ({})", mcp.display(), exe.display()))
+    }
+}
+
+/// The `claude -p` command of a task. A digitising task also gets `--mcp-config` naming digiplot's
+/// MCP server (the batch agent runs with `--strict-mcp-config`, so it sees none of the user's), written to `mcp_config`.
+pub fn agent_command(task: &Task, claude: &str, budget: f64, issue_day: &str, digiplot_exe: Option<&Path>, mcp_config: &Path) -> Result<Vec<String>, String> {
+    use literarthur_core::tasks as core;
+    let command = core::agent_command(task, claude, budget, issue_day);
+    if !core::digitises(task) {
+        return Ok(command);
+    }
+    let mcp = digiplot_mcp_exe(digiplot_exe)?;
+    if let Some(dir) = mcp_config.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(mcp_config, core::digiplot_mcp_config(&mcp.to_string_lossy())).map_err(|e| format!("cannot write {}: {e}", mcp_config.display()))?;
+    Ok(core::with_mcp_config(command, &mcp_config.to_string_lossy()))
 }
 
 /// The `*.md` files of the folder `dir` as Python's `sorted(dir.glob("*.md"))` lists them (on

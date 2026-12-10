@@ -862,6 +862,22 @@ pub fn set_digitisation(list: &mut FigureList, id: &str, block: Digitisation) ->
     Ok(old)
 }
 
+/// The figures (and panels) of `list` that have no Digitisation: one (figure, panel) per figure
+/// without panels that has no block, per panel with no block of that panel.
+pub fn undigitised(list: &FigureList) -> Vec<(&Figure, Option<&str>)> {
+    let mut out = Vec::new();
+    for f in &list.figures {
+        if f.panels.is_empty() {
+            if f.digitised.is_empty() {
+                out.push((f, None));
+            }
+        } else {
+            out.extend(f.panels.iter().filter(|p| !f.digitised.iter().any(|b| b.panel.as_deref() == Some(p.as_str()))).map(|p| (f, Some(p.as_str()))));
+        }
+    }
+    out
+}
+
 /// What stands in the way of dropping the records of `old` (a re-import replaces them): a message
 /// for each record that is `verified` in `doc` or that a page cites (`cited` maps a record ID to
 /// the pages that cite it), and one when the block itself is verified. Empty when nothing does.
@@ -1368,5 +1384,18 @@ figures:
         let found = lite_images(text, false);
         assert_eq!(found.iter().map(|i| (i.id.as_str(), i.page, i.caption.as_deref())).collect::<Vec<_>>(),
             [("img-0.jpeg", 1, Some("Fig. 1. After.")), ("img-1.jpeg", 3, Some("Figure 2. Before.")), ("img-2.jpeg", 3, None)]);
+    }
+
+    #[test]
+    fn undigitised_lists_the_figures_and_panels_with_no_block() {
+        // FULL: img-3 has panels a (digitised) and b (not); si-img-0 has no panels and no block
+        let list = load(FULL, Some("Test_2099")).unwrap();
+        let ids = |l: &FigureList| undigitised(l).into_iter().map(|(f, p)| (f.id.clone(), p.map(str::to_string))).collect::<Vec<_>>();
+        assert_eq!(ids(&list), [("img-3.jpeg".to_string(), Some("b".to_string())), ("si-img-0.jpeg".to_string(), None)]);
+        let mut all = list.clone();
+        let block = all.figures[0].digitised[0].clone();
+        all.figures[0].digitised.push(Digitisation { panel: Some("b".into()), ..block.clone() });
+        all.figures[1].digitised.push(block);
+        assert!(undigitised(&all).is_empty());
     }
 }

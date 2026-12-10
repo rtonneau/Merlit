@@ -401,6 +401,10 @@ fn cli(root: &Path, args: &[&str], hooks: &mut dyn Hooks) -> (u8, String, String
             let papers: Vec<String> = rest.iter().enumerate().filter(|(i, _)| *i > 0 && rest[i - 1] == "--paper").map(|(_, p)| p.clone()).collect();
             generate::figures_tag(root, &papers, &mut out).map(|()| 0).map_err(Refusal::from)
         }
+        "figures-digitise" => {
+            let papers: Vec<String> = rest.iter().enumerate().filter(|(i, _)| *i > 0 && rest[i - 1] == "--paper").map(|(_, p)| p.clone()).collect();
+            generate::figures_digitise(root, &papers, &mut out).map(|()| 0).map_err(Refusal::from)
+        }
         other => panic!("no verb {other}"),
     };
     let code = tasks::finish(result, &mut out, &mut err);
@@ -2794,4 +2798,148 @@ fn figures_tag_makes_one_task_per_unscreened_paper_and_never_overwrites() {
     assert_eq!(outcomes(&cli0(&repo, &["figures-tag"]).1)["exists"], [name.clone()]);
     let out = cli0(&repo, &["figures-tag", "--paper", "Testauthor_2099", "--paper", "Nobody_1"]).1;
     assert!(out.contains("skipped Nobody_1") && outcomes(&out)["exists"] == [name.clone()], "{out}");
+}
+
+// ---- figures tasks --digitise: one task per paper with tagged figures not digitised yet ------------
+
+const FIGURES_BLOCK: &str = "    digitised:\n      - export: \"fig-3.json\"\n        overlay: \"fig-3.overlay.png\"\n        figure_json: \"fig-3.figure.json\"\n        image: \"fig-3.png\"\n        method: manual\n        by: \"rtonneau\"\n        tool: \"digiplot 1.0.0\"\n        date: 2026-12-10\n        x: {quantity: \"dose\", unit: \"Gy\"}\n        y: {quantity: \"g\", unit: \"u\"}\n        records: []\n";
+
+fn figures_yaml(entries: &[(&str, &str, bool)]) -> String {
+    let mut out = String::from("schema_version: 1\nfigures:\n");
+    for (id, name, digitised) in entries {
+        out.push_str(&format!("  - id: \"{id}\"\n    page: 2\n    name: \"{name}\"\n    kind: line\n    hint: gvalue\n"));
+        if *digitised {
+            out.push_str(FIGURES_BLOCK);
+        }
+    }
+    out
+}
+
+#[test]
+fn figures_digitise_makes_one_task_per_paper_with_undigitised_figures_and_never_overwrites() {
+    let repo = repo();
+    add_second_paper(&repo, false);
+    // PAPER: one figure digitised, one not, one with panels (a digitised, b not); SECOND: all digitised
+    let mut first = figures_yaml(&[("img-0.jpeg", "Fig. 1", true), ("img-1.jpeg", "Fig. 2", false)]);
+    first.push_str("  - id: \"img-2.jpeg\"\n    page: 2\n    name: \"Fig. 3\"\n    kind: scatter\n    panels: [\"a\", \"b\"]\n    hint: none\n");
+    first.push_str(&FIGURES_BLOCK.replace("      - export", "      - panel: \"a\"\n        export"));
+    write(&repo, &format!("papers/{PAPER}/figures.yaml"), &first);
+    write(&repo, &format!("papers/{SECOND}/figures.yaml"), &figures_yaml(&[("img-0.jpeg", "Fig. 1", true)]));
+    let (rc, out) = cli0(&repo, &["figures-digitise"]);
+    let name = literarthur_core::tasks::figures_digitise_task_name(PAPER);
+    assert!(rc == 0 && outcomes(&out)["created"] == [name.clone()], "{out}");
+    assert_eq!(listing(&repo).len(), 3, "a, b and the new task");
+    let (fm, body) = task_fields(&repo, &name);
+    let want = fields(&[
+        ("status", text("queued")),
+        ("paper", text(PAPER)),
+        (
+            "allowed",
+            list(&[&format!("{GEN_PAPER}/figures.yaml"), &format!("{GEN_PAPER}/records.yaml"), &format!("{GEN_PAPER}/digitised/*"), "records.sql", "records.sqlite"]),
+        ),
+        ("done", list(&["literarthur check"])),
+        ("ocr_pages", text("0")),
+    ]);
+    assert_eq!(fm, want);
+    // the body names the figures still to digitise, not the digitised one, and the steps
+    assert!(body.contains("`img-1.jpeg`: Fig. 2") && body.contains("`img-2.jpeg` panel b") && !body.contains("img-0.jpeg") && !body.contains("panel a"), "{body}");
+    for step in [
+        "literarthur figures prepare",
+        "open_project",
+        "detect_axes",
+        "set_calibration",
+        "image_colours",
+        "add_dataset",
+        "auto_trace",
+        "add_points",
+        "set_metadata",
+        "pass",
+        "--method auto --by agent",
+        "Never set `verified`",
+        "literarthur issue file",
+    ] {
+        assert!(body.contains(step), "{step}: {body}");
+    }
+    assert!(task_file_errors(&repo).is_empty());
+    // the task may run prepare, import, issue filing and the digiplot tools, and write its files; not tag
+    let task = task_of(&repo, &name);
+    assert!(literarthur_core::tasks::digitises(&task));
+    let rules = allowed_tools(&task);
+    for rule in [
+        format!("Bash(literarthur figures prepare {PAPER})"),
+        format!("Bash(literarthur figures prepare {PAPER} *)"),
+        format!("Bash(literarthur figures import {PAPER} *)"),
+        "Bash(literarthur issue file *)".to_string(),
+        "mcp__digiplot__*".to_string(),
+        format!("Edit({GEN_PAPER}/digitised/*)"),
+    ] {
+        assert!(rules.contains(&rule), "{rule}");
+    }
+    assert!(!rules.iter().any(|r| r.contains("figures tag")));
+    assert!(!literarthur_core::tasks::digitises(&first_task(&repo)));
+    // a rerun, and a named paper, make nothing new; an unknown name is reported; a paper with no figures.yaml has no task
+    assert_eq!(outcomes(&cli0(&repo, &["figures-digitise"]).1)["exists"], [name.clone()]);
+    let out = cli0(&repo, &["figures-digitise", "--paper", "Testauthor_2099", "--paper", "Second_2099", "--paper", "Nobody_1"]).1;
+    assert!(out.contains("skipped Nobody_1") && outcomes(&out)["exists"] == [name.clone()] && outcomes(&out)["created"].is_empty(), "{out}");
+    // the task file is never rewritten
+    let before = read(&repo.join("tasks").join(format!("{name}.md")));
+    write(&repo, &format!("papers/{PAPER}/figures.yaml"), &figures_yaml(&[("img-5.jpeg", "Fig. 9", false)]));
+    cli0(&repo, &["figures-digitise"]);
+    assert_eq!(read(&repo.join("tasks").join(format!("{name}.md"))), before);
+}
+
+#[test]
+fn figures_digitise_skips_a_paper_with_an_invalid_figures_yaml() {
+    let repo = repo();
+    write(&repo, &format!("papers/{PAPER}/figures.yaml"), "schema_version: 1\nfigures: nonsense\n");
+    let (rc, out) = cli0(&repo, &["figures-digitise"]);
+    assert!(rc == 0 && out.contains("figures.yaml is invalid") && outcomes(&out)["created"].is_empty(), "{out}");
+}
+
+// ---- the digiplot MCP route of a digitising task ----------------------------------------------------
+
+/// A digitising task and a folder holding a fake `digiplot` and `digiplot-mcp`.
+fn digitise_setup() -> (Repo, Task, Temp, PathBuf) {
+    let repo = repo();
+    write(&repo, &format!("papers/{PAPER}/figures.yaml"), &figures_yaml(&[("img-1.jpeg", "Fig. 2", false)]));
+    cli0(&repo, &["figures-digitise"]);
+    let task = task_of(&repo, &literarthur_core::tasks::figures_digitise_task_name(PAPER));
+    let bin = Temp::new("digiplot-bin");
+    let exe = bin.0.join(if cfg!(windows) { "digiplot.exe" } else { "digiplot" });
+    std::fs::write(&exe, "").unwrap();
+    (repo, task, bin, exe)
+}
+
+#[test]
+fn a_digitising_task_gets_an_explicit_mcp_config_naming_digiplot_mcp() {
+    let (_repo, task, bin, exe) = digitise_setup();
+    let mcp = bin.0.join(if cfg!(windows) { "digiplot-mcp.exe" } else { "digiplot-mcp" });
+    std::fs::write(&mcp, "").unwrap();
+    let file = bin.0.join("logs").join("t.mcp.json");
+    let cmd = tasks::agent_command(&task, "claude", 2.0, DATE, Some(&exe), &file).unwrap();
+    let at = cmd.iter().position(|a| a == "--mcp-config").unwrap();
+    assert_eq!(cmd[at - 1], "--strict-mcp-config"); // only this config: the user's servers stay out
+    assert_eq!(cmd[at + 1], file.to_string_lossy());
+    assert!(cmd.iter().any(|a| a.split(',').any(|r| r == "mcp__digiplot__*")));
+    let config: serde_json::Value = serde_json::from_str(&read(&file)).unwrap();
+    assert_eq!(config, serde_json::json!({"mcpServers": {"digiplot": {"command": mcp.to_string_lossy(), "args": []}}}));
+    // a task that does not digitise has no MCP config and writes no file
+    let plain = first_task(&repo());
+    let other = bin.0.join("other.mcp.json");
+    assert!(!tasks::agent_command(&plain, "claude", 2.0, DATE, Some(&exe), &other).unwrap().contains(&"--mcp-config".to_string()) && !other.exists());
+}
+
+#[test]
+fn a_digitising_task_without_digiplot_mcp_cannot_start_and_the_batch_goes_on() {
+    let (repo, task, bin, exe) = digitise_setup();
+    let file = bin.0.join("t.mcp.json");
+    let unset = tasks::agent_command(&task, "claude", 2.0, DATE, None, &file).unwrap_err();
+    assert!(unset.contains("digiplot_exe is not set"), "{unset}");
+    let missing = tasks::agent_command(&task, "claude", 2.0, DATE, Some(&exe), &file).unwrap_err();
+    assert!(missing.contains("digiplot-mcp") && missing.contains("beside digiplot_exe") && !file.exists(), "{missing}");
+    // through the hook: an exit code for the task, not an error for the batch
+    let mut system = tasks::System { exe: PathBuf::from("literarthur"), claude: "claude".into(), digiplot_exe: None };
+    let log = bin.0.join("t.log");
+    let (rc, why) = system.run_agent(&task, &repo, 10, &log, 1.0, DATE).unwrap();
+    assert!(rc == 1 && why.contains("digiplot_exe is not set"), "{rc} {why}");
 }

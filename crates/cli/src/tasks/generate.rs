@@ -396,25 +396,30 @@ fn records_task(root: &Path, known: &mut Known, folder: &str, key: &str, questio
     make_task(root, known, &name, &Fields { paper: folder, allowed: &allowed, done: &done, ocr_pages: 0, web: &[] }, &body)
 }
 
+/// The cards `papers` names (card key or folder; all when empty) as (key, folder); a name with no
+/// paper is reported on `out`.
+fn wanted_cards(root: &Path, papers: &[String], out: &mut dyn Write) -> Result<Vec<(String, String)>, Fault> {
+    let all = cards(root)?;
+    if papers.is_empty() {
+        return Ok(all);
+    }
+    let mut picked = Vec::new();
+    for p in papers {
+        match all.iter().find(|(key, folder)| key == p || folder == p) {
+            Some(card) => picked.push(card.clone()),
+            None => {
+                let _ = writeln!(out, "skipped {p}: no paper {} in {PAPERS_DIR}/", repr_str(p));
+            }
+        }
+    }
+    Ok(picked)
+}
+
 /// `literarthur figures tasks --tag`: one queued task per paper (`papers` names them, else all) whose
 /// figures.yaml has no `screened` date. Never overwrites a task file.
 pub fn figures_tag(root: &Path, papers: &[String], out: &mut dyn Write) -> Result<(), Fault> {
     let mut known = Known { tasks: load_tasks(root).into_iter().map(|(t, _)| t.name).collect(), titles: issue_titles(root)? };
-    let all = cards(root)?;
-    let wanted: Vec<(String, String)> = if papers.is_empty() {
-        all
-    } else {
-        let mut picked = Vec::new();
-        for p in papers {
-            match all.iter().find(|(key, folder)| key == p || folder == p) {
-                Some(card) => picked.push(card.clone()),
-                None => {
-                    let _ = writeln!(out, "skipped {p}: no paper {} in {PAPERS_DIR}/", repr_str(p));
-                }
-            }
-        }
-        picked
-    };
+    let wanted = wanted_cards(root, papers, out)?;
     let mut results = Vec::new();
     for (key, folder) in wanted {
         let name = core::figures_tag_task_name(&folder);
@@ -430,6 +435,44 @@ pub fn figures_tag(root: &Path, papers: &[String], out: &mut dyn Write) -> Resul
         let allowed = core::figures_tag_allowed(&folder);
         let done = ["literarthur check".to_string()];
         let body = core::figures_tag_body(&folder, &key);
+        results.push(make_task(root, &mut known, &name, &Fields { paper: &folder, allowed: &allowed, done: &done, ocr_pages: 0, web: &[] }, &body)?);
+    }
+    let _ = out.write_all(generated_text(&results).as_bytes());
+    Ok(())
+}
+
+/// `literarthur figures tasks --digitise`: one queued task per paper (`papers` names them, else all)
+/// whose figures.yaml has tagged figures or panels with no Digitisation. Never overwrites a task file.
+pub fn figures_digitise(root: &Path, papers: &[String], out: &mut dyn Write) -> Result<(), Fault> {
+    let mut known = Known { tasks: load_tasks(root).into_iter().map(|(t, _)| t.name).collect(), titles: issue_titles(root)? };
+    let wanted = wanted_cards(root, papers, out)?;
+    let mut results = Vec::new();
+    for (key, folder) in wanted {
+        let Ok(text) = std::fs::read_to_string(root.join(PAPERS_DIR).join(&folder).join("figures.yaml")) else {
+            continue; // not tagged: nothing to digitise
+        };
+        let name = core::figures_digitise_task_name(&folder);
+        let list = match literarthur_core::figures::load(&text, Some(&key)) {
+            Ok(list) => list,
+            Err(errors) => {
+                results.push(Generated::skipped(name, format!("{PAPERS_DIR}/{folder}/figures.yaml is invalid ({})", errors.join("; "))));
+                continue;
+            }
+        };
+        let todo: Vec<_> = literarthur_core::figures::undigitised(&list)
+            .into_iter()
+            .map(|(f, panel)| (f.id.clone(), panel.map(String::from), f.name.clone(), f.page, f.kind.clone(), f.hint.clone()))
+            .collect();
+        if todo.is_empty() {
+            continue;
+        }
+        if let Err(e) = check_paper_done(&folder) {
+            results.push(unsafe_folder_issue(root, &mut known, &format!("{PAPERS_DIR}/{folder}"), &e));
+            continue;
+        }
+        let allowed = core::figures_digitise_allowed(&folder);
+        let done = ["literarthur check".to_string()];
+        let body = core::figures_digitise_body(&folder, &key, &name, &todo);
         results.push(make_task(root, &mut known, &name, &Fields { paper: &folder, allowed: &allowed, done: &done, ocr_pages: 0, web: &[] }, &body)?);
     }
     let _ = out.write_all(generated_text(&results).as_bytes());

@@ -48,6 +48,11 @@ pub const BASH_RULES: [&str; 5] = [
     "Bash(literarthur build bib)",
     "Bash(literarthur page *)",
 ];
+/// The MCP server name of digiplot, and the permission rule that allows all its tools (digitising tasks).
+pub const DIGIPLOT_MCP_SERVER: &str = "digiplot";
+pub const DIGIPLOT_MCP_RULE: &str = "mcp__digiplot__*";
+/// The `allowed` glob of a paper's digitised files, below `papers/<folder>/`.
+pub const DIGITISED_GLOB: &str = "digitised/*";
 /// Only for tasks with `ocr_pages` > 0.
 pub const OCR_RULE: &str = "Bash(literarthur ocr *)";
 /// Crossref is reached through `literarthur crossref` (the shared client: Contact e-mail, Metadata
@@ -253,9 +258,15 @@ pub fn allowed_tools(task: &Task) -> Vec<String> {
         rules.push(format!("Bash(literarthur records validate {PAPERS_DIR}/{paper}/records.yaml)"));
     }
     if plain_folder(paper) && allowed.contains(&format!("{PAPERS_DIR}/{paper}/figures.yaml")) {
-        // that one paper's figures: list, tag
-        rules.extend(["list", "tag"].map(|verb| format!("Bash(literarthur figures {verb} {paper} *)")));
+        // that one paper's figures: list and tag, or (a digitising task) list, prepare and import
+        let verbs: &[&str] = if digitises(task) { &["list", "prepare", "import"] } else { &["list", "tag"] };
+        rules.extend(verbs.iter().map(|verb| format!("Bash(literarthur figures {verb} {paper} *)")));
         rules.push(format!("Bash(literarthur figures list {paper})"));
+        if digitises(task) {
+            rules.push(format!("Bash(literarthur figures prepare {paper})"));
+            rules.push(DIGIPLOT_MCP_RULE.into());
+            rules.push("Bash(literarthur issue file *)".into());
+        }
     }
     // Edit(glob) covers every file-writing tool (Write included); a Write(glob) rule is ignored by claude.
     rules.extend(allowed.iter().map(String::as_str).chain([ISSUE_GLOB]).map(|g| format!("Edit({g})")));
@@ -314,6 +325,26 @@ pub fn agent_command(task: &Task, claude: &str, budget: f64, issue_day: &str) ->
     .iter()
     .map(|s| s.to_string())
     .collect()
+}
+
+/// Does the task digitise the figures of its paper? It may write that paper's `digitised/` files.
+pub fn digitises(task: &Task) -> bool {
+    let paper = task.paper();
+    plain_folder(paper) && task.allowed().contains(&format!("{PAPERS_DIR}/{paper}/{DIGITISED_GLOB}"))
+}
+
+/// The `claude` MCP config naming digiplot's MCP server, started with no arguments (Headless mode).
+/// `exe` is the path of `digiplot-mcp`. `claude -p --restricted --strict-mcp-config` sees no MCP
+/// server of the user's configuration, so a digitising task names this one explicitly.
+pub fn digiplot_mcp_config(exe: &str) -> String {
+    serde_json::json!({"mcpServers": {DIGIPLOT_MCP_SERVER: {"command": exe, "args": []}}}).to_string()
+}
+
+/// `command` (from [`agent_command`]) with `--mcp-config <file>` after `--strict-mcp-config`.
+pub fn with_mcp_config(mut command: Vec<String>, file: &str) -> Vec<String> {
+    let at = command.iter().position(|a| a == "--strict-mcp-config").map_or(command.len(), |i| i + 1);
+    command.splice(at..at, ["--mcp-config".to_string(), file.to_string()]);
+    command
 }
 
 /// `re.sub(r'["%\r\n]+', " ", text)`: one plain line, safe through a Windows .cmd shim.
@@ -942,6 +973,48 @@ pub fn figures_tag_body(folder: &str, key: &str) -> String {
          `records.sql` and `records.sqlite`.\n\
          - End with `literarthur figures tag {folder} --screened` (also when no figure was tagged), then run `literarthur check` \
          until it is clean.\n"
+    )
+}
+
+/// The name of the digitising task of a paper folder.
+pub fn figures_digitise_task_name(folder: &str) -> String {
+    format!("digitise-{}-{}", pytext::head(&slugify(folder), 40), short_hash(&["digitise", folder]))
+}
+
+/// The files a digitising task writes: `figures import` rebuilds the records database itself.
+pub fn figures_digitise_allowed(folder: &str) -> Vec<String> {
+    let dir = format!("{PAPERS_DIR}/{folder}");
+    vec![format!("{dir}/figures.yaml"), format!("{dir}/records.yaml"), format!("{dir}/{DIGITISED_GLOB}"), DB_FILES[0].to_string(), DB_FILES[1].to_string()]
+}
+
+/// The body of a digitising task: `figures` are the (image id, panel, figure name, page, kind, hint) to digitise.
+pub fn figures_digitise_body(folder: &str, key: &str, task: &str, figures: &[(String, Option<String>, String, i64, String, String)]) -> String {
+    let list: String = figures
+        .iter()
+        .map(|(id, panel, name, page, kind, hint)| {
+            let panel = panel.as_ref().map_or(String::new(), |p| format!(" panel {p} (`--panel {p}`)"));
+            format!("  - `{id}`{panel}: {name}, PDF page {page}, {kind}, record type hint {hint}\n")
+        })
+        .collect();
+    let project = format!(".scratch/digiplot/{folder}.digiplot");
+    format!(
+        "Digitise the figures of one paper, `{PAPERS_DIR}/{folder}/` (key `{key}`), that have no Digitisation yet:\n\n{list}\n\
+         Follow AGENTS.md, section Records, and digiplot's `docs/mcp.md` (Agent workflow):\n\n\
+         - Run `literarthur figures prepare {folder}`: it builds the Working project `{project}`, one digiplot Figure per \
+         tagged image (per panel) whose slug is the image id (`img-3`, `img-3-a`), its metadata pre-filled.\n\
+         - Use the digiplot MCP tools (server `digiplot`, Headless mode) on that project: `open_project` (the absolute path of \
+         `{project}` under the worktree root), `list_figures`, then for each figure above, passing `figure` (the slug) in every call: \
+         `view`, `detect_axes`, `set_calibration` (tick values read from the axis labels only), `image_colours`, `add_dataset` \
+         per curve, `auto_trace` or `add_points`, `view` again to check the points, `set_metadata`. Every change is saved at once; \
+         do not call `export`.\n\
+         - Name each dataset as its record text: the species (gvalue, amount), the reaction (rate) or the particle (beam). \
+         Set `x_condition`, `x_unit` and `y_unit` in `set_metadata` from the axis labels and the caption (`record_type` is \
+         pre-filled from the hint; correct it when the y axis is another quantity), and a `note` with the read-off uncertainty.\n\
+         - Import each figure: `literarthur figures import {folder} <id> [--panel P] --method auto --by agent`.\n\
+         - Never set `verified` (a human compares the Overlay with the page later) and never edit `figures.yaml` or `records.yaml` \
+         by hand. For a figure you cannot calibrate (unreadable ticks, no axes, a figure that holds no data), do not import it: file an \
+         Issue with `literarthur issue file --paper {folder} --task {task} --title \"...\" --body \"...\"`.\n\
+         - Write only the files this task allows. End with `literarthur check` until it is clean.\n"
     )
 }
 
