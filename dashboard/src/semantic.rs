@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use literarthur_cli::mcp::semantic::COLD_BUILD_MAX_PAPERS;
 use literarthur_semantic::rank::{self, RelatedResult, SemanticResult};
-use literarthur_semantic::{Bm25Index, Cache, DiskSource, Embedder, Error};
+use literarthur_semantic::{Bm25Index, Cache, DiskSource, Embedder, Error, Reranker};
 
 /// How a request failed: the status and the message the handler sends.
 #[derive(Debug, PartialEq)]
@@ -29,12 +29,17 @@ pub enum Failure {
 
 type Factory = Box<dyn Fn() -> Result<Box<dyn Embedder + Send>, String> + Send + Sync>;
 
+type RerankFactory = Box<dyn Fn() -> Result<Box<dyn Reranker + Send>, String> + Send + Sync>;
+
 /// The shared model and the stale flag of the Vector cache.
 pub struct Semantic {
     /// True when the base may have changed since the cache was last refreshed (true at start).
     stale: Arc<AtomicBool>,
     model: Mutex<Option<Box<dyn Embedder + Send>>>,
     factory: Factory,
+    /// The cross-encoder, loaded by the first reranked request and kept (locked before `model`).
+    reranker: Mutex<Option<Box<dyn Reranker + Send>>>,
+    reranker_factory: RerankFactory,
 }
 
 /// The folders of `papers/` that hold a `card.md`.
@@ -52,11 +57,11 @@ impl Semantic {
     /// The stale flag is shared with the search index, whose watcher raises it.
     #[cfg(not(test))]
     pub fn new(stale: Arc<AtomicBool>) -> Semantic {
-        Semantic::with_factory(stale, Box::new(literarthur_cli::semantic::embedder))
+        Semantic::with_factory(stale, Box::new(literarthur_cli::semantic::embedder), Box::new(literarthur_cli::semantic::reranker))
     }
 
-    pub fn with_factory(stale: Arc<AtomicBool>, factory: Factory) -> Semantic {
-        Semantic { stale, model: Mutex::new(None), factory }
+    pub fn with_factory(stale: Arc<AtomicBool>, factory: Factory, reranker_factory: RerankFactory) -> Semantic {
+        Semantic { stale, model: Mutex::new(None), factory, reranker: Mutex::new(None), reranker_factory }
     }
 
     /// Load the model when needed, bring the cache up to date when it is stale, then run `rank`.
@@ -108,16 +113,25 @@ impl Semantic {
     }
 
     /// Semantic search, or Hybrid search (BM25 fused in) when `hybrid`.
-    pub fn search(&self, root: &Path, query: &str, hybrid: bool, limit: usize) -> Result<SemanticResult, Failure> {
+    /// The top candidates are reranked by the cross-encoder when `rerank`, which loads it on first use.
+    pub fn search(&self, root: &Path, query: &str, hybrid: bool, limit: usize, rerank: bool) -> Result<SemanticResult, Failure> {
         if query.trim().is_empty() {
             return Err(Failure::BadRequest("q is required".into()));
         }
+        let mut slot = self.reranker.lock().unwrap_or_else(|e| e.into_inner());
+        if rerank && slot.is_none() {
+            let loaded = (self.reranker_factory)().map_err(|e| {
+                Failure::Unavailable(format!("cannot load the reranking model: {e}. Retry, or search without reranking."))
+            })?;
+            *slot = Some(loaded);
+        }
+        let reranker = if rerank { slot.as_deref().map(|r| r as &dyn Reranker) } else { None };
         self.with_vectors(root, |e, v| {
             if hybrid {
                 let bm25 = Bm25Index::build(&DiskSource::new(root));
-                rank::hybrid_search(v, &bm25, e, query, limit)
+                rank::hybrid_search_with(v, &bm25, e, reranker, query, limit)
             } else {
-                rank::semantic_search(v, e, query, limit)
+                rank::semantic_search_with(v, e, reranker, query, limit)
             }
         })
     }
@@ -159,23 +173,67 @@ mod tests {
     }
 
     fn fake(stale: &Arc<AtomicBool>) -> Semantic {
-        Semantic::with_factory(stale.clone(), Box::new(|| Ok(Box::new(FakeEmbedder::new()))))
+        Semantic::with_factory(
+            stale.clone(),
+            Box::new(|| Ok(Box::new(FakeEmbedder::new()))),
+            Box::new(|| Ok(Box::new(literarthur_semantic::rerank::fake::FakeReranker::new()))),
+        )
     }
 
     #[test]
     fn search_hybrid_and_related_run_with_the_fake_embedder() {
         let root = fixture("run");
         let s = fake(&Arc::new(AtomicBool::new(true)));
-        let r = s.search(&root, "oxygen depletion", false, 5).unwrap();
+        let r = s.search(&root, "oxygen depletion", false, 5, false).unwrap();
         assert!(!r.hybrid);
         assert!(r.papers[0].key.ends_with("_2099") && r.papers[0].key != "C_2099");
-        let h = s.search(&root, "oxygen depletion", true, 5).unwrap();
+        let h = s.search(&root, "oxygen depletion", true, 5, false).unwrap();
         assert!(h.hybrid);
         let rel = s.related(&root, "A_2099", 5).unwrap();
         assert_eq!(rel.key, "A_2099");
         assert_eq!(rel.papers[0].key, "B_2099");
         assert!(rel.papers.iter().all(|p| p.key != "A_2099"));
         assert_eq!(s.related(&root, "Nobody_1", 5), Err(Failure::NotFound("unknown paper key: Nobody_1".into())));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_rerank_flag_reranks_and_loads_the_reranker_lazily() {
+        let root = fixture("rerank");
+        let loads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let l = loads.clone();
+        let s = Semantic::with_factory(
+            Arc::new(AtomicBool::new(true)),
+            Box::new(|| Ok(Box::new(FakeEmbedder::new()))),
+            Box::new(move || {
+                l.fetch_add(1, Ordering::SeqCst);
+                Ok(Box::new(literarthur_semantic::rerank::fake::FakeReranker::new()))
+            }),
+        );
+        let plain = s.search(&root, "oxygen depletion", false, 5, false).unwrap();
+        assert!(!plain.reranked);
+        assert_eq!(loads.load(Ordering::SeqCst), 0, "no reranker without the flag");
+        let r = s.search(&root, "oxygen depletion", false, 5, true).unwrap();
+        assert!(r.reranked && r.papers[0].rerank_score.is_some());
+        let h = s.search(&root, "oxygen depletion", true, 5, true).unwrap();
+        assert!(h.hybrid && h.reranked);
+        assert_eq!(loads.load(Ordering::SeqCst), 1, "loaded once, kept");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_reranker_load_failure_is_unavailable_only_when_reranking() {
+        let root = fixture("rerank-fail");
+        let s = Semantic::with_factory(
+            Arc::new(AtomicBool::new(true)),
+            Box::new(|| Ok(Box::new(FakeEmbedder::new()))),
+            Box::new(|| Err("no network".into())),
+        );
+        match s.search(&root, "oxygen", false, 3, true) {
+            Err(Failure::Unavailable(m)) => assert!(m.contains("no network"), "{m}"),
+            other => panic!("{other:?}"),
+        }
+        assert!(s.search(&root, "oxygen", false, 3, false).is_ok());
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -208,12 +266,13 @@ mod tests {
                     Ok(Box::new(FakeEmbedder::new()))
                 }
             }),
+            Box::new(|| Ok(Box::new(literarthur_semantic::rerank::fake::FakeReranker::new()))),
         );
-        match s.search(&root, "oxygen", false, 3) {
+        match s.search(&root, "oxygen", false, 3, false) {
             Err(Failure::Unavailable(m)) => assert!(m.contains("no network") && m.contains("literarthur embed"), "{m}"),
             other => panic!("{other:?}"),
         }
-        assert!(s.search(&root, "oxygen", false, 3).is_ok());
+        assert!(s.search(&root, "oxygen", false, 3, false).is_ok());
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -225,7 +284,7 @@ mod tests {
         }
         let stale = Arc::new(AtomicBool::new(true));
         let s = fake(&stale);
-        match s.search(&root, "title", false, 3) {
+        match s.search(&root, "title", false, 3, false) {
             Err(Failure::Unavailable(m)) => assert!(m.contains("literarthur embed"), "{m}"),
             other => panic!("{other:?}"),
         }
@@ -237,7 +296,7 @@ mod tests {
     fn an_empty_query_or_key_is_a_bad_request() {
         let root = fixture("empty");
         let s = fake(&Arc::new(AtomicBool::new(true)));
-        assert!(matches!(s.search(&root, "  ", false, 3), Err(Failure::BadRequest(_))));
+        assert!(matches!(s.search(&root, "  ", false, 3, false), Err(Failure::BadRequest(_))));
         assert!(matches!(s.related(&root, "", 3), Err(Failure::BadRequest(_))));
         let _ = std::fs::remove_dir_all(&root);
     }

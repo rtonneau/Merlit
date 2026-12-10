@@ -15,6 +15,7 @@
 
   let query = $state('');
   let hybrid = $state(true);
+  let rerank = $state(true);
   let busy = $state(false);
   let failure = $state('');
   let rows = $state<PaperRow[] | null>(null); // null: nothing searched yet
@@ -44,7 +45,7 @@
     busy = true;
     failure = '';
     try {
-      const d = await get<SemanticResult>(semanticUrl(text, hybrid));
+      const d = await get<SemanticResult>(semanticUrl(text, hybrid, undefined, rerank));
       if (mine !== seq) return;
       rows = groupResults(d);
       searched = text;
@@ -93,6 +94,10 @@
   <label class="inline-flex items-center gap-2 text-sm" title="Hybrid adds the exact-term ranking to the meaning ranking">
     <input type="checkbox" bind:checked={hybrid} />
     {hybrid ? 'Hybrid' : 'Semantic'}
+  </label>
+  <label class="inline-flex items-center gap-2 text-sm" title="A cross-encoder rereads the top candidates and reorders them (about 2.5 s more on CPU)">
+    <input type="checkbox" bind:checked={rerank} />
+    Rerank
   </label>
   <button class="btn" type="submit" disabled={busy || !query.trim()}>Search</button>
 </form>

@@ -89,7 +89,7 @@ pub(super) fn integer(description: &str, minimum: Option<i128>, maximum: Option<
     s
 }
 
-fn boolean(description: &str) -> V {
+pub(super) fn boolean(description: &str) -> V {
     V::obj([("type", V::str("boolean")), ("description", V::str(description))])
 }
 

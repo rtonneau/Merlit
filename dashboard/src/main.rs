@@ -154,6 +154,8 @@ struct SemanticParams {
     q: Option<String>,
     /// `1` or `true`: fuse the BM25 term ranking in (Hybrid search).
     hybrid: Option<String>,
+    /// `0` or `false`: skip the cross-encoder reranking (on by default).
+    rerank: Option<String>,
     limit: Option<usize>,
 }
 
@@ -182,9 +184,10 @@ async fn semantic_search(
 ) -> Response {
     let q = p.q.unwrap_or_default();
     let hybrid = matches!(p.hybrid.as_deref(), Some("1" | "true"));
+    let rerank = !matches!(p.rerank.as_deref(), Some("0" | "false"));
     let limit = p.limit.unwrap_or(SEMANTIC_LIMIT).clamp(1, SEMANTIC_LIMIT_MAX);
     let (root, model) = (st.root.clone(), st.semantic.clone());
-    match tokio::task::spawn_blocking(move || model.search(&root, &q, hybrid, limit)).await {
+    match tokio::task::spawn_blocking(move || model.search(&root, &q, hybrid, limit, rerank)).await {
         Ok(Ok(r)) => dto::sorted(&r).into_response(),
         Ok(Err(f)) => semantic_failure(f),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
@@ -1392,6 +1395,7 @@ fn semantic_of(index: &search::SearchIndex) -> semantic::Semantic {
     return semantic::Semantic::with_factory(
         index.semantic_stale(),
         Box::new(|| Ok(Box::new(literarthur_semantic::fake::FakeEmbedder::new()))),
+        Box::new(|| Ok(Box::new(literarthur_semantic::rerank::fake::FakeReranker::new()))),
     );
     #[cfg(not(test))]
     semantic::Semantic::new(index.semantic_stale())
@@ -1921,10 +1925,15 @@ tags: [flash]
         assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
         let v: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(v["hybrid"], false);
+        assert_eq!(v["reranked"], true, "reranking is on by default");
         assert_eq!(v["query"], "oxygen depletion");
         let papers = v["papers"].as_array().unwrap();
         assert!(!papers.is_empty() && papers.len() <= 2);
         assert!(papers[0]["key"].is_string() && papers[0]["folder"].is_string() && papers[0]["passages"].is_array());
+        let (st, body, _) = call(app.clone(), get("/api/semantic?q=oxygen&rerank=0")).await;
+        assert_eq!(st, StatusCode::OK);
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["reranked"], false);
         let (st, body, _) = call(app.clone(), get("/api/semantic?q=oxygen&hybrid=1")).await;
         assert_eq!(st, StatusCode::OK);
         let v: Value = serde_json::from_slice(&body).unwrap();

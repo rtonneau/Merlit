@@ -8,9 +8,9 @@ export const PASSAGES_MAX = 3;
 /** Most papers asked for. */
 export const LIMIT = 10;
 
-/** `GET /api/semantic` for a query; `hybrid` adds the BM25 term ranking. */
-export function semanticUrl(query: string, hybrid: boolean, limit: number = LIMIT): string {
-  return `/api/semantic?q=${encodeURIComponent(query.trim())}&hybrid=${hybrid ? '1' : '0'}&limit=${String(limit)}`;
+/** `GET /api/semantic` for a query; `hybrid` adds the BM25 term ranking, `rerank` the cross-encoder. */
+export function semanticUrl(query: string, hybrid: boolean, limit: number = LIMIT, rerank = true): string {
+  return `/api/semantic?q=${encodeURIComponent(query.trim())}&hybrid=${hybrid ? '1' : '0'}&rerank=${rerank ? '1' : '0'}&limit=${String(limit)}`;
 }
 
 /** `GET /api/related` for a paper key. */

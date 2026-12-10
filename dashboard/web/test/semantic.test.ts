@@ -5,8 +5,9 @@ import { VIEWS } from '../src/screen/index.js';
 import type { SemanticResult } from '../src/generated/api.js';
 
 test('the requests carry the query, the mode and the limit, encoded', () => {
-  assert.equal(semanticUrl(' e-aq decay & O2 ', true), '/api/semantic?q=e-aq%20decay%20%26%20O2&hybrid=1&limit=10');
-  assert.equal(semanticUrl('x', false, 5), '/api/semantic?q=x&hybrid=0&limit=5');
+  assert.equal(semanticUrl(' e-aq decay & O2 ', true), '/api/semantic?q=e-aq%20decay%20%26%20O2&hybrid=1&rerank=1&limit=10');
+  assert.equal(semanticUrl('x', false, 5), '/api/semantic?q=x&hybrid=0&rerank=1&limit=5');
+  assert.equal(semanticUrl('x', true, 5, false), '/api/semantic?q=x&hybrid=1&rerank=0&limit=5');
   assert.equal(relatedUrl(' Chappuis_2024 '), '/api/related?key=Chappuis_2024&limit=10');
 });
 
