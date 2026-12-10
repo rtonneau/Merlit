@@ -11,7 +11,7 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 use literarthur_cli::apikeys::{self, Keys};
-use literarthur_cli::{authors, build, check, crossref, dedup, digitise, find_root, flatten, hooks, ingest, issue, mcp, net, ocr, openalex, page, records, review, semantic, settings};
+use literarthur_cli::{authors, build, check, crossref, dedup, digitise, figures, find_root, flatten, hooks, ingest, issue, mcp, net, ocr, openalex, page, records, review, semantic, settings};
 
 #[derive(Parser)]
 #[command(name = "literarthur", version = literarthur_cli::VERSION, about = "The LiterArthur knowledge-base tool")]
@@ -126,6 +126,11 @@ enum Command {
     },
     /// Import WebPlotDigitizer curve points (JSON project or CSV export) into a paper's records.yaml as digitised records
     Digitise(DigitiseArgs),
+    /// The digiplot link: a paper's figures as a digiplot Working project
+    Figures {
+        #[command(subcommand)]
+        action: FiguresCommand,
+    },
     /// Check the base: layout, cards, tags, page markers, corrections, records, digitised records, synthesis citations, generated files, authors.toml (exit 1 on an error)
     Check {
         /// Report only the errors of this paper folder (or card key)
@@ -405,6 +410,17 @@ fn run_ingest(root: &std::path::Path, action: &IngestCommand) -> u8 {
         println!("error: {e}");
         1
     })
+}
+
+#[derive(Subcommand)]
+enum FiguresCommand {
+    /// Build or complete .scratch/digiplot/<folder>.digiplot/: one Figure per tagged image (per panel) of figures.yaml, a 300 dpi crop of the PDF page with its metadata pre-filled; only missing Figures are added
+    Prepare {
+        /// The paper folder under papers/, or its card key
+        paper: String,
+        /// Only these figures of figures.yaml, by image id (img-3 or img-3.jpeg); default all
+        ids: Vec<String>,
+    },
 }
 
 #[derive(Args)]
@@ -933,6 +949,13 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         Command::Related { key, limit, json } => semantic::related(&root, key, *limit, *json, &mut std::io::stdout().lock(), &mut std::io::stderr().lock())?,
         Command::Page { key, page, png, si } => {
             print!("{}", page::run(&root, &settings::machine_name(), key, *page, *png, *si)?.report());
+        }
+        Command::Figures { action: FiguresCommand::Prepare { paper, ids } } => {
+            let prepared = figures::prepare(&root, &settings::machine_name(), paper, ids)?;
+            for w in &prepared.warnings {
+                eprintln!("warning: {w}");
+            }
+            print!("{}", prepared.report());
         }
         Command::Review { action } => {
             let json = match action {

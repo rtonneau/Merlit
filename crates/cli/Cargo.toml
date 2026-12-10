@@ -28,6 +28,9 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 tsify = { version = "0.5.8", optional = true }
 wasm-bindgen = { version = "0.2.130", optional = true }
 hayro = "0.9.0"
+# `figures`: the Working project (a digiplot Project folder) is built and read with digiplot-core,
+# pinned to a release tag (ADR 0014). Only this crate depends on it: the core and wasm crates never do.
+digiplot-core = { git = "https://github.com/rtonneau/digiplot", tag = "v1.0.0" }
 # `pdftext`: the page-count fallback inflates compressed object streams (as scan.py did with zlib).
 flate2 = "1"
 regex = "1"
