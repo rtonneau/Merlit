@@ -168,7 +168,7 @@ The one embedding of a paper, made from its card's title, one-line summary, key 
 _Avoid_: paper embedding, abstract vector
 
 **Passage**:
-A window of about 150 words (30-word overlap) of a `.lite.md` or `.si.lite.md`. It never crosses a page marker, keeps its paper, source and page index, and has one embedding.
+A window of about 200 words (30-word overlap) of a `.lite.md` or `.si.lite.md`. It never crosses a page marker, keeps its paper, source and page index, and has one embedding.
 _Avoid_: chunk, snippet (a snippet is display text around a text-search hit)
 
 **Related papers**:
