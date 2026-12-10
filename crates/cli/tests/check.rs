@@ -760,8 +760,8 @@ fn figures_base(name: &str) -> Base {
     }
     std::fs::write(base.paper("assets").join("img-0.jpeg"), b"x").unwrap();
     put_records(&base, FIG_RECORDS);
-    base.build_db();
     base.write(FIGURES_FILE, FIG_LIST);
+    base.build_db(); // the db has a figures table, so build it after the list
     base
 }
 
@@ -780,6 +780,7 @@ fn figures_check_ignores_a_paper_without_a_list_and_a_legacy_digitised_record() 
     // the digitised record has no `digitised` block anywhere: the Gao_2020 `fig-35` case
     let base = figures_base("figures-legacy");
     base.remove(FIGURES_FILE);
+    base.build_db();
     assert_eq!(base.messages(), Vec::<String>::new());
     // an empty list is valid too
     base.write(FIGURES_FILE, "schema_version: 1\nfigures: []\n");
