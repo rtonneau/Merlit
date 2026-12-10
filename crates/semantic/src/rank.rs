@@ -6,9 +6,11 @@
 //! Hits below [`MIN_SIMILARITY`] are dropped, as in endnote-mcp.
 //!
 //! - Semantic search ranks papers by reciprocal rank fusion (RRF, k = 60) of two lists: papers by
-//!   their Card vector's similarity to the query, and papers by their best Passage's similarity.
+//!   their card score ([`card_score`]: the head Card vector blended with the best finding Card
+//!   vector) against the query, and papers by their best Passage's similarity.
 //! - Hybrid search fuses a third list in: the BM25 term ranking of [`crate::Bm25Index`].
-//! - Related papers lists the nearest Card vectors to a paper's own, the paper excluded.
+//! - Related papers lists the papers nearest to a paper, the paper excluded, comparing the
+//!   re-normalised mean of each paper's Card vectors ([`CardVector::mean`]).
 //!
 //! Each hit carries up to [`PASSAGES_PER_PAPER`] of the paper's best Passages.
 
@@ -18,7 +20,7 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use crate::bm25::Bm25Index;
-use crate::cache::Vectors;
+use crate::cache::{CardVector, Vectors};
 use crate::passages::Source;
 use crate::{Embedder, Error, Result};
 
@@ -28,6 +30,10 @@ pub const RRF_K: f64 = 60.0;
 pub const MIN_SIMILARITY: f32 = 0.1;
 /// Passages listed per paper.
 pub const PASSAGES_PER_PAPER: usize = 3;
+/// Weight of the head Card vector (title, summary, tags) in the card score; the best finding
+/// Card vector takes the rest. Chosen on `semantic-eval` among 0.3, 0.5 and 0.7 (ticket 04,
+/// correction pass 1): scoring by the best vector alone (max) was worse than the head alone.
+pub const HEAD_WEIGHT: f32 = 0.7;
 
 /// One Passage of a result.
 #[cfg_attr(feature = "ts", derive(tsify::Tsify))]
@@ -50,8 +56,9 @@ pub struct PaperHit {
     pub title: String,
     /// The RRF score (higher is better).
     pub score: f64,
-    /// Similarity of the paper's Card vector to the query; null when it fell below the cut-off
-    /// (a paper found by its text only).
+    /// The paper's card score for the query (0.7 times the head Card vector's similarity plus 0.3
+    /// times the best finding Card vector's; the head's alone for a card without findings); null
+    /// when it fell below the cut-off (a paper found by its text only).
     pub card_similarity: Option<f32>,
     /// The paper's best Passages, best first; empty when none reached the cut-off.
     pub passages: Vec<PassageHit>,
@@ -73,7 +80,7 @@ pub struct RelatedHit {
     pub key: String,
     pub folder: String,
     pub title: String,
-    /// Cosine similarity of its Card vector to the paper's own.
+    /// Cosine similarity of the mean of its Card vectors to that of the paper's own.
     pub similarity: f32,
 }
 
@@ -103,12 +110,26 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
+/// The card score of a paper for the query `q`: [`HEAD_WEIGHT`] times the similarity of its head
+/// Card vector (title, summary, tags: the first) plus the rest times that of its best finding
+/// Card vector (the others); the head's alone when the card has no findings.
+pub fn card_score(card: &CardVector, q: &[f32]) -> f32 {
+    let Some((head, findings)) = card.vectors.split_first() else {
+        return f32::NEG_INFINITY;
+    };
+    let head = dot(head, q);
+    match findings.iter().map(|v| dot(v, q)).reduce(f32::max) {
+        Some(best) => HEAD_WEIGHT * head + (1.0 - HEAD_WEIGHT) * best,
+        None => head,
+    }
+}
+
 fn by_similarity_desc(a: f32, b: f32) -> Ordering {
     b.total_cmp(&a)
 }
 
 fn check_dimension(vectors: &Vectors, query: &[f32]) -> Result<()> {
-    let sizes = vectors.cards.iter().map(|c| c.vector.len()).chain(vectors.passages.iter().map(|p| p.vector.len()));
+    let sizes = vectors.cards.iter().flat_map(|c| c.vectors.iter().map(Vec::len)).chain(vectors.passages.iter().map(|p| p.vector.len()));
     for n in sizes {
         if n != query.len() {
             return Err(Error::Dimension(format!("the query has {} dimensions, a stored vector {n}", query.len())));
@@ -146,8 +167,8 @@ fn search(vectors: &Vectors, bm25: Option<&Bm25Index>, embedder: &dyn Embedder, 
     let q = embed_query(embedder, query)?;
     check_dimension(vectors, &q)?;
 
-    // Card ranking.
-    let card_sim: Vec<f32> = vectors.cards.iter().map(|c| dot(&c.vector, &q)).collect();
+    // Card ranking: a paper counts by its card score (head vector blended with its best finding).
+    let card_sim: Vec<f32> = vectors.cards.iter().map(|c| card_score(c, &q)).collect();
     let mut by_card: Vec<usize> = (0..card_sim.len()).filter(|&i| card_sim[i] >= MIN_SIMILARITY).collect();
     by_card.sort_by(|&a, &b| by_similarity_desc(card_sim[a], card_sim[b]).then(a.cmp(&b)));
 
@@ -201,20 +222,22 @@ fn search(vectors: &Vectors, bm25: Option<&Bm25Index>, embedder: &dyn Embedder, 
     Ok(result)
 }
 
-/// The papers whose Card vectors are nearest to the Card vector of `key`, nearest first, the
-/// paper itself excluded. An unknown Key (no Card vector in the cache) is an error.
+/// The papers nearest to the paper `key`, nearest first, the paper itself excluded: cosine of the
+/// re-normalised mean of the Card vectors of each. An unknown Key (no Card vector in the cache)
+/// is an error.
 pub fn related(vectors: &Vectors, key: &str, limit: usize) -> Result<RelatedResult> {
     let me = vectors.paper_index(key).ok_or_else(|| Error::UnknownKey(key.to_string()))?;
-    let mine = &vectors.cards[me].vector;
+    let mine = vectors.cards[me].mean();
     let mut sims: Vec<(f32, usize)> = Vec::new();
     for (i, c) in vectors.cards.iter().enumerate() {
         if i == me {
             continue;
         }
-        if c.vector.len() != mine.len() {
+        let theirs = c.mean();
+        if theirs.len() != mine.len() {
             return Err(Error::Dimension(format!("{} and {} have vectors of different sizes", key, c.key)));
         }
-        sims.push((dot(&c.vector, mine), i));
+        sims.push((dot(&theirs, &mine), i));
     }
     sims.sort_by(|a, b| by_similarity_desc(a.0, b.0).then(a.1.cmp(&b.1)));
     let papers = sims
@@ -314,7 +337,7 @@ mod tests {
     }
 
     fn handmade() -> Vectors {
-        let c = |key: &str, deg: f32| CardVector { key: key.into(), folder: key.to_lowercase(), title: key.into(), vector: angle(deg) };
+        let c = |key: &str, deg: f32| CardVector { key: key.into(), folder: key.to_lowercase(), title: key.into(), vectors: vec![angle(deg)] };
         let p = |paper: usize, page: u32, deg: f32| PassageVector {
             paper,
             source: Source::Main,
@@ -350,11 +373,61 @@ mod tests {
     #[test]
     fn a_card_under_the_cutoff_has_no_card_similarity() {
         let mut v = handmade();
-        v.cards[2].vector = angle(85.0); // cosine 0.087 with the query; its passages stay
+        v.cards[2].vectors = vec![angle(85.0)]; // cosine 0.087 with the query; its passages stay
         let r = semantic_search(&v, &AlongX, "q", 10).unwrap();
         let c = r.papers.iter().find(|p| p.key == "C").unwrap();
         assert_eq!(c.card_similarity, None);
         assert!(!c.passages.is_empty());
+    }
+
+    #[test]
+    fn a_paper_counts_by_its_head_blended_with_its_best_finding() {
+        let q = [1.0, 0.0];
+        let card = |vectors: Vec<Vec<f32>>| CardVector { key: "K".into(), folder: "k".into(), title: "K".into(), vectors };
+        // head at 60 degrees (cosine 0.5); findings at 90 (0.0) and 0 (1.0): the best one counts
+        let c = card(vec![angle(60.0), angle(90.0), angle(0.0)]);
+        assert!((card_score(&c, &q) - (0.7 * 0.5 + 0.3 * 1.0)).abs() < 1e-5);
+        // no findings: the head alone; a finding closer than the head does not replace it
+        assert!((card_score(&card(vec![angle(60.0)]), &q) - 0.5).abs() < 1e-5);
+        assert!(card_score(&c, &q) < 1.0, "not the max over the vectors");
+        // a finding orthogonal to the query adds nothing: only the head's share is left
+        let far = card(vec![angle(60.0), angle(90.0)]);
+        assert!((card_score(&far, &q) - 0.7 * 0.5).abs() < 1e-5);
+        assert_eq!(card_score(&card(vec![]), &q), f32::NEG_INFINITY);
+    }
+
+    #[test]
+    fn search_ranks_by_the_card_score_and_reports_it() {
+        let mut v = handmade();
+        // A: head orthogonal (0.0), one finding at 0 degrees (1.0): score 0.3, a hit
+        v.cards[0].vectors.push(angle(0.0));
+        // D: head 18.2 degrees (0.95), one finding orthogonal: 0.7 * 0.95 = 0.665
+        v.cards[3].vectors.push(angle(90.0));
+        let r = semantic_search(&v, &AlongX, "q", 10).unwrap();
+        let a = r.papers.iter().find(|p| p.key == "A").expect("A is found through its finding");
+        assert!((a.card_similarity.unwrap() - 0.3).abs() < 1e-5);
+        let d = r.papers.iter().find(|p| p.key == "D").unwrap();
+        assert!((d.card_similarity.unwrap() - 0.7 * 18.2f32.to_radians().cos()).abs() < 1e-4);
+        // a blend under the cut-off is not reported: head 0.0, finding 0.3 -> 0.09
+        v.cards[0].vectors = vec![angle(90.0), angle(72.54)];
+        let r = semantic_search(&v, &AlongX, "q", 10).unwrap();
+        assert!(r.papers.iter().all(|p| p.key != "A"), "0.09 is under {MIN_SIMILARITY}");
+    }
+
+    #[test]
+    fn related_compares_the_renormalised_means_of_the_card_vectors() {
+        let mut v = handmade();
+        // B: vectors at 0 and 60 degrees -> mean direction 30 degrees; D: 18.2 -> unchanged.
+        v.cards[1].vectors = vec![angle(0.0), angle(60.0)];
+        let mean = v.cards[1].mean();
+        assert!((mean.iter().map(|x| x * x).sum::<f32>() - 1.0).abs() < 1e-5, "unit length");
+        assert!((mean[0] - 30f32.to_radians().cos()).abs() < 1e-5 && (mean[1] - 30f32.to_radians().sin()).abs() < 1e-5);
+        // from D (18.2 deg): B's mean is at 30 deg (cos 11.8), C at 60 (41.8), A at 90 (71.8)
+        let r = related(&v, "D", 10).unwrap();
+        assert_eq!(r.papers.iter().map(|p| p.key.as_str()).collect::<Vec<_>>(), ["B", "C", "A"]);
+        assert!((r.papers[0].similarity - 11.8f32.to_radians().cos()).abs() < 1e-4);
+        // a lone vector is its own mean
+        assert_eq!(handmade().cards[3].mean().len(), 2);
     }
 
     #[test]

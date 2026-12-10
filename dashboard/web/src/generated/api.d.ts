@@ -311,8 +311,9 @@ export interface PaperHit {
      */
     score: number;
     /**
-     * Similarity of the paper's Card vector to the query; null when it fell below the cut-off
-     * (a paper found by its text only).
+     * The paper's card score for the query (0.7 times the head Card vector's similarity plus 0.3
+     * times the best finding Card vector's; the head's alone for a card without findings); null
+     * when it fell below the cut-off (a paper found by its text only).
      */
     card_similarity: number | null;
     /**
@@ -338,7 +339,7 @@ export interface RelatedHit {
     folder: string;
     title: string;
     /**
-     * Cosine similarity of its Card vector to the paper's own.
+     * Cosine similarity of the mean of its Card vectors to that of the paper's own.
      */
     similarity: number;
 }

@@ -1,7 +1,7 @@
 //! The texts that get a vector: the **Card vector** text of a paper and its **Passages**.
 //!
-//! A Card vector's text is the card's title, one-line summary, key findings and tags (the model
-//! truncates it at 256 word-pieces). A Passage is a window of about [`WINDOW_WORDS`] words, with
+//! A paper has several Card vectors: one for its title, one-line summary and tags, and one per Key
+//! finding of its card, each text starting with the title ([`card_texts`]). A Passage is a window of about [`WINDOW_WORDS`] words, with
 //! [`OVERLAP_WORDS`] words shared with the next one, inside one page of a `.lite.md` or
 //! `.si.lite.md`: a window never crosses a `<!-- page N -->` marker, and the marker is never part
 //! of its text. `notes/` is not embedded.
@@ -58,44 +58,60 @@ pub struct Passage {
     pub text: String,
 }
 
-/// The text of a section `## <heading>` of a card body (case-insensitive), up to the next `## `
-/// heading; leading `- ` bullet marks are dropped. Empty when the section is missing.
-fn section(body: &str, heading: &str) -> String {
+/// The items of a section `## <heading>` of a card body (case-insensitive), up to the next `## `
+/// heading: one per `- ` bullet (a following line without a bullet mark continues it), or one per
+/// non-empty line when the section has no bullet. Empty when the section is missing.
+fn section_items(body: &str, heading: &str) -> Vec<String> {
     let mut inside = false;
-    let mut lines: Vec<&str> = Vec::new();
+    let mut items: Vec<String> = Vec::new();
     for line in body.lines() {
         if let Some(h) = line.strip_prefix("## ") {
             inside = h.trim().eq_ignore_ascii_case(heading);
             continue;
         }
-        if inside {
-            let l = line.trim();
-            let l = l.strip_prefix("- ").unwrap_or(l);
-            if !l.is_empty() {
-                lines.push(l);
-            }
+        if !inside {
+            continue;
+        }
+        let l = line.trim();
+        if l.is_empty() {
+            continue;
+        }
+        match l.strip_prefix("- ") {
+            Some(bullet) => items.push(bullet.trim().to_string()),
+            None => match items.last_mut() {
+                Some(last) => {
+                    last.push(' ');
+                    last.push_str(l);
+                }
+                None => items.push(l.to_string()),
+            },
         }
     }
-    lines.join("\n")
+    items
 }
 
-/// The Card vector text of a card: title, one-line summary, key findings and tags, read through
-/// the core card parser and frontmatter. `Err` when the card does not parse.
-pub fn card_text(folder: &str, doc: &str) -> Result<(Paper, String), String> {
+/// The Card vector texts of a card, read through the core card parser and frontmatter: first the
+/// title with the one-line summary and the tags, then one text per Key finding bullet, each
+/// starting with the title. A card without a Key findings section has the first text only; one
+/// without a summary has the title (and tags). `Err` when the card does not parse.
+///
+/// Each text must fit the model's 512 word-pieces (checked on the base by the ignored test
+/// `tests/cards.rs`).
+pub fn card_texts(folder: &str, doc: &str) -> Result<(Paper, Vec<String>), String> {
     let paper = papers::parse_card(folder, doc)?;
     let (_, body) = frontmatter::parse(doc);
-    let mut parts = vec![paper.title.clone()];
-    for heading in ["One-line summary", "Key findings"] {
-        let s = section(body, heading);
-        if !s.is_empty() {
-            parts.push(s);
-        }
-    }
+    let mut head = vec![paper.title.clone()];
+    head.extend(section_items(body, "One-line summary").into_iter().take(1));
     if !paper.tags.is_empty() {
-        parts.push(format!("Tags: {}", paper.tags.join(", ")));
+        head.push(format!("Tags: {}", paper.tags.join(", ")));
     }
-    let text = parts.join("\n");
-    Ok((paper, text))
+    let mut texts = vec![head.join("
+")];
+    for finding in section_items(body, "Key findings") {
+        texts.push(format!("{}
+{}", paper.title, finding));
+    }
+    Ok((paper, texts))
 }
 
 /// `(page index, text)` of every page section of a `.lite.md`, in file order. A marker is a line
@@ -279,15 +295,71 @@ mod tests {
     }
 
     #[test]
-    fn card_text_is_title_summary_findings_and_tags() {
-        let doc = "---\nkey: K_1\ntitle: \"A title\"\ntags: [flash, oxygen]\n---\n\n## One-line summary\nThe summary.\n\n## Key findings\n- First finding (§2).\n- Second finding.\n\n## Methods\nNot embedded.\n";
-        let (paper, text) = card_text("f", doc).unwrap();
+    fn card_texts_are_the_head_then_one_per_key_finding() {
+        let doc = "---
+key: K_1
+title: \"A title\"
+tags: [flash, oxygen]
+---
+
+## One-line summary
+The summary.
+
+## Key findings
+- First finding (§2).
+- Second finding
+  continued here.
+
+## Methods
+Not embedded.
+";
+        let (paper, texts) = card_texts("f", doc).unwrap();
         assert_eq!(paper.key, "K_1");
-        assert_eq!(text, "A title\nThe summary.\nFirst finding (§2).\nSecond finding.\nTags: flash, oxygen");
-        assert!(!text.contains("Not embedded"));
-        // sections missing: title and tags only
-        let (_, bare) = card_text("f", "---\nkey: K\ntitle: T\n---\nbody").unwrap();
-        assert_eq!(bare, "T");
-        assert!(card_text("f", "no frontmatter").is_err());
+        assert_eq!(
+            texts,
+            [
+                "A title
+The summary.
+Tags: flash, oxygen",
+                "A title
+First finding (§2).",
+                "A title
+Second finding continued here.",
+            ]
+        );
+        assert!(texts.iter().all(|t| !t.contains("Not embedded")));
+        // no Key findings section: the head text only
+        let nofind = "---
+key: K
+title: T
+tags: [a]
+---
+
+## One-line summary
+S.
+";
+        assert_eq!(card_texts("f", nofind).unwrap().1, ["T
+S.
+Tags: a"]);
+        // sections missing: title only
+        let (_, bare) = card_texts("f", "---
+key: K
+title: T
+---
+body").unwrap();
+        assert_eq!(bare, ["T"]);
+        // an empty Key findings section adds nothing
+        let empty = "---
+key: K
+title: T
+---
+
+## Key findings
+
+## Methods
+- m
+";
+        assert_eq!(card_texts("f", empty).unwrap().1, ["T"]);
+        assert!(card_texts("f", "no frontmatter").is_err());
     }
 }
