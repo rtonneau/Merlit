@@ -56,7 +56,7 @@ A paper's supplementary-information PDF, converted into the paper's own folder a
 _Avoid_: SI file, appendix (an appendix is part of the main PDF)
 
 **Digitised record**:
-A record whose value was read off a figure curve with WebPlotDigitizer. Its `figure` field names the figure and the tracked WPD project under `papers/<folder>/digitised/`.
+A record whose value was read off a figure curve, with digiplot (a Digitisation, imported by `literarthur figures import`) or, for older records, with WebPlotDigitizer (`literarthur digitise`). Its `figure` field names the figure and the tracked Export (a WPD-format JSON or CSV) under `papers/<folder>/digitised/`.
 _Avoid_: estimated value, curve record
 
 **Dashboard**:
