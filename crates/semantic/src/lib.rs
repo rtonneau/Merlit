@@ -30,6 +30,7 @@ use literarthur_core::FileSource;
 
 pub mod bm25;
 pub mod cache;
+pub mod eval;
 pub mod minilm;
 pub mod passages;
 pub mod rank;

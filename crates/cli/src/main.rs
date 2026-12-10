@@ -73,6 +73,18 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Recall@5, recall@10 and MRR of the semantic-search question set (refreshes the Vector cache first)
+    SemanticEval {
+        /// The question file (default: eval/semantic-questions.yaml in the repository)
+        #[arg(long)]
+        file: Option<PathBuf>,
+        /// Evaluate Hybrid search instead of Semantic search
+        #[arg(long)]
+        hybrid: bool,
+        /// Print the report as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// The papers whose cards are nearest to a paper's card (refreshes the Vector cache first)
     Related {
         /// The paper's key from its card (e.g. Chappuis_2024)
@@ -907,6 +919,10 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         Command::Embed { full } => semantic::embed(&root, *full, &mut std::io::stdout().lock(), &mut std::io::stderr().lock())?,
         Command::Semantic { query, hybrid, limit, json } => {
             semantic::search(&root, query, *hybrid, *limit, *json, &mut std::io::stdout().lock(), &mut std::io::stderr().lock())?
+        }
+        Command::SemanticEval { file, hybrid, json } => {
+            let file = file.clone().unwrap_or_else(|| root.join("eval").join("semantic-questions.yaml"));
+            semantic::eval(&root, &file, *hybrid, *json, &mut std::io::stdout().lock(), &mut std::io::stderr().lock())?
         }
         Command::Related { key, limit, json } => semantic::related(&root, key, *limit, *json, &mut std::io::stdout().lock(), &mut std::io::stderr().lock())?,
         Command::Page { key, page, png, si } => {

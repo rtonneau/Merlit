@@ -128,3 +128,34 @@ pub fn related(root: &Path, key: &str, limit: usize, json: bool, out: &mut dyn W
     }
     Ok(())
 }
+
+/// `literarthur semantic-eval [--file PATH] [--hybrid] [--json]`: recall@5, recall@10 and MRR of the
+/// question set, with each question's rank. Fails when an expected Key is not in the base.
+pub fn eval(root: &Path, file: &Path, hybrid: bool, json: bool, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), String> {
+    let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let questions = literarthur_semantic::eval::parse_questions(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+    let (cache, embedder) = refreshed(root, false, err)?;
+    let vectors = cache.load(embedder.model_id(), embedder.revision()).map_err(|e| e.to_string())?;
+    let bm25 = hybrid.then(|| Bm25Index::build(&DiskSource::new(root)));
+    let report = literarthur_semantic::eval::evaluate(&vectors, &questions, hybrid, &|q, n| match &bm25 {
+        Some(b) => rank::hybrid_search(&vectors, b, embedder.as_ref(), q, n),
+        None => rank::semantic_search(&vectors, embedder.as_ref(), q, n),
+    })
+    .map_err(|e| e.to_string())?;
+    if json {
+        return writeln!(out, "{}", json_of(&report)?).map_err(|e| e.to_string());
+    }
+    print_eval(&report, out).map_err(|e| e.to_string())
+}
+
+fn print_eval(r: &literarthur_semantic::eval::EvalReport, out: &mut dyn Write) -> std::io::Result<()> {
+    writeln!(out, "{} search, {} questions", if r.hybrid { "hybrid" } else { "semantic" }, r.questions)?;
+    writeln!(out, "recall@5  {:.3}", r.recall_at_5)?;
+    writeln!(out, "recall@10 {:.3}", r.recall_at_10)?;
+    writeln!(out, "MRR       {:.3}", r.mrr)?;
+    for (i, q) in r.results.iter().enumerate() {
+        let rank = q.rank.map_or("-".to_string(), |x| x.to_string());
+        writeln!(out, "{:>2}  rank {:>3}  [{}]  {}", i + 1, rank, q.expected.join(", "), q.question)?;
+    }
+    Ok(())
+}
