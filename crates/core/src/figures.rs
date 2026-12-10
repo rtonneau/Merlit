@@ -76,14 +76,14 @@
 //! listed record in records.yaml with a `figure.file` equal to the block's `export`. A digitised
 //! record that no block lists (a legacy import) stays valid.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::OnceLock;
 
 use regex::Regex;
 
 use crate::digitise::DIGITISED_DIR;
 use crate::pytext::{head, lstrip, rstrip, splitlines, strip};
-use crate::records::{self, Scalar, Value, CONDITIONS, SOURCES, TYPES};
+use crate::records::{self, plain_get, PlainDoc, Scalar, Value, CONDITIONS, SOURCES, TYPES};
 use crate::source::FileSource;
 
 /// The schema version this module reads and writes.
@@ -840,6 +840,48 @@ pub fn dump(list_: &FigureList) -> String {
     out
 }
 
+// ---- updating the list ----
+
+/// Put `block` into the figure `id` of `list`, in place of its block of the same panel (at the end
+/// when it has none); returns the block it replaced. The records of the replaced block that `block`
+/// does not list are retired, so their numbers are never reused. Err for an `id` not in the list.
+pub fn set_digitisation(list: &mut FigureList, id: &str, block: Digitisation) -> Result<Option<Digitisation>, String> {
+    let figure = list.figures.iter_mut().find(|f| f.id == id).ok_or_else(|| format!("no figure {id:?} in {FIGURES_NAME}"))?;
+    let old = match figure.digitised.iter().position(|b| b.panel == block.panel) {
+        Some(i) => Some(std::mem::replace(&mut figure.digitised[i], block.clone())),
+        None => {
+            figure.digitised.push(block.clone());
+            None
+        }
+    };
+    for id in old.iter().flat_map(|o| &o.records) {
+        if !block.records.contains(id) && !list.retired.contains(id) {
+            list.retired.push(id.clone());
+        }
+    }
+    Ok(old)
+}
+
+/// What stands in the way of dropping the records of `old` (a re-import replaces them): a message
+/// for each record that is `verified` in `doc` or that a page cites (`cited` maps a record ID to
+/// the pages that cite it), and one when the block itself is verified. Empty when nothing does.
+pub fn retire_blockers(old: &Digitisation, doc: &PlainDoc, cited: &BTreeMap<String, Vec<String>>) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(date) = &old.verified {
+        out.push(format!("the block of {} is verified ({date})", old.export));
+    }
+    for id in &old.records {
+        let record = doc.records.iter().find(|r| plain_get(r, "id").and_then(Value::as_text) == Some(id.as_str()));
+        if record.is_some_and(|r| plain_get(r, "verified").is_some()) {
+            out.push(format!("record {id} is verified"));
+        }
+        if let Some(pages) = cited.get(id) {
+            out.push(format!("record {id} is cited by {}", pages.join(", ")));
+        }
+    }
+    out
+}
+
 // ---- the checks against the paper's files ----
 
 /// Messages for a valid Figure list of `papers/<folder>` that disagree with the paper's files: a
@@ -1082,6 +1124,48 @@ figures:
     #[test]
     fn records_must_start_with_the_card_key() {
         assert!(first(load(FULL, Some("Other_1"))).contains("does not start with the card key 'Other_1'"));
+    }
+
+    fn block_with(records: &[&str]) -> Digitisation {
+        let mut block = load(FULL, None).unwrap().figures[0].digitised[0].clone();
+        block.records = records.iter().map(|s| s.to_string()).collect();
+        block
+    }
+
+    #[test]
+    fn a_block_replaces_the_one_of_its_panel_and_retires_the_ids_it_drops() {
+        let mut list = load(FULL, Some("Test_2099")).unwrap();
+        // panel a: its two records leave, the new block lists a kept one and a new one
+        let new = block_with(&["Test_2099#gvalue-2", "Test_2099#gvalue-7"]);
+        let old = set_digitisation(&mut list, "img-3.jpeg", new.clone()).unwrap().unwrap();
+        assert_eq!(old.records, ["Test_2099#gvalue-1", "Test_2099#gvalue-2"]);
+        assert_eq!(list.retired, ["Test_2099#gvalue-4", "Test_2099#gvalue-5", "Test_2099#gvalue-1"]);
+        assert_eq!(list.figures[0].digitised.len(), 2);
+        assert_eq!(list.figures[0].digitised[0], new);
+        // a block for a panel with none is added, retiring nothing
+        let mut other = block_with(&[]);
+        other.panel = Some("b".into());
+        assert_eq!(set_digitisation(&mut list, "img-3.jpeg", other).unwrap(), None);
+        assert_eq!((list.figures[0].digitised.len(), list.retired.len()), (3, 3));
+        // the result is a valid list
+        assert!(load(&dump(&list), Some("Test_2099")).is_ok());
+        assert!(set_digitisation(&mut list, "img-9.jpeg", block_with(&[])).unwrap_err().contains("no figure \"img-9.jpeg\""));
+    }
+
+    #[test]
+    fn verified_and_cited_records_block_a_retirement() {
+        let old = block_with(&["Test_2099#gvalue-1", "Test_2099#gvalue-2"]);
+        let doc = records::parse(RECORDS).0.plain();
+        let mut cited = BTreeMap::new();
+        assert_eq!(retire_blockers(&old, &doc, &cited), ["the block of fig-3a.json is verified (2026-12-11)"]);
+        let mut plain = old.clone();
+        plain.verified = None;
+        assert!(retire_blockers(&plain, &doc, &cited).is_empty());
+        cited.insert("Test_2099#gvalue-2".to_string(), vec!["synthesis/a.md".to_string(), "synthesis/b.md".to_string()]);
+        assert_eq!(retire_blockers(&plain, &doc, &cited), ["record Test_2099#gvalue-2 is cited by synthesis/a.md, synthesis/b.md"]);
+        let verified = RECORDS.replacen("    g: {value: 2.7, unit: u}\n", "    g: {value: 2.7, unit: u}\n    verified: {date: 2026-12-11, page: 5}\n", 1);
+        let doc = records::parse(&verified).0.plain();
+        assert_eq!(retire_blockers(&plain, &doc, &BTreeMap::new()), ["record Test_2099#gvalue-1 is verified"]);
     }
 
     fn base(figures: &str, records: Option<&str>, files: &[&str]) -> (MemSource, FigureList, Option<records::Doc>) {

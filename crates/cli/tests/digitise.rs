@@ -143,6 +143,20 @@ fn ids_continue_after_existing_records() {
     assert!(base.records().contains("\"Testauthor_2099#gvalue-8\""));
 }
 
+// the retired IDs of figures.yaml are never taken again, even by this command
+#[test]
+fn ids_continue_after_the_retired_ones() {
+    let base = Base::new("retired");
+    base.write(&format!("papers/{FOLDER}/figures.yaml"), &format!("schema_version: 1\nretired: [\"{KEY}#gvalue-6\", \"{KEY}#rate-9\"]\nfigures: []\n"));
+    assert!(run(&base, &gvalue(&wpd(), &["--dataset", "H2O2"])).status.success());
+    assert!(base.records().contains(&format!("\"{KEY}#gvalue-7\"")), "{}", base.records());
+    // a list that does not validate stops the command: the retired IDs are unknown
+    base.write(&format!("papers/{FOLDER}/figures.yaml"), "schema_version: 9\nfigures: []\n");
+    let o = run(&base, &gvalue(&wpd(), &["--dataset", "OH"]));
+    assert_eq!(o.status.code(), Some(1));
+    assert!(text(&o.stderr).contains("unsupported schema_version 9"), "{}", text(&o.stderr));
+}
+
 // test_options_figure_dataset_species_source_note
 #[test]
 fn options_figure_dataset_species_source_note() {

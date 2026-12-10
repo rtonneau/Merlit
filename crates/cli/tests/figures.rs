@@ -1,5 +1,6 @@
 //! `literarthur figures prepare`: the Working project of a synthetic paper (a figures.yaml, an
-//! ocr.json with image boxes, a small PDF in a fake PDF store), read back with digiplot-core.
+//! ocr.json with image boxes, a small PDF in a fake PDF store), read back with digiplot-core; and
+//! `literarthur figures import` (at the end of the file), on a copy of the fixture paper.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -235,4 +236,371 @@ fn open_needs_digiplot_exe_then_launches_through_the_seam() {
     assert_eq!(o.pick, vec![("img-1".to_string(), "Fig. 2".to_string())]);
     assert!(o.report().contains("pick the Figure \"Fig. 2\" (img-1)"), "{}", o.report());
     let _ = std::fs::remove_dir_all(&e.base);
+}
+
+// ---- figures import ------------------------------------------------------------------------
+//
+// The fixture paper (a card, page markers, a records database) with a figures.yaml of two images,
+// its Working project made by `prepare` (the OCR image stands in for the page crop, so no PDF
+// store), and a Figure digitised the way the digiplot window would have saved it.
+
+use literarthur_cli::figures::{import, ImportArgs};
+use literarthur_core::figures as list;
+use literarthur_core::records;
+
+const IMPORT_LIST: &str = r#"schema_version: 1
+figures:
+  - id: img-0.jpeg
+    page: 2
+    name: "Fig. 1"
+    kind: line
+    panels: ["a", "b"]
+    hint: gvalue
+  - id: img-1.jpeg
+    page: 2
+    name: "Fig. 2"
+    kind: scatter
+    hint: none
+"#;
+
+/// A temp copy of tests/fixture, removed on drop.
+struct Repo {
+    root: PathBuf,
+}
+
+impl Drop for Repo {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().flatten() {
+        let dest = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_dir(&e.path(), &dest);
+        } else {
+            std::fs::copy(e.path(), dest).unwrap();
+        }
+    }
+}
+
+impl Repo {
+    /// The fixture paper with the list above, its two OCR images and the Working project (Figures
+    /// `img-0-a`, `img-0-b`, `img-1`, none digitised).
+    fn new(name: &str) -> Repo {
+        let root = std::env::temp_dir().join(format!("literarthur-figimport-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        copy_dir(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().join("tests").join("fixture"), &root);
+        let repo = Repo { root };
+        std::fs::write(repo.paper().join("figures.yaml"), IMPORT_LIST).unwrap();
+        for id in ["img-0.jpeg", "img-1.jpeg"] {
+            std::fs::write(repo.paper().join("assets").join(id), hayro::vello_cpu::Pixmap::new(120, 80).into_png().unwrap()).unwrap();
+        }
+        let done = prepare(&repo.root, MACHINE, KEY, &[]).unwrap();
+        assert_eq!(done.added, ["img-0-a", "img-0-b", "img-1"]);
+        repo
+    }
+
+    fn paper(&self) -> PathBuf {
+        self.root.join("papers").join(FOLDER)
+    }
+
+    fn text(&self, name: &str) -> String {
+        std::fs::read_to_string(self.paper().join(name)).unwrap_or_default()
+    }
+
+    /// Edit the saved Working project, as the digiplot window does.
+    fn work(&self, edit: impl FnOnce(&mut Project)) {
+        let (mut file, mut p) = ProjectFile::open(&self.root.join(WORKING_DIR).join(format!("{FOLDER}.digiplot"))).unwrap();
+        edit(&mut p);
+        file.save_checked(&p).unwrap();
+    }
+
+    /// Calibrate a Figure (x = (px - 10) / 10, y = (70 - py) / 10), name the units, trace `points`
+    /// (pixels) as the dataset `OH`.
+    fn digitise(&self, slug: &str, points: &[(f64, f64)]) {
+        self.work(|p| {
+            let f = p.figures.iter_mut().find(|f| f.slug == slug).unwrap();
+            calibrate(f);
+            f.metadata.x_condition = Some(digiplot_core::XCondition::Dose);
+            f.metadata.x_unit = Some("Gy".into());
+            f.metadata.y_unit = Some("molecules/100 eV".into());
+            let d = f.add_dataset("OH").unwrap();
+            for &(x, y) in points {
+                f.add_point(d, x, y).unwrap();
+            }
+        });
+    }
+
+    /// `literarthur check --json`: its exit code and the messages of its errors.
+    fn check(&self) -> (i32, Vec<String>) {
+        let o = Command::new(env!("CARGO_BIN_EXE_literarthur")).arg("--root").arg(&self.root).args(["check", "--json"]).output().unwrap();
+        let found: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&o.stdout)));
+        (o.status.code().unwrap(), found["errors"].as_array().unwrap().iter().map(|e| e["message"].as_str().unwrap().to_string()).collect())
+    }
+
+    fn list(&self) -> list::FigureList {
+        list::load(&self.text("figures.yaml"), Some(KEY)).unwrap()
+    }
+
+    fn record_ids(&self) -> Vec<String> {
+        records::parse(&self.text("records.yaml")).0.records().iter().filter_map(|r| r.id().map(String::from)).collect()
+    }
+}
+
+fn calibrate(f: &mut Figure) {
+    use digiplot_core::{CalibrationPoint, CalibrationSlot::*};
+    for (slot, px, py, value) in [(X1, 10.0, 70.0, 0.0), (X2, 110.0, 70.0, 10.0), (Y1, 10.0, 70.0, 0.0), (Y2, 10.0, 10.0, 6.0)] {
+        f.calibration.set_point(slot, CalibrationPoint { px, py, value }).unwrap();
+    }
+}
+
+/// Three points: (1, 1), (5, 3), (9, 5) in data values.
+const POINTS: [(f64, f64); 3] = [(20.0, 60.0), (60.0, 40.0), (100.0, 20.0)];
+
+fn args(id: &str, panel: Option<&str>) -> ImportArgs {
+    ImportArgs { paper: KEY.into(), id: id.into(), panel: panel.map(String::from), method: "manual".into(), ..ImportArgs::default() }
+}
+
+#[test]
+fn import_stores_the_files_the_records_and_the_block() {
+    let r = Repo::new("stores");
+    r.digitise("img-0-a", &POINTS);
+    // through the command, as an agent or the Dashboard would call it
+    let o = Command::new(env!("CARGO_BIN_EXE_literarthur"))
+        .arg("--root")
+        .arg(&r.root)
+        .args(["figures", "import", KEY, "img-0.jpeg", "--panel", "a", "--note", "read off to 2 %"])
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(o.status.success() && out.contains("imported img-0-a as digitised/fig-1-a.json") && out.contains("records: 3 (3 new)"), "{out}{}", String::from_utf8_lossy(&o.stderr));
+
+    // the four files, named after the Export
+    let dir = r.paper().join("digitised");
+    for f in ["fig-1-a.json", "fig-1-a.overlay.png", "fig-1-a.figure.json", "fig-1-a.png"] {
+        assert!(dir.join(f).is_file(), "{f}");
+    }
+    let export = std::fs::read_to_string(dir.join("fig-1-a.json")).unwrap();
+    let read = literarthur_core::digitise::read_points("fig-1-a.json", &export).unwrap();
+    assert_eq!((read.len(), read[0].0.as_str(), read[0].1.len()), (1, "OH", 3));
+    assert!(std::fs::read(dir.join("fig-1-a.overlay.png")).unwrap().starts_with(b"\x89PNG"));
+    let stored: Figure = serde_json::from_slice(&std::fs::read(dir.join("fig-1-a.figure.json")).unwrap()).unwrap();
+    assert!(stored.calibration.is_complete() && stored.datasets[0].points.len() == 3);
+
+    // the records: unverified, from the metadata, numbered from 1
+    assert_eq!(r.record_ids(), ["Testauthor_2099#gvalue-1", "Testauthor_2099#gvalue-2", "Testauthor_2099#gvalue-3"]);
+    let text = r.text("records.yaml");
+    assert!(text.contains("figure: {name: \"Fig. 1 a\", file: \"fig-1-a.json\"}") && text.contains("species: \"OH\""), "{text}");
+    assert!(text.contains("g: {value: 1.0, unit: \"molecules/100 eV\"}") && text.contains("dose: {value: 5.0, unit: \"Gy\"}"), "{text}");
+    assert!(text.contains("note: \"read off to 2 %\"") && !text.contains("verified"), "{text}");
+
+    // the block
+    let l = r.list();
+    let b = &l.figures[0].digitised[0];
+    assert_eq!((b.panel.as_deref(), b.export.as_str(), b.overlay.as_str()), (Some("a"), "fig-1-a.json", "fig-1-a.overlay.png"));
+    assert_eq!((b.figure_json.as_str(), b.image.as_str()), ("fig-1-a.figure.json", "fig-1-a.png"));
+    assert_eq!((b.method.as_str(), b.by.as_str()), ("manual", "user"));
+    assert_eq!(b.tool, format!("digiplot {}", digiplot_core::VERSION));
+    assert!(chrono::NaiveDate::parse_from_str(&b.date, "%Y-%m-%d").is_ok(), "{}", b.date);
+    assert_eq!((b.x.quantity.as_str(), b.x.unit.as_str(), b.y.quantity.as_str(), b.y.unit.as_str()), ("dose", "Gy", "g", "molecules/100 eV"));
+    assert_eq!((b.note.as_deref(), b.verified.clone()), (Some("read off to 2 %"), None));
+    assert_eq!(b.records, r.record_ids());
+    assert!(l.retired.is_empty() && l.figures[1].digitised.is_empty());
+
+    // everything agrees: the database was rebuilt, the files are where the block says
+    assert_eq!(r.check(), (0, Vec::<String>::new()));
+    std::fs::remove_file(dir.join("fig-1-a.overlay.png")).unwrap();
+    let (code, errors) = r.check();
+    assert!(code != 0 && errors.iter().any(|e| e.contains("missing file digitised/fig-1-a.overlay.png")), "{errors:?}");
+}
+
+#[test]
+fn a_repeat_import_changes_nothing_and_keeps_a_verified_mark() {
+    let r = Repo::new("repeat");
+    r.digitise("img-0-a", &POINTS);
+    assert_eq!(import(&r.root, &args("img-0", Some("a"))).unwrap().added, 3);
+    // the human verified a record and the block, a day earlier than this run
+    let marked = r.text("records.yaml").replacen("    dose:", "    verified: {date: 2026-12-11, page: 2}\n    dose:", 1);
+    let list_text = r.text("figures.yaml");
+    let date = r.list().figures[0].digitised[0].date.clone();
+    let list_text = list_text.replace(&format!("date: {date}"), "date: 2026-01-02");
+    std::fs::write(r.paper().join("records.yaml"), &marked).unwrap();
+    std::fs::write(r.paper().join("figures.yaml"), &list_text).unwrap();
+    let (db, db_sql) = (std::fs::read(r.root.join("records.sqlite")).unwrap(), std::fs::read(r.root.join("records.sql")).unwrap());
+
+    let again = import(&r.root, &args("img-0.jpeg", Some("a"))).unwrap();
+    assert!(again.unchanged && again.written.is_empty() && again.added == 0 && again.retired.is_empty(), "{again:?}");
+    assert!(again.report().contains("nothing changed"));
+    assert_eq!((r.text("records.yaml"), r.text("figures.yaml")), (marked, list_text)); // verified mark and old date kept
+    assert_eq!((std::fs::read(r.root.join("records.sqlite")).unwrap(), std::fs::read(r.root.join("records.sql")).unwrap()), (db, db_sql));
+}
+
+#[test]
+fn a_changed_reimport_retires_the_old_records_and_numbers_above_them() {
+    let r = Repo::new("renumber");
+    r.digitise("img-0-a", &POINTS);
+    import(&r.root, &args("img-0", Some("a"))).unwrap();
+    assert_eq!(r.record_ids().last().unwrap(), "Testauthor_2099#gvalue-3"); // the highest, about to be retired
+
+    r.work(|p| p.figures.iter_mut().find(|f| f.slug == "img-0-a").unwrap().move_point(0, 1, 60.0, 30.0).unwrap());
+    let done = import(&r.root, &args("img-0", Some("a"))).unwrap();
+    assert_eq!((done.added, done.retired.len()), (3, 3));
+    assert_eq!(r.record_ids(), ["Testauthor_2099#gvalue-4", "Testauthor_2099#gvalue-5", "Testauthor_2099#gvalue-6"]);
+    let l = r.list();
+    assert_eq!(l.retired, ["Testauthor_2099#gvalue-1", "Testauthor_2099#gvalue-2", "Testauthor_2099#gvalue-3"]);
+    assert_eq!(l.figures[0].digitised.len(), 1);
+    assert_eq!(l.figures[0].digitised[0].records, r.record_ids());
+    assert!(r.text("records.yaml").contains("g: {value: 4.0,"), "the moved point"); // y = (70 - 30) / 10
+    assert_eq!(r.check(), (0, Vec::<String>::new()));
+
+    // and once more: the numbers keep rising, the retired list keeps growing
+    r.work(|p| p.figures.iter_mut().find(|f| f.slug == "img-0-a").unwrap().move_point(0, 1, 60.0, 20.0).unwrap());
+    import(&r.root, &args("img-0", Some("a"))).unwrap();
+    assert_eq!(r.record_ids(), ["Testauthor_2099#gvalue-7", "Testauthor_2099#gvalue-8", "Testauthor_2099#gvalue-9"]);
+    assert_eq!(r.list().retired.len(), 6);
+    assert_eq!(r.check(), (0, Vec::<String>::new()));
+}
+
+#[test]
+fn a_verified_or_cited_digitisation_is_not_replaced_without_force() {
+    let r = Repo::new("guard");
+    r.digitise("img-0-a", &POINTS);
+    import(&r.root, &args("img-0", Some("a"))).unwrap();
+    let move_point = |y: f64| r.work(|p| p.figures.iter_mut().find(|f| f.slug == "img-0-a").unwrap().move_point(0, 1, 60.0, y).unwrap());
+    let state = || (r.text("records.yaml"), r.text("figures.yaml"), std::fs::read(r.paper().join("digitised").join("fig-1-a.json")).unwrap());
+    let before = state();
+
+    // cited by a synthesis page
+    std::fs::create_dir(r.root.join("synthesis")).unwrap();
+    std::fs::write(r.root.join("synthesis").join("flash_question.md"), "---\ntag: flash\nquestion: q\n---\nOH [@Testauthor_2099#gvalue-2, unverified].\n").unwrap();
+    move_point(30.0);
+    let err = import(&r.root, &args("img-0", Some("a"))).unwrap_err();
+    assert!(err.contains("record Testauthor_2099#gvalue-2 is cited by synthesis/flash_question.md") && err.contains("--force"), "{err}");
+    assert_eq!(state(), before, "nothing written");
+
+    // verified
+    std::fs::remove_dir_all(r.root.join("synthesis")).unwrap();
+    let marked = r.text("records.yaml").replacen("    dose:", "    verified: {date: 2026-12-11, page: 2}\n    dose:", 1);
+    std::fs::write(r.paper().join("records.yaml"), &marked).unwrap();
+    let err = import(&r.root, &args("img-0", Some("a"))).unwrap_err();
+    assert!(err.contains("record Testauthor_2099#gvalue-1 is verified"), "{err}");
+    assert_eq!(r.text("records.yaml"), marked);
+
+    // --force replaces it: the old records are retired
+    let done = import(&r.root, &ImportArgs { force: true, ..args("img-0", Some("a")) }).unwrap();
+    assert_eq!((done.added, done.retired.len()), (3, 3));
+    assert_eq!(r.record_ids(), ["Testauthor_2099#gvalue-4", "Testauthor_2099#gvalue-5", "Testauthor_2099#gvalue-6"]);
+    assert_eq!(r.check(), (0, Vec::<String>::new()));
+}
+
+#[test]
+fn a_figure_without_a_record_type_gets_the_block_and_the_files_but_no_records() {
+    let r = Repo::new("untyped");
+    r.work(|p| {
+        let f = p.figures.iter_mut().find(|f| f.slug == "img-1").unwrap();
+        calibrate(f);
+        f.metadata.x_unit = Some("d".into());
+        let d = f.add_dataset("tumour").unwrap();
+        f.add_point(d, 30.0, 50.0).unwrap();
+    });
+    // the x axis is not a condition of the metadata: say what it is
+    let err = import(&r.root, &args("img-1", None)).unwrap_err();
+    assert!(err.contains("--x"), "{err}");
+    let done = import(&r.root, &ImportArgs { x: Some("days after irradiation".into()), method: "auto".into(), ..args("img-1", None) }).unwrap();
+    assert!(done.records.is_empty() && done.written.len() == 4, "{done:?}");
+    assert!(!r.paper().join("records.yaml").exists());
+    let l = r.list();
+    let b = &l.figures[1].digitised[0];
+    assert_eq!((b.panel.clone(), b.method.as_str(), b.by.as_str()), (None, "auto", "agent"));
+    assert_eq!((b.x.quantity.as_str(), b.x.unit.as_str(), b.y.quantity.as_str(), b.y.unit.as_str()), ("days after irradiation", "d", "y", ""));
+    assert!(b.records.is_empty());
+    for f in ["fig-2.json", "fig-2.overlay.png", "fig-2.figure.json", "fig-2.png"] {
+        assert!(r.paper().join("digitised").join(f).is_file(), "{f}");
+    }
+    assert_eq!(r.check(), (0, Vec::<String>::new()));
+}
+
+#[test]
+fn an_import_the_figure_cannot_make_is_refused_and_writes_nothing() {
+    let r = Repo::new("refused");
+    let refused = |a: ImportArgs| import(&r.root, &a).unwrap_err();
+    let nothing = || !r.paper().join("digitised").exists() && !r.paper().join("records.yaml").exists() && r.text("figures.yaml") == IMPORT_LIST;
+    // not calibrated, then calibrated without points
+    assert!(refused(args("img-0", Some("a"))).contains("has no Calibration"));
+    r.work(|p| calibrate(p.figures.iter_mut().find(|f| f.slug == "img-0-a").unwrap()));
+    assert!(refused(args("img-0", Some("a"))).contains("has no points"));
+    r.digitise("img-0-b", &POINTS);
+    // the metadata lacks the page, then the source
+    r.work(|p| p.figures.iter_mut().find(|f| f.slug == "img-0-b").unwrap().metadata.page = None);
+    assert!(refused(args("img-0", Some("b"))).contains("has no page"));
+    r.work(|p| p.figures.iter_mut().find(|f| f.slug == "img-0-b").unwrap().metadata.source = None);
+    assert!(refused(args("img-0", Some("b"))).contains("has no page and source"));
+    r.work(|p| {
+        let m = &mut p.figures.iter_mut().find(|f| f.slug == "img-0-b").unwrap().metadata;
+        (m.page, m.source, m.x_unit) = (Some(2), Some(digiplot_core::Source::Main), None);
+    });
+    assert!(refused(args("img-0", Some("b"))).contains("has no x unit"));
+    // the panel, the figure, the x axis of a record
+    assert!(refused(args("img-0", None)).contains("has panels a, b: name one with --panel"));
+    assert!(refused(args("img-0", Some("c"))).contains("has no panel \"c\""));
+    assert!(refused(args("img-1", Some("a"))).contains("lists no panels"));
+    assert!(refused(args("img-9", None)).contains("no figure \"img-9\""));
+    assert!(refused(ImportArgs { x: Some("tumour volume".into()), ..args("img-0", Some("b")) }).contains("one of dose, dose_rate"));
+    assert!(nothing());
+    // no Working project at all
+    std::fs::remove_dir_all(r.root.join(WORKING_DIR)).unwrap();
+    assert!(refused(args("img-0", Some("a"))).contains("run `literarthur figures prepare"));
+}
+
+#[test]
+fn a_digitised_file_of_another_figure_is_replaced_only_with_force() {
+    let r = Repo::new("legacy");
+    r.digitise("img-0-a", &POINTS);
+    // a legacy import that took the name this Export would have
+    std::fs::create_dir(r.paper().join("digitised")).unwrap();
+    std::fs::write(r.paper().join("digitised").join("fig-1-a.json"), "{}").unwrap();
+    let err = import(&r.root, &args("img-0", Some("a"))).unwrap_err();
+    assert!(err.contains("fig-1-a.json") && err.contains("--force"), "{err}");
+    assert_eq!(std::fs::read_to_string(r.paper().join("digitised").join("fig-1-a.json")).unwrap(), "{}");
+    assert!(!r.paper().join("records.yaml").exists());
+    assert!(import(&r.root, &ImportArgs { force: true, ..args("img-0", Some("a")) }).is_ok());
+}
+
+#[test]
+fn prepare_seeds_a_digitised_figure_from_its_stored_files() {
+    let r = Repo::new("seed");
+    r.digitise("img-0-a", &POINTS);
+    r.work(|p| p.figures.iter_mut().find(|f| f.slug == "img-0-a").unwrap().metadata.note = Some("read off to 2 %".into()));
+    import(&r.root, &args("img-0", Some("a"))).unwrap();
+    let was = open(&Env { base: r.root.clone(), repo: r.root.clone() }).1;
+    let was = figure(&was, "img-0-a").clone();
+    let image = std::fs::read(r.paper().join("digitised").join("fig-1-a.png")).unwrap();
+
+    // a new Working project: the digitised Figure comes back with its Calibration, Points and metadata
+    std::fs::remove_dir_all(r.root.join(WORKING_DIR)).unwrap();
+    let done = prepare(&r.root, MACHINE, KEY, &[]).unwrap();
+    assert_eq!((done.added.len(), done.seeded.clone()), (3, vec!["img-0-a".to_string()]));
+    assert!(done.report().contains("seeded 1 figure(s) from their earlier Digitisation: img-0-a"));
+    let (_, p) = open(&Env { base: r.root.clone(), repo: r.root.clone() });
+    let back = figure(&p, "img-0-a");
+    assert!(back.calibration.is_complete());
+    assert_eq!((&back.calibration, &back.datasets, &back.metadata), (&was.calibration, &was.datasets, &was.metadata));
+    assert_eq!(back.metadata.note.as_deref(), Some("read off to 2 %"));
+    assert_eq!(std::fs::read(r.root.join(WORKING_DIR).join(format!("{FOLDER}.digiplot")).join("figures").join("img-0-a").join("image.png")).unwrap(), image);
+    // the others are new Figures (no Calibration), with the metadata of their entry
+    assert!(!figure(&p, "img-0-b").calibration.is_complete());
+    assert_eq!(figure(&p, "img-1").metadata.page, Some(2));
+
+    // into an existing Working project too
+    std::fs::remove_dir_all(r.root.join(WORKING_DIR)).unwrap();
+    prepare(&r.root, MACHINE, KEY, &["img-1".to_string()]).unwrap();
+    let done = prepare(&r.root, MACHINE, KEY, &[]).unwrap();
+    assert_eq!((done.added, done.seeded), (vec!["img-0-a".to_string(), "img-0-b".to_string()], vec!["img-0-a".to_string()]));
+    let (_, p) = open(&Env { base: r.root.clone(), repo: r.root.clone() });
+    let back = figure(&p, "img-0-a");
+    assert_eq!((&back.calibration, &back.datasets, &back.metadata), (&was.calibration, &was.datasets, &was.metadata));
+    assert_eq!((back.image_width, back.image_height), (was.image_width, was.image_height));
 }

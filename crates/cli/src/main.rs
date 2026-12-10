@@ -428,6 +428,33 @@ enum FiguresCommand {
         /// The figure of figures.yaml to pick in the window (img-3 or img-3.jpeg); default all
         ids: Vec<String>,
     },
+    /// Import a Figure's saved digitisation from the Working project: its Export, Overlay, figure.json and crop go to digitised/, its points become unverified records when the metadata names a record type, and a `digitised` block is written in figures.yaml; then records.sql and records.sqlite are rebuilt. A repeat of the same points changes nothing; changed points replace the block and retire its records (refused when one is verified or cited by a synthesis page, unless --force)
+    Import {
+        /// The paper folder under papers/, or its card key
+        paper: String,
+        /// The figure of figures.yaml (img-3 or img-3.jpeg)
+        id: String,
+        /// The panel, for a figure whose entry lists panels
+        #[arg(long)]
+        panel: Option<String>,
+        #[arg(long, default_value = "manual", value_parser = literarthur_core::figures::METHODS)]
+        method: String,
+        /// Who digitised it (default: agent for --method auto, else user)
+        #[arg(long)]
+        by: Option<String>,
+        /// What the x axis is: a record condition for a Figure with a record type, any text otherwise (default: the metadata x condition)
+        #[arg(long = "x", value_name = "QUANTITY")]
+        x: Option<String>,
+        /// The note of the block and its records (default: the metadata note)
+        #[arg(long)]
+        note: Option<String>,
+        /// Nominal x value (repeatable) a point read within 1% of the x range of it is recorded at, besides the metadata's
+        #[arg(long, allow_negative_numbers = true)]
+        snap_x: Vec<f64>,
+        /// Replace the records of a verified or cited Digitisation, and a digitised/ file of another one
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 #[derive(Args)]
@@ -970,6 +997,20 @@ fn run(cli: &Cli) -> Result<(), Failure> {
                 eprintln!("warning: {w}");
             }
             print!("{}", opened.report());
+        }
+        Command::Figures { action: FiguresCommand::Import { paper, id, panel, method, by, x, note, snap_x, force } } => {
+            let args = figures::ImportArgs {
+                paper: paper.clone(),
+                id: id.clone(),
+                panel: panel.clone(),
+                method: method.clone(),
+                by: by.clone(),
+                x: x.clone(),
+                note: note.clone(),
+                snap_x: snap_x.clone(),
+                force: *force,
+            };
+            print!("{}", figures::import(&root, &args)?.report());
         }
         Command::Review { action } => {
             let json = match action {

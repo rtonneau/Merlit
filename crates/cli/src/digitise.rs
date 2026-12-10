@@ -7,7 +7,9 @@
 //! to the paper's records.yaml, rewritten in canonical form (so its comments are lost); records that
 //! already hold the same figure file, dataset text and point are skipped, so an import can be
 //! repeated. Nothing is written when anything is wrong. The records and the number formats live in
-//! `literarthur_core::digitise`.
+//! `literarthur_core::digitise`. A new record is numbered above the paper's retired IDs too (the
+//! `retired:` list of its `figures.yaml`), and `literarthur figures import` shares the loading and
+//! the validation of the document ([`load_doc`], [`checked_text`]).
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -67,6 +69,48 @@ fn plain_name(name: &str) -> bool {
     stem.chars().next().is_some_and(|c| c != '.' && !bad(c)) && !stem.chars().any(bad)
 }
 
+/// The paper's records.yaml as a plain document: an empty one when there is no file. Err for a file
+/// that does not parse or is not the current schema.
+pub fn load_doc(root: &Path, folder: &str) -> Result<PlainDoc, String> {
+    match load_records(root, folder) {
+        None => Ok(PlainDoc { schema_version: Some(records::SCHEMA_VERSION), records: Vec::new() }),
+        Some((_, errors)) if !errors.is_empty() => Err(format!("records.yaml does not parse:\n  {}", errors.join("\n  "))),
+        Some((parsed, _)) => match parsed.schema_version {
+            Some(v) if v == records::SCHEMA_VERSION => Ok(parsed.plain()),
+            other => {
+                let v = other.map_or_else(|| "None".to_string(), |v| v.to_string());
+                Err(format!("records.yaml is schema {v}: run `literarthur build migrate` first"))
+            }
+        },
+    }
+}
+
+/// The page markers of the paper's texts: the main text's (None when it has no `.lite.md`) and the
+/// supplement's (empty when it has none).
+pub fn paper_pages(root: &Path, folder: &str) -> (Option<BTreeSet<i64>>, BTreeSet<i64>) {
+    let pages = |name: String| {
+        let path = paper_file(root, folder, &name);
+        path.is_file().then(|| core::pages_of(&String::from_utf8_lossy(&fs::read(path).unwrap_or_default())))
+    };
+    (pages(format!("{folder}.lite.md")), pages(format!("{folder}.si.lite.md")).unwrap_or_default())
+}
+
+/// The canonical text of `doc` (a paper's records.yaml about to be written), once it is valid for
+/// the paper `key` with the page markers of its texts; Err names the invalid records.
+pub fn checked_text(root: &Path, folder: &str, key: &str, doc: &PlainDoc) -> Result<String, String> {
+    let text = records::dump(doc)?;
+    let (parsed, mut errors) = records::parse(&text);
+    if errors.is_empty() {
+        let (main, si) = paper_pages(root, folder);
+        errors = records::validate(&parsed, Some(key), main.as_ref(), Some(&si));
+    }
+    if errors.is_empty() {
+        Ok(text)
+    } else {
+        Err(format!("the new records are invalid, nothing written:\n  {}", errors.join("\n  ")))
+    }
+}
+
 /// Import the exports of `a` into the paper; returns `(added, skipped)`.
 pub fn run(root: &Path, a: &Args) -> Result<(usize, usize), Error> {
     let Some(folder) = paper_by_key(root, &a.folder) else {
@@ -90,17 +134,8 @@ pub fn run(root: &Path, a: &Args) -> Result<(usize, usize), Error> {
     let Some(key) = card_key(root, &folder) else {
         return failed(format!("{}: no card key", card.display()));
     };
-    let mut doc = match load_records(root, &folder) {
-        None => PlainDoc { schema_version: Some(records::SCHEMA_VERSION), records: Vec::new() },
-        Some((_, errors)) if !errors.is_empty() => return failed(format!("records.yaml does not parse:\n  {}", errors.join("\n  "))),
-        Some((parsed, _)) => match parsed.schema_version {
-            Some(v) if v == records::SCHEMA_VERSION => parsed.plain(),
-            other => {
-                let v = other.map_or_else(|| "None".to_string(), |v| v.to_string());
-                return failed(format!("records.yaml is schema {v}: run `literarthur build migrate` first"));
-            }
-        },
-    };
+    let mut doc = load_doc(root, &folder).map_err(Error::Failed)?;
+    let retired = crate::figures::retired(root, &folder, &key).map_err(Error::Failed)?;
 
     let (mut copies, mut added, mut skipped): (Vec<(PathBuf, Vec<u8>)>, usize, usize) = (Vec::new(), 0, 0);
     for src in &a.files {
@@ -145,26 +180,14 @@ pub fn run(root: &Path, a: &Args) -> Result<(usize, usize), Error> {
             text,
             note: a.note.as_deref(),
             snap_x: &a.snap_x,
+            retired: &retired,
         };
         let (n_added, n_skipped) = core::append_points(&mut doc, &name, a.figure.as_deref().unwrap_or(&stem), &points, &import);
         added += n_added;
         skipped += n_skipped;
     }
     // validate what would be written, with the page markers of the paper's texts
-    let text_out = records::dump(&doc).map_err(Error::Failed)?;
-    let (parsed, mut errors) = records::parse(&text_out);
-    if errors.is_empty() {
-        let pages = |name: String| {
-            let path = paper_file(root, &folder, &name);
-            path.is_file().then(|| core::pages_of(&String::from_utf8_lossy(&fs::read(path).unwrap_or_default())))
-        };
-        let main = pages(format!("{folder}.lite.md"));
-        let si = pages(format!("{folder}.si.lite.md")).unwrap_or_else(BTreeSet::new);
-        errors = records::validate(&parsed, Some(&key), main.as_ref(), Some(&si));
-    }
-    if !errors.is_empty() {
-        return failed(format!("the new records are invalid, nothing written:\n  {}", errors.join("\n  ")));
-    }
+    let text_out = checked_text(root, &folder, &key, &doc).map_err(Error::Failed)?;
     for (target, raw) in &copies {
         if let Some(dir) = target.parent() {
             fs::create_dir_all(dir).map_err(|e| Error::Failed(format!("{}: {e}", dir.display())))?;
