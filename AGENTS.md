@@ -30,7 +30,8 @@ papers/
     <folder>.si.lite.md       optional: the paper's supplement (SI) text, with its own page markers
     corrections.yaml          optional: confirmed OCR errors (main text and SI), re-applied on every rebuild
     records.yaml              optional: the paper's numbers as page-anchored records (see Records)
-    digitised/                optional: WebPlotDigitizer exports (<figure>.json or .csv) behind the digitised records (see Records)
+    figures.yaml              optional: the Figure list, the OCR images tagged as digitisable plots and their Digitisations (see Figures)
+    digitised/                optional: the Exports (<figure>.json or .csv) behind the digitised records, with digiplot's Overlay, figure.json and crop (see Records)
     assets/                   figures (img-*.jpeg), references.md, references.bib, ocr.json (ocr.si.json for the SI)
     not_to_use/               full .md: open only to verify (the PDFs, main and SI, are in the PDF store)
 notes/                        dated drafts and comparisons written by agents
@@ -54,7 +55,7 @@ find it). The check reads only the repository, never the PDF store.
 `literarthur` (Rust, `crates/cli`) has replaced the Python tools (none is left). Its commands:
 `literarthur settings` (print the machine settings), `literarthur issue file` (file an open issue,
 see Issues), `literarthur page` (a PDF page, see Reading a question), `literarthur review extract|resolve|search`
-(the draft-review helper, see Reviewing a draft), `literarthur flatten` (the one-time topic-folder flattening of the repo and the PDF store; `--help`), `literarthur dedup records|match-text|match-identity|stored-copies` (the duplicate checks, answering JSON), `literarthur ocr`, `literarthur trim-md` and `literarthur ingest scan|new|run|mark|store|duplicate` (the converter and the ingest, see Adding papers), `literarthur build db|migrate` (the records database and the `records.yaml` schema upgrades, see Records), `literarthur build index|bib` (`INDEX.md` and `library.bib` from the cards, see Writing into the base), `literarthur build lite` (a paper's `.lite.md` from its OCR response and `corrections.yaml`, see Page markers and Writing into the base), `literarthur authors fetch|dump|validate` (see Authors), `literarthur digitise` (see Records), `literarthur records validate|parse` (a `records.yaml` checked, or read as JSON; see Records), `literarthur check` (the base check, see Layout), `literarthur tasks list|generate|backfill|run|accept|reject` (the task runner and its batches, see `tasks/README.md`), `literarthur embed [--full]`, `literarthur semantic <query> [--hybrid]` and `literarthur related <Key>` (Semantic search, see Reading a question), `literarthur mcp` (the Dashboard link's MCP server, see Dashboard link) and `literarthur install-hooks [--force]` (the git pre-commit hook). Install it once per
+(the draft-review helper, see Reviewing a draft), `literarthur flatten` (the one-time topic-folder flattening of the repo and the PDF store; `--help`), `literarthur dedup records|match-text|match-identity|stored-copies` (the duplicate checks, answering JSON), `literarthur ocr`, `literarthur trim-md` and `literarthur ingest scan|new|run|mark|store|duplicate` (the converter and the ingest, see Adding papers), `literarthur build db|migrate` (the records database and the `records.yaml` schema upgrades, see Records), `literarthur build index|bib` (`INDEX.md` and `library.bib` from the cards, see Writing into the base), `literarthur build lite` (a paper's `.lite.md` from its OCR response and `corrections.yaml`, see Page markers and Writing into the base), `literarthur authors fetch|dump|validate` (see Authors), `literarthur digitise` (see Records), `literarthur figures list|tag|prepare|open|import|tasks` (the digiplot link, see Figures), `literarthur records validate|parse` (a `records.yaml` checked, or read as JSON; see Records), `literarthur check` (the base check, see Layout), `literarthur tasks list|generate|backfill|run|accept|reject` (the task runner and its batches, see `tasks/README.md`), `literarthur embed [--full]`, `literarthur semantic <query> [--hybrid]` and `literarthur related <Key>` (Semantic search, see Reading a question), `literarthur mcp` (the Dashboard link's MCP server, see Dashboard link) and `literarthur install-hooks [--force]` (the git pre-commit hook). Install it once per
 machine with `dashboard/install.ps1` (it runs `cargo install --path crates/cli`), which puts it on
 `PATH`; commands find the repository from the working directory, or from `--root <path>`. A caller
 that cannot find the command stops with an error naming that step: the pre-commit hook looks at
@@ -180,8 +181,9 @@ another way. Details and limits: `dashboard/README.md`, Dashboard link.
 ## Writing into the base
 
 Agents write only these: `card.md` (including its `## Known issues` section),
-a paper's `corrections.yaml` and `records.yaml`, its `digitised/` folder (only through
-`literarthur digitise`, see Records), `authors.toml` (see Authors), and `notes/`.
+a paper's `corrections.yaml` and `records.yaml`, its `figures.yaml` (only through
+`literarthur figures tag` and `literarthur figures import`, see Figures), its `digitised/` folder (only through
+`literarthur figures import` or `literarthur digitise`, see Records), `authors.toml` (see Authors), and `notes/`.
 `INDEX.md` and `library.bib` are generated from the cards: never edit them by
 hand. After changing a card, run `literarthur build index` and
 `literarthur build bib`; `literarthur check` fails when either
@@ -262,7 +264,8 @@ docs of `crates/core/src/records.rs`; a strict YAML subset):
   digitised record: one point read off a curve of that figure, `file` the name of a .json or .csv file in the
   paper's `digitised/` folder; the x value goes in a condition (`dose`, `time`, `dpp`, ...), the
   read-off uncertainty in `note`.
-- Digitised records: the user digitises a curve in WebPlotDigitizer and exports the project as JSON
+- Digitised records come from digiplot (see Figures: `literarthur figures import`) or, the older route,
+  from WebPlotDigitizer: the user digitises a curve in WebPlotDigitizer and exports the project as JSON
   (File > Export JSON, with the axes calibrated; preferred) or the datasets as CSV (then also keep the WPD
   project file, the calibration evidence, next to it). `literarthur digitise <folder> <figure.json|.csv> --page N
   --type gvalue|rate|beam|amount --x <condition> --x-unit U --y-unit U [--figure "Fig. 35"] [--source si] [--dataset NAME]
@@ -287,7 +290,7 @@ docs of `crates/core/src/records.rs`; a strict YAML subset):
 - A value the authors printed wrong is recorded as printed and flagged in `note` and the
   card's `## Known issues`, as for any paper error.
 
-`literarthur check` validates every `records.yaml` (schema, version, IDs, pages);
+`literarthur check` validates every `records.yaml` (schema, version, IDs, pages) and every `figures.yaml`;
 `literarthur records validate <path>` checks one file alone (schema and IDs, not pages).
 
 `records.sqlite` and `records.sql` at the repository root are generated from all the
@@ -318,6 +321,36 @@ The papers of an author: `sqlite3 records.sqlite "SELECT p.paper, p.position FRO
 `literarthur check` fails when `records.sql` differs from a fresh dump, or when the content of
 `records.sqlite` does (its header bytes depend on the SQLite version, so it is compared through
 the same dump, not byte for byte).
+
+## Figures
+
+`papers/<folder>/figures.yaml`, the paper's Figure list (ADR 0015), names the OCR images (`assets/img-N.jpeg`,
+`si-img-N.jpeg` for the supplement) that are digitisable plots, and holds one `digitised` block per Digitisation of
+each. Format and checks: the docs of `crates/core/src/figures.rs`. Agents change it only with these commands, which
+validate, write and rebuild `records.sql` and `records.sqlite`:
+
+- `literarthur figures list <folder|Key>`: the paper's images with page, size, caption and current tag. Look at each
+  image (and its caption) before tagging.
+- `literarthur figures tag <paper> <id> --name "Fig. 3" --kind line|scatter|bar|other --hint gvalue|rate|beam|amount|none
+  [--panels a,b] [--source si]`: tag a quantitative plot (calibrated axes, data marks); `--hint` is the record type its
+  y axis could feed. `literarthur figures tag <paper> --screened` records that every figure of the paper was looked at
+  (also when none is tagged).
+- `literarthur figures prepare <paper> [<id>...]`: the Working project `.scratch/digiplot/<folder>.digiplot/`
+  (gitignored), one digiplot Figure per tagged image or panel: a 300 dpi crop of the PDF page, metadata pre-filled.
+  `literarthur figures open` also starts the digiplot window on it (`digiplot_exe` of the machine settings).
+- Digitise in digiplot: the user in its window, or an agent through digiplot-mcp in Headless mode on the Working
+  project (`open_project`, `list_figures`, then per Figure, always passing `figure`: `view`, `detect_axes`,
+  `set_calibration`, `image_colours`, `add_dataset`, `auto_trace` or markers, `set_metadata` with `x_condition`,
+  `x_unit`, `y_unit`, `note`; the digiplot repository's `docs/mcp.md`). The dataset names become the records' text
+  field (species, reaction, particle).
+- `literarthur figures import <paper> <id> [--panel P] --method auto|manual [--by WHO]`: makes the Export and Overlay
+  from the saved Figure and stores them, with its figure.json and crop, in `digitised/`; appends the points as unverified records when the metadata names a record type,
+  and writes the `digitised` block. Check the Overlay (`digitised/<export>.overlay.png`) against the crop yourself.
+- `literarthur figures tasks --tag|--digitise`: queue the tagging or digitising of many papers as tasks (`tasks/README.md`).
+
+`verified` on a Digitisation and its records is set only by the user, with **Mark verified** in the Dashboard's Figures
+tab after comparing the Overlay with the PDF page; an agent never sets it. A digitised record that no block lists (an
+older `literarthur digitise` import) stays valid; `figures import` never adopts it.
 
 ## Adding papers
 
