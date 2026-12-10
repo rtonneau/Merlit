@@ -164,7 +164,7 @@ Search by meaning: the query is embedded with all-MiniLM-L6-v2 and compared by c
 _Avoid_: AI search, vector search, embedding search
 
 **Card vector**:
-The one embedding of a paper, made from its card's title, one-line summary, key findings and tags (truncated to the model's 256 word-pieces). It ranks papers and finds Related papers.
+One of the several embeddings of a paper made from its card: one from the title, one-line summary and tags, and one per Key finding bullet (each text starts with the title; every text fits the model's 512 word-pieces). A paper ranks by its card score: 0.7 times the similarity of its head vector (title, summary, tags) plus 0.3 times that of its best finding vector (the head's alone when it has no findings); Related papers compares the re-normalised mean of each paper's Card vectors.
 _Avoid_: paper embedding, abstract vector
 
 **Passage**:
@@ -172,7 +172,7 @@ A window of about 200 words (30-word overlap) of a `.lite.md` or `.si.lite.md`. 
 _Avoid_: chunk, snippet (a snippet is display text around a text-search hit)
 
 **Related papers**:
-The papers whose Card vectors are nearest to a given paper's Card vector.
+The papers nearest to a given paper, comparing the re-normalised mean of each paper's Card vectors.
 _Avoid_: similar papers, neighbours
 
 **Hybrid search**:
