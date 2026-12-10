@@ -15,6 +15,8 @@
 //! - [`records_db`]: the rows, schema and SQL text of `records.sql` / `records.sqlite` (`rows`);
 //! - [`digitise`]: WebPlotDigitizer exports as digitised records (`read_points`, `append_points`) and
 //!   the check of a digitised record against its file (`digitised_errors`);
+//! - [`figures`]: the `figures.yaml` spec, a paper's Figure list: `parse`, `validate`, the canonical writer
+//!   `dump` and the checks against the paper's files (`file_errors`);
 //! - [`dedup`]: is a PDF already in the base? (`match_text`, `match_identity`, `card_record`);
 //! - [`pytext`]: Python-compatible `strip` / `splitlines` / `repr` and regex classes for code ported from Python;
 //! - [`lite`]: a paper's `.lite.md` text from its OCR response (`lite_text`, the converter's pipeline with
@@ -41,6 +43,7 @@ pub mod corrections;
 pub mod dedup;
 pub mod difflib;
 pub mod digitise;
+pub mod figures;
 pub mod frontmatter;
 pub mod index;
 pub mod issues;

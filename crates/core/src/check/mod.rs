@@ -10,7 +10,10 @@
 //! has its local `assets/ocr.json` (`ocr.si.json` for the SI), which git does not track; else by a
 //! heuristic on the committed text. A paper's `records.yaml` must parse and follow the schema
 //! ([`crate::records`]), its pages being page markers of its texts, and a digitised record needs a
-//! matching point in its `digitised/` file ([`crate::digitise`]). `INDEX.md` and `library.bib` must
+//! matching point in its `digitised/` file ([`crate::digitise`]). A paper's `figures.yaml`
+//! ([`crate::figures`]) must parse and follow its schema, name images under `assets/`, pages that
+//! are page markers and files under `digitised/`, and list only records that carry its export as
+//! their `figure.file`. `INDEX.md` and `library.bib` must
 //! equal a fresh build; so must `records.sql` and `records.sqlite` once the base has a
 //! `records.yaml`. `authors.toml` must be valid ([`crate::authors::validate`]); an entry no card
 //! lists is a warning. Every `tasks/*.md` and `issues/*.md` but README.md follows its README's
@@ -72,7 +75,7 @@ pub struct Failure {
     /// The paper folder it concerns; None when it is not about one paper.
     pub paper: Option<String>,
     /// What failed: `card-field`, `stale-tag`, `correction-stale`, `correction`, `card`, `lite`,
-    /// `markers`, `records`, `assets`, `layout`, `tags-list`, `task`, `issue`, `generated`,
+    /// `markers`, `records`, `figures`, `assets`, `layout`, `tags-list`, `task`, `issue`, `generated`,
     /// `authors`, `synthesis` or `tracked`.
     pub kind: &'static str,
 }
