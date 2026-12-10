@@ -128,6 +128,10 @@ pub const PDF_FILES_REASON: &str =
     "agents cannot add or remove PDFs; the user does it in the Library's Add papers panel";
 pub const AUTHOR_REMOVAL_REASON: &str =
     "an agent cannot delete an Author entry; the user can do it in the Dashboard's Authors view";
+pub const FIGURE_BUTTON_REASON: &str = "opening digiplot and importing a Digitisation are the user's buttons in \
+    the Figures tab (an import is signed by the user); agents digitise only in their figure tasks, with method auto";
+pub const VERIFY_REASON: &str = "Mark verified is the user's click: it says a human compared the Overlay with the \
+    PDF page, so it is closed to agents and has no Confirm request";
 pub const BULK_TASKS_REASON: &str = "an agent makes the task of one decided issue at a time \
     (POST /api/issues/{id}/task); only the user makes those of all decided issues";
 pub const CONFIRM_BUSY_REASON: &str = "another Confirm request waits for the user's answer or \
@@ -1088,6 +1092,8 @@ fn agent_rule(method: &Method, route: Option<&str>) -> AgentRule {
             | "/api/papers/{folder}/page"
             | "/api/papers/{folder}/text"
             | "/api/papers/{folder}/assets/{file}"
+            | "/api/papers/{folder}/digitised/{file}"
+            | "/api/papers/{folder}/figures"
             | "/api/pdf/{folder}"
             | "/api/search"
             | "/api/semantic"
@@ -1131,6 +1137,8 @@ fn agent_rule(method: &Method, route: Option<&str>) -> AgentRule {
         ) => OwnRules,
 
         ("POST", "/api/publish") => Closed(PUBLISH_REASON),
+        ("POST", "/api/papers/{folder}/figures/open" | "/api/papers/{folder}/figures/import") => Closed(FIGURE_BUTTON_REASON),
+        ("POST", "/api/papers/{folder}/figures/verify") => Closed(VERIFY_REASON),
         ("POST", "/api/ingest/start") => Closed(INGEST_REASON),
         ("POST", "/api/tasks/start") => Closed(BATCH_REASON),
         ("POST", "/api/issues/{id}/ruling") => Closed(RULING_REASON),
@@ -2164,6 +2172,13 @@ pub(crate) mod tests {
             get("/api/papers/{folder}/page", "/api/papers/2099_T_p/page?page=1", Read(200)),
             get("/api/papers/{folder}/text", "/api/papers/2099_T_p/text", Read(200)),
             get("/api/papers/{folder}/assets/{file}", "/api/papers/2099_T_p/assets/a.txt", Read(200)),
+            // no figures.yaml: not screened; no such Overlay
+            get("/api/papers/{folder}/figures", "/api/papers/2099_T_p/figures", Read(200)),
+            get("/api/papers/{folder}/digitised/{file}", "/api/papers/2099_T_p/digitised/x.overlay.png", Read(404)),
+            // the Figures tab's buttons are the user's; Mark verified has no Confirm request either
+            row("POST", "/api/papers/{folder}/figures/open", "/api/papers/2099_T_p/figures/open", Some(json!({ "id": "img-0" })), Closed(FIGURE_BUTTON_REASON)),
+            row("POST", "/api/papers/{folder}/figures/import", "/api/papers/2099_T_p/figures/import", Some(json!({ "id": "img-0" })), Closed(FIGURE_BUTTON_REASON)),
+            row("POST", "/api/papers/{folder}/figures/verify", "/api/papers/2099_T_p/figures/verify", Some(json!({ "id": "img-0" })), Closed(VERIFY_REASON)),
             // no PdfCraft is set up, and a viewer must be a configured one: nothing is started
             row("POST", "/api/papers/{folder}/pdfcraft", "/api/papers/2099_T_p/pdfcraft", Some(json!({})), Write(503)),
             row("POST", "/api/papers/{folder}/open", "/api/papers/2099_T_p/open", Some(json!({ "viewer": "calc.exe" })), Write(404)),
@@ -2373,7 +2388,7 @@ pub(crate) mod tests {
         let app = app_on(&root);
         let refusals = [
             NOT_OPEN_REASON, SETTINGS_REASON, PDF_FILES_REASON, AUTHOR_REMOVAL_REASON, BULK_TASKS_REASON,
-            PUBLISH_REASON, INGEST_REASON, BATCH_REASON, RULING_REASON, MARK_DONE_REASON, TAG_RENAME_REASON,
+            FIGURE_BUTTON_REASON, VERIFY_REASON, PUBLISH_REASON, INGEST_REASON, BATCH_REASON, RULING_REASON, MARK_DONE_REASON, TAG_RENAME_REASON,
             TAG_REMOVAL_REASON, AUTHOR_RENAME_REASON, TAB_ONLY_REASON,
         ];
         for r in every_route() {

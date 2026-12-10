@@ -954,6 +954,89 @@ export interface FolderOpened {
 }
 
 /**
+ * How far a Figure (or one panel of it) has come: tagged, ready to import (its Figure in the
+ * Working project has a Calibration and points), digitised (a block is stored), verified.
+ */
+export type FigureStatus = "tagged" | "ready" | "digitised" | "verified";
+
+/**
+ * A Digitisation of a Figure's panel, as the Figures tab shows it.
+ */
+export interface DigitisationView {
+    by: string;
+    date: string;
+    /**
+     * The WPD export, under `digitised/`.
+     */
+    export: string;
+    method: string;
+    note: string | null;
+    /**
+     * The Overlay image, under `digitised/`.
+     */
+    overlay: string;
+    records: string[];
+    tool: string;
+    /**
+     * The day a human verified it.
+     */
+    verified: string | null;
+    /**
+     * `quantity (unit)` of the x axis.
+     */
+    x: string;
+    y: string;
+}
+
+/**
+ * One panel of a Figure (the whole Figure when it has no panels).
+ */
+export interface FigurePart {
+    digitisation: DigitisationView | null;
+    panel: string | null;
+    /**
+     * The Working project has a Calibration and points for it: Import is possible.
+     */
+    ready: boolean;
+    status: FigureStatus;
+}
+
+/**
+ * A tagged OCR image of a paper.
+ */
+export interface FigureView {
+    /**
+     * The image file under `assets/`.
+     */
+    id: string;
+    hint: string;
+    kind: string;
+    name: string;
+    page: number;
+    parts: FigurePart[];
+    /**
+     * `main` or `si`: the text `page` belongs to.
+     */
+    source: string;
+}
+
+/**
+ * `GET /api/papers/<folder>/figures`: the Figure list of a paper. Not screened when `screened`
+ * is None (a list with figures but no date is shown all the same).
+ */
+export interface FiguresView {
+    figures: FigureView[];
+    screened: string | null;
+}
+
+/**
+ * The answer of the Figures tab's buttons: what was done, as the command says it.
+ */
+export interface FigureDone {
+    message: string;
+}
+
+/**
  * `GET /api/publish`: what Publish would do, and whether a run or a Batch is live.
  */
 export interface PublishStatus {

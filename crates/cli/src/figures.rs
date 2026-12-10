@@ -34,6 +34,9 @@
 //! them, so no number is reused. That replacement is refused while an old record is `verified` or
 //! cited by a `synthesis/` page, unless `--force`. Nothing is written unless figures.yaml and
 //! records.yaml are valid with the new files.
+//!
+//! [`verify`] (the Dashboard's Mark verified) sets `verified` on a Digitisation and its records. It
+//! has no command: a human compared the Overlay with the PDF page, so only their click calls it.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -107,6 +110,12 @@ struct Entry {
     slug: String,
 }
 
+/// The slug of the digiplot Figure made from image `id` (`img-3.jpeg`) and its `panel`.
+pub fn figure_slug(id: &str, panel: Option<&str>) -> String {
+    let base = slug(id.strip_suffix(".jpeg").unwrap_or(id));
+    panel.map_or(base.clone(), |p| format!("{base}-{}", slug(p)))
+}
+
 /// The entries of the list, for the ids asked (all when `ids` is empty; `img-3` names `img-3.jpeg`).
 fn entries(figures: &list::FigureList, ids: &[String]) -> Result<Vec<Entry>, String> {
     let wanted = |id: &str| ids.is_empty() || ids.iter().any(|w| w == id || format!("{w}.jpeg") == id);
@@ -115,13 +124,10 @@ fn entries(figures: &list::FigureList, ids: &[String]) -> Result<Vec<Entry>, Str
     }
     let mut out: Vec<Entry> = Vec::new();
     for f in figures.figures.iter().filter(|f| wanted(&f.id)) {
-        let base = slug(f.id.strip_suffix(".jpeg").unwrap_or(&f.id));
         let panels: Vec<Option<&String>> = if f.panels.is_empty() { vec![None] } else { f.panels.iter().map(Some).collect() };
         for panel in panels {
-            let (name, slug_) = match panel {
-                None => (f.name.clone(), base.clone()),
-                Some(p) => (format!("{} {p}", f.name), format!("{base}-{}", slug(p))),
-            };
+            let slug_ = figure_slug(&f.id, panel.map(String::as_str));
+            let name = panel.map_or_else(|| f.name.clone(), |p| format!("{} {p}", f.name));
             if out.iter().any(|e| e.slug == slug_) {
                 return Err(format!("{}: the panels of {} give the same Figure slug {slug_:?}", FIGURES_NAME, f.id));
             }
@@ -789,6 +795,61 @@ pub fn import(root: &Path, a: &ImportArgs) -> Result<Imported, String> {
         retired: figures.retired[before.retired.len()..].to_vec(),
         unchanged: to_write.is_empty() && !records_changed && !figures_changed,
     })
+}
+
+/// The paper's validated Figure list; None when it has no figures.yaml. `paper` is a folder name
+/// under `papers/` or a card key.
+pub fn read_list(root: &Path, paper: &str) -> Result<Option<FigureList>, String> {
+    let folder = paper_by_key(root, paper).ok_or_else(|| format!("no paper {paper:?} under papers/ (a folder name or a card key)"))?;
+    let key = card_key(root, &folder).ok_or_else(|| format!("{folder}: the card has no key"))?;
+    if !paper_file(root, &folder, FIGURES_NAME).is_file() {
+        return Ok(None);
+    }
+    load_list(root, &folder, &key).map(Some)
+}
+
+/// The slugs of the Figures of the paper's Working project that can be imported: a complete
+/// Calibration and at least one point. Empty when there is no Working project or it cannot be read.
+pub fn ready_slugs(root: &Path, folder: &str) -> std::collections::BTreeSet<String> {
+    let dir = root.join(WORKING_DIR).join(format!("{folder}.digiplot"));
+    let Ok((_, project)) = ProjectFile::open(&dir) else { return Default::default() };
+    project.figures.iter().filter(|f| f.calibration.is_complete() && f.datasets.iter().any(|d| !d.points.is_empty())).map(|f| f.slug.clone()).collect()
+}
+
+/// Mark the Digitisation of one figure (and `panel`) verified today: `verified` on its block and
+/// on each of its records (see [`list::mark_verified`]), after validating what would be on disk;
+/// rebuilds the records database. This is the human's act (they compared the Overlay with the PDF
+/// page): the Dashboard's button is its only caller, and the command line has no such command.
+pub fn verify(root: &Path, paper: &str, id: &str, panel: Option<&str>) -> Result<String, String> {
+    let folder = paper_by_key(root, paper).ok_or_else(|| format!("no paper {paper:?} under papers/ (a folder name or a card key)"))?;
+    let key = card_key(root, &folder).ok_or_else(|| format!("{folder}: the card has no key"))?;
+    let id = if id.ends_with(".jpeg") { id.to_string() } else { format!("{id}.jpeg") };
+    let before = load_list(root, &folder, &key)?;
+    let (mut figures, doc) = (before.clone(), load_doc(root, &folder)?);
+    let mut doc_out = doc.clone();
+    let date = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let marked = list::mark_verified(&mut figures, &mut doc_out, &id, panel, &date)?;
+
+    // Validate what would be on disk before writing.
+    let records_text = checked_text(root, &folder, &key, &doc_out)?;
+    let figures_text = list::dump(&figures);
+    let reloaded = list::load(&figures_text, Some(&key)).map_err(|errors| format!("the new {FIGURES_NAME} is invalid, nothing written:\n  {}", errors.join("\n  ")))?;
+    let (main, si) = paper_pages(root, &folder);
+    let errors = list::file_errors(&DiskSource::new(root), &folder, &reloaded, Some(&records::parse(&records_text).0), main.as_ref(), &si);
+    if !errors.is_empty() {
+        return Err(format!("the result is invalid, nothing written:\n  {}", errors.join("\n  ")));
+    }
+
+    let write = |name: &str, text: &str| fs::write(paper_file(root, &folder, name), text.as_bytes()).map_err(|e| format!("{name}: {e}"));
+    if doc_out != doc {
+        write(records::RECORDS_NAME, &records_text)?;
+    }
+    write(FIGURES_NAME, &figures_text)?;
+    let mut out = Vec::new();
+    if crate::build::db::run(root, &mut out) != 0 {
+        return Err(format!("the files are written, but the records database was not rebuilt:\n{}", String::from_utf8_lossy(&out)));
+    }
+    Ok(format!("verified {id} on {date}: the block and {} record(s)\n", marked.len()))
 }
 
 // ---- list and tag ----

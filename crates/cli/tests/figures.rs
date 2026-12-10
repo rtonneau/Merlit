@@ -497,6 +497,57 @@ fn a_verified_or_cited_digitisation_is_not_replaced_without_force() {
 }
 
 #[test]
+fn read_list_and_ready_slugs_tell_what_the_dashboard_shows() {
+    use literarthur_cli::figures::{figure_slug, read_list, ready_slugs};
+    let r = Repo::new("ready");
+    assert_eq!(figure_slug("img-0.jpeg", Some("a")), "img-0-a");
+    assert_eq!(figure_slug("si-img-3.jpeg", None), "si-img-3");
+    assert_eq!(read_list(&r.root, KEY).unwrap().unwrap().figures.len(), 2);
+    // nothing digitised yet; a Calibration alone is not enough, nor are points on a missing one
+    assert!(ready_slugs(&r.root, FOLDER).is_empty());
+    r.work(|p| calibrate(p.figures.iter_mut().find(|f| f.slug == "img-1").unwrap()));
+    assert!(ready_slugs(&r.root, FOLDER).is_empty());
+    r.digitise("img-0-a", &POINTS);
+    assert_eq!(ready_slugs(&r.root, FOLDER).into_iter().collect::<Vec<_>>(), ["img-0-a"]);
+    // no Working project, no list
+    assert!(ready_slugs(&r.root, "2098_none").is_empty());
+    std::fs::remove_file(r.paper().join("figures.yaml")).unwrap();
+    assert_eq!(read_list(&r.root, FOLDER).unwrap(), None);
+    assert!(read_list(&r.root, "no-such-paper").unwrap_err().contains("no paper"));
+}
+
+#[test]
+fn verify_marks_the_block_and_its_records_and_the_check_passes() {
+    use literarthur_cli::figures::verify;
+    let r = Repo::new("verify");
+    r.digitise("img-0-a", &POINTS);
+    assert!(verify(&r.root, KEY, "img-0", Some("a")).unwrap_err().contains("no Digitisation to verify"));
+    import(&r.root, &args("img-0", Some("a"))).unwrap();
+    let (db_before, other_panel) = (std::fs::read(r.root.join("records.sql")).unwrap(), r.list().figures[0].digitised.len());
+
+    let done = verify(&r.root, KEY, "img-0.jpeg", Some("a")).unwrap();
+    assert!(done.contains("verified img-0.jpeg") && done.contains("the block and 3 record(s)"), "{done}");
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let b = &r.list().figures[0].digitised[0];
+    assert_eq!((b.verified.as_deref(), other_panel), (Some(today.as_str()), 1));
+    let text = r.text("records.yaml");
+    assert_eq!(text.matches(&format!("verified: {{date: {today}, page: 2}}")).count(), 3, "{text}");
+    assert_eq!(r.check(), (0, Vec::<String>::new()));
+    // the database was rebuilt with the marks
+    assert_ne!(std::fs::read(r.root.join("records.sql")).unwrap(), db_before);
+
+    // a second click is refused and changes nothing; a re-import now needs --force
+    let state = (r.text("records.yaml"), r.text("figures.yaml"));
+    assert!(verify(&r.root, KEY, "img-0", Some("a")).unwrap_err().contains("verified already"));
+    assert_eq!((r.text("records.yaml"), r.text("figures.yaml")), state);
+    r.work(|p| p.figures.iter_mut().find(|f| f.slug == "img-0-a").unwrap().move_point(0, 1, 60.0, 30.0).unwrap());
+    assert!(import(&r.root, &args("img-0", Some("a"))).unwrap_err().contains("is verified"));
+    // the command line cannot verify
+    let o = Command::new(env!("CARGO_BIN_EXE_literarthur")).arg("--root").arg(&r.root).args(["figures", "verify", KEY, "img-0"]).output().unwrap();
+    assert!(!o.status.success());
+}
+
+#[test]
 fn a_figure_without_a_record_type_gets_the_block_and_the_files_but_no_records() {
     let r = Repo::new("untyped");
     r.work(|p| {

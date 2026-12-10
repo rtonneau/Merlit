@@ -32,4 +32,8 @@ literarthur-core = { path = "../crates/core", features = ["ts"] }
 literarthur-cli = { path = "../crates/cli", features = ["ts"] }
 literarthur-semantic = { path = "../crates/semantic", features = ["ts", "fake"] }
 tsify = "0.5.8"
+# The Figures tab tests calibrate a Working project the way the digiplot window saves it (the CLI
+# crate's own dependency, same tag), and make its PNG fixtures with hayro (both already in the CLI crate).
+digiplot-core = { git = "https://github.com/rtonneau/digiplot", tag = "v1.0.0" }
+hayro = "0.9.0"
 wasm-bindgen = "0.2.130"

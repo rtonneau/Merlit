@@ -862,6 +862,33 @@ pub fn set_digitisation(list: &mut FigureList, id: &str, block: Digitisation) ->
     Ok(old)
 }
 
+/// Mark the Digitisation of figure `id` (panel `panel`) verified on `date`, the day a human compared
+/// its Overlay with the figure's PDF page: `verified: {date}` on the block and
+/// `verified: {date, page}` (the figure's page) on each record the block lists in `doc`, replacing
+/// a mark a record had. Returns the IDs marked. Nothing changes on an Err: no such figure or block,
+/// a block already verified, or a listed record that `doc` lacks.
+pub fn mark_verified(list: &mut FigureList, doc: &mut PlainDoc, id: &str, panel: Option<&str>, date: &str) -> Result<Vec<String>, String> {
+    let figure = list.figures.iter_mut().find(|f| f.id == id).ok_or_else(|| format!("no figure {id:?} in {FIGURES_NAME}"))?;
+    let page = figure.page;
+    let shown = panel.map_or_else(|| id.to_string(), |p| format!("{id} panel {p:?}"));
+    let block = figure.digitised.iter_mut().find(|b| b.panel.as_deref() == panel).ok_or_else(|| format!("{shown} has no Digitisation to verify"))?;
+    if let Some(on) = &block.verified {
+        return Err(format!("the Digitisation of {shown} is verified already ({on})"));
+    }
+    let position = |rid: &String| doc.records.iter().position(|r| plain_get(r, "id").and_then(Value::as_text) == Some(rid.as_str()));
+    let at: Vec<usize> = block.records.iter().map(|rid| position(rid).ok_or_else(|| format!("record {rid} of {shown} is not in {}", records::RECORDS_NAME))).collect::<Result<_, _>>()?;
+    let mark = Value::Map(vec![("date".into(), Scalar::Text(date.into())), ("page".into(), Scalar::Int(page.to_string()))]);
+    for i in at {
+        let rec = &mut doc.records[i];
+        match rec.iter_mut().find(|(k, _)| k == "verified") {
+            Some((_, v)) => *v = mark.clone(),
+            None => rec.push(("verified".into(), mark.clone())),
+        }
+    }
+    block.verified = Some(date.to_string());
+    Ok(block.records.clone())
+}
+
 /// The figures (and panels) of `list` that have no Digitisation: one (figure, panel) per figure
 /// without panels that has no block, per panel with no block of that panel.
 pub fn undigitised(list: &FigureList) -> Vec<(&Figure, Option<&str>)> {
@@ -1267,6 +1294,37 @@ figures:
         // the result is a valid list
         assert!(load(&dump(&list), Some("Test_2099")).is_ok());
         assert!(set_digitisation(&mut list, "img-9.jpeg", block_with(&[])).unwrap_err().contains("no figure \"img-9.jpeg\""));
+    }
+
+    #[test]
+    fn mark_verified_sets_the_block_and_its_records_only() {
+        let mut list = load(FULL, Some("Test_2099")).unwrap();
+        // panel b has no records and is not verified; panel a is verified already
+        let mut doc = records::parse(RECORDS).0.plain();
+        let before = (list.clone(), doc.clone());
+        assert!(mark_verified(&mut list, &mut doc, "img-3.jpeg", Some("a"), "2026-12-12").unwrap_err().contains("verified already (2026-12-11)"));
+        assert!(mark_verified(&mut list, &mut doc, "img-3.jpeg", Some("c"), "2026-12-12").unwrap_err().contains("no Digitisation to verify"));
+        assert!(mark_verified(&mut list, &mut doc, "img-9.jpeg", None, "2026-12-12").unwrap_err().contains("no figure"));
+        assert_eq!((list.clone(), doc.clone()), before, "an error changes nothing");
+
+        list.figures[0].digitised[0].verified = None;
+        // a record the doc lacks: refused, nothing marked
+        let mut short = PlainDoc { records: doc.records[..1].to_vec(), ..doc.clone() };
+        assert!(mark_verified(&mut list, &mut short, "img-3.jpeg", Some("a"), "2026-12-12").unwrap_err().contains("Test_2099#gvalue-2 of img-3.jpeg panel \"a\" is not in records.yaml"));
+        assert!(short.records[0].iter().all(|(k, _)| k != "verified") && list.figures[0].digitised[0].verified.is_none());
+
+        let ids = mark_verified(&mut list, &mut doc, "img-3.jpeg", Some("a"), "2026-12-12").unwrap();
+        assert_eq!(ids, ["Test_2099#gvalue-1", "Test_2099#gvalue-2"]);
+        assert_eq!(list.figures[0].digitised[0].verified.as_deref(), Some("2026-12-12"));
+        assert_eq!(list.figures[0].digitised[1].verified, None);
+        for r in &doc.records {
+            assert_eq!(plain_get(r, "verified"), Some(&Value::Map(vec![("date".into(), Scalar::Text("2026-12-12".into())), ("page".into(), Scalar::Int("5".into()))])));
+        }
+        // both files stay valid, and a re-mark is refused
+        assert!(load(&dump(&list), Some("Test_2099")).is_ok());
+        let text = records::dump(&doc).unwrap();
+        assert!(text.contains("verified: {date: 2026-12-12, page: 5}"), "{text}");
+        assert!(mark_verified(&mut list, &mut doc, "img-3.jpeg", Some("a"), "2026-12-13").is_err());
     }
 
     #[test]

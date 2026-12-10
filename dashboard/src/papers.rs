@@ -7,10 +7,19 @@ use std::path::{Path, PathBuf};
 /// A file directly under `papers/<folder>/assets/` (a figure); None when either name is not a
 /// plain file name, the file does not exist, or it resolves outside the paper's assets.
 pub fn asset_path(root: &Path, folder: &str, file: &str) -> Option<PathBuf> {
+    file_in(root, folder, "assets", file)
+}
+
+/// As [`asset_path`], for `papers/<folder>/digitised/` (the Overlays of the Figures tab).
+pub fn digitised_path(root: &Path, folder: &str, file: &str) -> Option<PathBuf> {
+    file_in(root, folder, literarthur_core::digitise::DIGITISED_DIR, file)
+}
+
+fn file_in(root: &Path, folder: &str, sub: &str, file: &str) -> Option<PathBuf> {
     if !crate::issues::safe_name(folder) || !crate::issues::safe_name(file) {
         return None;
     }
-    let dir = root.join("papers").join(folder).join("assets");
+    let dir = root.join("papers").join(folder).join(sub);
     let path = dir.join(file);
     if !path.is_file() {
         return None;
@@ -97,6 +106,14 @@ mod tests {
             assert!(asset_path(&root, "2099_T_p", bad).is_none(), "{bad}");
         }
         assert!(asset_path(&root, "..", "img-0.jpeg").is_none());
+        // digitised/ is its own folder: no file of assets/ through it, nor the reverse
+        fs::create_dir_all(d.join("digitised")).unwrap();
+        fs::write(d.join("digitised/fig-1.overlay.png"), b"png").unwrap();
+        assert!(digitised_path(&root, "2099_T_p", "fig-1.overlay.png").is_some());
+        assert!(digitised_path(&root, "2099_T_p", "img-0.jpeg").is_none() && asset_path(&root, "2099_T_p", "fig-1.overlay.png").is_none());
+        for bad in ["..", "../card.md", r"..\card.md", ""] {
+            assert!(digitised_path(&root, "2099_T_p", bad).is_none(), "{bad}");
+        }
         let _ = fs::remove_dir_all(&root);
     }
 }
