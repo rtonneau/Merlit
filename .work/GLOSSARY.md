@@ -186,3 +186,23 @@ _Avoid_: combined search, library search
 **Vector cache**:
 The gitignored per-machine store of Card and Passage vectors under `.scratch/`, keyed by model revision and text hash, refreshed incrementally before each semantic query.
 _Avoid_: embedding index, vector DB
+
+**Figure list**:
+A paper's tracked `figures.yaml`: its Digitisable figures, each with its panels and one Digitisation block per time it was digitised, plus the date the paper's figures were screened. It is the home of every figure's metadata (ADR 0015).
+_Avoid_: figure index, figure tags file
+
+**Digitisable figure**:
+An OCR figure image (`assets/img-N.jpeg`, main text or Supplement) that an agent tagged as a quantitative plot (calibrated axes, data marks), with a plot kind and a record-type hint (`gvalue`, `rate`, `beam`, `amount` or `none`). Tagging only marks it; it extracts nothing.
+_Avoid_: candidate figure, plot tag, extractable figure
+
+**Digitisation**:
+One extraction of a Digitisable figure's data with digiplot, either **auto** (a headless agent in a Batch drives digiplot-mcp) or **manual** (the user works in the digiplot window). It stores the Export, Overlay and digiplot Figure under `digitised/`, a block in the Figure list, and records when a record type fits; its records are never `verified` until the user marks them.
+_Avoid_: extraction run, import (the import is its last step)
+
+**Overlay**:
+The PNG digiplot writes next to an Export: the calibration points and picked curves drawn on the figure. A human compares it with the PDF page before marking a Digitisation's records verified.
+_Avoid_: preview, verification image
+
+**Working project**:
+The gitignored digiplot Project of one paper under `.scratch/digiplot/`, prepared by LiterArthur (high-resolution crops, pre-filled metadata) and edited by digiplot; only an import copies its results into the paper folder.
+_Avoid_: draft project, scratch project
