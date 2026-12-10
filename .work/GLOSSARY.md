@@ -160,7 +160,7 @@ The Rust crate holding the base's domain logic (cards, frontmatter, authors, tag
 _Avoid_: shared lib, engine, read core (that was the JS port)
 
 **Semantic search**:
-Search by meaning: the query is embedded with all-MiniLM-L6-v2 and compared by cosine similarity with Card vectors and Passage vectors. Its results are papers ranked by fusion, each listing its best Passages.
+Search by meaning: the query is embedded with BAAI/bge-small-en-v1.5 (with its query instruction) and compared by cosine similarity with Card vectors and Passage vectors. Its results are papers ranked by fusion, each listing its best Passages; the top 30 are then reordered by the Reranker unless it is off.
 _Avoid_: AI search, vector search, embedding search
 
 **Card vector**:
@@ -174,6 +174,10 @@ _Avoid_: chunk, snippet (a snippet is display text around a text-search hit)
 **Related papers**:
 The papers nearest to a given paper, comparing the re-normalised mean of each paper's Card vectors.
 _Avoid_: similar papers, neighbours
+
+**Reranker**:
+The cross-encoder `cross-encoder/ms-marco-MiniLM-L-6-v2`, which scores a query with the best card text and two best Passages of each of the top 30 papers (pairs cut at 256 word-pieces); the final order is reciprocal rank fusion (k = 60) of the earlier ranking and the cross-encoder's. On by default (`--no-rerank`, MCP `rerank: false`, Dashboard toggle); about 2.5 s per query on CPU. Related papers is not reranked.
+_Avoid_: re-ranker, second-stage model
 
 **Hybrid search**:
 Paper ranking by reciprocal rank fusion (k = 60) of three lists: BM25 term ranking over cards and text, Card-vector ranking and best-Passage ranking.
