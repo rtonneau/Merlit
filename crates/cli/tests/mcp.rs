@@ -1590,6 +1590,12 @@ fn the_semantic_tools_work_with_the_dashboard_down_and_make_no_request_to_it() {
         let r = p.call("search_hybrid", js(serde_json::json!({"query": "oxygen depletion"})));
         assert_eq!(keys_of(&r)[0], OTHER, "{}", text(&r));
         assert_eq!(body(&r).get("hybrid"), Some(&V::Bool(true)));
+        assert_eq!(body(&r).get("reranked"), Some(&V::Bool(true)), "reranking is on by default");
+
+        let r = p.call("search_hybrid", js(serde_json::json!({"query": "oxygen depletion", "rerank": false})));
+        assert_eq!(body(&r).get("reranked"), Some(&V::Bool(false)));
+        let r = p.call("search_semantic", js(serde_json::json!({"query": "oxygen depletion", "rerank": false})));
+        assert_eq!(body(&r).get("reranked"), Some(&V::Bool(false)));
 
         let r = p.call("find_related", js(serde_json::json!({"key": KEY})));
         let related = body(&r);

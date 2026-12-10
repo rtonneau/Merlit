@@ -7,7 +7,7 @@ publish = false
 
 # Kept out of the core crate so the wasm build stays small (ADR 0011): the core and wasm crates
 # never depend on this one. The model itself (an `Embedder`) is behind a trait here; the real one
-# is `MiniLm` (minilm.rs), and a deterministic fake (feature `fake`) serves the tests.
+# is `Bge` (bge.rs), and a deterministic fake (feature `fake`) serves the tests.
 [dependencies]
 literarthur-core = { path = "../core" }
 serde = { version = "1", features = ["derive"] }
@@ -21,7 +21,7 @@ sha2 = "0.11"
 tsify = { version = "0.5.8", optional = true }
 wasm-bindgen = { version = "0.2.130", optional = true }
 
-# The model (MiniLm): candle's BERT on the CPU, pure Rust (no onnxruntime, no onig). The tokenizer
+# The model (Bge): candle's BERT on the CPU, pure Rust (no onnxruntime, no onig). The tokenizer
 # uses fancy-regex instead of onig, and hf-hub its blocking ureq client, whose TLS is rustls (no native-tls).
 candle-core = "0.11"
 candle-nn = "0.11"

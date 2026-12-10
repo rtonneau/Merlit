@@ -160,20 +160,24 @@ The Rust crate holding the base's domain logic (cards, frontmatter, authors, tag
 _Avoid_: shared lib, engine, read core (that was the JS port)
 
 **Semantic search**:
-Search by meaning: the query is embedded with all-MiniLM-L6-v2 and compared by cosine similarity with Card vectors and Passage vectors. Its results are papers ranked by fusion, each listing its best Passages.
+Search by meaning: the query is embedded with BAAI/bge-small-en-v1.5 (with its query instruction) and compared by cosine similarity with Card vectors and Passage vectors. Its results are papers ranked by fusion, each listing its best Passages; the top 30 are then reordered by the Reranker unless it is off.
 _Avoid_: AI search, vector search, embedding search
 
 **Card vector**:
-The one embedding of a paper, made from its card's title, one-line summary, key findings and tags (truncated to the model's 256 word-pieces). It ranks papers and finds Related papers.
+One of the several embeddings of a paper made from its card: one from the title, one-line summary and tags, and one per Key finding bullet (each text starts with the title; every text fits the model's 512 word-pieces). A paper ranks by its card score: 0.7 times the similarity of its head vector (title, summary, tags) plus 0.3 times that of its best finding vector (the head's alone when it has no findings); Related papers compares the re-normalised mean of each paper's Card vectors.
 _Avoid_: paper embedding, abstract vector
 
 **Passage**:
-A window of about 150 words (30-word overlap) of a `.lite.md` or `.si.lite.md`. It never crosses a page marker, keeps its paper, source and page index, and has one embedding.
+A window of about 200 words (30-word overlap) of a `.lite.md` or `.si.lite.md`. It never crosses a page marker, keeps its paper, source and page index, and has one embedding.
 _Avoid_: chunk, snippet (a snippet is display text around a text-search hit)
 
 **Related papers**:
-The papers whose Card vectors are nearest to a given paper's Card vector.
+The papers nearest to a given paper, comparing the re-normalised mean of each paper's Card vectors.
 _Avoid_: similar papers, neighbours
+
+**Reranker**:
+The cross-encoder `cross-encoder/ms-marco-MiniLM-L-6-v2`, which scores a query with the best card text and two best Passages of each of the top 30 papers (pairs cut at 256 word-pieces); the final order is reciprocal rank fusion (k = 60) of the earlier ranking and the cross-encoder's. On by default (`--no-rerank`, MCP `rerank: false`, Dashboard toggle); about 2.5 s per query on CPU. Related papers is not reranked.
+_Avoid_: re-ranker, second-stage model
 
 **Hybrid search**:
 Paper ranking by reciprocal rank fusion (k = 60) of three lists: BM25 term ranking over cards and text, Card-vector ranking and best-Passage ranking.

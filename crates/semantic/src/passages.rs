@@ -1,7 +1,7 @@
 //! The texts that get a vector: the **Card vector** text of a paper and its **Passages**.
 //!
-//! A Card vector's text is the card's title, one-line summary, key findings and tags (the model
-//! truncates it at 256 word-pieces). A Passage is a window of about [`WINDOW_WORDS`] words, with
+//! A paper has several Card vectors: one for its title, one-line summary and tags, and one per Key
+//! finding of its card, each text starting with the title ([`card_texts`]). A Passage is a window of about [`WINDOW_WORDS`] words, with
 //! [`OVERLAP_WORDS`] words shared with the next one, inside one page of a `.lite.md` or
 //! `.si.lite.md`: a window never crosses a `<!-- page N -->` marker, and the marker is never part
 //! of its text. `notes/` is not embedded.
@@ -14,7 +14,7 @@ use literarthur_core::FileSource;
 use serde::Serialize;
 
 /// Words per Passage window.
-pub const WINDOW_WORDS: usize = 150;
+pub const WINDOW_WORDS: usize = 200;
 /// Words a window shares with the next one on the same page.
 pub const OVERLAP_WORDS: usize = 30;
 
@@ -58,44 +58,60 @@ pub struct Passage {
     pub text: String,
 }
 
-/// The text of a section `## <heading>` of a card body (case-insensitive), up to the next `## `
-/// heading; leading `- ` bullet marks are dropped. Empty when the section is missing.
-fn section(body: &str, heading: &str) -> String {
+/// The items of a section `## <heading>` of a card body (case-insensitive), up to the next `## `
+/// heading: one per `- ` bullet (a following line without a bullet mark continues it), or one per
+/// non-empty line when the section has no bullet. Empty when the section is missing.
+fn section_items(body: &str, heading: &str) -> Vec<String> {
     let mut inside = false;
-    let mut lines: Vec<&str> = Vec::new();
+    let mut items: Vec<String> = Vec::new();
     for line in body.lines() {
         if let Some(h) = line.strip_prefix("## ") {
             inside = h.trim().eq_ignore_ascii_case(heading);
             continue;
         }
-        if inside {
-            let l = line.trim();
-            let l = l.strip_prefix("- ").unwrap_or(l);
-            if !l.is_empty() {
-                lines.push(l);
-            }
+        if !inside {
+            continue;
+        }
+        let l = line.trim();
+        if l.is_empty() {
+            continue;
+        }
+        match l.strip_prefix("- ") {
+            Some(bullet) => items.push(bullet.trim().to_string()),
+            None => match items.last_mut() {
+                Some(last) => {
+                    last.push(' ');
+                    last.push_str(l);
+                }
+                None => items.push(l.to_string()),
+            },
         }
     }
-    lines.join("\n")
+    items
 }
 
-/// The Card vector text of a card: title, one-line summary, key findings and tags, read through
-/// the core card parser and frontmatter. `Err` when the card does not parse.
-pub fn card_text(folder: &str, doc: &str) -> Result<(Paper, String), String> {
+/// The Card vector texts of a card, read through the core card parser and frontmatter: first the
+/// title with the one-line summary and the tags, then one text per Key finding bullet, each
+/// starting with the title. A card without a Key findings section has the first text only; one
+/// without a summary has the title (and tags). `Err` when the card does not parse.
+///
+/// Each text must fit the model's 512 word-pieces (checked on the base by the ignored test
+/// `tests/cards.rs`).
+pub fn card_texts(folder: &str, doc: &str) -> Result<(Paper, Vec<String>), String> {
     let paper = papers::parse_card(folder, doc)?;
     let (_, body) = frontmatter::parse(doc);
-    let mut parts = vec![paper.title.clone()];
-    for heading in ["One-line summary", "Key findings"] {
-        let s = section(body, heading);
-        if !s.is_empty() {
-            parts.push(s);
-        }
-    }
+    let mut head = vec![paper.title.clone()];
+    head.extend(section_items(body, "One-line summary").into_iter().take(1));
     if !paper.tags.is_empty() {
-        parts.push(format!("Tags: {}", paper.tags.join(", ")));
+        head.push(format!("Tags: {}", paper.tags.join(", ")));
     }
-    let text = parts.join("\n");
-    Ok((paper, text))
+    let mut texts = vec![head.join("
+")];
+    for finding in section_items(body, "Key findings") {
+        texts.push(format!("{}
+{}", paper.title, finding));
+    }
+    Ok((paper, texts))
 }
 
 /// `(page index, text)` of every page section of a `.lite.md`, in file order. A marker is a line
@@ -212,6 +228,20 @@ mod tests {
     }
 
     #[test]
+    fn production_windows_use_the_constants() {
+        let step = WINDOW_WORDS - OVERLAP_WORDS;
+        let page = Page { source: Source::Main, page: 1, text: numbered(0, WINDOW_WORDS + step + 1) };
+        let ps = page.passages("K");
+        assert_eq!(ps.len(), 3);
+        assert_eq!(ps[0].text.split(' ').count(), WINDOW_WORDS);
+        assert!(ps[1].text.starts_with(&format!("w{step} ")));
+        assert!(ps[2].text.starts_with(&format!("w{} ", 2 * step)) && ps[2].text.ends_with(&format!("w{}", WINDOW_WORDS + step)));
+        let tail: Vec<&str> = ps[0].text.split(' ').skip(step).collect();
+        let head: Vec<&str> = ps[1].text.split(' ').take(OVERLAP_WORDS).collect();
+        assert_eq!(tail, head);
+    }
+
+    #[test]
     fn short_and_exact_texts() {
         assert!(windows("", 150, 30).is_empty());
         assert!(windows(" \n\t ", 150, 30).is_empty());
@@ -237,7 +267,7 @@ mod tests {
 
     #[test]
     fn passages_never_cross_a_page_and_carry_no_marker() {
-        let lite = format!("<!-- page 1 -->\n{}\n<!-- page 2 -->\n{}\n", numbered(0, 100), numbered(1000, 200));
+        let lite = format!("<!-- page 1 -->\n{}\n<!-- page 2 -->\n{}\n", numbered(0, 100), numbered(1000, 250));
         let si = "<!-- page 7 -->\nSupplement text here.\n";
         let src: MemSource = [
             ("papers/p/p.lite.md", lite.as_str()),
@@ -247,13 +277,13 @@ mod tests {
         .into_iter()
         .collect();
         let ps = paper_passages(&src, "p", "P_1");
-        // page 1: one window of 100 words; page 2: 200 words -> starts 0 and 120 -> 2 windows; SI: 1
+        // page 1: one window of 100 words; page 2: 250 words -> starts 0 and 170 -> 2 windows; SI: 1
         assert_eq!(ps.len(), 4);
         assert!(ps.iter().all(|p| p.key == "P_1" && !p.text.contains("<!--") && !p.text.contains("page")));
         assert_eq!((ps[0].source, ps[0].page, ps[0].text.split(' ').count()), (Source::Main, 1, 100));
         assert!(ps[0].text.ends_with("w99"), "page 1 text must not run into page 2");
         assert!(ps[1].text.starts_with("w1000 ") && ps[1].page == 2);
-        assert!(ps[2].text.starts_with("w1120 ") && ps[2].text.ends_with("w1199"));
+        assert!(ps[2].text.starts_with("w1170 ") && ps[2].text.ends_with("w1249"));
         assert_eq!((ps[3].source, ps[3].page, ps[3].text.as_str()), (Source::Si, 7, "Supplement text here."));
     }
 
@@ -265,15 +295,71 @@ mod tests {
     }
 
     #[test]
-    fn card_text_is_title_summary_findings_and_tags() {
-        let doc = "---\nkey: K_1\ntitle: \"A title\"\ntags: [flash, oxygen]\n---\n\n## One-line summary\nThe summary.\n\n## Key findings\n- First finding (§2).\n- Second finding.\n\n## Methods\nNot embedded.\n";
-        let (paper, text) = card_text("f", doc).unwrap();
+    fn card_texts_are_the_head_then_one_per_key_finding() {
+        let doc = "---
+key: K_1
+title: \"A title\"
+tags: [flash, oxygen]
+---
+
+## One-line summary
+The summary.
+
+## Key findings
+- First finding (§2).
+- Second finding
+  continued here.
+
+## Methods
+Not embedded.
+";
+        let (paper, texts) = card_texts("f", doc).unwrap();
         assert_eq!(paper.key, "K_1");
-        assert_eq!(text, "A title\nThe summary.\nFirst finding (§2).\nSecond finding.\nTags: flash, oxygen");
-        assert!(!text.contains("Not embedded"));
-        // sections missing: title and tags only
-        let (_, bare) = card_text("f", "---\nkey: K\ntitle: T\n---\nbody").unwrap();
-        assert_eq!(bare, "T");
-        assert!(card_text("f", "no frontmatter").is_err());
+        assert_eq!(
+            texts,
+            [
+                "A title
+The summary.
+Tags: flash, oxygen",
+                "A title
+First finding (§2).",
+                "A title
+Second finding continued here.",
+            ]
+        );
+        assert!(texts.iter().all(|t| !t.contains("Not embedded")));
+        // no Key findings section: the head text only
+        let nofind = "---
+key: K
+title: T
+tags: [a]
+---
+
+## One-line summary
+S.
+";
+        assert_eq!(card_texts("f", nofind).unwrap().1, ["T
+S.
+Tags: a"]);
+        // sections missing: title only
+        let (_, bare) = card_texts("f", "---
+key: K
+title: T
+---
+body").unwrap();
+        assert_eq!(bare, ["T"]);
+        // an empty Key findings section adds nothing
+        let empty = "---
+key: K
+title: T
+---
+
+## Key findings
+
+## Methods
+- m
+";
+        assert_eq!(card_texts("f", empty).unwrap().1, ["T"]);
+        assert!(card_texts("f", "no frontmatter").is_err());
     }
 }

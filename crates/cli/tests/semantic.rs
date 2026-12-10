@@ -123,6 +123,34 @@ fn semantic_json_prints_the_dto() {
 }
 
 #[test]
+fn semantic_reranks_by_default_and_no_rerank_skips_it() {
+    let e = env("rerank");
+    for hybrid in [false, true] {
+        let mut args = vec!["semantic", "oxygen depletion normal tissue", "--json"];
+        if hybrid {
+            args.push("--hybrid");
+        }
+        let o = run(&e, &args);
+        assert!(o.status.success(), "{}", text(&o.stderr));
+        let v: Value = serde_json::from_str(&text(&o.stdout)).unwrap();
+        assert_eq!(v["reranked"], true);
+        assert_eq!(v["papers"][0]["key"], OTHER);
+        assert!(v["papers"][0]["rerank_score"].is_number(), "{v}");
+
+        args.push("--no-rerank");
+        let o = run(&e, &args);
+        assert!(o.status.success(), "{}", text(&o.stderr));
+        let v: Value = serde_json::from_str(&text(&o.stdout)).unwrap();
+        assert_eq!(v["reranked"], false);
+        assert!(v["papers"][0].get("rerank_score").is_none(), "{v}");
+    }
+    let shown = text(&run(&e, &["semantic", "oxygen depletion normal tissue"]).stdout);
+    assert!(shown.contains("rerank "), "{shown}");
+    let shown = text(&run(&e, &["semantic", "oxygen depletion normal tissue", "--no-rerank"]).stdout);
+    assert!(!shown.contains("rerank"), "{shown}");
+}
+
+#[test]
 fn related_lists_the_nearest_papers_and_rejects_an_unknown_key() {
     let e = env("related");
     let o = run(&e, &["related", KEY, "--json"]);
@@ -137,4 +165,52 @@ fn related_lists_the_nearest_papers_and_rejects_an_unknown_key() {
     let bad = run(&e, &["related", "Nobody_1900"]);
     assert!(!bad.status.success());
     assert!(text(&bad.stderr).contains("Nobody_1900"), "{}", text(&bad.stderr));
+}
+
+#[test]
+fn semantic_eval_parses_beside_semantic_and_fails_on_an_unknown_key() {
+    let e = env("eval");
+    let good = e.base.join("good.yaml");
+    std::fs::write(&good, format!("# header\n- question: oxygen depletion normal tissue sparing\n  expected: [{OTHER}]\n")).unwrap();
+    let g = good.to_str().unwrap();
+    for hybrid in [false, true] {
+        let mut args = vec!["semantic-eval", "--file", g, "--json"];
+        if hybrid {
+            args.push("--hybrid");
+        }
+        let o = run(&e, &args);
+        assert!(o.status.success(), "{}", text(&o.stderr));
+        let v: Value = serde_json::from_str(&text(&o.stdout)).unwrap();
+        // both reports by default: without and with the reranker
+        for (name, reranked) in [("not_reranked", false), ("reranked", true)] {
+            assert_eq!(v[name]["hybrid"], hybrid, "{name}");
+            assert_eq!(v[name]["reranked"], reranked, "{name}");
+            assert_eq!(v[name]["results"][0]["rank"], 1, "{name}");
+            assert_eq!(v[name]["mrr"], 1.0, "{name}");
+            assert!(v[name]["mean_query_ms"].as_f64().unwrap() >= 0.0, "{name}");
+        }
+    }
+    let plain = run(&e, &["semantic-eval", "--file", g]);
+    let out = text(&plain.stdout);
+    assert!(out.contains("recall@5") && out.contains("recall@10") && out.contains("MRR"), "{out}");
+    assert!(out.lines().any(|l| l.starts_with("not reranked")) && out.lines().any(|l| l.starts_with("reranked")), "{out}");
+
+    // --no-rerank: the not reranked report only
+    let o = run(&e, &["semantic-eval", "--file", g, "--json", "--no-rerank"]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let v: Value = serde_json::from_str(&text(&o.stdout)).unwrap();
+    assert_eq!(v["not_reranked"]["reranked"], false);
+    assert!(v["reranked"].is_null(), "{v}");
+    let out = text(&run(&e, &["semantic-eval", "--file", g, "--no-rerank"]).stdout);
+    assert!(out.lines().any(|l| l.starts_with("not reranked")) && !out.lines().any(|l| l.starts_with("reranked")), "{out}");
+
+    // the plain `semantic <query>` form is unchanged next to it
+    let s = run(&e, &["semantic", "oxygen depletion", "--limit", "1"]);
+    assert!(s.status.success() && text(&s.stdout).starts_with(OTHER), "{}", text(&s.stdout));
+
+    let bad = e.base.join("bad.yaml");
+    std::fs::write(&bad, "- question: oxygen\n  expected: [Nobody_1900]\n").unwrap();
+    let b = run(&e, &["semantic-eval", "--file", bad.to_str().unwrap()]);
+    assert!(!b.status.success());
+    assert!(text(&b.stderr).contains("Nobody_1900"), "{}", text(&b.stderr));
 }

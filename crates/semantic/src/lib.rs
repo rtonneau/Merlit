@@ -3,12 +3,14 @@
 //!
 //! Vocabulary (`.work/GLOSSARY.md`):
 //!
-//! - **Card vector**: the one embedding of a paper, from its card ([`passages::card_text`]);
-//! - **Passage**: a window of about 150 words of a `.lite.md` or `.si.lite.md`, inside one page
+//! - **Card vector**: one of the several embeddings of a paper made from its card: its title with
+//!   summary and tags, and one per Key finding ([`passages::card_texts`]);
+//! - **Passage**: a window of about 200 words of a `.lite.md` or `.si.lite.md`, inside one page
 //!   ([`passages::paper_passages`]);
 //! - **Vector cache**: the gitignored per-machine SQLite store of both kinds of vector, keyed by
 //!   model and text hash ([`cache::Cache`]);
-//! - **Semantic search**, **Hybrid search**, **Related papers**: the rankings of [`rank`].
+//! - **Semantic search**, **Hybrid search**, **Related papers**: the rankings of [`rank`]; the first
+//!   two can be reranked by a cross-encoder ([`rerank::Reranker`]).
 //!
 //! The model is behind the [`Embedder`] trait; [`fake::FakeEmbedder`] (feature `fake`, or this
 //! crate's own tests) is a deterministic stand-in. A typical use:
@@ -28,17 +30,20 @@ use std::path::{Path, PathBuf};
 
 use literarthur_core::FileSource;
 
+pub mod bge;
 pub mod bm25;
 pub mod cache;
-pub mod minilm;
+pub mod eval;
 pub mod passages;
 pub mod rank;
+pub mod rerank;
 
+pub use bge::Bge;
 pub use bm25::Bm25Index;
 pub use cache::{Cache, RefreshStats, Vectors};
-pub use minilm::MiniLm;
 pub use passages::{Passage, Source};
 pub use rank::{PaperHit, PassageHit, RelatedHit, RelatedResult, SemanticResult};
+pub use rerank::{CrossEncoder, Reranker};
 
 /// Why a semantic operation failed.
 #[derive(Debug)]
@@ -100,12 +105,20 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 /// A text-embedding model: texts in, one L2-normalised vector per text out, so that the cosine
 /// of two vectors is their dot product.
+///
+/// A search query and a document (a card or a Passage) are embedded differently by an asymmetric
+/// model such as bge, so the trait has two entry points: a Vector cache is built with
+/// [`Embedder::embed_documents`], a search embeds its question with [`Embedder::embed_query`].
 pub trait Embedder {
-    /// Embed a batch of texts; the answer has one vector per text, in order, all of the same
-    /// length and L2-normalised.
-    fn embed(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>>;
+    /// Embed a batch of documents (cards, Passages); the answer has one vector per text, in
+    /// order, all of the same length and L2-normalised.
+    fn embed_documents(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>>;
 
-    /// The model's name (`sentence-transformers/all-MiniLM-L6-v2`): part of the Vector cache key.
+    /// Embed one search query (with the model's query instruction, if it has one): one vector, of
+    /// the same length as the document vectors and L2-normalised.
+    fn embed_query(&self, query: &str) -> Result<Vec<f32>>;
+
+    /// The model's name (`BAAI/bge-small-en-v1.5`): part of the Vector cache key.
     fn model_id(&self) -> &str;
 
     /// The model's pinned revision: part of the Vector cache key, so a new revision re-embeds.
@@ -121,7 +134,7 @@ pub mod fake {
 
     use super::{Embedder, Result};
 
-    /// Dimensions of the fake vectors (those of all-MiniLM-L6-v2).
+    /// Dimensions of the fake vectors (those of bge-small-en-v1.5).
     pub const DIM: usize = 384;
 
     /// The fake model's name and revision in the Vector cache.
@@ -173,9 +186,15 @@ pub mod fake {
     }
 
     impl Embedder for FakeEmbedder {
-        fn embed(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
+        fn embed_documents(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
             self.embedded.fetch_add(texts.len(), Ordering::Relaxed);
             Ok(texts.iter().map(|t| vector(t)).collect())
+        }
+
+        /// A query has the vector of a document of the same words (the fake has no instruction),
+        /// and is not counted in [`FakeEmbedder::texts_embedded`], which counts the cache's texts.
+        fn embed_query(&self, query: &str) -> Result<Vec<f32>> {
+            Ok(vector(query))
         }
 
         fn model_id(&self) -> &str {

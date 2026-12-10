@@ -15,10 +15,10 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
 use literarthur_semantic::rank::{self, PaperHit, RelatedResult, SemanticResult};
-use literarthur_semantic::{Bm25Index, Cache, DiskSource, Embedder, Vectors};
+use literarthur_semantic::{Bm25Index, Cache, DiskSource, Embedder, Reranker, Vectors};
 
 use super::render::ok;
-use super::tools::{integer, obj, string_min, Bridge};
+use super::tools::{boolean, integer, obj, string_min, Bridge};
 use super::{Fail, R};
 use crate::pyjson::Value as V;
 
@@ -42,7 +42,14 @@ const FIRST_BUILD: &str = "The first call loads the model (and downloads it once
 /// The embedding model, loaded by the first semantic call and kept for the next ones. The lock is held
 /// for a whole call, so two calls never refresh the cache at the same time.
 #[derive(Default)]
-pub struct Model(Mutex<Option<Box<dyn Embedder + Send>>>);
+pub struct Model {
+    embedder: Mutex<Option<Box<dyn Embedder + Send>>>,
+    /// The cross-encoder, loaded by the first reranked call and kept like the embedder. It is locked
+    /// before the embedder, never after.
+    reranker: Mutex<Option<Box<dyn Reranker + Send>>>,
+}
+
+type RerankerGuard<'a> = MutexGuard<'a, Option<Box<dyn Reranker + Send>>>;
 
 fn refused<T>(msg: impl Into<String>) -> R<T> {
     Err(Fail::Refused(msg.into()))
@@ -57,7 +64,25 @@ fn papers_in(root: &Path) -> usize {
 
 impl Model {
     fn lock(&self) -> MutexGuard<'_, Option<Box<dyn Embedder + Send>>> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+        self.embedder.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The reranker, loaded on the first call that asks for it; `None` when `rerank` is false (the
+    /// model is then not loaded). Hold the guard for the whole call.
+    fn reranker(&self, rerank: bool) -> R<Option<RerankerGuard<'_>>> {
+        if !rerank {
+            return Ok(None);
+        }
+        let mut model = self.reranker.lock().unwrap_or_else(|e| e.into_inner());
+        if model.is_none() {
+            let loaded = crate::semantic::reranker().map_err(|e| {
+                Fail::Refused(format!(
+                    "cannot load the reranking model: {e}. Retry, or call the tool with rerank=false to skip reranking."
+                ))
+            })?;
+            *model = Some(loaded);
+        }
+        Ok(Some(model))
     }
 
     /// Load the model when needed, bring the cache up to date with the base under `root`, then run
@@ -113,6 +138,7 @@ fn paper_json(p: &PaperHit) -> V {
                 ("source", V::str(h.source.as_str())),
                 ("page", V::Int(h.page as i128)),
                 ("similarity", number(h.similarity as f64)),
+                ("rerank_score", h.rerank_score.map_or(V::Null, |s| number(s as f64))),
                 ("text", V::str(h.text.clone())),
             ])
         })
@@ -123,6 +149,7 @@ fn paper_json(p: &PaperHit) -> V {
         ("title", V::str(p.title.clone())),
         ("score", number(p.score)),
         ("card_similarity", p.card_similarity.map_or(V::Null, |s| number(s as f64))),
+        ("rerank_score", p.rerank_score.map_or(V::Null, |s| number(s as f64))),
         ("passages", V::Arr(passages)),
     ])
 }
@@ -131,6 +158,7 @@ fn search_json(r: &SemanticResult) -> V {
     V::obj([
         ("query", V::str(r.query.clone())),
         ("hybrid", V::Bool(r.hybrid)),
+        ("reranked", V::Bool(r.reranked)),
         ("papers", V::Arr(r.papers.iter().map(paper_json).collect())),
     ])
 }
@@ -155,6 +183,11 @@ fn limit_of(a: &V) -> usize {
     a.get("limit").and_then(V::as_int).and_then(|n| usize::try_from(n).ok()).unwrap_or(LIMIT_DEFAULT)
 }
 
+/// The `rerank` argument: true unless it is given as false.
+fn rerank_of(a: &V) -> bool {
+    !matches!(a.get("rerank"), Some(V::Bool(false)))
+}
+
 fn text_of(a: &V, key: &str) -> String {
     a.get(key).and_then(V::as_str).unwrap_or("").to_string()
 }
@@ -163,15 +196,20 @@ impl Bridge {
     pub(super) fn define_semantic(&mut self) {
         let query = || string_min("what to look for, in words (a question or a topic); not a keyword list");
         let limit = || integer(&format!("papers to return (default {LIMIT_DEFAULT})"), Some(1), Some(LIMIT_MAX as i128));
+        let rerank = || {
+            boolean(
+                "default true: a cross-encoder rereads the top 30 candidate texts and reorders the papers (about 2.5 s                  more on CPU; the first call also loads the model); false: the ranking before reranking",
+            )
+        };
         self.tool(
             "search_semantic",
             format!(
                 "{LOCAL} Papers whose card or passages are closest in meaning to the query (local embedding model, \
-                 ranked by reciprocal-rank fusion of the card and best-passage rankings), each with its best passages \
+                 ranked by reciprocal-rank fusion of the card and best-passage rankings, then reranked by default), each with its best passages \
                  and their PDF pages. Finds a paper that words the idea differently from the query; use `search` for an \
                  exact term. {CITE} {FIRST_BUILD}"
             ),
-            obj(vec![("query", query()), ("limit", limit())], &["query"]),
+            obj(vec![("query", query()), ("limit", limit()), ("rerank", rerank())], &["query"]),
             Bridge::search_semantic,
         );
         self.tool(
@@ -181,7 +219,7 @@ impl Bridge {
                  query's exact terms (a species, a rate constant, a name) and one that matches its meaning both come \
                  up. {CITE} {FIRST_BUILD}"
             ),
-            obj(vec![("query", query()), ("limit", limit())], &["query"]),
+            obj(vec![("query", query()), ("limit", limit()), ("rerank", rerank())], &["query"]),
             Bridge::search_hybrid,
         );
         self.tool(
@@ -204,16 +242,22 @@ impl Bridge {
 
     fn search_semantic(&self, a: &V) -> R<V> {
         let (query, limit) = (text_of(a, "query"), limit_of(a));
-        let r = self.semantic.with_vectors(&self.repo, |e, v| rank::semantic_search(v, e, &query, limit).map_err(|e| e.to_string()))?;
+        let guard = self.semantic.reranker(rerank_of(a))?;
+        let reranker = guard.as_ref().and_then(|g| g.as_deref()).map(|r| r as &dyn Reranker);
+        let r = self.semantic.with_vectors(&self.repo, |e, v| {
+            rank::semantic_search_with(v, e, reranker, &query, limit).map_err(|e| e.to_string())
+        })?;
         Ok(ok(&search_json(&r), &[]))
     }
 
     fn search_hybrid(&self, a: &V) -> R<V> {
         let (query, limit) = (text_of(a, "query"), limit_of(a));
         let root = self.repo.clone();
+        let guard = self.semantic.reranker(rerank_of(a))?;
+        let reranker = guard.as_ref().and_then(|g| g.as_deref()).map(|r| r as &dyn Reranker);
         let r = self.semantic.with_vectors(&self.repo, |e, v| {
             let bm25 = Bm25Index::build(&DiskSource::new(&root));
-            rank::hybrid_search(v, &bm25, e, &query, limit).map_err(|e| e.to_string())
+            rank::hybrid_search_with(v, &bm25, e, reranker, &query, limit).map_err(|e| e.to_string())
         })?;
         Ok(ok(&search_json(&r), &[]))
     }

@@ -69,7 +69,25 @@ enum Command {
         /// Papers to print
         #[arg(long, default_value_t = 10)]
         limit: usize,
+        /// Skip the reranker (the cross-encoder that reorders the top 30 candidate texts)
+        #[arg(long)]
+        no_rerank: bool,
         /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Recall@5, recall@10, MRR and time per search of the semantic-search question set, with and without the reranker (refreshes the Vector cache first)
+    SemanticEval {
+        /// The question file (default: eval/semantic-questions.yaml in the repository)
+        #[arg(long)]
+        file: Option<PathBuf>,
+        /// Evaluate Hybrid search instead of Semantic search
+        #[arg(long)]
+        hybrid: bool,
+        /// Report the search without the reranker only
+        #[arg(long)]
+        no_rerank: bool,
+        /// Print the report as JSON
         #[arg(long)]
         json: bool,
     },
@@ -905,8 +923,12 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             println!("{}", issue::file(&root, &new)?.display());
         }
         Command::Embed { full } => semantic::embed(&root, *full, &mut std::io::stdout().lock(), &mut std::io::stderr().lock())?,
-        Command::Semantic { query, hybrid, limit, json } => {
-            semantic::search(&root, query, *hybrid, *limit, *json, &mut std::io::stdout().lock(), &mut std::io::stderr().lock())?
+        Command::Semantic { query, hybrid, limit, no_rerank, json } => {
+            semantic::search(&root, query, *hybrid, *limit, !*no_rerank, *json, &mut std::io::stdout().lock(), &mut std::io::stderr().lock())?
+        }
+        Command::SemanticEval { file, hybrid, no_rerank, json } => {
+            let file = file.clone().unwrap_or_else(|| root.join("eval").join("semantic-questions.yaml"));
+            semantic::eval(&root, &file, *hybrid, !*no_rerank, *json, &mut std::io::stdout().lock(), &mut std::io::stderr().lock())?
         }
         Command::Related { key, limit, json } => semantic::related(&root, key, *limit, *json, &mut std::io::stdout().lock(), &mut std::io::stderr().lock())?,
         Command::Page { key, page, png, si } => {
