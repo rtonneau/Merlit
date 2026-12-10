@@ -3,6 +3,7 @@
   import { untrack } from 'svelte';
   import PdfPage from '../shared/PdfPage.svelte';
   import TextScroll from './TextScroll.svelte';
+  import Figures from './Figures.svelte';
   import { tagTitle } from '../tagInfo.svelte.js';
   import { toggleTag as toggled, makePrimary } from '../primaryTag.js';
   import { authorTitle, loadAuthorInfo } from '../authorInfo.svelte.js';
@@ -54,7 +55,7 @@
   // Keep synced: each pane follows the other. On by default; the last choice is remembered.
   // Read-only (Mobile Dashboard): no PDF pane, so the page toolbar always drives the text.
   let synced = $state(readOnly || localStorage.getItem('paperSync') !== 'off');
-  let tab = $state(untrack(() => startTab)); // 'card' | 'text' | 'refs'
+  let tab = $state(untrack(() => startTab)); // 'card' | 'text' | 'refs' | 'figures'
   let textRev = $state(0); // bumped by a screen command's refresh: the text pane loads again
   let openMsg = $state('');
   let openErr = $state('');
@@ -457,6 +458,9 @@
         <button class="{tabBtn} {tab === 'card' ? 'bg-white shadow-sm dark:bg-slate-600 dark:text-slate-50' : 'text-slate-500 dark:text-slate-400'}" onclick={() => (tab = 'card')}>Card</button>
         <button class="{tabBtn} {tab === 'text' ? 'bg-white shadow-sm dark:bg-slate-600 dark:text-slate-50' : 'text-slate-500 dark:text-slate-400'}" onclick={() => (tab = 'text')}>Text</button>
         <button class="{tabBtn} {tab === 'refs' ? 'bg-white shadow-sm dark:bg-slate-600 dark:text-slate-50' : 'text-slate-500 dark:text-slate-400'}" onclick={() => (tab = 'refs')}>Bibliography</button>
+        {#if !readOnly}
+          <button class="{tabBtn} {tab === 'figures' ? 'bg-white shadow-sm dark:bg-slate-600 dark:text-slate-50' : 'text-slate-500 dark:text-slate-400'}" onclick={() => (tab = 'figures')}>Figures</button>
+        {/if}
       </div>
       {#if tab === 'text' && !readOnly}
         <button class="btn ml-auto" disabled={synced} title={synced ? 'Keep synced is on' : 'Move the PDF to the page of the text'} onclick={() => (page = textPage)}>→ PDF</button>
@@ -549,6 +553,8 @@
           <p class="warn mt-2">No bibliography for this paper (no assets/references.md).</p>
         {/if}
         </div>
+      {:else if tab === 'figures' && !readOnly}
+        <Figures {folder} onshow={(n: number, toSi: boolean) => { controls.show({ si: toSi, page: n }); }} />
       {:else}
         <div data-pane="text">
           {#key textRev}

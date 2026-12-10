@@ -2,6 +2,7 @@ mod authors;
 mod cardmeta;
 mod confirm;
 mod dto;
+mod figures;
 #[cfg(test)]
 mod golden;
 mod ingest;
@@ -1436,6 +1437,11 @@ fn router(
         .route("/api/papers/{folder}/page", get(get_paper_page))
         .route("/api/papers/{folder}/text", get(get_paper_text))
         .route("/api/papers/{folder}/assets/{file}", get(get_paper_asset))
+        .route("/api/papers/{folder}/digitised/{file}", get(figures::digitised))
+        .route("/api/papers/{folder}/figures", get(figures::list))
+        .route("/api/papers/{folder}/figures/open", post(figures::open))
+        .route("/api/papers/{folder}/figures/import", post(figures::import))
+        .route("/api/papers/{folder}/figures/verify", post(figures::verify))
         .route("/api/papers/{folder}/pdfcraft", post(open_in_pdfcraft))
         .route("/api/papers/{folder}/open", post(open_with))
         .route("/api/papers/{folder}/reveal", post(reveal_folder))

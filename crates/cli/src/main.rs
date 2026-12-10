@@ -11,7 +11,7 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 use literarthur_cli::apikeys::{self, Keys};
-use literarthur_cli::{authors, build, check, crossref, dedup, digitise, find_root, flatten, hooks, ingest, issue, mcp, net, ocr, openalex, page, records, review, semantic, settings};
+use literarthur_cli::{authors, build, check, crossref, dedup, digitise, figures, find_root, flatten, hooks, ingest, issue, mcp, net, ocr, openalex, page, records, review, semantic, settings};
 
 #[derive(Parser)]
 #[command(name = "literarthur", version = literarthur_cli::VERSION, about = "The LiterArthur knowledge-base tool")]
@@ -126,6 +126,11 @@ enum Command {
     },
     /// Import WebPlotDigitizer curve points (JSON project or CSV export) into a paper's records.yaml as digitised records
     Digitise(DigitiseArgs),
+    /// The digiplot link: a paper's figures as a digiplot Working project
+    Figures {
+        #[command(subcommand)]
+        action: FiguresCommand,
+    },
     /// Check the base: layout, cards, tags, page markers, corrections, records, digitised records, synthesis citations, generated files, authors.toml (exit 1 on an error)
     Check {
         /// Report only the errors of this paper folder (or card key)
@@ -335,7 +340,8 @@ fn run_tasks(root: &std::path::Path, action: &TasksCommand) -> u8 {
         TasksCommand::Run { claude, .. } => claude.clone(),
         _ => "claude".into(),
     };
-    let mut system = tasks::System { exe, claude };
+    let digiplot_exe = literarthur_cli::settings::load(root, &literarthur_cli::settings::machine_name()).ok().and_then(|s| s.digiplot_exe());
+    let mut system = tasks::System { exe, claude, digiplot_exe };
     let result: Result<u8, Refusal> = match action {
         TasksCommand::List => Ok(tasks::list(root, out)),
         TasksCommand::Generate { issues, issue } => tasks::generate::generate(root, *issues, issue.as_deref(), &mut system, out, &mut std::io::stderr().lock()),
@@ -405,6 +411,94 @@ fn run_ingest(root: &std::path::Path, action: &IngestCommand) -> u8 {
         println!("error: {e}");
         1
     })
+}
+
+#[derive(Subcommand)]
+enum FiguresCommand {
+    /// List the OCR images of a paper (main text and supplement): id, page, size, caption and current tag
+    List {
+        /// The paper folder under papers/, or its card key
+        paper: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Tag an image of a paper as a digitisable plot (add or update its figures.yaml entry), and/or mark the paper's figures screened; validates, writes and rebuilds records.sql and records.sqlite
+    Tag {
+        /// The paper folder under papers/, or its card key
+        paper: String,
+        /// The image (img-3 or img-3.jpeg; si-img-3 for the supplement); omit with --screened
+        id: Option<String>,
+        /// The figure's name, e.g. "Fig. 3"
+        #[arg(long, requires = "id")]
+        name: Option<String>,
+        #[arg(long, requires = "id", value_parser = literarthur_core::figures::KINDS)]
+        kind: Option<String>,
+        /// The record type the y axis could feed, else none
+        #[arg(long, requires = "id", value_parser = literarthur_core::figures::HINTS)]
+        hint: Option<String>,
+        /// Panel labels, comma separated
+        #[arg(long, requires = "id", value_delimiter = ',')]
+        panels: Option<Vec<String>>,
+        /// The text the image belongs to
+        #[arg(long, requires = "id", value_parser = literarthur_core::records::SOURCES)]
+        source: Option<String>,
+        /// Set `screened` to today: every figure of the paper was looked at (also with none tagged)
+        #[arg(long)]
+        screened: bool,
+    },
+    /// Create queued tasks: with --tag, one per paper whose figures were not screened yet; with --digitise, one per paper with tagged figures that have no Digitisation
+    Tasks {
+        /// Tag the figures of each such paper
+        #[arg(long, required_unless_present = "digitise", conflicts_with = "digitise")]
+        tag: bool,
+        /// Digitise the tagged figures (and panels) of each such paper with digiplot
+        #[arg(long)]
+        digitise: bool,
+        /// Only this paper (card key or folder); repeatable
+        #[arg(long, value_name = "KEY")]
+        paper: Vec<String>,
+    },
+    /// Build or complete .scratch/digiplot/<folder>.digiplot/: one Figure per tagged image (per panel) of figures.yaml, a 300 dpi crop of the PDF page with its metadata pre-filled; only missing Figures are added
+    Prepare {
+        /// The paper folder under papers/, or its card key
+        paper: String,
+        /// Only these figures of figures.yaml, by image id (img-3 or img-3.jpeg); default all
+        ids: Vec<String>,
+    },
+    /// Prepare the Working project, then start the digiplot window on it (digiplot_exe of the machine settings, control port 7994); with figure ids, say which Figure to pick
+    Open {
+        /// The paper folder under papers/, or its card key
+        paper: String,
+        /// The figure of figures.yaml to pick in the window (img-3 or img-3.jpeg); default all
+        ids: Vec<String>,
+    },
+    /// Import a Figure's saved digitisation from the Working project: its Export, Overlay, figure.json and crop go to digitised/, its points become unverified records when the metadata names a record type, and a `digitised` block is written in figures.yaml; then records.sql and records.sqlite are rebuilt. A repeat of the same points changes nothing; changed points replace the block and retire its records (refused when one is verified or cited by a synthesis page, unless --force)
+    Import {
+        /// The paper folder under papers/, or its card key
+        paper: String,
+        /// The figure of figures.yaml (img-3 or img-3.jpeg)
+        id: String,
+        /// The panel, for a figure whose entry lists panels
+        #[arg(long)]
+        panel: Option<String>,
+        #[arg(long, default_value = "manual", value_parser = literarthur_core::figures::METHODS)]
+        method: String,
+        /// Who digitised it (default: agent for --method auto, else user)
+        #[arg(long)]
+        by: Option<String>,
+        /// What the x axis is: a record condition for a Figure with a record type, any text otherwise (default: the metadata x condition)
+        #[arg(long = "x", value_name = "QUANTITY")]
+        x: Option<String>,
+        /// The note of the block and its records (default: the metadata note)
+        #[arg(long)]
+        note: Option<String>,
+        /// Nominal x value (repeatable) a point read within 1% of the x range of it is recorded at, besides the metadata's
+        #[arg(long, allow_negative_numbers = true)]
+        snap_x: Vec<f64>,
+        /// Replace the records of a verified or cited Digitisation, and a digitised/ file of another one
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 #[derive(Args)]
@@ -933,6 +1027,59 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         Command::Related { key, limit, json } => semantic::related(&root, key, *limit, *json, &mut std::io::stdout().lock(), &mut std::io::stderr().lock())?,
         Command::Page { key, page, png, si } => {
             print!("{}", page::run(&root, &settings::machine_name(), key, *page, *png, *si)?.report());
+        }
+        Command::Figures { action: FiguresCommand::List { paper, json } } => {
+            print!("{}", figures::list_report(&figures::list_images(&root, &settings::machine_name(), paper)?, *json));
+        }
+        Command::Figures { action: FiguresCommand::Tag { paper, id, name, kind, hint, panels, source, screened } } => {
+            let args = figures::TagArgs {
+                paper: paper.clone(),
+                id: id.clone(),
+                name: name.clone(),
+                kind: kind.clone(),
+                hint: hint.clone(),
+                panels: panels.clone(),
+                source: source.clone(),
+                screened: *screened,
+            };
+            print!("{}", figures::tag(&root, &settings::machine_name(), &args)?);
+        }
+        Command::Figures { action: FiguresCommand::Tasks { paper, digitise, .. } } => {
+            let out = &mut std::io::stdout().lock();
+            let made = if *digitise {
+                literarthur_cli::tasks::generate::figures_digitise(&root, paper, out)
+            } else {
+                literarthur_cli::tasks::generate::figures_tag(&root, paper, out)
+            };
+            made.map_err(|f| format!("{f:?}"))?;
+        }
+        Command::Figures { action: FiguresCommand::Prepare { paper, ids } } => {
+            let prepared = figures::prepare(&root, &settings::machine_name(), paper, ids)?;
+            for w in &prepared.warnings {
+                eprintln!("warning: {w}");
+            }
+            print!("{}", prepared.report());
+        }
+        Command::Figures { action: FiguresCommand::Open { paper, ids } } => {
+            let opened = figures::open(&root, &settings::machine_name(), paper, ids, &mut |exe, args| literarthur_cli::spawn::gui(exe, args))?;
+            for w in &opened.prepared.warnings {
+                eprintln!("warning: {w}");
+            }
+            print!("{}", opened.report());
+        }
+        Command::Figures { action: FiguresCommand::Import { paper, id, panel, method, by, x, note, snap_x, force } } => {
+            let args = figures::ImportArgs {
+                paper: paper.clone(),
+                id: id.clone(),
+                panel: panel.clone(),
+                method: method.clone(),
+                by: by.clone(),
+                x: x.clone(),
+                note: note.clone(),
+                snap_x: snap_x.clone(),
+                force: *force,
+            };
+            print!("{}", figures::import(&root, &args)?.report());
         }
         Command::Review { action } => {
             let json = match action {

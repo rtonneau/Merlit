@@ -711,6 +711,130 @@ fn digitised_records_are_checked_against_their_file() {
     assert!(errors[0].starts_with(&format!("{}: line ", records.display())), "{}", errors[0]);
 }
 
+// ---- figures.yaml (the Figure list) -------------------------------------------------------
+
+const FIGURES_FILE: &str = "papers/2099_Testauthor_synthetic_paper/figures.yaml";
+
+const FIG_RECORDS: &str = "schema_version: 2
+records:
+  - id: Testauthor_2099#gvalue-1
+    type: gvalue
+    page: 2
+    figure: {name: \"Fig. 1\", file: \"fig-1.json\"}
+    species: OH
+    g: {value: 2.7183, unit: u}
+    dose: {value: 4.2341567, unit: Gy}
+";
+
+const FIG_LIST: &str = "schema_version: 1
+screened: 2026-12-10
+figures:
+  - id: \"img-0.jpeg\"
+    page: 2
+    name: \"Fig. 1\"
+    kind: line
+    panels: [\"a\"]
+    hint: gvalue
+    digitised:
+      - panel: \"a\"
+        export: \"fig-1.json\"
+        overlay: \"fig-1.overlay.png\"
+        figure_json: \"fig-1.figure.json\"
+        image: \"fig-1.png\"
+        method: auto
+        by: \"claude\"
+        tool: \"digiplot 1.0.0\"
+        date: 2026-12-10
+        x: {quantity: \"dose\", unit: \"Gy\"}
+        y: {quantity: \"g\", unit: \"u\"}
+        records: [\"Testauthor_2099#gvalue-1\"]
+";
+
+/// The fixture paper with a Figure list, its image, its digitised files and a matching record.
+fn figures_base(name: &str) -> Base {
+    let base = Base::new(name);
+    std::fs::create_dir(base.paper("digitised")).unwrap();
+    std::fs::copy(fixture().join("wpd").join("fig-1.json"), base.paper("digitised").join("fig-1.json")).unwrap();
+    for f in ["fig-1.overlay.png", "fig-1.figure.json", "fig-1.png"] {
+        std::fs::write(base.paper("digitised").join(f), b"x").unwrap();
+    }
+    std::fs::write(base.paper("assets").join("img-0.jpeg"), b"x").unwrap();
+    put_records(&base, FIG_RECORDS);
+    base.write(FIGURES_FILE, FIG_LIST);
+    base.build_db(); // the db has a figures table, so build it after the list
+    base
+}
+
+fn figures_errors(base: &Base) -> Vec<String> {
+    base.of_kind(&["figures"])
+}
+
+#[test]
+fn figures_check_accepts_a_good_list() {
+    let base = figures_base("figures-good");
+    assert_eq!(base.messages(), Vec::<String>::new());
+}
+
+#[test]
+fn figures_check_ignores_a_paper_without_a_list_and_a_legacy_digitised_record() {
+    // the digitised record has no `digitised` block anywhere: the Gao_2020 `fig-35` case
+    let base = figures_base("figures-legacy");
+    base.remove(FIGURES_FILE);
+    base.build_db();
+    assert_eq!(base.messages(), Vec::<String>::new());
+    // an empty list is valid too
+    base.write(FIGURES_FILE, "schema_version: 1\nfigures: []\n");
+    assert_eq!(base.messages(), Vec::<String>::new());
+}
+
+#[test]
+fn figures_check_reports_a_schema_error_with_path_and_line() {
+    let base = figures_base("figures-schema");
+    base.edit(FIGURES_FILE, "kind: line", "kind: pie");
+    let errors = figures_errors(&base);
+    let path = resolved_root(&base.root).join("papers").join(FOLDER).join("figures.yaml");
+    assert!(errors.len() == 1 && errors[0].starts_with(&format!("{}: line 7: bad kind", path.display())), "{errors:?}");
+    base.write(FIGURES_FILE, &FIG_LIST.replace("\"a\"]", "\"b\"]"));
+    assert!(has(&figures_errors(&base), &["panel 'a' is not in the figure's panels"]));
+    base.write(FIGURES_FILE, &FIG_LIST.replace("    kind: line\n", "    kind: line\n    extra: 1\n"));
+    assert!(has(&figures_errors(&base), &["unknown key 'extra'"]));
+    base.edit(FIGURES_FILE, "    extra: 1\n", "");
+    base.edit(FIGURES_FILE, "  - id: \"img-0.jpeg\"", "  - id: \"img-0.jpeg\"\n    page: 1\n    name: \"x\"\n    kind: bar\n    hint: none\n  - id: \"img-0.jpeg\"");
+    assert!(has(&figures_errors(&base), &["duplicate id 'img-0.jpeg'"]));
+}
+
+#[test]
+fn figures_check_requires_the_image_the_page_and_the_digitised_files() {
+    let base = figures_base("figures-files");
+    base.remove(&format!("{PAPER}/assets/img-0.jpeg"));
+    assert!(has(&figures_errors(&base), &["figure img-0.jpeg: missing image assets/img-0.jpeg"]));
+    std::fs::write(base.paper("assets").join("img-0.jpeg"), b"x").unwrap();
+    base.edit(FIGURES_FILE, "page: 2\n    name", "page: 9\n    name");
+    assert!(has(&figures_errors(&base), &["page 9 has no '<!-- page 9 -->' marker in the .lite.md"]));
+    base.edit(FIGURES_FILE, "page: 9\n    name", "source: si\n    page: 3\n    name");
+    assert!(has(&figures_errors(&base), &["page 3 has no '<!-- page 3 -->' marker in the SI text"]));
+    base.edit(FIGURES_FILE, "source: si\n    page: 3", "page: 2");
+    for f in ["fig-1.overlay.png", "fig-1.figure.json", "fig-1.png"] {
+        base.remove(&format!("{PAPER}/digitised/{f}"));
+        assert!(has(&figures_errors(&base), &[&format!("missing file digitised/{f}")]));
+        std::fs::write(base.paper("digitised").join(f), b"x").unwrap();
+    }
+    assert_eq!(base.messages(), Vec::<String>::new());
+}
+
+#[test]
+fn figures_check_matches_the_listed_records_with_the_export() {
+    let base = figures_base("figures-records");
+    base.edit(FIGURES_FILE, "gvalue-1\"]", "gvalue-2\"]");
+    assert!(has(&figures_errors(&base), &["record Testauthor_2099#gvalue-2 of fig-1.json is not in records.yaml"]));
+    base.edit(FIGURES_FILE, "gvalue-2\"]", "gvalue-1\"]");
+    base.edit(FIGURES_FILE, "export: \"fig-1.json\"", "export: \"fig-2.json\"");
+    std::fs::copy(base.paper("digitised").join("fig-1.json"), base.paper("digitised").join("fig-2.json")).unwrap();
+    assert!(has(&figures_errors(&base), &["record Testauthor_2099#gvalue-1 has figure file fig-1.json, not the export fig-2.json"]));
+    base.remove(&format!("{PAPER}/records.yaml"));
+    assert!(has(&figures_errors(&base), &["is not in records.yaml"]));
+}
+
 // ---- test_synthesis.py ------------------------------------------------------------------
 
 const SYNTH_RECORDS: &str = "schema_version: 2

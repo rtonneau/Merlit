@@ -23,6 +23,9 @@ pub struct Settings {
     /// PdfCraft's desktop executable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pdfcraft_exe: Option<String>,
+    /// digiplot's desktop executable (`literarthur figures open`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub digiplot_exe: Option<String>,
     /// The Tasks view's OCR page cap pre-fill.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_ocr_cap: Option<u32>,
@@ -69,6 +72,9 @@ impl Settings {
     }
     pub fn pdfcraft_exe(&self) -> Option<PathBuf> {
         Self::text(&self.pdfcraft_exe).map(PathBuf::from)
+    }
+    pub fn digiplot_exe(&self) -> Option<PathBuf> {
+        Self::text(&self.digiplot_exe).map(PathBuf::from)
     }
     pub fn theme(&self) -> Option<&str> {
         Self::text(&self.theme)
@@ -133,6 +139,7 @@ pub fn save(root: &Path, machine: &str, s: &Settings) -> Result<(), String> {
     let clean = Settings {
         pdf_store: Settings::text(&s.pdf_store).map(String::from),
         pdfcraft_exe: Settings::text(&s.pdfcraft_exe).map(String::from),
+        digiplot_exe: Settings::text(&s.digiplot_exe).map(String::from),
         default_ocr_cap: s.default_ocr_cap,
         ingest_budget_usd: s.ingest_budget_usd,
         theme: Settings::text(&s.theme).map(String::from),
@@ -175,6 +182,7 @@ mod tests {
         let s = Settings {
             pdf_store: Some(r"E:\Store with 'quote' é".into()),
             pdfcraft_exe: Some("  ".into()),
+            digiplot_exe: Some(r" C:\D\digiplot.exe ".into()),
             default_ocr_cap: Some(5),
             ingest_budget_usd: Some(2.5),
             theme: Some("dark".into()),
@@ -186,6 +194,7 @@ mod tests {
         let back = load(&root, "PC").unwrap();
         assert_eq!(back.pdf_store.as_deref(), Some(r"E:\Store with 'quote' é"));
         assert_eq!(back.pdfcraft_exe, None);
+        assert_eq!(back.digiplot_exe(), Some(PathBuf::from(r"C:\D\digiplot.exe")));
         assert_eq!(back.default_ocr_cap, Some(5));
         assert_eq!(back.ingest_budget_usd, Some(2.5));
         assert_eq!(back.ingest_budget(), 2.5);

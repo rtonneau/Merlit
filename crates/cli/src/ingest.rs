@@ -71,7 +71,7 @@ pub const SKILL: &str = ".claude/skills/ingest-papers/SKILL.md";
 pub const INGEST: &str = "literarthur ingest";
 pub const READ_TOOLS: [&str; 3] = ["Read", "Glob", "Grep"];
 /// The shell commands of the headless agent; Crossref through the shared client, never WebFetch.
-pub const BASH_RULES: [&str; 13] = [
+pub const BASH_RULES: [&str; 15] = [
     "Bash(literarthur ingest scan)",
     "Bash(literarthur ingest scan *)",
     "Bash(literarthur ocr *)",
@@ -85,6 +85,8 @@ pub const BASH_RULES: [&str; 13] = [
     "Bash(literarthur crossref work *)",
     "Bash(literarthur crossref search *)",
     "Bash(literarthur crossref bibtex *)",
+    "Bash(literarthur figures list *)",
+    "Bash(literarthur figures tag *)",
 ];
 pub const EDIT_GLOBS: [&str; 3] = ["papers/**", "issues/*.md", "AGENTS.md"];
 /// Only for a DOI Crossref does not know (`literarthur crossref` exits 3).

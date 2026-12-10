@@ -9,12 +9,15 @@
 //! - [`frontmatter::parse`]: the `---` block of a card, issue or task;
 //! - [`strip::strip`]: Markdown and LaTeX markup to plain text, with a map back to the original;
 //! - [`papers`]: `scan` (the Library), `detail`, `page` and `full_text` (the paper view);
-//! - [`citation_ref`]: the `[@...]` citation grammar (`extract`, `parse`, `classify`, page markers);
+//! - [`citation_ref`]: the `[@...]` citation grammar (`extract`, `parse`, `classify`, `cited_records`, page markers);
 //! - [`records`]: the `records.yaml` spec: `parse`, `validate`, the canonical writer `dump` and
 //!   the schema migrations (`migrate`);
 //! - [`records_db`]: the rows, schema and SQL text of `records.sql` / `records.sqlite` (`rows`);
 //! - [`digitise`]: WebPlotDigitizer exports as digitised records (`read_points`, `append_points`) and
 //!   the check of a digitised record against its file (`digitised_errors`);
+//! - [`figures`]: the `figures.yaml` spec, a paper's Figure list: `parse`, `validate`, the canonical writer
+//!   `dump`, the checks against the paper's files (`file_errors`) and the update of a re-import
+//!   (`set_digitisation`, `retire_blockers`);
 //! - [`dedup`]: is a PDF already in the base? (`match_text`, `match_identity`, `card_record`);
 //! - [`pytext`]: Python-compatible `strip` / `splitlines` / `repr` and regex classes for code ported from Python;
 //! - [`lite`]: a paper's `.lite.md` text from its OCR response (`lite_text`, the converter's pipeline with
@@ -41,6 +44,7 @@ pub mod corrections;
 pub mod dedup;
 pub mod difflib;
 pub mod digitise;
+pub mod figures;
 pub mod frontmatter;
 pub mod index;
 pub mod issues;

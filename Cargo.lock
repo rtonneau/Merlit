@@ -697,6 +697,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "digiplot-core"
+version = "1.0.0"
+source = "git+https://github.com/rtonneau/digiplot?tag=v1.0.0#c09ca152928d4e85cc38ef318085973e9e439716"
+dependencies = [
+ "base64 0.22.1",
+ "flate2",
+ "font8x8",
+ "image",
+ "serde",
+ "serde_json",
+ "zip",
+]
+
+[[package]]
 name = "dirs"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -934,6 +948,12 @@ checksum = "835ae9d781464a79026cde387f9cbc650c9a4909d7cf7e658b127e3c35d2f35d"
 dependencies = [
  "bytemuck",
 ]
+
+[[package]]
+name = "font8x8"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "875488b8711a968268c7cf5d139578713097ca4635a76044e8fe8eedf831d07e"
 
 [[package]]
 name = "form_urlencoded"
@@ -1625,6 +1645,8 @@ dependencies = [
  "moxcms",
  "num-traits",
  "png",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -1857,6 +1879,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "clap",
+ "digiplot-core",
  "flate2",
  "hayro",
  "keyring",
@@ -1897,7 +1920,9 @@ dependencies = [
  "axum",
  "chrono",
  "clap",
+ "digiplot-core",
  "futures-core",
+ "hayro",
  "http-body-util",
  "literarthur-cli",
  "literarthur-core",
@@ -4403,6 +4428,7 @@ checksum = "07db37dec4a7c468df4723fba4cadb4822d1d0f10dbea367100b6a6881b2a9c9"
 dependencies = [
  "constant_time_eq",
  "crc32fast",
+ "flate2",
  "getrandom 0.4.3",
  "indexmap",
  "libc",

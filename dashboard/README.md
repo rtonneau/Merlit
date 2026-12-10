@@ -77,6 +77,24 @@ through with a warning (the key is never renamed).
   explorer (404 for an unknown paper). The paper view's **Open folder** button calls it; closed to agents.
 - `GET /api/pdf/<folder>?si=true` streams the supplement, `not_to_use/<folder>.si.pdf`.
 
+The **Figures** tab (desktop only) shows the paper's Figure list (`figures.yaml`, ADR 0015): each tagged OCR image
+with its OCR picture and, per panel, how far it has come: *tagged*, *ready to import* (its Figure in the digiplot Working
+project has a Calibration and points), *digitised* (a Digitisation is stored) or *verified*. A paper with no
+`figures.yaml` (or none with a `screened` date) shows "Not screened". **Open in digiplot** prepares the Working project
+and starts `digiplot_exe` on it (`literarthur figures open`). **Import** (a ready panel) stores the saved Figure as the
+panel's Digitisation, method `manual`, by `user` (`literarthur figures import`; a guarded re-import is refused with
+its reasons). **Overlay** shows the Digitisation's Overlay and moves the PDF pane to the Figure's page, so the two can
+be compared; **Mark verified**, next to the Overlay, sets `verified: {date}` on the block and `verified: {date, page}`
+on each of its records, then rebuilds `records.sql` and `records.sqlite`. Nothing is committed (Publish does it).
+
+- `GET /api/papers/<folder>/figures` (`screened`, `figures`: `id`, `name`, `kind`, `hint`, `page`, `source`, `parts`: per
+  panel `status` (`tagged`, `ready`, `digitised`, `verified`), `ready`, `digitisation`); 422 when `figures.yaml` is invalid.
+  It is a route of its own: `papers::Detail` is shared with the Mobile Dashboard.
+- `GET /api/papers/<folder>/digitised/<file>` (a file of the paper's `digitised/`, e.g. an Overlay; plain file names only).
+- `POST /api/papers/<folder>/figures/open` with `{"id": "img-3.jpeg"}` (optional), `.../import` and `.../verify` with
+  `{"id", "panel"?}`: `{message}`, 422 with the command's reason, 404 for an unknown paper. All three are closed to agents;
+  Mark verified is the user's click and has no Confirm request (a human compared the Overlay with the page).
+
 The filters combine: tag, author (the card's "Surname I." form) and year dropdowns, plus the text box. In the
 table, a tag badge is a button: a click shows the Library filtered by that tag. The paper view header lists the
 authors, each name a button, and its tag badges are buttons too. Clicking a tag or an author there (or in the table)
@@ -465,7 +483,7 @@ already running still returns its answer, and a Confirm action the user has alre
 ### Routes
 
 Every route is behind the Host / Origin guard (see Task stack). For a request with the agent header the server denies
-by default. Open to it are the GET routes that change nothing (health, papers and their files, PDFs, search, authors,
+by default. Open to it are the GET routes that change nothing (health, papers, their files and figures, PDFs, search, authors,
 tags, viewers, issues, tasks, Publish status, ingest scan and status), the writes behind the apply-at-once tools, and
 the agent routes below. The rest answers 403 with the reason (a protected action names the Confirm request it needs; a
 rename through `PUT /api/tags/{name}`, or a rename or merge through `PUT /api/authors/{name}`, is refused too). While

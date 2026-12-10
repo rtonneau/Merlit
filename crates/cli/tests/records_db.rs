@@ -332,6 +332,111 @@ fn gitattributes_marks_the_sqlite_as_binary() {
     assert!(text.lines().any(|l| l.trim() == "records.sqlite binary"));
 }
 
+// ---- figures ----------------------------------------------------------------
+
+const FIGURES_A: &str = "\
+schema_version: 1
+screened: 2026-12-10
+figures:
+  - id: \"si-img-0.jpeg\"
+    source: si
+    page: 2
+    name: \"Fig. S1\"
+    kind: bar
+    hint: none
+  - id: \"img-3.jpeg\"
+    page: 5
+    name: \"Fig. 3\"
+    kind: line
+    panels: [\"a\", \"b\"]
+    hint: gvalue
+    digitised:
+      - panel: \"a\"
+        export: \"fig-3a.json\"
+        overlay: \"fig-3a.overlay.png\"
+        figure_json: \"fig-3a.figure.json\"
+        image: \"fig-3a.png\"
+        method: auto
+        by: \"claude\"
+        tool: \"digiplot 1.0.0\"
+        date: 2026-12-10
+        x: {quantity: \"dose\", unit: \"Gy\"}
+        y: {quantity: \"g\", unit: \"molecules/100 eV\"}
+        note: \"read-off about 2 %\"
+        records: []
+        verified: {date: 2026-12-11}
+      - export: \"fig-3b.csv\"
+        overlay: \"fig-3b.overlay.png\"
+        figure_json: \"fig-3b.figure.json\"
+        image: \"fig-3b.png\"
+        method: manual
+        by: \"rtonneau\"
+        tool: \"digiplot 1.0.0\"
+        date: 2026-12-12
+        x: {quantity: \"time\", unit: \"s\"}
+        y: {quantity: \"g\", unit: \"u\"}
+        records: []
+";
+
+const FIGURES_B: &str = "\
+schema_version: 1
+figures:
+  - id: \"img-0.jpeg\"
+    page: 1
+    name: \"Fig. 1\"
+    kind: scatter
+    hint: rate
+";
+
+// the figures and digitisations tables: content, order, same bytes twice
+#[test]
+fn figures_and_digitisations_tables() {
+    let root = root("figures");
+    // a second paper (key Another_2098), written after the first so the order is by key, not by creation
+    let other = root.join("papers/2098_Another_paper");
+    std::fs::create_dir_all(&other).unwrap();
+    let card = std::fs::read_to_string(root.join(PAPER).join("card.md")).unwrap();
+    std::fs::write(other.join("card.md"), card.replace("key: Testauthor_2099", "key: Another_2098")).unwrap();
+    std::fs::write(other.join("figures.yaml"), FIGURES_B).unwrap();
+    std::fs::write(root.join(PAPER).join("figures.yaml"), FIGURES_A).unwrap();
+    let first = built(&root);
+    assert_eq!(built(&root), first);
+    assert_eq!(db::sqlite_dump(&first.sqlite), Ok(first.sql.clone()));
+    let conn = connect(&first.sql);
+    let (i, n) = (Sql::Integer, Sql::Null);
+    assert_eq!(
+        rows(&conn, "SELECT paper, id, source, page, name, kind, panels, hint, screened FROM figures"),
+        [
+            vec![t("Another_2098"), t("img-0.jpeg"), t("main"), i(1), t("Fig. 1"), t("scatter"), t(""), t("rate"), n.clone()],
+            vec![t("Testauthor_2099"), t("img-3.jpeg"), t("main"), i(5), t("Fig. 3"), t("line"), t("a, b"), t("gvalue"), t("2026-12-10")],
+            vec![t("Testauthor_2099"), t("si-img-0.jpeg"), t("si"), i(2), t("Fig. S1"), t("bar"), t(""), t("none"), t("2026-12-10")],
+        ]
+    );
+    assert_eq!(
+        rows(
+            &conn,
+            "SELECT paper, figure_id, position, panel, export, method, by, tool, date, x_quantity, x_unit, y_quantity, y_unit, note, verified_date \
+             FROM digitisations"
+        ),
+        [
+            vec![
+                t("Testauthor_2099"), t("img-3.jpeg"), i(1), t("a"), t("fig-3a.json"), t("auto"), t("claude"), t("digiplot 1.0.0"),
+                t("2026-12-10"), t("dose"), t("Gy"), t("g"), t("molecules/100 eV"), t("read-off about 2 %"), t("2026-12-11"),
+            ],
+            vec![
+                t("Testauthor_2099"), t("img-3.jpeg"), i(2), n.clone(), t("fig-3b.csv"), t("manual"), t("rtonneau"), t("digiplot 1.0.0"),
+                t("2026-12-12"), t("time"), t("s"), t("g"), t("u"), n.clone(), n,
+            ],
+        ]
+    );
+    // an invalid figures.yaml writes nothing
+    std::fs::write(other.join("figures.yaml"), "schema_version: 1\n").unwrap();
+    let o = bin(&root);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(out(&o).contains("figures.yaml: line"), "{}", out(&o));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 // ---- authors ----------------------------------------------------------------
 
 // test_authors_tables_from_cards_and_bib

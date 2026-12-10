@@ -191,6 +191,81 @@ pub struct PdfOpened {
     pub viewer: String,
 }
 
+/// How far a Figure (or one panel of it) has come: tagged, ready to import (its Figure in the
+/// Working project has a Calibration and points), digitised (a block is stored), verified.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+#[serde(rename_all = "lowercase")]
+pub enum FigureStatus {
+    Tagged,
+    Ready,
+    Digitised,
+    Verified,
+}
+
+/// A Digitisation of a Figure's panel, as the Figures tab shows it.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct DigitisationView {
+    pub by: String,
+    pub date: String,
+    /// The WPD export, under `digitised/`.
+    pub export: String,
+    pub method: String,
+    pub note: Option<String>,
+    /// The Overlay image, under `digitised/`.
+    pub overlay: String,
+    pub records: Vec<String>,
+    pub tool: String,
+    /// The day a human verified it.
+    pub verified: Option<String>,
+    /// `quantity (unit)` of the x axis.
+    pub x: String,
+    pub y: String,
+}
+
+/// One panel of a Figure (the whole Figure when it has no panels).
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct FigurePart {
+    pub digitisation: Option<DigitisationView>,
+    pub panel: Option<String>,
+    /// The Working project has a Calibration and points for it: Import is possible.
+    pub ready: bool,
+    pub status: FigureStatus,
+}
+
+/// A tagged OCR image of a paper.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct FigureView {
+    /// The image file under `assets/`.
+    pub id: String,
+    pub hint: String,
+    pub kind: String,
+    pub name: String,
+    pub page: i64,
+    pub parts: Vec<FigurePart>,
+    /// `main` or `si`: the text `page` belongs to.
+    pub source: String,
+}
+
+/// `GET /api/papers/<folder>/figures`: the Figure list of a paper. Not screened when `screened`
+/// is None (a list with figures but no date is shown all the same).
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct FiguresView {
+    pub figures: Vec<FigureView>,
+    pub screened: Option<String>,
+}
+
+/// The answer of the Figures tab's buttons: what was done, as the command says it.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct FigureDone {
+    pub message: String,
+}
+
 /// `POST /api/papers/<folder>/reveal`: the paper folder shown in the file manager.
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(tsify::Tsify))]
@@ -386,6 +461,12 @@ mod typegen {
             <super::PdfRemoved as Tsify>::DECL,
             <super::PdfOpened as Tsify>::DECL,
             <super::FolderOpened as Tsify>::DECL,
+            <super::FigureStatus as Tsify>::DECL,
+            <super::DigitisationView as Tsify>::DECL,
+            <super::FigurePart as Tsify>::DECL,
+            <super::FigureView as Tsify>::DECL,
+            <super::FiguresView as Tsify>::DECL,
+            <super::FigureDone as Tsify>::DECL,
             <super::PublishStatus as Tsify>::DECL,
             <super::ViewerChoice as Tsify>::DECL,
             <super::ViewerList as Tsify>::DECL,

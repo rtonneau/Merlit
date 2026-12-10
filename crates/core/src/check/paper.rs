@@ -1,5 +1,5 @@
 //! The checks of one paper folder: card, `.lite.md` and its page markers, the supplement text,
-//! the corrections ([`super::corrections`]), `records.yaml` and `assets/`.
+//! the corrections ([`super::corrections`]), `records.yaml`, `figures.yaml` and `assets/`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 use regex::Regex;
 
 use super::{glob, read_py, Failure, Paths, KIND_CARD_FIELD, KIND_STALE_TAG, PAPERS_DIR};
+use crate::figures;
 use crate::frontmatter::{self, Frontmatter, Value};
 use crate::pytext::{digit_value, head, int_of_digits, splitlines};
 use crate::records;
@@ -193,6 +194,38 @@ fn records_errors(src: &dyn FileSource, paths: &Paths, folder: &str, key: Option
     prefixed(crate::digitise::digitised_errors(src, folder, &doc))
 }
 
+/// The paper's figures.yaml unparsable, off the schema, or disagreeing with the paper's files
+/// (image, page markers, `digitised/` files, the records of its blocks). `key` is the card key.
+fn figures_errors(src: &dyn FileSource, paths: &Paths, folder: &str, key: Option<&str>) -> Vec<Failure> {
+    let dir = format!("{PAPERS_DIR}/{folder}");
+    let rel = format!("{dir}/{}", figures::FIGURES_NAME);
+    if !src.is_file(&rel) {
+        return Vec::new();
+    }
+    let shown = paths.show(&rel);
+    let prefixed = |errors: Vec<String>| errors.into_iter().map(|e| Failure::new(format!("{shown}: {e}"), Some(folder), "figures")).collect::<Vec<_>>();
+    let text = match src.read(&rel).map_err(|e| format!("cannot read it ({e})")).and_then(|b| String::from_utf8(b).map_err(|_| "not UTF-8 text".to_string())) {
+        Ok(t) => t,
+        Err(e) => return prefixed(vec![e]),
+    };
+    let list = match figures::load(&text, key) {
+        Ok(l) => l,
+        Err(errors) => return prefixed(errors),
+    };
+    let lite = format!("{dir}/{folder}.lite.md");
+    let pages = src.is_file(&lite).then(|| file_marker_pages(src, &lite));
+    let si = format!("{dir}/{folder}.si.lite.md");
+    let si_pages = if src.is_file(&si) { file_marker_pages(src, &si) } else { BTreeSet::new() };
+    // records.yaml: none is an empty list; one that does not parse is reported by its own check
+    let records_rel = format!("{dir}/{}", records::RECORDS_NAME);
+    let doc = if src.is_file(&records_rel) {
+        src.read_utf8(&records_rel).map(|t| records::parse(&t)).filter(|(_, errors)| errors.is_empty()).map(|(doc, _)| doc)
+    } else {
+        Some(records::Doc::default())
+    };
+    prefixed(figures::file_errors(src, folder, &list, doc.as_ref(), pages.as_ref(), &si_pages))
+}
+
 /// Every check of the paper folder `papers/<folder>`; `keys` collects the card keys (key ->
 /// folder) for the duplicate check and the synthesis pages.
 pub fn paper_errors(src: &dyn FileSource, paths: &Paths, folder: &str, tags_ok: &BTreeSet<String>, keys: &mut BTreeMap<String, String>) -> Vec<Failure> {
@@ -239,6 +272,7 @@ pub fn paper_errors(src: &dyn FileSource, paths: &Paths, folder: &str, tags_ok: 
     // check.py passed `fm.get("key") if fm else None`: an empty frontmatter has no key either
     let key = fm.as_ref().filter(|f| !f.is_empty()).and_then(|f| f.get("key")).map(Value::py_str);
     out.extend(records_errors(src, paths, folder, key.as_deref()));
+    out.extend(figures_errors(src, paths, folder, key.as_deref()));
     if !src.is_dir(&format!("{dir}/assets")) {
         out.push(Failure::new(format!("{}: missing assets/ directory", paths.show(&format!("{dir}/assets"))), Some(folder), "assets"));
     }

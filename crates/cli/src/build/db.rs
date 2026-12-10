@@ -10,6 +10,7 @@
 use std::io::Write;
 use std::path::Path;
 
+use literarthur_core::figures::{self, FigureList};
 use literarthur_core::records::{self, Doc};
 use literarthur_core::records_db::{self, Cell, Rows};
 use literarthur_core::authors;
@@ -47,6 +48,27 @@ pub fn records_docs(root: &Path) -> (Vec<(String, Doc)>, Vec<String>) {
         docs.push((key.unwrap_or_default(), doc));
     }
     (docs, errors)
+}
+
+/// [(card key, valid figures.yaml)] of every paper that has one, by folder, and the errors (each
+/// `<path>: ...`): an unreadable file, a schema error, a card without a key.
+pub fn figures_docs(root: &Path) -> (Vec<(String, FigureList)>, Vec<String>) {
+    let (mut lists, mut errors) = (Vec::new(), Vec::new());
+    for folder in card_folders(root) {
+        let path = paper_file(root, &folder, figures::FIGURES_NAME);
+        let Ok(bytes) = std::fs::read(&path) else { continue };
+        let key = card_key(root, &folder);
+        let Some(text) = String::from_utf8(bytes).ok() else {
+            errors.push(format!("{}: not UTF-8 text", path.display()));
+            continue;
+        };
+        match figures::load(&text, key.as_deref()) {
+            Ok(list) if key.is_some() => lists.push((key.unwrap_or_default(), list)),
+            Ok(_) => errors.push(format!("{}: the card has no key", path.display())),
+            Err(es) => errors.extend(es.iter().map(|e| format!("{}: {e}", path.display()))),
+        }
+    }
+    (lists, errors)
 }
 
 fn sql_value(c: &Cell) -> SqlValue {
@@ -89,6 +111,8 @@ pub fn connect(rows: &Rows) -> rusqlite::Result<Connection> {
         }
         insert(&mut inserter(&tx, "authors", records_db::AUTHOR_COLUMNS.len())?, &rows.authors)?;
         insert(&mut inserter(&tx, "paper_authors", records_db::PAPER_AUTHOR_COLUMNS.len())?, &rows.paper_authors)?;
+        insert(&mut inserter(&tx, "figures", records_db::FIGURE_COLUMNS.len())?, &rows.figures)?;
+        insert(&mut inserter(&tx, "digitisations", records_db::DIGITISATION_COLUMNS.len())?, &rows.digitisations)?;
     }
     tx.commit()?;
     conn.execute_batch("VACUUM")?;
@@ -135,6 +159,8 @@ pub fn sqlite_dump(data: &[u8]) -> Result<String, String> {
 /// errors, then an authors.toml error).
 pub fn build(root: &Path) -> Result<Database, Vec<String>> {
     let (docs, mut errors) = records_docs(root);
+    let (figure_lists, figure_errors) = figures_docs(root);
+    errors.extend(figure_errors);
     let details = crate::authors::read_details(root, false).unwrap_or_else(|e| {
         errors.push(e);
         Default::default()
@@ -143,7 +169,7 @@ pub fn build(root: &Path) -> Result<Database, Vec<String>> {
         return Err(errors);
     }
     let cards = authors::card_authors(&DiskSource::new(root));
-    let rows = records_db::rows(&docs, &cards, &details).map_err(|e| vec![e])?;
+    let rows = records_db::rows(&docs, &figure_lists, &cards, &details).map_err(|e| vec![e])?;
     let conn = connect(&rows).map_err(|e| vec![format!("cannot build the database: {e}")])?;
     let sql = dump(&conn).map_err(|e| vec![format!("cannot read the database back: {e}")])?;
     let sqlite = conn.serialize(MAIN_DB).map_err(|e| vec![format!("cannot serialise the database: {e}")])?.to_vec();

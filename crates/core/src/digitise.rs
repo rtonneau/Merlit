@@ -7,6 +7,11 @@
 //! file I/O around them; `literarthur check` runs [`digitised_errors`] on every paper (the
 //! `records` kind).
 //!
+//! A record's number is never reused: [`append_points`] numbers a new record above the highest of
+//! its type among the records of the document and the IDs the paper's `figures.yaml` lists as
+//! `retired:` ([`Import::retired`]), so a re-import whose retired records held the highest numbers
+//! does not take them again.
+//!
 //! The WPD JSON subset read (nothing else of the format is interpreted):
 //!
 //! ```text
@@ -359,19 +364,27 @@ pub struct Import<'a> {
     pub text: Option<&'a str>,
     pub note: Option<&'a str>,
     pub snap_x: &'a [f64],
+    /// The IDs of retired records (`figures.yaml` `retired:`): their numbers are never taken again.
+    pub retired: &'a [String],
 }
 
-/// The next free number of each record type of `key` (max + 1, never a retired one's).
-fn top_numbers(records: &[PlainRecord], key: &str) -> HashMap<String, i64> {
+/// The highest number of each record type of `key`, among the IDs of `records` and `retired` (the
+/// next record of a type is that plus one).
+fn top_numbers(records: &[PlainRecord], retired: &[String], key: &str) -> HashMap<String, i64> {
     let mut top: HashMap<String, i64> = HashMap::new();
-    for rec in records {
-        let Some(Value::Scalar(Scalar::Text(id))) = records::plain_get(rec, "id") else { continue };
+    let mut count = |id: &str| {
         if let Some((_, kind, n)) = records::split_id(id).filter(|(k, _, _)| *k == key) {
             let n = n.parse::<i64>().unwrap_or(i64::MAX);
             let e = top.entry(kind.to_string()).or_insert(0);
             *e = (*e).max(n);
         }
+    };
+    for rec in records {
+        if let Some(Value::Scalar(Scalar::Text(id))) = records::plain_get(rec, "id") {
+            count(id);
+        }
     }
+    retired.iter().for_each(|id| count(id));
     top
 }
 
@@ -420,11 +433,11 @@ fn quantity(value: Scalar, unit: &str) -> Value {
 /// Append one record per point of `points` (the datasets to import) to `doc`, as the export `file`
 /// of the figure `figure_name`; returns `(added, skipped)`. A point already in `doc` (same figure
 /// file, text, x and y) is skipped, so an import can be repeated; a new record takes the next free
-/// number of its type. A point read within [`SNAP_FRACTION`] of the range of x of one of `o.snap_x`
+/// number of its type, above the records of `doc` and the retired IDs of `o`. A point read within [`SNAP_FRACTION`] of the range of x of one of `o.snap_x`
 /// is recorded at that value, with a note.
 pub fn append_points(doc: &mut PlainDoc, file: &str, figure_name: &str, points: &Points, o: &Import) -> (usize, usize) {
     let (y_name, text_field) = type_fields(o.kind).unwrap_or(("g", "species"));
-    let mut numbers = top_numbers(&doc.records, o.key);
+    let mut numbers = top_numbers(&doc.records, o.retired, o.key);
     let tol = SNAP_FRACTION * x_span(points);
     let (mut added, mut skipped) = (0, 0);
     for (dataset, pts) in points {
@@ -578,7 +591,7 @@ mod tests {
     }
 
     fn opts<'a>(kind: &'a str, x_name: &'a str, snap: &'a [f64]) -> Import<'a> {
-        Import { key: "K_1", page: 2, kind, x_name, x_unit: "kGy", y_unit: "ng", source: "main", text: None, note: None, snap_x: snap }
+        Import { key: "K_1", page: 2, kind, x_name, x_unit: "kGy", y_unit: "ng", source: "main", text: None, note: None, snap_x: snap, retired: &[] }
     }
 
     fn empty() -> PlainDoc {
@@ -611,6 +624,18 @@ mod tests {
         append_points(&mut doc, "fig-35.csv", "Fig. 35", &points, &opts("amount", "dose", &[]));
         let ids: Vec<String> = doc.records.iter().map(|r| text_of(r, "id").unwrap().to_string()).collect();
         assert_eq!(ids[2..], ["K_1#amount-8", "K_1#amount-9", "K_1#amount-10", "K_1#amount-11", "K_1#amount-12"]);
+    }
+
+    #[test]
+    fn retired_numbers_are_not_taken_again() {
+        let points = read_wpd(WPD).unwrap();
+        let retired: Vec<String> = ["K_1#gvalue-3", "K_1#gvalue-9", "K_1#rate-4", "Other_1#gvalue-20"].map(String::from).to_vec();
+        let mut doc = empty();
+        let o = Import { retired: &retired, ..opts("gvalue", "dose", &[]) };
+        append_points(&mut doc, "fig-1.json", "fig-1", &points, &o);
+        let ids: Vec<&str> = doc.records.iter().map(|r| text_of(r, "id").unwrap()).collect();
+        // above the retired 9 (not the retired 3, nor the other key's 20, nor the rate's 4)
+        assert_eq!(ids, ["K_1#gvalue-10", "K_1#gvalue-11", "K_1#gvalue-12", "K_1#gvalue-13"]);
     }
 
     // test_import_twice_adds_nothing

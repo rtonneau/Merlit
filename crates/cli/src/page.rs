@@ -12,13 +12,14 @@ use std::sync::Arc;
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf;
 use hayro::vello_cpu::color::palette::css::WHITE;
+use hayro::vello_cpu::Pixmap;
 use hayro::{render, PixmapSettings, RenderCache, RenderSettings};
 use literarthur_core::frontmatter::{self, Value};
 
 use crate::settings;
 
 const PAPERS_DIR: &str = "papers";
-/// 72 dpi * 2
+/// 72 dpi * 2: the scale of `literarthur page --png`.
 const RENDER_SCALE: f32 = 2.0;
 
 /// What `literarthur page` prints, line by line.
@@ -98,26 +99,36 @@ fn png_path(key: &str, page: u32, si: bool) -> PathBuf {
     std::env::temp_dir().join(format!("literarthur_{safe}{}_p{page}.png", if si { "_si" } else { "" }))
 }
 
-fn render_png(pdf: &Pdf, page: u32, key: &str, si: bool) -> Result<PathBuf, String> {
-    let out = png_path(key, page, si);
+/// Page `page` (1-based) of `pdf` rendered on white at `scale` times its size in points (2.0 is
+/// 144 dpi, 300 / 72 is 300 dpi). The caller checks the page number.
+pub fn render_pixmap(pdf: &Pdf, page: u32, scale: f32) -> Pixmap {
     let pages = pdf.pages();
     let cache = RenderCache::new();
-    let pixmap = render(
+    render(
         &pages[page as usize - 1],
         &cache,
         &InterpreterSettings::default(),
         &RenderSettings::default(),
-        &PixmapSettings { x_scale: RENDER_SCALE, y_scale: RENDER_SCALE, bg_color: WHITE },
-    );
-    let bytes = pixmap.into_png().map_err(|e| format!("cannot encode the PNG: {e}"))?;
+        &PixmapSettings { x_scale: scale, y_scale: scale, bg_color: WHITE },
+    )
+}
+
+/// The PDF at `path`, opened.
+pub fn open_pdf(path: &Path) -> Result<Pdf, String> {
+    let data = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    Pdf::new(Arc::new(data)).map_err(|e| format!("cannot open {}: {e:?}", path.display()))
+}
+
+fn render_png(pdf: &Pdf, page: u32, key: &str, si: bool) -> Result<PathBuf, String> {
+    let out = png_path(key, page, si);
+    let bytes = render_pixmap(pdf, page, RENDER_SCALE).into_png().map_err(|e| format!("cannot encode the PNG: {e}"))?;
     std::fs::write(&out, bytes).map_err(|e| format!("cannot write {}: {e}", out.display()))?;
     Ok(out)
 }
 
 pub fn run(root: &Path, machine: &str, key: &str, page: u32, png: bool, si: bool) -> Result<Located, String> {
     let (_, pdf_path) = find_pdf(root, machine, key, si)?;
-    let data = std::fs::read(&pdf_path).map_err(|e| format!("cannot read {}: {e}", pdf_path.display()))?;
-    let pdf = Pdf::new(Arc::new(data)).map_err(|e| format!("cannot open {}: {e:?}", pdf_path.display()))?;
+    let pdf = open_pdf(&pdf_path)?;
     let count = pdf.pages().len();
     let name = pdf_path.file_name().unwrap_or_default().to_string_lossy();
     if page < 1 || page as usize > count {

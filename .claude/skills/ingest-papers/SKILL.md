@@ -242,6 +242,32 @@ A synthesis question that needs records for papers already in the base is handle
 skill: `literarthur tasks backfill <synthesis page>` queues one extraction task per
 paper that lacks a `records.yaml` (`tasks/README.md`, "Backfilling records").
 
+## 7b. Tag figures
+
+Mark which images of the paper are plots a person could later digitise (ADR 0015). You tag; you
+never extract data from a figure. From the knowledge-base root:
+
+```
+literarthur figures list <folder>
+```
+
+It prints each OCR image (main text and SI): id, page, size, caption and current tag. For each
+image, Read `papers/<folder>/assets/<id>` and its caption, then decide:
+
+- Tag a figure with calibrated axes and data marks: a line plot, a scatter plot or a bar chart.
+  Not a schematic, photo, map or diagram.
+- `--hint` is the record type its y axis could feed (`gvalue`, `rate`, `beam`, `amount`), else `none`.
+- `--panels a,c` lists the panels worth digitising when the image holds several plots.
+
+```
+literarthur figures tag <folder> <id> --name "Fig. 3" --kind line|scatter|bar|other --hint gvalue|rate|beam|amount|none [--panels a,c] [--source si]
+```
+
+`<id>` is `img-N` (`si-img-N` for the supplement). The command validates, writes `figures.yaml` and
+rebuilds `records.sql` and `records.sqlite` itself; never edit `figures.yaml` by hand. End with
+`literarthur figures tag <folder> --screened`, also when no figure was tagged: it records that the
+paper's figures were looked at (`literarthur figures tasks --tag` queues the papers that were not).
+
 ## 8. Rebuild INDEX.md and library.bib, then check
 
 `INDEX.md` and `library.bib` are generated from the cards; never edit or append
@@ -301,14 +327,14 @@ check result.
 
 The Dashboard starts an *Ingest run* (`literarthur ingest run <status file>`): one
 unattended agent per PDF, given the status file, its entry index and that one PDF. Nobody can
-answer a question. Follow steps 3 to 7 (step 9 for a supplement) for that PDF only, with these
+answer a question. Follow steps 3 to 7b (step 9 for a supplement) for that PDF only, with these
 differences:
 
 - **No analysis, no go / no-go** (steps 1, 2): the entry is the user's selection; convert it.
   Never pass `--allow-duplicate`. When the converter exits 3 (duplicate guard), no folder
   exists: run `mark ... --state duplicate --error "duplicate of <folder it names>"` and stop.
 - **Report each step** with `literarthur ingest mark <status> <index> --step "<what>"`:
-  at least `ocr`, `identify`, `store`, `card`, `records`. Once the folder exists under its final
+  at least `ocr`, `identify`, `store`, `card`, `records`, `figures`. Once the folder exists under its final
   name, pass `--folder <folder>` too. On a failure you cannot get past, run
   `mark ... --state failed --error "<one line>"` and stop.
 - **Duplicate** (step 4): `literarthur ingest duplicate <folder>` moves the new folder
@@ -327,5 +353,5 @@ differences:
   The user's ruling can then be a `primary: <tag>` line.
 - **Skip `literarthur build db` and step 8**: the launcher runs index, bib, db and check once after the
   last PDF. Do run `literarthur check` to see your own card's errors and fix them.
-- **No report** (step 11): when the card and `records.yaml` are written, stop; the launcher marks
+- **No report** (step 11): when the card, `records.yaml` and the figure tags (ending in `--screened`) are written, stop; the launcher marks
   the entry `done` when its folder holds a `card.md`.

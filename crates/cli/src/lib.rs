@@ -1,6 +1,6 @@
 //! The file-system and network side of the `literarthur` command: machine settings, issue files,
 //! the git hook, the base check on disk (`check`, with git and the records database), `records.yaml`
-//! validation and parsing (`records`), the WebPlotDigitizer import (`digitise`), the generated files (`build`: INDEX.md, library.bib, the records database and the
+//! validation and parsing (`records`), the WebPlotDigitizer import (`digitise`), the digiplot Working project of a paper's figures (`figures`), the generated files (`build`: INDEX.md, library.bib, the records database and the
 //! records.yaml migration; the database is built with a bundled SQLite), authors.toml (`authors`), the disk reader of the core's files
 //! (`source`), the converter (`ocr`: PDFs through the Mistral OCR API to paper folders), the Ingest runs and their
 //! scan (`ingest`), the PDF text layer (`pdftext`), the task runner and its batches (`tasks`, formerly tasks.py), the Dashboard link's MCP bridge (`mcp`, formerly dashboard_mcp.py), and the outside services (the OS keyring for API keys, Crossref, OpenAlex; HTTP in
@@ -14,6 +14,7 @@ pub mod check;
 pub mod crossref;
 pub mod dedup;
 pub mod digitise;
+pub mod figures;
 pub mod flatten;
 pub mod hooks;
 pub mod ingest;
@@ -30,6 +31,7 @@ pub mod review;
 pub mod semantic;
 pub mod settings;
 pub mod source;
+pub mod spawn;
 pub mod tasks;
 
 use std::path::{Path, PathBuf};

@@ -265,7 +265,7 @@ fn is_float(s: &str) -> bool {
 }
 
 /// A plain scalar: an int, a float or a string.
-fn plain(text: &str) -> Result<Scalar, String> {
+pub(crate) fn plain(text: &str) -> Result<Scalar, String> {
     let text = strip(text);
     let mut it = text.chars();
     let Some(first) = it.next() else {
@@ -342,7 +342,7 @@ fn json_unescape(body: &[char]) -> Option<String> {
 }
 
 /// The quoted string starting at `chars[pos]`: its text and the index after it.
-fn quoted(chars: &[char], pos: usize) -> Result<(String, usize), String> {
+pub(crate) fn quoted(chars: &[char], pos: usize) -> Result<(String, usize), String> {
     let quote = chars[pos];
     let kind = if quote == '"' { "double" } else { "single" };
     let unterminated = || format!("unterminated {kind}-quoted string");
@@ -405,7 +405,7 @@ fn quoted(chars: &[char], pos: usize) -> Result<(String, usize), String> {
     }
 }
 
-fn skip_spaces(c: &[char], mut i: usize) -> usize {
+pub(crate) fn skip_spaces(c: &[char], mut i: usize) -> usize {
     while c.get(i) == Some(&' ') {
         i += 1;
     }
@@ -499,7 +499,7 @@ fn drop_comment(s: &str) -> &str {
 }
 
 /// The right-hand side of a `key: value` line (a comment is allowed).
-fn scalar(value: &str) -> Result<Value, String> {
+pub(crate) fn scalar(value: &str) -> Result<Value, String> {
     let value = strip(value);
     let chars: Vec<char> = value.chars().collect();
     match chars.first() {
@@ -518,7 +518,7 @@ fn scalar(value: &str) -> Result<Value, String> {
 }
 
 /// `^([A-Za-z_]\w*)\s*:(?:\s+(.*)|\s*)$`: the key and the value text of a line body.
-fn key_value(body: &str) -> Option<(&str, &str)> {
+pub(crate) fn key_value(body: &str) -> Option<(&str, &str)> {
     let mut it = body.char_indices();
     let (_, first) = it.next()?;
     if !(first.is_ascii_alphabetic() || first == '_') {
@@ -657,7 +657,7 @@ fn date_shaped(s: &str) -> bool {
 
 /// `datetime.date.fromisoformat` of a text: true for a real date written `YYYY-MM-DD` in ASCII
 /// digits, year 1 or later.
-fn real_date(s: &str) -> bool {
+pub(crate) fn real_date(s: &str) -> bool {
     let b = s.as_bytes();
     if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
         return false;
@@ -713,7 +713,7 @@ fn py_str(v: &Value) -> String {
     }
 }
 
-fn quantity_error(v: &Value) -> Option<String> {
+pub(crate) fn quantity_error(v: &Value) -> Option<String> {
     let Value::Map(m) = v else {
         return Some("must be a quantity {value: <number>, unit: <text>}".into());
     };
@@ -963,7 +963,7 @@ impl Doc {
 
 /// The canonical text of a scalar: a number as Python writes it, text double-quoted (a date under
 /// the key `date` bare), with U+0085, U+2028 and U+2029 escaped since the parser breaks lines there.
-fn scalar_text(s: &Scalar, key: Option<&str>) -> String {
+pub(crate) fn scalar_text(s: &Scalar, key: Option<&str>) -> String {
     match s {
         Scalar::Int(d) => d.clone(),
         Scalar::Float(f) => float_repr(*f),
@@ -972,7 +972,7 @@ fn scalar_text(s: &Scalar, key: Option<&str>) -> String {
     }
 }
 
-fn value_text(v: &Value) -> String {
+pub(crate) fn value_text(v: &Value) -> String {
     match v {
         Value::Scalar(s) => scalar_text(s, None),
         Value::Map(m) => {

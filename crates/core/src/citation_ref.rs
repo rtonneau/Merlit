@@ -12,7 +12,10 @@
 //!   `unverified`, `proposed`, anything else.
 //! - [`extract`] does all of it for a draft: one [`Found`] per citation with its line and the
 //!   sentence that holds it.
+//! - [`cited_records`] names the records a text cites, for the guard of a re-import.
 //! - [`page_text`] and [`marker_pages`] read the `<!-- page N -->` markers of a `.lite.md`.
+
+use std::collections::BTreeSet;
 
 use crate::pytext::{is_space, lstrip, splitlines, strip};
 
@@ -234,6 +237,12 @@ pub fn extract(text: &str) -> Vec<Found> {
         .collect()
 }
 
+/// The IDs (`Key#type-N`) of the records that the citations of `text` name, outside code, whatever
+/// their suffix. A malformed citation names none.
+pub fn cited_records(text: &str) -> BTreeSet<String> {
+    extract(text).into_iter().filter_map(|f| f.parsed).filter_map(|c| c.record.map(|r| format!("{}#{r}", c.key))).collect()
+}
+
 /// The page of a marker line `<!-- page N -->`.
 pub fn marker_page(line: &str) -> Option<u64> {
     let n = line.strip_prefix("<!-- page ")?.strip_suffix(" -->")?;
@@ -348,6 +357,13 @@ mod tests {
         assert!(f[0].parsed.is_none());
         assert_eq!(f[1].raw, "[@B_2]");
         assert_eq!(locate("[@a [@b]").len(), 1);
+    }
+
+    #[test]
+    fn cited_records_names_the_records_outside_code() {
+        let text = "a [@A_1#gvalue-1, unverified] and [@A_1#gvalue-2] b [@B_2, PDF p. 3] c `[@A_1#gvalue-3]` [@A_1#bad one]\n";
+        let cited: Vec<String> = cited_records(text).into_iter().collect();
+        assert_eq!(cited, ["A_1#gvalue-1", "A_1#gvalue-2"]);
     }
 
     #[test]
