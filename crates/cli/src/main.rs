@@ -421,6 +421,13 @@ enum FiguresCommand {
         /// Only these figures of figures.yaml, by image id (img-3 or img-3.jpeg); default all
         ids: Vec<String>,
     },
+    /// Prepare the Working project, then start the digiplot window on it (digiplot_exe of the machine settings, control port 7994); with figure ids, say which Figure to pick
+    Open {
+        /// The paper folder under papers/, or its card key
+        paper: String,
+        /// The figure of figures.yaml to pick in the window (img-3 or img-3.jpeg); default all
+        ids: Vec<String>,
+    },
 }
 
 #[derive(Args)]
@@ -956,6 +963,13 @@ fn run(cli: &Cli) -> Result<(), Failure> {
                 eprintln!("warning: {w}");
             }
             print!("{}", prepared.report());
+        }
+        Command::Figures { action: FiguresCommand::Open { paper, ids } } => {
+            let opened = figures::open(&root, &settings::machine_name(), paper, ids, &mut |exe, args| literarthur_cli::spawn::gui(exe, args))?;
+            for w in &opened.prepared.warnings {
+                eprintln!("warning: {w}");
+            }
+            print!("{}", opened.report());
         }
         Command::Review { action } => {
             let json = match action {

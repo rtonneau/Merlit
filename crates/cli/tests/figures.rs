@@ -202,3 +202,37 @@ fn the_command_prepares_and_refuses_an_unknown_figure() {
     assert!(!o.status.success() && String::from_utf8_lossy(&o.stderr).contains("no figure \"img-9\""), "{}", String::from_utf8_lossy(&o.stderr));
     let _ = std::fs::remove_dir_all(&e.base);
 }
+
+#[test]
+fn open_needs_digiplot_exe_then_launches_through_the_seam() {
+    use literarthur_cli::figures::open;
+    let e = env("open", true);
+    let none = |_: &std::path::Path, _: &[&std::ffi::OsStr]| -> std::io::Result<()> { panic!("must not launch") };
+    // unset: the error names the setting, and nothing is prepared
+    let err = open(&e.repo, MACHINE, KEY, &[], &mut { none }).unwrap_err();
+    assert!(err.contains("digiplot_exe is not set"), "{err}");
+    assert!(!e.repo.join(WORKING_DIR).exists());
+    // set to a missing file
+    let settings = e.repo.join("env").join(MACHINE).join("settings.toml");
+    let base = std::fs::read_to_string(&settings).unwrap();
+    std::fs::write(&settings, format!("{base}digiplot_exe = 'C:/nope/digiplot.exe'\n")).unwrap();
+    let err = open(&e.repo, MACHINE, KEY, &[], &mut { none }).unwrap_err();
+    assert!(err.contains("digiplot_exe") && err.contains("not a file"), "{err}");
+    // set to a file: the seam gets the exe, --control 7994 and the Working project
+    let exe = e.base.join("fake-digiplot.exe");
+    std::fs::write(&exe, b"").unwrap();
+    std::fs::write(&settings, format!("{base}digiplot_exe = '{}'\n", exe.display().to_string().replace('\\', "/"))).unwrap();
+    let mut seen: Vec<String> = Vec::new();
+    let mut launch = |x: &std::path::Path, args: &[&std::ffi::OsStr]| {
+        seen.push(x.display().to_string());
+        seen.extend(args.iter().map(|a| a.to_string_lossy().into_owned()));
+        Ok(())
+    };
+    let o = open(&e.repo, MACHINE, KEY, &["img-1".to_string()], &mut launch).unwrap();
+    assert_eq!(seen.len(), 4, "{seen:?}");
+    assert_eq!(seen[1..3], ["--control", "7994"]);
+    assert!(seen[3].ends_with(&format!("{FOLDER}.digiplot")), "{seen:?}");
+    assert_eq!(o.pick, vec![("img-1".to_string(), "Fig. 2".to_string())]);
+    assert!(o.report().contains("pick the Figure \"Fig. 2\" (img-1)"), "{}", o.report());
+    let _ = std::fs::remove_dir_all(&e.base);
+}

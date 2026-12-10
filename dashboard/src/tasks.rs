@@ -1034,26 +1034,9 @@ pub fn open_default(file: &std::path::Path) -> std::io::Result<()> {
 }
 
 /// Start a desktop program on one file, detached from this server (it outlives it), with no
-/// output kept. On Windows: its own process group and, when the job allows it, breakaway from
-/// the job of `cargo run` (as `spawn_detached`).
+/// output kept (`literarthur_cli::spawn::gui`).
 pub fn spawn_gui(exe: &std::path::Path, file: &std::path::Path) -> std::io::Result<()> {
-    use std::process::{Command, Stdio};
-    let mut cmd = Command::new(exe);
-    cmd.arg(file).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
-        if cmd.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB).spawn().is_ok() {
-            return Ok(());
-        }
-        cmd.creation_flags(CREATE_NEW_PROCESS_GROUP).spawn().map(|_| ())
-    }
-    #[cfg(not(windows))]
-    {
-        cmd.spawn().map(|_| ())
-    }
+    literarthur_cli::spawn::gui(exe, [file])
 }
 
 #[cfg(test)]

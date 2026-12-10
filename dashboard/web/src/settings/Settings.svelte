@@ -56,6 +56,7 @@
   interface Form {
     pdf_store: string;
     pdfcraft_exe: string;
+    digiplot_exe: string;
     default_ocr_cap: number | null;
     ingest_budget_usd: number | null;
     theme: string;
@@ -67,7 +68,7 @@
 
   let view = $state<SettingsView | null>(null); // { machine, file, settings, problems, default_pdfcraft }
   let filled = ''; // the form as last filled from the server, to tell what is typed and not saved
-  let form = $state<Form>({ pdf_store: '', pdfcraft_exe: '', default_ocr_cap: 0, ingest_budget_usd: 3, theme: 'system', viewers: [] });
+  let form = $state<Form>({ pdf_store: '', pdfcraft_exe: '', digiplot_exe: '', default_ocr_cap: 0, ingest_budget_usd: 3, theme: 'system', viewers: [] });
   let failure = $state('');
   let saving = $state(false);
   let saveError = $state('');
@@ -78,6 +79,7 @@
     form = {
       pdf_store: v.settings.pdf_store ?? '',
       pdfcraft_exe: v.settings.pdfcraft_exe ?? '',
+      digiplot_exe: v.settings.digiplot_exe ?? '',
       default_ocr_cap: v.settings.default_ocr_cap ?? 0,
       ingest_budget_usd: v.settings.ingest_budget_usd ?? 3,
       theme: v.settings.theme ?? 'system',
@@ -221,6 +223,7 @@
         body: JSON.stringify({
           pdf_store: form.pdf_store,
           pdfcraft_exe: form.pdfcraft_exe,
+          digiplot_exe: form.digiplot_exe,
           default_ocr_cap: Math.max(0, Math.floor(Number(form.default_ocr_cap) || 0)),
           ingest_budget_usd: Number(form.ingest_budget_usd) || 3,
           theme: form.theme,
@@ -312,6 +315,12 @@
           {/if}
         </div>
         {#if view.problems.pdfcraft_exe}<p class="err">{view.problems.pdfcraft_exe}</p>{/if}
+      </div>
+      <div class="flex flex-col gap-1.5">
+        <span class="font-medium text-slate-800 dark:text-slate-100">digiplot executable</span>
+        <small>Started by <code>literarthur figures open</code> on a paper's figures.</small>
+        <input type="text" class="w-full font-mono" bind:value={form.digiplot_exe} placeholder="path to digiplot.exe" />
+        {#if view.problems.digiplot_exe}<p class="err">{view.problems.digiplot_exe}</p>{/if}
       </div>
       <div class="flex flex-col gap-1.5">
         <span class="font-medium text-slate-800 dark:text-slate-100">Other PDF viewers</span>

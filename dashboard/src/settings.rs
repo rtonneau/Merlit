@@ -29,6 +29,11 @@ pub fn validate(s: &Settings) -> Vec<(&'static str, String)> {
             out.push(("pdfcraft_exe", format!("{} is not a file", exe.display())));
         }
     }
+    if let Some(exe) = s.digiplot_exe() {
+        if !exe.is_file() {
+            out.push(("digiplot_exe", format!("{} is not a file", exe.display())));
+        }
+    }
     let mut names = std::collections::HashSet::new();
     for v in &s.viewers {
         let name = v.name.trim();
@@ -169,6 +174,7 @@ mod tests {
         let s = Settings {
             pdf_store: Some(r"E:\Store with 'quote' é".into()),
             pdfcraft_exe: Some("  ".into()),
+            digiplot_exe: Some("  ".into()),
             default_ocr_cap: Some(5),
             ingest_budget_usd: Some(2.5),
             theme: Some("dark".into()),
@@ -180,6 +186,7 @@ mod tests {
         let back = load(&root, "PC").unwrap();
         assert_eq!(back.pdf_store.as_deref(), Some(r"E:\Store with 'quote' é"));
         assert_eq!(back.pdfcraft_exe, None);
+        assert_eq!(back.digiplot_exe, None);
         assert_eq!(back.default_ocr_cap, Some(5));
         assert_eq!(back.ingest_budget_usd, Some(2.5));
         assert_eq!(back.ingest_budget(), 2.5);
@@ -217,6 +224,8 @@ mod tests {
         assert!(validate(&s).is_empty());
         let s = Settings { pdfcraft_exe: Some(root.join("nope.exe").display().to_string()), ..Default::default() };
         assert_eq!(validate(&s)[0].0, "pdfcraft_exe");
+        let s = Settings { digiplot_exe: Some(root.join("nope.exe").display().to_string()), ..Default::default() };
+        assert_eq!(validate(&s)[0].0, "digiplot_exe");
         let _ = std::fs::remove_dir_all(&root);
     }
 

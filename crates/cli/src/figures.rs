@@ -51,6 +51,8 @@ pub struct Prepared {
     pub added: Vec<String>,
     /// Slugs of the Figures that were already there.
     pub kept: Vec<String>,
+    /// The Figures asked for as (slug, name), in order, whether added or kept.
+    pub wanted: Vec<(String, String)>,
     /// Images that fell back to the OCR image, and why.
     pub warnings: Vec<String>,
 }
@@ -248,6 +250,7 @@ pub fn prepare(root: &Path, machine: &str, paper: &str, ids: &[String]) -> Resul
     let has = |slug: &str| existing.as_ref().is_some_and(|(_, p)| p.figures.iter().any(|f| f.slug == slug));
 
     let mut done = Prepared { folder: project_dir.clone(), ..Prepared::default() };
+    done.wanted = wanted.iter().map(|e| (e.slug.clone(), e.name.clone())).collect();
     let (kept, todo): (Vec<&Entry>, Vec<&Entry>) = wanted.iter().partition(|e| has(&e.slug));
     done.kept = kept.iter().map(|e| e.slug.clone()).collect();
     if todo.is_empty() {
@@ -305,4 +308,50 @@ pub fn prepare(root: &Path, machine: &str, paper: &str, ids: &[String]) -> Resul
     }
     done.added = todo.iter().map(|e| e.slug.clone()).collect();
     Ok(done)
+}
+
+/// The port of digiplot's control server that `figures open` asks the window to listen on (the
+/// `digiplot` entry of the mcp-hub attaches to it).
+pub const CONTROL_PORT: &str = "7994";
+
+/// What `figures open` did.
+#[derive(Debug)]
+pub struct Opened {
+    pub prepared: Prepared,
+    /// The Figures to pick in the window, when ids were asked.
+    pub pick: Vec<(String, String)>,
+}
+
+impl Opened {
+    pub fn report(&self) -> String {
+        let mut out = self.prepared.report();
+        out.push_str("opened in digiplot\n");
+        for (slug, name) in &self.pick {
+            out.push_str(&format!("pick the Figure {name:?} ({slug})\n"));
+        }
+        out
+    }
+}
+
+/// Prepare the Working project, then start `digiplot_exe --control 7994 <project>` through `launch`
+/// (the seam tests replace; `spawn::gui` in the command). The setting is checked first.
+pub fn open(
+    root: &Path,
+    machine: &str,
+    paper: &str,
+    ids: &[String],
+    launch: &mut dyn FnMut(&Path, &[&std::ffi::OsStr]) -> std::io::Result<()>,
+) -> Result<Opened, String> {
+    let file = settings::path(root, machine);
+    let exe = settings::load(root, machine)?
+        .digiplot_exe()
+        .ok_or_else(|| format!("digiplot_exe is not set in {}: set it in the Dashboard Settings view or by hand", file.display()))?;
+    if !exe.is_file() {
+        return Err(format!("digiplot_exe is set to {}, which is not a file; fix it in {}", exe.display(), file.display()));
+    }
+    let prepared = prepare(root, machine, paper, ids)?;
+    launch(&exe, &["--control".as_ref(), CONTROL_PORT.as_ref(), prepared.folder.as_os_str()])
+        .map_err(|e| format!("cannot start {}: {e}", exe.display()))?;
+    let pick = if ids.is_empty() { Vec::new() } else { prepared.wanted.clone() };
+    Ok(Opened { prepared, pick })
 }

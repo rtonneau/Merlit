@@ -570,6 +570,10 @@ export interface Settings {
      */
     pdfcraft_exe?: string;
     /**
+     * digiplot's desktop executable (`literarthur figures open`).
+     */
+    digiplot_exe?: string;
+    /**
      * The Tasks view's OCR page cap pre-fill.
      */
     default_ocr_cap?: number;
