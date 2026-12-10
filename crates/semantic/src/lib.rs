@@ -4,7 +4,7 @@
 //! Vocabulary (`.work/GLOSSARY.md`):
 //!
 //! - **Card vector**: the one embedding of a paper, from its card ([`passages::card_text`]);
-//! - **Passage**: a window of about 150 words of a `.lite.md` or `.si.lite.md`, inside one page
+//! - **Passage**: a window of about 200 words of a `.lite.md` or `.si.lite.md`, inside one page
 //!   ([`passages::paper_passages`]);
 //! - **Vector cache**: the gitignored per-machine SQLite store of both kinds of vector, keyed by
 //!   model and text hash ([`cache::Cache`]);

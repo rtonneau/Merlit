@@ -14,7 +14,7 @@ use literarthur_core::FileSource;
 use serde::Serialize;
 
 /// Words per Passage window.
-pub const WINDOW_WORDS: usize = 150;
+pub const WINDOW_WORDS: usize = 200;
 /// Words a window shares with the next one on the same page.
 pub const OVERLAP_WORDS: usize = 30;
 
@@ -212,6 +212,20 @@ mod tests {
     }
 
     #[test]
+    fn production_windows_use_the_constants() {
+        let step = WINDOW_WORDS - OVERLAP_WORDS;
+        let page = Page { source: Source::Main, page: 1, text: numbered(0, WINDOW_WORDS + step + 1) };
+        let ps = page.passages("K");
+        assert_eq!(ps.len(), 3);
+        assert_eq!(ps[0].text.split(' ').count(), WINDOW_WORDS);
+        assert!(ps[1].text.starts_with(&format!("w{step} ")));
+        assert!(ps[2].text.starts_with(&format!("w{} ", 2 * step)) && ps[2].text.ends_with(&format!("w{}", WINDOW_WORDS + step)));
+        let tail: Vec<&str> = ps[0].text.split(' ').skip(step).collect();
+        let head: Vec<&str> = ps[1].text.split(' ').take(OVERLAP_WORDS).collect();
+        assert_eq!(tail, head);
+    }
+
+    #[test]
     fn short_and_exact_texts() {
         assert!(windows("", 150, 30).is_empty());
         assert!(windows(" \n\t ", 150, 30).is_empty());
@@ -237,7 +251,7 @@ mod tests {
 
     #[test]
     fn passages_never_cross_a_page_and_carry_no_marker() {
-        let lite = format!("<!-- page 1 -->\n{}\n<!-- page 2 -->\n{}\n", numbered(0, 100), numbered(1000, 200));
+        let lite = format!("<!-- page 1 -->\n{}\n<!-- page 2 -->\n{}\n", numbered(0, 100), numbered(1000, 250));
         let si = "<!-- page 7 -->\nSupplement text here.\n";
         let src: MemSource = [
             ("papers/p/p.lite.md", lite.as_str()),
@@ -247,13 +261,13 @@ mod tests {
         .into_iter()
         .collect();
         let ps = paper_passages(&src, "p", "P_1");
-        // page 1: one window of 100 words; page 2: 200 words -> starts 0 and 120 -> 2 windows; SI: 1
+        // page 1: one window of 100 words; page 2: 250 words -> starts 0 and 170 -> 2 windows; SI: 1
         assert_eq!(ps.len(), 4);
         assert!(ps.iter().all(|p| p.key == "P_1" && !p.text.contains("<!--") && !p.text.contains("page")));
         assert_eq!((ps[0].source, ps[0].page, ps[0].text.split(' ').count()), (Source::Main, 1, 100));
         assert!(ps[0].text.ends_with("w99"), "page 1 text must not run into page 2");
         assert!(ps[1].text.starts_with("w1000 ") && ps[1].page == 2);
-        assert!(ps[2].text.starts_with("w1120 ") && ps[2].text.ends_with("w1199"));
+        assert!(ps[2].text.starts_with("w1170 ") && ps[2].text.ends_with("w1249"));
         assert_eq!((ps[3].source, ps[3].page, ps[3].text.as_str()), (Source::Si, 7, "Supplement text here."));
     }
 

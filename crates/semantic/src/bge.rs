@@ -91,6 +91,15 @@ impl Bge {
         Ok(Bge { model, tokenizer, device })
     }
 
+    /// The number of word-pieces of `text` before the model's 512 cut (special tokens included).
+    pub fn word_pieces(&self, text: &str) -> Result<usize> {
+        let e = self
+            .tokenizer
+            .encode(text, true)
+            .map_err(|e| Error::embed(format!("{MODEL_ID}: tokenizing: {e}")))?;
+        Ok(e.get_ids().len() + e.get_overflowing().iter().map(|o| o.get_ids().len()).sum::<usize>())
+    }
+
     fn embed_batch(&self, texts: &[&str]) -> candle_core::Result<Vec<Vec<f32>>> {
         let encodings = self
             .tokenizer
