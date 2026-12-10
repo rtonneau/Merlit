@@ -128,7 +128,7 @@ Read in this order, stopping when the question is answered:
    passage hit names its page (`[@Key, PDF p. N]`): read that page in the `.lite.md` before
    citing it; a passage is a lead, not a source.
 
-   Semantic search runs the Hugging Face model `sentence-transformers/all-MiniLM-L6-v2` in
+   Semantic search runs the Hugging Face model `BAAI/bge-small-en-v1.5` in
    the `literarthur` binary (candle). Its vectors (one per card, one per ~150-word window of
    each page) live in the gitignored Vector cache `.scratch/cache/semantic/vectors.sqlite`,
    refreshed incrementally before each query; the first build of a machine is

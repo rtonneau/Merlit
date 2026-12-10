@@ -61,8 +61,10 @@ fn unquote(s: &str) -> String {
 /// Blank lines and `#` comment lines are ignored. Every question needs a non-empty `expected`.
 pub fn parse_questions(text: &str) -> std::result::Result<Vec<Question>, String> {
     let mut out: Vec<Question> = Vec::new();
-    let mut cur: Option<(Option<String>, Option<Vec<String>>, Option<String>)> = None;
-    fn finish(cur: &mut Option<(Option<String>, Option<Vec<String>>, Option<String>)>, out: &mut Vec<Question>) -> std::result::Result<(), String> {
+    /// The item being read: its `question`, `expected` and `note`, each once seen.
+    type Item = (Option<String>, Option<Vec<String>>, Option<String>);
+    let mut cur: Option<Item> = None;
+    fn finish(cur: &mut Option<Item>, out: &mut Vec<Question>) -> std::result::Result<(), String> {
         if let Some((q, e, n)) = cur.take() {
             let q = q.ok_or("a question item has no `question`")?;
             let e = e.filter(|e| !e.is_empty()).ok_or_else(|| format!("question `{q}` has no `expected` Keys"))?;

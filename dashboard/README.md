@@ -296,7 +296,7 @@ new or removed file without a restart. The index is the Core crate's (`crates/co
 The Semantic view (desktop only; the Mobile Dashboard has no model) searches by meaning:
 a query box, a Semantic/Hybrid switch, results grouped by paper with their best passages
 (a passage opens the paper at its page), and a Related-papers lookup. The server loads
-`sentence-transformers/all-MiniLM-L6-v2` (candle) on the first request and refreshes the
+`BAAI/bge-small-en-v1.5` (candle) on the first request and refreshes the
 Vector cache (`.scratch/cache/semantic/vectors.sqlite`, gitignored, ADR 0011) after the file
 watcher sees a card or `.lite.md` change. A machine with no vectors yet is refused with a
 pointer to `literarthur embed` (the first build takes about 10 minutes).

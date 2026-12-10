@@ -10,7 +10,7 @@ use std::path::Path;
 
 use literarthur_semantic::fake::FakeEmbedder;
 use literarthur_semantic::rank::{self, PassageHit, SemanticResult};
-use literarthur_semantic::{Bm25Index, Cache, DiskSource, Embedder, MiniLm, RefreshStats};
+use literarthur_semantic::{Bge, Bm25Index, Cache, DiskSource, Embedder, RefreshStats};
 
 /// The test hook: when set to `1`, the fake embedder replaces the model.
 pub const FAKE_ENV: &str = "LITERARTHUR_SEMANTIC_FAKE";
@@ -24,7 +24,7 @@ pub fn embedder() -> Result<Box<dyn Embedder + Send>, String> {
     if std::env::var(FAKE_ENV).is_ok_and(|v| v == "1") {
         return Ok(Box::new(FakeEmbedder::new()));
     }
-    let model = MiniLm::load().map_err(|e| e.to_string())?;
+    let model = Bge::load().map_err(|e| e.to_string())?;
     Ok(Box::new(model))
 }
 

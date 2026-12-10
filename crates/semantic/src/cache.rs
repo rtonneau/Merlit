@@ -388,7 +388,7 @@ fn delete_page(tx: &Transaction, model: &str, rev: &str, key: &str, source: Sour
 fn embed_all(embedder: &dyn Embedder, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
     let mut out: Vec<Vec<f32>> = Vec::with_capacity(texts.len());
     for chunk in texts.chunks(EMBED_BATCH) {
-        let got = embedder.embed(chunk)?;
+        let got = embedder.embed_documents(chunk)?;
         if got.len() != chunk.len() {
             return Err(Error::Dimension(format!("{} vectors for {} texts", got.len(), chunk.len())));
         }
@@ -502,8 +502,11 @@ mod tests {
     fn a_new_revision_is_a_separate_cache_entry() {
         struct Rev2(FakeEmbedder);
         impl Embedder for Rev2 {
-            fn embed(&self, t: &[&str]) -> Result<Vec<Vec<f32>>> {
-                self.0.embed(t)
+            fn embed_documents(&self, t: &[&str]) -> Result<Vec<Vec<f32>>> {
+                self.0.embed_documents(t)
+            }
+            fn embed_query(&self, q: &str) -> Result<Vec<f32>> {
+                self.0.embed_query(q)
             }
             fn model_id(&self) -> &str {
                 MODEL_ID
@@ -525,7 +528,10 @@ mod tests {
     fn a_wrong_number_of_vectors_is_an_error_and_writes_nothing() {
         struct Broken;
         impl Embedder for Broken {
-            fn embed(&self, _: &[&str]) -> Result<Vec<Vec<f32>>> {
+            fn embed_documents(&self, _: &[&str]) -> Result<Vec<Vec<f32>>> {
+                Ok(vec![])
+            }
+            fn embed_query(&self, _: &str) -> Result<Vec<f32>> {
                 Ok(vec![])
             }
             fn model_id(&self) -> &str {

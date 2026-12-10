@@ -117,13 +117,9 @@ fn check_dimension(vectors: &Vectors, query: &[f32]) -> Result<()> {
     Ok(())
 }
 
-/// Embed the query: one normalised vector.
+/// Embed the query: one normalised vector, made as the model makes a query (not a document).
 fn embed_query(embedder: &dyn Embedder, query: &str) -> Result<Vec<f32>> {
-    let mut v = embedder.embed(&[query])?;
-    if v.len() != 1 {
-        return Err(Error::Dimension(format!("{} vectors for one query", v.len())));
-    }
-    Ok(v.remove(0))
+    embedder.embed_query(query)
 }
 
 /// Papers ranked by the semantic search of `query`: RRF of the card ranking and the best-Passage ranking.
@@ -298,8 +294,11 @@ mod tests {
     /// Hand-made 2-D vectors: unit vectors at chosen angles, a query along x.
     struct AlongX;
     impl Embedder for AlongX {
-        fn embed(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
+        fn embed_documents(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
             Ok(texts.iter().map(|_| vec![1.0, 0.0]).collect())
+        }
+        fn embed_query(&self, _: &str) -> Result<Vec<f32>> {
+            Ok(vec![1.0, 0.0])
         }
         fn model_id(&self) -> &str {
             "x"

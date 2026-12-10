@@ -1,8 +1,10 @@
-//! [`MiniLm`]: `sentence-transformers/all-MiniLM-L6-v2` run by candle's BERT on the CPU (ADR 0011).
+//! [`Bge`]: `BAAI/bge-small-en-v1.5` run by candle's BERT on the CPU (ADR 0011).
 //!
-//! The recipe is the model's own (sentence-transformers): the `tokenizer.json` of the model,
-//! truncation at 256 word-pieces (special tokens included), the BERT encoder, a mean of the token
-//! vectors weighted by the attention mask, then L2 normalisation. Everything is pure Rust: candle
+//! The recipe is the model's own (sentence-transformers, `1_Pooling/config.json`): the
+//! `tokenizer.json` of the model, truncation at 512 word-pieces (special tokens included), the BERT
+//! encoder, the vector of the first token (`[CLS]` pooling, not a mean), then L2 normalisation. A
+//! query is embedded with the model's instruction in front ([`QUERY_PREFIX`]); a document (a card or
+//! a Passage) is embedded as it is. Everything is pure Rust: candle
 //! (no MKL, no onnxruntime), `tokenizers` with `fancy-regex` (no onig) and `hf-hub`'s blocking
 //! client over rustls.
 //!
@@ -23,14 +25,17 @@ use tokenizers::{PaddingParams, PaddingStrategy, Tokenizer, TruncationParams};
 use crate::{Embedder, Error, Result};
 
 /// The model's name on the Hugging Face Hub: part of the Vector cache key.
-pub const MODEL_ID: &str = "sentence-transformers/all-MiniLM-L6-v2";
+pub const MODEL_ID: &str = "BAAI/bge-small-en-v1.5";
 
 /// The pinned revision (a commit of the model's repository): part of the Vector cache key, so a
 /// change of revision re-embeds everything. Bumping it is a deliberate act.
-pub const REVISION: &str = "1110a243fdf4706b3f48f1d95db1a4f5529b4d41";
+pub const REVISION: &str = "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a";
 
 /// The model's `max_seq_length`: texts are cut at this many word-pieces, `[CLS]` and `[SEP]` included.
-pub const MAX_WORD_PIECES: usize = 256;
+pub const MAX_WORD_PIECES: usize = 512;
+
+/// The instruction the model's authors put in front of a search query (and of nothing else).
+pub const QUERY_PREFIX: &str = "Represent this sentence for searching relevant passages: ";
 
 /// The size of a vector.
 pub const DIMENSIONS: usize = 384;
@@ -40,29 +45,29 @@ const BATCH: usize = 16;
 
 const FILES: [&str; 3] = ["config.json", "tokenizer.json", "model.safetensors"];
 
-/// The all-MiniLM-L6-v2 embedder.
-pub struct MiniLm {
+/// The bge-small-en-v1.5 embedder.
+pub struct Bge {
     model: BertModel,
     tokenizer: Tokenizer,
     device: Device,
 }
 
-impl MiniLm {
+impl Bge {
     /// Load the model from the shared HF cache (`$HF_HOME/hub` or `~/.cache/huggingface/hub`),
     /// downloading it first when the pinned revision is not there.
-    pub fn load() -> Result<MiniLm> {
-        MiniLm::load_with(Cache::from_env(), None)
+    pub fn load() -> Result<Bge> {
+        Bge::load_with(Cache::from_env(), None)
     }
 
-    /// [`MiniLm::load`] with an explicit HF cache and, for tests, a Hub endpoint (default
+    /// [`Bge::load`] with an explicit HF cache and, for tests, a Hub endpoint (default
     /// `https://huggingface.co`).
-    pub fn load_with(cache: Cache, endpoint: Option<&str>) -> Result<MiniLm> {
+    pub fn load_with(cache: Cache, endpoint: Option<&str>) -> Result<Bge> {
         let paths = locate(&cache, endpoint)?;
-        MiniLm::from_files(&paths[0], &paths[1], &paths[2])
+        Bge::from_files(&paths[0], &paths[1], &paths[2])
     }
 
     /// Build the embedder from the three files of a snapshot.
-    pub fn from_files(config: &Path, tokenizer: &Path, weights: &Path) -> Result<MiniLm> {
+    pub fn from_files(config: &Path, tokenizer: &Path, weights: &Path) -> Result<Bge> {
         let config: Config = serde_json::from_slice(&read(config)?)
             .map_err(|e| Error::embed(format!("{MODEL_ID}: config.json: {e}")))?;
         let mut tokenizer = Tokenizer::from_file(tokenizer)
@@ -83,7 +88,7 @@ impl MiniLm {
             .map_err(|e| Error::embed(format!("{MODEL_ID}: model.safetensors: {e}")))?;
         let model = BertModel::load(vb, &config)
             .map_err(|e| Error::embed(format!("{MODEL_ID}: loading the weights: {e}")))?;
-        Ok(MiniLm { model, tokenizer, device })
+        Ok(Bge { model, tokenizer, device })
     }
 
     fn embed_batch(&self, texts: &[&str]) -> candle_core::Result<Vec<Vec<f32>>> {
@@ -103,26 +108,22 @@ impl MiniLm {
         let mask = Tensor::from_vec(mask, (rows, width), &self.device)?;
         let token_types = ids.zeros_like()?;
         let hidden = self.model.forward(&ids, &token_types, Some(&mask))?;
-        // Mean of the token vectors weighted by the attention mask, then L2 normalisation.
-        let mask = mask.to_dtype(DType::F32)?.unsqueeze(2)?;
-        let sum = hidden.broadcast_mul(&mask)?.sum(1)?;
-        let count = mask.sum(1)?.clamp(1e-9, f64::INFINITY)?;
-        let mean = sum.broadcast_div(&count)?;
-        let norm = mean.sqr()?.sum_keepdim(1)?.sqrt()?.clamp(1e-12, f64::INFINITY)?;
-        mean.broadcast_div(&norm)?.to_vec2::<f32>()
+        // [CLS] pooling: the vector of the first token (padding is on the right, so it is never
+        // a pad), then L2 normalisation.
+        let cls = hidden.narrow(1, 0, 1)?.squeeze(1)?;
+        let norm = cls.sqr()?.sum_keepdim(1)?.sqrt()?.clamp(1e-12, f64::INFINITY)?;
+        cls.broadcast_div(&norm)?.to_vec2::<f32>()
     }
 }
 
-impl Embedder for MiniLm {
-    fn embed(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
-        let mut out = Vec::with_capacity(texts.len());
-        for batch in texts.chunks(BATCH) {
-            out.extend(
-                self.embed_batch(batch)
-                    .map_err(|e| Error::embed(format!("{MODEL_ID}: {e}")))?,
-            );
-        }
-        Ok(out)
+impl Embedder for Bge {
+    fn embed_documents(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
+        self.embed_texts(texts)
+    }
+
+    fn embed_query(&self, query: &str) -> Result<Vec<f32>> {
+        let mut v = self.embed_texts(&[&format!("{QUERY_PREFIX}{query}")])?;
+        Ok(v.remove(0))
     }
 
     fn model_id(&self) -> &str {
@@ -131,6 +132,20 @@ impl Embedder for MiniLm {
 
     fn revision(&self) -> &str {
         REVISION
+    }
+}
+
+impl Bge {
+    /// Embed texts as they are, in batches of [`BATCH`].
+    fn embed_texts(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
+        let mut out = Vec::with_capacity(texts.len());
+        for batch in texts.chunks(BATCH) {
+            out.extend(
+                self.embed_batch(batch)
+                    .map_err(|e| Error::embed(format!("{MODEL_ID}: {e}")))?,
+            );
+        }
+        Ok(out)
     }
 }
 
@@ -183,11 +198,11 @@ mod tests {
 
     #[test]
     fn absent_model_and_no_network_names_the_model_and_the_cache() {
-        let dir = std::env::temp_dir().join(format!("literarthur-minilm-empty-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("literarthur-bge-empty-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         // Port 1 of the loopback: nothing listens, the connection is refused at once.
-        let result = MiniLm::load_with(Cache::new(dir.clone()), Some("http://127.0.0.1:1"));
+        let result = Bge::load_with(Cache::new(dir.clone()), Some("http://127.0.0.1:1"));
         let _ = fs::remove_dir_all(&dir);
         let message = match result {
             Ok(_) => panic!("loading an absent model cannot succeed"),
