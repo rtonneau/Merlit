@@ -34,7 +34,7 @@ rules. Do not do content work from here, and do not copy base content into this 
 | Path | What it is |
 |---|---|
 | `crates/core` (`literarthur-core`) | Pure library: no file-system, network or async code. Parsers and rules for cards, records, corrections, figures, issues, tasks, citations; the check (`check/`); the generated-file text (index, bib, records database). Reads through the `FileSource` trait (`source.rs`). |
-| `crates/cli` (`literarthur-cli`) | The `literarthur` binary (`src/main.rs`) and the file-system and network modules the Dashboard server shares: `dataroot` (Data root, User config, state paths), `data` (init, update, templates), `lock`, `check`, `build`, `ocr`, `ingest`, `tasks` (Staging copy, Change sets, accept and reject), `figures`, `authors`, `crossref`, `openalex`, `apikeys`, `settings`, `semantic`, `mcp`. |
+| `crates/cli` (`literarthur-cli`) | The `literarthur` binary (`src/main.rs`) and the file-system and network modules the Dashboard server shares: `dataroot` (Data root, User config, state paths), `data` (init, update, migrate, paths, templates), `lock`, `check`, `build`, `ocr`, `ingest`, `tasks` (Staging copy, Change sets, accept and reject), `figures`, `authors`, `crossref`, `openalex`, `apikeys`, `settings`, `semantic`, `mcp`. |
 | `crates/semantic` | Semantic search: BGE embeddings, reranker, BM25, the Vector cache. |
 | `dashboard/` | The Dashboard: an axum server (`src/`) embedding a Svelte + Vite front end (`web/`). See `dashboard/README.md`. |
 

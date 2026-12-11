@@ -1,16 +1,21 @@
-//! `literarthur data init|update`: make a Data root, and refresh its template files (ADR 0016).
+//! `literarthur data init|update|migrate`: make a Data root, refresh its template files, or move an
+//! old checkout's base into one (ADR 0016).
 //!
 //! The content agents' instructions are templates of the software repository
 //! (`templates/data-root/`), embedded here: [`TEMPLATES`] lists them with their path in a Data root.
 //! `init` makes a new Data root (the templates, `papers/`, `notes/`, `env/`, an empty `tags.toml` and
 //! `authors.toml`, the generated files) and names it in the User config. `update` rewrites only the
 //! template files of an existing Data root, found by its marker `.data-root.toml`, and lists what
-//! changed; any other file is left alone.
+//! changed; any other file is left alone. `migrate` ([`migrate`]) copies the data paths
+//! ([`paths::DATA_PATHS`]) of an old checkout and its PDF store into a Data root.
 
 use std::io::Write;
 use std::path::Path;
 
 use crate::{build, dataroot};
+
+pub mod migrate;
+pub mod paths;
 
 /// The marker of a Data root: its presence names a folder as one, its `format` the layout.
 pub const MARKER: &str = ".data-root.toml";
@@ -55,7 +60,7 @@ pub enum Change {
 pub fn install_templates(root: &Path) -> Result<Vec<(&'static str, Change)>, String> {
     let mut changed = Vec::new();
     for (rel, text) in TEMPLATES {
-        let path = rel.split('/').fold(root.to_path_buf(), |p, part| p.join(part));
+        let path = crate::tasks::changes::join_rel(root, rel);
         let change = match std::fs::read(&path) {
             Ok(old) if old == text.as_bytes() => continue,
             Ok(_) => Change::Updated,

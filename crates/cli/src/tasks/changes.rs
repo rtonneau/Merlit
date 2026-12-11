@@ -98,7 +98,7 @@ pub fn hash_file(path: &Path) -> io::Result<Option<String>> {
 }
 
 /// `dir/rel` with `rel` POSIX-style.
-fn join_rel(dir: &Path, rel: &str) -> PathBuf {
+pub(crate) fn join_rel(dir: &Path, rel: &str) -> PathBuf {
     rel.split('/').fold(dir.to_path_buf(), |p, part| p.join(part))
 }
 

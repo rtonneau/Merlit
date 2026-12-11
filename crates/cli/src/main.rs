@@ -33,7 +33,7 @@ enum Command {
         #[command(subcommand)]
         action: Option<SettingsCommand>,
     },
-    /// Make a Data root, or refresh the template files (AGENTS.md, skills, READMEs) of one
+    /// Make a Data root, refresh the template files (AGENTS.md, skills, READMEs) of one, or migrate an old checkout into one
     Data {
         #[command(subcommand)]
         action: DataCommand,
@@ -201,6 +201,33 @@ enum DataCommand {
     },
     /// Rewrite the template files of the Data root (the one with a .data-root.toml marker) that differ from this build's, and list them
     Update,
+    /// Copy an old checkout's data paths and its PDF store into a Data root with the templates, verify (SHA-256 of every
+    /// file, every target file readable, `check`), and only then write data_root in the User config. Refused with
+    /// uncommitted or unpushed data changes, a checkout behind its upstream, a batch/* branch, an unfinished Ingest run,
+    /// or a target that is neither empty nor a Data root. Exit 1 on a refusal or a failed verification
+    Migrate {
+        /// The old checkout: a git clone with the base at its root (runs git there, read only)
+        #[arg(long)]
+        from_repo: PathBuf,
+        /// The Data root to fill: a missing or empty folder, or a Data root (only the files it lacks are copied; one it
+        /// has is compared, never overwritten)
+        #[arg(long)]
+        to: PathBuf,
+        /// The PDF store (default: pdf_store of <checkout>/env/<MACHINE>/settings.toml)
+        #[arg(long)]
+        pdf_store: Option<PathBuf>,
+        /// Check the preconditions and say what would be copied; write nothing
+        #[arg(long, conflicts_with = "delete_sources")]
+        dry_run: bool,
+        /// After a passing verification, delete the PDF store folder and the checkout's data paths (each printed); nothing
+        /// when a source file appeared or changed since it was listed
+        #[arg(long)]
+        delete_sources: bool,
+    },
+    /// The data paths, one per line (a folder ends in /): what `migrate` copies, and what the publication audit
+    /// forbids at the root of the software repository
+    #[command(hide = true)]
+    Paths,
 }
 
 #[derive(Subcommand)]
@@ -955,12 +982,27 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         println!("data_root = {} (in {})", written.display(), dataroot::config_path()?.display());
         return Ok(());
     }
-    // `data init` makes the Data root; `data update` needs only one, found as for every command.
+    // `data init` and `data migrate` make the Data root; `data update` needs only one, found as for every command.
     if let Command::Data { action } = &cli.command {
         let out = &mut std::io::stdout().lock();
         match action {
             DataCommand::Init { path } => data::init(path, out)?,
             DataCommand::Update => data::update(&root_of(cli)?, out)?,
+            DataCommand::Migrate { from_repo, to, pdf_store, dry_run, delete_sources } => {
+                let options = data::migrate::Options {
+                    checkout: from_repo.clone(),
+                    target: to.clone(),
+                    pdf_store: pdf_store.clone(),
+                    dry_run: *dry_run,
+                    delete_sources: *delete_sources,
+                };
+                data::migrate::run(&options, out)?
+            }
+            DataCommand::Paths => {
+                for p in data::paths::DATA_PATHS {
+                    let _ = writeln!(out, "{p}");
+                }
+            }
         }
         return Ok(());
     }
