@@ -1,6 +1,6 @@
-# LiterArthur glossary
+# Merlit glossary
 
-A research knowledge base of scientific papers (UHDR/FLASH and PFAS) converted from PDF to Markdown, read by agents to answer questions and extract simulation inputs.
+Merlit turns literature into knowledge: scientific papers converted from PDF to Markdown, one card per paper, read by agents to answer questions and extract simulation inputs. The software is the public Software repo; the papers, cards and everything else live in a Data root outside git.
 
 <!-- Format adapted from mattpocock-skills' domain-modeling (GLOSSARY-FORMAT.md): https://github.com/mattpocock/skills.git -->
 
@@ -25,14 +25,14 @@ _Avoid_: data repo, vault, PDF store (retired: merged into the Data root)
 
 **Software repo**:
 The public git repository `rtonneau/Merlit` (MIT) of the code only (crates, Dashboard, tests with the Fixture papers, tools, the templates of the content agents' instructions); it holds no paper data.
-_Avoid_: LiterArthur repo (ambiguous since the split), code base
+_Avoid_: the repo (ambiguous since the split), code base
 
 **User config**:
 The per-user file `%APPDATA%\merlit\config.toml` naming the machine's Data root; overridden by `--data` or `MERLIT_DATA`.
 _Avoid_: settings (the Machine settings live in the Data root)
 
 **Staging copy**:
-A Batch's local working copy of the Data root, in the state folder outside OneDrive, where its Tasks write: every file of the Data root except the PDFs and the `ocr.json` files, which the tools read from the source Data root (`LITERARTHUR_SOURCE_DATA`) and never write. Each Task's agent and `done` commands run in it, with `LITERARTHUR_DATA` set to it; each Task's changes are kept as a Change set, and the copy is removed when the Batch ends.
+A Batch's local working copy of the Data root, in the state folder outside OneDrive, where its Tasks write: every file of the Data root except the PDFs and the `ocr.json` files, which the tools read from the source Data root (`MERLIT_SOURCE_DATA`) and never write. Each Task's agent and `done` commands run in it, with `MERLIT_DATA` set to it; each Task's changes are kept as a Change set, and the copy is removed when the Batch ends.
 _Avoid_: batch branch, sandbox, worktree
 
 **Change set**:
@@ -56,7 +56,7 @@ One small, self-contained piece of content work on one paper, stored as a Markdo
 _Avoid_: job, ticket (a ticket belongs to a gps plan)
 
 **Batch**:
-One launcher run (`literarthur tasks run`, or Start in the Dashboard): the queued Tasks run one after the other in a Staging copy, each ends in a Change set, and a morning report is written from them; the user accepts or rejects each Change set. No branch, no commit.
+One launcher run (`merlit tasks run`, or Start in the Dashboard): the queued Tasks run one after the other in a Staging copy, each ends in a Change set, and a morning report is written from them; the user accepts or rejects each Change set. No branch, no commit.
 _Avoid_: run, queue, batch branch
 
 **Issue**:
@@ -72,11 +72,11 @@ A paper's supplementary-information PDF, converted into the paper's own folder a
 _Avoid_: SI file, appendix (an appendix is part of the main PDF)
 
 **Digitised record**:
-A record whose value was read off a figure curve, with digiplot (a Digitisation, imported by `literarthur figures import`) or, for older records, with WebPlotDigitizer (`literarthur digitise`). Its `figure` field names the figure and the tracked Export (a WPD-format JSON or CSV) under `papers/<folder>/digitised/`.
+A record whose value was read off a figure curve, with digiplot (a Digitisation, imported by `merlit figures import`) or, for older records, with WebPlotDigitizer (`merlit digitise`). Its `figure` field names the figure and the tracked Export (a WPD-format JSON or CSV) under `papers/<folder>/digitised/`.
 _Avoid_: estimated value, curve record
 
 **Dashboard**:
-The local web app (Rust backend, Svelte frontend, bound to 127.0.0.1) for viewing and maintaining the base, used by the user and, over the Dashboard link, by an agent; it writes only a Ruling on an Issue and its `done` status, the Tasks it makes from decided Issues (through `literarthur tasks generate`), the task Selection, on Start the `queued` status of the selected tasks, the Change sets a Batch left (accepted or rejected in the Batch review), uploaded PDFs (and the Upload record; a Loose PDF it removes goes to the OS Recycle Bin), Ingest runs, card metadata, the Tag list with the `tags:` line of the cards a tag rename or removal touches, Author details in `authors.toml` with the `authors:` line of the cards an author rename touches, the Machine settings and API keys (in the OS keyring); base edits rebuild INDEX.md, library.bib or records.sql as needed, and nothing is committed (the Data root is outside git).
+The local web app (Rust backend, Svelte frontend, bound to 127.0.0.1) for viewing and maintaining the base, used by the user and, over the Dashboard link, by an agent; it writes only a Ruling on an Issue and its `done` status, the Tasks it makes from decided Issues (through `merlit tasks generate`), the task Selection, on Start the `queued` status of the selected tasks, the Change sets a Batch left (accepted or rejected in the Batch review), uploaded PDFs (and the Upload record; a Loose PDF it removes goes to the OS Recycle Bin), Ingest runs, card metadata, the Tag list with the `tags:` line of the cards a tag rename or removal touches, Author details in `authors.toml` with the `authors:` line of the cards an author rename touches, the Machine settings and API keys (in the OS keyring); base edits rebuild INDEX.md, library.bib or records.sql as needed, and nothing is committed (the Data root is outside git).
 _Avoid_: UI, front end, viewer
 
 **Ruling**:
@@ -168,7 +168,7 @@ An action an agent asks for over the Dashboard link that runs only when the user
 _Avoid_: approval, permission prompt
 
 **Core crate**:
-The Rust crate holding the base's domain logic (cards, frontmatter, authors, tags, citations, issues, records, search, page markers) with no file-system or network access of its own: it reads through a file source, and the Dashboard server and the `literarthur` CLI both call it.
+The Rust crate holding the base's domain logic (cards, frontmatter, authors, tags, citations, issues, records, search, page markers) with no file-system or network access of its own: it reads through a file source, and the Dashboard server and the `merlit` CLI both call it.
 _Avoid_: shared lib, engine, read core (that was the JS port)
 
 **Semantic search**:
@@ -216,5 +216,5 @@ The PNG digiplot writes next to an Export: the calibration points and picked cur
 _Avoid_: preview, verification image
 
 **Working project**:
-The gitignored digiplot Project of one paper under `.scratch/digiplot/`, prepared by LiterArthur (high-resolution crops, pre-filled metadata) and edited by digiplot; only an import copies its results into the paper folder.
+The gitignored digiplot Project of one paper under `.scratch/digiplot/`, prepared by Merlit (high-resolution crops, pre-filled metadata) and edited by digiplot; only an import copies its results into the paper folder.
 _Avoid_: draft project, scratch project
