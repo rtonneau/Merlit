@@ -27,12 +27,9 @@
 // paused, the channel was lost, or it was answered). Only the user's click answers one:
 // `accept(request, text)` and `reject(request)` post the id of the tab it was shown in. Nothing
 // here answers a request by itself, and no command can.
-//
-// The Mobile Dashboard (`readOnly`) opens no channel.
 
 import type { ConfirmRequest } from '../confirm/index.js';
 import type { Activity, Change, ConfirmSummary, Status } from '../generated/api.js';
-import { readOnly as buildReadOnly } from '../mode.js';
 
 /** How long after a lost channel the tab opens a new one. */
 export const RETRY_MS = 2000;
@@ -116,7 +113,6 @@ export interface StartLinkOptions {
   onWrites?: ((writes: LinkChange[], missed: boolean) => unknown) | null;
   onConfirm?: ((request: ConfirmRequest) => void) | null;
   onConfirmEnded?: (id: string) => void;
-  readOnly?: boolean;
   EventSource?: new (url: string) => LinkChannel;
   fetch?: (url: string, options?: RequestInit) => Promise<LinkResponse>;
   window?: LinkWindow;
@@ -195,7 +191,6 @@ export function startLink({
   onWrites = null,
   onConfirm = null,
   onConfirmEnded = none,
-  readOnly = buildReadOnly,
   EventSource = globalThis.EventSource,
   fetch = globalThis.fetch,
   window = globalThis.window,
@@ -205,11 +200,6 @@ export function startLink({
   retryMs = RETRY_MS,
   pollMs = POLL_MS,
 }: StartLinkOptions = {}): Link {
-  if (readOnly) {
-    const nothing = (): Promise<never> => Promise.reject(new Error('the Mobile Dashboard has no Dashboard link'));
-    return { pause: async () => {}, resume: async () => {}, accept: nothing, reject: nothing, read: nothing, stop: none };
-  }
-
   let state: LinkState = { ...INITIAL };
   let source: LinkChannel | null = null; // the channel
   let id: string | null = null; // this tab's id on that channel

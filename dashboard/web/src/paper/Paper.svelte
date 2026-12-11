@@ -8,7 +8,6 @@
   import { toggleTag as toggled, makePrimary } from '../primaryTag.js';
   import { authorTitle, loadAuthorInfo } from '../authorInfo.svelte.js';
   import { Marked } from 'marked';
-  import { readOnly } from '../mode.js';
   import { errorText } from '../shared/errors.js';
   import type { ApiError, CardMeta, CardSaved, Cite, Detail, FieldProblems, FolderOpened, PdfOpened, ViewerChoice, ViewerList } from '../generated/api.js';
   import type { LibraryFilter } from '../shared/types.js';
@@ -53,8 +52,7 @@
   let textPage = $state(untrack(() => startPage)); // the Text pane's page; the panes scroll independently
   let total = $state<number | null>(null); // PDF page count, known once the PDF is loaded
   // Keep synced: each pane follows the other. On by default; the last choice is remembered.
-  // Read-only (Mobile Dashboard): no PDF pane, so the page toolbar always drives the text.
-  let synced = $state(readOnly || localStorage.getItem('paperSync') !== 'off');
+  let synced = $state(localStorage.getItem('paperSync') !== 'off');
   let tab = $state(untrack(() => startTab)); // 'card' | 'text' | 'refs' | 'figures'
   let textRev = $state(0); // bumped by a screen command's refresh: the text pane loads again
   let openMsg = $state('');
@@ -108,7 +106,6 @@
   }
 
   $effect(() => {
-    if (readOnly) return; // no Open with on the Mobile Dashboard
     loadViewers();
   });
 
@@ -260,13 +257,6 @@
     total = null;
   }
 
-  // Read-only: the page count comes from the text's markers (there is no PDF to count them).
-  $effect(() => {
-    if (!readOnly || !detail) return;
-    const pages = si ? detail.si_pages : detail.pages;
-    total = pages.length ? Math.max(...pages) : null;
-  });
-
   let chosenLabel = $derived(viewers.find((v) => v.id === chosen)?.label ?? 'PdfCraft');
 
   // Open the PDF with a viewer; the server remembers it as the next default.
@@ -388,7 +378,7 @@
               onclick={() => { onfilter({ author: a }); }}>{a}{i < detail.paper.authors.length - 1 ? ',' : ''}</button>{/each}
         </p>
       {/if}
-      <p class="{readOnly ? '' : 'truncate'} text-slate-600 dark:text-slate-300" title={detail.paper.title}>{detail.paper.title}</p>
+      <p class="truncate text-slate-600 dark:text-slate-300" title={detail.paper.title}>{detail.paper.title}</p>
     </div>
   {/if}
 </div>
@@ -398,7 +388,6 @@
 {:else if !detail}
   <p>Loading...</p>
 {:else}
-  {#if !readOnly || detail.si_file || tab === 'text'}
   <div class="card mb-4 flex flex-wrap items-center gap-3 p-3">
     {#if detail.si_file}
       <div class="flex rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800">
@@ -406,7 +395,6 @@
         <button class="{tabBtn} {si ? 'bg-white shadow-sm dark:bg-slate-600 dark:text-slate-50' : 'text-slate-500 dark:text-slate-400'}" onclick={() => { switchText(true); }}>Supplement</button>
       </div>
     {/if}
-    {#if !readOnly || tab === 'text'}
     <div class="flex items-center gap-1">
       <button class="btn" disabled={page <= 1} onclick={() => { setPage(page - 1); }} aria-label="Previous page">‹</button>
       <span class="px-2 tabular-nums">{si ? 'SI' : 'PDF'} p. {page}{total ? ` / ${String(total)}` : ''}</span>
@@ -416,8 +404,6 @@
       <input type="number" min="1" class="w-20" placeholder="page" bind:value={goto} />
       <button class="btn">Go</button>
     </form>
-    {/if}
-    {#if !readOnly}
     <label class="flex items-center gap-1.5 text-sm" title="Scrolling either pane moves the other to the same page">
       <input type="checkbox" checked={synced} onchange={(e) => { setSynced(e.currentTarget.checked); }} />
       Keep synced
@@ -446,23 +432,19 @@
         {/if}
       </div>
     </div>
-    {/if}
   </div>
-  {/if}
   {#if openErr}<p class="err mb-4">{openErr}</p>{/if}
 
-  <div class="grid grid-cols-1 items-start gap-4 {readOnly ? '' : 'xl:grid-cols-2'}">
-    <section class="card {readOnly ? 'min-w-0 p-3 sm:p-4' : 'p-4'}">
+  <div class="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
+    <section class="card p-4">
       <div class="mb-3 flex items-center gap-2">
       <div class="flex rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800 w-fit">
         <button class="{tabBtn} {tab === 'card' ? 'bg-white shadow-sm dark:bg-slate-600 dark:text-slate-50' : 'text-slate-500 dark:text-slate-400'}" onclick={() => (tab = 'card')}>Card</button>
         <button class="{tabBtn} {tab === 'text' ? 'bg-white shadow-sm dark:bg-slate-600 dark:text-slate-50' : 'text-slate-500 dark:text-slate-400'}" onclick={() => (tab = 'text')}>Text</button>
         <button class="{tabBtn} {tab === 'refs' ? 'bg-white shadow-sm dark:bg-slate-600 dark:text-slate-50' : 'text-slate-500 dark:text-slate-400'}" onclick={() => (tab = 'refs')}>Bibliography</button>
-        {#if !readOnly}
           <button class="{tabBtn} {tab === 'figures' ? 'bg-white shadow-sm dark:bg-slate-600 dark:text-slate-50' : 'text-slate-500 dark:text-slate-400'}" onclick={() => (tab = 'figures')}>Figures</button>
-        {/if}
       </div>
-      {#if tab === 'text' && !readOnly}
+      {#if tab === 'text'}
         <button class="btn ml-auto" disabled={synced} title={synced ? 'Keep synced is on' : 'Move the PDF to the page of the text'} onclick={() => (page = textPage)}>→ PDF</button>
       {/if}
       </div>
@@ -519,7 +501,7 @@
       {:else if tab === 'card'}
         <div class="flex items-center gap-2">
           <small class="font-mono">card.md</small>
-          {#if !readOnly}<button class="btn ml-auto" onclick={startEdit}>Edit</button>{/if}
+          <button class="btn ml-auto" onclick={startEdit}>Edit</button>
         </div>
         {#if editErr}<p class="err">{editErr}</p>{/if}
         {#if keyWarning}<p class="warn">{keyWarning}</p>{/if}
@@ -553,7 +535,7 @@
           <p class="warn mt-2">No bibliography for this paper (no assets/references.md).</p>
         {/if}
         </div>
-      {:else if tab === 'figures' && !readOnly}
+      {:else if tab === 'figures'}
         <Figures {folder} onshow={(n: number, toSi: boolean) => { controls.show({ si: toSi, page: n }); }} />
       {:else}
         <div data-pane="text">
@@ -563,13 +545,11 @@
         </div>
       {/if}
     </section>
-    {#if !readOnly}
     <section class="card p-4">
       <div class="mb-1 flex">
         <button class="btn" disabled={synced && tab === 'text'} title={synced && tab === 'text' ? 'Keep synced is on' : 'Move the text to the page of the PDF'} onclick={textToPdf}>← Text</button>
       </div>
       <PdfPage {folder} {page} {si} ontotal={(n: number) => (total = n)} onvisible={pdfScrolled} />
     </section>
-    {/if}
   </div>
 {/if}

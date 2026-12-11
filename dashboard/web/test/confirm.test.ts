@@ -168,13 +168,6 @@ test('the panel shows what the agent wrote as text and accepts only through the 
   assert.doesNotMatch(source, /\.focus\(|autofocus/);
 });
 
-test('the App shows the panel only in the desktop Dashboard', () => {
-  const app = readFileSync(new URL('../src/App.svelte', import.meta.url), 'utf8');
-  assert.match(app, /\{#if !readOnly && confirmRequest\}/);
-  const mobile = readFileSync(new URL('../src/mobile/MobileApp.svelte', import.meta.url), 'utf8');
-  assert.doesNotMatch(mobile, /ConfirmDialog|confirm\.js|link\.js/);
-});
-
 test('hidden and control characters are shown as their codes, and nothing else changes', () => {
   assert.equal(visible('pay ‮exe.txt‬ now'), 'pay ⟦U+202E⟧exe.txt⟦U+202C⟧ now');
   assert.equal(visible('a​b⁦c⁩'), 'a⟦U+200B⟧b⟦U+2066⟧c⟦U+2069⟧');

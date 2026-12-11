@@ -14,8 +14,7 @@ of its `card.md` (ADR 0007). Cards have no `topic:` field, and `literarthur chec
 A paper relevant to other subjects carries their tags after the Primary tag; there is
 no cross-listing.
 
-The base is browsed with the Dashboard (`dashboard/`, local), and read on a phone with the
-read-only Mobile Dashboard, built and served by the Pi; both are documented in `dashboard/README.md`.
+The base is browsed with the Dashboard (`dashboard/`, local), documented in `dashboard/README.md`.
 The base content lives in the Data root, outside git; the Dashboard writes there directly.
 
 ## Layout

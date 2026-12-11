@@ -89,7 +89,6 @@ on each of its records, then rebuilds `records.sql` and `records.sqlite`. Nothin
 
 - `GET /api/papers/<folder>/figures` (`screened`, `figures`: `id`, `name`, `kind`, `hint`, `page`, `source`, `parts`: per
   panel `status` (`tagged`, `ready`, `digitised`, `verified`), `ready`, `digitisation`); 422 when `figures.yaml` is invalid.
-  It is a route of its own: `papers::Detail` is shared with the Mobile Dashboard.
 - `GET /api/papers/<folder>/digitised/<file>` (a file of the paper's `digitised/`, e.g. an Overlay; plain file names only).
 - `POST /api/papers/<folder>/figures/open` with `{"id": "img-3.jpeg"}` (optional), `.../import` and `.../verify` with
   `{"id", "panel"?}`: `{message}`, 422 with the command's reason, 404 for an unknown paper. All three are closed to agents;
@@ -309,7 +308,7 @@ new or removed file without a restart. The index is the Core crate's (`crates/co
 
 ## Semantic view
 
-The Semantic view (desktop only; the Mobile Dashboard has no model) searches by meaning:
+The Semantic view searches by meaning:
 a query box, a Semantic/Hybrid switch, a Rerank toggle (on by default), results grouped by paper with their best passages
 (a passage opens the paper at its page), and a Related-papers lookup. The server loads
 `BAAI/bge-small-en-v1.5` (candle) on the first request and refreshes the
@@ -503,198 +502,14 @@ Tab-only routes:
 - `POST /api/link/pause` and `POST /api/link/resume`.
 - `POST /api/link/confirm/{id}/accept` (`{tab, text?}`) and `POST /api/link/confirm/{id}/reject`.
 
-## Mobile Dashboard
-
-The Mobile Dashboard is a read-only, offline web app (PWA) for reading the base on an Android
-phone: the Library, Paper (Card, Text, Bibliography with "Cites in base" / "Cited by in base",
-Main/Supplement), Issues, Tags and Authors views of the Dashboard over a **Snapshot**, a copy of
-the tracked files of `main` kept on the phone. It downloads that copy from the GitHub API with a
-fine-grained read-only token stored on the phone. It shows no PDFs (they live only in the PDF
-store) and has no write or launch actions: no card Edit, Open with, rulings, Add papers, no tag
-add, describe, rename or remove, no author Edit panel, rename, merge, Fetch or Accept (the
-service worker answers every such request 403). As on the desktop, a tag or an author (in a
-paper, a Library card, Tags or Authors) opens the Library filtered by it, and a paper link
-(Cites in base, Cited by in base, an author's papers) opens that paper. Below the `md` width the
-Library, Tags and Authors show one card per row instead of a table; Authors keeps the full
-name, affiliation and ORCID.
-
-The Snapshot holds only what these views read (`isSnapshotPath` in `web/src/mobile/snapshot/snapshot.ts`):
-`papers/<folder>/card.md`, `*.lite.md` and `*.si.lite.md`, `papers/<folder>/assets/*` but
-`ocr*.json` (figures, `references.md` and `references.bib`), `issues/*.md`, `notes/*.md`, and at
-the root `AGENTS.md`, `tags.toml`, `authors.toml` and `library.bib` (the full names of the
-authors). Never `not_to_use/`, `records.*`, `INDEX.md` or a PDF. The answers come from
-the wasm read core (`crates/wasm`, see [Wasm read core](#wasm-read-core)) for the papers, paper, page,
-text, search, tags, authors and issues routes (the figures of a paper are served by `api.ts` from the Snapshot);
-the core is held to the server by the golden JSON
-of `src/golden.rs` (`GOLDEN_UPDATE=1 cargo test golden` regenerates it; `web/test/core.test.ts` and
-`web/test/api.test.ts` replay it). The search index is part of the wasm `Core` of a Snapshot: built at the
-first search, kept for the next queries, and rebuilt with the `Core` when a Sync switches the Snapshot. The app code
-is built and served by the Raspberry Pi on the tailnet, at
-`https://<pi>.<tailnet>.ts.net/` (HTTPS from `tailscale serve`, tailnet only). The
-desktop Dashboard does not change and stays on 127.0.0.1. ADR 0003
-(`.work/adr/0003-mobile-dashboard-reads-github.md`) explains why.
-
-The app is the second build of `web/`: `npm run build:mobile` writes `web/dist-mobile/` (entry
-`web/mobile.html`, build config `web/vite.mobile.config.ts`, code in `web/src/mobile/`: TypeScript in
-the folders `api/`, `snapshot/`, `sync/`, `token/` and `worker/` (the service worker `sw.ts`, the shell
-list, the page-side start-up, the wasm loader `wasm.ts`); there is no JavaScript core any more). `build:mobile` first runs `npm run build:wasm`, which builds the wasm read
-core (see [Wasm read core](#wasm-read-core)); the app then ships it as `dist-mobile/core.wasm`. The Pi
-scripts are in `mobile/pi/`.
-
-### One-time Pi setup
-
-1. **Tailscale SSH on the Pi**, once, from a console on the Pi (or any session you already have
-   there): `sudo tailscale set --ssh`. Check from the desktop with `ssh <user>@raspberrypi true`,
-   where `<user>` is your account on the Pi.
-2. **Run the setup**, from the repository root on the desktop:
-
-   ```bash
-   ssh <user>@raspberrypi 'rm -rf literarthur-mobile-setup'
-   scp -r dashboard/mobile/pi <user>@raspberrypi:literarthur-mobile-setup
-   ssh -t <user>@raspberrypi bash literarthur-mobile-setup/pi-setup.sh
-   ```
-
-   Always remove the old copy first. If the folder already exists, `scp -r` copies into it as
-   `literarthur-mobile-setup/pi/`, and the re-run would install the old scripts and units.
-
-   `pi-setup.sh` runs as your user and uses sudo where it must. It is idempotent: re-run it after a
-   failed step, or to install changed scripts or units. It checks for Debian / Raspberry Pi OS on
-   arm64 or armv7l with systemd and tailscale, and stops with a message on anything else. It
-   installs git, curl, xz, flock and the SSH client, and build-essential, pkg-config and libssl-dev
-   (to compile wasm-bindgen-cli), with apt if any is missing, and Node.js 22 LTS from nodejs.org into
-   `/usr/local` (checksum verified) if `node` is missing or older than 22. Then it creates the
-   deploy key `~/.ssh/literarthur_deploy` and pins GitHub's published ed25519 host key in
-   `~/.ssh/literarthur_known_hosts` (SSH to GitHub uses only these two, with strict host key
-   checking). It then clones the repository over SSH into
-   `~/literarthur-mobile/repo` (branch `main`). It installs the Rust toolchain of the wasm read
-   core: rustup (stable, minimal profile, in `~/.cargo` and `~/.rustup`; the `https://sh.rustup.rs`
-   installer has no published checksum, so it relies on HTTPS), the `wasm32-unknown-unknown`
-   target, and `wasm-bindgen-cli` at exactly the version `crates/wasm/Cargo.toml` pins (compiled by
-   `cargo install --locked`: several minutes on a Pi, once). Then it installs `literarthur-mobile.service` and
-   `literarthur-mobile.timer` for your user. Last, it runs a first build through the service
-   (`sudo systemctl start literarthur-mobile.service`, which waits for it to end), enables the timer
-   only once that build succeeded, and serves `~/literarthur-mobile/current` with
-   `sudo tailscale serve --bg ~/literarthur-mobile/current`.
-3. **Add the deploy key** when the script asks. It prints the public key and waits. On the
-   desktop, save that line as `literarthur_deploy.pub` and run:
-
-   ```bash
-   gh repo deploy-key add literarthur_deploy.pub --repo rtonneau/LiterArthur --title "literarthur-mobile@raspberrypi"
-   ```
-
-   Without `--allow-write` the key is read-only. You can also add it in GitHub: Settings > Deploy
-   keys > Add deploy key, with "Allow write access" unticked. Then press Enter in the setup.
-
-On the Pi, `~/literarthur-mobile/` holds `repo/` (the clone), `releases/<sha>/` (one built app per
-commit), `current -> releases/<sha>` (the served folder), `previous`, `last-built`, and `bin/`
-(copies of `rebuild.sh` and `rollback.sh`). A change to those scripts on `main` reaches the Pi only
-when you re-run `pi-setup.sh`. Re-run it too when `crates/wasm/Cargo.toml` changes its wasm-bindgen
-pin: until then each rebuild fails with build:wasm's message (the CLI version and the
-`cargo install` command to run) and the served app stays as it was.
-
-### Rebuilds
-
-The timer runs `rebuild.sh` 2 minutes after boot and then every 15 minutes. `rebuild.sh` fetches
-`main` and fast-forwards the clone. It builds (`npm ci && npm run build:mobile`, which runs
-`build:wasm` first) only when something under `dashboard/web/` or `crates/`, or `Cargo.toml` or
-`Cargo.lock`, changed since the last built commit (`rebuild.sh --force` builds anyway). It puts
-`~/.cargo/bin` (`$CARGO_HOME/bin`) first on `PATH`, since the service's `PATH` has only the system
-folders. Cargo keeps its build cache in `repo/target/`, so only the first wasm build is slow. The build goes into a new `releases/<sha>`, and `current` moves to it in one atomic
-rename only after the build succeeded. A failed build leaves `current` as it was and exits
-non-zero (the service shows as failed). The previous release is kept, and older ones are pruned
-(3 are kept). A lock stops two runs from overlapping.
-
-```bash
-systemctl list-timers literarthur-mobile.timer
-journalctl -u literarthur-mobile -n 50          # the rebuild log
-sudo systemctl start literarthur-mobile.service # rebuild now
-~/literarthur-mobile/bin/rebuild.sh --force     # build even without a change
-```
-
-`bash dashboard/mobile/pi/test-rebuild.sh` tests the swap logic on the desktop with a stub build
-and a temporary clone; its header lists what it does not cover.
-
-### GitHub token
-
-The phone reads `main` with a fine-grained personal access token. On GitHub, go to Settings >
-Developer settings > Fine-grained tokens > Generate new token, and set:
-
-- **Expiration**: a date, for example 90 days. When it expires, Sync fails with a token error:
-  make a new token, Sign out and sign in with it.
-- **Repository access**: Only select repositories > `rtonneau/LiterArthur`.
-- **Permissions**: Repository permissions > **Contents: Read-only**, nothing else.
-
-The token stays in the phone's browser storage. The app sends it only to `api.github.com` (its
-CSP allows no other origin).
-
-### Install on Android
-
-1. Put the phone on the tailnet (Tailscale app connected).
-2. In Chrome, open `https://<pi>.<tailnet>.ts.net/`.
-3. Paste the token and tap **Sign in and sync**. The first Sync downloads the Snapshot.
-4. Chrome menu (⋮) > **Add to Home screen** > **Install** (or **Install app**).
-
-After that, the app opens from the home screen and works in airplane mode. The phone needs the
-tailnet only to install the app or receive a new version: a rebuilt app is fetched when the app is
-opened on the tailnet, and takes effect at the next launch.
-
-### Sync
-
-Sync runs at launch when the phone is online, and when you tap **Sync**. It downloads only the
-files whose content changed since the synced commit. The new Snapshot replaces the old one only
-once every file has arrived, so an interrupted or failed Sync (network, rate limit, refused
-token) leaves the previous copy in place and readable. The header shows `Synced at <sha> (date)`.
-**Sign out** (menu ⋮) deletes the token and the Snapshot from the phone.
-
-### Rollback
-
-- A bad app build: `~/literarthur-mobile/bin/rollback.sh` points `current` back at the previous
-  release (run it again to undo; `rollback.sh --list` shows the releases, and
-  `rollback.sh <name>` picks one). The rollback lasts until the next commit that changes
-  `dashboard/web/` or `crates/`.
-- For good: `git revert` the app change on `main` and push. The Pi rebuilds within 15 minutes.
-
-### Kill switch
-
-To stop serving the app and cut its access:
-
-1. On the Pi: `sudo tailscale serve reset` (stops serving) and
-   `sudo systemctl disable --now literarthur-mobile.timer` (stops rebuilds).
-2. Revoke the token: GitHub > Settings > Developer settings > Fine-grained tokens > the token >
-   Delete. Every phone signed in with it then fails to Sync. Already-downloaded Snapshots stay
-   readable until you Sign out.
-3. Remove the deploy key: `gh repo deploy-key list --repo rtonneau/LiterArthur`, then
-   `gh repo deploy-key delete <id> --repo rtonneau/LiterArthur` (or Settings > Deploy keys >
-   Delete in GitHub). Also delete `~/.ssh/literarthur_*` (the key and the pinned host key) on the Pi.
-
-### Develop the Mobile Dashboard
-
-```bash
-cd web && npm run build:mobile && npm run preview:mobile   # http://localhost:4174
-```
-
-It needs Node 22 or later (`engines` in `web/package.json`) and the Rust toolchain of the wasm read
-core: `rustup target add wasm32-unknown-unknown` and `cargo install wasm-bindgen-cli --version 0.2.130
---locked` (the version `crates/wasm/Cargo.toml` pins). Sign-in and Sync work against GitHub from
-`localhost` too. `npm test` runs the web tests, including the mobile read core (JS and wasm), Sync
-and service worker. The wasm glue is generated and git-ignored, so run `npm run build:wasm` once after
-a clone and after a change under `crates/`, before `npm run typecheck`, `npm run lint` or `npm test`
-(they read `web/src/generated/wasm/`).
-
 ## Develop the front end
 
 `cd web && npm run dev` serves Vite with `/api` proxied to port 7878.
 
 ### JavaScript that stays
 
-The front end is TypeScript (`allowJs` is off in `web/tsconfig.json`). The tracked `.js`, `.mjs` and
-`.cjs` files are the two below, and no `.py` file is left:
-
-- `web/public/pdfjs/**`: the vendored pdf.js build, served as is.
-- `web/public-mobile/theme-init.js`: copied unbundled to the Mobile Dashboard root and loaded by a plain
-  `<script>` in `mobile.html` before the bundle, so the cached theme is applied before first paint (no
-  light flash). Bundled TypeScript loads too late for that, and the page's Content-Security-Policy
-  forbids inline scripts, so it stays a separate, untransformed file.
+The front end is TypeScript (`allowJs` is off in `web/tsconfig.json`). The only tracked `.js`, `.mjs` or
+`.cjs` files are `web/public/pdfjs/**`, the vendored pdf.js build served as is, and no `.py` file is left.
 
 ## Test
 
@@ -702,14 +517,12 @@ The front end is TypeScript (`allowJs` is off in `web/tsconfig.json`). The track
 cargo test --workspace
 ```
 
-This runs the server's tests, the Core crate's (`crates/core`) and the wasm crate's (`crates/wasm`,
-natively: its `Base`, the logic behind the JS bindings).
+This runs the server's tests and the Core crate's (`crates/core`).
 
 ## Core crate
 
 The read side of the base lives in `crates/core` (`literarthur-core`), a library with no file-system,
-network or async code of its own, so it also builds for WebAssembly
-(`cargo check -p literarthur-core --target wasm32-unknown-unknown`). Its modules: `frontmatter`, `strip`,
+network or async code of its own. Its modules: `frontmatter`, `strip`,
 `papers` (Library, paper view, pages and texts), `citations`, `issues` (list, issue, cited passage, task
 name), `tags` and `authors` (read and parse), `records` (the `records.yaml` reader, validator, canonical writer
 and migrations) and `records_db` (the rows and SQL text of the records database), and `search` (the index,
@@ -730,8 +543,7 @@ The only Rust to TypeScript boundary is `web/src/generated/api.d.ts`: the DTO st
 payloads (the core's, `crates/core/src/api.rs`, and the server's, `src/dto.rs` plus the write-side
 structs of `authors.rs`, `tags.rs`, `tasks.rs`, `settings.rs`, `cardmeta.rs`, `link.rs`) derive
 [`tsify`](https://crates.io/crates/tsify)'s `Tsify`. The core derives it behind its `ts` feature
-(`#[cfg_attr(feature = "ts", derive(tsify::Tsify))]`; the feature pulls `tsify` and `wasm-bindgen`, and
-builds for `wasm32-unknown-unknown` too, so `crates/wasm` can reuse it); the server derives it in the test
+(`#[cfg_attr(feature = "ts", derive(tsify::Tsify))]`; the feature pulls `tsify` and `wasm-bindgen`); the server derives it in the test
 build only (`cfg_attr(test, ...)`), so the shipped binary carries none of it. `dto::typegen::declarations`
 (`src/dto.rs`) is the one list of exported types; the test `generated_api_types_are_current` fails when the
 committed file differs from a fresh generation. Regenerate after changing a DTO:
@@ -753,60 +565,3 @@ written / started answers. `ConfirmDialog.svelte` and `confirm/confirm.ts` only 
 Not generated, because the Rust side only passes them through as JSON: the Ingest scan and status (`literarthur ingest
 scan --json` and the status file), the authors Fetch proposals, the API keys, and Crossref and OpenAlex answers (their
 types stay local in `Ingest.svelte`, `Authors.svelte` and `Settings.svelte`).
-
-## Wasm read core
-
-`crates/wasm` (`literarthur-wasm`) is the Core crate compiled to WebAssembly for the Mobile Dashboard
-(ADR 0010, `.work/adr/0010-mobile-core-is-rust-wasm.md`). It exports one class, `Core`: an in-memory base
-(`MemSource`) filled from a Snapshot's file map (`insertText(path, text)`, `insertBytes(path, bytes)`;
-`web/src/mobile/worker/wasm.ts` `coreFromFiles(files)` does it for a whole map), with one method per read
-route, each answering the server's body as the core's generated type: `papers()`, `paper(folder)`
-(`Detail`, or `{error}` for the server's 422), `page(folder, si, page)`, `text(folder, si)`,
-`search(q, limit?)` (default 50, capped at 500; the index is built at the first search), `tags()`,
-`authors()`, `issues()` and `issue(id)`. A method returns `undefined` where the server answers 404. Paths
-match exactly, case included, as the Snapshot's file map does (the desktop disk on Windows does not care
-about case). The values cross to JS through serde_json and `JSON.parse` (tsify's `json` feature), so they
-are the JSON the server sends.
-
-Build it with `npm run build:wasm` (in `web/`; `scripts/build-wasm.ts`, run by `jiti`):
-
-1. it checks the toolchain and stops with the command to run when the `wasm32-unknown-unknown` target is
-   missing, or when `wasm-bindgen --version` is not exactly the version `crates/wasm/Cargo.toml` pins for
-   the crate (`wasm-bindgen = "=0.2.130"`; the CLI and the crate must match);
-2. `cargo build --locked -p literarthur-wasm --target wasm32-unknown-unknown --profile wasm-release`
-   (`opt-level = "s"`, LTO, one codegen unit: the root `Cargo.toml`);
-3. `wasm-bindgen --target web --omit-default-module-path` into `web/src/generated/wasm/` (git-ignored):
-   `literarthur_wasm.js` (the glue), `literarthur_wasm.d.ts` (`Core` and every core DTO), and
-   `literarthur_wasm_bg.wasm`; it prints the module's raw and gzip sizes (about 654 KiB raw, 179 KiB gzip).
-
-The mobile build copies the module to `dist-mobile/core.wasm` (it fails when the module was not built)
-and prints its size; being in `dist-mobile/`, it is a shell file, precached at install with the rest. The
-service worker bundles the glue into its classic script (no `import.meta.url` in it: the module is always
-given explicitly) and loads the module by the explicit URL `/core.wasm`, from its own versioned shell cache
-only: there is no network fallback, so the module is always the one built with the worker's glue (a file
-fetched after a deploy could be a newer one). A cache miss is an error, not a fetch.
-
-Routing (`web/src/mobile/api/api.ts`): `createService(snapshot, loadCore)` keeps one wasm `Core` per loaded
-Snapshot, built from the file map (`coreFromFiles`: text files as UTF-8, a binary file such as a figure as an
-empty file, since the core only reads text and the figures are served from the file map) by the first
-request that needs it, and freed when a Sync (`snapshot-changed`) replaces the Snapshot. `/api/papers`, `/api/papers/<folder>`
-(`{error}` as a 422 for an unreadable card), `.../page`, `.../text`, `/api/issues`, `/api/issues/<id>`,
-`/api/tags` and `/api/authors` (`usesCore`) are answered from it; `search` is still answered by the JS
-core, one domain moving over per ticket. `api.ts` itself refuses the editors (403), reads the query
-(`page` and `si`: a bad one is a 400 whether or not the wasm loads) and gives the 404 messages; the
-core gives the bodies. When the wasm cannot be loaded (not in the shell cache, or the module refuses to instantiate) those routes
-answer `503 {error: "The read core (wasm) cannot be loaded: <cause>"}`, a call that throws answers
-`500 {error: "The read core (wasm) failed: <cause>"}`; no other route is affected, and the next request
-retries the load. The page may also post `{type: 'wasm-check'}` with a `MessagePort`: the worker answers
-`{ok, url, bytes, papers}` (the Library of an empty base) or `{ok: false, url, error}`. To check a device,
-run in the app's DevTools console:
-
-```js
-const r = await navigator.serviceWorker.ready, c = new MessageChannel();
-c.port1.onmessage = (e) => console.log(e.data);
-r.active.postMessage({ type: 'wasm-check' }, [c.port2]);
-```
-
-`web/test/core.test.ts` replays every golden case of `src/golden.rs` against the wasm `Core` built
-from the golden corpus (each must give the server's body); `web/test/api.test.ts` replays them through the service with the real wasm; `web/test/sw.test.ts`
-checks the worker's wasm check against the shell cache.

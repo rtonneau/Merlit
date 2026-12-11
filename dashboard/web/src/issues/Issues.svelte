@@ -1,7 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import PdfPage from '../shared/PdfPage.svelte';
-  import { readOnly } from '../mode.js';
   import { isDecided, resultLines } from '../taskResults.js';
   import type { GeneratedTasks, Issue, IssueDetail, IssueList, IssueWritten } from '../generated/api.js';
   import { errorText } from '../shared/errors.js';
@@ -176,9 +175,8 @@
 {:else if failure}
   <p class="err">Cannot load issues: {failure}</p>
 {:else}
-  <!-- Read-only (Mobile Dashboard): one column below md, the list or the selected issue. -->
-  <div class="layout" class:ro={readOnly}>
-    <aside class="card p-3 {readOnly && selected ? 'max-md:hidden' : ''}">
+  <div class="layout">
+    <aside class="card p-3">
       <div class="filters mb-3">
         <label>Status
           <select bind:value={status}>
@@ -208,10 +206,7 @@
       </ul>
     </aside>
 
-    <section class="card {readOnly ? 'min-w-0 p-3 sm:p-5' : 'p-5'} {readOnly && !selected ? 'max-md:hidden' : ''}">
-      {#if readOnly && selected}
-        <button class="btn mb-3 md:hidden" onclick={() => (selected = null)}>← Issues</button>
-      {/if}
+    <section class="card p-5">
       {#if !selected}
         <p>Select an issue.</p>
       {:else if detailFailure}
@@ -229,7 +224,7 @@
           {#if issue.raised_by}raised by <code>{issue.raised_by}</code>{/if}
           {#if issue.task}task <code>{issue.task.name}</code> <span class="badge {issue.task.status}">{issue.task.status}</span>{/if}
         </p>
-        {#if !readOnly && isDecided(issue)}
+        {#if isDecided(issue)}
           <div class="mb-3">
             {#if !issue.task}
               <button class="btn btn-primary" disabled={acting} onclick={() => act('task')}>Make task</button>
@@ -244,7 +239,7 @@
         {#if issue.decision}
           <h3>Decision</h3>
           <pre class="text decision">{issue.decision}</pre>
-        {:else if issue.status === 'open' && !readOnly}
+        {:else if issue.status === 'open'}
           <h3>Ruling</h3>
           <textarea rows="4" bind:value={ruling} placeholder="Your ruling on this issue"></textarea>
           <div>
@@ -254,7 +249,7 @@
           {#if saveError}<p class="err">{saveError}</p>{/if}
         {/if}
 
-        <div class="split" class:ro={readOnly}>
+        <div class="split">
           <div>
             <h3>Text, PDF p. {ctx.page}</h3>
             {#if ctx.page_cited && !ctx.passage_found}
@@ -269,7 +264,6 @@
               <p class="err">The paper <code>{issue.paper}</code> is not in papers/.</p>
             {/if}
           </div>
-          {#if !readOnly}
           <div>
             <h3>PDF</h3>
             {#if ctx.folder}
@@ -278,7 +272,6 @@
               <p>No PDF: the paper is unknown.</p>
             {/if}
           </div>
-          {/if}
         </div>
       {/if}
     </section>
@@ -299,8 +292,4 @@
   :global(.dark) pre.decision { background: color-mix(in oklab, var(--color-sky-400) 12%, transparent); }
   textarea { width: 100%; box-sizing: border-box; }
   .split { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; align-items: start; }
-  .split.ro { grid-template-columns: minmax(0, 1fr); }
-  @media (max-width: 767.98px) {
-    .layout.ro { grid-template-columns: minmax(0, 1fr); }
-  }
 </style>

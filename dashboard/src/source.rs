@@ -104,7 +104,7 @@ mod tests {
     }
 
     /// The golden corpus (tests/fixture + web/test/fixture-extra) read from disk and from memory:
-    /// the core answers the same, so the wasm build (a memory source) answers as the server does.
+    /// the core answers the same.
     #[test]
     fn memory_and_disk_sources_give_the_same_answers() {
         let root = crate::golden::corpus();

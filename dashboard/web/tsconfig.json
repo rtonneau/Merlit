@@ -12,6 +12,6 @@
     "verbatimModuleSyntax": true,
     "resolveJsonModule": true
   },
-  "include": ["src/**/*.ts", "src/**/*.svelte", "test/**/*.ts", "scripts/**/*.ts", "*.ts", "vite-env.d.ts"],
+  "include": ["src/**/*.ts", "src/**/*.svelte", "test/**/*.ts", "*.ts", "vite-env.d.ts"],
   "exclude": ["node_modules", "dist"]
 }

@@ -15,7 +15,6 @@
   import type { ConfirmRequest } from './confirm/index.js';
   import { INITIAL, startLink, type Link, type LinkChange, type LinkState } from './link/index.js';
   import { createScreen, createViews, type Outdated, type ViewName } from './screen/index.js';
-  import { readOnly } from './mode.js';
   import type { Health, IssueList, SettingsView, TaskListing } from './generated/api.js';
 
   let current = $state<ViewName>('Library');
@@ -241,9 +240,7 @@
           title="scan, upload and ingest PDFs (Library panel)"
           onclick={() => { go('Add papers'); }}>Add papers</button>
       </nav>
-      {#if !readOnly}
-        <LinkBadge link={linkState} onpause={() => (link as Link).pause()} onresume={() => (link as Link).resume()} />
-      {/if}
+      <LinkBadge link={linkState} onpause={() => (link as Link).pause()} onresume={() => (link as Link).resume()} />
       <small class="hidden truncate font-mono lg:block" title={root}>{root}</small>
       <button
         class="grid size-9 place-items-center rounded-lg {current === 'Settings'
@@ -295,7 +292,7 @@
     {/if}
   </main>
 
-  {#if !readOnly && confirmRequest}
+  {#if confirmRequest}
     {#key confirmRequest.id}
       <ConfirmDialog
         request={confirmRequest}
