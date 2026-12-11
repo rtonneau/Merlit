@@ -1027,7 +1027,15 @@ pub fn latest_log(root: &Path) -> Option<LogTail> {
     })
 }
 
+/// Open `file` with the operating system's default application, detached. In tests the start is
+/// only recorded (`figures::LAUNCH`, program `open-default`), so no test opens a window.
+#[cfg(test)]
+pub fn open_default(file: &std::path::Path) -> std::io::Result<()> {
+    crate::figures::LAUNCH(std::path::Path::new("open-default"), &[file.as_os_str()])
+}
+
 /// Open `file` with the operating system's default application, detached.
+#[cfg(not(test))]
 pub fn open_default(file: &std::path::Path) -> std::io::Result<()> {
     use std::process::{Command, Stdio};
     #[cfg(windows)]
@@ -1062,6 +1070,9 @@ pub fn open_default(file: &std::path::Path) -> std::io::Result<()> {
 /// Start a desktop program on one file, detached from this server (it outlives it), with no
 /// output kept (`literarthur_cli::spawn::gui`).
 pub fn spawn_gui(exe: &std::path::Path, file: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    return crate::figures::LAUNCH(exe, &[file.as_os_str()]);
+    #[cfg(not(test))]
     literarthur_cli::spawn::gui(exe, [file])
 }
 

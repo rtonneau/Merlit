@@ -2640,6 +2640,9 @@ pub(crate) mod tests {
         assert_eq!(st, StatusCode::NOT_FOUND);
         let (st, v) = send(&app, json_("POST", "/api/papers/2099_T_p/open", Some(json!({ "viewer": "Stub" })), true)).await;
         assert_eq!(st, StatusCode::OK, "{v}");
+        // the viewer start is recorded, never run
+        let log = std::fs::read_to_string(crate::figures::test_launch_log()).unwrap_or_default();
+        assert!(log.lines().any(|l| l.starts_with(&format!("{}\t", viewer.display()))), "{log}");
         let s = status_of(&app).await;
         assert_eq!(s["activity"][0]["detail"], "with Stub");
         let change = &s["changes"][0];

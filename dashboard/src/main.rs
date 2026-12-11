@@ -1987,6 +1987,9 @@ doi: {d}
         let (st, body, _) = call(r(), post(r#"{"viewer":"Shell","si":true}"#)).await;
         assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
         assert_eq!(settings::load(&root, TEST_MACHINE).unwrap().last_viewer(), Some("Shell"));
+        // the viewer start is recorded, never run
+        let log = std::fs::read_to_string(crate::figures::test_launch_log()).unwrap_or_default();
+        assert!(log.lines().any(|l| l.starts_with(&format!("{}\t", exe.display()))), "{log}");
         let put = Request::put("/api/settings")
             .header("content-type", "application/json")
             .body(Body::from(serde_json::to_string(&json!({ "viewers": [{ "name": "Shell", "exe": exe.display().to_string() }] })).unwrap()))
