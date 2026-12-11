@@ -321,3 +321,38 @@ fn ingest_duplicate_refuses_a_folder_outside_papers() {
     }
     assert!(base.folder().is_dir());
 }
+
+// A batch's Staging copy leaves `ocr.json` out: a PDF dropped again beside a folder it was converted
+// into is "already converted" there too (the source Data root, `LITERARTHUR_SOURCE_DATA`, has the
+// response, read only), not an "Output exists" refusal.
+#[test]
+fn already_converted_reads_the_ocr_response_of_the_source_data_root() {
+    let base = Base::new("source-guard");
+    let source = base.root();
+    convert(&source);
+    let copy = base.0.join("copy");
+    copy_dir(&source, &copy);
+    std::fs::remove_file(copy.join("papers").join(NEW).join("assets").join("ocr.json")).unwrap();
+    let pdf = copy.join("papers").join(format!("{NEW}.pdf"));
+    std::fs::write(&pdf, b"%PDF-1.4\n").unwrap();
+    let run = |from_source: bool| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_literarthur"));
+        // as a batch's commands run: the Data root is the copy, named by the environment
+        cmd.args(["ocr", pdf.to_str().unwrap(), "--no-color"])
+            .env("LITERARTHUR_DATA", &copy)
+            .current_dir(&copy)
+            .env("COMPUTERNAME", "OCRTEST")
+            .env_remove("MISTRAL_API_KEY")
+            .env("LITERARTHUR_MISTRAL_API", "http://127.0.0.1:9")
+            .env_remove("LITERARTHUR_SOURCE_DATA");
+        if from_source {
+            cmd.env("LITERARTHUR_SOURCE_DATA", &source);
+        }
+        let out = cmd.output().unwrap();
+        format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+    };
+    assert!(run(false).contains("Output exists"));
+    let said = run(true);
+    assert!(said.contains("Already converted"), "{said}");
+    assert!(!copy.join("papers").join(NEW).join("assets").join("ocr.json").exists());
+}

@@ -689,3 +689,60 @@ fn check_json_gives_the_kind_and_message_of_a_correction_finding() {
         }])
     );
 }
+
+// ---- a batch's Staging copy: the OCR responses are read from the source Data root --------------
+
+/// A copy of `root` as a batch's Staging copy has it: without the OCR responses.
+fn staging_copy(root: &Path) -> PathBuf {
+    let copy = root.with_file_name("copy");
+    copy_dir(root, &copy);
+    for name in ["ocr.json", "ocr.si.json"] {
+        let _ = std::fs::remove_file(paper(&copy).join("assets").join(name));
+    }
+    copy
+}
+
+/// `literarthur --root <root> <args>` with `LITERARTHUR_SOURCE_DATA` set to `source`, or unset.
+fn run_from(root: &Path, source: Option<&Path>, args: &[&str]) -> Output {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_literarthur"));
+    cmd.env("COMPUTERNAME", MACHINE).env_remove("LITERARTHUR_SOURCE_DATA").arg("--root").arg(root).args(args);
+    if let Some(s) = source {
+        cmd.env("LITERARTHUR_SOURCE_DATA", s);
+    }
+    cmd.output().unwrap()
+}
+
+#[test]
+fn build_lite_in_a_staging_copy_reads_the_ocr_response_from_the_source_data_root() {
+    let source = base("stage-lite");
+    let copy = staging_copy(&source);
+    write(&lite_path(&copy), &strip_markers(CORRECTED));
+    let ocr_before = std::fs::read(paper(&source).join("assets").join("ocr.json")).unwrap();
+    // alone, the copy has no OCR response to rebuild from
+    let o = run_from(&copy, None, &["build", "lite", FOLDER]);
+    assert!(String::from_utf8_lossy(&o.stdout).contains("no assets/ocr.json"), "{}", String::from_utf8_lossy(&o.stdout));
+    assert_eq!(read(&lite_path(&copy)), strip_markers(CORRECTED));
+    // with the source, it rebuilds the text in the copy, and writes nothing in the source or an OCR response in the copy
+    let o = run_from(&copy, Some(&source), &["build", "lite", FOLDER]);
+    assert_eq!(o.status.code(), Some(0), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    assert_eq!(read(&lite_path(&copy)), CORRECTED);
+    assert!(!paper(&copy).join("assets").join("ocr.json").exists());
+    assert_eq!(std::fs::read(paper(&source).join("assets").join("ocr.json")).unwrap(), ocr_before);
+    assert_eq!(read(&lite_path(&source)), CORRECTED);
+}
+
+#[test]
+fn check_in_a_staging_copy_reads_the_ocr_response_from_the_source_data_root() {
+    let source = base("stage-check");
+    let copy = staging_copy(&source);
+    write(&lite_path(&copy), &raw()); // the correction is not applied
+    let said = |source: Option<&Path>| String::from_utf8_lossy(&run_from(&copy, source, &["check", "--paper", FOLDER]).stdout).into_owned();
+    // alone: the heuristic on the committed text
+    let alone = said(None);
+    assert!(alone.contains("not applied") && !alone.contains("differs from a rebuild"), "{alone}");
+    // with the source: the rebuild decides, as it does in the Data root itself
+    let with = said(Some(&source));
+    assert!(with.contains("differs from a rebuild") && !with.contains("not applied"), "{with}");
+    let in_source = String::from_utf8_lossy(&run_from(&source, None, &["check", "--paper", FOLDER]).stdout).into_owned();
+    assert!(in_source.starts_with("OK"), "{in_source}");
+}

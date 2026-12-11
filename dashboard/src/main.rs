@@ -439,6 +439,67 @@ async fn start_tasks(State(st): State<AppState>, Json(body): Json<StartBody>) ->
     locked(st, move |st| start_tasks_locked(st, body.ocr_cap, &today)).await
 }
 
+/// The Change sets of every batch still to accept or reject.
+async fn batch_review(State(st): State<AppState>) -> Json<Value> {
+    let root = st.root.clone();
+    let review = tokio::task::spawn_blocking(move || tasks::review(&root)).await.unwrap_or_default();
+    dto::sorted(&review)
+}
+
+#[derive(serde::Deserialize)]
+struct ReviewFileParams {
+    date: String,
+    task: String,
+    path: String,
+}
+
+/// The answer to a refused or failed Batch review request.
+fn review_error(e: tasks::ReviewError) -> Response {
+    match e {
+        tasks::ReviewError::NotFound(m) => error(StatusCode::NOT_FOUND, m),
+        tasks::ReviewError::Invalid(m) => error(StatusCode::UNPROCESSABLE_ENTITY, m),
+        tasks::ReviewError::Conflict(m) => error(StatusCode::CONFLICT, m),
+        tasks::ReviewError::Io(m) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
+    }
+}
+
+/// One file of a Change set, its before and after as text (the view draws the diff).
+async fn batch_review_file(State(st): State<AppState>, axum::extract::Query(p): axum::extract::Query<ReviewFileParams>) -> Response {
+    let root = st.root.clone();
+    match tokio::task::spawn_blocking(move || tasks::review_diff(&root, &p.date, &p.task, &p.path)).await {
+        Ok(Ok(diff)) => dto::sorted(&diff).into_response(),
+        Ok(Err(e)) => review_error(e),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct SettleBody {
+    date: String,
+    /// The tasks to settle; all of the batch's when empty or absent.
+    #[serde(default)]
+    tasks: Vec<String>,
+}
+
+/// Accept or reject Change sets (the write lock held: see `locked`). A running batch does not stop
+/// it: the batch writes no Data root, and the before-hash check protects a later accept.
+fn settle_locked(st: &AppState, accept: bool, body: &SettleBody) -> Response {
+    match tasks::settle(&st.root, accept, &body.date, &body.tasks) {
+        Ok(message) => dto::sorted(&dto::ReviewSettled { message }).into_response(),
+        Err(e) => review_error(e),
+    }
+}
+
+/// Copy Change sets into the Data root (`literarthur tasks accept`).
+async fn accept_review(State(st): State<AppState>, Json(body): Json<SettleBody>) -> Response {
+    locked(st, move |st| settle_locked(st, true, &body)).await
+}
+
+/// Drop Change sets (`literarthur tasks reject`).
+async fn reject_review(State(st): State<AppState>, Json(body): Json<SettleBody>) -> Response {
+    locked(st, move |st| settle_locked(st, false, &body)).await
+}
+
 fn ingest_error(e: ingest::IngestError) -> Response {
     match e {
         ingest::IngestError::Invalid(m) => error(StatusCode::UNPROCESSABLE_ENTITY, m),
@@ -1478,6 +1539,10 @@ fn router(
         .route("/api/tasks", get(list_tasks))
         .route("/api/tasks/selection", put(save_selection))
         .route("/api/tasks/start", post(start_tasks))
+        .route("/api/tasks/review", get(batch_review))
+        .route("/api/tasks/review/file", get(batch_review_file))
+        .route("/api/tasks/review/accept", post(accept_review))
+        .route("/api/tasks/review/reject", post(reject_review))
         .route("/api/tasks/log", get(batch_log))
         .route("/api/publish", get(publish_status).post(publish_now))
         .route("/api/ingest/scan", get(ingest_scan))
@@ -2055,21 +2120,15 @@ tags: [flash]
     }
 
     /// A temp git repo: tasks a (failed), b (running), c (done), all committed, plus a README.
+    /// A Data root with three tasks (a failed, b running, c done) and an unrelated file.
     fn task_repo(name: &str) -> PathBuf {
         let root = tmp(name);
-        git_in(&root, &["init", "-q"]);
-        for (k, v) in [("user.name", "T"), ("user.email", "t@example.org"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")] {
-            git_in(&root, &["config", k, v]);
-        }
         std::fs::create_dir_all(root.join("tasks")).unwrap();
         std::fs::write(root.join("tasks/README.md"), "# Tasks\n").unwrap();
         std::fs::write(root.join("tasks/a.md"), task_doc("failed", "P_a", 0)).unwrap();
         std::fs::write(root.join("tasks/b.md"), task_doc("running", "P_b", 3)).unwrap();
         std::fs::write(root.join("tasks/c.md"), task_doc("done", "P_c", 12)).unwrap();
         std::fs::write(root.join("other.txt"), "one\n").unwrap();
-        std::fs::write(root.join("staged.txt"), "one\n").unwrap();
-        git_in(&root, &["add", "-A"]);
-        git_in(&root, &["commit", "-q", "-m", "init"]);
         root
     }
 
@@ -3242,15 +3301,10 @@ flash = \"only\"
     }
 
     #[tokio::test]
-    async fn start_queues_and_commits_only_the_selected_tasks_then_launches_detached() {
+    async fn start_queues_the_selected_tasks_in_the_data_root_then_launches_detached() {
         let root = task_repo("api-tasks-start");
-        // unrelated work in the tree must stay out of the commit: one change unstaged, one staged
-        std::fs::write(root.join("other.txt"), "two\n").unwrap();
-        std::fs::write(root.join("staged.txt"), "two\n").unwrap();
-        git_in(&root, &["add", "staged.txt"]);
-        // a task made by `generate` and never committed
+        // a task made by `generate`, no commit anywhere: the Data root is not in git
         std::fs::write(root.join("tasks/e.md"), task_doc("queued", "P_e", 0)).unwrap();
-        let before = git_in(&root, &["rev-parse", "HEAD"]);
         let r = || app_with_launcher(root.clone(), stub_launcher_for("api-tasks-start-stub", 15));
         let (st, _, _) = call(r(), put_selection(&["a", "c", "e"])).await;
         assert_eq!(st, StatusCode::OK);
@@ -3264,32 +3318,24 @@ flash = \"only\"
         assert_eq!(v["tasks"], json!(["a", "c", "e"]));
         assert_eq!(v["date"], today());
         assert_eq!(v["log"], dash_file(&root, &format!("batch-{}.log", today())).to_string_lossy().as_ref());
+        assert!(v.get("commit").is_none(), "{v}");
 
-        // one new commit, with the three task files and nothing else
-        assert_ne!(git_in(&root, &["rev-parse", "HEAD"]), before);
-        assert_eq!(git_in(&root, &["rev-list", "--count", &format!("{before}..HEAD")]), "1");
-        let mut files: Vec<String> = git_in(&root, &["show", "--name-only", "--format=", "HEAD"])
-            .lines().map(str::to_string).collect();
-        files.sort();
-        assert_eq!(files, ["tasks/a.md", "tasks/c.md", "tasks/e.md"]);
-        assert_eq!(v["commit"], git_in(&root, &["rev-parse", "--short", "HEAD"]));
+        // the three task files say queued, in the Data root itself, and nothing else changed
         for n in ["a", "c", "e"] {
             let text = std::fs::read_to_string(root.join(format!("tasks/{n}.md"))).unwrap();
             assert!(text.starts_with("---\nstatus: queued\n"), "{n}: {text}");
             assert!(text.ends_with("Do it.\n"));
         }
-        // b was not selected; the unrelated changes are still where they were
+        // b was not selected; the unrelated file is where it was
         assert!(std::fs::read_to_string(root.join("tasks/b.md")).unwrap().contains("status: running"));
-        let status = git_in(&root, &["status", "--porcelain", "--untracked-files=no"]);
-        assert!(status.starts_with("M other.txt"), "{status}");
-        assert!(status.contains("M  staged.txt"), "{status}");
-        assert!(!status.contains("tasks/"), "{status}");
+        assert_eq!(std::fs::read_to_string(root.join("other.txt")).unwrap(), "one\n");
+        assert!(!root.join(".git").exists());
 
         // the Selection is cleared, on disk too
         let file = std::fs::read_to_string(dash_file(&root, "selection.json")).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&file).unwrap(), json!({ "tasks": [] }));
 
-        // the launcher got the batch date and the OCR cap, and ran from the repository root
+        // the launcher got the batch date and the OCR cap, and ran from the Data root
         let log = wait_for_log(&root, "stub cwd:");
         assert!(log.contains(&format!("stub args: --ocr-cap 12 --date {}", today())), "{log}");
         assert!(log.contains(&format!("stub cwd: {}", root.file_name().unwrap().to_string_lossy())), "{log}");
@@ -3307,7 +3353,7 @@ flash = \"only\"
     async fn start_refuses_a_running_task_and_changes_nothing() {
         let root = task_repo("api-tasks-running");
         let r = || app_with_launcher(root.clone(), stub_launcher("api-tasks-running-stub"));
-        let before = git_in(&root, &["rev-parse", "HEAD"]);
+        let a_before = std::fs::read_to_string(root.join("tasks/a.md")).unwrap();
         // nothing selected
         let (st, _, _) = call(r(), start_req(json!({}))).await;
         assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
@@ -3316,9 +3362,7 @@ flash = \"only\"
         assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
         let msg = String::from_utf8_lossy(&body).to_string();
         assert!(msg.contains("running") && msg.contains('b'), "{msg}");
-        assert_eq!(git_in(&root, &["rev-parse", "HEAD"]), before);
-        assert!(std::fs::read_to_string(root.join("tasks/a.md")).unwrap().contains("status: failed"));
-        assert_eq!(git_in(&root, &["status", "--porcelain"]), "");
+        assert_eq!(std::fs::read_to_string(root.join("tasks/a.md")).unwrap(), a_before);
         assert!(!dash_file(&root, &format!("batch-{}.log", today())).exists());
         // the Selection is kept, so the user can untick b and start again
         assert_eq!(get_json(r(), "/api/tasks").await["selection"], json!(["a", "b"]));
@@ -3326,24 +3370,24 @@ flash = \"only\"
     }
 
     #[tokio::test]
-    async fn start_shows_a_failed_commit_and_puts_the_files_back() {
-        let root = task_repo("api-tasks-hook");
-        std::fs::write(root.join(".git/hooks/pre-commit"), "#!/bin/sh\necho hook says no >&2\nexit 1\n").unwrap();
+    async fn start_puts_the_files_back_when_the_launcher_does_not_start() {
+        let root = task_repo("api-tasks-nostart");
         std::fs::write(root.join("tasks/e.md"), task_doc("queued", "P_e", 0)).unwrap();
         let a_before = std::fs::read_to_string(root.join("tasks/a.md")).unwrap();
-        let r = || app_with_launcher(root.clone(), stub_launcher("api-tasks-hook-stub"));
-        let head = git_in(&root, &["rev-parse", "HEAD"]);
+        // a file that is on disk but is no program: it resolves, then cannot be started
+        let broken = tmp("api-tasks-nostart-bin").join(if cfg!(windows) { "broken.exe" } else { "broken" });
+        std::fs::write(&broken, "not a program").unwrap();
+        let launcher = tasks::Launcher { program: broken.display().to_string(), args: vec![] };
+        let r = || app_with_launcher(root.clone(), launcher.clone());
         call(r(), put_selection(&["a", "e"])).await;
         let (st, body, _) = call(r(), start_req(json!({}))).await;
-        assert_eq!(st, StatusCode::CONFLICT);
+        assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
         let v: Value = serde_json::from_slice(&body).unwrap();
         let msg = v["error"].as_str().unwrap();
-        assert!(msg.contains("commit failed") && msg.contains("hook says no"), "{msg}");
-        assert_eq!(git_in(&root, &["rev-parse", "HEAD"]), head);
+        assert!(msg.contains("the launcher did not start, the tasks are as they were"), "{msg}");
         assert_eq!(std::fs::read_to_string(root.join("tasks/a.md")).unwrap(), a_before);
-        // the never-committed file is untracked again, not left staged
-        assert!(git_in(&root, &["status", "--porcelain", "tasks/e.md"]).starts_with("??"));
-        assert!(!dash_file(&root, &format!("batch-{}.log", today())).exists());
+        assert!(std::fs::read_to_string(root.join("tasks/e.md")).unwrap().contains("status: queued"));
+        // the Selection is kept, so the user can start again
         assert_eq!(get_json(r(), "/api/tasks").await["selection"], json!(["a", "e"]));
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -3351,47 +3395,53 @@ flash = \"only\"
     #[tokio::test]
     async fn start_refuses_when_the_batch_of_the_day_exists() {
         let root = task_repo("api-tasks-exists");
-        git_in(&root, &["branch", &format!("batch/{}", today())]);
+        // a batch of today whose Staging copy is still there (it runs, or died)
+        std::fs::create_dir_all(literarthur_cli::tasks::changes::staging_dir(&root, &today())).unwrap();
         let r = || app_with_launcher(root.clone(), stub_launcher("api-tasks-exists-stub"));
-        let head = git_in(&root, &["rev-parse", "HEAD"]);
         call(r(), put_selection(&["a"])).await;
         let (st, body, _) = call(r(), start_req(json!({}))).await;
         assert_eq!(st, StatusCode::CONFLICT);
         assert!(String::from_utf8_lossy(&body).contains("already exists"));
-        assert_eq!(git_in(&root, &["rev-parse", "HEAD"]), head);
+        assert!(std::fs::read_to_string(root.join("tasks/a.md")).unwrap().contains("status: failed"));
+        // the mirror of a dead run alone is enough, and the refusal names it
+        std::fs::remove_dir_all(literarthur_cli::tasks::changes::staging_dir(&root, &today())).unwrap();
+        let mirror = literarthur_cli::tasks::changes::base_dir(&root, &today());
+        std::fs::create_dir_all(&mirror).unwrap();
+        let (st, body, _) = call(r(), start_req(json!({}))).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        let said: Value = serde_json::from_slice(&body).unwrap();
+        assert!(said["error"].as_str().unwrap().contains(&mirror.display().to_string()), "{said}");
         assert!(std::fs::read_to_string(root.join("tasks/a.md")).unwrap().contains("status: failed"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]
-    async fn start_refuses_a_task_running_in_a_batch_worktree() {
-        let root = task_repo("api-tasks-worktree");
-        // the runner writes `running` only in the batch worktree; here the main copy says `failed`
-        let wt = literarthur_cli::tasks::run::worktrees_dir(&root).join("batch-2020-01-01/tasks");
+    async fn start_refuses_a_task_running_in_a_staging_copy() {
+        let root = task_repo("api-tasks-staging");
+        // the runner writes `running` only in the Staging copy; here the Data root says `failed`
+        let wt = literarthur_cli::tasks::changes::staging_root(&root).join("2020-01-01/tasks");
         std::fs::create_dir_all(&wt).unwrap();
         std::fs::write(wt.join("a.md"), task_doc("running", "P_a", 0)).unwrap();
         // a finished batch and the logs folder do not count
-        let done = literarthur_cli::tasks::run::worktrees_dir(&root).join("batch-2019-12-31/tasks");
+        let done = literarthur_cli::tasks::changes::staging_root(&root).join("2019-12-31/tasks");
         std::fs::create_dir_all(&done).unwrap();
         std::fs::write(done.join("c.md"), task_doc("done", "P_c", 0)).unwrap();
-        let logs = literarthur_cli::tasks::run::worktrees_dir(&root).join("batch-2020-01-01-logs/tasks");
+        let logs = literarthur_cli::tasks::changes::staging_root(&root).join("2020-01-01-logs/tasks");
         std::fs::create_dir_all(&logs).unwrap();
         std::fs::write(logs.join("c.md"), task_doc("running", "P_c", 0)).unwrap();
-        let r = || app_with_launcher(root.clone(), stub_launcher("api-tasks-worktree-stub"));
+        let r = || app_with_launcher(root.clone(), stub_launcher("api-tasks-staging-stub"));
 
         let v = get_json(r(), "/api/tasks").await;
         let t = v["tasks"].as_array().unwrap();
         assert_eq!(t[0]["status"], "failed");
-        assert_eq!(t[0]["batch_running"], json!(["batch-2020-01-01"]));
+        assert_eq!(t[0]["batch_running"], json!(["2020-01-01"]));
         assert_eq!(t[2]["batch_running"], json!([]));
 
-        let head = git_in(&root, &["rev-parse", "HEAD"]);
         call(r(), put_selection(&["a"])).await;
         let (st, body, _) = call(r(), start_req(json!({}))).await;
         assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
         let msg = String::from_utf8_lossy(&body).to_string();
-        assert!(msg.contains("running") && msg.contains("batch-2020-01-01"), "{msg}");
-        assert_eq!(git_in(&root, &["rev-parse", "HEAD"]), head);
+        assert!(msg.contains("running") && msg.contains("2020-01-01"), "{msg}");
         assert!(std::fs::read_to_string(root.join("tasks/a.md")).unwrap().contains("status: failed"));
         // c is not running anywhere that counts: it can be started
         call(r(), put_selection(&["c"])).await;
@@ -3408,37 +3458,68 @@ flash = \"only\"
         call(app.clone(), put_selection(&["a"])).await;
         let (st, body, _) = call(app.clone(), start_req(json!({}))).await;
         assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
-        let head = git_in(&root, &["rev-parse", "HEAD"]);
         // the stub sleeps 4 s: a second Start, with another task, is refused and changes nothing
         call(app.clone(), put_selection(&["c"])).await;
         let (st, body, _) = call(app.clone(), start_req(json!({}))).await;
         assert_eq!(st, StatusCode::CONFLICT);
         let msg = String::from_utf8_lossy(&body).to_string();
         assert!(msg.contains("still running"), "{msg}");
-        assert_eq!(git_in(&root, &["rev-parse", "HEAD"]), head);
         assert!(std::fs::read_to_string(root.join("tasks/c.md")).unwrap().contains("status: done"));
         assert_eq!(get_json(app.clone(), "/api/tasks").await["selection"], json!(["c"]));
         wait_for_log(&root, "stub finished");
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    fn post_json(uri: &str, body: Value) -> Request<Body> {
+        Request::post(uri).header("content-type", "application/json").body(Body::from(body.to_string())).unwrap()
+    }
+
     #[tokio::test]
-    async fn start_refuses_staged_changes_in_a_selected_task_file() {
-        let root = task_repo("api-tasks-staged");
-        let edited = format!("{}more\n", task_doc("failed", "P_a", 0));
-        std::fs::write(root.join("tasks/a.md"), &edited).unwrap();
-        git_in(&root, &["add", "tasks/a.md"]);
-        let head = git_in(&root, &["rev-parse", "HEAD"]);
-        let r = || app_with_launcher(root.clone(), stub_launcher("api-tasks-staged-stub"));
-        call(r(), put_selection(&["a"])).await;
-        let (st, body, _) = call(r(), start_req(json!({}))).await;
+    async fn the_batch_review_routes_list_show_accept_and_reject_change_sets() {
+        let root = task_repo("api-tasks-review");
+        std::fs::create_dir_all(root.join("notes")).unwrap();
+        std::fs::write(root.join("tasks/a.md"), task_doc("queued", "P_a", 0)).unwrap();
+        std::fs::write(root.join("tasks/b.md"), task_doc("queued", "P_b", 0)).unwrap();
+        std::fs::write(root.join("notes/n.md"), "one\n").unwrap();
+        let date = "2099-02-03";
+        tasks::test_change_set(&root, date, "a", 0, "done", &[("notes/n.md", b"one\n")], &[("notes/n.md", b"two\n"), ("notes/a.md", b"a\n")]);
+        tasks::test_change_set(&root, date, "b", 1, "done", &[], &[("notes/b.md", b"b\n")]);
+        let r = || app_with_launcher(root.clone(), stub_launcher("api-tasks-review-stub"));
+
+        let v = get_json(r(), "/api/tasks/review").await;
+        assert_eq!(v["errors"], json!([]));
+        assert_eq!(v["batches"][0]["date"], date);
+        let tasks = v["batches"][0]["tasks"].as_array().unwrap();
+        assert_eq!(tasks.iter().map(|t| t["task"].as_str().unwrap()).collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!(tasks[0]["files"][1], json!({ "path": "notes/n.md", "kind": "changed", "generated": false, "before_bytes": 4, "after_bytes": 4 }));
+
+        // a file's two sides, then the refusals: an unknown path (404) and a bad date (422)
+        let v = get_json(r(), &format!("/api/tasks/review/file?date={date}&task=a&path=notes/n.md")).await;
+        assert_eq!((v["before"].as_str(), v["after"].as_str(), v["binary"].as_bool()), (Some("one\n"), Some("two\n"), Some(false)));
+        let (st, _, _) = call(r(), Request::get(format!("/api/tasks/review/file?date={date}&task=a&path=notes/b.md")).body(Body::empty()).unwrap()).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        let (st, _, _) = call(r(), Request::get("/api/tasks/review/file?date=tomorrow&task=a&path=x").body(Body::empty()).unwrap()).await;
         assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
-        let msg = String::from_utf8_lossy(&body).to_string();
-        assert!(msg.contains("staged") && msg.contains("tasks/a.md"), "{msg}");
-        assert_eq!(git_in(&root, &["rev-parse", "HEAD"]), head);
-        assert_eq!(std::fs::read_to_string(root.join("tasks/a.md")).unwrap(), edited);
-        assert!(git_in(&root, &["status", "--porcelain", "tasks/a.md"]).starts_with("M "));
-        assert!(!dash_file(&root, &format!("batch-{}.log", today())).exists());
+
+        // a changed file refuses the accept (409) and names it; nothing is written
+        std::fs::write(root.join("notes/n.md"), "edited\n").unwrap();
+        let (st, body, _) = call(r(), post_json("/api/tasks/review/accept", json!({ "date": date, "tasks": ["a"] }))).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        assert!(String::from_utf8_lossy(&body).contains("notes/n.md"), "{}", String::from_utf8_lossy(&body));
+        assert!(!root.join("notes/a.md").exists());
+        // the other one is free to accept; the first is rejected
+        let (st, body, _) = call(r(), post_json("/api/tasks/review/accept", json!({ "date": date, "tasks": ["b"] }))).await;
+        assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["message"], format!("accepted: b (batch {date}); 1 file(s) copied into the Data root"));
+        assert_eq!(std::fs::read_to_string(root.join("notes/b.md")).unwrap(), "b\n");
+        let (st, body, _) = call(r(), post_json("/api/tasks/review/reject", json!({ "date": date }))).await;
+        assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        assert_eq!(get_json(r(), "/api/tasks/review").await["batches"], json!([]));
+        assert_eq!(std::fs::read_to_string(root.join("notes/n.md")).unwrap(), "edited\n");
+        let listed = get_json(r(), "/api/tasks").await;
+        assert_eq!(listed["tasks"][0]["status"], "rejected");
+        assert_eq!(listed["tasks"][1]["status"], "accepted");
+        let _ = std::fs::remove_dir_all(literarthur_cli::dataroot::state_root(&root).unwrap());
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -3677,7 +3758,7 @@ flash = \"only\"
             assert_eq!(st, StatusCode::FORBIDDEN, "{h:?} {o:?}");
         }
         // a cross-site Start changes nothing
-        let head = git_in(&root, &["rev-parse", "HEAD"]);
+        let a_before = std::fs::read_to_string(root.join("tasks/a.md")).unwrap();
         call(r(), put_selection(&["a"])).await;
         let evil = Request::post("/api/tasks/start")
             .header("host", "127.0.0.1:7878")
@@ -3687,7 +3768,7 @@ flash = \"only\"
             .unwrap();
         let (st, _, _) = call(r(), evil).await;
         assert_eq!(st, StatusCode::FORBIDDEN);
-        assert_eq!(git_in(&root, &["rev-parse", "HEAD"]), head);
+        assert_eq!(std::fs::read_to_string(root.join("tasks/a.md")).unwrap(), a_before);
         assert!(!dash_file(&root, &format!("batch-{}.log", today())).exists());
         let _ = std::fs::remove_dir_all(&root);
     }

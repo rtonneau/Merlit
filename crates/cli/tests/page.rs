@@ -187,3 +187,32 @@ fn si_png_name_differs_from_the_main_one() {
     assert!(png.file_name().unwrap().to_string_lossy().contains("_si_p2") && png.is_file());
     done(e);
 }
+
+// A batch's Staging copy leaves the PDFs out: `LITERARTHUR_SOURCE_DATA` names the Data root it was
+// made from, and the page tool reads the PDF there (never writing to it).
+#[test]
+fn a_staging_copy_without_the_pdf_reads_the_source_data_root() {
+    let e = env("source");
+    let copy = e.base.join("copy");
+    std::fs::create_dir_all(copy.join("papers").join(FOLDER)).unwrap();
+    std::fs::copy(e.repo.join("papers").join(FOLDER).join("card.md"), copy.join("papers").join(FOLDER).join("card.md")).unwrap();
+    let run = |source: Option<&PathBuf>, args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_literarthur"));
+        cmd.arg("--root").arg(&copy).arg("page").args(args).env("COMPUTERNAME", MACHINE).env("TMP", &e.tmp).env("TEMP", &e.tmp).env("TMPDIR", &e.tmp).env_remove("LITERARTHUR_SOURCE_DATA");
+        if let Some(s) = source {
+            cmd.env("LITERARTHUR_SOURCE_DATA", s);
+        }
+        cmd.output().unwrap()
+    };
+    let o = run(None, &[KEY, "2"]);
+    assert!(!o.status.success() && err(&o).contains("no PDF for"), "{}{}", out(&o), err(&o));
+    let o = run(Some(&e.repo), &[KEY, "2", "--png"]);
+    assert!(o.status.success(), "{}", err(&o));
+    let pdf_path = std::fs::canonicalize(e.repo.join("papers").join(FOLDER).join("not_to_use").join("synthetic.pdf")).unwrap();
+    let shown = out(&o).lines().next().unwrap().trim_start_matches("PDF: ").to_string();
+    assert_eq!(std::fs::canonicalize(&shown).unwrap(), pdf_path, "{shown}");
+    assert!(out(&o).contains("PDF p. 2 of 3") && png_line(&o).is_file());
+    // the copy gained nothing
+    assert!(!copy.join("papers").join(FOLDER).join("not_to_use").exists());
+    done(e);
+}

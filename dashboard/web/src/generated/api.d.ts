@@ -465,8 +465,8 @@ export interface Task {
      */
     ocr_pages: number | null;
     /**
-     * Batch worktrees (`batch-<date>`) whose copy of this task says `running`: the status of
-     * a task being run is written only there, not in this checkout.
+     * Dates of the batches whose Staging copy holds this task as `running`: the status of a task
+     * being run is written only there, not in the Data root.
      */
     batch_running: string[];
 }
@@ -494,13 +494,9 @@ export interface Generated {
 
 export interface BatchStarted {
     tasks: string[];
-    /**
-     * Short hash of the commit that queued them; None when they were queued and committed already.
-     */
-    commit: string | null;
     date: string;
     /**
-     * The batch log, relative to the repository root.
+     * The batch log (its absolute path).
      */
     log: string;
     /**
@@ -527,6 +523,77 @@ export interface LogTail {
      * True when the start of the log is cut off.
      */
     truncated: boolean;
+}
+
+/**
+ * One path of a Change set, as the Batch review lists it.
+ */
+export interface ReviewFile {
+    path: string;
+    /**
+     * `added`, `changed` or `removed`.
+     */
+    kind: string;
+    /**
+     * INDEX.md, library.bib or the records database: accepting regenerates them, it does not copy them.
+     */
+    generated: boolean;
+    /**
+     * Size in bytes of the file before the task (None for an added file).
+     */
+    before_bytes: number | null;
+    /**
+     * Size in bytes of the file the task left (None for a removed file).
+     */
+    after_bytes: number | null;
+}
+
+/**
+ * The Change set of one task of a batch.
+ */
+export interface ReviewTask {
+    task: string;
+    /**
+     * `done`, or `failed` (its edits were dropped; the issue the launcher filed for it is the Change set).
+     */
+    status: string;
+    /**
+     * The guardrail's reason, or the agent's stop.
+     */
+    note: string;
+    paper: string;
+    ocr_pages: number;
+    files: ReviewFile[];
+}
+
+/**
+ * The Change sets of one batch still to accept or reject, in the batch's order.
+ */
+export interface ReviewBatch {
+    date: string;
+    tasks: ReviewTask[];
+}
+
+/**
+ * Every batch with a Change set left, newest first; `errors` names the ones that cannot be read.
+ */
+export interface BatchReview {
+    batches: ReviewBatch[];
+    errors: string[];
+}
+
+/**
+ * A file of a Change set, its two sides as text (for the per-file diff the view draws).
+ */
+export interface ReviewDiff {
+    path: string;
+    kind: string;
+    /**
+     * Not shown as text: not UTF-8, or larger than `TEXT_LIMIT` bytes.
+     */
+    binary: boolean;
+    before: string | null;
+    after: string | null;
 }
 
 export interface Published {
@@ -663,12 +730,12 @@ export interface BatchTask {
     name: string;
     paper: string;
     /**
-     * Its status now ("queued" for one queued already at HEAD).
+     * Its status now ("queued" for one queued already).
      */
     status: string;
     ocr_pages: number;
     /**
-     * In the Selection (Start queues and commits it); else queued already at HEAD.
+     * In the Selection (Start queues it); else queued already.
      */
     selected: boolean;
     /**
@@ -676,8 +743,9 @@ export interface BatchTask {
      */
     runs: boolean;
     /**
-     * `invalid task file` (the runner's `task_errors` rejects it; it spends no OCR page) or
-     * `over the OCR cap` (counted in the runner's order).
+     * `invalid task file` (the runner's `task_errors` rejects it; it spends no OCR page), `its
+     * Change set waits to be accepted or rejected` (it ran in an earlier batch: running it again
+     * would pay for it twice) or `over the OCR cap` (counted in the runner's order).
      */
     skip: string | null;
 }
@@ -686,9 +754,7 @@ export interface BatchTask {
  * Preview of `batch`.
  */
 export interface BatchPreview {
-    branch: string;
-    from: string;
-    head: string;
+    date: string;
     ocr_cap: number;
     ocr_pages: number;
     ocr_pages_total: number;
@@ -1087,6 +1153,13 @@ export interface GeneratedTasks {
  */
 export interface BatchLog {
     log: LogTail | null;
+}
+
+/**
+ * `POST /api/tasks/review/accept` and `/reject`: what `literarthur tasks accept|reject` prints.
+ */
+export interface ReviewSettled {
+    message: string;
 }
 
 /**

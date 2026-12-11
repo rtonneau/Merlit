@@ -2,7 +2,7 @@
 //! how a task file reads, the permission rules and the `claude -p` command line of a task, the
 //! guardrail's path rules, the batch plan (which queued task runs, which is skipped and why), the
 //! report and the texts the generator writes (task files, issue titles and bodies). The command
-//! itself (git, the agents, the files) is `literarthur_cli::tasks`.
+//! itself (the Staging copy, the Change sets, the agents, the files) is `literarthur_cli::tasks`.
 //!
 //! Every text here is byte for byte what tasks.py wrote, and every reading is its reading.
 
@@ -20,7 +20,6 @@ pub const ISSUES_DIR: &str = "issues";
 pub const PAPERS_DIR: &str = "papers";
 pub const SYNTHESIS_DIR: &str = "synthesis";
 pub const REPORTS_DIR: &str = "reports";
-pub const BATCH_PREFIX: &str = "batch/";
 /// Seconds per task.
 pub const DEFAULT_TIMEOUT: u64 = 3600;
 /// Seconds per `done` command.
@@ -285,10 +284,10 @@ pub fn agent_command(task: &Task, claude: &str, budget: f64, issue_day: &str) ->
     let name = &task.name;
     // `paper: {task.paper}` is not interpolated: tasks.py wrote it so (not an f-string), kept byte for byte.
     let notes = format!(
-        "You run unattended as the batch task {name} in this git worktree. Follow AGENTS.md. \
+        "You run unattended as the batch task {name} in this Staging copy of the Data root. Follow AGENTS.md. \
          Write only files matching: {}. \
-         Do not run git; the launcher commits. \
-         The only shell commands allowed are these patterns, run as written from the worktree root: \
+         Do not run git; the launcher records your changes. \
+         The only shell commands allowed are these patterns, run as written from the root of this Staging copy: \
          {}. Any other shell command is denied. A denial refuses that one \
          command only: the shell is still available, so run the allowed ones, and always run \
          literarthur check before you finish. \
@@ -422,11 +421,6 @@ pub fn stopped_by_agent(task: &Task, entries: &[(String, String)]) -> Vec<String
     issues.into_iter().map(|(_, p)| p.clone()).collect()
 }
 
-/// The commit message of a task's commit.
-pub fn commit_message(task: &Task, summary: &str) -> String {
-    format!("task: {} ({summary})\n\nTask: {}\n", task.name, task.rel())
-}
-
 /// `" ".join(str(text).split())[:limit]`.
 pub fn one_line(text: &str, limit: usize) -> String {
     pytext::head(&pytext::split(text).collect::<Vec<_>>().join(" "), limit)
@@ -452,11 +446,13 @@ pub fn valid_date(date: &str) -> bool {
     chars.len() == 10 && chars.iter().enumerate().all(|(i, c)| if i == 4 || i == 7 { *c == '-' } else { digit_value(*c).is_some() })
 }
 
-/// Why `run` skips a queued task: its file is invalid (it spends nothing), or its OCR pages would
-/// take the running total past the cap.
+/// Why `run` skips a queued task: its file is invalid (it spends nothing), its Change set of an
+/// earlier batch still waits to be accepted or rejected (it would be run and paid for twice), or
+/// its OCR pages would take the running total past the cap.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Skip {
     Invalid,
+    Pending { batch: String },
     Cap { spent: u64, pages: u64, cap: u64 },
 }
 
@@ -465,20 +461,34 @@ impl Skip {
     pub fn note(&self) -> String {
         match self {
             Skip::Invalid => "skipped: invalid task file (run literarthur check)".into(),
+            Skip::Pending { batch } => format!("skipped: its Change set of batch {batch} waits to be accepted or rejected"),
             Skip::Cap { spent, pages, cap } => format!("skipped: {spent} + {pages} OCR pages would pass the cap of {cap}"),
         }
     }
 }
 
-/// The decisions of `run` over its queued tasks, in its order, each (valid, OCR pages): None runs
-/// it, else why it is skipped. A task that runs spends its pages whatever its outcome.
-pub fn plan(tasks: &[(bool, u64)], cap: u64) -> Vec<Option<Skip>> {
+/// A queued task as `plan` sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Queued {
+    /// Its file passes the task rules.
+    pub valid: bool,
+    pub pages: u64,
+    /// The date of a batch that holds a Change set of it still to accept or reject.
+    pub pending: Option<String>,
+}
+
+/// The decisions of `run` over its queued tasks, in its order: None runs it, else why it is
+/// skipped. A task that runs spends its pages whatever its outcome; one that is skipped spends none.
+pub fn plan(tasks: &[Queued], cap: u64) -> Vec<Option<Skip>> {
     let mut spent = 0u64;
     tasks
         .iter()
-        .map(|&(valid, pages)| {
+        .map(|Queued { valid, pages, pending }| {
+            let pages = *pages;
             if !valid {
                 Some(Skip::Invalid)
+            } else if let Some(batch) = pending {
+                Some(Skip::Pending { batch: batch.clone() })
             } else if spent.saturating_add(pages) > cap {
                 Some(Skip::Cap { spent, pages, cap })
             } else {
@@ -496,25 +506,37 @@ pub struct Row {
     pub paper: String,
     pub status: String,
     pub ocr_pages: u64,
-    pub commit: String,
+    /// How many files its Change set holds; None when the task did not run.
+    pub files: Option<usize>,
     pub note: String,
 }
 
-/// tasks/reports/<date>.md.
+impl Row {
+    /// `3 files`, `1 file`; empty when the task did not run.
+    pub fn files_shown(&self) -> String {
+        match self.files {
+            None => String::new(),
+            Some(1) => "1 file".into(),
+            Some(n) => format!("{n} files"),
+        }
+    }
+}
+
+/// The morning report of a batch (`<state folder>/batches/<date>/report.md`), written from the Change sets.
 pub fn report_text(date: &str, ocr_cap: u64, spent: u64, rows: &[Row]) -> String {
     let mut lines = vec![
         format!("# Batch {date}"),
         String::new(),
-        format!("- Branch: `{BATCH_PREFIX}{date}`"),
         format!("- OCR pages: {spent} spent, cap {ocr_cap} (declared `ocr_pages`, not measured)"),
+        format!("- Review: the Dashboard's Tasks view, or `literarthur tasks accept {date} [TASK...]` / `literarthur tasks reject {date} [TASK...]`"),
         String::new(),
-        "| Task | Paper | Status | OCR pages (declared) | Commit | Note |".into(),
+        "| Task | Paper | Status | OCR pages (declared) | Files | Note |".into(),
         "|---|---|---|---|---|---|".into(),
     ];
     for r in rows {
         let note = r.note.replace('|', "/").replace('\n', " ");
-        let commit = if r.commit.is_empty() { "-" } else { &r.commit };
-        lines.push(format!("| {} | {} | {} | {} | {commit} | {note} |", r.name, r.paper, r.status, r.ocr_pages));
+        let files = r.files.map_or("-".to_string(), |n| n.to_string());
+        lines.push(format!("| {} | {} | {} | {} | {files} | {note} |", r.name, r.paper, r.status, r.ocr_pages));
     }
     lines.join("\n") + "\n"
 }
@@ -531,10 +553,10 @@ pub fn duration(seconds: f64) -> String {
     }
 }
 
-/// The progress line of a finished (or skipped) task: `[i/N] <status:7> <name>[ (took)] <commit> <note>`, right-stripped.
+/// The progress line of a finished (or skipped) task: `[i/N] <status:7> <name>[ (took)] <files> <note>`, right-stripped.
 pub fn progress_line(i: usize, n: usize, row: &Row, took: Option<&str>) -> String {
     let took = took.map(|t| format!(" ({t})")).unwrap_or_default();
-    let line = format!("[{i}/{n}] {:<7} {}{took} {} {}", row.status, row.name, row.commit, row.note);
+    let line = format!("[{i}/{n}] {:<7} {}{took} {} {}", row.status, row.name, row.files_shown(), row.note);
     pytext::rstrip(&line).to_string()
 }
 
@@ -545,34 +567,6 @@ pub fn summary(rows: &[Row]) -> String {
         *counts.entry(r.status.as_str()).or_default() += 1;
     }
     counts.iter().map(|(s, n)| format!("{n} {s}")).collect::<Vec<_>>().join(", ")
-}
-
-// ---- accept / reject ---------------------------------------------------------------
-
-/// `^Task: tasks/([^/\s]+)\.md\s*$` (multi-line): the task a commit message names.
-pub fn trailer_task(message: &str) -> Option<String> {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| Regex::new(r"(?m)^Task: tasks/([^/\s]+)\.md\s*$").expect("trailer"));
-    re.captures(message).map(|c| c[1].to_string())
-}
-
-/// `^task: .+ \((done|failed)\)$`: the outcome a task commit's subject names.
-pub fn subject_outcome(subject: &str) -> Option<&'static str> {
-    let s = subject.strip_suffix('\n').unwrap_or(subject);
-    let rest = s.strip_prefix("task: ")?;
-    let (outcome, name) = if let Some(n) = rest.strip_suffix(" (done)") {
-        ("done", n)
-    } else {
-        ("failed", rest.strip_suffix(" (failed)")?)
-    };
-    (!name.is_empty() && !name.contains('\n')).then_some(outcome)
-}
-
-/// The task names a report lists: `^\| ([\w.\-]+) \|` (multi-line).
-pub fn report_names(report: &str) -> Vec<String> {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| Regex::new(r"(?m)^\| ([\p{L}\p{N}_.\-]+) \|").expect("report row"));
-    re.captures_iter(report).map(|c| c[1].to_string()).collect()
 }
 
 // ---- generate: the texts --------------------------------------------------------------
@@ -675,14 +669,14 @@ pub fn unsafe_pdf_name(name: &str) -> bool {
 /// The body of an ingestion task.
 pub fn ingestion_body(pdf_name: &str, relpath: &str) -> String {
     format!(
-        "Ingest one new paper into this knowledge base: the PDF `{pdf_name}`, dropped loose in the user's `papers/`.
-Follow `{INGEST_SKILL}` (and AGENTS.md), with these changes because you run unattended in a batch worktree:
+        "Ingest one new paper into this knowledge base: the PDF `{pdf_name}`, dropped loose in the Data root's `papers/`.
+Follow `{INGEST_SKILL}` (and AGENTS.md), with these changes because you run unattended in a batch, in a Staging copy of the Data root:
 
-- The PDF is not in this worktree (PDFs are gitignored). It is in the user's checkout, at the absolute path
+- The PDF is in this Staging copy, at
   `{relpath}`. Step 1 (the scan) and step 2 (go / no-go) are done: the user queued this task and set the
   OCR page budget. Convert only this PDF.
 - Step 3: run `literarthur ocr \"{relpath}\" -o papers --dry-run` first, then the same command
-  without `--dry-run`. `-o papers` writes `papers/<Year>_<Author>_<keywords>/` here, in the worktree; the command
+  without `--dry-run`. `-o papers` writes `papers/<Year>_<Author>_<keywords>/` here, in the Staging copy; the command
   also moves the PDF into that folder's `not_to_use/`. Never pass `--force`. Never read or print the API key.
 - Step 4 (DOI, duplicates): look the DOI up with `{CROSSREF_CLI} work <DOI>` (which also gives volume, issue,
   pages, publisher and URL), find a missing DOI with `{CROSSREF_CLI} search \"<title>\"` and get its BibTeX with
@@ -691,7 +685,7 @@ Follow `{INGEST_SKILL}` (and AGENTS.md), with these changes because you run unat
   another card, this PDF is a duplicate: write no card, and file an issue (`issues/README.md`) naming both
   folders; the launcher will then reject the task, which is what is wanted.
 - Step 5 (tidy the PDF) is not yours: leave the PDF in `not_to_use/` and `assets/ocr.json` where they are
-  (both gitignored); nothing is moved.
+  (both are in your Change set); nothing is moved.
 - Step 6: write `card.md`. Use only the tags of the AGENTS.md list and never edit AGENTS.md: when the paper needs a
   tag the list lacks, file an issue. When the Primary tag (the first tag) is genuinely doubtful, file an issue instead of asking.
 - Step 7 (records): write `records.yaml` as the skill says, unverified. Do not run `literarthur build db`: you may not, and the
@@ -775,7 +769,7 @@ fn fix_step(kind: &str, card: &str, lite: &str, folder: &str, tags: &str) -> Str
         ),
         _ => format!(
             "The paper's `corrections.yaml` is valid but its `.lite.md` does not carry the corrections. Run \
-             `literarthur build lite {folder}` (from this worktree's root); it rewrites \
+             `literarthur build lite {folder}` (from the root of this Staging copy); it rewrites \
              `{lite}` (and the supplement's `.si.lite.md`, when the paper has one). When it reports a difference and writes nothing, the text was edited by hand or the correction \
              no longer matches: stop and file an issue; never edit the `.lite.md` or `corrections.yaml` yourself."
         ),
@@ -1037,10 +1031,7 @@ pub fn generated_text(results: &[Generated]) -> String {
     }
     let made = results.iter().filter(|r| r.outcome == "created").count();
     let filed = results.iter().filter(|r| r.outcome == "issue filed").count();
-    out.push_str(&format!(
-        "generated {made} task(s), filed {filed} issue(s){}\n",
-        if made > 0 { "; commit the new tasks before `run`" } else { "" }
-    ));
+    out.push_str(&format!("generated {made} task(s), filed {filed} issue(s)\n"));
     out
 }
 

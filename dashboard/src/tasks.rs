@@ -1,8 +1,10 @@
 //! Task stack: `tasks/*.md` (format: tasks/README.md), the Selection of tasks the
-//! user ticked, and Start, which queues the selected tasks, commits only those
-//! files and launches the CLI's own batch runner (`literarthur tasks run`) detached. The
-//! Dashboard never runs a batch itself: it tails the log the launcher writes and
-//! looks at the batch worktrees' task files for a `running` status.
+//! user ticked, and Start, which marks the selected tasks `queued` in the Data root and launches
+//! the CLI's own batch runner (`literarthur tasks run`) detached. The Dashboard never runs a batch
+//! itself: it tails the log the launcher writes and looks at the Staging copies' task files for a
+//! `running` status. Batch review lists the Change sets a batch left (what each task changed, with
+//! a per-file before and after) and accepts or rejects them through the CLI's own code
+//! (`literarthur_cli::tasks::accept`).
 
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
@@ -29,8 +31,8 @@ pub struct Task {
     pub paper: String,
     /// Most OCR pages the task may spend; None when missing or not an integer.
     pub ocr_pages: Option<u32>,
-    /// Batch worktrees (`batch-<date>`) whose copy of this task says `running`: the status of
-    /// a task being run is written only there, not in this checkout.
+    /// Dates of the batches whose Staging copy holds this task as `running`: the status of a task
+    /// being run is written only there, not in the Data root.
     pub batch_running: Vec<String>,
 }
 
@@ -66,21 +68,23 @@ pub fn parse_task(name: &str, doc: &str) -> Result<Task, String> {
     })
 }
 
-/// The batch worktrees (`worktrees/batch-<date>/` in the state folder) whose `tasks/<name>.md` says `running`.
+/// The dates of the batches whose Staging copy (`staging/<date>/` in the state folder) says
+/// `tasks/<name>.md` is `running`.
 pub fn running_in_batches(root: &Path, name: &str) -> Vec<String> {
-    let Ok(entries) = fs::read_dir(literarthur_cli::tasks::run::worktrees_dir(root)) else {
+    let Ok(entries) = fs::read_dir(literarthur_cli::tasks::changes::staging_root(root)) else {
         return vec![];
     };
     let mut found: Vec<String> = entries
         .flatten()
         .filter_map(|e| {
-            let dir = e.file_name().to_string_lossy().into_owned();
-            if !dir.starts_with("batch-") || dir.ends_with("-logs") {
+            let date = e.file_name().to_string_lossy().into_owned();
+            // `<date>.base` (the mirror) and `<date>-logs` are not Staging copies
+            if !literarthur_core::tasks::valid_date(&date) {
                 return None;
             }
             let bytes = fs::read(e.path().join("tasks").join(format!("{name}.md"))).ok()?;
             let task = parse_task(name, &String::from_utf8_lossy(&bytes)).ok()?;
-            (task.status == "running").then_some(dir)
+            (task.status == "running").then_some(date)
         })
         .collect();
     found.sort();
@@ -344,7 +348,7 @@ pub fn run_generator(root: &Path, launcher: &Launcher, extra: &[String]) -> Resu
         .map_err(|e| format!("cannot run `{}`: {e}", launcher.program))?;
     let stdout = String::from_utf8_lossy(&out.stdout);
     if !out.status.success() {
-        let text = git_text(&out);
+        let text = process_text(&out);
         return Err(if text.is_empty() {
             format!("the generator failed ({})", out.status)
         } else {
@@ -381,10 +385,8 @@ pub fn select_generated(root: &Path, results: &[Generated]) -> Result<Vec<String
 #[derive(Debug, Serialize, PartialEq)]
 pub struct BatchStarted {
     pub tasks: Vec<String>,
-    /// Short hash of the commit that queued them; None when they were queued and committed already.
-    pub commit: Option<String>,
     pub date: String,
-    /// The batch log, relative to the repository root.
+    /// The batch log (its absolute path).
     pub log: String,
     /// Things that went wrong without stopping the batch.
     pub warnings: Vec<String>,
@@ -409,23 +411,12 @@ pub fn running_refusal(names: &[String]) -> String {
 pub enum StartError {
     /// The request cannot be honoured (nothing selected, a task is running, ...): 422.
     Invalid(String),
-    /// Git refused (the commit failed, or the batch of that date exists): 409.
+    /// The batch of that date exists, or one started from here is still running: 409.
     Conflict(String),
     Io(String),
 }
 
-fn git(root: &Path, args: &[&str]) -> Result<std::process::Output, String> {
-    Command::new("git")
-        .arg("--literal-pathspecs")
-        .arg("-C")
-        .arg(root)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("cannot run git: {e}"))
-}
-
-fn git_text(out: &std::process::Output) -> String {
+fn process_text(out: &std::process::Output) -> String {
     let mut s = String::from_utf8_lossy(&out.stderr).trim().to_string();
     let o = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if !o.is_empty() {
@@ -477,13 +468,13 @@ fn put_back(originals: &[(PathBuf, String)]) {
 /// Queue the saved Selection and start a batch.
 ///
 /// Refuses (changing nothing) when nothing is selected, the batch this server started last is
-/// still alive, a selected task is `running` (here or in a batch worktree), a selected file
-/// cannot be read or has staged changes, the batch of `date` already exists, or the launcher is
-/// not on PATH or is another build of `literarthur` ([`checked_launcher`]). Otherwise sets
-/// `status: queued` in each selected file, commits those files only
-/// (`git commit -- <paths>`: other changes stay out), spawns the launcher (by its resolved path) detached with stdout
-/// and stderr appended to `batch-<date>.log` in the Dashboard state folder and clears the Selection. When
-/// the commit fails, the files are put back as they were and the Selection is kept.
+/// still alive, a selected task is `running` (in the Data root or in a Staging copy), a selected
+/// file cannot be read, the batch of `date` already exists, or the launcher is not on PATH or is
+/// another build of `literarthur` ([`checked_launcher`]). Otherwise sets `status: queued` in each
+/// selected file of the Data root (nothing is committed: the base is not in git), spawns the
+/// launcher (by its resolved path) detached with stdout and stderr appended to `batch-<date>.log`
+/// in the Dashboard state folder and clears the Selection. When the launcher does not start, the
+/// files are put back as they were and the Selection is kept.
 pub fn start(
     root: &Path,
     launcher: &Launcher,
@@ -525,7 +516,7 @@ pub fn start(
         if task.status == "running" {
             running.push(name.clone());
         }
-        // The status of a task being run is written in the batch worktree only.
+        // The status of a task being run is written in the Staging copy only.
         for dir in running_in_batches(root, name) {
             running.push(format!("{name}, in {dir}"));
         }
@@ -534,8 +525,6 @@ pub fn start(
     if !running.is_empty() {
         return Err(StartError::Invalid(running_refusal(&running)));
     }
-    let rels: Vec<String> = names.iter().map(|n| format!("tasks/{n}.md")).collect();
-    check_unstaged(root, &rels)?;
     check_batch_free(root, date)?;
     // the runner that will be started, resolved and checked before anything is written
     let launcher = &checked_launcher(launcher).map_err(StartError::Invalid)?;
@@ -554,20 +543,14 @@ pub fn start(
         }
     }
 
-    let commit = match commit_paths(root, &rels, &names) {
-        Ok(c) => c,
-        Err(msg) => {
+    let log = literarthur_cli::ingest::state_file(root, &format!("batch-{date}.log"));
+    let (child, warning) = match spawn_detached(root, launcher, date, ocr_cap, &log) {
+        Ok(started) => started,
+        Err(e) => {
             put_back(&originals);
-            let mut reset = vec!["reset", "-q", "--"];
-            reset.extend(rels.iter().map(String::as_str));
-            let _ = git(root, &reset);
-            return Err(StartError::Conflict(format!("commit failed: {msg}")));
+            return Err(StartError::Io(format!("the launcher did not start, the tasks are as they were: {e}")));
         }
     };
-
-    let log = literarthur_cli::ingest::state_file(root, &format!("batch-{date}.log"));
-    let (child, warning) = spawn_detached(root, launcher, date, ocr_cap, &log)
-        .map_err(|e| StartError::Io(format!("the tasks are queued and committed, but the launcher did not start: {e}")))?;
     let mut warnings: Vec<String> = warning.into_iter().collect();
     *last = Some(child);
     if let Err(e) = save_selection(root, &[]) {
@@ -575,77 +558,23 @@ pub fn start(
     }
     Ok(BatchStarted {
         tasks: names,
-        commit,
         date: date.to_string(),
         log: log.to_string_lossy().into_owned(),
         warnings,
     })
 }
 
-/// Start's refusal when the files `rels` have staged changes: `git commit -- <paths>` would commit
-/// them with the status change.
-pub fn check_unstaged(root: &Path, rels: &[String]) -> Result<(), StartError> {
-    let mut staged_args = vec!["diff", "--cached", "--name-only", "--"];
-    staged_args.extend(rels.iter().map(String::as_str));
-    let staged = git(root, &staged_args).map_err(StartError::Io)?;
-    if !staged.status.success() {
-        return Err(StartError::Io(format!("git diff --cached failed: {}", git_text(&staged))));
-    }
-    let staged = String::from_utf8_lossy(&staged.stdout).trim().replace('\n', ", ");
-    if !staged.is_empty() {
-        return Err(StartError::Invalid(format!(
-            "staged changes in {staged}: commit or unstage them first (Start commits these files with the status change)"
-        )));
-    }
-    Ok(())
-}
-
-/// Start's refusal when the batch of `date` was started already (its branch or worktree exists).
+/// Start's refusal when the batch of `date` exists: its Staging copy or its mirror is there (it
+/// runs, or died), or it still holds Change sets to accept or reject.
 pub fn check_batch_free(root: &Path, date: &str) -> Result<(), StartError> {
-    let branch = format!("batch/{date}");
-    let exists = git(root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")])
-        .map(|o| o.status.success())
-        .map_err(StartError::Io)?;
-    let worktree = literarthur_cli::tasks::run::worktree(root, date);
-    if exists || worktree.exists() {
+    use literarthur_cli::tasks::changes;
+    if changes::batch_exists(root, date) {
         return Err(StartError::Conflict(format!(
-            "{branch} or {} already exists: a batch of {date} was started; wait for it to be reviewed or remove them",
-            worktree.display()
+            "batch {date} already exists ({}): a batch of {date} was started; accept or reject its Change sets, or remove the folders",
+            changes::batch_folders(root, date)
         )));
     }
     Ok(())
-}
-
-/// Stage and commit exactly `rels`. Returns the short hash, or None when they hold no change.
-fn commit_paths(root: &Path, rels: &[String], names: &[String]) -> Result<Option<String>, String> {
-    let with = |first: &[&'static str]| -> Vec<&str> {
-        let mut v: Vec<&str> = first.to_vec();
-        v.extend(rels.iter().map(String::as_str));
-        v
-    };
-    // `git commit -- <path>` knows only tracked files: a task made by `generate` and never committed needs an add.
-    let add = git(root, &with(&["add", "--"]))?;
-    if !add.status.success() {
-        return Err(git_text(&add));
-    }
-    let changed = git(root, &with(&["diff", "--cached", "--quiet", "--"]))?;
-    if changed.status.success() {
-        return Ok(None); // already queued and committed
-    }
-    let message = format!(
-        "tasks: queue {} from the dashboard\n\n{}\n",
-        if names.len() == 1 { "1 task".to_string() } else { format!("{} tasks", names.len()) },
-        names.join("\n")
-    );
-    let mut args = vec!["commit", "-q", "-m", message.as_str(), "--"];
-    args.extend(rels.iter().map(String::as_str));
-    let out = git(root, &args)?;
-    if !out.status.success() {
-        let text = git_text(&out);
-        return Err(if text.is_empty() { "git commit failed".into() } else { text });
-    }
-    let hash = git(root, &["rev-parse", "--short", "HEAD"])?;
-    Ok(Some(String::from_utf8_lossy(&hash.stdout).trim().to_string()))
 }
 
 /// The launcher command, with stdout and stderr on `log` and no stdin.
@@ -679,7 +608,7 @@ fn spawn_detached(
 /// something degraded, a warning.
 ///
 /// Windows: no console of its own (`CREATE_NO_WINDOW`: unlike `DETACHED_PROCESS`, the
-/// launcher's own children, git and claude, share its hidden console instead of each opening
+/// launcher's own children, claude and the `done` commands, share its hidden console instead of each opening
 /// a visible one), a new process group, and `CREATE_BREAKAWAY_FROM_JOB`: under `cargo run`,
 /// cargo's job object kills everything in it when the server stops. A job that forbids
 /// breakaway makes CreateProcess fail with access denied; the launcher is then started without
@@ -763,6 +692,7 @@ fn runner_view(name: &str, rel: &str, bytes: &[u8]) -> (literarthur_core::tasks:
 
 /// Why the runner skips a queued task (the core's `Skip`).
 pub const INVALID_SKIP: &str = "invalid task file";
+pub const PENDING_SKIP: &str = "its Change set waits to be accepted or rejected";
 pub const CAP_SKIP: &str = "over the OCR cap";
 
 /// One task the launcher runs after Start.
@@ -771,15 +701,16 @@ pub const CAP_SKIP: &str = "over the OCR cap";
 pub struct BatchTask {
     pub name: String,
     pub paper: String,
-    /// Its status now ("queued" for one queued already at HEAD).
+    /// Its status now ("queued" for one queued already).
     pub status: String,
     pub ocr_pages: u64,
-    /// In the Selection (Start queues and commits it); else queued already at HEAD.
+    /// In the Selection (Start queues it); else queued already.
     pub selected: bool,
     /// The launcher runs it; else `skip` says why it skips it.
     pub runs: bool,
-    /// `invalid task file` (the runner's `task_errors` rejects it; it spends no OCR page) or
-    /// `over the OCR cap` (counted in the runner's order).
+    /// `invalid task file` (the runner's `task_errors` rejects it; it spends no OCR page), `its
+    /// Change set waits to be accepted or rejected` (it ran in an earlier batch: running it again
+    /// would pay for it twice) or `over the OCR cap` (counted in the runner's order).
     pub skip: Option<&'static str>,
 }
 
@@ -787,30 +718,19 @@ pub struct BatchTask {
 #[derive(Debug)]
 pub struct BatchPreview {
     pub date: String,
-    /// `batch/<date>`.
-    pub branch: String,
-    /// The branch checked out, and the commit HEAD names: the batch starts from HEAD.
-    pub from: String,
-    pub head: String,
-    /// Every task queued once Start has committed the Selection, in the launcher's order.
+    /// Every task queued once Start has queued the Selection, in the launcher's order.
     pub tasks: Vec<BatchTask>,
-    /// Each file read for it (path, bytes): the Selection's from the working tree, the others as
-    /// committed at HEAD.
+    /// Each file read for it (path, bytes): the Selection's as Start would write it, the others as
+    /// they are.
     pub files: Vec<(String, Vec<u8>)>,
 }
 
-/// Is `name` a task file name the preview reads? (No quoting, nothing a platform reads otherwise.)
-fn plain_name(name: &str) -> bool {
-    !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
-}
-
 /// What `literarthur tasks run` would run after a Start of the Selection now, at `date` with
-/// `ocr_cap`: the selected tasks, which Start sets to queued and commits, and every other task
-/// queued at HEAD, which the runner runs too (it reads the tasks of a worktree made from HEAD). The
-/// files are read and the decisions made by the runner's own code (the core's `Task`,
-/// `task_errors` and `plan`). Refused as Start refuses (nothing selected, a selected task missing,
-/// running or staged, the batch of `date` started), when the runner would refuse (its worktree not
-/// gitignored), and on a task file name the runner may read otherwise.
+/// `ocr_cap`: the selected tasks, which Start sets to queued, and every other task queued in the
+/// Data root, which the runner runs too. The files are listed in the runner's own order
+/// (`literarthur_cli::tasks::load_tasks`) and the decisions made by the runner's own code (the
+/// core's `Task`, `task_errors` and `plan`). Refused as Start refuses (nothing selected, a selected
+/// task missing or running, the batch of `date` started).
 pub fn batch_preview(root: &Path, date: &str, ocr_cap: u32) -> Result<BatchPreview, StartError> {
     let names = selection(root);
     if names.is_empty() {
@@ -833,72 +753,23 @@ pub fn batch_preview(root: &Path, date: &str, ocr_cap: u32) -> Result<BatchPrevi
     if !running.is_empty() {
         return Err(StartError::Invalid(running_refusal(&running)));
     }
-    let rels: Vec<String> = names.iter().map(|n| format!("tasks/{n}.md")).collect();
-    check_unstaged(root, &rels)?;
     check_batch_free(root, date)?;
-    let text_of = |out: std::process::Output, what: &str| -> Result<String, StartError> {
-        if !out.status.success() {
-            return Err(StartError::Io(format!("{what}: {}", git_text(&out))));
-        }
-        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
-    };
-    let from = text_of(git(root, &["rev-parse", "--abbrev-ref", "HEAD"]).map_err(StartError::Io)?, "cannot read the branch")?;
-    let head = text_of(git(root, &["rev-parse", "--verify", "HEAD"]).map_err(StartError::Io)?, "cannot read HEAD")?;
-
-    // The task files at HEAD, as the launcher's worktree holds them.
-    let tree = git(root, &["ls-tree", "-z", "HEAD", "--", "tasks/"]).map_err(StartError::Io)?;
-    if !tree.status.success() {
-        return Err(StartError::Io(format!("git ls-tree failed: {}", git_text(&tree))));
-    }
-    let mut at_head = Vec::new();
-    // Each entry: `<mode> <type> <object>\t<path>`.
-    for entry in String::from_utf8_lossy(&tree.stdout).split('\0').filter(|r| !r.is_empty()) {
-        let Some((meta, rel)) = entry.split_once('\t') else { continue };
-        let Some(file) = rel.strip_prefix("tasks/") else { continue };
-        let lower = file.to_ascii_lowercase();
-        if file.contains('/') || !lower.ends_with(".md") || lower == "readme.md" {
-            continue;
-        }
-        let name = &file[..file.len() - 3];
-        let regular = meta.starts_with("100644 blob ") || meta.starts_with("100755 blob ");
-        if !regular || !file.ends_with(".md") || !plain_name(name) {
-            return Err(StartError::Invalid(format!(
-                "tasks/{file} is a file name the batch launcher may read otherwise; rename it before a Batch"
-            )));
-        }
-        at_head.push(name.to_string());
-    }
-    let mut all: Vec<String> = at_head.clone();
-    for n in &names {
-        if !all.contains(n) {
-            all.push(n.clone());
-        }
-    }
-    // The runner's order (`load_tasks`): whole file names, so `x-2.md` comes before `x.md` (`-` <
-    // `.`); on Windows compared in lower case first.
-    all.sort_by_cached_key(|n| {
-        let file = format!("{n}.md");
-        (if cfg!(windows) { file.to_lowercase() } else { String::new() }, file)
-    });
     let mut queued = Vec::new();
     let mut files = Vec::new();
-    for name in all {
+    for (task, path) in literarthur_cli::tasks::load_tasks(root) {
+        let name = task.name;
         let rel = format!("tasks/{name}.md");
         let selected = names.contains(&name);
+        let text = fs::read(&path).map_err(|e| StartError::Invalid(format!("cannot read {rel}: {e}")))?;
         let (bytes, now) = if selected {
-            let text = fs::read_to_string(root.join(&rel))
-                .map_err(|e| StartError::Invalid(format!("cannot read {rel}: {e}")))?;
+            let text = String::from_utf8_lossy(&text).into_owned();
             let Some(queued) = with_status(&text, "queued") else {
                 return Err(StartError::Invalid(format!("{rel} has no `status:` line")));
             };
             let now = parse_task(&name, &text).map(|t| t.status).unwrap_or_default();
             (queued.into_bytes(), now)
         } else {
-            let shown = git(root, &["show", &format!("HEAD:{rel}")]).map_err(StartError::Io)?;
-            if !shown.status.success() {
-                return Err(StartError::Io(format!("cannot read {rel} at HEAD: {}", git_text(&shown))));
-            }
-            (shown.stdout, String::new())
+            (text, String::new())
         };
         let (task, valid) = runner_view(&name, &rel, &bytes);
         if task.status() != "queued" {
@@ -915,8 +786,16 @@ pub fn batch_preview(root: &Path, date: &str, ocr_cap: u32) -> Result<BatchPrevi
         queued.push((row, valid));
         files.push((rel, bytes));
     }
-    // As `run`: a task file `task_errors` rejects is skipped first and spends nothing; then the OCR cap.
-    let plan: Vec<(bool, u64)> = queued.iter().map(|(t, valid)| (*valid, t.ocr_pages)).collect();
+    // As `run`: a task file `task_errors` rejects is skipped first and spends nothing, then a task whose
+    // Change set waits (it is not run twice); then the OCR cap.
+    let plan: Vec<literarthur_core::tasks::Queued> = queued
+        .iter()
+        .map(|(t, valid)| literarthur_core::tasks::Queued {
+            valid: *valid,
+            pages: t.ocr_pages,
+            pending: literarthur_cli::tasks::changes::pending_batch(root, &t.name),
+        })
+        .collect();
     let decisions = literarthur_core::tasks::plan(&plan, u64::from(ocr_cap));
     let tasks = queued
         .into_iter()
@@ -924,13 +803,176 @@ pub fn batch_preview(root: &Path, date: &str, ocr_cap: u32) -> Result<BatchPrevi
         .map(|((mut t, _), skip)| {
             t.skip = skip.map(|s| match s {
                 literarthur_core::tasks::Skip::Invalid => INVALID_SKIP,
+                literarthur_core::tasks::Skip::Pending { .. } => PENDING_SKIP,
                 literarthur_core::tasks::Skip::Cap { .. } => CAP_SKIP,
             });
             t.runs = t.skip.is_none();
             t
         })
         .collect();
-    Ok(BatchPreview { date: date.to_string(), branch: format!("batch/{date}"), from, head, tasks, files })
+    Ok(BatchPreview { date: date.to_string(), tasks, files })
+}
+
+// ---- Batch review ------------------------------------------------------------
+
+/// One path of a Change set, as the Batch review lists it.
+#[cfg_attr(test, derive(tsify::Tsify))]
+#[derive(Debug, Serialize, PartialEq)]
+pub struct ReviewFile {
+    pub path: String,
+    /// `added`, `changed` or `removed`.
+    pub kind: String,
+    /// INDEX.md, library.bib or the records database: accepting regenerates them, it does not copy them.
+    pub generated: bool,
+    /// Size in bytes of the file before the task (None for an added file).
+    pub before_bytes: Option<u64>,
+    /// Size in bytes of the file the task left (None for a removed file).
+    pub after_bytes: Option<u64>,
+}
+
+/// The Change set of one task of a batch.
+#[cfg_attr(test, derive(tsify::Tsify))]
+#[derive(Debug, Serialize, PartialEq)]
+pub struct ReviewTask {
+    pub task: String,
+    /// `done`, or `failed` (its edits were dropped; the issue the launcher filed for it is the Change set).
+    pub status: String,
+    /// The guardrail's reason, or the agent's stop.
+    pub note: String,
+    pub paper: String,
+    pub ocr_pages: u64,
+    pub files: Vec<ReviewFile>,
+}
+
+/// The Change sets of one batch still to accept or reject, in the batch's order.
+#[cfg_attr(test, derive(tsify::Tsify))]
+#[derive(Debug, Serialize, PartialEq)]
+pub struct ReviewBatch {
+    pub date: String,
+    pub tasks: Vec<ReviewTask>,
+}
+
+/// Every batch with a Change set left, newest first; `errors` names the ones that cannot be read.
+#[cfg_attr(test, derive(tsify::Tsify))]
+#[derive(Debug, Serialize, Default, PartialEq)]
+pub struct BatchReview {
+    pub batches: Vec<ReviewBatch>,
+    pub errors: Vec<String>,
+}
+
+/// The Change sets of every batch of the Data root.
+pub fn review(root: &Path) -> BatchReview {
+    use literarthur_cli::tasks::changes;
+    let mut out = BatchReview::default();
+    for date in changes::batch_dates(root) {
+        let sets = match changes::batch_sets(root, &date) {
+            Ok(sets) => sets,
+            Err(e) => {
+                out.errors.push(e);
+                continue;
+            }
+        };
+        let size = |set: &changes::ChangeSet, path: &str, after: bool| {
+            changes::side_path(root, set, path, after).ok().and_then(|p| fs::metadata(p).ok()).map(|m| m.len())
+        };
+        let tasks = sets
+            .iter()
+            .map(|s| ReviewTask {
+                task: s.task.clone(),
+                status: s.status.clone(),
+                note: s.note.clone(),
+                paper: s.paper.clone(),
+                ocr_pages: s.ocr_pages,
+                files: s
+                    .files
+                    .iter()
+                    .map(|f| ReviewFile {
+                        path: f.path.clone(),
+                        kind: f.kind.clone(),
+                        generated: f.generated,
+                        before_bytes: if f.kind == "added" { None } else { size(s, &f.path, false) },
+                        after_bytes: if f.kind == "removed" { None } else { size(s, &f.path, true) },
+                    })
+                    .collect(),
+            })
+            .collect();
+        out.batches.push(ReviewBatch { date, tasks });
+    }
+    out
+}
+
+/// A file of a Change set, its two sides as text (for the per-file diff the view draws).
+#[cfg_attr(test, derive(tsify::Tsify))]
+#[derive(Debug, Serialize, PartialEq)]
+pub struct ReviewDiff {
+    pub path: String,
+    pub kind: String,
+    /// Not shown as text: not UTF-8, or larger than `TEXT_LIMIT` bytes.
+    pub binary: bool,
+    pub before: Option<String>,
+    pub after: Option<String>,
+}
+
+/// The most bytes of a side of a file the Batch review sends as text.
+pub const TEXT_LIMIT: usize = 1_000_000;
+
+#[derive(Debug, PartialEq)]
+pub enum ReviewError {
+    /// The request names something that is not there: 404.
+    NotFound(String),
+    /// The request is malformed: 422.
+    Invalid(String),
+    /// The Data root or the batch is not in a state that takes it (a changed file, a task not queued): 409.
+    Conflict(String),
+    Io(String),
+}
+
+/// A side of a Change set file as text; None for a side that is not text.
+fn side_text(bytes: Option<Vec<u8>>) -> (Option<String>, bool) {
+    match bytes {
+        None => (None, false),
+        Some(b) if b.len() > TEXT_LIMIT || b.contains(&0) => (None, true),
+        Some(b) => match String::from_utf8(b) {
+            Ok(t) => (Some(t), false),
+            Err(_) => (None, true),
+        },
+    }
+}
+
+/// `path` of the Change set of `task` in the batch of `date`, with its two sides as text.
+pub fn review_diff(root: &Path, date: &str, task: &str, path: &str) -> Result<ReviewDiff, ReviewError> {
+    use literarthur_cli::tasks::changes;
+    if !literarthur_core::tasks::valid_date(date) || !crate::issues::safe_name(task) {
+        return Err(ReviewError::Invalid("not a batch date or a task name".into()));
+    }
+    let sets = changes::batch_sets(root, date).map_err(ReviewError::Io)?;
+    let set = sets.iter().find(|s| s.task == task).ok_or_else(|| ReviewError::NotFound(format!("no Change set of {task} in batch {date}")))?;
+    let file = set.files.iter().find(|f| f.path == path).ok_or_else(|| ReviewError::NotFound(format!("{path} is not in the Change set of {task}")))?;
+    let (before, b_bin) = side_text(changes::read_side(root, set, path, false).map_err(ReviewError::Io)?);
+    let (after, a_bin) = side_text(changes::read_side(root, set, path, true).map_err(ReviewError::Io)?);
+    Ok(ReviewDiff { path: file.path.clone(), kind: file.kind.clone(), binary: b_bin || a_bin, before, after })
+}
+
+/// Accept (`accept`) or reject the Change sets of the batch of `date`, all of them or the named
+/// tasks', with the CLI's own code (`literarthur tasks accept|reject`, which takes the same
+/// refusals); the message is what the command prints.
+pub fn settle(root: &Path, accept: bool, date: &str, names: &[String]) -> Result<String, ReviewError> {
+    use literarthur_cli::tasks::{self, Refusal};
+    if let Some(bad) = names.iter().find(|n| !crate::issues::safe_name(n)) {
+        return Err(ReviewError::Invalid(format!("not a task name: {bad}")));
+    }
+    let mut out = Vec::new();
+    let result = if accept {
+        let mut hooks = tasks::System { exe: std::env::current_exe().unwrap_or_default(), claude: "claude".into(), digiplot_exe: None };
+        tasks::accept::accept(root, date, names, &mut hooks, &mut out)
+    } else {
+        tasks::accept::reject(root, date, names, &mut out)
+    };
+    match result {
+        Ok(_) => Ok(String::from_utf8_lossy(&out).trim().to_string()),
+        Err(Refusal::User(m)) => Err(ReviewError::Conflict(m)),
+        Err(Refusal::Fault(f)) => Err(ReviewError::Io(f.message())),
+    }
 }
 
 // ---- Batch log -------------------------------------------------------------
@@ -1023,6 +1065,38 @@ pub fn spawn_gui(exe: &std::path::Path, file: &std::path::Path) -> std::io::Resu
     literarthur_cli::spawn::gui(exe, [file])
 }
 
+/// A Change set recorded the way `literarthur tasks run` records one, for the tests of the Batch
+/// review: `before` and `after` are the files (path, bytes) of the Staging copy as the task found
+/// it and left it.
+#[cfg(test)]
+pub(crate) fn test_change_set(root: &Path, date: &str, task: &str, seq: usize, status: &str, before: &[(&str, &[u8])], after: &[(&str, &[u8])]) {
+    use literarthur_cli::tasks::changes;
+    let dir = root.with_extension(format!("{date}-{task}.sets"));
+    let _ = fs::remove_dir_all(&dir);
+    let (base, work) = (dir.join("base"), dir.join("work"));
+    for (side, files) in [(&base, before), (&work, after)] {
+        fs::create_dir_all(side).unwrap();
+        for (path, bytes) in files {
+            let file = side.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, bytes).unwrap();
+        }
+    }
+    let files = changes::diff(&changes::snapshot(&base).unwrap(), &changes::snapshot(&work).unwrap());
+    let set = changes::ChangeSet {
+        task: task.into(),
+        batch: date.into(),
+        seq,
+        status: status.into(),
+        note: if status == "failed" { "agent exited 1: boom".into() } else { String::new() },
+        paper: "P".into(),
+        ocr_pages: 0,
+        files,
+    };
+    changes::write_change_set(root, &set, &base, &work).unwrap();
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1030,11 +1104,6 @@ mod tests {
     // How a task file is read (status, paper, OCR pages, validity) is the runner's own code, the
     // core's `Task` and `task_errors`; the core's `a_task_is_read_as_tasks_py_read_it` holds that
     // reading against the one tools/base/tasks.py made of the samples this module tested it with.
-
-    fn git_in(root: &Path, args: &[&str]) {
-        let out = Command::new("git").arg("-C").arg(root).args(args).output().unwrap();
-        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-    }
 
     /// The steps of `literarthur tasks run` with the agent replaced: it runs nothing, and the
     /// check, the `done` commands and the regeneration pass. Records the tasks it was asked to run.
@@ -1051,6 +1120,7 @@ mod tests {
             &mut self,
             task: &literarthur_core::tasks::Task,
             _cwd: &Path,
+            _source: &Path,
             _timeout: u64,
             _log: &Path,
             _budget: f64,
@@ -1059,29 +1129,25 @@ mod tests {
             self.ran.push(task.name.clone());
             Ok((0, String::new()))
         }
-        fn check_errors(&mut self, _root: &Path) -> Result<Vec<literarthur_core::check::Failure>, literarthur_cli::tasks::Fault> {
+        fn check_errors(&mut self, _root: &Path, _source: Option<&Path>) -> Result<Vec<literarthur_core::check::Failure>, literarthur_cli::tasks::Fault> {
             Ok(vec![])
         }
-        fn run_shell(&mut self, _command: &str, _cwd: &Path, _timeout: u64) -> Result<(i32, String), literarthur_cli::tasks::Fault> {
+        fn run_shell(&mut self, _command: &str, _cwd: &Path, _source: &Path, _timeout: u64) -> Result<(i32, String), literarthur_cli::tasks::Fault> {
             Ok((0, String::new()))
         }
-        fn regenerate(&mut self, _root: &Path) -> Result<(), literarthur_cli::tasks::Fault> {
-            Ok(())
+        fn regenerate(&mut self, _root: &Path) -> Result<Option<String>, literarthur_cli::tasks::Fault> {
+            Ok(None)
         }
     }
 
     /// What `batch_preview` says the runner runs is what the runner's own `run` decides, on the
     /// same files: the order (`x-2` before `x`, case as the platform sorts it), invalid task files
-    /// skipped without spending, the OCR cap, the working tree's copies of the others ignored.
+    /// skipped without spending, the OCR cap.
     #[test]
     fn the_batch_preview_is_what_the_runners_own_run_decides() {
         let root = std::env::temp_dir().join(format!("literarthur-launcher-drift-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("tasks")).unwrap();
-        git_in(&root, &["init", "-q", "-b", "main"]);
-        for (k, v) in [("user.name", "T"), ("user.email", "t@example.org"), ("commit.gpgsign", "false"), ("core.autocrlf", "false"), ("core.hooksPath", "no-hooks")] {
-            git_in(&root, &["config", k, v]);
-        }
         let task = |status: &str, pages: u32| {
             format!("---\nstatus: {status}\npaper: P\nallowed: [notes/*.md]\ndone: [true]\nocr_pages: {pages}\n---\nDo it.\n")
         };
@@ -1108,21 +1174,18 @@ mod tests {
         latin.extend(b"caf\xe9\n");
         fs::write(root.join("tasks/latin.md"), latin).unwrap();
         fs::write(root.join("tasks/README.md"), "# Tasks\n").unwrap();
-        fs::write(root.join(".gitignore"), ".scratch/\n").unwrap();
-        git_in(&root, &["add", "-A"]);
-        git_in(&root, &["commit", "-q", "-m", "init"]);
-        // the working tree's copies of tasks outside the Selection: the runner reads HEAD's
-        fs::write(root.join("tasks/x-2.md"), task("done", 2)).unwrap();
-        fs::write(root.join("tasks/done-one.md"), task("queued", 0)).unwrap();
+        // queued, valid, but its Change set of an earlier batch still waits: it is not run (and paid for) twice
+        fs::write(root.join("tasks/waiting.md"), task("queued", 2)).unwrap();
+        test_change_set(&root, "2098-12-31", "waiting", 0, "done", &[], &[("notes/waiting.md", b"x\n")]);
         set_selection(&root, &["sel".to_string(), "sel-big".to_string()]).unwrap();
         let (date, cap) = ("2099-01-01", 5);
 
         let preview = batch_preview(&root, date, cap).unwrap();
         let shown: Vec<(String, bool, Option<&str>)> = preview.tasks.iter().map(|t| (t.name.clone(), t.runs, t.skip)).collect();
 
-        // Start (its launcher a stand-in that does nothing), then the runner on what Start committed
+        // Start (its launcher a stand-in that does nothing), then the runner on what Start queued
         let slot = Mutex::new(None);
-        let stub = Launcher { program: "git".into(), args: vec!["--version".into()] };
+        let stub = Launcher { program: std::env::current_exe().unwrap().display().to_string(), args: vec![] };
         start(&root, &stub, date, cap, &slot).unwrap();
         let mut hooks = NoAgent { exe: std::env::current_exe().unwrap(), ran: vec![] };
         let options = literarthur_cli::tasks::run::Options { ocr_cap: i64::from(cap), date: Some(date.into()), ..Default::default() };
@@ -1135,6 +1198,8 @@ mod tests {
             .map(|(name, status, note)| {
                 let skip = if note.starts_with("skipped: invalid task file") {
                     Some(INVALID_SKIP)
+                } else if note.starts_with("skipped: its Change set of batch 2098-12-31 waits") {
+                    Some(PENDING_SKIP)
                 } else if note.starts_with("skipped:") && note.contains("would pass the cap") {
                     Some(CAP_SKIP)
                 } else {
@@ -1151,11 +1216,15 @@ mod tests {
         let at = |n: &str| names.iter().position(|m| *m == n).unwrap();
         assert!(at("x-2") < at("x"));
         assert!(shown.iter().any(|t| t.2 == Some(INVALID_SKIP)) && shown.iter().any(|t| t.2 == Some(CAP_SKIP)));
-        assert!(names.contains(&"x-2") && !names.contains(&"done-one"));
+        assert!(shown.iter().any(|t| t.0 == "waiting" && !t.1 && t.2 == Some(PENDING_SKIP)), "{shown:?}");
+        assert!(!names.contains(&"done-one"));
         for name in ["latin", "inv", "cr", "dup"] {
             assert!(shown.iter().any(|t| t.0 == name && t.2 == Some(INVALID_SKIP)), "{name}");
         }
-        let _ = Command::new("git").arg("-C").arg(&root).args(["worktree", "remove", "--force", &literarthur_cli::tasks::run::worktree(&root, &date).to_string_lossy()]).output();
+        // Start queued the two selected tasks in the Data root itself, and the batch left every task file as it was
+        let status = |n: &str| parse_task(n, &fs::read_to_string(root.join(format!("tasks/{n}.md"))).unwrap()).unwrap().status;
+        assert_eq!((status("sel"), status("sel-big"), status("done-one")), ("queued".into(), "queued".into(), "done".into()));
+        let _ = fs::remove_dir_all(literarthur_cli::dataroot::state_root(&root).unwrap());
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1273,8 +1342,9 @@ mod tests {
         let err = checked_launcher(&Launcher { program: "no-such-literarthur-launcher".into(), args: vec![] }).unwrap_err();
         assert!(err.contains("not a program on PATH") && err.contains("install.ps1"), "{err}");
         // another program (a launcher of the user's own) is only resolved
-        let git = checked_launcher(&Launcher { program: "git".into(), args: vec!["--version".into()] }).unwrap();
-        assert!(Path::new(&git.program).is_absolute() && git.args == ["--version"]);
+        let other = std::env::current_exe().unwrap().display().to_string();
+        let other = checked_launcher(&Launcher { program: other, args: vec!["--version".into()] }).unwrap();
+        assert!(Path::new(&other.program).is_absolute() && other.args == ["--version"]);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1283,17 +1353,8 @@ mod tests {
         let root = std::env::temp_dir().join(format!("literarthur-stale-start-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("tasks")).unwrap();
-        git_in(&root, &["init", "-q", "-b", "main"]);
-        for (k, v) in [("user.name", "T"), ("user.email", "t@example.org"), ("commit.gpgsign", "false"), ("core.autocrlf", "false"), ("core.hooksPath", "no-hooks")] {
-            git_in(&root, &["config", k, v]);
-        }
         let text = "---\nstatus: failed\npaper: P\nallowed: [notes/*.md]\ndone: [true]\nocr_pages: 0\n---\nDo it.\n";
         fs::write(root.join("tasks/a.md"), text).unwrap();
-        fs::write(root.join(".gitignore"), ".scratch/\n").unwrap();
-        git_in(&root, &["add", "-A"]);
-        git_in(&root, &["commit", "-q", "-m", "init"]);
-        let head = || String::from_utf8(Command::new("git").arg("-C").arg(&root).args(["rev-parse", "HEAD"]).output().unwrap().stdout).unwrap();
-        let before = head();
         set_selection(&root, &["a".to_string()]).unwrap();
         let stale = fake_cli(&root.join(".scratch/bin"), "literarthur 0.0.9 (build 1)");
         let slot = Mutex::new(None);
@@ -1303,10 +1364,73 @@ mod tests {
             Ok(_) => panic!("started"),
         }
         assert_eq!(fs::read_to_string(root.join("tasks/a.md")).unwrap(), text);
-        assert_eq!(head(), before);
         assert_eq!(selection(&root), ["a"]);
         assert!(slot.lock().unwrap().is_none());
         assert!(!literarthur_cli::ingest::state_file(&root, "batch-2099-01-02.log").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The Batch review lists the Change sets with their files, shows a file's two sides, and accepts
+    /// or rejects through the CLI's own code, with its refusals.
+    #[test]
+    fn the_batch_review_lists_shows_accepts_and_rejects_change_sets() {
+        let root = std::env::temp_dir().join(format!("literarthur-review-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("tasks")).unwrap();
+        fs::create_dir_all(root.join("notes")).unwrap();
+        for n in ["a", "b", "c"] {
+            fs::write(root.join(format!("tasks/{n}.md")), format!("---\nstatus: queued\npaper: P\nallowed: [notes/*.md]\ndone: [true]\nocr_pages: 0\n---\nDo {n}.\n")).unwrap();
+        }
+        fs::write(root.join("notes/old.md"), "old\nsame\n").unwrap();
+        let date = "2099-02-03";
+        test_change_set(&root, date, "a", 0, "done", &[("notes/old.md", b"old\nsame\n")], &[("notes/old.md", b"new\nsame\n"), ("notes/a.md", b"a\n")]);
+        test_change_set(&root, date, "b", 1, "done", &[], &[("notes/b.md", b"b\n"), ("notes/blob.bin", &[0xff, 0xfe, 0, 1])]);
+        test_change_set(&root, date, "c", 2, "failed", &[], &[]);
+
+        // the list: batches newest first, each task with its files, kinds and sizes
+        let listed = review(&root);
+        assert!(listed.errors.is_empty(), "{:?}", listed.errors);
+        assert_eq!(listed.batches.len(), 1);
+        let batch = &listed.batches[0];
+        assert_eq!(batch.date, date);
+        assert_eq!(batch.tasks.iter().map(|t| (t.task.as_str(), t.status.as_str())).collect::<Vec<_>>(), [("a", "done"), ("b", "done"), ("c", "failed")]);
+        let files: Vec<(&str, &str, Option<u64>, Option<u64>)> = batch.tasks[0].files.iter().map(|f| (f.path.as_str(), f.kind.as_str(), f.before_bytes, f.after_bytes)).collect();
+        assert_eq!(files, [("notes/a.md", "added", None, Some(2)), ("notes/old.md", "changed", Some(9), Some(9))]);
+        assert_eq!(batch.tasks[2].note, "agent exited 1: boom");
+
+        // a file's two sides as text; a binary one has none; the refusals
+        let d = review_diff(&root, date, "a", "notes/old.md").unwrap();
+        assert_eq!((d.before.as_deref(), d.after.as_deref(), d.binary, d.kind.as_str()), (Some("old\nsame\n"), Some("new\nsame\n"), false, "changed"));
+        let d = review_diff(&root, date, "a", "notes/a.md").unwrap();
+        assert_eq!((d.before, d.after.as_deref(), d.kind.as_str()), (None, Some("a\n"), "added"));
+        let d = review_diff(&root, date, "b", "notes/blob.bin").unwrap();
+        assert!(d.binary && d.before.is_none() && d.after.is_none());
+        assert!(matches!(review_diff(&root, date, "a", "notes/b.md"), Err(ReviewError::NotFound(_))));
+        assert!(matches!(review_diff(&root, date, "zzz", "x"), Err(ReviewError::NotFound(_))));
+        assert!(matches!(review_diff(&root, "tomorrow", "a", "x"), Err(ReviewError::Invalid(_))));
+        assert!(matches!(review_diff(&root, date, "../a", "x"), Err(ReviewError::Invalid(_))));
+        assert!(matches!(settle(&root, true, date, &["../a".to_string()]), Err(ReviewError::Invalid(_))));
+
+        // accept b: copied into the Data root, its status set, its Change set gone
+        assert_eq!(settle(&root, true, date, &["b".to_string()]).unwrap(), format!("accepted: b (batch {date}); 2 file(s) copied into the Data root"));
+        assert_eq!(fs::read_to_string(root.join("notes/b.md")).unwrap(), "b\n");
+        assert!(fs::read_to_string(root.join("tasks/b.md")).unwrap().contains("status: accepted"));
+        assert_eq!(review(&root).batches[0].tasks.iter().map(|t| t.task.as_str()).collect::<Vec<_>>(), ["a", "c"]);
+
+        // the user edits the file a changes: accept refuses, naming it, and changes nothing
+        fs::write(root.join("notes/old.md"), "old\nedited\n").unwrap();
+        match settle(&root, true, date, &["a".to_string()]) {
+            Err(ReviewError::Conflict(m)) => assert!(m.contains("notes/old.md") && m.contains("nothing was accepted"), "{m}"),
+            other => panic!("{other:?}"),
+        }
+        assert!(!root.join("notes/a.md").exists() && fs::read_to_string(root.join("tasks/a.md")).unwrap().contains("status: queued"));
+        // the whole batch is rejected instead
+        assert_eq!(settle(&root, false, date, &[]).unwrap(), format!("rejected: a, c (batch {date})"));
+        assert!(fs::read_to_string(root.join("tasks/a.md")).unwrap().contains("status: rejected"));
+        assert_eq!(fs::read_to_string(root.join("notes/old.md")).unwrap(), "old\nedited\n");
+        assert!(review(&root).batches.is_empty());
+        assert!(matches!(settle(&root, true, date, &[]), Err(ReviewError::Conflict(_))));
+        let _ = fs::remove_dir_all(literarthur_cli::dataroot::state_root(&root).unwrap());
         let _ = fs::remove_dir_all(&root);
     }
 

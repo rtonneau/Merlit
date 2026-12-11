@@ -798,3 +798,41 @@ fn screened_alone_works_with_no_figure_and_bad_tags_are_refused() {
         assert_eq!(r.text("figures.yaml"), before, "{args:?}");
     }
 }
+
+// A batch's Staging copy leaves the PDFs and OCR responses out: `figures prepare` run there
+// (LITERARTHUR_SOURCE_DATA names the Data root it was made from) reads them from the source.
+#[test]
+fn prepare_in_a_staging_copy_reads_the_pdf_and_ocr_response_from_the_source_data_root() {
+    let e = env("source", true);
+    let copy = e.base.join("copy");
+    let (src, dst) = (e.repo.join("papers").join(FOLDER), copy.join("papers").join(FOLDER));
+    for name in ["card.md", "figures.yaml"] {
+        std::fs::create_dir_all(&dst).unwrap();
+        std::fs::copy(src.join(name), dst.join(name)).unwrap();
+    }
+    std::fs::create_dir_all(dst.join("assets")).unwrap();
+    for id in ["img-0.jpeg", "img-1.jpeg", "si-img-0.jpeg"] {
+        std::fs::copy(src.join("assets").join(id), dst.join("assets").join(id)).unwrap();
+    }
+    std::fs::write(copy.join("tags.toml"), "[tags]\n").unwrap();
+    let run = |source: bool| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_literarthur"));
+        cmd.arg("--root").arg(&copy).args(["figures", "prepare", KEY, "img-1.jpeg"]).env("COMPUTERNAME", MACHINE).env_remove("LITERARTHUR_SOURCE_DATA");
+        if source {
+            cmd.env("LITERARTHUR_SOURCE_DATA", &e.repo);
+        }
+        cmd.output().unwrap()
+    };
+    // alone, the copy has no PDF: the figure falls back to the low-resolution OCR image
+    let o = run(false);
+    let said = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    assert!(o.status.success() && said.contains("no PDF for Testauthor_2099") && said.contains("low resolution"), "{said}");
+    let _ = std::fs::remove_dir_all(working_dir(&copy));
+    let o = run(true);
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(!String::from_utf8_lossy(&o.stderr).contains("no PDF for"), "the source's PDF is found: {}", String::from_utf8_lossy(&o.stderr));
+    assert!(o.status.success() && out.contains("added 1 figure(s): img-1"), "{out}{}", String::from_utf8_lossy(&o.stderr));
+    // read only: nothing of the PDF or the OCR response was written into the copy
+    assert!(!dst.join("not_to_use").exists() && !dst.join("assets").join("ocr.json").exists());
+    let _ = std::fs::remove_dir_all(&e.base);
+}

@@ -186,8 +186,8 @@
     {:else if shown.action === 'batch'}
       {@const p = shown.preview as BatchPreview}
       <p>
-        Start queues and commits the selected tasks; the batch launcher then runs <span class="font-medium">every task queued at HEAD</span>,
-        on branch <code>{v(p.branch)}</code> from <code>{v(p.from)}</code> at <code>{v(p.head.slice(0, 10))}</code>, in this order:
+        Start queues the selected tasks in the Data root; the batch launcher then runs <span class="font-medium">every queued task</span>,
+        in a Staging copy of the Data root (batch <code>{v(p.date)}</code>), in this order:
       </p>
       <table class="mt-2 w-full text-left">
         <thead class="text-slate-500"><tr><th>Task</th><th>Paper</th><th>Now</th><th>Why it runs</th><th class="text-right">OCR pages</th></tr></thead>

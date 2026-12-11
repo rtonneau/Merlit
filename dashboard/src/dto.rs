@@ -93,9 +93,7 @@ pub struct IngestPreview {
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(tsify::Tsify))]
 pub struct BatchPreview {
-    pub branch: String,
-    pub from: String,
-    pub head: String,
+    pub date: String,
     pub ocr_cap: u32,
     pub ocr_pages: u64,
     pub ocr_pages_total: u64,
@@ -330,6 +328,13 @@ pub struct BatchLog {
     pub log: Option<LogTail>,
 }
 
+/// `POST /api/tasks/review/accept` and `/reject`: what `literarthur tasks accept|reject` prints.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct ReviewSettled {
+    pub message: String,
+}
+
 /// `POST /api/issues/<id>/ruling` and `/done`: the issue as written.
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(tsify::Tsify))]
@@ -437,6 +442,11 @@ mod typegen {
             <crate::tasks::Generated as Tsify>::DECL,
             <crate::tasks::BatchStarted as Tsify>::DECL,
             <crate::tasks::LogTail as Tsify>::DECL,
+            <crate::tasks::ReviewFile as Tsify>::DECL,
+            <crate::tasks::ReviewTask as Tsify>::DECL,
+            <crate::tasks::ReviewBatch as Tsify>::DECL,
+            <crate::tasks::BatchReview as Tsify>::DECL,
+            <crate::tasks::ReviewDiff as Tsify>::DECL,
             <crate::publish::Published as Tsify>::DECL,
             <crate::ingest::IngestStarted as Tsify>::DECL,
             <crate::settings::Viewer as Tsify>::DECL,
@@ -480,6 +490,7 @@ mod typegen {
             <super::SelectionSaved as Tsify>::DECL,
             <super::GeneratedTasks as Tsify>::DECL,
             <super::BatchLog as Tsify>::DECL,
+            <super::ReviewSettled as Tsify>::DECL,
             <super::IssueWritten as Tsify>::DECL,
             <super::SettingsView as Tsify>::DECL,
             <super::FieldProblems as Tsify>::DECL,

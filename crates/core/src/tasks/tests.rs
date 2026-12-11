@@ -86,7 +86,7 @@ fn agent_command_scopes_tools_and_web() {
 fn agent_command_isolation_flags() {
     let task = queued(0);
     let cmd = agent_command(&task, "claude", 1.5, "2000-01-01");
-    assert!(cmd.contains(&"--restricted".into())); // ignores settings files, confines file tools to the worktree
+    assert!(cmd.contains(&"--restricted".into())); // ignores settings files, confines file tools to the Staging copy
     assert_eq!(arg(&cmd, "--disallowedTools"), "Bash(git *)");
     assert_eq!(arg(&cmd, "--max-budget-usd"), "1.5");
     assert!(cmd.contains(&"--strict-mcp-config".into()) && cmd.contains(&"--no-session-persistence".into()));
@@ -233,38 +233,35 @@ fn short_hashes_and_names_are_tasks_pys() {
 #[test]
 fn plan_skips_invalid_files_and_what_passes_the_cap() {
     // test_ocr_cap_skips_tasks_that_would_pass_it: b (5 + 10 > 8) is skipped, c (5 + 3 <= 8) still fits
-    let p = plan(&[(true, 5), (true, 10), (false, 0), (true, 3)], 8);
+    let q = |valid, pages, pending: Option<&str>| Queued { valid, pages, pending: pending.map(str::to_string) };
+    let p = plan(&[q(true, 5, None), q(true, 10, None), q(false, 0, None), q(true, 3, None)], 8);
     assert_eq!(p, [None, Some(Skip::Cap { spent: 5, pages: 10, cap: 8 }), Some(Skip::Invalid), None]);
     assert_eq!(p[1].as_ref().unwrap().note(), "skipped: 5 + 10 OCR pages would pass the cap of 8");
     assert_eq!(Skip::Invalid.note(), "skipped: invalid task file (run literarthur check)");
+    // a task whose Change set waits is skipped without spending its pages: the next one still fits
+    let p = plan(&[q(true, 5, Some("2026-03-01")), q(true, 6, None), q(false, 0, Some("2026-03-01"))], 8);
+    assert_eq!(p, [Some(Skip::Pending { batch: "2026-03-01".into() }), None, Some(Skip::Invalid)]);
+    assert_eq!(p[0].as_ref().unwrap().note(), "skipped: its Change set of batch 2026-03-01 waits to be accepted or rejected");
 }
 
 #[test]
 fn report_and_progress_lines() {
     let rows = [
-        Row { name: "a".into(), paper: "P".into(), status: "done".into(), ocr_pages: 0, commit: "abc1234".into(), note: String::new() },
-        Row { name: "b".into(), paper: "P".into(), status: "queued".into(), ocr_pages: 4, commit: String::new(), note: "x | y\nz".into() },
+        Row { name: "a".into(), paper: "P".into(), status: "done".into(), ocr_pages: 0, files: Some(3), note: String::new() },
+        Row { name: "b".into(), paper: "P".into(), status: "queued".into(), ocr_pages: 4, files: None, note: "x | y\nz".into() },
+        Row { name: "c".into(), paper: "P".into(), status: "failed".into(), ocr_pages: 0, files: Some(1), note: "agent exited 1".into() },
     ];
     assert_eq!(
         report_text("2026-03-04", 3, 0, &rows),
-        "# Batch 2026-03-04\n\n- Branch: `batch/2026-03-04`\n- OCR pages: 0 spent, cap 3 (declared `ocr_pages`, not measured)\n\n\
-         | Task | Paper | Status | OCR pages (declared) | Commit | Note |\n|---|---|---|---|---|---|\n\
-         | a | P | done | 0 | abc1234 |  |\n| b | P | queued | 4 | - | x / y z |\n"
+        "# Batch 2026-03-04\n\n- OCR pages: 0 spent, cap 3 (declared `ocr_pages`, not measured)\n\
+         - Review: the Dashboard's Tasks view, or `literarthur tasks accept 2026-03-04 [TASK...]` / `literarthur tasks reject 2026-03-04 [TASK...]`\n\n\
+         | Task | Paper | Status | OCR pages (declared) | Files | Note |\n|---|---|---|---|---|---|\n\
+         | a | P | done | 0 | 3 |  |\n| b | P | queued | 4 | - | x / y z |\n| c | P | failed | 0 | 1 | agent exited 1 |\n"
     );
-    assert_eq!(progress_line(1, 2, &rows[0], Some("0m01s")), "[1/2] done    a (0m01s) abc1234");
-    assert_eq!(progress_line(2, 2, &rows[1], None), "[2/2] queued  b  x | y\nz");
-    assert_eq!(summary(&rows), "1 done, 1 queued");
-    assert_eq!(report_names("| Task | Paper |\n| a | P |\n| b.c-d | P |\n"), ["Task", "a", "b.c-d"]);
-}
-
-#[test]
-fn trailers_and_subjects() {
-    assert_eq!(trailer_task("task: a (done)\n\nTask: tasks/a.md\n").as_deref(), Some("a"));
-    assert_eq!(trailer_task("Task: tasks/sub/a.md\n"), None);
-    assert_eq!(subject_outcome("task: a (done)"), Some("done"));
-    assert_eq!(subject_outcome("task: a (failed)"), Some("failed"));
-    assert_eq!(subject_outcome("task:  (done)"), None);
-    assert_eq!(subject_outcome("report: batch 2026-03-04"), None);
+    assert_eq!(progress_line(1, 3, &rows[0], Some("0m01s")), "[1/3] done    a (0m01s) 3 files");
+    assert_eq!(progress_line(2, 3, &rows[1], None), "[2/3] queued  b  x | y\nz");
+    assert_eq!(progress_line(3, 3, &rows[2], None), "[3/3] failed  c 1 file agent exited 1");
+    assert_eq!(summary(&rows), "1 done, 1 failed, 1 queued");
 }
 
 #[test]

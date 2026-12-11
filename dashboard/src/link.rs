@@ -2209,6 +2209,11 @@ pub(crate) mod tests {
             row("PUT", "/api/tasks/selection", "/api/tasks/selection", Some(json!({ "tasks": [] })), Write(200)),
             row("POST", "/api/tasks/start", "/api/tasks/start", Some(json!({ "ocr_cap": 0 })), Closed(BATCH_REASON)),
             get("/api/tasks/log", "/api/tasks/log", Read(200)),
+            // the Batch review is the user's own: an agent neither reads nor settles Change sets
+            get("/api/tasks/review", "/api/tasks/review", Closed(NOT_OPEN_REASON)),
+            get("/api/tasks/review/file", "/api/tasks/review/file?date=2020-01-01&task=a&path=x", Closed(NOT_OPEN_REASON)),
+            row("POST", "/api/tasks/review/accept", "/api/tasks/review/accept", Some(json!({ "date": "2020-01-01" })), Closed(NOT_OPEN_REASON)),
+            row("POST", "/api/tasks/review/reject", "/api/tasks/review/reject", Some(json!({ "date": "2020-01-01" })), Closed(NOT_OPEN_REASON)),
             get("/api/publish", "/api/publish", Read(200)),
             row("POST", "/api/publish", "/api/publish", None, Closed(PUBLISH_REASON)),
             get("/api/ingest/scan", "/api/ingest/scan", Read(200)),

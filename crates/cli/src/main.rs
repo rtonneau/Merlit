@@ -296,21 +296,21 @@ enum TasksCommand {
         #[arg(long, value_name = "KEY")]
         paper: Vec<String>,
     },
-    /// Merge batch/<date>, or cherry-pick the named tasks, and mark them accepted
+    /// Copy the Change sets of batch <date> (or of the named tasks) into the Data root and mark the tasks accepted
     Accept {
         /// Batch date, YYYY-MM-DD
         date: String,
         /// Task names (default: the whole batch)
         tasks: Vec<String>,
     },
-    /// Mark the named tasks (default: every done one) of batch/<date> rejected
+    /// Drop the Change sets of batch <date> (or of the named tasks) and mark the tasks rejected
     Reject {
         /// Batch date, YYYY-MM-DD
         date: String,
         /// Task names (default: the whole batch)
         tasks: Vec<String>,
     },
-    /// Run the queued tasks in a batch worktree
+    /// Run the queued tasks in a Staging copy of the Data root; each task ends in a Change set to accept or reject
     Run {
         /// Most OCR pages this batch may spend
         #[arg(long, default_value_t = 0, allow_negative_numbers = true)]
@@ -349,7 +349,7 @@ fn run_tasks(root: &std::path::Path, action: &TasksCommand) -> u8 {
         TasksCommand::Generate { issues, issue } => tasks::generate::generate(root, *issues, issue.as_deref(), &mut system, out, &mut std::io::stderr().lock()),
         TasksCommand::Backfill { source, paper } => tasks::generate::backfill(root, source, paper, out).map_err(Refusal::from),
         TasksCommand::Accept { date, tasks: names } => tasks::accept::accept(root, date, names, &mut system, out),
-        TasksCommand::Reject { date, tasks: names } => tasks::accept::reject(root, date, names, &mut system, out),
+        TasksCommand::Reject { date, tasks: names } => tasks::accept::reject(root, date, names, out),
         TasksCommand::Run { ocr_cap, date, timeout, budget, .. } => {
             tasks::proc::install_interrupt_handler();
             // the log's first line names the runner, so a batch run by a stale install shows it

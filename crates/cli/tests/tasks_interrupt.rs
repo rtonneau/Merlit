@@ -39,7 +39,7 @@ fn run_agent_kills_the_tree_when_waiting_is_interrupted() {
         proc::set_interrupted(true);
     });
     let exe = PathBuf::from(env!("CARGO_BIN_EXE_literarthur"));
-    let result = proc::run_agent(&command, "Write a note.", &dir, 120, &dir.join("a.log"), &exe);
+    let result = proc::run_agent(&command, "Write a note.", &dir, &dir, 120, &dir.join("a.log"), &exe);
     ctrl_c.join().unwrap();
     proc::set_interrupted(false);
     assert_eq!(result, Err(Fault::Interrupted));

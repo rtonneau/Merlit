@@ -335,18 +335,29 @@ Selection in `dashboard/selection.json` of the state folder, and starts a batch 
 launcher: the Dashboard never runs a batch itself.
 
 Start refuses when nothing is selected, when the batch this server started last is still alive, when a
-selected task is `running` (in this checkout, or in a batch worktree `worktrees/batch-<date>/tasks/` of the state folder:
-the runner writes `running` only there), when a selected task file has staged changes, or when `batch/<today>`
-or its worktree already exists. Otherwise it sets `status: queued` in the selected files, commits those files only
-(`git commit -- <paths>`, so other changes in the tree stay out; a new task file is added first; git runs with
-`--literal-pathspecs`), spawns `literarthur tasks run --ocr-cap N --date <today>` detached with stdout
-and stderr appended to `dashboard/batch-<date>.log` of the state folder, and clears the Selection. If the commit fails (the
-pre-commit hook, say) the files are put back as they were, the Selection is kept and the git message is shown.
+selected task is `running` (in the Data root, or in a Staging copy `staging/<date>/tasks/` of the state folder:
+the runner writes `running` only there), or when the batch of today still exists (its Staging copy or its mirror `staging/<date>.base`, or Change
+sets not yet accepted or rejected). Otherwise it sets `status: queued` in the selected files of the Data root
+(nothing is committed: the Data root is not in git), spawns `literarthur tasks run --ocr-cap N --date <today>`
+detached with stdout and stderr appended to `dashboard/batch-<date>.log` of the state folder, and clears the
+Selection. If the launcher does not start, the files are put back as they were and the Selection is kept.
 `N` is the OCR page cap typed in the view (default 0: tasks that declare OCR pages are skipped by the launcher, no
 Mistral credits are spent).
 
+The batch runs in a **Staging copy** of the Data root in the state folder (every file but the PDFs and OCR
+responses of the papers, which its tools read from the Data root), and ends in one **Change set** per task under
+`batches/<date>/<task>/` of the state folder: a `manifest.json` and the `before/` and `after/` files of every
+changed, added or removed path. The Data root is not written while the batch runs. The **Batch review** of the
+Tasks view lists the Change sets with a per-file diff of each path and accepts or rejects them (all of a batch, or
+one task) with the CLI's own code (`literarthur tasks accept|reject`): accept copies a Change set into the Data
+root and refuses, naming the files, when one changed there since the batch started (INDEX.md, library.bib and the
+records database are regenerated, not compared); reject drops it. A Change set is deleted once accepted or
+rejected. The Change set of a task whose task file was settled elsewhere or is gone cannot be accepted: reject
+drops it and leaves the task file as it is. A task queued in the Data root whose Change set still waits is not
+run again by a later batch (the launcher skips it, and the preview says so).
+
 The batch keeps running if the server stops. On Windows the launcher gets no console of its own
-(`CREATE_NO_WINDOW`, so its git and claude children do not open windows), its own process group, and
+(`CREATE_NO_WINDOW`, so its claude children do not open windows), its own process group, and
 `CREATE_BREAKAWAY_FROM_JOB`, to leave the job object of `cargo run`, which kills its children when the server
 stops. If the job forbids breakaway the launcher still starts, Start returns a warning, and the batch will stop
 with the server: **start batches from the built binary** (`target/release/literarthur-dashboard`), not `cargo run`.
@@ -365,12 +376,19 @@ The server answers only requests whose `Host` is `127.0.0.1`, `localhost` or `[:
 `Origin`, when present, is `http://` plus one of those (403 otherwise): a web page cannot reach it through a
 DNS-rebinding name or a cross-site request.
 
-- `GET /api/tasks` (`tasks` with `batch_running`, `errors`, `selection`), `PUT /api/tasks/selection` with `{"tasks": [...]}`,
+- `GET /api/tasks` (`tasks` with `batch_running`, the dates of the batches whose Staging copy says the task is `running`,
+  `errors`, `selection`), `PUT /api/tasks/selection` with `{"tasks": [...]}`,
   `POST /api/tasks/start` with `{"ocr_cap": N}`, `GET /api/tasks/log` (the end of the newest batch log).
+- Batch review: `GET /api/tasks/review` (`{batches: [{date, tasks: [{task, status, note, paper, ocr_pages, files: [{path,
+  kind, generated, before_bytes, after_bytes}]}]}], errors}`), `GET /api/tasks/review/file?date=&task=&path=` (`{path, kind,
+  binary, before, after}`: the two sides as text, null for a side the file has not, `binary` for a file that is not
+  UTF-8 text or larger than 1 MB), `POST /api/tasks/review/accept` and `/reject` with `{"date": "YYYY-MM-DD", "tasks":
+  [...]}` (all of the batch's Change sets when `tasks` is empty or absent; `{"message": ...}`, 409 with the CLI's
+  refusal, naming the files). All four are closed to agents.
 - `POST /api/tasks/from-issues` (the **Tasks from decided issues** button) runs `literarthur tasks generate --issues`, the
   decided issues only, never ingest or fix tasks. It answers `{"results": [{name, outcome, reason?}]}` (outcome
   `created`, `exists`, `skipped` or `issue filed`) and adds each created or existing task to the Selection. It
-  commits nothing: Start does. A failing generator gives 500 with its output.
+  queues nothing: Start does. A failing generator gives 500 with its output.
 - `--generator "<program> [args]"` (default `literarthur tasks generate`) replaces that command, as
   `--launcher` does for the batch.
 - `--launcher "<program> [args]"` (default `literarthur tasks run`, run from the repository root,
@@ -454,7 +472,7 @@ changed. A view that holds unsaved input is not loaded again: the notice says it
 
 **Confirm requests.** One waits or runs at a time, and asking needs a target tab. That tab shows a panel with what will
 run: for Publish the branch, commit subject and files; for an Ingest run the PDFs and the budget; for a Batch every
-task the launcher would run (the Selection and the tasks already queued at HEAD) and the OCR page cap; for a tag or
+task the launcher would run (the Selection and the tasks already queued) and the OCR page cap; for a tag or
 author change the cards it changes; for a Ruling the issue and the agent's draft, which the user may edit; for Mark
 done the issue and its decision. Accepting runs the code of the Dashboard's own button, once. It takes a **mouse (or
 touch) click only**: Enter and Space do not accept and Escape does nothing, so a request cannot be accepted from the

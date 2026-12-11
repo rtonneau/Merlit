@@ -1,6 +1,8 @@
-//! `literarthur tasks`: tests/test_tasks.py ported one for one (ticket 24). Each test runs in a
-//! throwaway git repository holding the fixture base and two queued tasks (`a`, `b`); the agent is
-//! never a real `claude`: a [`Fake`] stands in for it (or a stub script, for the process tests).
+//! `literarthur tasks`: tests/test_tasks.py ported one for one (ticket 24), then moved off git: a
+//! batch runs in a Staging copy of the Data root and each task ends in a Change set, accepted or
+//! rejected without git (ADR 0017). Each test runs on a throwaway Data root holding the fixture
+//! base and two queued tasks (`a`, `b`); the agent is never a real `claude`: a [`Fake`] stands in
+//! for it (or a stub script, for the process tests).
 //!
 //! Python test → cargo test (same name without `test_`, unless named here; parametrised cases are
 //! looped in one test):
@@ -27,8 +29,9 @@
 //! check and regeneration (`a_panic_*`), the task whose status cannot be set
 //! (`a_task_whose_status_the_launcher_cannot_set_is_skipped`), out-of-range `--max-budget-usd` and
 //! `--timeout` (`a_budget_or_timeout_out_of_range_is_refused`), the build id
-//! (`the_version_names_the_build`), and accept refusing a batch with no report (in
-//! `a_batch_cut_short_before_its_report_is_read_from_its_tip`).
+//! (`the_version_names_the_build`), and the whole Staging copy and Change set side (ADR 0017): the
+//! Data root left byte-identical by a batch, the copy without PDFs and OCR responses, the
+//! environment of the agents, accept (with its conflict refusal) and reject.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -38,6 +41,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use literarthur_cli::issue::NewIssue;
+use literarthur_cli::tasks::changes::{self, ChangeSet};
 use literarthur_cli::tasks::{self, accept, generate, proc, run, Fault, Hooks, Refusal};
 use literarthur_core::check::Failure;
 use literarthur_core::frontmatter::{self, Value};
@@ -86,11 +90,23 @@ fn with_done(done: &str) -> String {
     task_text(0, "queued", "Write a note.", done)
 }
 
-/// `git -C root args`, which must succeed: its output, stripped.
+/// `git -C root args`, which must succeed: its output, stripped. Only the `check --new` tests use
+/// git (that check reads git revisions; it is replaced in a later ticket).
 fn g(root: &Path, args: &[&str]) -> String {
     let out = Command::new("git").arg("-C").arg(root).args(args).output().unwrap();
     assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// Make `root` a git repository holding what it holds now (for the `check --new` tests).
+fn git_init(root: &Path) {
+    write(root, ".gitattributes", "* text=auto eol=lf\n");
+    g(root, &["init", "-q", "-b", "main"]);
+    for (k, v) in [("user.name", "t"), ("user.email", "t@example.com"), ("core.autocrlf", "false")] {
+        g(root, &["config", k, v]);
+    }
+    g(root, &["add", "-A"]);
+    g(root, &["commit", "-q", "-m", "init"]);
 }
 
 fn copy_dir(from: &Path, to: &Path) {
@@ -143,7 +159,7 @@ impl Drop for Temp {
     }
 }
 
-/// A throwaway git repo holding the fixture base and two queued tasks (a, b).
+/// A throwaway Data root holding the fixture base and two queued tasks (a, b).
 struct Repo {
     _tmp: Temp,
     root: PathBuf,
@@ -151,7 +167,7 @@ struct Repo {
 
 impl Drop for Repo {
     fn drop(&mut self) {
-        // its batch worktrees live in the state folder, not under the temp dir
+        // its batches (Staging copies, Change sets) live in the state folder, not under the temp dir
         if let Ok(state) = literarthur_cli::dataroot::state_root(&self.root) {
             let _ = std::fs::remove_dir_all(state);
         }
@@ -178,24 +194,17 @@ fn repo() -> Repo {
     remove(&root.join("tasks").join("example_task.md"));
     write(&root, "tasks/a.md", &queued(0));
     write(&root, "tasks/b.md", &queued(0));
-    write(&root, ".gitignore", ".scratch/\n");
-    write(&root, ".gitattributes", "* text=auto eol=lf\n");
-    g(&root, &["init", "-q", "-b", "main"]);
-    for (k, v) in [("user.name", "t"), ("user.email", "t@example.com"), ("core.autocrlf", "false")] {
-        g(&root, &["config", k, v]);
-    }
-    g(&root, &["add", "-A"]);
-    g(&root, &["commit", "-q", "-m", "init"]);
     Repo { _tmp: tmp, root }
 }
 
-fn worktree(root: &Path) -> PathBuf {
-    run::worktree(root, DATE)
+/// The Staging copy of the batch of DATE (removed once the batch has ended).
+fn staging(root: &Path) -> PathBuf {
+    changes::staging_dir(root, DATE)
 }
 
-/// `literarthur check` errors, minus the fixture's synthetic ocr.json, which is only exempt under tests/fixture/.
+/// `literarthur check` errors of the base under `root`.
 fn base_errors(root: &Path) -> Vec<Failure> {
-    literarthur_cli::check::check(root).errors.into_iter().filter(|e| !e.message.contains("ocr.json tracked")).collect()
+    literarthur_cli::check::check(root).errors
 }
 
 fn base_messages(root: &Path) -> Vec<String> {
@@ -214,13 +223,47 @@ fn status_of(path: &Path) -> String {
     frontmatter::py_get(&fm_of(path), "status")
 }
 
+/// The status of a task in the Data root (or in a Staging copy).
 fn task_status(root: &Path, name: &str) -> String {
     status_of(&root.join("tasks").join(format!("{name}.md")))
 }
 
-/// Issue files of the worktree that the fixture does not have.
-fn new_issues(wt: &Path) -> Vec<PathBuf> {
-    let mut found: Vec<PathBuf> = std::fs::read_dir(wt.join("issues"))
+/// The Change sets of the batch of DATE still held, in the batch's order.
+fn sets(root: &Path) -> Vec<ChangeSet> {
+    changes::batch_sets(root, DATE).unwrap()
+}
+
+fn set_of(root: &Path, name: &str) -> ChangeSet {
+    sets(root).into_iter().find(|s| s.task == name).unwrap_or_else(|| panic!("no Change set of {name}: {:?}", sets(root).iter().map(|s| &s.task).collect::<Vec<_>>()))
+}
+
+/// The paths a Change set holds, sorted.
+fn paths(set: &ChangeSet) -> Vec<String> {
+    set.files.iter().map(|f| f.path.clone()).collect()
+}
+
+/// `path` of a Change set as the task left it.
+fn after_text(root: &Path, set: &ChangeSet, path: &str) -> String {
+    String::from_utf8(changes::read_side(root, set, path, true).unwrap().unwrap()).unwrap()
+}
+
+/// The issue files a Change set adds.
+fn issues_of(set: &ChangeSet) -> Vec<String> {
+    set.files.iter().filter(|f| f.path.starts_with("issues/") && f.kind == "added").map(|f| f.path.clone()).collect()
+}
+
+fn report_of(root: &Path) -> String {
+    read(&changes::report_path(root, DATE))
+}
+
+/// Every file of the Data root with its hash: what "left byte-identical" compares.
+fn data_of(root: &Path) -> BTreeMap<String, String> {
+    changes::snapshot(root).unwrap()
+}
+
+/// Issue files of the Data root that the fixture does not have.
+fn new_issues(root: &Path) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = std::fs::read_dir(root.join("issues"))
         .unwrap()
         .flatten()
         .map(|e| e.path())
@@ -231,14 +274,6 @@ fn new_issues(wt: &Path) -> Vec<PathBuf> {
         .collect();
     found.sort();
     found
-}
-
-fn commit_subjects(root: &Path) -> Vec<String> {
-    g(root, &["log", "--format=%s", &format!("main..batch/{DATE}")]).lines().map(str::to_string).collect()
-}
-
-fn report_of(wt: &Path) -> String {
-    read(&wt.join("tasks").join("reports").join(format!("{DATE}.md")))
 }
 
 fn edit_card(root: &Path, old: &str, new: &str) {
@@ -273,9 +308,8 @@ fn strs(v: &[&str]) -> Vec<String> {
 
 type AgentFn = Box<dyn FnMut(&Task, &Path) -> (i32, String)>;
 type CheckFn = Box<dyn FnMut(&Path) -> Result<Vec<Failure>, Fault>>;
-type ShellFn = Box<dyn FnMut(&str, &Path, u64) -> Result<(i32, String), Fault>>;
-type CommitFn = Box<dyn FnMut(&Path, &str, bool) -> Result<String, Fault>>;
-type RegenFn = Box<dyn FnMut(&Path) -> Result<(), Fault>>;
+type ShellFn = Box<dyn FnMut(&str, &Path, &Path, u64) -> Result<(i32, String), Fault>>;
+type RegenFn = Box<dyn FnMut(&Path) -> Result<Option<String>, Fault>>;
 
 /// The hooks of a batch with the agent replaced; the check is [`base_errors`] unless replaced.
 struct Fake {
@@ -283,14 +317,15 @@ struct Fake {
     agent: AgentFn,
     check: Option<CheckFn>,
     shell: Option<ShellFn>,
-    commit: Option<CommitFn>,
     regen: Option<RegenFn>,
     budgets: Vec<f64>,
+    /// The (cwd, source) of every agent call.
+    roots: Vec<(PathBuf, PathBuf)>,
 }
 
 impl Fake {
     fn new(agent: impl FnMut(&Task, &Path) -> (i32, String) + 'static) -> Fake {
-        Fake { exe: exe(), agent: Box::new(agent), check: None, shell: None, commit: None, regen: None, budgets: Vec::new() }
+        Fake { exe: exe(), agent: Box::new(agent), check: None, shell: None, regen: None, budgets: Vec::new(), roots: Vec::new() }
     }
 
     /// An agent that does nothing and succeeds.
@@ -304,33 +339,27 @@ impl Hooks for Fake {
         &self.exe
     }
 
-    fn run_agent(&mut self, task: &Task, cwd: &Path, _timeout: u64, _log: &Path, budget: f64, _day: &str) -> Result<(i32, String), Fault> {
+    fn run_agent(&mut self, task: &Task, cwd: &Path, source: &Path, _timeout: u64, _log: &Path, budget: f64, _day: &str) -> Result<(i32, String), Fault> {
         self.budgets.push(budget);
+        self.roots.push((cwd.to_path_buf(), source.to_path_buf()));
         Ok((self.agent)(task, cwd))
     }
 
-    fn check_errors(&mut self, root: &Path) -> Result<Vec<Failure>, Fault> {
+    fn check_errors(&mut self, root: &Path, source: Option<&Path>) -> Result<Vec<Failure>, Fault> {
         match &mut self.check {
             Some(f) => f(root),
-            None => Ok(base_errors(root)),
+            None => Ok(literarthur_cli::check::check_from(root, source).errors),
         }
     }
 
-    fn run_shell(&mut self, command: &str, cwd: &Path, timeout: u64) -> Result<(i32, String), Fault> {
+    fn run_shell(&mut self, command: &str, cwd: &Path, source: &Path, timeout: u64) -> Result<(i32, String), Fault> {
         match &mut self.shell {
-            Some(f) => f(command, cwd, timeout),
-            None => proc::run_shell(command, cwd, timeout, &self.exe),
+            Some(f) => f(command, cwd, source, timeout),
+            None => proc::run_shell(command, cwd, source, timeout, &self.exe),
         }
     }
 
-    fn commit_all(&mut self, wt: &Path, message: &str, verify: bool) -> Result<String, Fault> {
-        match &mut self.commit {
-            Some(f) => f(wt, message, verify),
-            None => run::default_commit_all(wt, message, verify),
-        }
-    }
-
-    fn regenerate(&mut self, root: &Path) -> Result<(), Fault> {
+    fn regenerate(&mut self, root: &Path) -> Result<Option<String>, Fault> {
         match &mut self.regen {
             Some(f) => f(root),
             None => run::default_regenerate(root),
@@ -396,7 +425,7 @@ fn cli(root: &Path, args: &[&str], hooks: &mut dyn Hooks) -> (u8, String, String
     let result: Result<u8, Refusal> = match args[0] {
         "list" => Ok(tasks::list(root, &mut out)),
         "accept" => accept::accept(root, &rest[0], &rest[1..], hooks, &mut out),
-        "reject" => accept::reject(root, &rest[0], &rest[1..], hooks, &mut out),
+        "reject" => accept::reject(root, &rest[0], &rest[1..], &mut out),
         "generate" => {
             let issues = rest.iter().any(|a| a == "--issues");
             let issue = rest.iter().position(|a| a == "--issue").map(|i| rest[i + 1].clone());
@@ -441,7 +470,7 @@ fn list_prints_status_paper_and_ocr_pages() {
 }
 
 #[test]
-fn run_one_commit_per_task_with_trailer_and_regenerated_files() {
+fn run_records_one_change_set_per_task_in_the_state_folder_and_leaves_the_data_root_alone() {
     let repo = repo();
     let calls: Calls = Rc::default();
     let seen = calls.clone();
@@ -452,29 +481,129 @@ fn run_one_commit_per_task_with_trailer_and_regenerated_files() {
         std::fs::write(&card, text.replacen("title:", &format!("title: Edited by {} ", task.name), 1)).unwrap();
         (0, "ok".into())
     });
-    let before = g(&repo, &["rev-parse", "HEAD"]);
+    let before = data_of(&repo);
     assert_eq!(run_at(&repo, &mut fake), 0);
-    let wt = worktree(&repo);
+    // the agents worked in the Staging copy, whose Data root is this one
     assert_eq!(names(&calls), ["a", "b"]);
-    assert!(calls.borrow().iter().all(|c| c.1 == wt));
+    assert!(calls.borrow().iter().all(|c| c.1 == staging(&repo)));
+    assert!(fake.roots.iter().all(|(cwd, source)| *cwd == staging(&repo) && source == &repo.root));
     assert_eq!(calls.borrow()[0].2, "Write a note.");
-    let log = g(&repo, &["log", "--format=%s%n%b%x00", &format!("main..batch/{DATE}")]);
-    let entries: Vec<&str> = log.split('\0').collect();
-    let subjects: Vec<&str> = entries.iter().map(|e| e.trim()).filter(|e| !e.is_empty()).map(|e| e.lines().next().unwrap()).collect();
-    assert_eq!(subjects, [format!("report: batch {DATE}"), "task: b (done)".into(), "task: a (done)".into()]);
-    assert!(entries[2].contains("Task: tasks/a.md") && entries[1].contains("Task: tasks/b.md"));
-    for name in ["a", "b"] {
-        assert_eq!(task_status(&wt, name), "done");
-    }
-    let files = g(&repo, &["show", "--name-only", "--format=", &format!("batch/{DATE}~1")]);
-    for f in ["tasks/b.md", "INDEX.md", "library.bib", CARD] {
-        assert!(files.lines().any(|l| l == f), "{f} not in {files}");
-    }
-    assert!(read(&wt.join("INDEX.md")).contains("Edited by b"));
-    assert_eq!(base_messages(&wt), Vec::<String>::new());
-    assert_eq!(g(&repo, &["rev-parse", "HEAD"]), before);
-    assert_eq!(g(&repo, &["status", "--porcelain"]), "");
+    // nothing of the Data root changed: no file, no status
+    assert_eq!(data_of(&repo), before);
     assert_eq!(task_status(&repo, "a"), "queued");
+    // the Change sets are in the state folder, with the batch's order
+    let held = sets(&repo);
+    assert_eq!(held.iter().map(|s| (s.task.as_str(), s.seq, s.status.as_str())).collect::<Vec<_>>(), [("a", 0, "done"), ("b", 1, "done")]);
+    assert!(changes::batch_dir(&repo, DATE).starts_with(literarthur_cli::dataroot::state_root(&repo).unwrap()));
+    assert!(!staging(&repo).exists(), "the copy is removed once the batch has ended");
+    let (a, b) = (set_of(&repo, "a"), set_of(&repo, "b"));
+    assert_eq!(paths(&a), ["INDEX.md", "library.bib", CARD]);
+    assert_eq!(paths(&b), ["INDEX.md", "library.bib", CARD]);
+    assert!(a.files.iter().all(|f| f.kind == "changed") && a.files.iter().filter(|f| f.generated).count() == 2);
+    // before and after, with hashes: b starts from what a left
+    let card = |s: &ChangeSet| s.files.iter().find(|f| f.path == CARD).unwrap().clone();
+    assert_eq!(card(&a).before_hash, data_of(&repo).get(CARD).cloned());
+    assert_eq!(card(&b).before_hash, card(&a).after_hash);
+    assert!(after_text(&repo, &b, "INDEX.md").contains("Edited by b"));
+    assert_eq!(String::from_utf8(changes::read_side(&repo, &b, CARD, false).unwrap().unwrap()).unwrap(), after_text(&repo, &a, CARD));
+    assert!(changes::read_side(&repo, &b, "notes/b.md", true).is_err(), "a path outside the Change set is not readable");
+    assert_eq!(base_messages(&repo), Vec::<String>::new());
+}
+
+#[test]
+fn the_staging_copy_leaves_out_pdfs_and_ocr_responses_and_nothing_else() {
+    let repo = repo();
+    write(&repo, &format!("{GEN_PAPER}/not_to_use/{PAPER}.pdf"), "%PDF-1.4 fake");
+    write(&repo, "papers/loose.pdf", "%PDF-1.4 loose"); // a loose PDF is an ordinary file
+    std::fs::create_dir_all(repo.join("notes/empty-folder")).unwrap(); // so is an empty folder
+    let seen: Rc<RefCell<Vec<[bool; 5]>>> = Rc::default();
+    let s = seen.clone();
+    let mut fake = Fake::new(move |_, cwd| {
+        let p = cwd.join(GEN_PAPER);
+        s.borrow_mut().push([p.join("assets/ocr.json").exists(), p.join(format!("not_to_use/{PAPER}.pdf")).exists(), p.join("card.md").exists(), cwd.join("papers/loose.pdf").exists(), cwd.join("notes/empty-folder").is_dir()]);
+        (0, "ok".into())
+    });
+    let before = data_of(&repo);
+    assert_eq!(run_at(&repo, &mut fake), 0);
+    assert_eq!(*seen.borrow(), [[false, false, true, true, true], [false, false, true, true, true]]);
+    assert_eq!(data_of(&repo), before);
+    // a task that changes nothing has an empty Change set, and the left-out files are not removals
+    assert_eq!(sets(&repo).iter().map(|s| s.files.len()).collect::<Vec<_>>(), [0, 0]);
+    assert!(excluded_cases().iter().all(|(rel, out)| changes::excluded(rel) == *out));
+}
+
+fn excluded_cases() -> Vec<(&'static str, bool)> {
+    vec![
+        ("papers/p/not_to_use/x.pdf", true),
+        ("papers/p/not_to_use/x.si.pdf", true),
+        ("papers/p/assets/ocr.json", true),
+        ("papers/p/assets/ocr.si.json", true),
+        ("papers/p/assets/img-1.jpeg", false),
+        ("papers/p/card.md", false),
+        ("papers/loose.pdf", false),
+        ("papers/p/not_to_use/notes.md", false),
+        ("papers/p/assets/sub/ocr.json", false),
+        ("notes/ocr.json", false),
+    ]
+}
+
+#[test]
+fn the_agents_run_on_the_staging_copy_with_the_source_in_the_environment() {
+    let repo = repo();
+    let tmp = Temp::new("env");
+    let out = tmp.0.join("env.txt");
+    let shown = out.to_string_lossy().into_owned();
+    // `cmd` expands %VAR% when the line runs, `sh` $VAR; the working directory is `%CD%` / `pwd`
+    let claude = stub(
+        &tmp.0,
+        "claude",
+        &[
+            "@echo off",
+            &format!("echo D=%LITERARTHUR_DATA% >> \"{shown}\""),
+            &format!("echo S=%LITERARTHUR_SOURCE_DATA% >> \"{shown}\""),
+            &format!("echo C=%CD% >> \"{shown}\""),
+            "exit /b 0",
+        ],
+        &["#!/bin/sh", &format!("echo D=$LITERARTHUR_DATA >> '{shown}'"), &format!("echo S=$LITERARTHUR_SOURCE_DATA >> '{shown}'"), &format!("echo C=$(pwd) >> '{shown}'"), "exit 0"],
+    );
+    remove(&repo.join("tasks/b.md"));
+    let o = Command::new(exe()).arg("--root").arg(&*repo).args(["tasks", "run", "--date", DATE, "--claude"]).arg(&claude).output().unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    let text = read(&out);
+    let value = |key: &str| text.lines().find_map(|l| l.trim().strip_prefix(key)).unwrap_or_else(|| panic!("{key} in {text}")).trim().replace('\\', "/").to_lowercase();
+    let norm = |p: &Path| p.to_string_lossy().replace('\\', "/").to_lowercase();
+    // the Staging copy is gone by now: its path is all there is to compare
+    assert_eq!(value("D="), norm(&staging(&repo)));
+    assert_eq!(value("C="), value("D="));
+    assert_eq!(value("S="), norm(&repo.root));
+    assert_eq!(task_status(&repo, "a"), "queued");
+}
+
+#[test]
+fn a_done_command_that_builds_the_index_changes_only_the_staging_copy() {
+    let repo = repo();
+    remove(&repo.join("tasks/b.md"));
+    // `build index` takes its Data root from the environment, as every `done` command does: were it the
+    // Data root of the user, this stale INDEX.md would be rewritten
+    write(&repo, "tasks/a.md", &with_done("literarthur build index"));
+    write(&repo, "INDEX.md", &(read(&repo.join("INDEX.md")) + "\nstale row, only in the Data root\n"));
+    let before = data_of(&repo);
+    let edited = Rc::new(RefCell::new(false));
+    let seen = edited.clone();
+    let mut fake = Fake::new(move |_, cwd| {
+        edit_card(cwd, "title: \"A synthetic", "title: \"Edited synthetic");
+        *seen.borrow_mut() = true;
+        (0, "ok".into())
+    });
+    // the baseline check sees the stale INDEX.md of the copy; the regeneration repairs it before the guardrail
+    assert_eq!(run_at(&repo, &mut fake), 0);
+    assert!(*edited.borrow());
+    assert_eq!(data_of(&repo), before, "the Data root is byte-identical");
+    let set = set_of(&repo, "a");
+    assert_eq!((set.status.as_str(), set.note.as_str()), ("done", ""), "{}", report_of(&repo));
+    assert!(paths(&set).contains(&CARD.to_string()) && paths(&set).contains(&"INDEX.md".to_string()));
+    let index = after_text(&repo, &set, "INDEX.md");
+    assert!(index.contains("Edited synthetic") && !index.contains("stale row"));
 }
 
 #[test]
@@ -496,14 +625,12 @@ fn ocr_cap_skips_tasks_that_would_pass_it() {
     for (name, pages) in [("a", 5), ("b", 10), ("c", 3)] {
         write(&repo, &format!("tasks/{name}.md"), &queued(pages));
     }
-    g(&repo, &["add", "-A"]);
-    g(&repo, &["commit", "-q", "-m", "ocr tasks"]);
     let (mut fake, calls) = agent();
     assert_eq!(run_batch(&repo, &options(8, DATE), &mut fake).0, 0);
-    let wt = worktree(&repo);
     assert_eq!(names(&calls), ["a", "c"]); // b (5 + 10 > 8) is skipped, c (5 + 3 <= 8) still fits
-    assert_eq!(["a", "b", "c"].map(|n| task_status(&wt, n)), ["done", "queued", "done"]);
-    let report = report_of(&wt);
+    assert_eq!(sets(&repo).iter().map(|s| s.task.as_str()).collect::<Vec<_>>(), ["a", "c"]);
+    assert_eq!(["a", "b", "c"].map(|n| task_status(&repo, n)), ["queued", "queued", "queued"]);
+    let report = report_of(&repo);
     assert!(report.contains("OCR pages: 8 spent, cap 8"));
     assert!(report.contains("| b | ") && report.contains("skipped: 5 + 10 OCR pages would pass the cap of 8"));
 }
@@ -512,27 +639,23 @@ fn ocr_cap_skips_tasks_that_would_pass_it() {
 fn default_cap_is_zero() {
     let repo = repo();
     write(&repo, "tasks/a.md", &queued(1));
-    g(&repo, &["commit", "-qam", "a needs ocr"]);
     let (mut fake, calls) = agent();
     run_batch(&repo, &run::Options { date: Some(DATE.into()), ..run::Options::default() }, &mut fake);
     assert_eq!(names(&calls), ["b"]);
 }
 
 #[test]
-fn report_lists_status_ocr_pages_and_commit() {
+fn report_lists_status_ocr_pages_and_files() {
     let repo = repo();
     write(&repo, "tasks/b.md", &queued(4));
-    g(&repo, &["commit", "-qam", "b needs ocr"]);
     let (mut fake, _) = agent();
     run_batch(&repo, &options(3, DATE), &mut fake);
-    let wt = worktree(&repo);
-    let report = report_of(&wt);
-    let sha = g(&repo, &["log", "--format=%h", "--grep=^task: a", &format!("batch/{DATE}")]);
+    let report = report_of(&repo);
     assert!(report.starts_with(&format!("# Batch {DATE}\n")));
-    assert!(report.contains(&format!("| a | {PAPER} | done | 0 | {sha} |")), "{report}");
+    assert!(report.contains(&format!("| a | {PAPER} | done | 0 | 1 |")), "{report}"); // notes/a.md
     assert!(report.contains(&format!("| b | {PAPER} | queued | 4 | - | skipped:")));
+    assert!(report.contains(&format!("literarthur tasks accept {DATE}")));
     assert!(!report.contains('\r'));
-    assert_eq!(g(&repo, &["log", "-1", "--format=%s", &format!("batch/{DATE}")]), format!("report: batch {DATE}"));
 }
 
 #[test]
@@ -547,40 +670,19 @@ fn failed_agent_leaves_no_edits_and_marks_failed() {
         }
     });
     assert_eq!(run_at(&repo, &mut fake), 0);
-    let wt = worktree(&repo);
-    assert_eq!(task_status(&wt, "a"), "failed");
-    assert_eq!(task_status(&wt, "b"), "done");
-    assert!(!wt.join("notes/a.md").exists() && wt.join("notes/b.md").exists());
-    assert!(g(&repo, &["log", "--format=%B", "--grep=^task: a", &format!("batch/{DATE}")]).contains("Task: tasks/a.md"));
-    let report = report_of(&wt);
+    let (a, b) = (set_of(&repo, "a"), set_of(&repo, "b"));
+    assert_eq!((a.status.as_str(), b.status.as_str()), ("failed", "done"));
+    assert_eq!(a.files.len(), 0, "{:?}", paths(&a)); // no issue for an agent that failed on its own
+    assert_eq!(paths(&b), ["notes/b.md"]);
+    let report = report_of(&repo);
     assert!(report.contains("| failed |") && report.contains("agent exited 1: it broke"));
-    assert_eq!(base_messages(&wt), Vec::<String>::new());
-}
-
-#[test]
-fn commit_failure_discards_the_task() {
-    let repo = repo();
-    let (mut fake, _) = agent();
-    fake.commit = Some(Box::new(|wt, message, verify| {
-        if message.starts_with("task: a (done)") {
-            Err(Fault::runtime("hook said no"))
-        } else {
-            run::default_commit_all(wt, message, verify)
-        }
-    }));
-    run_at(&repo, &mut fake);
-    let wt = worktree(&repo);
-    assert_eq!(task_status(&wt, "a"), "failed");
-    assert!(!wt.join("notes/a.md").exists());
-    assert_eq!(task_status(&wt, "b"), "done");
-    assert!(report_of(&wt).contains("RuntimeError: hook said no"));
+    assert_eq!(a.note, "agent exited 1: it broke");
 }
 
 #[test]
 fn non_queued_tasks_are_left_alone() {
     let repo = repo();
     write(&repo, "tasks/a.md", &with_status("accepted"));
-    g(&repo, &["commit", "-qam", "a accepted"]);
     let (mut fake, calls) = agent();
     run_at(&repo, &mut fake);
     assert_eq!(names(&calls), ["b"]);
@@ -590,11 +692,10 @@ fn non_queued_tasks_are_left_alone() {
 fn invalid_queued_task_is_skipped() {
     let repo = repo();
     write(&repo, "tasks/a.md", &queued(0).replace("allowed: [", "x: ["));
-    g(&repo, &["commit", "-qam", "a is broken"]);
     let (mut fake, calls) = agent();
     run_at(&repo, &mut fake);
     assert_eq!(names(&calls), ["b"]);
-    assert!(report_of(&worktree(&repo)).contains("skipped: invalid task file"));
+    assert!(report_of(&repo).contains("skipped: invalid task file"));
 }
 
 #[test]
@@ -605,16 +706,25 @@ fn a_task_whose_status_the_launcher_cannot_set_is_skipped() {
     write(&repo, "tasks/a.md", &queued(0).replace('\n', "\r"));
     write(&repo, "tasks/b.md", &queued(0).replacen("paper:", "status: queued\npaper:", 1));
     write(&repo, "tasks/c.md", &queued(0));
-    g(&repo, &["add", "-A"]);
-    g(&repo, &["commit", "-qm", "a and b cannot be rewritten"]);
     let (mut fake, calls) = agent();
     assert_eq!(run_at(&repo, &mut fake), 0);
     assert_eq!(names(&calls), ["c"]);
-    let report = report_of(&worktree(&repo));
+    let report = report_of(&repo);
     for name in ["a", "b"] {
         let row = report.lines().find(|l| l.contains(&format!("| {name} |"))).unwrap_or_else(|| panic!("{report}"));
         assert!(row.contains("skipped: invalid task file") && row.contains("the launcher"), "{row}");
     }
+}
+
+#[test]
+fn queued_tasks_are_read_from_the_data_root_with_no_commit() {
+    // Start marks tasks `queued` in the Data root itself: there is no commit for the batch to read
+    let repo = repo();
+    write(&repo, "tasks/a.md", &with_status("done"));
+    let (mut fake, calls) = agent();
+    assert_eq!(run_at(&repo, &mut fake), 0);
+    assert_eq!(names(&calls), ["b"]);
+    assert!(!repo.join(".git").exists());
 }
 
 #[test]
@@ -623,34 +733,123 @@ fn no_queued_tasks_makes_no_batch() {
     for n in ["a", "b"] {
         write(&repo, &format!("tasks/{n}.md"), &with_status("done"));
     }
-    g(&repo, &["commit", "-qam", "all done"]);
     let (mut fake, calls) = agent();
     let (rc, out) = run_batch(&repo, &options(0, DATE), &mut fake);
     assert_eq!(rc, 0);
     assert!(out.contains("no queued tasks"));
-    assert!(!worktree(&repo).exists() && g(&repo, &["branch", "--list", &format!("batch/{DATE}")]).is_empty());
+    assert!(!staging(&repo).exists() && !changes::batch_dir(&repo, DATE).exists());
     assert!(calls.borrow().is_empty());
 }
 
 #[test]
-fn existing_batch_branch_is_refused() {
+fn a_batch_that_still_holds_change_sets_is_refused_a_second_time() {
     let repo = repo();
     let (mut fake, calls) = agent();
     assert_eq!(run_at(&repo, &mut fake), 0);
     calls.borrow_mut().clear();
     let (rc, out) = run_batch(&repo, &options(0, DATE), &mut fake);
     assert_eq!(rc, 1);
-    assert!(out.starts_with(&format!("error: batch/{DATE} or {} already exists", worktree(&repo).display())), "{out}");
+    assert!(out.starts_with(&format!("error: batch {DATE} already exists ({}", changes::batch_dir(&repo, DATE).display())), "{out}");
     assert!(calls.borrow().is_empty());
+    // once its Change sets are accepted or rejected the batch is over
+    assert_eq!(cli0(&repo, &["reject", DATE]).0, 0);
+    write(&repo, "tasks/a.md", &queued(0));
+    assert_eq!(run_at(&repo, &mut fake), 0);
+    assert_eq!(names(&calls), ["a"]);
 }
 
 #[test]
-fn the_worktree_is_in_the_state_folder_so_no_gitignore_is_needed() {
+fn a_staging_copy_left_by_a_dead_run_refuses_the_batch() {
     let repo = repo();
-    write(&repo, ".gitignore", "");
+    std::fs::create_dir_all(staging(&repo)).unwrap();
+    let (mut fake, calls) = agent();
+    let (rc, out) = run_batch(&repo, &options(0, DATE), &mut fake);
+    assert_eq!(rc, 1);
+    assert!(out.contains("already exists") && calls.borrow().is_empty(), "{out}");
+}
+
+#[test]
+fn a_mirror_left_by_a_dead_run_refuses_the_batch_and_the_data_root_stays_as_it_was() {
+    // a killed run leaves `<date>.base`: a same-date batch that reused it would find files the Data
+    // root never had or no longer has, and see them as removed (an accept could then delete them)
+    let repo = repo();
+    let mirror = changes::base_dir(&repo, DATE);
+    write(&mirror, "papers/2000_Old_paper/not_to_use/old.pdf", "stale\n");
+    write(&mirror, "stale-only-in-the-mirror.md", "x\n");
+    let before = data_of(&repo);
+    let (mut fake, calls) = agent();
+    let (rc, out) = run_batch(&repo, &options(0, DATE), &mut fake);
+    assert_eq!(rc, 1);
+    // it names the folders, the mirror's among them
+    assert!(out.starts_with(&format!("error: batch {DATE} already exists (")) && out.contains(&mirror.display().to_string()) && out.contains(&staging(&repo).display().to_string()), "{out}");
+    assert!(calls.borrow().is_empty() && changes::batch_exists(&repo, DATE));
+    assert_eq!(data_of(&repo), before);
+    assert!(mirror.join("stale-only-in-the-mirror.md").is_file(), "the refusal leaves the leftover for the user to remove");
+    assert!(sets(&repo).is_empty());
+    // once the folder is removed the batch runs, and no stale file is in its Change sets
+    remove(&mirror);
+    assert_eq!(run_at(&repo, &mut fake), 0);
+    assert!(sets(&repo).iter().all(|s| s.files.iter().all(|f| f.kind != "removed")), "{:?}", sets(&repo));
+    assert_eq!(data_of(&repo), before);
+}
+
+#[test]
+fn the_state_folder_the_staging_copy_made_goes_with_it() {
+    // the copy is a Data root to the tools that run in it: their caches and Working projects are in a state folder of their own
+    let repo = repo();
+    remove(&repo.join("tasks/b.md"));
+    let made: Rc<RefCell<Option<PathBuf>>> = Rc::default();
+    let seen = made.clone();
+    let mut fake = Fake::new(move |_, cwd| {
+        let probe = literarthur_cli::dataroot::state_path(cwd, "cache/probe.txt");
+        std::fs::create_dir_all(probe.parent().unwrap()).unwrap();
+        std::fs::write(&probe, "x").unwrap();
+        *seen.borrow_mut() = Some(literarthur_cli::dataroot::state_root(cwd).unwrap());
+        (0, "ok".into())
+    });
+    assert_eq!(run_at(&repo, &mut fake), 0);
+    let state = made.borrow().clone().unwrap();
+    assert!(!state.exists(), "{}", state.display());
+    assert!(!staging(&repo).exists());
+}
+
+#[test]
+fn a_queued_task_whose_change_set_waits_is_not_run_again() {
+    let repo = repo();
+    let (mut fake, calls) = agent();
+    assert_eq!(run_at(&repo, &mut fake), 0);
+    assert_eq!(names(&calls), ["a", "b"]);
+    calls.borrow_mut().clear();
+    // a and b are still queued in the Data root, their Change sets of DATE wait; c is new and declares 3 pages
+    write(&repo, "tasks/c.md", &queued(3));
+    let second = "2026-03-05";
+    let (rc, out) = run_batch(&repo, &options(3, second), &mut fake);
+    assert_eq!(rc, 0, "{out}");
+    assert_eq!(names(&calls), ["c"], "a and b are not run, and not paid for, twice");
+    let report = read(&changes::report_path(&repo, second));
+    for name in ["a", "b"] {
+        let row = report.lines().find(|l| l.starts_with(&format!("| {name} |"))).unwrap_or_else(|| panic!("{report}"));
+        assert!(row.contains("| queued |") && row.contains(&format!("skipped: its Change set of batch {DATE} waits to be accepted or rejected")), "{row}");
+    }
+    assert!(report.contains(&format!("| c | {PAPER} | done | 3 |")), "{report}");
+    // a and b keep their one Change set each, in the first batch
+    assert_eq!(sets(&repo).iter().map(|s| s.task.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+    // once one is rejected it is settled, not queued, and nothing waits for it
+    assert_eq!(cli0(&repo, &["reject", DATE, "a"]).0, 0);
+    assert_eq!(changes::pending_batch(&repo, "a"), None);
+    assert_eq!(changes::pending_batch(&repo, "b").as_deref(), Some(DATE));
+}
+
+#[test]
+fn the_staging_copy_and_the_change_sets_are_in_the_state_folder_not_the_data_root() {
+    let repo = repo();
+    let files_before = data_of(&repo);
     let (mut fake, _calls) = agent();
     assert_eq!(run_at(&repo, &mut fake), 0);
-    assert!(worktree(&repo).is_dir() && !worktree(&repo).starts_with(&repo.root) && !repo.join(".scratch").exists());
+    let state = literarthur_cli::dataroot::state_root(&repo).unwrap();
+    assert!(changes::batch_dir(&repo, DATE).starts_with(&state) && changes::logs_dir(&repo, DATE).starts_with(&state));
+    assert!(changes::logs_dir(&repo, DATE).is_dir() && !repo.join(".scratch").exists());
+    assert_eq!(data_of(&repo), files_before);
 }
 
 #[test]
@@ -684,7 +883,7 @@ fn a_missing_literarthur_is_refused_before_the_batch() {
     let (rc, out) = run_batch(&repo, &options(0, DATE), &mut fake);
     assert_eq!(rc, 1);
     assert!(out.contains("cannot run the checks a batch needs") && out.contains("install.ps1"), "{out}");
-    assert!(calls.borrow().is_empty() && !worktree(&repo).exists());
+    assert!(calls.borrow().is_empty() && !staging(&repo).exists());
 }
 
 // ---- the agent process (stub scripts, never a real claude) ---------------------------------
@@ -725,7 +924,7 @@ fn run_agent_passes_body_on_stdin_and_logs_to_a_file() {
     let task = first_task(&repo);
     let command = agent_cmd(&task, &claude, 3.0);
     assert_eq!(command[command.iter().position(|c| c == "--max-budget-usd").unwrap() + 1], "3");
-    let (rc, out) = proc::run_agent(&command, &task.body, &tmp.0, 60, &log, &exe()).unwrap();
+    let (rc, out) = proc::run_agent(&command, &task.body, &tmp.0, &repo, 60, &log, &exe()).unwrap();
     assert_eq!(rc, 3);
     assert!(out.contains("Write a note.") && out.contains("agent said hi"), "{out:?}");
     assert_eq!(read(&log), out); // stdout and stderr go straight to the log
@@ -738,7 +937,7 @@ fn run_agent_runs_a_cmd_shim_in_its_own_group() {
     let tmp = Temp::new("group");
     let claude = stub(&tmp.0, "claude", &["@echo off", "echo started", "exit /b 0"], &["#!/bin/sh", "echo started", "exit 0"]);
     let task = first_task(&repo);
-    let (rc, out) = proc::run_agent(&agent_cmd(&task, &claude, 2.0), &task.body, &tmp.0, 60, &tmp.0.join("a.log"), &exe()).unwrap();
+    let (rc, out) = proc::run_agent(&agent_cmd(&task, &claude, 2.0), &task.body, &tmp.0, &repo, 60, &tmp.0.join("a.log"), &exe()).unwrap();
     assert_eq!((rc, out.trim()), (0, "started"));
 }
 
@@ -750,7 +949,7 @@ fn run_agent_timeout_kills_the_process_tree() {
     let task = first_task(&repo);
     let log = tmp.0.join("a.log");
     let started = std::time::Instant::now();
-    let (rc, out) = proc::run_agent(&agent_cmd(&task, &claude, 2.0), &task.body, &tmp.0, 1, &log, &exe()).unwrap();
+    let (rc, out) = proc::run_agent(&agent_cmd(&task, &claude, 2.0), &task.body, &tmp.0, &repo, 1, &log, &exe()).unwrap();
     assert!(rc == 124 && out.contains("timed out after 1 s"), "{rc} {out:?}");
     assert!(read(&log).contains("timed out after 1 s"));
     assert!(started.elapsed().as_secs() < 30); // the sleeping grandchild did not hold the wait
@@ -763,7 +962,7 @@ fn run_agent_without_claude_reports_instead_of_raising() {
     let task = first_task(&repo);
     let mut command = agent_cmd(&task, Path::new("x"), 2.0);
     command[0] = "no-such-claude-for-literarthur-tests".into();
-    let (rc, out) = proc::run_agent(&command, &task.body, &tmp.0, 60, &tmp.0.join("a.log"), &exe()).unwrap();
+    let (rc, out) = proc::run_agent(&command, &task.body, &tmp.0, &repo, 60, &tmp.0.join("a.log"), &exe()).unwrap();
     assert!(rc == 127 && out.contains("not found"));
 }
 
@@ -774,55 +973,29 @@ fn run_agent_start_failure_reports_instead_of_raising() {
     let bad = tmp.0.join("claude.exe");
     std::fs::write(&bad, "not a program").unwrap(); // on PATH as a file, but it cannot start
     let task = first_task(&repo);
-    let (rc, out) = proc::run_agent(&agent_cmd(&task, &bad, 2.0), &task.body, &tmp.0, 60, &tmp.0.join("a.log"), &exe()).unwrap();
+    let (rc, out) = proc::run_agent(&agent_cmd(&task, &bad, 2.0), &task.body, &tmp.0, &repo, 60, &tmp.0.join("a.log"), &exe()).unwrap();
     assert!(rc == 126 && out.starts_with("could not start claude: "), "{rc} {out:?}");
 }
 
 #[test]
-fn run_agent_sets_pythondontwritebytecode() {
+fn run_agent_sets_the_batch_environment() {
     let repo = repo();
     let tmp = Temp::new("env");
+    let staging_copy = tmp.0.join("copy");
+    std::fs::create_dir_all(&staging_copy).unwrap();
     let claude = stub(
         &tmp.0,
         "claude",
-        &["@echo off", "echo B=%PYTHONDONTWRITEBYTECODE%", "echo L=%LITERARTHUR_BIN%"],
-        &["#!/bin/sh", "echo B=$PYTHONDONTWRITEBYTECODE", "echo L=$LITERARTHUR_BIN"],
+        &["@echo off", "echo B=%PYTHONDONTWRITEBYTECODE%", "echo L=%LITERARTHUR_BIN%", "echo D=%LITERARTHUR_DATA%", "echo S=%LITERARTHUR_SOURCE_DATA%"],
+        &["#!/bin/sh", "echo B=$PYTHONDONTWRITEBYTECODE", "echo L=$LITERARTHUR_BIN", "echo D=$LITERARTHUR_DATA", "echo S=$LITERARTHUR_SOURCE_DATA"],
     );
     let task = first_task(&repo);
-    let (_, out) = proc::run_agent(&agent_cmd(&task, &claude, 2.0), &task.body, &tmp.0, 60, &tmp.0.join("a.log"), &exe()).unwrap();
+    let (_, out) = proc::run_agent(&agent_cmd(&task, &claude, 2.0), &task.body, &staging_copy, &repo, 60, &tmp.0.join("a.log"), &exe()).unwrap();
     assert!(out.contains("B=1"), "{out:?}");
-    let shown = out.lines().find_map(|l| l.trim().strip_prefix("L=")).unwrap().to_string();
-    assert_eq!(std::fs::canonicalize(shown).unwrap(), std::fs::canonicalize(exe()).unwrap()); // the batch's own binary
-}
-
-#[test]
-fn queued_check_reads_committed_head() {
-    let repo = repo();
-    for n in ["a", "b"] {
-        let p = repo.join("tasks").join(format!("{n}.md"));
-        std::fs::write(&p, read(&p).replace("status: queued", "status: done")).unwrap();
-    }
-    g(&repo, &["commit", "-qam", "all done"]);
-    for n in ["a", "b"] {
-        // queued only in the working tree, never committed: no batch
-        write(&repo, &format!("tasks/{n}.md"), &queued(0));
-    }
-    let (mut fake, calls) = agent();
-    let (rc, out) = run_batch(&repo, &options(0, DATE), &mut fake);
-    assert_eq!(rc, 0);
-    assert!(out.contains("no queued tasks") && calls.borrow().is_empty());
-    assert_eq!(g(&repo, &["branch", "--list", &format!("batch/{DATE}")]), "");
-}
-
-#[test]
-fn queued_at_head_runs_even_if_working_tree_says_done() {
-    let repo = repo();
-    for n in ["a", "b"] {
-        write(&repo, &format!("tasks/{n}.md"), &with_status("done")); // uncommitted edit
-    }
-    let (mut fake, calls) = agent();
-    assert_eq!(run_at(&repo, &mut fake), 0);
-    assert_eq!(names(&calls), ["a", "b"]);
+    let shown = |key: &str| out.lines().find_map(|l| l.trim().strip_prefix(key)).unwrap().to_string();
+    assert_eq!(std::fs::canonicalize(shown("L=")).unwrap(), std::fs::canonicalize(exe()).unwrap()); // the batch's own binary
+    assert_eq!(std::fs::canonicalize(shown("D=")).unwrap(), std::fs::canonicalize(&staging_copy).unwrap()); // its Data root: the Staging copy
+    assert_eq!(std::fs::canonicalize(shown("S=")).unwrap(), std::fs::canonicalize(&*repo).unwrap()); // where the left-out files are read
 }
 
 #[test]
@@ -832,7 +1005,9 @@ fn budget_is_passed_to_the_agent() {
     let o = run::Options { budget: 0.5, ..options(0, DATE) };
     run_batch(&repo, &o, &mut fake);
     assert_eq!(fake.budgets, [0.5, 0.5]);
-    // through the command, with a stub agent that records its arguments
+    // through the command, with a stub agent that records its arguments (on another base: this one's
+    // tasks have Change sets waiting, so a second batch would skip them)
+    let repo = self::repo();
     let tmp = Temp::new("budget");
     let args = tmp.0.join("args.txt");
     let shown = args.to_string_lossy().into_owned();
@@ -865,7 +1040,7 @@ fn a_budget_or_timeout_out_of_range_is_refused() {
         assert_eq!(run_batch(&repo, &o, &mut fake), (2, said.to_string()));
         assert!(calls.borrow().is_empty());
     }
-    assert!(!g(&repo, &["branch", "--list", "batch/*"]).contains("batch/"));
+    assert!(!changes::batch_dir(&repo, DATE).exists() && !staging(&repo).exists());
     // through the command: its first line names the runner, its version and its path
     for (flag, value, said) in [("--max-budget-usd", "inf", "error: --max-budget-usd must be a finite number"), ("--timeout", "18446744073709551615", "error: --timeout is too large")] {
         let out = Command::new(exe()).arg("--root").arg(&*repo).args(["tasks", "run", "--date", DATE, flag, value]).output().unwrap();
@@ -887,25 +1062,22 @@ fn the_version_names_the_build() {
 
 // ---- guardrail ---------------------------------------------------------------------------
 
-/// Task `name` is failed with its work reset, an issue filed, and the batch left valid.
-fn assert_rejected(repo: &Path, name: &str, note_part: &str) -> PathBuf {
-    let wt = worktree(repo);
-    assert_eq!(task_status(&wt, name), "failed");
-    assert!(!wt.join("notes").join(format!("{name}.md")).exists());
-    let subjects = commit_subjects(repo);
-    assert!(!subjects.contains(&format!("task: {name} (done)")) && subjects.contains(&format!("task: {name} (failed)")), "{subjects:?}");
-    let issues = new_issues(&wt);
-    assert_eq!(issues.len(), 1, "{issues:?}");
-    let fm = fm_of(&issues[0]);
+/// Task `name` failed with its work dropped and an issue filed for it: the Change set holds that one issue.
+fn assert_rejected(repo: &Path, name: &str, note_part: &str) -> ChangeSet {
+    let set = set_of(repo, name);
+    assert_eq!(set.status, "failed");
+    let issues = issues_of(&set);
+    assert_eq!((issues.len(), set.files.len()), (1, 1), "{:?}", paths(&set));
+    let text = after_text(repo, &set, &issues[0]);
+    let fm = frontmatter::parse_check(&text).unwrap();
     assert_eq!([frontmatter::py_get(&fm, "status"), frontmatter::py_get(&fm, "paper"), frontmatter::py_get(&fm, "task")], ["open", PAPER, name]);
-    assert!(read(&issues[0]).contains(note_part), "{}", read(&issues[0]));
-    assert!(report_of(&wt).contains(note_part), "{}", report_of(&wt));
-    assert_eq!(base_messages(&wt), Vec::<String>::new());
-    wt
+    assert!(text.contains(note_part), "{text}");
+    assert!(set.note.contains(note_part) && report_of(repo).contains(note_part), "{}", report_of(repo));
+    set
 }
 
 #[test]
-fn stray_path_resets_the_commit_and_files_an_issue() {
+fn stray_path_drops_the_work_and_files_an_issue() {
     let strays: Vec<Step> = vec![
         Box::new(|wt: &Path| write(wt, "tools/evil.py", "print(1)\n")), // new file outside allowed
         Box::new(|wt: &Path| write(wt, "notes/sub/deep.md", "x\n")),    // `*` does not cross folders
@@ -917,13 +1089,24 @@ fn stray_path_resets_the_commit_and_files_an_issue() {
         let repo = repo();
         let mut fake = doing(vec![("a", stray)]);
         assert_eq!(run_at(&repo, &mut fake), 0);
-        let wt = assert_rejected(&repo, "a", "paths outside allowed");
-        assert_eq!(task_status(&wt, "b"), "done");
-        assert!(wt.join("notes/b.md").exists());
-        assert_eq!(read(&wt.join(LITE)), read(&fixture().join(LITE)));
-        assert!(!wt.join("tools").exists() && !wt.join("notes/sub").exists());
-        assert_eq!(commit_subjects(&repo), [format!("report: batch {DATE}"), "task: b (done)".into(), "task: a (failed)".into()]);
+        assert_rejected(&repo, "a", "paths outside allowed");
+        // b ran on the copy as it was: the stray is gone from it
+        let b = set_of(&repo, "b");
+        assert_eq!((b.status.as_str(), paths(&b)), ("done", vec!["notes/b.md".to_string()]));
+        assert_eq!(sets(&repo).len(), 2);
     }
+}
+
+#[test]
+fn a_change_set_outside_allowed_fails_the_task_as_the_branch_check_did() {
+    let repo = repo();
+    let before = data_of(&repo);
+    let mut fake = doing(vec![("a", Box::new(|wt: &Path| write(wt, "synthesis/unplanned.md", "x\n")))]);
+    assert_eq!(run_at(&repo, &mut fake), 0);
+    let set = assert_rejected(&repo, "a", "paths outside allowed: synthesis/unplanned.md");
+    assert!(!paths(&set).contains(&"synthesis/unplanned.md".to_string()));
+    // accepting it would copy nothing of the stray work, and the Data root was never touched
+    assert_eq!(data_of(&repo), before);
 }
 
 #[test]
@@ -938,35 +1121,39 @@ fn files_the_launcher_and_the_agent_may_write_are_not_strays() {
         }),
     )]);
     run_at(&repo, &mut fake);
-    let wt = worktree(&repo);
-    assert_eq!(task_status(&wt, "a"), "done");
-    assert_eq!(new_issues(&wt).len(), 1);
-    let changed = g(&repo, &["log", "-1", "--name-only", "--format=", "--grep=^task: a", &format!("batch/{DATE}")]);
-    for f in ["tasks/a.md", "INDEX.md", "library.bib", "notes/a.md"] {
-        assert!(changed.lines().any(|l| l == f), "{f}");
+    let set = set_of(&repo, "a");
+    assert_eq!(set.status, "done", "{}", report_of(&repo));
+    assert_eq!(issues_of(&set).len(), 1);
+    for f in ["INDEX.md", "library.bib", "notes/a.md", CARD] {
+        assert!(paths(&set).contains(&f.to_string()), "{f} in {:?}", paths(&set));
     }
+    assert!(!paths(&set).contains(&"tasks/a.md".to_string()), "the task file is the launcher's own, never in a Change set");
 }
 
 #[test]
-fn failing_done_command_resets_the_commit_and_files_an_issue() {
+fn failing_done_command_drops_the_work_and_files_an_issue() {
     let repo = repo();
     write(&repo, "tasks/a.md", &with_done("exit 0, exit 1"));
-    g(&repo, &["commit", "-qam", "a has a failing done command"]);
     run_at(&repo, &mut doing(vec![]));
-    let wt = assert_rejected(&repo, "a", "done command failed (exit 1): exit 1");
-    assert_eq!(task_status(&wt, "b"), "done");
+    assert_rejected(&repo, "a", "done command failed (exit 1): exit 1");
+    assert_eq!(set_of(&repo, "b").status, "done");
 }
 
 #[test]
-fn done_commands_run_in_the_worktree_after_the_commit() {
+fn done_commands_run_in_the_staging_copy_after_the_work() {
     let repo = repo();
     remove(&repo.join("tasks/b.md"));
-    // the probe: notes/a.md is already committed, and nothing is left to commit
-    write(&repo, "tasks/a.md", &with_done("git ls-files --error-unmatch notes/a.md && git diff --quiet HEAD"));
-    g(&repo, &["add", "-A"]);
-    g(&repo, &["commit", "-qm", "probe"]);
-    run_at(&repo, &mut doing(vec![]));
-    assert_eq!(task_status(&worktree(&repo), "a"), "done", "{}", report_of(&worktree(&repo)));
+    write(&repo, "tasks/a.md", &with_done("exit 0"));
+    let seen: Rc<RefCell<Vec<(PathBuf, PathBuf, bool)>>> = Rc::default();
+    let s = seen.clone();
+    let mut fake = doing(vec![]);
+    fake.shell = Some(Box::new(move |_cmd, cwd, source, _timeout| {
+        s.borrow_mut().push((cwd.to_path_buf(), source.to_path_buf(), cwd.join("notes/a.md").exists()));
+        Ok((0, String::new()))
+    }));
+    run_at(&repo, &mut fake);
+    assert_eq!(*seen.borrow(), [(staging(&repo), repo.root.clone(), true)]);
+    assert_eq!(set_of(&repo, "a").status, "done");
 }
 
 fn broken_issue(wt: &Path) {
@@ -975,25 +1162,19 @@ fn broken_issue(wt: &Path) {
 }
 
 #[test]
-fn failing_check_resets_the_commit_and_files_an_issue() {
+fn failing_check_drops_the_work_and_files_an_issue() {
     let repo = repo();
     run_at(&repo, &mut doing(vec![("a", Box::new(broken_issue))]));
-    let wt = worktree(&repo);
-    assert_eq!(task_status(&wt, "a"), "failed");
-    assert!(!wt.join("notes/a.md").exists());
-    assert!(!wt.join("issues/2026-03-04_broken.md").exists()); // reset with the commit
-    let issues = new_issues(&wt);
-    assert!(issues.len() == 1 && read(&issues[0]).contains("literarthur check failed"));
-    assert!(report_of(&wt).contains("literarthur check failed") && report_of(&wt).contains("empty body"));
-    assert_eq!(base_messages(&wt), Vec::<String>::new());
-    assert_eq!(task_status(&wt, "b"), "done");
+    let set = assert_rejected(&repo, "a", "literarthur check failed");
+    assert!(set.note.contains("empty body") && report_of(&repo).contains("empty body"));
+    assert!(!paths(&set).contains(&"issues/2026-03-04_broken.md".to_string()));
+    assert_eq!(set_of(&repo, "b").status, "done");
 }
 
 #[test]
 fn check_runs_after_the_done_commands() {
     let repo = repo();
     remove(&repo.join("tasks/b.md"));
-    g(&repo, &["commit", "-qam", "only a"]);
     let order: Rc<RefCell<Vec<String>>> = Rc::default();
     let mut fake = doing(vec![]);
     let o = order.clone();
@@ -1003,9 +1184,9 @@ fn check_runs_after_the_done_commands() {
     }));
     let o = order.clone();
     let program = exe();
-    fake.shell = Some(Box::new(move |cmd, cwd, timeout| {
+    fake.shell = Some(Box::new(move |cmd, cwd, source, timeout| {
         o.borrow_mut().push(cmd.to_string());
-        proc::run_shell(cmd, cwd, timeout, &program)
+        proc::run_shell(cmd, cwd, source, timeout, &program)
     }));
     run_at(&repo, &mut fake);
     assert_eq!(*order.borrow(), ["check", "exit 0", "check"]); // the baseline, the `done` command, the delta
@@ -1023,30 +1204,27 @@ fn agent_that_only_files_an_issue_is_recorded_as_stopped() {
         (0, "ok".into())
     });
     assert_eq!(run_at(&repo, &mut fake), 0);
-    let wt = worktree(&repo);
-    assert_eq!(task_status(&wt, "a"), "failed");
-    assert_eq!(task_status(&wt, "b"), "done");
-    let issues: Vec<String> = new_issues(&wt).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
-    assert_eq!(issues, ["2026-03-04_cannot-tell-which-value-is-right.md"]); // kept, and no second one filed
-    assert!(report_of(&wt).contains("stopped by agent: issues/2026-03-04_cannot-tell-which-value-is-right.md"));
-    let subjects = commit_subjects(&repo);
-    assert!(subjects.contains(&"task: a (failed)".to_string()) && !subjects.contains(&"task: a (done)".to_string()));
-    assert_eq!(base_messages(&wt), Vec::<String>::new());
+    let (a, b) = (set_of(&repo, "a"), set_of(&repo, "b"));
+    assert_eq!((a.status.as_str(), b.status.as_str()), ("failed", "done"));
+    // kept, and no second one filed: the Change set is that issue
+    assert_eq!(paths(&a), ["issues/2026-03-04_cannot-tell-which-value-is-right.md"]);
+    assert!(report_of(&repo).contains("stopped by agent: issues/2026-03-04_cannot-tell-which-value-is-right.md"));
+    assert!(a.note.starts_with("stopped by agent"));
 }
 
 #[test]
 fn an_issue_next_to_real_work_does_not_stop_the_task() {
     let repo = repo();
     run_at(&repo, &mut doing(vec![("a", Box::new(|wt: &Path| file_issue(wt, "a", "Side remark", "Noted.")))]));
-    assert_eq!(task_status(&worktree(&repo), "a"), "done");
+    assert_eq!(set_of(&repo, "a").status, "done");
 }
 
 #[test]
 fn a_task_that_changes_nothing_is_not_stopped_by_agent() {
     let repo = repo();
     run_at(&repo, &mut Fake::idle());
-    assert_eq!(task_status(&worktree(&repo), "a"), "done");
-    assert!(new_issues(&worktree(&repo)).is_empty());
+    let a = set_of(&repo, "a");
+    assert_eq!((a.status.as_str(), a.files.len()), ("done", 0));
 }
 
 #[test]
@@ -1064,10 +1242,8 @@ fn agent_cannot_rewrite_its_own_task_file() {
             }),
         )]),
     );
-    let wt = worktree(&repo);
-    assert_eq!(task_status(&wt, "a"), "failed"); // strays judged by the original globs
-    assert!(!wt.join("tools").exists());
-    assert_eq!(read(&wt.join("tasks/a.md")), original.replace("status: queued", "status: failed"));
+    assert_rejected(&repo, "a", "paths outside allowed: tools/evil.py"); // strays judged by the original globs
+    assert_eq!(read(&repo.join("tasks/a.md")), original);
 }
 
 #[test]
@@ -1076,42 +1252,43 @@ fn guardrail_exception_is_a_failed_task_not_a_crash() {
     let mut fake = doing(vec![]);
     fake.check = Some(Box::new(|_| Err(Fault::runtime("check exploded"))));
     assert_eq!(run_at(&repo, &mut fake), 0);
-    let wt = worktree(&repo);
-    assert_eq!(task_status(&wt, "a"), "failed");
-    assert!(!wt.join("notes/a.md").exists());
-    assert!(report_of(&wt).contains("RuntimeError: check exploded"));
-    let issues = new_issues(&wt); // the exception files an issue, like any other guardrail rejection
-    assert_eq!(issues.len(), 2);
-    assert!(issues.iter().all(|i| read(i).contains("RuntimeError: check exploded")));
+    let a = set_of(&repo, "a");
+    assert_eq!(a.status, "failed");
+    assert!(report_of(&repo).contains("RuntimeError: check exploded"));
+    // the exception files an issue, like any other guardrail rejection: one per task
+    for set in sets(&repo) {
+        assert_eq!(set.status, "failed");
+        let issues = issues_of(&set);
+        assert_eq!(issues.len(), 1);
+        assert!(after_text(&repo, &set, &issues[0]).contains("RuntimeError: check exploded"));
+    }
 }
 
 #[test]
-fn a_panic_while_settling_fails_the_task_and_leaves_no_candidate_commit() {
+fn a_panic_while_settling_fails_the_task_and_leaves_no_change_set_of_its_work() {
     // the check and the regeneration run in this process (tasks.py ran them as commands): a panic in
-    // either must fail the task like any fault, never stop the batch with `task: a (done)` at its tip
-    for after_commit in [true, false] {
+    // either must fail the task like any fault, never stop the batch
+    for after_judging in [true, false] {
         let repo = repo();
         let mut fake = doing(vec![]);
         // only once task a's agent has written its note: the baseline check and task b are spared
         let boom = |root: &Path| root.join("notes/a.md").exists();
-        if after_commit {
+        if after_judging {
             fake.check = Some(Box::new(move |root| if boom(root) { panic!("check blew up") } else { Ok(base_errors(root)) }));
         } else {
             fake.regen = Some(Box::new(move |root| if boom(root) { panic!("regenerate blew up") } else { run::default_regenerate(root) }));
         }
         assert_eq!(run_at(&repo, &mut fake), 0);
-        let wt = worktree(&repo);
-        assert_eq!(commit_subjects(&repo), [format!("report: batch {DATE}"), "task: b (done)".into(), "task: a (failed)".into()]);
-        assert_eq!([task_status(&wt, "a"), task_status(&wt, "b")], ["failed", "done"]);
-        assert!(!wt.join("notes/a.md").exists() && wt.join("notes/b.md").exists());
-        let what = if after_commit { "check" } else { "regenerate" };
+        let (a, b) = (set_of(&repo, "a"), set_of(&repo, "b"));
+        assert_eq!((a.status.as_str(), b.status.as_str()), ("failed", "done"));
+        assert!(!paths(&a).contains(&"notes/a.md".to_string()) && paths(&b) == ["notes/b.md"]);
+        let what = if after_judging { "check" } else { "regenerate" };
         let note = format!("RuntimeError: settling the task panicked: {what} blew up");
-        assert!(report_of(&wt).contains(&note), "{}", report_of(&wt));
-        // a reset candidate commit files an issue, as any guardrail rejection; a fault before it does not
-        let issues = new_issues(&wt);
-        assert_eq!(issues.len(), usize::from(after_commit), "{issues:?}");
-        assert!(issues.iter().all(|i| read(i).contains(&note)));
-        assert_eq!(base_messages(&wt), Vec::<String>::new());
+        assert!(report_of(&repo).contains(&note), "{}", report_of(&repo));
+        // a work that reached the guardrail files an issue, as any rejection; a fault before it does not
+        let issues = issues_of(&a);
+        assert_eq!(issues.len(), usize::from(after_judging), "{issues:?}");
+        assert!(issues.iter().all(|i| after_text(&repo, &a, i).contains(&note)));
     }
 }
 
@@ -1128,8 +1305,7 @@ fn a_panic_in_the_baseline_check_runs_the_task_without_a_baseline() {
         Ok(base_errors(root))
     }));
     assert_eq!(run_at(&repo, &mut fake), 0);
-    let wt = worktree(&repo);
-    assert_eq!([task_status(&wt, "a"), task_status(&wt, "b")], ["done", "done"]);
+    assert_eq!(sets(&repo).iter().map(|s| s.status.as_str()).collect::<Vec<_>>(), ["done", "done"]);
 }
 
 #[test]
@@ -1137,7 +1313,7 @@ fn done_command_that_hangs_is_killed() {
     let repo = repo();
     let sleeper = if cfg!(windows) { "ping -n 60 127.0.0.1 >NUL" } else { "sleep 60" };
     let started = std::time::Instant::now();
-    let (rc, out) = proc::run_shell(sleeper, &repo, 1, &exe()).unwrap();
+    let (rc, out) = proc::run_shell(sleeper, &repo, &repo, 1, &exe()).unwrap();
     assert!(rc == 124 && out.contains("timed out after 1 s"), "{rc} {out:?}");
     assert!(started.elapsed().as_secs() < 30);
 }
@@ -1146,48 +1322,11 @@ fn done_command_that_hangs_is_killed() {
 fn report_names_the_declared_ocr_pages() {
     let repo = repo();
     write(&repo, "tasks/b.md", &queued(4));
-    g(&repo, &["commit", "-qam", "b needs ocr"]);
     let (mut fake, _) = agent();
     run_batch(&repo, &options(4, DATE), &mut fake);
-    let report = report_of(&worktree(&repo));
+    let report = report_of(&repo);
     assert!(report.contains("OCR pages (declared)") && report.contains("declared `ocr_pages`, not measured"));
     assert!(report.contains(&format!("| b | {PAPER} | done | 4 |")));
-}
-
-// ---- guardrail, correction pass 1 ----------------------------------------------------------
-
-/// A pre-commit hook in the repo's shared hooks folder (worktrees use it too).
-fn install_hook(repo: &Path, script: &str) {
-    let hook = repo.join(".git").join("hooks").join("pre-commit");
-    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    std::fs::write(&hook, format!("#!/bin/sh\n{script}")).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-}
-
-#[test]
-fn rejecting_pre_commit_hook_does_not_pre_empt_the_guardrail() {
-    let repo = repo();
-    install_hook(&repo, "if git diff --cached --name-only | grep -q broken; then echo rejected >&2; exit 1; fi\n");
-    assert_eq!(run_at(&repo, &mut doing(vec![("a", Box::new(broken_issue))])), 0);
-    let wt = assert_rejected(&repo, "a", "literarthur check failed"); // reset, marked, issue filed: not a bare commit error
-    assert!(!report_of(&wt).contains("git commit"));
-    assert_eq!(task_status(&wt, "b"), "done");
-}
-
-#[test]
-fn hook_still_runs_on_the_failed_commit() {
-    let repo = repo();
-    install_hook(&repo, "git diff --cached --name-only | grep -q 'tasks/a.md' && exit 1\nexit 0\n");
-    run_at(&repo, &mut doing(vec![("a", Box::new(|wt: &Path| write(wt, "tools/evil.py", "x\n")))]));
-    let wt = worktree(&repo);
-    // the candidate commit skipped the hook (so the guardrail could judge it); the `failed` commit did not
-    let report = report_of(&wt);
-    assert!(report.contains("paths outside allowed: tools/evil.py") && report.contains("failure not committed"), "{report}");
-    assert!(!commit_subjects(&repo).iter().any(|s| s.starts_with("task: a")));
 }
 
 #[test]
@@ -1207,35 +1346,29 @@ fn hand_added_bib_fields_do_not_survive_regeneration() {
             }),
         )]),
     );
-    let wt = worktree(&repo);
-    assert_eq!(task_status(&wt, "a"), "done");
-    assert!(!read(&wt.join("library.bib")).contains("injected"));
-    assert!(!read(&wt.join("INDEX.md")).contains("hand-written"));
-    assert!(!g(&repo, &["show", &format!("batch/{DATE}:library.bib")]).contains("injected"));
-    assert_eq!(base_messages(&wt), Vec::<String>::new());
+    let a = set_of(&repo, "a");
+    assert_eq!(a.status, "done");
+    // regenerated from the cards: both are as the base had them, so neither is in the Change set
+    assert_eq!(paths(&a), ["notes/a.md"]);
 }
 
 #[test]
 fn files_written_by_done_commands_fail_the_task_and_do_not_leak() {
     let repo = repo();
-    write(&repo, "tasks/a.md", &with_done("git config --file leak.txt x.y z"));
-    g(&repo, &["add", "-A"]);
-    g(&repo, &["commit", "-qm", "a leaks"]);
+    write(&repo, "tasks/a.md", &with_done("echo x> leak.txt"));
     run_at(&repo, &mut doing(vec![]));
-    let wt = assert_rejected(&repo, "a", "done commands left uncommitted changes: leak.txt");
-    assert!(!wt.join("leak.txt").exists());
-    assert_eq!(task_status(&wt, "b"), "done");
-    assert!(!g(&repo, &["ls-tree", "-r", "--name-only", &format!("batch/{DATE}")]).contains("leak.txt"));
+    let set = assert_rejected(&repo, "a", "done commands changed files in the Staging copy: leak.txt");
+    assert!(!paths(&set).contains(&"leak.txt".to_string()));
+    assert_eq!(set_of(&repo, "b").status, "done");
+    assert!(!paths(&set_of(&repo, "b")).contains(&"leak.txt".to_string()), "the next task finds the copy as it was");
 }
 
 #[test]
 fn done_command_pycache_is_not_a_change() {
     let repo = repo();
-    write(&repo, "tasks/a.md", &with_done("mkdir __pycache__ && git config --file __pycache__/m.pyc a.b c"));
-    g(&repo, &["add", "-A"]);
-    g(&repo, &["commit", "-qm", "a writes a pycache"]);
+    write(&repo, "tasks/a.md", &with_done("mkdir __pycache__ && echo x> __pycache__\\m.pyc"));
     run_at(&repo, &mut doing(vec![]));
-    assert_eq!(task_status(&worktree(&repo), "a"), "done", "{}", report_of(&worktree(&repo)));
+    assert_eq!(set_of(&repo, "a").status, "done", "{}", report_of(&repo));
 }
 
 #[test]
@@ -1252,8 +1385,7 @@ fn stopped_by_agent_needs_only_new_issue_files() {
     for touch in touches {
         let repo = repo();
         write(&repo, "issues/README.md", "readme\n");
-        g(&repo, &["add", "-A"]);
-        g(&repo, &["commit", "-qm", "issues readme"]);
+        let before = data_of(&repo);
         let mut fake = Fake::new(move |task, cwd| {
             if task.name == "a" {
                 touch(cwd);
@@ -1261,14 +1393,12 @@ fn stopped_by_agent_needs_only_new_issue_files() {
             (0, "ok".into())
         });
         run_at(&repo, &mut fake);
-        let wt = worktree(&repo);
-        assert_eq!(task_status(&wt, "a"), "failed");
-        let report = report_of(&wt);
+        let a = set_of(&repo, "a");
+        assert_eq!(a.status, "failed");
+        let report = report_of(&repo);
         assert!(!report.contains("stopped by agent") && report.contains("paths outside allowed: issues/"), "{report}");
-        assert_eq!(read(&wt.join("issues/README.md")), "readme\n");
-        assert_eq!(read(&wt.join("issues/example_issue.md")), read(&fixture().join("issues/example_issue.md")));
-        assert_eq!(base_messages(&wt), Vec::<String>::new());
-        assert!(new_issues(&wt).iter().any(|i| read(i).contains("rejected by the guardrail")));
+        assert!(issues_of(&a).iter().any(|i| after_text(&repo, &a, i).contains("rejected by the guardrail")));
+        assert_eq!(data_of(&repo), before);
     }
 }
 
@@ -1282,58 +1412,87 @@ fn stopped_by_agent_with_an_invalid_issue_goes_down_the_reject_path() {
         (0, "ok".into())
     });
     run_at(&repo, &mut fake);
-    let wt = worktree(&repo);
-    assert_eq!(task_status(&wt, "a"), "failed");
-    assert!(!wt.join("issues/2026-03-04_broken.md").exists());
-    let report = report_of(&wt);
+    let a = set_of(&repo, "a");
+    assert_eq!(a.status, "failed");
+    assert!(!paths(&a).contains(&"issues/2026-03-04_broken.md".to_string()));
+    let report = report_of(&repo);
     assert!(report.contains("literarthur check failed") && !report.contains("stopped by agent"));
-    assert_eq!(new_issues(&wt).len(), 1);
-    assert_eq!(base_messages(&wt), Vec::<String>::new());
+    assert_eq!(issues_of(&a).len(), 1);
 }
 
 #[test]
-fn stopped_by_agent_commit_skips_the_hook() {
-    let repo = repo();
-    install_hook(&repo, "git diff --cached --name-only | grep -q cannot-tell && exit 1\nexit 0\n");
-    let mut fake = Fake::new(|task, cwd| {
-        if task.name == "a" {
-            file_issue(cwd, "a", "Cannot tell", "Doubt.");
-        }
-        (0, "ok".into())
-    });
-    run_at(&repo, &mut fake);
-    assert!(report_of(&worktree(&repo)).contains("stopped by agent: issues/2026-03-04_cannot-tell.md"));
-}
-
-#[test]
-fn ctrl_c_during_the_guardrail_leaves_no_unchecked_commit() {
+fn ctrl_c_during_the_guardrail_records_no_change_set_of_an_unchecked_task() {
     let repo = repo();
     let mut fake = doing(vec![]);
-    fake.shell = Some(Box::new(|_, _, _| Err(Fault::Interrupted)));
+    fake.shell = Some(Box::new(|_, _, _, _| Err(Fault::Interrupted)));
     let mut out = Vec::new();
     assert_eq!(run::run(&repo, &options(0, DATE), &mut fake, &mut out), Err(Fault::Interrupted));
-    let wt = worktree(&repo);
-    assert!(commit_subjects(&repo).is_empty()); // the candidate "done" commit was reset
-    assert!(!wt.join("notes/a.md").exists());
-    assert_eq!(g(&wt, &["status", "--porcelain"]), "");
+    assert!(sets(&repo).is_empty()); // the task nobody checked has no Change set
+    assert!(!staging(&repo).exists(), "the copy is removed whatever ended the batch");
+    assert!(!changes::batch_exists(&repo, DATE));
+}
+
+// ---- the Change set itself ---------------------------------------------------------------------
+
+#[test]
+fn a_change_set_lists_added_changed_and_removed_files_with_hashes() {
+    let repo = repo();
+    write(&repo, "notes/old.md", "old note\n");
+    let mut fake = doing(vec![(
+        "a",
+        Box::new(|wt: &Path| {
+            remove(&wt.join("notes/old.md"));
+            write(wt, "notes/sub-free.md", "new\n");
+        }),
+    )]);
+    // a's allowed globs are notes/*.md and the card: notes/old.md may go
+    remove(&repo.join("tasks/b.md"));
+    run_at(&repo, &mut fake);
+    let set = set_of(&repo, "a");
+    let by = |p: &str| set.files.iter().find(|f| f.path == p).unwrap_or_else(|| panic!("{p} in {:?}", paths(&set))).clone();
+    let (old, new, note) = (by("notes/old.md"), by("notes/sub-free.md"), by("notes/a.md"));
+    assert_eq!((old.kind.as_str(), new.kind.as_str(), note.kind.as_str()), ("removed", "added", "added"));
+    assert!(old.before_hash.is_some() && old.after_hash.is_none());
+    assert!(new.before_hash.is_none() && new.after_hash.is_some());
+    assert_eq!(old.before_hash, changes::hash_file(&repo.join("notes/old.md")).unwrap());
+    // before and after files, one per side a path has
+    assert_eq!(read(&changes::change_dir(&repo, DATE, "a").join("before/notes/old.md")), "old note\n");
+    assert!(!changes::change_dir(&repo, DATE, "a").join("after/notes/old.md").exists());
+    assert_eq!(after_text(&repo, &set, "notes/sub-free.md"), "new\n");
+    assert!(changes::change_dir(&repo, DATE, "a").join(changes::MANIFEST).is_file());
+    // the manifest cannot name a path outside the Data root
+    let manifest = changes::change_dir(&repo, DATE, "a").join(changes::MANIFEST);
+    let text = read(&manifest).replace("notes/a.md", "../escape.md");
+    std::fs::write(&manifest, text).unwrap();
+    assert!(changes::read_change_set(&changes::change_dir(&repo, DATE, "a")).unwrap_err().contains("not a path below the Data root"));
 }
 
 #[test]
-fn repo_gitignore_ignores_pycache() {
-    assert!(read(&source_root().join(".gitignore")).lines().any(|l| l == "__pycache__/"));
+fn the_staging_copy_is_not_made_inside_itself() {
+    // a state folder below the Data root (as `.scratch/` is below a checkout) must not be copied into the copy
+    let repo = repo();
+    remove(&repo.join("tasks/b.md"));
+    let tmp = Temp::new("inside");
+    let claude = stub(&tmp.0, "claude", &["@echo off", "exit /b 0"], &["#!/bin/sh", "exit 0"]);
+    let state = repo.join(".state");
+    let o = Command::new(exe())
+        .env("LITERARTHUR_STATE_DIR", &state)
+        .arg("--root")
+        .arg(&*repo)
+        .args(["tasks", "run", "--date", DATE, "--claude"])
+        .arg(&claude)
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    // the batch ran to its end, in a state folder that sits in the Data root: its one Change set is empty
+    let folder = std::fs::read_dir(&state).unwrap().flatten().next().unwrap().path();
+    let set = changes::read_change_set(&folder.join("batches").join(DATE).join("a")).unwrap();
+    assert_eq!((set.status.as_str(), set.files.len()), ("done", 0), "{:?}", paths(&set));
 }
 
 // ---- accept / reject ------------------------------------------------------------------------
 
-fn commit_everything(repo: &Path, message: &str, regenerate: bool) {
-    if regenerate {
-        run::default_regenerate(repo).unwrap();
-    }
-    g(repo, &["add", "-A"]);
-    g(repo, &["commit", "-q", "-m", message]);
-}
-
-/// A finished batch: task a retitles the card, task b adds a tag (non-adjacent card lines, one INDEX row).
+/// A finished batch: task a retitles the card, task b adds a tag (the card changes in both).
 fn batch() -> Repo {
     let repo = repo();
     let mut fake = doing(vec![
@@ -1344,418 +1503,275 @@ fn batch() -> Repo {
     repo
 }
 
-/// HEAD where it was, nothing in progress, no change left in the checkout.
-fn assert_untouched(repo: &Path, head: &str) {
-    assert_eq!(g(repo, &["rev-parse", "HEAD"]), head);
-    assert_eq!(g(repo, &["status", "--porcelain"]), "");
-    assert!(!repo.join(".git/MERGE_HEAD").exists() && !repo.join(".git/CHERRY_PICK_HEAD").exists());
+/// A finished batch whose tasks touch one file each (`notes/a.md`, `notes/b.md`): independent Change sets.
+fn independent_batch() -> Repo {
+    let repo = repo();
+    let (mut fake, _) = agent();
+    assert_eq!(run_at(&repo, &mut fake), 0);
+    repo
 }
 
 #[test]
-fn accept_merges_the_whole_batch_and_marks_tasks_accepted() {
+fn accept_copies_the_whole_batch_and_marks_tasks_accepted() {
     let batch = batch();
-    let before = g(&batch, &["rev-parse", "HEAD"]);
+    let before = data_of(&batch);
     let (code, out) = cli0(&batch, &["accept", DATE]);
     assert_eq!(code, 0, "{out}");
-    let merge: Vec<String> = g(&batch, &["rev-list", "--parents", "-n", "1", "HEAD~1"]).split_whitespace().map(str::to_string).collect();
-    assert!(merge.len() == 3 && merge[1] == before);
+    assert!(out.starts_with(&format!("accepted: a, b (batch {DATE});")), "{out}");
     assert_eq!(["a", "b"].map(|n| task_status(&batch, n)), ["accepted", "accepted"]);
-    assert!(batch.join("notes/a.md").exists() && batch.join("notes/b.md").exists());
-    assert!(batch.join("tasks/reports").join(format!("{DATE}.md")).exists());
-    assert_eq!(g(&batch, &["log", "-1", "--format=%s"]), format!("accept: a, b (batch {DATE})"));
+    // both edits of the card are in the Data root, and the generated files follow from the cards
+    let card = read(&batch.join(CARD));
+    assert!(card.contains("title: \"A1 synthetic") && card.contains("tags: [kinetics, flash,"));
+    assert!(batch.join("notes/a.md").is_file() && batch.join("notes/b.md").is_file());
     assert!(read(&batch.join("INDEX.md")).contains("A1 synthetic"));
     assert_eq!(base_messages(&batch), Vec::<String>::new());
-    assert_eq!(g(&batch, &["status", "--porcelain"]), "");
-    assert!(out.contains("accepted: a, b"));
+    // nothing but what the Change sets name changed in the Data root
+    let after = data_of(&batch);
+    let moved: Vec<&str> = after.keys().filter(|k| before.get(*k) != after.get(*k)).map(String::as_str).collect();
+    assert_eq!(moved, ["INDEX.md", "library.bib", "notes/a.md", "notes/b.md", CARD, "tasks/a.md", "tasks/b.md"]);
+    // a Change set is deleted once accepted, and the batch is over
+    assert!(sets(&batch).is_empty() && !changes::batch_exists(&batch, DATE));
+    assert!(cli0(&batch, &["accept", DATE]).1.contains("has no Change set left"));
 }
 
 #[test]
-fn accept_named_tasks_cherry_picks_only_those_commits() {
-    let batch = batch();
-    assert_eq!(cli0(&batch, &["accept", DATE, "b"]).0, 0);
-    assert!(batch.join("notes/b.md").exists() && !batch.join("notes/a.md").exists());
-    assert_eq!(task_status(&batch, "b"), "accepted");
-    assert_eq!(task_status(&batch, "a"), "queued");
-    assert_eq!(g(&batch, &["log", "--format=%s", "-3"]).lines().collect::<Vec<_>>(), [&format!("accept: b (batch {DATE})")[..], "task: b (done)", "init"]);
-    assert!(g(&batch, &["log", "-2", "--format=%B"]).contains("Task: tasks/b.md")); // the trailer survives the cherry-pick
-    assert_eq!(base_messages(&batch), Vec::<String>::new());
-    assert_eq!(g(&batch, &["status", "--porcelain"]), "");
+fn accept_named_tasks_takes_only_their_change_sets() {
+    let batch = independent_batch();
+    let (code, out) = cli0(&batch, &["accept", DATE, "b"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(batch.join("notes/b.md").is_file() && !batch.join("notes/a.md").exists());
+    assert_eq!([task_status(&batch, "a"), task_status(&batch, "b")], ["queued", "accepted"]);
+    assert_eq!(sets(&batch).iter().map(|s| s.task.as_str()).collect::<Vec<_>>(), ["a"]); // a's Change set waits
+    // INDEX.md and library.bib did not change for a notes-only task
+    assert!(!out.contains("warning"));
 }
 
 #[test]
-fn cherry_pick_conflict_on_generated_files_is_resolved_by_rebuilding_them() {
-    // b alone, without a: its INDEX.md and library.bib diffs assume a's title, so both generated files conflict
-    let batch = batch();
-    assert_eq!(cli0(&batch, &["accept", DATE, "b"]).0, 0);
-    let index = read(&batch.join("INDEX.md"));
-    let bib = read(&batch.join("library.bib"));
-    assert!(index.contains("kinetics") && !index.contains("A1 synthetic") && !(index.clone() + &bib).contains("<<<<"));
-    assert!(bib.contains("A synthetic paper"));
-    assert_eq!(base_messages(&batch), Vec::<String>::new()); // the generated files equal a fresh build
-    assert!(!batch.join(".git/CHERRY_PICK_HEAD").exists());
-}
-
-#[test]
-fn the_tasks_cherry_picked_one_by_one() {
-    let batch = batch();
-    assert_eq!(cli0(&batch, &["accept", DATE, "b"]).0, 0);
-    assert_eq!(cli0(&batch, &["accept", DATE, "a"]).0, 0);
-    let index = read(&batch.join("INDEX.md"));
-    assert!(index.contains("kinetics") && index.contains("A1 synthetic"));
-    assert_eq!(base_messages(&batch), Vec::<String>::new());
-    assert_eq!(["a", "b"].map(|n| task_status(&batch, n)), ["accepted", "accepted"]);
-}
-
-#[test]
-fn merge_conflict_on_generated_files_is_resolved_by_rebuilding_them() {
-    let batch = batch();
-    edit_card(&batch, "year: 2099", "year: 2098"); // the user's branch moved on: same INDEX row, other card line
-    commit_everything(&batch, "user edit", true);
-    assert_eq!(cli0(&batch, &["accept", DATE]).0, 0);
-    let index = read(&batch.join("INDEX.md"));
-    assert!(index.contains("A1 synthetic") && index.contains("2098") && !index.contains("<<<<"));
-    assert_eq!(base_messages(&batch), Vec::<String>::new());
-    assert_eq!(g(&batch, &["status", "--porcelain"]), "");
-    assert!(!batch.join(".git/MERGE_HEAD").exists());
-    assert_eq!(task_status(&batch, "a"), "accepted");
-}
-
-#[test]
-fn other_conflicts_abort_and_leave_the_checkout_as_it_was() {
-    for names in [&[][..], &["a"][..]] {
-        let batch = batch();
-        write(&batch, "notes/a.md", "the user's own note\n"); // add/add conflict with the batch's notes/a.md
-        commit_everything(&batch, "user note", false);
-        let head = g(&batch, &["rev-parse", "HEAD"]);
-        let mut args = vec!["accept", DATE];
-        args.extend(names);
-        let (code, out) = cli0(&batch, &args);
-        assert_eq!(code, 1);
-        assert!(out.contains("error:") && out.contains("notes/a.md") && out.contains("aborted"), "{out}");
-        assert_untouched(&batch, &head);
-        assert_eq!(read(&batch.join("notes/a.md")), "the user's own note\n");
-        assert_eq!(task_status(&batch, "a"), "queued");
-    }
-}
-
-#[test]
-fn a_conflict_in_a_later_commit_of_the_sequence_aborts_all_of_it() {
-    let batch = batch();
-    write(&batch, "notes/b.md", "the user's own note\n");
-    commit_everything(&batch, "user note", false);
-    let head = g(&batch, &["rev-parse", "HEAD"]);
-    assert_eq!(cli0(&batch, &["accept", DATE, "a", "b"]).0, 1);
-    assert_untouched(&batch, &head);
-    assert!(!batch.join("notes/a.md").exists());
-    assert_eq!(task_status(&batch, "a"), "queued");
-}
-
-#[test]
-fn accept_refuses_uncommitted_changes_in_affected_files() {
-    for names in [&[][..], &["b"][..]] {
-        let batch = batch();
-        write(&batch, "notes/b.md", "work in progress\n"); // untracked, but the batch writes this file
-        let head = g(&batch, &["rev-parse", "HEAD"]);
-        let mut args = vec!["accept", DATE];
-        args.extend(names);
-        let (code, out) = cli0(&batch, &args);
-        assert_eq!(code, 1);
-        assert!(out.contains("uncommitted changes") && out.contains("notes/b.md"), "{out}");
-        assert_eq!(g(&batch, &["rev-parse", "HEAD"]), head);
-        assert_eq!(read(&batch.join("notes/b.md")), "work in progress\n");
-        assert_eq!(task_status(&batch, "b"), "queued");
-    }
-}
-
-#[test]
-fn accept_refuses_a_modified_tracked_file_and_staged_changes() {
-    let batch = batch();
-    edit_card(&batch, "year: 2099", "year: 2098"); // modified, and the batch edits this card
-    let (code, out) = cli0(&batch, &["accept", DATE, "a"]);
-    assert!(code == 1 && out.contains(CARD), "{out}");
-    g(&batch, &["checkout", "--", CARD]);
-    write(&batch, "unrelated.txt", "staged\n");
-    g(&batch, &["add", "unrelated.txt"]);
-    let (code, out) = cli0(&batch, &["accept", DATE]);
-    assert!(code == 1 && out.contains("staged"), "{out}");
-    assert!(!batch.join("notes/a.md").exists());
-}
-
-#[test]
-fn unrelated_uncommitted_files_do_not_block_accept() {
-    let batch = batch();
-    write(&batch, "scratch-notes.txt", "mine\n");
-    assert_eq!(cli0(&batch, &["accept", DATE, "a"]).0, 0);
-    assert_eq!(read(&batch.join("scratch-notes.txt")), "mine\n");
-    assert!(!g(&batch, &["log", "-2", "--name-only", "--format="]).contains("scratch-notes.txt"));
-}
-
-#[test]
-fn accept_and_reject_refuse_unknown_batches_and_tasks() {
-    let batch = batch();
-    for (args, part) in [(&["2026-01-01"][..], "does not exist"), (&["soon"][..], "YYYY-MM-DD"), (&[DATE, "nope"][..], "not a task of")] {
-        for verb in ["accept", "reject"] {
-            let mut all = vec![verb];
-            all.extend(args);
-            let (code, out) = cli0(&batch, &all);
-            assert!(code == 1 && out.contains(part), "{verb} {args:?}: {out}");
-        }
-    }
-    assert_eq!(cli0(&batch, &["accept", "soon"]).1, "error: date must be YYYY-MM-DD, got 'soon'\n");
-    assert_eq!(g(&batch, &["status", "--porcelain"]), "");
-    assert_eq!(task_status(&batch, "a"), "queued");
-}
-
-fn a_fails() -> Fake {
-    Fake::new(|task, _| if task.name == "a" { (1, "boom".into()) } else { (0, String::new()) })
-}
-
-#[test]
-fn accept_refuses_a_failed_task_and_a_task_already_settled() {
-    let repo = repo();
-    run_at(&repo, &mut a_fails());
-    let (code, out) = cli0(&repo, &["accept", DATE, "a"]);
-    assert!(code == 1 && out.contains("failed"));
-    assert_eq!(cli0(&repo, &["accept", DATE, "b"]).0, 0);
-    let (code, out) = cli0(&repo, &["accept", DATE, "b"]);
-    assert!(code == 1 && out.contains("accepted in this checkout"), "{out}");
-}
-
-#[test]
-fn reject_marks_the_rest_after_a_partial_accept() {
-    let batch = batch();
-    assert_eq!(cli0(&batch, &["accept", DATE, "a"]).0, 0);
-    assert_eq!(cli0(&batch, &["reject", DATE]).0, 0);
-    assert_eq!(["a", "b"].map(|n| task_status(&batch, n)), ["accepted", "rejected"]);
-    assert_eq!(g(&batch, &["log", "-1", "--format=%s"]), format!("reject: b (batch {DATE})"));
-    assert_eq!(g(&batch, &["show", "--name-only", "--format=", "HEAD"]), "tasks/b.md");
-    assert_eq!(base_messages(&batch), Vec::<String>::new());
-    assert_eq!(g(&batch, &["status", "--porcelain"]), "");
-    assert!(!batch.join("notes/b.md").exists()); // a rejected task's work never lands
-    let (code, out) = cli0(&batch, &["reject", DATE]);
-    assert!(code == 0 && out.contains("nothing to reject"));
-}
-
-#[test]
-fn reject_named_tasks_only() {
-    let batch = batch();
-    assert_eq!(cli0(&batch, &["reject", DATE, "a"]).0, 0);
-    assert_eq!(["a", "b"].map(|n| task_status(&batch, n)), ["rejected", "queued"]);
-    assert_eq!(cli0(&batch, &["reject", DATE, "a"]).0, 1); // already settled
-}
-
-#[test]
-fn reject_can_name_a_failed_task_but_the_rest_leaves_it() {
-    let repo = repo();
-    run_at(&repo, &mut a_fails());
-    assert_eq!(cli0(&repo, &["reject", DATE]).0, 0);
-    assert_eq!(["a", "b"].map(|n| task_status(&repo, n)), ["queued", "rejected"]);
-    assert_eq!(cli0(&repo, &["reject", DATE, "a"]).0, 0);
-    assert_eq!(task_status(&repo, "a"), "rejected");
-}
-
-#[test]
-fn reject_refuses_a_task_that_a_merge_already_accepted() {
-    let batch = batch();
-    assert_eq!(cli0(&batch, &["accept", DATE]).0, 0);
-    assert_eq!(cli0(&batch, &["reject", DATE, "a"]).0, 1);
-    assert_eq!(task_status(&batch, "a"), "accepted");
-    assert_eq!(cli0(&batch, &["reject", DATE]).0, 0);
-    assert_eq!(task_status(&batch, "b"), "accepted");
-}
-
-#[test]
-fn reject_refuses_a_dirty_task_file() {
-    let batch = batch();
-    let f = batch.join("tasks/b.md");
-    std::fs::write(&f, read(&f) + "more\n").unwrap();
-    let (code, out) = cli0(&batch, &["reject", DATE, "b"]);
-    assert!(code == 1 && out.contains("tasks/b.md"));
-    assert_eq!(status_of(&f), "queued");
-}
-
-#[test]
-fn accept_refuses_uncommitted_work_under_papers() {
-    for names in [&[][..], &["b"][..]] {
-        for dirt in ["untracked folder", "edited tracked file"] {
-            // INDEX.md and library.bib are rebuilt from the working tree: a paper in progress must not leak in
-            let batch = batch();
-            let dirty = if dirt == "untracked folder" {
-                write(&batch, "papers/2098_New_paper/card.md", "---\nkey: New_2098\n---\n");
-                "papers/2098_New_paper/card.md"
-            } else {
-                write(&batch, LITE, "edited by the user\n"); // tracked, and not a file the batch changes
-                LITE
-            };
-            let head = g(&batch, &["rev-parse", "HEAD"]);
-            let mut args = vec!["accept", DATE];
-            args.extend(names);
-            let (code, out) = cli0(&batch, &args);
-            assert_eq!(code, 1);
-            assert!(out.contains("under papers/") && out.contains(dirty), "{out}");
-            assert_eq!(g(&batch, &["rev-parse", "HEAD"]), head);
-            assert!(!batch.join("notes/b.md").exists());
-            assert_eq!(task_status(&batch, "b"), "queued");
-            assert!(!read(&batch.join("INDEX.md")).contains("New_2098"));
-        }
-    }
-}
-
-/// The user's own commit on top of the batch branch, made in the batch worktree.
-fn fix_up_commit(repo: &Path) {
-    let wt = worktree(repo);
-    write(&wt, "notes/fix.md", "fix-up\n");
-    g(&wt, &["add", "-A"]);
-    g(&wt, &["commit", "-q", "-m", "user fix-up"]);
-}
-
-fn batch_names(repo: &Path, date: &str) -> Vec<String> {
-    sorted(accept::load_batch(repo, date).unwrap().2.into_iter().map(|t| t.name).collect())
-}
-
-#[test]
-fn a_fix_up_commit_on_the_batch_branch_does_not_hide_its_tasks() {
-    let batch = batch();
-    fix_up_commit(&batch);
-    assert_eq!(batch_names(&batch, DATE), ["a", "b"]);
-    let (code, out) = cli0(&batch, &["accept", DATE]);
-    assert_eq!(code, 0);
-    assert_eq!(["a", "b"].map(|n| task_status(&batch, n)), ["accepted", "accepted"]);
-    assert!(batch.join("notes/fix.md").exists() && out.contains("accepted: a, b"));
-    assert_eq!(batch_names(&batch, DATE), ["a", "b"]); // still found once merged
-    assert_eq!(cli0(&batch, &["reject", DATE]).0, 0);
-}
-
-#[test]
-fn a_fix_up_commit_does_not_hide_tasks_from_a_cherry_pick() {
-    let batch = batch();
-    fix_up_commit(&batch);
-    assert_eq!(cli0(&batch, &["accept", DATE, "a"]).0, 0);
-    assert_eq!(task_status(&batch, "a"), "accepted");
-    assert!(!batch.join("notes/fix.md").exists());
-    assert_eq!(cli0(&batch, &["reject", DATE]).0, 0);
-    assert_eq!(task_status(&batch, "b"), "rejected");
-}
-
-#[test]
-fn a_fix_up_commit_files_are_checked_for_uncommitted_changes() {
-    let batch = batch();
-    fix_up_commit(&batch);
-    write(&batch, "notes/fix.md", "mine\n");
-    let (code, out) = cli0(&batch, &["accept", DATE]);
-    assert!(code == 1 && out.contains("notes/fix.md"));
-}
-
-#[test]
-fn a_batch_branch_without_task_commits_fails_loudly() {
-    let repo = repo();
-    g(&repo, &["branch", "batch/2026-03-05"]);
-    for verb in ["accept", "reject"] {
-        let (code, out) = cli0(&repo, &[verb, "2026-03-05"]);
-        assert!(code == 1 && out.contains("no task commit"));
-    }
-    assert_eq!(task_status(&repo, "a"), "queued");
-}
-
-#[test]
-fn a_failed_status_commit_restores_the_files() {
-    let batch = batch();
-    let head = g(&batch, &["rev-parse", "HEAD"]);
-    install_hook(&batch, "exit 1\n");
-    let (code, out) = cli0(&batch, &["reject", DATE]);
-    assert!(code == 1 && out.contains("files restored"), "{out}");
-    assert_untouched(&batch, &head);
-    assert_eq!(task_status(&batch, "a"), "queued");
-}
-
-/// A regeneration that writes half of INDEX.md, then fails (`build db` crashed).
-fn half_regenerate() -> Fake {
-    let mut fake = Fake::idle();
-    fake.regen = Some(Box::new(|root| {
-        std::fs::write(root.join("INDEX.md"), "half\n").unwrap();
-        Err(Fault::runtime("literarthur build db failed (exit 101): boom"))
-    }));
-    fake
-}
-
-#[test]
-fn a_failed_regeneration_of_conflicted_generated_files_aborts() {
-    for names in [&[][..], &["b"][..]] {
-        let batch = batch();
-        if names.is_empty() {
-            // the user's branch moved on: the merge conflicts on INDEX.md (b alone conflicts anyway)
-            edit_card(&batch, "year: 2099", "year: 2098");
-            commit_everything(&batch, "user edit", true);
-        }
-        let head = g(&batch, &["rev-parse", "HEAD"]);
-        let mut args = vec!["accept", DATE];
-        args.extend(names);
-        let (code, out, _) = cli(&batch, &args, &mut half_regenerate());
-        assert_eq!(code, 1);
-        assert!(out.contains("aborted, the checkout is as it was: could not regenerate") && out.contains("boom"), "{out}");
-        assert_untouched(&batch, &head);
-        assert_eq!(task_status(&batch, "b"), "queued");
-    }
-}
-
-#[test]
-fn a_failed_regeneration_before_the_accept_status_commit_restores_the_files() {
-    let batch = batch();
-    let (code, out, _) = cli(&batch, &["accept", DATE], &mut half_regenerate()); // no conflict: regenerate first runs before the status commit
+fn a_task_cannot_be_accepted_before_the_earlier_task_whose_file_it_changed() {
+    let batch = batch(); // a and b both change the card; b started from what a left
+    let before = data_of(&batch);
+    let (code, out) = cli0(&batch, &["accept", DATE, "b"]);
     assert_eq!(code, 1);
-    assert!(out.contains("could not commit the accepted status, files restored") && out.contains("boom"), "{out}");
-    assert_eq!(g(&batch, &["log", "-1", "--format=%s"]), format!("accept: merge batch/{DATE}"));
-    let head = g(&batch, &["rev-parse", "HEAD"]);
-    assert_untouched(&batch, &head); // the merge stays; INDEX.md and the statuses are back
-    assert_eq!(["a", "b"].map(|n| task_status(&batch, n)), ["done", "done"]);
+    assert!(out.starts_with("error: the Data root changed since the Staging copy was made, nothing was accepted:") && out.contains(CARD), "{out}");
+    assert_eq!(data_of(&batch), before);
+    assert_eq!([task_status(&batch, "a"), task_status(&batch, "b")], ["queued", "queued"]);
+    assert_eq!(sets(&batch).len(), 2);
+    // a first, then b: the Data root holds what a left, which is what b started from
+    assert_eq!(cli0(&batch, &["accept", DATE, "a"]).0, 0);
+    let (code, out) = cli0(&batch, &["accept", DATE, "b"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(read(&batch.join(CARD)).contains("title: \"A1 synthetic") && read(&batch.join(CARD)).contains("tags: [kinetics, flash,"));
 }
 
 #[test]
-fn an_earlier_batchs_commits_below_the_fork_are_not_swept_in() {
-    // the batch is read from its report, not from the merge-base with whatever branch is checked out
+fn accept_refuses_a_file_that_changed_in_the_data_root_and_names_it() {
+    let batch = batch();
+    // the user edits the card meanwhile
+    edit_card(&batch, "year: 2099\n", "year: 2099\nvolume: 7\n");
+    let before = data_of(&batch);
+    for args in [vec!["accept", DATE], vec!["accept", DATE, "a"]] {
+        let (code, out) = cli0(&batch, &args);
+        assert_eq!(code, 1, "{out}");
+        assert!(out.starts_with("error: the Data root changed since the Staging copy was made, nothing was accepted:") && out.contains(CARD), "{out}");
+        assert!(!out.contains("INDEX.md"), "generated files are regenerated, not compared: {out}");
+        assert_eq!(data_of(&batch), before, "nothing copied, no status written");
+        assert_eq!(sets(&batch).len(), 2);
+    }
+    // the user can drop them instead
+    assert_eq!(cli0(&batch, &["reject", DATE]).0, 0);
+    assert_eq!(data_of(&batch).get(CARD), before.get(CARD));
+}
+
+#[test]
+fn accept_refuses_an_added_file_that_exists_now_and_a_removed_one_that_changed() {
     let repo = repo();
-    g(&repo, &["branch", "side"]); // a branch forked before an earlier batch's task was cherry-picked
-    write(&repo, "notes/old.md", "x\n");
-    g(&repo, &["add", "-A"]);
-    g(&repo, &["commit", "-q", "-m", "task: old (done)\n\nTask: tasks/old.md\n"]);
-    assert_eq!(run_at(&repo, &mut doing(vec![])), 0);
-    let old = g(&repo, &["rev-parse", "main"]);
-    g(&repo, &["checkout", "-q", "side"]);
-    let (_, shas, found) = accept::load_batch(&repo, DATE).unwrap();
-    assert_eq!(sorted(found.into_iter().map(|t| t.name).collect()), ["a", "b"]);
-    assert!(!shas.contains(&old));
-    let subjects: Vec<String> = shas.iter().map(|s| g(&repo, &["log", "-1", "--format=%s", s])).collect();
-    assert_eq!(subjects, ["task: a (done)".to_string(), "task: b (done)".into(), format!("report: batch {DATE}")]);
-    assert_eq!(cli0(&repo, &["accept", DATE, "a"]).0, 0);
+    write(&repo, "notes/old.md", "old note\n");
+    let mut fake = doing(vec![("a", Box::new(|wt: &Path| remove(&wt.join("notes/old.md"))))]);
+    remove(&repo.join("tasks/b.md"));
+    assert_eq!(run_at(&repo, &mut fake), 0);
+    write(&repo, "notes/a.md", "the user wrote it first\n"); // a adds notes/a.md
+    write(&repo, "notes/old.md", "old note, edited\n");
+    let (code, out) = cli0(&repo, &["accept", DATE]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("notes/a.md") && out.contains("notes/old.md"), "{out}");
+    assert_eq!(read(&repo.join("notes/a.md")), "the user wrote it first\n");
+}
+
+#[test]
+fn accept_removes_a_removed_file_and_copies_an_added_one_in_a_new_folder() {
+    let repo = repo();
+    write(&repo, "notes/old.md", "old note\n");
+    remove(&repo.join("tasks/b.md"));
+    let mut fake = doing(vec![("a", Box::new(|wt: &Path| remove(&wt.join("notes/old.md"))))]);
+    assert_eq!(run_at(&repo, &mut fake), 0);
+    let (code, out) = cli0(&repo, &["accept", DATE]);
+    assert_eq!(code, 0, "{out}");
+    assert!(!repo.join("notes/old.md").exists() && repo.join("notes/a.md").is_file());
     assert_eq!(task_status(&repo, "a"), "accepted");
 }
 
 #[test]
-fn a_batch_cut_short_before_its_report_is_read_from_its_tip() {
-    let repo = repo();
-    g(&repo, &["checkout", "-q", "-b", "batch/2026-03-05"]);
-    write(&repo, "notes/a.md", "x\n");
-    g(&repo, &["add", "-A"]);
-    g(&repo, &["commit", "-q", "-m", "task: a (done)\n\nTask: tasks/a.md\n"]);
-    g(&repo, &["checkout", "-q", "main"]);
-    assert_eq!(batch_names(&repo, "2026-03-05"), ["a"]);
-    // read, but not accepted: its last commit may be a candidate the guardrail never judged
-    let head = g(&repo, &["rev-parse", "HEAD"]);
-    for args in [&["accept", "2026-03-05"][..], &["accept", "2026-03-05", "a"][..]] {
-        let (code, out) = cli0(&repo, args);
-        assert_eq!(code, 1, "{out}");
-        assert_eq!(
-            out,
-            "error: batch/2026-03-05 has no report (no `report: batch 2026-03-05` commit): its run did not finish, so its last commit may not have passed the guardrail; reject its tasks, or remove the branch and run the batch again\n"
-        );
-        assert_untouched(&repo, &head);
-    }
-    // rejecting them is how the batch is cleared
-    let (code, out) = cli0(&repo, &["reject", "2026-03-05", "a"]);
+fn accept_resumes_after_a_part_that_was_already_copied() {
+    let repo = independent_batch();
+    // an earlier accept died after copying notes/a.md: its hash is the Change set's after-hash
+    write(&repo, "notes/a.md", "note by a\n");
+    let (code, out) = cli0(&repo, &["accept", DATE]);
     assert_eq!(code, 0, "{out}");
-    assert_eq!(task_status(&repo, "a"), "rejected");
+    assert!(repo.join("notes/b.md").is_file() && task_status(&repo, "a") == "accepted");
 }
 
+#[test]
+fn generated_files_are_regenerated_on_accept_not_compared() {
+    let batch = batch();
+    // INDEX.md differs from what the Staging copy started with: the user rebuilt it, or edited it
+    write(&batch, "INDEX.md", &(read(&batch.join("INDEX.md")) + "\nstray line\n"));
+    let (code, out) = cli0(&batch, &["accept", DATE]);
+    assert_eq!(code, 0, "{out}");
+    assert!(!read(&batch.join("INDEX.md")).contains("stray line") && read(&batch.join("INDEX.md")).contains("A1 synthetic"));
+}
+
+#[test]
+fn a_failed_regeneration_is_a_warning_the_accept_stands() {
+    let batch = batch();
+    let mut fake = Fake::idle();
+    fake.regen = Some(Box::new(|_| Err(Fault::runtime("index exploded"))));
+    let (code, out, _) = cli(&batch, &["accept", DATE], &mut fake);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("warning: could not regenerate") && out.contains("index exploded"), "{out}");
+    assert_eq!(task_status(&batch, "a"), "accepted");
+}
+
+#[test]
+fn a_records_database_that_cannot_be_rebuilt_is_a_warning_after_an_accept() {
+    let batch = batch();
+    // the user's own records.yaml does not validate: `build db` exits 1 and leaves the database as it was
+    write(&batch, &format!("{GEN_PAPER}/records.yaml"), "not: valid\n");
+    let (code, out) = cli0(&batch, &["accept", DATE]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.starts_with(&format!("accepted: a, b (batch {DATE});")), "{out}");
+    assert!(out.contains("warning: the records database was left as it was") && out.contains("literarthur build db"), "{out}");
+    assert!(!batch.join("records.sql").exists());
+    assert_eq!(task_status(&batch, "a"), "accepted");
+}
+
+#[test]
+fn accept_keeps_a_failed_task_failed_and_copies_the_issue_it_filed() {
+    let repo = repo();
+    let mut fake = Fake::new(|task, cwd| {
+        if task.name == "a" {
+            file_issue(cwd, "a", "Cannot tell", "Doubt.");
+        } else {
+            write(cwd, "notes/b.md", "x\n");
+        }
+        (0, "ok".into())
+    });
+    assert_eq!(run_at(&repo, &mut fake), 0);
+    // named: only a done task
+    let (code, out) = cli0(&repo, &["accept", DATE, "a"]);
+    assert_eq!(code, 1);
+    assert!(out.contains("task a is failed in batch") && out.contains("accept the whole batch"), "{out}");
+    // the whole batch: the issue lands in the Data root, a stays failed, b is accepted
+    let (code, out) = cli0(&repo, &["accept", DATE]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("failed, kept as failed") && out.contains("a"), "{out}");
+    assert_eq!([task_status(&repo, "a"), task_status(&repo, "b")], ["failed", "accepted"]);
+    assert_eq!(new_issues(&repo).len(), 1);
+    assert_eq!(issue_errors(&repo), Vec::<String>::new());
+}
+
+#[test]
+fn reject_drops_the_change_sets_and_marks_the_tasks_rejected() {
+    let batch = independent_batch();
+    let before = data_of(&batch);
+    let (code, out) = cli0(&batch, &["reject", DATE, "b"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out, format!("rejected: b (batch {DATE})\n"));
+    assert_eq!([task_status(&batch, "a"), task_status(&batch, "b")], ["queued", "rejected"]);
+    assert_eq!(sets(&batch).iter().map(|s| s.task.as_str()).collect::<Vec<_>>(), ["a"]);
+    assert!(!changes::change_dir(&batch, DATE, "b").exists());
+    // only the task file changed in the Data root
+    let after = data_of(&batch);
+    let moved: Vec<&str> = after.keys().filter(|k| before.get(*k) != after.get(*k)).map(String::as_str).collect();
+    assert_eq!(moved, ["tasks/b.md"]);
+    // the rest of the batch: every Change set left, failed ones included
+    let (code, out) = cli0(&batch, &["reject", DATE]);
+    assert_eq!((code, out.as_str()), (0, format!("rejected: a (batch {DATE})\n").as_str()));
+    assert!(sets(&batch).is_empty() && !batch.join("notes/a.md").exists());
+}
+
+#[test]
+fn reject_can_take_a_failed_task_too() {
+    let repo = repo();
+    let mut fake = Fake::new(|task, cwd| (i32::from(task.name == "a"), format!("boom {}{}", task.name, cwd.display())));
+    assert_eq!(run_at(&repo, &mut fake), 0);
+    let (code, out) = cli0(&repo, &["reject", DATE]);
+    assert_eq!((code, out.as_str()), (0, format!("rejected: a, b (batch {DATE})\n").as_str()));
+    assert_eq!([task_status(&repo, "a"), task_status(&repo, "b")], ["rejected", "rejected"]);
+}
+
+#[test]
+fn reject_drops_the_change_set_of_a_task_settled_elsewhere_and_says_so() {
+    let batch = independent_batch();
+    write(&batch, "tasks/a.md", &with_status("accepted")); // settled by hand, or by an earlier tool
+    // it can no longer be accepted ...
+    let (code, out) = cli0(&batch, &["accept", DATE, "a"]);
+    assert_eq!(code, 1);
+    assert_eq!(out, "error: task a is accepted in the Data root: only a queued task can be accepted (reject drops its Change set)\n");
+    // ... so reject drops its Change set, names it, and leaves the task file as it is
+    let (code, out) = cli0(&batch, &["reject", DATE, "a"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out, format!("rejected: none (batch {DATE})\ndropped, task file left as it is: a (already accepted)\n"));
+    assert_eq!(task_status(&batch, "a"), "accepted");
+    assert_eq!(sets(&batch).iter().map(|s| s.task.as_str()).collect::<Vec<_>>(), ["b"]);
+}
+
+#[test]
+fn reject_without_names_clears_the_batch_also_of_a_set_whose_task_file_is_gone() {
+    let batch = independent_batch();
+    remove(&batch.join("tasks/b.md"));
+    let (code, out) = cli0(&batch, &["reject", DATE]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out, format!("rejected: a (batch {DATE})\ndropped, task file left as it is: b (no task file)\n"));
+    assert_eq!(task_status(&batch, "a"), "rejected");
+    assert!(sets(&batch).is_empty() && !changes::batch_exists(&batch, DATE));
+}
+
+#[test]
+fn accept_and_reject_refuse_unknown_batches_and_tasks() {
+    let batch = independent_batch();
+    for verb in ["accept", "reject"] {
+        assert_eq!(cli0(&batch, &[verb, "tomorrow"]), (1, "error: date must be YYYY-MM-DD, got 'tomorrow'\n".to_string()));
+        let (code, out) = cli0(&batch, &[verb, "2020-01-01"]);
+        assert_eq!(code, 1);
+        assert!(out.starts_with("error: batch 2020-01-01 has no Change set left in"), "{out}");
+        assert_eq!(cli0(&batch, &[verb, DATE, "nope"]), (1, format!("error: nope has no Change set in batch {DATE}\n")));
+    }
+    // the task file is gone: accept refuses naming it, and nothing changes
+    remove(&batch.join("tasks/a.md"));
+    assert!(cli0(&batch, &["accept", DATE, "a"]).1.contains("task a is missing in the Data root"));
+    assert_eq!(sets(&batch).len(), 2);
+}
+
+#[test]
+fn a_change_set_that_cannot_be_read_stops_accept() {
+    let batch = independent_batch();
+    std::fs::write(changes::change_dir(&batch, DATE, "a").join(changes::MANIFEST), "{ not json").unwrap();
+    let (code, out) = cli0(&batch, &["accept", DATE]);
+    assert_eq!(code, 1);
+    assert!(out.starts_with("error: cannot read") && out.contains("manifest.json"), "{out}");
+    assert!(!batch.join("notes/b.md").exists());
+}
+
+#[test]
+fn the_data_root_is_untouched_by_a_batch_until_accept() {
+    let repo = repo();
+    let before = data_of(&repo);
+    let mut fake = doing(vec![("a", Box::new(|wt: &Path| edit_card(wt, "title: \"A synthetic", "title: \"Changed synthetic")))]);
+    assert_eq!(run_at(&repo, &mut fake), 0);
+    assert_eq!(data_of(&repo), before);
+    assert_eq!(cli0(&repo, &["accept", DATE, "a"]).0, 0);
+    assert_ne!(data_of(&repo), before);
+}
 // ---- generate -------------------------------------------------------------------------------
 
 /// `generate` through the CLI path: the names it reports, by outcome.
@@ -1982,8 +1998,9 @@ fn generate_makes_one_ingestion_task_per_loose_pdf() {
     let (fm, body) = task_fields(&repo, name);
     assert_eq!((&fm["ocr_pages"], &fm["status"], &fm["allowed"]), (&text("3"), &text("queued"), &list(&["papers/**"])));
     assert_eq!((&fm["web"], &fm["paper"]), (&list(&["api.crossref.org", "doi.org"]), &text("Some_Paper_2024")));
-    assert!(body.contains(".claude/skills/ingest-papers/SKILL.md") && body.contains(&format!("\"{}\" -o papers", repo.join("papers/Some Paper, 2024.pdf").to_string_lossy().replace('\\', "/"))));
-    assert!(body.contains("Step 5 (tidy the PDF) is not yours"));
+    // the loose PDF is copied into the Staging copy with the rest of the Data root: it is read there
+    assert!(body.contains(".claude/skills/ingest-papers/SKILL.md") && body.contains("\"papers/Some Paper, 2024.pdf\" -o papers"));
+    assert!(body.contains("Step 5 (tidy the PDF) is not yours") && body.contains("Staging copy") && !body.contains("worktree") && !body.contains("gitignored"));
     assert!(task_file_errors(&repo).is_empty());
     let rules = allowed_tools(&task_of(&repo, name));
     assert!(rules.contains(&OCR_RULE.to_string()) && rules.contains(&"Edit(papers/**)".to_string()));
@@ -2180,10 +2197,8 @@ fn generated_tasks_run_through_the_launcher() {
     let repo = repo();
     break_mechanical(&repo);
     generated(&repo, &[]);
-    g(&repo, &["add", "-A"]);
-    g(&repo, &["commit", "-q", "-m", "generated"]);
     assert_eq!(run_at(&repo, &mut doing(vec![])), 0);
-    let report = report_of(&worktree(&repo));
+    let report = report_of(&repo);
     let rows: Vec<&str> = report.lines().filter(|l| l.starts_with("| fix-")).collect();
     assert!(rows.len() == 1 && rows[0].contains("| failed |"), "{rows:?}"); // picked up; the stub fixes nothing, so the guardrail fails it
 }
@@ -2323,25 +2338,23 @@ fn issue_task_names_cannot_collide() {
 fn a_failure_that_was_there_before_the_agent_does_not_fail_the_task() {
     let repo = repo();
     edit_card(&repo, "doi: 10.0000/fixture.2099.001\n", ""); // the base already fails, on something unrelated
-    commit_everything(&repo, "broken", true);
+    run::default_regenerate(&repo).unwrap();
     assert!(base_messages(&repo).iter().any(|e| e.contains("missing field 'doi'")));
     assert_eq!(run_at(&repo, &mut doing(vec![])), 0);
-    let wt = worktree(&repo);
-    assert_eq!(["a", "b"].map(|n| task_status(&wt, n)), ["done", "done"]);
-    assert!(!report_of(&wt).contains("literarthur check failed"));
+    assert_eq!(["a", "b"].map(|n| set_of(&repo, n).status), ["done", "done"]);
+    assert!(!report_of(&repo).contains("literarthur check failed"));
 }
 
 #[test]
 fn a_new_error_still_fails_the_task_next_to_an_old_one() {
     let repo = repo();
     edit_card(&repo, "doi: 10.0000/fixture.2099.001\n", "");
-    commit_everything(&repo, "broken", true);
+    run::default_regenerate(&repo).unwrap();
     assert_eq!(run_at(&repo, &mut doing(vec![("a", Box::new(|wt: &Path| edit_card(wt, "tags: [flash,", "tags: [bogus, flash,")))])), 0);
-    let wt = worktree(&repo);
-    assert_eq!(["a", "b"].map(|n| task_status(&wt, n)), ["failed", "done"]);
-    let report = report_of(&wt);
+    assert_eq!(["a", "b"].map(|n| set_of(&repo, n).status), ["failed", "done"]);
+    let report = report_of(&repo);
     assert!(report.contains("literarthur check failed (1 new errors)") && report.contains("bogus") && !report.contains("missing field"), "{report}");
-    assert!(!wt.join("notes/a.md").exists());
+    assert!(!paths(&set_of(&repo, "a")).contains(&"notes/a.md".to_string()));
 }
 
 // ---- correction pass 2 ---------------------------------------------------------------------
@@ -2390,8 +2403,6 @@ fn two_unrelated_mechanical_kinds_in_one_paper_cannot_block_each_other() {
     let created = generated(&repo, &[])["created"].clone();
     assert_eq!(created.len(), 1);
     let name = created[0].clone();
-    g(&repo, &["add", "-A"]);
-    g(&repo, &["commit", "-q", "-m", "generated"]);
     let target = name.clone();
     let mut fake = Fake::new(move |task, cwd| {
         // no note: the task may write only the card and the lite text
@@ -2404,11 +2415,10 @@ fn two_unrelated_mechanical_kinds_in_one_paper_cannot_block_each_other() {
         (0, "ok".into())
     });
     assert_eq!(run_at(&repo, &mut fake), 0);
-    let wt = worktree(&repo);
-    assert_eq!(task_status(&wt, &name), "done", "{}", report_of(&wt));
+    assert_eq!(set_of(&repo, &name).status, "done", "{}", report_of(&repo));
 }
 
-// ---- literarthur check --new -------------------------------------------------------------------
+// ---- literarthur check --new (it reads git revisions: these tests make their Data root a git repository) ----
 
 /// A second paper folder, absent from HEAD (a copy of the fixture paper under another name).
 fn add_paper_folder(repo: &Path) -> &'static str {
@@ -2422,6 +2432,7 @@ fn add_paper_folder(repo: &Path) -> &'static str {
 #[test]
 fn check_new_without_a_new_folder_fails() {
     let repo = repo();
+    git_init(&repo);
     let (rc, out) = run_check(&repo, &["--new"]);
     assert!(rc == 1 && out.contains("no paper folder is new"));
     assert_eq!(run_check(&repo, &["--new=HEAD"]).0, 1);
@@ -2430,6 +2441,7 @@ fn check_new_without_a_new_folder_fails() {
 #[test]
 fn check_new_reports_only_the_folders_absent_from_the_revision() {
     let repo = repo();
+    git_init(&repo);
     let new = add_paper_folder(&repo);
     edit_card(&repo, "doi: 10.0000/fixture.2099.001\n", ""); // the old paper fails; it is not new
     let new_card = repo.join("papers").join(new).join("card.md");
@@ -2444,6 +2456,7 @@ fn check_new_reports_only_the_folders_absent_from_the_revision() {
 #[test]
 fn check_new_revision_names_the_parent_of_a_committed_paper() {
     let repo = repo();
+    git_init(&repo);
     add_paper_folder(&repo);
     g(&repo, &["add", "-A"]);
     g(&repo, &["commit", "-q", "-m", "added"]);
@@ -2469,6 +2482,7 @@ fn the_ingestion_done_command_is_the_new_gate() {
 #[test]
 fn check_new_ignores_a_folder_left_with_only_ignored_files() {
     let repo = repo();
+    git_init(&repo);
     add_paper_folder(&repo);
     g(&repo, &["add", "-A"]);
     g(&repo, &["commit", "-q", "-m", "added"]);
@@ -2606,21 +2620,18 @@ fn a_records_task_runs_through_the_launcher_and_the_database_follows() {
     let name = records_task_name(PAPER);
     let task_file = repo.join("tasks").join(format!("{name}.md")); // the fixture's card is incomplete on purpose: keep only the records.yaml check
     std::fs::write(&task_file, read(&task_file).replace(&format!(", literarthur check --paper {PAPER}"), "")).unwrap();
-    g(&repo, &["add", "-A"]);
-    g(&repo, &["commit", "-q", "-m", "generated"]);
     let mut fake = Fake::new(|_, cwd| {
         write(cwd, &format!("{GEN_PAPER}/records.yaml"), RECORDS);
         (0, "ok".into())
     });
     fake.check = Some(Box::new(|wt| Ok(base_errors(wt).into_iter().filter(|e| !e.kind.contains("synthesis")).collect())));
     assert_eq!(run_at(&repo, &mut fake), 0);
-    let wt = worktree(&repo);
-    let report = report_of(&wt);
+    let report = report_of(&repo);
     let rows: Vec<&str> = report.lines().filter(|l| l.starts_with(&format!("| {name}"))).collect();
     assert!(rows.len() == 1 && rows[0].contains("| done |"), "{rows:?}");
-    let committed = g(&wt, &["show", "--name-only", "--format=", "HEAD~1"]);
+    let held = paths(&set_of(&repo, &name));
     for f in [&format!("{GEN_PAPER}/records.yaml")[..], "records.sql", "records.sqlite"] {
-        assert!(committed.lines().any(|l| l == f), "{f}");
+        assert!(held.contains(&f.to_string()), "{f} in {held:?}");
     }
 }
 
@@ -2639,14 +2650,12 @@ fn one_records_task(repo: &Path, agent_writes: impl Fn(&Path) + 'static) -> Stri
     let text = read(&task_file);
     assert!(text.contains(&old));
     std::fs::write(&task_file, text.replace(&old, "done: [exit 0]")).unwrap(); // the guardrail is under test
-    g(repo, &["add", "-A"]);
-    g(repo, &["commit", "-q", "-m", "generated"]);
     let mut fake = Fake::new(move |_, cwd| {
         agent_writes(cwd);
         (0, "ok".into())
     });
     assert_eq!(run_at(repo, &mut fake), 0);
-    let report = report_of(&worktree(repo));
+    let report = report_of(repo);
     let rows: Vec<String> = report.lines().filter(|l| l.starts_with(&format!("| {name}"))).map(str::to_string).collect();
     assert_eq!(rows.len(), 1);
     rows[0].clone()
@@ -2663,12 +2672,10 @@ fn a_with_records(repo: &Path) {
     write(repo, &format!("{GEN_PAPER}/records.yaml"), &verified());
     write(repo, "tasks/a.md", &queued(0).replace("allowed: [notes/*.md,", &format!("allowed: [{GEN_PAPER}/records.yaml, notes/*.md,")));
     remove(&repo.join("tasks/b.md"));
-    g(repo, &["add", "-A"]);
-    g(repo, &["commit", "-q", "-m", "a record verified by the user"]);
 }
 
 fn row_of_a(repo: &Path) -> String {
-    report_of(&worktree(repo)).lines().find(|l| l.starts_with("| a |")).unwrap().to_string()
+    report_of(repo).lines().find(|l| l.starts_with("| a |")).unwrap().to_string()
 }
 
 #[test]
@@ -2683,7 +2690,7 @@ fn a_task_may_leave_an_earlier_verified_record_alone() {
     });
     assert_eq!(run_at(&repo, &mut fake), 0);
     let row = row_of_a(&repo);
-    assert!(row.contains("| done |"), "{row}"); // the mark was already at HEAD~1: not the task's doing
+    assert!(row.contains("| done |"), "{row}"); // the mark was already in the Data root: not the task's doing
 }
 
 #[test]
@@ -2705,28 +2712,27 @@ fn the_database_is_never_what_the_agent_wrote() {
     let repo = repo();
     add_second_paper(&repo, false);
     write(&repo, &format!("papers/{SECOND}/records.yaml"), "not: valid\n"); // regenerate cannot rebuild the database
-    g(&repo, &["add", "-A"]);
-    g(&repo, &["commit", "-q", "-m", "an invalid records.yaml"]);
     one_records_task(&repo, |cwd| {
         write(cwd, &format!("{GEN_PAPER}/records.yaml"), RECORDS);
         write(cwd, "records.sql", "-- forged\n");
         std::fs::write(cwd.join("records.sqlite"), b"forged").unwrap();
     });
-    let wt = worktree(&repo);
-    assert!(!wt.join("records.sql").exists() && !wt.join("records.sqlite").exists()); // HEAD had none; nothing forged stays
+    let held = paths(&set_of(&repo, &records_task_name(PAPER)));
+    assert!(!held.contains(&"records.sql".to_string()) && !held.contains(&"records.sqlite".to_string()), "{held:?}"); // the base had none; nothing forged stays
 }
 
 #[test]
-fn restore_generated_puts_head_back_and_removes_what_head_lacks() {
-    let repo = repo();
-    write(&repo, "records.sql", "-- head\n");
-    g(&repo, &["add", "-A"]);
-    g(&repo, &["commit", "-q", "-m", "db"]);
-    write(&repo, "records.sql", "-- changed\n");
-    std::fs::write(repo.join("records.sqlite"), b"new").unwrap();
-    run::restore_generated(&repo).unwrap();
-    assert_eq!(read(&repo.join("records.sql")), "-- head\n");
-    assert!(!repo.join("records.sqlite").exists());
+fn sync_paths_puts_the_mirror_back_and_removes_what_it_lacks() {
+    let tmp = Temp::new("sync");
+    let (base, work) = (tmp.0.join("base"), tmp.0.join("work"));
+    write(&base, "records.sql", "-- base\n");
+    write(&work, "records.sql", "-- changed\n");
+    write(&work, "records.sqlite", "new");
+    write(&work, "papers/new/x.md", "x");
+    changes::sync_paths(&base, &work, &["records.sql", "records.sqlite", "papers/new/x.md"]).unwrap();
+    assert_eq!(read(&work.join("records.sql")), "-- base\n");
+    assert!(!work.join("records.sqlite").exists() && !work.join("papers/new/x.md").exists());
+    assert!(!work.join("papers/new").exists(), "the folder the removed file leaves empty goes too");
 }
 
 #[test]
@@ -2736,12 +2742,14 @@ fn run_logs_progress_per_task_and_a_summary() {
     let (rc, out) = run_batch(&repo, &options(0, DATE), &mut fake);
     assert_eq!(rc, 0);
     let lines: Vec<&str> = out.lines().collect();
-    assert!(lines[0].starts_with(&format!("batch batch/{DATE}: 2 queued task(s), OCR cap 0;")), "{out}");
-    assert!(lines[1].contains("[1/2]") && lines[1].contains("start a") && lines[1].contains("a.log"));
-    assert!(lines[2].starts_with("[1/2] done    a (") && lines[3].contains("[2/2]") && lines[3].contains("start b"));
-    let summary = lines[lines.len() - 2];
+    assert!(lines[0].starts_with(&format!("batch {DATE}: copying the Data root into the Staging copy ")), "{out}");
+    assert!(lines[1].starts_with(&format!("batch {DATE}: 2 queued task(s), OCR cap 0; Staging copy ")) && lines[1].contains("; logs "), "{out}");
+    assert!(lines[2].contains("[1/2]") && lines[2].contains("start a") && lines[2].contains("a.log"));
+    assert!(lines[3].starts_with("[1/2] done    a (") && lines[3].ends_with(") 1 file") && lines[4].contains("[2/2]") && lines[4].contains("start b"));
+    let summary = lines[lines.len() - 3];
     assert!(summary.contains("batch finished in") && summary.contains("2 done"));
-    assert!(lines[lines.len() - 1].starts_with(&format!("batch batch/{DATE} in ")) && lines[lines.len() - 1].ends_with(&format!("; report tasks/reports/{DATE}.md")));
+    assert!(lines[lines.len() - 2].starts_with(&format!("batch {DATE}: Change sets in ")) && lines[lines.len() - 2].ends_with("report.md"), "{out}");
+    assert!(lines[lines.len() - 1].contains(&format!("literarthur tasks accept {DATE}")) && lines[lines.len() - 1].contains(&format!("literarthur tasks reject {DATE}")));
 }
 
 // ---- the base's files as tasks.py read them, and the check it runs ----------------------------
@@ -2946,6 +2954,6 @@ fn a_digitising_task_without_digiplot_mcp_cannot_start_and_the_batch_goes_on() {
     // through the hook: an exit code for the task, not an error for the batch
     let mut system = tasks::System { exe: PathBuf::from("literarthur"), claude: "claude".into(), digiplot_exe: None };
     let log = bin.0.join("t.log");
-    let (rc, why) = system.run_agent(&task, &repo, 10, &log, 1.0, DATE).unwrap();
+    let (rc, why) = system.run_agent(&task, &repo, &repo, 10, &log, 1.0, DATE).unwrap();
     assert!(rc == 1 && why.contains("digiplot_exe is not set"), "{rc} {why}");
 }

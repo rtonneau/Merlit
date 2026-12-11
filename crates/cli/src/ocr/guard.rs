@@ -77,11 +77,14 @@ pub fn shingles(doc: &Value) -> HashSet<Vec<String>> {
 
 /// [(Record, reason)] for the converted folders with no card yet (from earlier in this batch)
 /// whose first pages hold the same text. Their headings are not compared: journal cover pages
-/// share ads and boilerplate headings between different papers.
-pub fn same_text_as(papers: &Path, exclude: Option<&Path>, doc: &Value) -> Vec<(Record, &'static str)> {
+/// share ads and boilerplate headings between different papers. A folder's `ocr.json` is read in
+/// `source_papers` (the papers folder of the source Data root, when a batch's Staging copy leaves
+/// it out) when it is not in the folder itself.
+pub fn same_text_as(papers: &Path, source_papers: Option<&Path>, exclude: Option<&Path>, doc: &Value) -> Vec<(Record, &'static str)> {
     let mine = shingles(doc);
+    let source_of = |folder: &Path| source_papers.zip(folder.file_name()).map(|(s, n)| s.join(n));
     let mut folders: Vec<_> = std::fs::read_dir(papers)
-        .map(|it| it.flatten().map(|e| e.path()).filter(|p| p.join("assets").join("ocr.json").is_file()).collect())
+        .map(|it| it.flatten().map(|e| e.path()).filter(|p| super::ocr_json_of(p, source_of(p).as_deref()).is_some()).collect())
         .unwrap_or_default();
     folders.sort_by_key(|p| super::sort_key(p));
     let excluded = exclude.and_then(Path::file_name);
@@ -90,7 +93,8 @@ pub fn same_text_as(papers: &Path, exclude: Option<&Path>, doc: &Value) -> Vec<(
         if folder.join("card.md").is_file() || (excluded.is_some() && folder.file_name() == excluded) {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(folder.join("assets").join("ocr.json")) else { continue };
+        let Some(ocr) = super::ocr_json_of(&folder, source_of(&folder).as_deref()) else { continue };
+        let Ok(text) = std::fs::read_to_string(ocr) else { continue };
         let Ok(theirs) = Value::parse(&text) else { continue };
         if !matches!(theirs, Value::Obj(_)) {
             continue;
@@ -127,7 +131,7 @@ pub fn check(out: &Path, doc: &Value, biblio: &mut dyn Biblio) -> Result<(), Dup
             found = core_dedup::match_identity(doi.as_deref(), &[identity.0], &records);
         }
     }
-    found.extend(same_text_as(papers, Some(out), doc));
+    found.extend(same_text_as(papers, super::in_source(papers).as_deref(), Some(out), doc));
     if found.is_empty() {
         return Ok(());
     }
@@ -168,7 +172,7 @@ mod tests {
         let (a, b) = (body("alpha"), body("beta"));
         uncarded(tmp.path(), &[&a, &b]);
         let other = format!("Downloaded by someone else {a}");
-        let found = same_text_as(tmp.path(), None, &doc(&[&other, &b], 0, 0));
+        let found = same_text_as(tmp.path(), None, None, &doc(&[&other, &b], 0, 0));
         assert_eq!(found.len(), 1);
         assert_eq!((found[0].0.folder.as_str(), found[0].0.key.clone(), found[0].1), ("2024_New_paper", None, "same text on its first pages"));
     }
@@ -178,7 +182,7 @@ mod tests {
     fn a_shared_cover_page_heading_is_not_a_duplicate() {
         let tmp = crate::ocr::tests::Scratch::new("guard");
         uncarded(tmp.path(), &[AD, &body("alpha")]);
-        assert!(same_text_as(tmp.path(), None, &doc(&[AD, &body("gamma")], 0, 0)).is_empty());
+        assert!(same_text_as(tmp.path(), None, None, &doc(&[AD, &body("gamma")], 0, 0)).is_empty());
     }
 
     // test_dedup.py: test_the_output_folder_is_not_compared_with_itself
@@ -187,7 +191,22 @@ mod tests {
         let tmp = crate::ocr::tests::Scratch::new("guard");
         uncarded(tmp.path(), &[&body("alpha")]);
         let out = tmp.path().join("2024_New_paper");
-        assert!(same_text_as(tmp.path(), Some(&out), &doc(&[&body("alpha")], 0, 0)).is_empty());
+        assert!(same_text_as(tmp.path(), None, Some(&out), &doc(&[&body("alpha")], 0, 0)).is_empty());
+    }
+
+    // a batch's Staging copy has the folder but not its ocr.json: it is read in the source Data root's papers folder
+    #[test]
+    fn a_folder_whose_ocr_json_is_only_in_the_source_is_compared_too() {
+        let source = crate::ocr::tests::Scratch::new("guard-source");
+        let copy = crate::ocr::tests::Scratch::new("guard-copy");
+        let (a, b) = (body("alpha"), body("beta"));
+        uncarded(source.path(), &[&a, &b]);
+        std::fs::create_dir_all(copy.path().join("2024_New_paper").join("assets")).unwrap(); // no ocr.json in the copy
+        let same = doc(&[&a, &b], 0, 0);
+        assert!(same_text_as(copy.path(), None, None, &same).is_empty());
+        let found = same_text_as(copy.path(), Some(source.path()), None, &same);
+        assert_eq!(found.iter().map(|f| f.0.folder.as_str()).collect::<Vec<_>>(), ["2024_New_paper"]);
+        assert!(!copy.path().join("2024_New_paper").join("assets").join("ocr.json").exists(), "read only");
     }
 
     // test_dedup.py: test_probe_reads_a_heading_wrapped_inside_bold

@@ -24,9 +24,15 @@ pub fn paper_dir(root: &Path, folder: &str) -> PathBuf {
 }
 
 /// The folder's `assets/ocr.json` (`assets/ocr.si.json` for the SI); None when it does not exist.
+/// A Batch's Staging copy leaves the file out: it is then read from the source Data root
+/// (`LITERARTHUR_SOURCE_DATA`), never written there.
 pub fn ocr_json_path(root: &Path, folder: &str, si: bool) -> Option<PathBuf> {
     let path = paper_dir(root, folder).join("assets").join(lite::ocr_name(si));
-    path.is_file().then_some(path)
+    if path.is_file() {
+        return Some(path);
+    }
+    let rel = Path::new("papers").join(folder).join("assets").join(lite::ocr_name(si));
+    crate::dataroot::source_data().map(|source| source.join(rel)).filter(|p| p.is_file())
 }
 
 /// The paper has a supplement: an SI text, or an SI OCR response.

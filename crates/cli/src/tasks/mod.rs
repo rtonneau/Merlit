@@ -1,21 +1,24 @@
 //! `literarthur tasks`: list and run the tasks in ROOT/tasks/ (format: tasks/README.md), formerly
 //! `tools/base/tasks.py`. The texts, rules and decisions are the core's
-//! (`literarthur_core::tasks`); this module does the git, process and file work.
+//! (`literarthur_core::tasks`); this module does the process and file work. The data is not in git
+//! (ADR 0016), so a batch never touches the Data root while it runs (ADR 0017).
 //!
 //! - `list` prints every task: name, status, OCR pages, paper.
-//! - `run` makes a batch ([`run::run`]): branch `batch/<date>` in its own git worktree,
-//!   `worktrees/batch-<date>` in the state folder of the Data root, from the tasks committed at HEAD; each `queued` task runs
-//!   as a separate `claude -p` process and ends in one commit with a `Task: tasks/<name>.md`
-//!   trailer, checked by the guardrail; then tasks/reports/<date>.md.
-//! - `accept DATE [TASK ...]` merges the batch branch (or cherry-picks the named tasks' commits) and
-//!   marks them `accepted`; `reject DATE [TASK ...]` marks them `rejected` ([`accept`]).
+//! - `run` makes a batch ([`run::run`]): a Staging copy of the Data root in the state folder
+//!   ([`changes`]); each `queued` task runs as a separate `claude -p` process in it, its
+//!   `done` commands and checks too, and ends in a Change set (the files it changed, with their
+//!   before and after content) judged by the guardrail; then the morning report.
+//! - `accept DATE [TASK ...]` copies the Change sets of the batch (or of the named tasks) into the
+//!   Data root, refusing a file that changed there since, and marks the tasks `accepted`; `reject
+//!   DATE [TASK ...]` drops them and marks the tasks `rejected` ([`accept`]).
 //! - `generate` fills tasks/ (and issues/) from the base itself; `backfill` makes the records tasks
 //!   a synthesis question needs ([`generate`]).
 //!
-//! The agent, the `done` commands, the check, the commits and the regeneration of the generated
-//! files go through [`Hooks`], so tests can replace them (they never start a real agent).
+//! The agent, the `done` commands, the check and the regeneration of the generated files go through
+//! [`Hooks`], so tests can replace them (they never start a real agent).
 
 pub mod accept;
+pub mod changes;
 pub mod generate;
 pub mod proc;
 pub mod run;
@@ -88,16 +91,16 @@ pub trait Hooks {
         "claude"
     }
 
-    /// Run one task's agent in `cwd`: (exit code, tail of its output). `issue_day`: the date of the
-    /// issues it files.
-    fn run_agent(&mut self, task: &Task, cwd: &Path, timeout: u64, log: &Path, budget: f64, issue_day: &str) -> Result<(i32, String), Fault> {
+    /// Run one task's agent in the Staging copy `cwd` (`source`: the Data root it was made from):
+    /// (exit code, tail of its output). `issue_day`: the date of the issues it files.
+    fn run_agent(&mut self, task: &Task, cwd: &Path, source: &Path, timeout: u64, log: &Path, budget: f64, issue_day: &str) -> Result<(i32, String), Fault> {
         let mcp = log.with_file_name(format!("{}.mcp.json", task.name));
         let command = match agent_command(task, self.claude(), budget, issue_day, self.digiplot_exe().as_deref(), &mcp) {
             Ok(command) => command,
             // the task fails, the batch goes on
             Err(why) => return Ok((1, why)),
         };
-        proc::run_agent(&command, &task.body, cwd, timeout, log, self.exe())
+        proc::run_agent(&command, &task.body, cwd, source, timeout, log, self.exe())
     }
 
     /// digiplot's desktop executable (the `digiplot_exe` machine setting): a digitising task starts
@@ -106,24 +109,20 @@ pub trait Hooks {
         None
     }
 
-    /// The errors `literarthur check` finds under `root` (the check the pre-commit hook runs).
-    fn check_errors(&mut self, root: &Path) -> Result<Vec<Failure>, Fault> {
-        Ok(crate::check::check(root).errors)
+    /// The errors `literarthur check` finds under `root`; for a Staging copy, `source` is the Data
+    /// root it was made from (the OCR responses the copy leaves out are read there).
+    fn check_errors(&mut self, root: &Path, source: Option<&Path>) -> Result<Vec<Failure>, Fault> {
+        Ok(crate::check::check_from(root, source).errors)
     }
 
-    /// One `done` command through the shell: (exit code, tail of its output).
-    fn run_shell(&mut self, command: &str, cwd: &Path, timeout: u64) -> Result<(i32, String), Fault> {
-        proc::run_shell(command, cwd, timeout, self.exe())
+    /// One `done` command through the shell, in the Staging copy `cwd` made from `source`: (exit code, tail of its output).
+    fn run_shell(&mut self, command: &str, cwd: &Path, source: &Path, timeout: u64) -> Result<(i32, String), Fault> {
+        proc::run_shell(command, cwd, source, timeout, self.exe())
     }
 
-    /// Stage everything in the worktree, commit, return the short hash; `verify` false skips the
-    /// pre-commit hook.
-    fn commit_all(&mut self, wt: &Path, message: &str, verify: bool) -> Result<String, Fault> {
-        run::default_commit_all(wt, message, verify)
-    }
-
-    /// Rewrite INDEX.md, library.bib and the records database of `root` from its papers.
-    fn regenerate(&mut self, root: &Path) -> Result<(), Fault> {
+    /// Rewrite INDEX.md, library.bib and the records database of `root` from its papers. Some(warning)
+    /// when the records database could not be rebuilt (a records.yaml does not validate) and was left as it was.
+    fn regenerate(&mut self, root: &Path) -> Result<Option<String>, Fault> {
         run::default_regenerate(root)
     }
 }

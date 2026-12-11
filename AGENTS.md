@@ -57,11 +57,16 @@ find it). The check reads only the repository, never a PDF.
 see Issues), `literarthur page` (a PDF page, see Reading a question), `literarthur review extract|resolve|search`
 (the draft-review helper, see Reviewing a draft), `literarthur dedup records|match-text|match-identity|stored-copies` (the duplicate checks, answering JSON), `literarthur ocr`, `literarthur trim-md` and `literarthur ingest scan|new|run|mark|duplicate` (the converter and the ingest, see Adding papers), `literarthur build db|migrate` (the records database and the `records.yaml` schema upgrades, see Records), `literarthur build index|bib` (`INDEX.md` and `library.bib` from the cards, see Writing into the base), `literarthur build lite` (a paper's `.lite.md` from its OCR response and `corrections.yaml`, see Page markers and Writing into the base), `literarthur authors fetch|dump|validate` (see Authors), `literarthur digitise` (see Records), `literarthur figures list|tag|prepare|open|import|tasks` (the digiplot link, see Figures), `literarthur records validate|parse` (a `records.yaml` checked, or read as JSON; see Records), `literarthur check` (the base check, see Layout), `literarthur tasks list|generate|backfill|run|accept|reject` (the task runner and its batches, see `tasks/README.md`), `literarthur embed [--full]`, `literarthur semantic <query> [--hybrid]` and `literarthur related <Key>` (Semantic search, see Reading a question), `literarthur mcp` (the Dashboard link's MCP server, see Dashboard link) and `literarthur install-hooks [--force]` (the git pre-commit hook). Install it once per
 machine with `dashboard/install.ps1` (it runs `cargo install --path crates/cli`), which puts it on
-`PATH`; commands take the Data root from `--data <path>`, else `LITERARTHUR_DATA`, else `data_root` of the User config (`literarthur settings set-data <path>`; ADR 0016); per-machine state (caches, Working projects, Ingest run files, batch worktrees) lives under `LITERARTHUR_STATE_DIR`, else `%LOCALAPPDATA%\literarthur`, keyed by Data root. `cargo run` and the tests point both at `.scratch/dev-env/` (`.cargo/config.toml`). A caller
+`PATH`; commands take the Data root from `--data <path>`, else `LITERARTHUR_DATA`, else `data_root` of the User config (`literarthur settings set-data <path>`; ADR 0016); per-machine state (caches, Working projects, Ingest run files, the Staging copies and Change sets of batches) lives under `LITERARTHUR_STATE_DIR`, else `%LOCALAPPDATA%\literarthur`, keyed by Data root. `cargo run` and the tests point both at `.scratch/dev-env/` (`.cargo/config.toml`). A caller
 that cannot find the command stops with an error naming that step: the pre-commit hook looks at
 `$LITERARTHUR_BIN`, then `PATH`, then `target/release|debug` of this repository; a batch
 (`literarthur tasks run`) gives its agents and `done` commands its own binary, as `$LITERARTHUR_BIN`
-and first on `PATH`. Tests use the
+and first on `PATH`, and works in a Staging copy of the Data root (a copy without the PDFs and the
+`ocr.json` files, ADR 0017): their working directory and `$LITERARTHUR_DATA` are that copy, and
+`$LITERARTHUR_SOURCE_DATA` is the Data root it was made from, where `page`, `build lite`, `figures
+prepare` and the correction check of `check` read a PDF or an `ocr.json` the copy lacks (never writing
+there). Each task ends in a Change set, accepted or rejected with `tasks accept|reject` or in the
+Dashboard's Batch review. Tests use the
 binary cargo built (`CARGO_BIN_EXE_literarthur`). The Dashboard server links the same `settings`
 and `build` modules and does not run the command.
 

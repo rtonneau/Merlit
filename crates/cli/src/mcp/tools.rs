@@ -697,7 +697,7 @@ impl Bridge {
         self.tool(
             "confirm_batch",
             format!(
-                "{CLICK} Starting a Batch: the Selection, and every other task already queued at HEAD, which the \
+                "{CLICK} Starting a Batch: the Selection, and every other task already queued, which the \
                  launcher runs too. The preview lists them and the OCR page cap."
             ),
             obj(

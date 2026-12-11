@@ -58,21 +58,33 @@ fn folder_of(root: &Path, key: &str) -> Result<String, String> {
 
 /// The folder and the PDF path in the paper's `not_to_use/` for a card key: the main PDF, or with `si` the
 /// supplement (`*.si.pdf`; the main PDF is the one that is not a `*.si.pdf`).
+///
+/// A Batch's Staging copy leaves the PDFs out: when `root` has none, the same folder of the source
+/// Data root (`LITERARTHUR_SOURCE_DATA`) is read instead, never written.
 pub fn find_pdf(root: &Path, key: &str, si: bool) -> Result<(String, PathBuf), String> {
     let folder = folder_of(root, key)?;
     let pdf_dir = root.join(PAPERS_DIR).join(&folder).join("not_to_use");
-    let mut pdfs: Vec<PathBuf> = std::fs::read_dir(&pdf_dir)
-        .map(|rd| {
-            rd.filter_map(|e| e.ok())
-                .map(|e| e.path())
-                .filter(|p| {
-                    let n = p.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
-                    n.ends_with(".pdf") && n.ends_with(".si.pdf") == si
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    pdfs.sort();
+    let pdfs_in = |dir: &Path| -> Vec<PathBuf> {
+        let mut pdfs: Vec<PathBuf> = std::fs::read_dir(dir)
+            .map(|rd| {
+                rd.filter_map(|e| e.ok())
+                    .map(|e| e.path())
+                    .filter(|p| {
+                        let n = p.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+                        n.ends_with(".pdf") && n.ends_with(".si.pdf") == si
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        pdfs.sort();
+        pdfs
+    };
+    let mut pdfs = pdfs_in(&pdf_dir);
+    if pdfs.is_empty() {
+        if let Some(source) = crate::dataroot::source_data() {
+            pdfs = pdfs_in(&source.join(PAPERS_DIR).join(&folder).join("not_to_use"));
+        }
+    }
     let what = if si { "supplement PDF" } else { "PDF" };
     match pdfs.len() {
         0 => Err(format!("no {what} for {key} in {}", pdf_dir.display())),

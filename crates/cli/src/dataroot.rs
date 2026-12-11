@@ -18,6 +18,8 @@ use std::path::{Path, PathBuf};
 pub const DATA_ENV: &str = "LITERARTHUR_DATA";
 pub const CONFIG_DIR_ENV: &str = "LITERARTHUR_CONFIG_DIR";
 pub const STATE_DIR_ENV: &str = "LITERARTHUR_STATE_DIR";
+/// Set for the agents and `done` commands of a Batch: the Data root its Staging copy was made from.
+pub const SOURCE_DATA_ENV: &str = "LITERARTHUR_SOURCE_DATA";
 pub const CONFIG_FILE: &str = "config.toml";
 const APP_DIR: &str = "literarthur";
 
@@ -145,6 +147,12 @@ pub fn pin_data_and_state(cmd: &mut std::process::Command, root: &Path) {
     if let Ok(state) = state_dir() {
         cmd.env(STATE_DIR_ENV, state);
     }
+}
+
+/// The Data root a Batch's Staging copy was made from (`LITERARTHUR_SOURCE_DATA`), where the PDFs
+/// and `ocr.json` files the copy leaves out are read; None outside a Batch.
+pub fn source_data() -> Option<PathBuf> {
+    var(SOURCE_DATA_ENV)
 }
 
 /// `root` as the same folder is always named: absolute, symlinks and a `\\?\` prefix resolved when

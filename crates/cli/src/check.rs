@@ -90,8 +90,13 @@ pub fn paths_of(root: &Path) -> Paths {
 
 /// The check of the base under `root` (resolved first): every error, the paper count, the warnings.
 pub fn check(root: &Path) -> check::Report {
+    check_from(root, crate::dataroot::source_data().as_deref())
+}
+
+/// [`check`] on a Batch's Staging copy: the OCR responses its copy leaves out (`papers/*/assets/ocr*.json`) are read from `source`, the Data root it was made from.
+pub fn check_from(root: &Path, source: Option<&Path>) -> check::Report {
     let root = resolved_root(root);
-    check::check(&DiskSource::new(&root), &DiskEnv::new(&root), &paths_of(&root))
+    check::check(&DiskSource::new(&root).with_ocr_from(source), &DiskEnv::new(&root), &paths_of(&root))
 }
 
 /// check.py `tracked_papers`: the folder names under papers/ at git revision `rev`; None when git
@@ -142,7 +147,8 @@ pub fn run(root: &Path, o: &Options, out: &mut dyn Write) -> u8 {
         return 2;
     }
     let root = resolved_root(root);
-    let (src, paths) = (DiskSource::new(&root), paths_of(&root));
+    let source = crate::dataroot::source_data();
+    let (src, paths) = (DiskSource::new(&root).with_ocr_from(source.as_deref()), paths_of(&root));
     let report = check::check(&src, &DiskEnv::new(&root), &paths);
     let (mut errors, mut papers, mut warnings) = (report.errors, report.papers, report.warnings);
     if let Some(paper) = &o.paper {

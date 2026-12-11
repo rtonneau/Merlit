@@ -322,7 +322,7 @@ impl Request {
             Request::Batch { ocr_cap } => {
                 let tasks = preview["tasks"].as_array().map_or(&[][..], Vec::as_slice);
                 let before = tasks.iter().filter(|t| t["selected"] == false).count();
-                let queued = if before > 0 { format!(" ({before} queued already at HEAD)") } else { String::new() };
+                let queued = if before > 0 { format!(" ({before} queued already)") } else { String::new() };
                 format!("start a Batch of {}{queued}, OCR page cap {}", count(tasks.len(), "task"), ocr_cap.unwrap_or(0))
             }
             Request::Ruling { issue, .. } => format!("a Ruling on issue {issue}"),
@@ -580,10 +580,8 @@ fn prepare(st: &AppState, request: &Request, today: &str) -> Result<Prepared, Re
                 let busy = "a batch started from this dashboard is still running; wait for it to end";
                 return Err(no(error(StatusCode::CONFLICT, busy)));
             }
-            // Everything the launcher runs after Start: the Selection and the tasks queued at HEAD.
+            // Everything the launcher runs after Start: the Selection and the tasks queued already.
             let plan = tasks::batch_preview(root, today, cap).map_err(|e| no(crate::start_error(e)))?;
-            d.text(&plan.from);
-            d.text(&plan.head);
             d.text(&plan.date);
             d.num(u64::from(cap));
             for (rel, bytes) in &plan.files {
@@ -593,9 +591,7 @@ fn prepare(st: &AppState, request: &Request, today: &str) -> Result<Prepared, Re
             let total: u64 = plan.tasks.iter().map(|t| t.ocr_pages).sum();
             let within: u64 = plan.tasks.iter().filter(|t| t.runs).map(|t| t.ocr_pages).sum();
             dto::to_value(&dto::BatchPreview {
-                branch: plan.branch,
-                from: plan.from,
-                head: plan.head,
+                date: plan.date,
                 ocr_cap: cap,
                 ocr_pages: within,
                 ocr_pages_total: total,
@@ -985,7 +981,7 @@ mod tests {
 
     fn bed(name: &str, wait: Duration) -> Bed {
         let root = base(&format!("confirm-{name}"));
-        // as in the real base: the batch launcher refuses a worktree folder git does not ignore
+        // the stubs folder is not base content: git ignores it
         fs::write(root.join(".gitignore"), ".scratch/\n.stubs/\n").unwrap();
         // a task file the check takes (the launcher skips one it rejects)
         fs::write(root.join("tasks/t1.md"), task("done", 0)).unwrap();
@@ -1139,9 +1135,7 @@ mod tests {
         assert_eq!(
             asked["preview"],
             json!({
-                "branch": format!("batch/{}", chrono::Local::now().format("%Y-%m-%d")),
-                "from": "main",
-                "head": git(&bed.root, &["rev-parse", "HEAD"]),
+                "date": chrono::Local::now().format("%Y-%m-%d").to_string(),
                 "tasks": [{ "name": "t1", "paper": "2099_T_p", "status": "done", "ocr_pages": 0, "selected": true, "runs": true, "skip": null }],
                 "ocr_cap": 7,
                 "ocr_pages": 0,
@@ -1576,13 +1570,11 @@ mod tests {
         assert!(!file(&bed, "tags.toml").contains("spare"));
     }
 
-    /// Commit `text` as `rel`: what the batch launcher's worktree holds.
-    fn commit(bed: &Bed, rel: &str, text: &str) {
+    /// Write `text` as `rel` in the Data root: what the batch launcher reads (nothing is committed).
+    fn put(bed: &Bed, rel: &str, text: &str) {
         let path = bed.root.join(rel);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
-        git(&bed.root, &["add", rel]);
-        git(&bed.root, &["commit", "-q", "-m", rel]);
     }
 
     /// A task file the check takes.
@@ -1593,16 +1585,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_batch_shows_every_task_the_launcher_runs_also_those_queued_at_head() {
+    async fn a_batch_shows_every_task_the_launcher_runs_also_those_queued_already() {
         let bed = bed("batch-head", LONG);
         let tab = open_tab(&bed.app, 1).await;
-        commit(&bed, "tasks/t5.md", &task("queued", 3));
-        commit(&bed, "tasks/t9.md", &task("queued", 4));
-        commit(&bed, "tasks/t3.md", &task("done", 1));
-        // the working tree's copies of the others do not count: the launcher reads HEAD
-        fs::write(bed.root.join("tasks/t9.md"), task("done", 4)).unwrap();
-        fs::write(bed.root.join("tasks/t3.md"), task("queued", 1)).unwrap();
-        fs::write(bed.root.join("tasks/t4.md"), task("queued", 1)).unwrap();
+        put(&bed, "tasks/t5.md", &task("queued", 3));
+        put(&bed, "tasks/t9.md", &task("queued", 4));
+        put(&bed, "tasks/t3.md", &task("done", 1));
+        put(&bed, "tasks/t4.md", &task("queued", 1));
         let asked = ask_ok(&bed, json!({ "action": "batch", "ocr_cap": 5 })).await;
         let p = &asked["preview"];
         let rows: Vec<(String, bool, bool, u64, String)> = p["tasks"]
@@ -1620,39 +1609,36 @@ mod tests {
             rows,
             [
                 ("t1".to_string(), true, true, 0, "done".to_string()),
+                ("t4".to_string(), false, true, 1, "queued".to_string()),
                 ("t5".to_string(), false, true, 3, "queued".to_string()),
                 ("t9".to_string(), false, false, 4, "queued".to_string()),
             ]
         );
-        assert_eq!((&p["ocr_pages"], &p["ocr_pages_total"]), (&json!(3), &json!(7)));
-        assert_eq!(p["head"], git(&bed.root, &["rev-parse", "HEAD"]));
-        assert_eq!(asked["summary"], "start a Batch of 3 tasks (2 queued already at HEAD), OCR page cap 5");
-        // a commit moves HEAD, which the batch starts from: it no longer runs as shown
-        commit(&bed, "notes/n.md", "n\n");
+        assert_eq!((&p["ocr_pages"], &p["ocr_pages_total"]), (&json!(4), &json!(8)));
+        assert_eq!(p["date"], chrono::Local::now().format("%Y-%m-%d").to_string().as_str());
+        assert_eq!(asked["summary"], "start a Batch of 4 tasks (3 queued already), OCR page cap 5");
+        // another task queued meanwhile: the batch no longer runs as shown
+        put(&bed, "tasks/t6.md", &task("queued", 1));
         let (_, v) = send(&bed.app, answer_(asked["id"].as_str().unwrap(), "accept", json!({ "tab": tab.id }))).await;
         assert_eq!(v["state"], "stale", "{v}");
-        assert!(v["reason"].as_str().unwrap().contains("its head changed"), "{v}");
-        // nor when the branch checked out is another
-        let asked = ask_ok(&bed, json!({ "action": "batch", "ocr_cap": 5 })).await;
-        git(&bed.root, &["switch", "-q", "-c", "other"]);
-        let (_, v) = send(&bed.app, answer_(asked["id"].as_str().unwrap(), "accept", json!({ "tab": tab.id }))).await;
-        assert!(v["reason"].as_str().unwrap().contains("its from changed"), "{v}");
-        git(&bed.root, &["switch", "-q", "main"]);
+        assert!(v["reason"].as_str().unwrap().contains("tasks changed"), "{v}");
         // asked again, it runs once
         let asked = ask_ok(&bed, json!({ "action": "batch", "ocr_cap": 5 })).await;
         let (_, v) = send(&bed.app, answer_(asked["id"].as_str().unwrap(), "accept", json!({ "tab": tab.id }))).await;
         assert_eq!(v["state"], "done", "{v}");
         assert_eq!(runs(&bed.root, "batch", 1).len(), 1);
+        // Start queued the Selection in the Data root: no commit
+        assert!(file(&bed, "tasks/t1.md").contains("status: queued"));
     }
 
     #[tokio::test]
     async fn a_batch_follows_the_launchers_order_and_skips_an_invalid_task_before_counting_its_pages() {
         let bed = bed("batch-order", LONG);
         let _tab = open_tab(&bed.app, 1).await;
-        commit(&bed, "tasks/x.md", &task("queued", 2));
-        commit(&bed, "tasks/x-2.md", &task("queued", 2));
+        put(&bed, "tasks/x.md", &task("queued", 2));
+        put(&bed, "tasks/x-2.md", &task("queued", 2));
         // the check rejects it (no `allowed`): the launcher skips it and spends none of its pages
-        commit(&bed, "tasks/inv.md", "---\nstatus: queued\npaper: P\ndone: [true]\nocr_pages: 1\n---\nbody\n");
+        put(&bed, "tasks/inv.md", "---\nstatus: queued\npaper: P\ndone: [true]\nocr_pages: 1\n---\nbody\n");
         let asked = ask_ok(&bed, json!({ "action": "batch", "ocr_cap": 3 })).await;
         let rows: Vec<(String, bool, Value)> = asked["preview"]["tasks"]
             .as_array()
@@ -1703,26 +1689,17 @@ mod tests {
                 assert_eq!(status_of(&app).await["confirm"], Value::Null);
             }
         };
-        // (a task file's text is read by the runner's own code, so none is refused for its reading)
-        // a file name the runner's listing may read otherwise
-        commit(&bed, "tasks/Odd.MD", &task("queued", 0));
-        refused_with("tasks/Odd.MD is a file name the batch launcher may read otherwise", StatusCode::UNPROCESSABLE_ENTITY).await;
-        git(&bed.root, &["rm", "-q", "tasks/Odd.MD"]);
-        git(&bed.root, &["commit", "-q", "-m", "rm"]);
+        // (a task file's text and its name are read by the runner's own code, so none is refused for its reading)
         // a selected task the launcher would not read as queued once Start set it (a byte-order mark)
+        let t1 = file(&bed, "tasks/t1.md");
         fs::write(bed.root.join("tasks/t1.md"), "\u{feff}---\nstatus: done\npaper: 2099_T_p\n---\nbody\n").unwrap();
         refused_with("tasks/t1.md would not read as queued", StatusCode::UNPROCESSABLE_ENTITY).await;
-        git(&bed.root, &["checkout", "--", "tasks/t1.md"]);
-        // the batch of today was started already
-        let branch = format!("batch/{}", chrono::Local::now().format("%Y-%m-%d"));
-        git(&bed.root, &["branch", &branch]);
+        fs::write(bed.root.join("tasks/t1.md"), &t1).unwrap();
+        // the batch of today was started already: its Staging copy is there
+        let staging = literarthur_cli::tasks::changes::staging_dir(&bed.root, &chrono::Local::now().format("%Y-%m-%d").to_string());
+        fs::create_dir_all(&staging).unwrap();
         refused_with("already exists", StatusCode::CONFLICT).await;
-        git(&bed.root, &["branch", "-q", "-D", &branch]);
-        // staged changes in a selected task: Start would commit them
-        fs::write(bed.root.join("tasks/t1.md"), task("done", 2)).unwrap();
-        git(&bed.root, &["add", "tasks/t1.md"]);
-        refused_with("staged changes in tasks/t1.md", StatusCode::UNPROCESSABLE_ENTITY).await;
-        git(&bed.root, &["reset", "-q", "--", "tasks/t1.md"]);
+        fs::remove_dir_all(&staging).unwrap();
         ask_ok(&bed, json!({ "action": "batch" })).await;
     }
 

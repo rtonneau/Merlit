@@ -241,6 +241,21 @@ impl Services for System {
 
 // ---------------------------------------------------------------- paths and small helpers
 
+/// The same folder in the source Data root (`LITERARTHUR_SOURCE_DATA`) of a batch's Staging copy:
+/// `folder` is below the Data root this process runs on (`LITERARTHUR_DATA`, as the batch's agents
+/// and `done` commands have it). None outside a batch.
+pub(crate) fn in_source(folder: &Path) -> Option<PathBuf> {
+    let source = crate::dataroot::source_data()?;
+    let data = resolve(&crate::dataroot::resolve(None).ok()?);
+    Some(source.join(folder.strip_prefix(&data).ok()?))
+}
+
+/// The `ocr.json` of a converted paper folder: its own, else (a batch's Staging copy leaves it out)
+/// the one in `source_folder`, the same folder of the source Data root, read only.
+pub(crate) fn ocr_json_of(folder: &Path, source_folder: Option<&Path>) -> Option<PathBuf> {
+    [Some(folder), source_folder].into_iter().flatten().map(|f| f.join("assets").join("ocr.json")).find(|p| p.is_file())
+}
+
 /// A path as Python's `sorted` orders them here (case-insensitive on Windows).
 pub(crate) fn sort_key(p: &Path) -> String {
     let s = p.to_string_lossy().into_owned();
@@ -1204,7 +1219,7 @@ fn convert_main(mut pdf: PathBuf, args: &Args, ui: &mut Ui, run: &mut Run) -> Re
             return Err(format!("Bad --pages value {}; use e.g. 0-5 or 0,2-4.", pytext::repr_str(p)).into());
         }
     }
-    if args.from_json.is_none() && !args.force && out.is_dir() && out.join("assets").join("ocr.json").is_file() {
+    if args.from_json.is_none() && !args.force && out.is_dir() && ocr_json_of(&out, in_source(&out).as_deref()).is_some() {
         // a second run on the same PDF: at most a tidy of an older layout, nothing billed
         if tidy(&pdf, &out, ui, args.dry_run) {
             return Ok(("already done", if args.dry_run { "would tidy" } else { "tidied" }.into(), 0));
