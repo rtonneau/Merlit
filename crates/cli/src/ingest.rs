@@ -7,7 +7,6 @@
 //! literarthur ingest new PDF [PDF ...] [--budget USD]           write a status file, print its path
 //! literarthur ingest run STATUS [--budget USD] [--claude EXE] [--timeout S]
 //! literarthur ingest mark STATUS INDEX [--state S] [--step T] [--folder F] [--error E]
-//! literarthur ingest store FOLDER [--si]                        move the PDF to the PDF store
 //! literarthur ingest duplicate FOLDER                           move a duplicate out of the base
 //! ```
 //!
@@ -30,15 +29,14 @@
 //! result in `final`. Nothing is committed. One run at a time: `dashboard/ingest.lock` there
 //! holds the launcher's PID; a lock whose process is gone is taken over.
 //!
-//! `store` is step 5 of the skill (move the PDF to the PDF store, copy ocr.json, never overwrite)
-//! and `duplicate` moves a duplicate's new folder to `duplicates/` there, so the headless agent
-//! needs no general shell.
+//! `duplicate` moves a duplicate's new folder to `duplicates/` there, so the headless agent
+//! needs no general shell. A converted PDF stays in its paper's `not_to_use/`.
 //!
 //! The scan lists the loose PDFs (every *.pdf directly in papers/, or the TARGETs) with their page
 //! count (the PDF's page tree, read by hayro, else a byte scan of it), size and OCR cost, the
 //! supplements (a PDF directly in a paper folder) in a table of their own, and the paper folders
 //! that need backfill (a .md but no card.md). Each loose paper is checked against the base before
-//! any OCR is paid for: a byte-identical PDF in the PDF store, its first DOI or a card title on its
+//! any OCR is paid for: a byte-identical PDF in a paper's `not_to_use/`, its first DOI or a card title on its
 //! first pages (the text layer, read by `crate::pdftext`), and the other loose PDFs. With `--json`,
 //! one object (the Dashboard's scan): `{rate, unchecked: [TEXT], papers: [ROW], supplements: [ROW],
 //! backfill: [folder]}`, ROW = `{pdf, folder, name, pages, mib, usd, note, duplicates (papers only)}`.
@@ -72,7 +70,7 @@ pub const SKILL: &str = ".claude/skills/ingest-papers/SKILL.md";
 pub const INGEST: &str = "literarthur ingest";
 pub const READ_TOOLS: [&str; 3] = ["Read", "Glob", "Grep"];
 /// The shell commands of the headless agent; Crossref through the shared client, never WebFetch.
-pub const BASH_RULES: [&str; 15] = [
+pub const BASH_RULES: [&str; 14] = [
     "Bash(literarthur ingest scan)",
     "Bash(literarthur ingest scan *)",
     "Bash(literarthur ocr *)",
@@ -81,7 +79,6 @@ pub const BASH_RULES: [&str; 15] = [
     "Bash(literarthur check)",
     "Bash(literarthur check *)",
     "Bash(literarthur ingest mark *)",
-    "Bash(literarthur ingest store *)",
     "Bash(literarthur ingest duplicate *)",
     "Bash(literarthur crossref work *)",
     "Bash(literarthur crossref search *)",
@@ -624,8 +621,8 @@ pub fn run(root: &Path, status: &Path, budget: f64, claude: &str, timeout: u64, 
 // ---- helpers the headless agent calls ------------------------------------------------------------
 
 /// True for a folder name that is exactly one plain path component: not empty, not `.` or `..`,
-/// no separator, not absolute, no drive. `store` and `duplicate` take only such a name, so neither
-/// can reach outside papers/ (and the store's papers/).
+/// no separator, not absolute, no drive. `duplicate` takes only such a name, so it
+/// cannot reach outside papers/.
 pub fn plain_folder(folder: &str) -> bool {
     use std::path::Component;
     let mut parts = Path::new(folder).components();
@@ -635,54 +632,6 @@ pub fn plain_folder(folder: &str) -> bool {
 /// The error for a folder argument that is not [`plain_folder`].
 pub fn not_plain(folder: &str) -> String {
     format!("not a paper folder name (one plain path component): {folder}")
-}
-
-/// Skill step 5: move the PDF to the PDF store and copy ocr.json; never overwrite. The lines to print.
-pub fn store(root: &Path, folder: &str, si: bool, pdf_store: Option<&Path>) -> Result<Vec<String>, String> {
-    if !plain_folder(folder) {
-        return Err(not_plain(folder));
-    }
-    let d = root.join(PAPERS_DIR).join(folder);
-    if !d.is_dir() {
-        return Err(format!("no paper folder {folder}"));
-    }
-    let dest_root = pdf_store.ok_or("no pdf_store in this machine's settings")?;
-    let dest = dest_root.join(PAPERS_DIR).join(folder);
-    let mut pdfs: Vec<PathBuf> = std::fs::read_dir(d.join("not_to_use"))
-        .map(|it| it.flatten().map(|e| e.path()).filter(|p| is_pdf(p) && name_of(p).ends_with(".si.pdf") == si).collect())
-        .unwrap_or_default();
-    pdfs.sort_by_key(|p| sort_key(p));
-    let json = d.join("assets").join(if si { "ocr.si.json" } else { "ocr.json" });
-    let mut lines = Vec::new();
-    for pdf in &pdfs {
-        let target = dest.join("not_to_use").join(name_of(pdf));
-        if target.exists() {
-            let rel = pdf.strip_prefix(root).map(posix).unwrap_or_else(|_| pdf.display().to_string());
-            lines.push(format!("conflict: {} exists; {rel} left in place", target.display()));
-            continue;
-        }
-        std::fs::create_dir_all(target.parent().expect("parent")).map_err(|e| io_text(&e))?;
-        crate::ocr::move_file(pdf, &target).map_err(|e| io_text(&e))?;
-        lines.push(format!("moved {} to the PDF store", name_of(pdf)));
-    }
-    if json.is_file() {
-        let target = dest.join("assets").join(name_of(&json));
-        if target.exists() {
-            let same = std::fs::read(&target).ok() == std::fs::read(&json).ok();
-            lines.push(format!("{}: store copy {}", name_of(&json), if same { "identical" } else { "differs (conflict)" }));
-        } else {
-            std::fs::create_dir_all(target.parent().expect("parent")).map_err(|e| io_text(&e))?;
-            std::fs::copy(&json, &target).map_err(|e| io_text(&e))?;
-            if let Ok(modified) = std::fs::metadata(&json).and_then(|m| m.modified()) {
-                let _ = std::fs::File::options().write(true).open(&target).and_then(|f| f.set_modified(modified));
-            }
-            lines.push(format!("copied {} to the PDF store", name_of(&json)));
-        }
-    }
-    if lines.is_empty() {
-        lines.push("nothing to store".into());
-    }
-    Ok(lines)
 }
 
 /// Move a duplicate's new folder to `duplicates/` of the state folder; its new path.
@@ -775,20 +724,17 @@ pub fn needs_backfill(root: &Path) -> Vec<PathBuf> {
 }
 
 /// (reasons per PDF, the checks that could not run) for the loose papers.
-pub fn find_duplicates(root: &Path, pdfs: &[PathBuf], pdf_store: Option<&Path>) -> (Vec<Vec<String>>, Vec<String>) {
+pub fn find_duplicates(root: &Path, pdfs: &[PathBuf]) -> (Vec<Vec<String>>, Vec<String>) {
     let mut found: Vec<Vec<String>> = vec![Vec::new(); pdfs.len()];
     let mut unchecked = Vec::new();
     if pdfs.is_empty() {
         return (found, unchecked);
     }
     let mut stored = serde_json::Map::new();
-    match pdf_store.filter(|s| s.join(PAPERS_DIR).is_dir()) {
-        Some(store) => match crate::dedup::stored_copies(pdfs, store) {
-            Ok(serde_json::Value::Object(m)) => stored = m,
-            Ok(_) => {}
-            Err(e) => unchecked.push(format!("PDF store not compared: {e}")),
-        },
-        None => unchecked.push("PDF store not compared: no reachable pdf_store in this machine's settings".into()),
+    match crate::dedup::stored_copies(pdfs, root) {
+        Ok(serde_json::Value::Object(m)) => stored = m,
+        Ok(_) => {}
+        Err(e) => unchecked.push(format!("stored PDFs not compared: {e}")),
     }
     let records = crate::dedup::base_records(&root.join(PAPERS_DIR));
     let mut hashes: Vec<(Vec<u8>, String)> = Vec::new();
@@ -926,13 +872,13 @@ fn table(pdfs: &[PathBuf], rate: f64, duplicates: Option<&[Vec<String>]>, out: &
 }
 
 /// The scan as the Dashboard reads it (`--json`).
-pub fn scan_json(root: &Path, targets: &[String], rate: f64, pdf_store: Option<&Path>, warn: &mut dyn Write) -> Value {
+pub fn scan_json(root: &Path, targets: &[String], rate: f64, warn: &mut dyn Write) -> Value {
     let root = crate::ocr::resolve(root);
     let all = target_pdfs(&root, targets, warn);
     let pdfs: Vec<PathBuf> = all.iter().filter(|p| !is_si_target(&root, p)).cloned().collect();
     let sis: Vec<PathBuf> = if targets.is_empty() { si_pdfs(&root, &[], warn) } else { all.iter().filter(|p| is_si_target(&root, p)).cloned().collect() };
     let backfill = needs_backfill(&root);
-    let (duplicates, unchecked) = find_duplicates(&root, &pdfs, pdf_store);
+    let (duplicates, unchecked) = find_duplicates(&root, &pdfs);
     Value::obj([
         ("rate", Value::Float(rate)),
         ("unchecked", Value::Arr(unchecked.into_iter().map(Value::Str).collect())),
@@ -943,9 +889,9 @@ pub fn scan_json(root: &Path, targets: &[String], rate: f64, pdf_store: Option<&
 }
 
 /// `literarthur ingest scan`: the tables, or the JSON object with `json`.
-pub fn scan(root: &Path, targets: &[String], rate: f64, json: bool, pdf_store: Option<&Path>, out: &mut dyn Write, warn: &mut dyn Write) {
+pub fn scan(root: &Path, targets: &[String], rate: f64, json: bool, out: &mut dyn Write, warn: &mut dyn Write) {
     if json {
-        let _ = writeln!(out, "{}", scan_json(root, targets, rate, pdf_store, warn).dumps());
+        let _ = writeln!(out, "{}", scan_json(root, targets, rate, warn).dumps());
         return;
     }
     let root = crate::ocr::resolve(root);
@@ -953,7 +899,7 @@ pub fn scan(root: &Path, targets: &[String], rate: f64, json: bool, pdf_store: O
     let pdfs: Vec<PathBuf> = all.iter().filter(|p| !is_si_target(&root, p)).cloned().collect();
     let sis: Vec<PathBuf> = if targets.is_empty() { si_pdfs(&root, &[], warn) } else { all.iter().filter(|p| is_si_target(&root, p)).cloned().collect() };
     let backfill = needs_backfill(&root);
-    let (duplicates, unchecked) = find_duplicates(&root, &pdfs, pdf_store);
+    let (duplicates, unchecked) = find_duplicates(&root, &pdfs);
     if !backfill.is_empty() {
         let _ = writeln!(out, "Needs backfill (no card.md): {}\n", backfill.iter().map(|d| name_of(d)).collect::<Vec<_>>().join(", "));
     }
@@ -976,10 +922,6 @@ pub fn scan(root: &Path, targets: &[String], rate: f64, json: bool, pdf_store: O
     }
 }
 
-/// The PDF store of this machine's settings, None when unset or unreadable.
-pub fn machine_pdf_store(root: &Path) -> Option<PathBuf> {
-    crate::settings::load(root, &crate::settings::machine_name()).ok().and_then(|s| s.pdf_store())
-}
 
 #[cfg(test)]
 mod tests;

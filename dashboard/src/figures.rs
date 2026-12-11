@@ -251,7 +251,7 @@ mod tests {
         for id in ["img-0.jpeg", "img-1.jpeg"] {
             std::fs::write(paper.join("assets").join(id), hayro::vello_cpu::Pixmap::new(120, 80).into_png().unwrap()).unwrap();
         }
-        cli::prepare(&root, crate::TEST_MACHINE, KEY, &[]).unwrap();
+        cli::prepare(&root, KEY, &[]).unwrap();
         root
     }
 
@@ -278,7 +278,7 @@ mod tests {
             req = req.header("content-type", "application/json");
         }
         let req = req.body(body.map_or_else(Body::empty, |b| Body::from(b.to_string()))).unwrap();
-        let res = crate::app_with(root.to_path_buf(), None).oneshot(req).await.unwrap();
+        let res = crate::app_with(root.to_path_buf()).oneshot(req).await.unwrap();
         (res.status(), res.into_body().collect().await.unwrap().to_bytes().to_vec())
     }
 

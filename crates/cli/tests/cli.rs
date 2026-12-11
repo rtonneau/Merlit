@@ -62,9 +62,10 @@ fn settings_prints_the_paths_and_every_key() {
     assert_eq!(machine_block(&out), [format!("Machine settings: {}", want_path.display())]);
 
     std::fs::create_dir_all(want_path.parent().unwrap()).unwrap();
-    std::fs::write(&want_path, "pdf_store = 'D:/Store/LiterArthur'\ndefault_ocr_cap = 0\n").unwrap();
+    let (key, warning) = literarthur_cli::settings::RETIRED_KEY;
+    std::fs::write(&want_path, format!("{key} = 'D:/Store/LiterArthur'\ndefault_ocr_cap = 0\n")).unwrap();
     let block = machine_block(&ok(&run("PC")));
-    assert_eq!(block[1..], ["  pdf_store = \"D:/Store/LiterArthur\"", "  default_ocr_cap = 0"]);
+    assert_eq!(block[1..], [format!("  {key} = \"D:/Store/LiterArthur\""), "  default_ocr_cap = 0".to_string(), format!("warning: {warning}")]);
     for d in [&root, &cfg, &state] {
         let _ = std::fs::remove_dir_all(d);
     }
@@ -75,7 +76,7 @@ fn settings_with_a_broken_file_fails_with_its_path() {
     let root = tmp("settings-bad");
     let dir = root.join("env").join("PC");
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("settings.toml"), "pdf_store = [").unwrap();
+    std::fs::write(dir.join("settings.toml"), "theme = [").unwrap();
     let out = bin().arg("--data").arg(&root).args(["settings", "--machine", "PC"]).output().unwrap();
     assert_eq!(out.status.code(), Some(1));
     assert!(text(&out.stderr).contains("cannot read"));

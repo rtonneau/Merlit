@@ -15,8 +15,7 @@
 //!
 //! Regenerate with `GOLDEN_UPDATE=1 cargo test golden`.
 //!
-//! The test depends on neither the machine settings nor the PDF store: the router gets no
-//! `pdf_store` and these endpoints never read it.
+//! The test depends on neither the machine settings nor any PDF: these endpoints never read them.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -191,7 +190,7 @@ pub(crate) fn corpus() -> PathBuf {
 }
 
 async fn respond(root: &Path, uri: &str) -> Value {
-    let res = app_with(root.to_path_buf(), None)
+    let res = app_with(root.to_path_buf())
         .oneshot(Request::get(uri).body(Body::empty()).unwrap())
         .await
         .unwrap();

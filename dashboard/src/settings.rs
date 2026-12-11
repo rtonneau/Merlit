@@ -17,13 +17,6 @@ pub use literarthur_cli::settings::{path, Viewer};
 /// Problems with the values, as (field, message); empty when all set values are usable.
 pub fn validate(s: &Settings) -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
-    if let Some(store) = s.pdf_store() {
-        if !store.is_dir() {
-            out.push(("pdf_store", format!("{} is not a folder", store.display())));
-        } else if !store.join("papers").is_dir() {
-            out.push(("pdf_store", format!("{} has no papers/ folder", store.display())));
-        }
-    }
     if let Some(exe) = s.pdfcraft_exe() {
         if !exe.is_file() {
             out.push(("pdfcraft_exe", format!("{} is not a file", exe.display())));
@@ -172,7 +165,6 @@ mod tests {
         let root = tmp("roundtrip");
         assert_eq!(load(&root, "PC").unwrap(), Settings::default());
         let s = Settings {
-            pdf_store: Some(r"E:\Store with 'quote' é".into()),
             pdfcraft_exe: Some("  ".into()),
             digiplot_exe: Some("  ".into()),
             default_ocr_cap: Some(5),
@@ -184,7 +176,6 @@ mod tests {
         };
         save(&root, "PC", &s).unwrap();
         let back = load(&root, "PC").unwrap();
-        assert_eq!(back.pdf_store.as_deref(), Some(r"E:\Store with 'quote' é"));
         assert_eq!(back.pdfcraft_exe, None);
         assert_eq!(back.digiplot_exe, None);
         assert_eq!(back.default_ocr_cap, Some(5));
@@ -218,10 +209,7 @@ mod tests {
     #[test]
     fn validation_names_the_bad_field() {
         let root = tmp("validate");
-        let s = Settings { pdf_store: Some(root.display().to_string()), ..Default::default() };
-        assert_eq!(validate(&s)[0].0, "pdf_store");
-        std::fs::create_dir_all(root.join("papers")).unwrap();
-        assert!(validate(&s).is_empty());
+        assert!(validate(&Settings::default()).is_empty());
         let s = Settings { pdfcraft_exe: Some(root.join("nope.exe").display().to_string()), ..Default::default() };
         assert_eq!(validate(&s)[0].0, "pdfcraft_exe");
         let s = Settings { digiplot_exe: Some(root.join("nope.exe").display().to_string()), ..Default::default() };
@@ -264,7 +252,7 @@ mod tests {
     fn bad_toml_is_an_error() {
         let root = tmp("bad");
         std::fs::create_dir_all(root.join("env/PC")).unwrap();
-        std::fs::write(root.join("env/PC/settings.toml"), "pdf_store = [").unwrap();
+        std::fs::write(root.join("env/PC/settings.toml"), "theme = [").unwrap();
         assert!(load(&root, "PC").is_err());
         let _ = std::fs::remove_dir_all(&root);
     }

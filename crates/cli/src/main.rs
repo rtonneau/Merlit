@@ -11,7 +11,7 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 use literarthur_cli::apikeys::{self, Keys};
-use literarthur_cli::{authors, build, check, crossref, dataroot, dedup, digitise, figures, flatten, hooks, ingest, issue, mcp, net, ocr, openalex, page, records, review, semantic, settings};
+use literarthur_cli::{authors, build, check, crossref, dataroot, dedup, digitise, figures, hooks, ingest, issue, mcp, net, ocr, openalex, page, records, review, semantic, settings};
 
 #[derive(Parser)]
 #[command(name = "literarthur", version = literarthur_cli::VERSION, about = "The LiterArthur knowledge-base tool")]
@@ -38,7 +38,7 @@ enum Command {
         #[command(subcommand)]
         action: IssueCommand,
     },
-    /// Locate one page of a paper's PDF in the PDF store; with --png, render it to the temp directory
+    /// Locate one page of a paper's PDF (papers/<folder>/not_to_use/); with --png, render it to the temp directory
     Page {
         /// The paper's key from its card (e.g. Chappuis_2024)
         key: String,
@@ -104,8 +104,6 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Flatten the base: `<TOPIC>/<folder>/` becomes `papers/<folder>/`, in the repository and the PDF store
-    Flatten(FlattenArgs),
     /// Duplicate checks of the base (the ingest skill's scan, the OCR guard); answers JSON
     Dedup {
         #[command(subcommand)]
@@ -219,8 +217,8 @@ Duplicate guard: in a papers/ folder with cards, the first 3 pages are OCR'd fir
 the base; a match stops there (exit 3, --allow-duplicate converts anyway). Nothing is billed before
 the PDF, the output folder and the API key are checked. The paid response is saved next to the PDF
 until the output is written; an error after the OCR names the --from-json command that rebuilds it.
---dry-run previews every action with no network and no write. This command never writes to the PDF
-store (that is `literarthur ingest store`).
+--dry-run previews every action with no network and no write. The PDF stays in the paper's
+not_to_use/ folder.
 
 The Mistral API key: MISTRAL_API_KEY, else the OS keyring (service mistral, user api_key; store it
 with: python -m keyring set mistral api_key). Not needed with --from-json. Exit 0 ok, 1 a PDF failed,
@@ -272,13 +270,6 @@ enum IngestCommand {
         folder: Option<String>,
         #[arg(long)]
         error: Option<String>,
-    },
-    /// Move a paper's PDF to the PDF store and copy its ocr.json there (never overwrites)
-    Store {
-        folder: String,
-        /// The supplement's PDF and ocr.si.json
-        #[arg(long)]
-        si: bool,
     },
     /// Move a duplicate's new folder out of the base, to `duplicates/` in the state folder
     Duplicate { folder: String },
@@ -380,7 +371,7 @@ fn run_ingest(root: &std::path::Path, action: &IngestCommand) -> u8 {
     let out = &mut std::io::stdout().lock();
     let rooted = |p: &PathBuf| if p.is_absolute() { p.clone() } else { root.join(p) };
     // a folder that is not one plain name could reach outside papers/: a usage error
-    if let IngestCommand::Store { folder, .. } | IngestCommand::Duplicate { folder } = action {
+    if let IngestCommand::Duplicate { folder } = action {
         if !ingest::plain_folder(folder) {
             println!("error: {}", ingest::not_plain(folder));
             return 2;
@@ -388,8 +379,7 @@ fn run_ingest(root: &std::path::Path, action: &IngestCommand) -> u8 {
     }
     let result: Result<u8, String> = match action {
         IngestCommand::Scan { targets, rate, json } => {
-            let store = ingest::machine_pdf_store(root);
-            ingest::scan(root, targets, *rate, *json, store.as_deref(), out, &mut std::io::stderr().lock());
+            ingest::scan(root, targets, *rate, *json, out, &mut std::io::stderr().lock());
             Ok(0)
         }
         IngestCommand::New { pdfs, budget } => ingest::new_status(root, pdfs, *budget, None).map(|p| {
@@ -409,10 +399,6 @@ fn run_ingest(root: &std::path::Path, action: &IngestCommand) -> u8 {
                 0
             })
         }
-        IngestCommand::Store { folder, si } => ingest::store(root, folder, *si, ingest::machine_pdf_store(root).as_deref()).map(|lines| {
-            println!("{}", lines.join("\n"));
-            0
-        }),
         IngestCommand::Duplicate { folder } => ingest::duplicate(root, folder).map(|d| {
             println!("moved to {}", posix(d.strip_prefix(root).unwrap_or(&d)));
             0
@@ -585,7 +571,7 @@ enum BuildCommand {
     Db,
     /// Upgrade every records.yaml to the current schema (rewritten canonically: comments are lost)
     Migrate,
-    /// Rebuild a paper's .lite.md (and .si.lite.md) from its assets/ocr.json (else the PDF store's copy) and corrections.yaml
+    /// Rebuild a paper's .lite.md (and .si.lite.md) from its assets/ocr.json  and corrections.yaml
     Lite {
         /// The paper folder (its name, or its path papers/<folder>, which also gives the root)
         #[arg(required_unless_present = "all", conflicts_with = "all")]
@@ -622,31 +608,6 @@ enum ReviewCommand {
     },
 }
 
-#[derive(Args)]
-struct FlattenArgs {
-    /// List every move, change nothing
-    #[arg(long)]
-    dry_run: bool,
-    /// The PDF store root (default: pdf_store of this machine's settings)
-    #[arg(long)]
-    store: Option<PathBuf>,
-    /// Leave the repository alone
-    #[arg(long)]
-    skip_repo: bool,
-    /// Leave the PDF store alone
-    #[arg(long)]
-    skip_store: bool,
-    /// Where to write the move manifest (default: flatten-manifest-<time>.json in the state folder)
-    #[arg(long)]
-    manifest: Option<PathBuf>,
-    /// The topic folders to flatten
-    #[arg(long, num_args = 1.., value_name = "TOPIC", default_values_t = flatten::LEGACY_TOPICS.map(String::from))]
-    topics: Vec<String>,
-    /// Move the store folders of MANIFEST back
-    #[arg(long, value_name = "MANIFEST")]
-    reverse: Option<PathBuf>,
-}
-
 #[derive(Subcommand)]
 enum DedupCommand {
     /// The cards of the base as JSON: key, folder, title, doi
@@ -659,11 +620,8 @@ enum DedupCommand {
     MatchText,
     /// Records matching a paper's DOI and titles; standard input: {"doi": ..., "titles": [...], "records": [...]}
     MatchIdentity,
-    /// The PDFs that have a byte-identical file in the PDF store: {pdf: paper folder}
+    /// The PDFs that have a byte-identical file in a paper's not_to_use/ folder of the Data root: {pdf: paper folder}
     StoredCopies {
-        /// The PDF store root
-        #[arg(long)]
-        store: PathBuf,
         /// The PDFs to look for
         #[arg(required = true)]
         pdfs: Vec<PathBuf>,
@@ -846,28 +804,6 @@ fn stdin_text() -> Result<String, Failure> {
     Ok(s)
 }
 
-/// `flatten` runs on a base that has no `papers/` yet: its root is the Data root as any command's.
-fn flatten_root(cli: &Cli) -> Result<PathBuf, Failure> {
-    root_of(cli).map_err(Failure::from)
-}
-
-fn run_flatten(cli: &Cli, a: &FlattenArgs) -> Result<(), Failure> {
-    let o = flatten::Options {
-        root: flatten_root(cli)?,
-        store: a.store.clone(),
-        topics: a.topics.clone(),
-        skip_repo: a.skip_repo,
-        skip_store: a.skip_store,
-        dry_run: a.dry_run,
-        manifest: a.manifest.clone(),
-        reverse: a.reverse.clone(),
-    };
-    flatten::run(&o, &settings::machine_name(), &flatten::Mover::real(), &mut |line| println!("{line}")).map_err(|e| match e {
-        flatten::Error::Usage(message) => Failure { message, code: 2 },
-        flatten::Error::Failed(message) => Failure { message, code: 1 },
-    })
-}
-
 /// A key value from standard input: a hidden prompt on a terminal, else everything piped in.
 fn key_value() -> Result<String, String> {
     use std::io::IsTerminal;
@@ -969,9 +905,8 @@ fn run_authors(root: PathBuf, action: &AuthorsCommand) -> u8 {
 }
 
 fn run(cli: &Cli) -> Result<(), Failure> {
-    // `flatten` and the stdin-driven `dedup` checks need no `papers/` folder.
+    // the stdin-driven `dedup` checks need no `papers/` folder.
     match &cli.command {
-        Command::Flatten(a) => return run_flatten(cli, a),
         Command::Dedup { action: DedupCommand::Records { papers: Some(papers) } } => {
             println!("{}", dedup::records(papers));
             return Ok(());
@@ -984,8 +919,8 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             println!("{}", dedup::match_identity(&stdin_text()?)?);
             return Ok(());
         }
-        Command::Dedup { action: DedupCommand::StoredCopies { store, pdfs } } => {
-            println!("{}", dedup::stored_copies(pdfs, store)?);
+        Command::Dedup { action: DedupCommand::StoredCopies { pdfs } } => {
+            println!("{}", dedup::stored_copies(pdfs, &root_of(cli)?)?);
             return Ok(());
         }
         _ => {}
@@ -1034,10 +969,10 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         }
         Command::Related { key, limit, json } => semantic::related(&root, key, *limit, *json, &mut std::io::stdout().lock(), &mut std::io::stderr().lock())?,
         Command::Page { key, page, png, si } => {
-            print!("{}", page::run(&root, &settings::machine_name(), key, *page, *png, *si)?.report());
+            print!("{}", page::run(&root, key, *page, *png, *si)?.report());
         }
         Command::Figures { action: FiguresCommand::List { paper, json } } => {
-            print!("{}", figures::list_report(&figures::list_images(&root, &settings::machine_name(), paper)?, *json));
+            print!("{}", figures::list_report(&figures::list_images(&root, paper)?, *json));
         }
         Command::Figures { action: FiguresCommand::Tag { paper, id, name, kind, hint, panels, source, screened } } => {
             let args = figures::TagArgs {
@@ -1050,7 +985,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
                 source: source.clone(),
                 screened: *screened,
             };
-            print!("{}", figures::tag(&root, &settings::machine_name(), &args)?);
+            print!("{}", figures::tag(&root, &args)?);
         }
         Command::Figures { action: FiguresCommand::Tasks { paper, digitise, .. } } => {
             let out = &mut std::io::stdout().lock();
@@ -1062,7 +997,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             made.map_err(|f| format!("{f:?}"))?;
         }
         Command::Figures { action: FiguresCommand::Prepare { paper, ids } } => {
-            let prepared = figures::prepare(&root, &settings::machine_name(), paper, ids)?;
+            let prepared = figures::prepare(&root, paper, ids)?;
             for w in &prepared.warnings {
                 eprintln!("warning: {w}");
             }
@@ -1101,7 +1036,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             let papers = papers.clone().unwrap_or_else(|| root.join("papers"));
             println!("{}", dedup::records(&papers));
         }
-        Command::Flatten(_) | Command::Dedup { .. } => unreachable!("handled above"),
+        Command::Dedup { .. } => unreachable!("handled above"),
         Command::Apikeys { .. }
         | Command::Crossref { .. }
         | Command::Openalex { .. }

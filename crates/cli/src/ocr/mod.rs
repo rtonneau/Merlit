@@ -26,8 +26,8 @@
 //! Nothing is billed before every check passes (a real PDF of at most 50 MiB, a writable output
 //! folder, an accepted key); the paid response is saved next to the PDF at once, and an error after
 //! that names the `--from-json` command that rebuilds without a new call. `--dry-run` previews
-//! every action with no network and no write. This command never touches the PDF store: the move
-//! there is `literarthur ingest store`.
+//! every action with no network and no write. The converted PDF stays in the paper's
+//! `not_to_use/`.
 //!
 //! Exit codes: 0 ok, 1 a PDF failed, 2 usage error, 3 a duplicate (a failure outranks it).
 //! Differences from the script: output is always plain (`--no-color` is accepted and changes

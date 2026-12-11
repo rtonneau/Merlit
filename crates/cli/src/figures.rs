@@ -9,7 +9,7 @@
 //!
 //! The Figure's image is the PDF page rendered at 300 dpi and cut to the OCR bounding box of the
 //! image plus a small margin (the OCR page `dimensions` give the scale; the supplement uses
-//! `ocr.si.json` and the SI PDF). When the PDF store, the PDF or the box is missing, the OCR image
+//! `ocr.si.json` and the SI PDF). When the PDF or the box is missing, the OCR image
 //! `assets/<id>` is used instead, with a warning. Its metadata is pre-filled: paper (the card key),
 //! page, source, figure name and, when the hint names a record type, that type.
 //!
@@ -222,12 +222,11 @@ struct Side {
 }
 
 impl Side {
-    fn load(root: &Path, machine: &str, folder: &str, key: &str, si: bool) -> Side {
-        let pdf = page::find_pdf(root, machine, key, si).and_then(|(_, path)| page::open_pdf(&path));
+    fn load(root: &Path, folder: &str, key: &str, si: bool) -> Side {
+        let pdf = page::find_pdf(root, key, si).and_then(|(_, path)| page::open_pdf(&path));
         let ocr = (|| {
-            let store = settings::load(root, machine)?.pdf_store();
-            let path = ocr_json_path(root, folder, store.as_deref(), si)
-                .ok_or_else(|| format!("no {} for {folder}, locally or in the PDF store", literarthur_core::lite::ocr_name(si)))?;
+            let path = ocr_json_path(root, folder, si)
+                .ok_or_else(|| format!("no {} for {folder}", literarthur_core::lite::ocr_name(si)))?;
             let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
             serde_json::from_str(&text).map_err(|e| format!("{}: not valid JSON ({e})", path.display()))
         })();
@@ -242,14 +241,14 @@ impl Side {
 }
 
 /// The image bytes of each entry's image id: the crop, else the OCR image with a warning.
-fn images(root: &Path, machine: &str, folder: &str, key: &str, todo: &[&Entry], warnings: &mut Vec<String>) -> Result<HashMap<String, Vec<u8>>, String> {
+fn images(root: &Path, folder: &str, key: &str, todo: &[&Entry], warnings: &mut Vec<String>) -> Result<HashMap<String, Vec<u8>>, String> {
     let mut sides: HashMap<bool, Side> = HashMap::new();
     let mut out: HashMap<String, Vec<u8>> = HashMap::new();
     for e in todo {
         if out.contains_key(&e.id) {
             continue;
         }
-        let side = sides.entry(e.si).or_insert_with(|| Side::load(root, machine, folder, key, e.si));
+        let side = sides.entry(e.si).or_insert_with(|| Side::load(root, folder, key, e.si));
         let bytes = match side.crop(e) {
             Ok(png) => png,
             Err(why) => {
@@ -345,7 +344,7 @@ pub fn retired(root: &Path, folder: &str, key: &str) -> Result<Vec<String>, Stri
 
 /// Build or complete the Working project of `paper` (a folder or a card key) for the figures
 /// `ids` (all when empty).
-pub fn prepare(root: &Path, machine: &str, paper: &str, ids: &[String]) -> Result<Prepared, String> {
+pub fn prepare(root: &Path, paper: &str, ids: &[String]) -> Result<Prepared, String> {
     let folder = paper_by_key(root, paper).ok_or_else(|| format!("no paper {paper:?} under papers/ (a folder name or a card key)"))?;
     let key = card_key(root, &folder).ok_or_else(|| format!("{folder}: the card has no key"))?;
     let figures = load_list(root, &folder, &key)?;
@@ -395,7 +394,7 @@ pub fn prepare(root: &Path, machine: &str, paper: &str, ids: &[String]) -> Resul
     done.seeded = todo.iter().filter(|e| seeds.contains_key(&e.slug)).map(|e| e.slug.clone()).collect();
     let fresh: Vec<&Entry> = todo.iter().copied().filter(|e| !seeds.contains_key(&e.slug)).collect();
     // Every image is made before anything is written, so a failure leaves the folder as it was.
-    let pictures = images(root, machine, &folder, &key, &fresh, &mut done.warnings)?;
+    let pictures = images(root, &folder, &key, &fresh, &mut done.warnings)?;
     let picture = |e: &Entry| seeds.get(&e.slug).map_or_else(|| &pictures[&e.id], |s| &s.image);
 
     match existing {
@@ -516,7 +515,7 @@ pub fn open(
     if !exe.is_file() {
         return Err(format!("digiplot_exe is set to {}, which is not a file; fix it in {}", exe.display(), file.display()));
     }
-    let prepared = prepare(root, machine, paper, ids)?;
+    let prepared = prepare(root, paper, ids)?;
     launch(&exe, &["--control".as_ref(), CONTROL_PORT.as_ref(), prepared.folder.as_os_str()])
         .map_err(|e| format!("cannot start {}: {e}", exe.display()))?;
     let pick = if ids.is_empty() { Vec::new() } else { prepared.wanted.clone() };
@@ -931,15 +930,14 @@ pub struct Listed {
 }
 
 /// The OCR images of the paper (main text, then supplement): from the OCR response when there is
-/// one (local, else in the PDF store), else from the links of the `.lite.md`; a caption the OCR
+/// one , else from the links of the `.lite.md`; a caption the OCR
 /// blocks lack comes from the text.
-fn paper_images(root: &Path, machine: &str, folder: &str) -> Vec<list::ImageInfo> {
-    let store = settings::load(root, machine).ok().and_then(|s| s.pdf_store());
+fn paper_images(root: &Path, folder: &str) -> Vec<list::ImageInfo> {
     let mut out = Vec::new();
     for si in [false, true] {
         let text = fs::read_to_string(paper_file(root, folder, &literarthur_core::lite::lite_name(folder, si))).ok();
         let from_text = text.map(|t| list::lite_images(&t, si)).unwrap_or_default();
-        let ocr = ocr_json_path(root, folder, store.as_deref(), si)
+        let ocr = ocr_json_path(root, folder, si)
             .and_then(|p| fs::read_to_string(p).ok())
             .and_then(|t| serde_json::from_str::<Value>(&t).ok())
             .map(|v| list::ocr_images(&v, si));
@@ -955,11 +953,11 @@ fn paper_images(root: &Path, machine: &str, folder: &str) -> Vec<list::ImageInfo
 }
 
 /// The images of `paper` with their size and their tag in figures.yaml (if it has one).
-pub fn list_images(root: &Path, machine: &str, paper: &str) -> Result<Vec<Listed>, String> {
+pub fn list_images(root: &Path, paper: &str) -> Result<Vec<Listed>, String> {
     let folder = paper_by_key(root, paper).ok_or_else(|| format!("no paper {paper:?} under papers/ (a folder name or a card key)"))?;
     let key = card_key(root, &folder).ok_or_else(|| format!("{folder}: the card has no key"))?;
     let tags = if paper_file(root, &folder, FIGURES_NAME).is_file() { load_list(root, &folder, &key)?.figures } else { Vec::new() };
-    Ok(paper_images(root, machine, &folder)
+    Ok(paper_images(root, &folder)
         .into_iter()
         .map(|image| {
             let size = fs::read(paper_file(root, &folder, &format!("assets/{}", image.id)))
@@ -1022,7 +1020,7 @@ pub struct TagArgs {
 
 /// Add or update the entry of one image and/or set `screened` to today, validate the list against
 /// the paper's files, write figures.yaml and rebuild the records database. Returns what was done.
-pub fn tag(root: &Path, machine: &str, a: &TagArgs) -> Result<String, String> {
+pub fn tag(root: &Path, a: &TagArgs) -> Result<String, String> {
     let folder = paper_by_key(root, &a.paper).ok_or_else(|| format!("no paper {:?} under papers/ (a folder name or a card key)", a.paper))?;
     let key = card_key(root, &folder).ok_or_else(|| format!("{folder}: the card has no key"))?;
     if a.id.is_none() && !a.screened {
@@ -1037,7 +1035,7 @@ pub fn tag(root: &Path, machine: &str, a: &TagArgs) -> Result<String, String> {
             return Err("tagging an image needs --name, --kind and --hint".into());
         };
         let id = if id.ends_with(".jpeg") { id.clone() } else { format!("{id}.jpeg") };
-        let found = paper_images(root, machine, &folder)
+        let found = paper_images(root, &folder)
             .into_iter()
             .find(|i| i.id == id && a.source.as_deref().is_none_or(|s| (s == "si") == i.si))
             .ok_or_else(|| format!("{folder} has no image {id:?}{}: `literarthur figures list {}` shows them", a.source.as_ref().map_or(String::new(), |s| format!(" in its {s} text")), a.paper))?;

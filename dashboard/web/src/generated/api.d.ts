@@ -562,10 +562,6 @@ export interface Viewer {
 
 export interface Settings {
     /**
-     * The PDF store root.
-     */
-    pdf_store?: string;
-    /**
      * PdfCraft's desktop executable.
      */
     pdfcraft_exe?: string;

@@ -652,7 +652,7 @@ impl Bridge {
         );
         self.tool(
             "open_pdf",
-            format!("{AT_ONCE} Opens a paper's PDF (or its supplement) from the PDF store in a viewer on the user's desktop."),
+            format!("{AT_ONCE} Opens a paper's PDF (or its supplement) from its paper folder in a viewer on the user's desktop."),
             obj(
                 vec![
                     ("paper", paper()),

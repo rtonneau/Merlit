@@ -1983,7 +1983,7 @@ fn generate_makes_one_ingestion_task_per_loose_pdf() {
     assert_eq!((&fm["ocr_pages"], &fm["status"], &fm["allowed"]), (&text("3"), &text("queued"), &list(&["papers/**"])));
     assert_eq!((&fm["web"], &fm["paper"]), (&list(&["api.crossref.org", "doi.org"]), &text("Some_Paper_2024")));
     assert!(body.contains(".claude/skills/ingest-papers/SKILL.md") && body.contains(&format!("\"{}\" -o papers", repo.join("papers/Some Paper, 2024.pdf").to_string_lossy().replace('\\', "/"))));
-    assert!(body.contains("PDF store") && body.contains("outside this worktree"));
+    assert!(body.contains("Step 5 (tidy the PDF) is not yours"));
     assert!(task_file_errors(&repo).is_empty());
     let rules = allowed_tools(&task_of(&repo, name));
     assert!(rules.contains(&OCR_RULE.to_string()) && rules.contains(&"Edit(papers/**)".to_string()));

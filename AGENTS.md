@@ -33,7 +33,7 @@ papers/
     figures.yaml              optional: the Figure list, the OCR images tagged as digitisable plots and their Digitisations (see Figures)
     digitised/                optional: the Exports (<figure>.json or .csv) behind the digitised records, with digiplot's Overlay, figure.json and crop (see Records)
     assets/                   figures (img-*.jpeg), references.md, references.bib, ocr.json (ocr.si.json for the SI)
-    not_to_use/               full .md: open only to verify (the PDFs, main and SI, are in the PDF store)
+    not_to_use/               full .md: open only to verify (the PDFs, main and SI, are here too)
 notes/                        dated drafts and comparisons written by agents
 synthesis/                    living pages, one per research question (see Synthesis pages)
 tasks/                        agent task files (frontmatter + prompt); format in tasks/README.md
@@ -48,14 +48,14 @@ records.sql                   the same database as sorted SQL text (generated)
 keeps one paper's errors, `--new[=REV]` those of the paper folders absent from git revision REV, `--json`
 prints each error with its paper and kind). A git pre-commit hook runs it before each commit; install it
 once per clone with `literarthur install-hooks` (the hook says how to install the command when it cannot
-find it). The check reads only the repository, never the PDF store.
+find it). The check reads only the repository, never a PDF.
 
 ## The `literarthur` command
 
 `literarthur` (Rust, `crates/cli`) has replaced the Python tools (none is left). Its commands:
 `literarthur settings` (print the machine settings), `literarthur issue file` (file an open issue,
 see Issues), `literarthur page` (a PDF page, see Reading a question), `literarthur review extract|resolve|search`
-(the draft-review helper, see Reviewing a draft), `literarthur flatten` (the one-time topic-folder flattening of the repo and the PDF store; `--help`), `literarthur dedup records|match-text|match-identity|stored-copies` (the duplicate checks, answering JSON), `literarthur ocr`, `literarthur trim-md` and `literarthur ingest scan|new|run|mark|store|duplicate` (the converter and the ingest, see Adding papers), `literarthur build db|migrate` (the records database and the `records.yaml` schema upgrades, see Records), `literarthur build index|bib` (`INDEX.md` and `library.bib` from the cards, see Writing into the base), `literarthur build lite` (a paper's `.lite.md` from its OCR response and `corrections.yaml`, see Page markers and Writing into the base), `literarthur authors fetch|dump|validate` (see Authors), `literarthur digitise` (see Records), `literarthur figures list|tag|prepare|open|import|tasks` (the digiplot link, see Figures), `literarthur records validate|parse` (a `records.yaml` checked, or read as JSON; see Records), `literarthur check` (the base check, see Layout), `literarthur tasks list|generate|backfill|run|accept|reject` (the task runner and its batches, see `tasks/README.md`), `literarthur embed [--full]`, `literarthur semantic <query> [--hybrid]` and `literarthur related <Key>` (Semantic search, see Reading a question), `literarthur mcp` (the Dashboard link's MCP server, see Dashboard link) and `literarthur install-hooks [--force]` (the git pre-commit hook). Install it once per
+(the draft-review helper, see Reviewing a draft), `literarthur dedup records|match-text|match-identity|stored-copies` (the duplicate checks, answering JSON), `literarthur ocr`, `literarthur trim-md` and `literarthur ingest scan|new|run|mark|duplicate` (the converter and the ingest, see Adding papers), `literarthur build db|migrate` (the records database and the `records.yaml` schema upgrades, see Records), `literarthur build index|bib` (`INDEX.md` and `library.bib` from the cards, see Writing into the base), `literarthur build lite` (a paper's `.lite.md` from its OCR response and `corrections.yaml`, see Page markers and Writing into the base), `literarthur authors fetch|dump|validate` (see Authors), `literarthur digitise` (see Records), `literarthur figures list|tag|prepare|open|import|tasks` (the digiplot link, see Figures), `literarthur records validate|parse` (a `records.yaml` checked, or read as JSON; see Records), `literarthur check` (the base check, see Layout), `literarthur tasks list|generate|backfill|run|accept|reject` (the task runner and its batches, see `tasks/README.md`), `literarthur embed [--full]`, `literarthur semantic <query> [--hybrid]` and `literarthur related <Key>` (Semantic search, see Reading a question), `literarthur mcp` (the Dashboard link's MCP server, see Dashboard link) and `literarthur install-hooks [--force]` (the git pre-commit hook). Install it once per
 machine with `dashboard/install.ps1` (it runs `cargo install --path crates/cli`), which puts it on
 `PATH`; commands take the Data root from `--data <path>`, else `LITERARTHUR_DATA`, else `data_root` of the User config (`literarthur settings set-data <path>`; ADR 0016); per-machine state (caches, Working projects, Ingest run files, batch worktrees) lives under `LITERARTHUR_STATE_DIR`, else `%LOCALAPPDATA%\literarthur`, keyed by Data root. `cargo run` and the tests point both at `.scratch/dev-env/` (`.cargo/config.toml`). A caller
 that cannot find the command stops with an error naming that step: the pre-commit hook looks at
@@ -99,21 +99,12 @@ corrections, and reports the difference otherwise. When the paper has a suppleme
 the same run rebuilds `<folder>.si.lite.md` from `assets/ocr.si.json` with the
 corrections marked `source: si`, and reports it on its own line (`<folder> (SI)`).
 
-## PDF store
+## PDFs
 
-PDFs live only in the PDF store, a OneDrive folder outside this repository. Its
-path differs per desktop and is the `pdf_store` value of the **machine settings**,
-`env/<MACHINE>/settings.toml` (MACHINE = the computer name upper-cased, `$env:COMPUTERNAME`;
-one tracked file per desktop, ADR 0002; `literarthur settings` prints the file and
-its values). Edit it in the dashboard's Settings view (gear icon) or by hand; tools read it
-through the CLI crate's `settings` module (the `literarthur` command and the Dashboard server), never
-from an environment variable. Below, `<pdf_store>`
-stands for that path. The store mirrors this repository's `papers/` folder
-(`<pdf_store>/papers/<folder>/`) and also holds a backup copy of each
-`assets/ocr.json` (and of `assets/ocr.si.json`). A supplement PDF is kept there as
-`not_to_use/<stem>.si.pdf`. If this machine has no settings file or no `pdf_store`, stop and ask the user. After a
-conversion, move the PDF from the paper folder to the same relative path in the
-store.
+PDFs and `ocr.json` live in the paper folder of the Data root: `papers/<folder>/not_to_use/<stem>.pdf`
+(`<stem>.si.pdf` for the supplement) and `papers/<folder>/assets/ocr.json` (`ocr.si.json`). There is no
+PDF-folder setting any more; a leftover old key in the settings file is ignored with a warning. A conversion leaves the PDF where it
+puts it, in `not_to_use/`.
 
 ## Reading a question
 
@@ -140,7 +131,7 @@ Read in this order, stopping when the question is answered:
    `related` is never reranked. `literarthur semantic-eval [--hybrid] [--json]` scores both orders on
    `eval/semantic-questions.yaml` (29 questions: recall@5, recall@10, MRR). Design: `.work/adr/0011-*.md`, `0012-*.md`, `0013-*.md`.
 4. The PDF, only to verify an OCR-garbled equation, table or figure value. It is in
-   the PDF store, at the same relative path: `<pdf_store>/papers/<folder>/not_to_use/<stem>.pdf`.
+   the paper folder: `papers/<folder>/not_to_use/<stem>.pdf`.
    `literarthur page <Key> <page> [--png]` prints that path and the PDF page
    index (1-based, as in the page markers); `--png` also renders the page to a PNG in the
    OS temp directory and prints its path (rendered by the command itself, pure Rust).
@@ -357,8 +348,8 @@ older `literarthur digitise` import) stays valid; `figures import` never adopts 
 New PDFs are dropped loose directly in `papers/` (there are no topic folders).
 To convert and index them, follow `.claude/skills/ingest-papers/SKILL.md`
 (Claude: `/ingest-papers [path/to/file.pdf ...]`; default: every loose
-`papers/*.pdf`). The skill converts each PDF to `papers/<folder>/`, moves the
-PDF and a copy of `assets/ocr.json` to the PDF store, writes the `card.md`
+`papers/*.pdf`). The skill converts each PDF to `papers/<folder>/`, leaves the
+PDF in `not_to_use/`, writes the `card.md`
 (tags ordered with the Primary tag first, decided from the title and abstract), runs `literarthur build index` and
 `literarthur build bib`, and ends with `literarthur check`.
 Conversion costs Mistral credits, so run it only when the user asks for ingestion.
@@ -374,7 +365,7 @@ Conversion commands (this repository's own converter; `literarthur ocr --help`):
   --no-rename` rebuilds a folder from its `assets/ocr.json` with no new OCR; the folder
   it replaces is kept as `<folder>.bak.<stamp>`, and the new one holds only the generated
   files (no card, records or corrections). `--si` converts a supplement into its paper's
-  folder. It never writes to the PDF store (`literarthur ingest store` does).
+  folder. The PDF stays in the paper's `not_to_use/`.
 - `literarthur build lite <folder>` is how a `.lite.md` is rebuilt in this
   base (from `assets/ocr.json`, with page markers and the paper's `corrections.yaml`).
 - `literarthur trim-md <file.md> ...` is a standalone helper, not part of the ingest: it trims an

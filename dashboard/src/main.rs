@@ -477,8 +477,7 @@ async fn ingest_scan(
                 }],
             })
         };
-        let store = settings::load(&st.root, &st.machine).ok().and_then(|s| s.pdf_store());
-        (ingest::scan(&st.root, store.as_deref()), expired)
+        (ingest::scan(&st.root), expired)
     })
     .await;
     match res {
@@ -1069,19 +1068,10 @@ async fn get_paper_asset(
     }
 }
 
-/// The PDF path of a paper in the PDF store, or the error response.
+/// The PDF path of a paper in its `not_to_use/` folder, or the error response.
 #[allow(clippy::result_large_err)] // the error is an axum response, returned as is
 fn store_pdf(st: &AppState, folder: &str, si: bool) -> Result<PathBuf, Response> {
-    let pdf_root = settings::load(&st.root, &st.machine)
-        .map_err(|e| error(StatusCode::SERVICE_UNAVAILABLE, e))?
-        .pdf_store()
-        .ok_or_else(|| {
-            error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "pdf_store is not set: set the PDF store folder in Settings (gear icon)",
-            )
-        })?;
-    issues::pdf_path_of(&st.root, &pdf_root, folder, si)
+    issues::pdf_path_of(&st.root, folder, si)
         .map_err(|(code, msg)| error(StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_REQUEST), msg))
 }
 
@@ -1204,7 +1194,7 @@ async fn open_in_pdfcraft(
     open_with(st, folder, Some(Json(OpenParam { si, viewer: Some(settings::PDFCRAFT.into()) }))).await
 }
 
-/// Stream a paper's PDF from the PDF store (`?si=true`: its supplement).
+/// Stream a paper's PDF from its `not_to_use/` folder (`?si=true`: its supplement).
 async fn get_pdf(
     State(st): State<AppState>,
     UrlPath(folder): UrlPath<String>,
@@ -1334,33 +1324,27 @@ const TEST_PORT: u16 = 7878;
 /// The app with its own search index of `root` (no file watcher; `main` adds one).
 #[cfg(test)]
 fn app(root: PathBuf) -> Router {
-    app_with(root, None)
+    app_with(root)
 }
 
 #[cfg(test)]
-fn app_with(root: PathBuf, pdf_root: Option<PathBuf>) -> Router {
-    app_with_launcher(root, pdf_root, tasks::Launcher::default_cli())
+fn app_with(root: PathBuf) -> Router {
+    app_with_launcher(root, tasks::Launcher::default_cli())
 }
 
 /// Tests give Start a stub command; none ever runs the real `literarthur tasks run`.
-/// A `pdf_root` is written to the root's test-machine settings file first.
 #[cfg(test)]
-fn app_with_launcher(root: PathBuf, pdf_root: Option<PathBuf>, launcher: tasks::Launcher) -> Router {
-    app_with_generator(root, pdf_root, launcher, tasks::Launcher::default_generator())
+fn app_with_launcher(root: PathBuf, launcher: tasks::Launcher) -> Router {
+    app_with_generator(root, launcher, tasks::Launcher::default_generator())
 }
 
 /// As `app_with_launcher`, with a stub for the generator behind "Make task" too.
 #[cfg(test)]
 fn app_with_generator(
     root: PathBuf,
-    pdf_root: Option<PathBuf>,
     launcher: tasks::Launcher,
     generator: tasks::Launcher,
 ) -> Router {
-    if let Some(store) = pdf_root {
-        let s = settings::Settings { pdf_store: Some(store.display().to_string()), ..Default::default() };
-        settings::save(&root, TEST_MACHINE, &s).expect("write test settings");
-    }
     let index = Arc::new(search::SearchIndex::build(&root));
     let link = Arc::new(link::Link::new());
     router(root, TEST_MACHINE.into(), index, launcher, ingest_cli(), generator, TEST_PORT, link)
@@ -1675,7 +1659,7 @@ mod tests {
     #[tokio::test]
     async fn issues_endpoints_list_show_and_rule() {
         let root = fixture("api-issues");
-        let r = || app_with(root.clone(), None);
+        let r = || app_with(root.clone());
         let (st, body, _) = call(r(), Request::get("/api/issues").body(Body::empty()).unwrap()).await;
         assert_eq!(st, StatusCode::OK);
         let v: Value = serde_json::from_slice(&body).unwrap();
@@ -1722,22 +1706,16 @@ mod tests {
     #[tokio::test]
     async fn pdf_endpoint_streams_and_refuses() {
         let root = fixture("api-pdf-repo");
-        let store = tmp("api-pdf-store");
-        // no pdf_store setting: a clear error
-        let (st, body, _) = call(app_with(root.clone(), None), Request::get("/api/pdf/2099_T_p").body(Body::empty()).unwrap()).await;
-        assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
-        assert!(String::from_utf8_lossy(&body).contains("pdf_store"));
-
-        let r = || app_with(root.clone(), Some(store.clone()));
+        let r = || app_with(root.clone());
         let get = |u: &str| Request::get(u).body(Body::empty()).unwrap();
-        // store has no PDF yet
+        // the paper has no PDF yet
         let (st, _, _) = call(r(), get("/api/pdf/2099_T_p")).await;
         assert_eq!(st, StatusCode::NOT_FOUND);
-        let dir = store.join("papers/2099_T_p/not_to_use");
+        let dir = root.join("papers/2099_T_p/not_to_use");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("2099_T_p.pdf"), b"%PDF-1.4 test").unwrap();
-        // a file outside the store that traversal would reach
-        std::fs::write(store.join("secret.pdf"), b"secret").unwrap();
+        // a file outside the paper folder that traversal would reach
+        std::fs::write(root.join("papers/secret.pdf"), b"secret").unwrap();
         let (st, body, h) = call(r(), get("/api/pdf/2099_T_p")).await;
         assert_eq!(st, StatusCode::OK);
         assert_eq!(body, b"%PDF-1.4 test");
@@ -1749,7 +1727,6 @@ mod tests {
             assert_ne!(body, b"secret", "{bad}");
         }
         let _ = std::fs::remove_dir_all(&root);
-        let _ = std::fs::remove_dir_all(&store);
     }
 
     #[tokio::test]
@@ -1758,7 +1735,7 @@ mod tests {
         let assets = root.join("papers/2099_T_p/assets");
         std::fs::create_dir_all(&assets).unwrap();
         std::fs::write(assets.join("img-0.jpeg"), b"jpg-bytes").unwrap();
-        let r = || app_with(root.clone(), None);
+        let r = || app_with(root.clone());
         let get = |u: &str| Request::get(u).body(Body::empty()).unwrap();
         let (st, body, _) = call(r(), get("/api/papers/2099_T_p/text")).await;
         assert_eq!(st, StatusCode::OK);
@@ -1789,32 +1766,30 @@ mod tests {
     #[tokio::test]
     async fn settings_endpoint_reads_validates_and_writes() {
         let root = fixture("api-settings-repo");
-        let store = tmp("api-settings-store");
-        let r = || app_with(root.clone(), None);
+        let r = || app_with(root.clone());
         let (st, body, _) = call(r(), Request::get("/api/settings").body(Body::empty()).unwrap()).await;
         assert_eq!(st, StatusCode::OK);
         let v: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(v["machine"], TEST_MACHINE);
-        assert!(v["settings"]["pdf_store"].is_null());
+        assert!(v["settings"].get(literarthur_cli::settings::RETIRED_KEY.0).is_none());
         let put = |b: Value| {
             Request::put("/api/settings")
                 .header("content-type", "application/json")
                 .body(Body::from(b.to_string()))
                 .unwrap()
         };
-        // a store without papers/ is refused and nothing is written
-        let (st, _, _) = call(r(), put(json!({"pdf_store": store.display().to_string()}))).await;
+        // a bad value is refused and nothing is written
+        let (st, _, _) = call(r(), put(json!({"theme": "blue"}))).await;
         assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
         assert!(!settings::path(&root, TEST_MACHINE).exists());
-        std::fs::create_dir_all(store.join("papers")).unwrap();
-        let (st, body, _) =
-            call(r(), put(json!({"pdf_store": store.display().to_string(), "default_ocr_cap": 3}))).await;
+        // a leftover retired key is ignored and not written back
+        let retired = literarthur_cli::settings::RETIRED_KEY.0;
+        let (st, body, _) = call(r(), put(json!({ retired: "E:/old", "default_ocr_cap": 3 }))).await;
         assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
         let s = settings::load(&root, TEST_MACHINE).unwrap();
-        assert_eq!(s.pdf_store(), Some(store.clone()));
+        assert!(!std::fs::read_to_string(settings::path(&root, TEST_MACHINE)).unwrap().contains(retired));
         assert_eq!(s.default_ocr_cap, Some(3));
         let _ = std::fs::remove_dir_all(&root);
-        let _ = std::fs::remove_dir_all(&store);
     }
 
     #[tokio::test]
@@ -1823,7 +1798,7 @@ mod tests {
         let next = tmp("api-data-root-next");
         // the User config of this test is its own, not the shared one (this is the only test that reads or writes it)
         std::env::set_var(literarthur_cli::dataroot::CONFIG_DIR_ENV, tmp("api-data-root-config"));
-        let r = || app_with(root.clone(), None);
+        let r = || app_with(root.clone());
         let put = |p: &str| {
             Request::put("/api/settings/data-root")
                 .header("content-type", "application/json")
@@ -1874,12 +1849,12 @@ doi: {d}
         )
         .unwrap();
         let get = |u: &str| Request::get(u).body(Body::empty()).unwrap();
-        let (st, body, _) = call(app_with(root.clone(), None), get("/api/papers/2099_B_b")).await;
+        let (st, body, _) = call(app_with(root.clone()), get("/api/papers/2099_B_b")).await;
         assert_eq!(st, StatusCode::OK);
         let v: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(v["citations"]["cites"], json!([{"n": 1, "key": "A_2099", "folder": "2099_A_a"}]));
         assert_eq!(v["citations"]["cited_by"], json!([]));
-        let (_, body, _) = call(app_with(root.clone(), None), get("/api/papers/2099_A_a")).await;
+        let (_, body, _) = call(app_with(root.clone()), get("/api/papers/2099_A_a")).await;
         let v: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(v["citations"]["cited_by"], json!([{"key": "B_2099", "folder": "2099_B_b", "n": 1}]));
         let _ = std::fs::remove_dir_all(&root);
@@ -1888,8 +1863,7 @@ doi: {d}
     #[tokio::test]
     async fn paper_view_endpoints() {
         let root = fixture("api-paper-repo");
-        let store = tmp("api-paper-store");
-        let r = || app_with(root.clone(), Some(store.clone()));
+        let r = || app_with(root.clone());
         let get = |u: &str| Request::get(u).body(Body::empty()).unwrap();
         let (st, body, _) = call(r(), get("/api/papers/2099_T_p")).await;
         assert_eq!(st, StatusCode::OK);
@@ -1906,7 +1880,7 @@ doi: {d}
         let (st, _, _) = call(r(), get("/api/papers/..")).await;
         assert_ne!(st, StatusCode::OK);
         // the supplement PDF is <folder>.si.pdf
-        let dir = store.join("papers/2099_T_p/not_to_use");
+        let dir = root.join("papers/2099_T_p/not_to_use");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("2099_T_p.si.pdf"), b"%PDF si").unwrap();
         let (st, body, _) = call(r(), get("/api/pdf/2099_T_p?si=true")).await;
@@ -1939,7 +1913,7 @@ doi: {d}
         s.viewers = vec![settings::Viewer { name: "Shell".into(), exe: exe.display().to_string() }];
         settings::save(&root, TEST_MACHINE, &s).unwrap();
         // from here on an app that leaves the settings file as it is
-        let r = || app_with(root.clone(), None);
+        let r = || app_with(root.clone());
         let (st, body, _) = call(r(), get("/api/viewers")).await;
         assert_eq!(st, StatusCode::OK);
         let v: Value = serde_json::from_slice(&body).unwrap();
@@ -1950,19 +1924,18 @@ doi: {d}
         assert_eq!(settings::load(&root, TEST_MACHINE).unwrap().last_viewer(), Some("Shell"));
         let put = Request::put("/api/settings")
             .header("content-type", "application/json")
-            .body(Body::from(serde_json::to_string(&json!({ "pdf_store": store.display().to_string(), "viewers": [{ "name": "Shell", "exe": exe.display().to_string() }] })).unwrap()))
+            .body(Body::from(serde_json::to_string(&json!({ "viewers": [{ "name": "Shell", "exe": exe.display().to_string() }] })).unwrap()))
             .unwrap();
         let (st, body, _) = call(r(), put).await;
         assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
         assert_eq!(settings::load(&root, TEST_MACHINE).unwrap().last_viewer(), Some("Shell"));
         let _ = std::fs::remove_dir_all(&root);
-        let _ = std::fs::remove_dir_all(&store);
     }
 
     #[tokio::test]
     async fn pdfjs_is_vendored_and_served_as_javascript() {
         for f in ["/pdfjs/pdf.min.mjs", "/pdfjs/pdf.worker.min.mjs"] {
-            let (st, body, h) = call(app_with(PathBuf::from("."), None), Request::get(f).body(Body::empty()).unwrap()).await;
+            let (st, body, h) = call(app_with(PathBuf::from(".")), Request::get(f).body(Body::empty()).unwrap()).await;
             assert_eq!(st, StatusCode::OK, "{f}");
             assert!(body.len() > 100_000, "{f}");
             let ct = h[header::CONTENT_TYPE].to_str().unwrap().to_string();
@@ -1993,7 +1966,7 @@ tags: [flash]
         add_paper(&root, "2099_A_oxygen", "A_2099", "Oxygen depletion in water", "Oxygen depletion in irradiated water.");
         add_paper(&root, "2099_B_oxygen", "B_2099", "Oxygen depletion in tissue", "Oxygen depletion in irradiated tissue.");
         add_paper(&root, "2099_C_pfas", "C_2099", "Fluorinated compounds", "Defluorination by hydrated electrons.");
-        let app = app_with(root.clone(), None);
+        let app = app_with(root.clone());
         let get = |u: &str| Request::get(u).body(Body::empty()).unwrap();
         let (st, body, _) = call(app.clone(), get("/api/semantic?q=oxygen%20depletion&limit=2")).await;
         assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
@@ -2033,7 +2006,7 @@ tags: [flash]
         for i in 0..=literarthur_cli::mcp::semantic::COLD_BUILD_MAX_PAPERS {
             add_paper(&root, &format!("2099_P{i}_x"), &format!("P{i}_2099"), "Title", "Text.");
         }
-        let app = app_with(root.clone(), None);
+        let app = app_with(root.clone());
         let (st, body, _) = call(app, Request::get("/api/semantic?q=title").body(Body::empty()).unwrap()).await;
         assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
         let v: Value = serde_json::from_slice(&body).unwrap();
@@ -2049,7 +2022,7 @@ tags: [flash]
             "<!-- page 1 -->\n\nFirst.\n\n<!-- page 2 -->\n\nA 2 \\( \\mu \\) m foil.\n",
         )
         .unwrap();
-        let r = || app_with(root.clone(), None);
+        let r = || app_with(root.clone());
         let get = |u: &str| Request::get(u).body(Body::empty()).unwrap();
         let (st, body, _) = call(r(), get("/api/search?q=2%20%C2%B5m")).await;
         assert_eq!(st, StatusCode::OK);
@@ -3237,7 +3210,7 @@ flash = \"only\"
     async fn tasks_endpoint_lists_and_saves_the_selection() {
         let root = task_repo("api-tasks-list");
         std::fs::write(root.join("tasks/d.md"), "no frontmatter\n").unwrap();
-        let r = || app_with_launcher(root.clone(), None, stub_launcher("api-tasks-list-stub"));
+        let r = || app_with_launcher(root.clone(), stub_launcher("api-tasks-list-stub"));
         let v = get_json(r(), "/api/tasks").await;
         let t = v["tasks"].as_array().unwrap();
         assert_eq!(t.len(), 3); // README.md is not a task
@@ -3278,7 +3251,7 @@ flash = \"only\"
         // a task made by `generate` and never committed
         std::fs::write(root.join("tasks/e.md"), task_doc("queued", "P_e", 0)).unwrap();
         let before = git_in(&root, &["rev-parse", "HEAD"]);
-        let r = || app_with_launcher(root.clone(), None, stub_launcher_for("api-tasks-start-stub", 15));
+        let r = || app_with_launcher(root.clone(), stub_launcher_for("api-tasks-start-stub", 15));
         let (st, _, _) = call(r(), put_selection(&["a", "c", "e"])).await;
         assert_eq!(st, StatusCode::OK);
 
@@ -3333,7 +3306,7 @@ flash = \"only\"
     #[tokio::test]
     async fn start_refuses_a_running_task_and_changes_nothing() {
         let root = task_repo("api-tasks-running");
-        let r = || app_with_launcher(root.clone(), None, stub_launcher("api-tasks-running-stub"));
+        let r = || app_with_launcher(root.clone(), stub_launcher("api-tasks-running-stub"));
         let before = git_in(&root, &["rev-parse", "HEAD"]);
         // nothing selected
         let (st, _, _) = call(r(), start_req(json!({}))).await;
@@ -3358,7 +3331,7 @@ flash = \"only\"
         std::fs::write(root.join(".git/hooks/pre-commit"), "#!/bin/sh\necho hook says no >&2\nexit 1\n").unwrap();
         std::fs::write(root.join("tasks/e.md"), task_doc("queued", "P_e", 0)).unwrap();
         let a_before = std::fs::read_to_string(root.join("tasks/a.md")).unwrap();
-        let r = || app_with_launcher(root.clone(), None, stub_launcher("api-tasks-hook-stub"));
+        let r = || app_with_launcher(root.clone(), stub_launcher("api-tasks-hook-stub"));
         let head = git_in(&root, &["rev-parse", "HEAD"]);
         call(r(), put_selection(&["a", "e"])).await;
         let (st, body, _) = call(r(), start_req(json!({}))).await;
@@ -3379,7 +3352,7 @@ flash = \"only\"
     async fn start_refuses_when_the_batch_of_the_day_exists() {
         let root = task_repo("api-tasks-exists");
         git_in(&root, &["branch", &format!("batch/{}", today())]);
-        let r = || app_with_launcher(root.clone(), None, stub_launcher("api-tasks-exists-stub"));
+        let r = || app_with_launcher(root.clone(), stub_launcher("api-tasks-exists-stub"));
         let head = git_in(&root, &["rev-parse", "HEAD"]);
         call(r(), put_selection(&["a"])).await;
         let (st, body, _) = call(r(), start_req(json!({}))).await;
@@ -3404,7 +3377,7 @@ flash = \"only\"
         let logs = literarthur_cli::tasks::run::worktrees_dir(&root).join("batch-2020-01-01-logs/tasks");
         std::fs::create_dir_all(&logs).unwrap();
         std::fs::write(logs.join("c.md"), task_doc("running", "P_c", 0)).unwrap();
-        let r = || app_with_launcher(root.clone(), None, stub_launcher("api-tasks-worktree-stub"));
+        let r = || app_with_launcher(root.clone(), stub_launcher("api-tasks-worktree-stub"));
 
         let v = get_json(r(), "/api/tasks").await;
         let t = v["tasks"].as_array().unwrap();
@@ -3431,7 +3404,7 @@ flash = \"only\"
     #[tokio::test]
     async fn start_is_refused_while_the_last_launcher_is_alive() {
         let root = task_repo("api-tasks-alive");
-        let app = app_with_launcher(root.clone(), None, stub_launcher("api-tasks-alive-stub"));
+        let app = app_with_launcher(root.clone(), stub_launcher("api-tasks-alive-stub"));
         call(app.clone(), put_selection(&["a"])).await;
         let (st, body, _) = call(app.clone(), start_req(json!({}))).await;
         assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
@@ -3456,7 +3429,7 @@ flash = \"only\"
         std::fs::write(root.join("tasks/a.md"), &edited).unwrap();
         git_in(&root, &["add", "tasks/a.md"]);
         let head = git_in(&root, &["rev-parse", "HEAD"]);
-        let r = || app_with_launcher(root.clone(), None, stub_launcher("api-tasks-staged-stub"));
+        let r = || app_with_launcher(root.clone(), stub_launcher("api-tasks-staged-stub"));
         call(r(), put_selection(&["a"])).await;
         let (st, body, _) = call(r(), start_req(json!({}))).await;
         assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
@@ -3475,7 +3448,7 @@ flash = \"only\"
         let dir = dash_dir(&root);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(format!("batch-{}.log", today())), "earlier run\n").unwrap();
-        let r = || app_with_launcher(root.clone(), None, stub_launcher("api-tasks-append-stub"));
+        let r = || app_with_launcher(root.clone(), stub_launcher("api-tasks-append-stub"));
         call(r(), put_selection(&["a"])).await;
         let (st, body, _) = call(r(), start_req(json!({}))).await;
         assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
@@ -3543,7 +3516,7 @@ flash = \"only\"
         let root = issue_task_repo("api-make-task");
         let name = literarthur_core::issues::issue_task_name("2026-01-02_y");
         let (generator, dir) = stub_generator("api-make-task-stub", &format!("created {name}\ngenerated 1 task(s), filed 0 issue(s); commit the new tasks before `run`\n"));
-        let r = || app_with_generator(root.clone(), None, tasks::Launcher::default_cli(), generator.clone());
+        let r = || app_with_generator(root.clone(), tasks::Launcher::default_cli(), generator.clone());
         let (st, v) = json_of(call(r(), post_empty("/api/issues/2026-01-02_y/task")).await).await;
         assert_eq!(st, StatusCode::OK, "{v}");
         assert_eq!(v, json!({ "results": [{ "name": name, "outcome": "created" }] }));
@@ -3593,7 +3566,7 @@ flash = \"only\"
             "api-make-tasks-stub",
             "created issue-new-111111\nexists old\nskipped issue-bad-222222: issues/bad.md has no ruling\ngenerated 1 task(s), filed 0 issue(s)\n",
         );
-        let r = || app_with_generator(root.clone(), None, tasks::Launcher::default_cli(), generator.clone());
+        let r = || app_with_generator(root.clone(), tasks::Launcher::default_cli(), generator.clone());
         let (st, v) = json_of(call(r(), post_empty("/api/tasks/from-issues")).await).await;
         assert_eq!(st, StatusCode::OK, "{v}");
         assert_eq!(
@@ -3650,7 +3623,7 @@ flash = \"only\"
     async fn the_new_post_routes_keep_the_host_and_origin_guard() {
         let root = issue_task_repo("api-make-guard");
         let (generator, dir) = stub_generator("api-make-guard-stub", "created issue-g-000000\n");
-        let r = || app_with_generator(root.clone(), None, tasks::Launcher::default_cli(), generator.clone());
+        let r = || app_with_generator(root.clone(), tasks::Launcher::default_cli(), generator.clone());
         let before = std::fs::read_to_string(root.join("issues/2026-01-02_y.md")).unwrap();
         for uri in ["/api/issues/2026-01-02_y/task", "/api/issues/2026-01-02_y/done", "/api/tasks/from-issues"] {
             for (host, origin) in [("127.0.0.1:7878", "http://evil.example"), ("evil.example:7878", "http://127.0.0.1:7878")] {
@@ -3667,7 +3640,7 @@ flash = \"only\"
     #[tokio::test]
     async fn host_and_origin_must_be_this_dashboard() {
         let root = task_repo("api-guard");
-        let r = || app_with_launcher(root.clone(), None, stub_launcher("api-guard-stub"));
+        let r = || app_with_launcher(root.clone(), stub_launcher("api-guard-stub"));
         let req = |host: Option<&str>, origin: Option<&str>| {
             let mut b = Request::get("/api/tasks");
             if let Some(h) = host {

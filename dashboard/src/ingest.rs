@@ -71,10 +71,10 @@ pub enum IngestError {
 }
 
 /// The scan table, as `literarthur ingest scan --json` prints it (run in-process): the loose PDFs
-/// and supplements with page counts, cost and duplicate checks against the base and `pdf_store`.
-pub fn scan(root: &Path, pdf_store: Option<&Path>) -> Value {
+/// and supplements with page counts, cost and duplicate checks against the base and the stored PDFs.
+pub fn scan(root: &Path) -> Value {
     let rate = literarthur_cli::ingest::DEFAULT_RATE;
-    literarthur_cli::ingest::scan_json(root, &[], rate, pdf_store, &mut std::io::sink()).to_serde()
+    literarthur_cli::ingest::scan_json(root, &[], rate, &mut std::io::sink()).to_serde()
 }
 
 /// A file name kept to letters, digits, `.`, `-`, `_` and spaces, ending in `.pdf`.

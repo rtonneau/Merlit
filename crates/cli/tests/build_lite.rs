@@ -9,13 +9,13 @@
 //! - test_lite.py test_fixture_lite_equals_a_rebuild_from_its_ocr_json → `fixture_lite_equals_a_rebuild_from_its_ocr_json`
 //! - test_rebuild_inserts_markers_into_a_marker_free_text → `rebuild_inserts_markers_into_a_marker_free_text`
 //! - test_rebuild_refuses_to_change_other_text → `rebuild_refuses_to_change_other_text`
-//! - test_rebuild_falls_back_to_the_store_copy → `rebuild_falls_back_to_the_store_copy`
+//! - test_rebuild_falls_back_to_the_store_copy → `rebuild_without_the_ocr_response_is_skipped` (the store copy is retired)
 //! - test_lite_command_all → `lite_command_all`
 //! - test_fixture_si_lite_equals_a_rebuild_from_its_ocr_si_json → `fixture_si_lite_equals_a_rebuild_from_its_ocr_si_json`
 //! - test_si_rebuild_inserts_markers_and_applies_its_correction → `si_rebuild_inserts_markers_and_applies_its_correction`
 //! - test_si_rebuild_refuses_to_change_other_text → `si_rebuild_refuses_to_change_other_text`
 //! - test_si_text_is_created_from_the_ocr_response → `si_text_is_created_from_the_ocr_response`
-//! - test_si_falls_back_to_the_store_copy → `si_falls_back_to_the_store_copy`
+//! - test_si_falls_back_to_the_store_copy → `si_without_its_ocr_response_is_skipped` (the store copy is retired)
 //! - test_lite_command_rebuilds_the_si_on_its_own_line → `lite_command_rebuilds_the_si_on_its_own_line`
 //! - test_a_paper_without_si_is_built_as_before → `a_paper_without_si_is_built_as_before`
 //! - test_corrections.py test_fixture_carries_a_correction_and_a_known_issue → `fixture_carries_a_correction_and_a_known_issue`
@@ -101,7 +101,7 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
-/// A temp copy of the fixture base (and a sibling folder for a PDF store).
+/// A temp copy of the fixture base .
 fn base(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("literarthur-lite-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -141,26 +141,9 @@ fn set_page2(root: &Path, markdown: &str) {
     write(&path, &doc.to_string());
 }
 
-/// The machine settings of the process (the library reads them through `settings::machine_name`)
-/// and of the command (run as [`MACHINE`]), with this pdf_store; None removes them.
-fn set_store(root: &Path, store: Option<&Path>) {
-    for machine in [literarthur_cli::settings::machine_name(), MACHINE.to_string()] {
-        let path = literarthur_cli::settings::path(root, &machine);
-        match store {
-            None => {
-                let _ = std::fs::remove_file(&path);
-            }
-            Some(s) => {
-                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-                write(&path, &format!("pdf_store = '{}'\n", s.to_string_lossy().replace('\\', "/")));
-            }
-        }
-    }
-}
-
 /// build.py `rebuild_lite(root, FOLDER, force, si)`: the status of one text and its details.
 fn rebuild_with(root: &Path, si: bool, force: bool) -> (Status, Vec<String>) {
-    lite::rebuild_lite(root, FOLDER, lite::pdf_store(root).as_deref(), force, si).unwrap()
+    lite::rebuild_lite(root, FOLDER, force, si).unwrap()
 }
 
 fn rebuild(root: &Path) -> Status {
@@ -233,17 +216,10 @@ fn rebuild_refuses_to_change_other_text() {
 }
 
 #[test]
-fn rebuild_falls_back_to_the_store_copy() {
-    let root = base("store");
-    let store = root.parent().unwrap().join("store");
-    let assets = store.join("papers").join(FOLDER).join("assets");
-    std::fs::create_dir_all(&assets).unwrap();
-    std::fs::rename(paper(&root).join("assets").join("ocr.json"), assets.join("ocr.json")).unwrap();
+fn rebuild_without_the_ocr_response_is_skipped() {
+    let root = base("no-ocr");
+    std::fs::remove_file(paper(&root).join("assets").join("ocr.json")).unwrap();
     write(&lite_path(&root), &strip_markers(CORRECTED));
-    set_store(&root, Some(&store));
-    assert_eq!(rebuild(&root), Status::Written);
-    set_store(&root, None);
-    std::fs::remove_file(assets.join("ocr.json")).unwrap();
     assert_eq!(rebuild(&root), Status::Skipped);
 }
 
@@ -300,17 +276,10 @@ fn si_text_is_created_from_the_ocr_response() {
 }
 
 #[test]
-fn si_falls_back_to_the_store_copy() {
-    let root = base("si-store");
-    let store = root.parent().unwrap().join("store");
-    let assets = store.join("papers").join(FOLDER).join("assets");
-    std::fs::create_dir_all(&assets).unwrap();
-    std::fs::rename(paper(&root).join("assets").join("ocr.si.json"), assets.join("ocr.si.json")).unwrap();
+fn si_without_its_ocr_response_is_skipped() {
+    let root = base("si-no-ocr");
+    std::fs::remove_file(paper(&root).join("assets").join("ocr.si.json")).unwrap();
     write(&si_path(&root), &strip_markers(SI_CORRECTED));
-    set_store(&root, Some(&store));
-    assert_eq!(rebuild_si(&root), Status::Written);
-    set_store(&root, None);
-    std::fs::remove_file(assets.join("ocr.si.json")).unwrap();
     let (status, details) = rebuild_with(&root, true, false);
     assert!(status == Status::Skipped && details[0].contains("ocr.si.json"), "{details:?}");
 }

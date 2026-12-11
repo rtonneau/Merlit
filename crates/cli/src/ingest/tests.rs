@@ -1,5 +1,5 @@
 //! tests/test_ingest_run.py, the scan tests of tests/test_ingest.py and tests/test_dedup.py, with a
-//! fake agent and PDFs written by `pdftext::minimal_pdf` (no network, no real PDF store).
+//! fake agent and PDFs written by `pdftext::minimal_pdf` (no network, no real PDFs).
 
 use super::*;
 use crate::ocr::tests::Scratch;
@@ -210,41 +210,26 @@ fn the_skill_runs_its_commands_as_the_rules_allow() {
     for prefix in prefixes {
         assert!(skill.contains(prefix), "{prefix}");
     }
-    for command in ["literarthur ingest scan", "literarthur ocr ", "literarthur ingest mark ", "literarthur ingest store ", "literarthur ingest duplicate "] {
+    for command in ["literarthur ingest scan", "literarthur ocr ", "literarthur ingest mark ", "literarthur ingest duplicate "] {
         assert!(skill.contains(command), "{command}");
     }
     assert!(!skill.contains("api.crossref.org") && !skill.contains("mistral-ocr.py") && !skill.contains("scan.py") && !skill.contains("ingest.py"));
 }
 
-// test_store_never_overwrites_and_duplicate_moves_out
+// test_duplicate_moves_out
 #[test]
-fn store_never_overwrites_and_duplicate_moves_out() {
+fn duplicate_moves_out() {
     let tmp = repo("store");
     let d = tmp.path().join("papers").join("2024_New_a");
     std::fs::create_dir_all(d.join("not_to_use")).unwrap();
-    std::fs::create_dir_all(d.join("assets")).unwrap();
     std::fs::write(d.join("not_to_use").join("2024_New_a.pdf"), b"pdf").unwrap();
-    std::fs::write(d.join("assets").join("ocr.json"), "{}").unwrap();
-    let store_root = tmp.path().join("store");
-    assert_eq!(store(tmp.path(), "2024_New_a", false, Some(&store_root)).unwrap().len(), 2);
-    let stored = store_root.join("papers").join("2024_New_a");
-    assert!(stored.join("not_to_use").join("2024_New_a.pdf").is_file());
-    assert!(!d.join("not_to_use").join("2024_New_a.pdf").exists());
-    assert!(stored.join("assets").join("ocr.json").is_file() && d.join("assets").join("ocr.json").is_file());
-    std::fs::write(d.join("not_to_use").join("2024_New_a.pdf"), b"again").unwrap();
-    let lines = store(tmp.path(), "2024_New_a", false, Some(&store_root)).unwrap();
-    assert!(lines.iter().any(|l| l.contains("conflict")), "{lines:?}");
-    assert!(lines.contains(&"ocr.json: store copy identical".to_string()), "{lines:?}");
-    assert!(d.join("not_to_use").join("2024_New_a.pdf").is_file());
-    assert_eq!(store(tmp.path(), "2024_New_a", false, None).unwrap_err(), "no pdf_store in this machine's settings");
-    assert_eq!(store(tmp.path(), "2024_New_a", true, Some(&store_root)).unwrap(), vec!["nothing to store".to_string()]);
     assert_eq!(duplicate(tmp.path(), "2024_New_a").unwrap(), crate::dataroot::state_path(tmp.path(), DUPLICATES_DIR).join("2024_New_a"));
     assert!(!d.exists());
     assert_eq!(duplicate(tmp.path(), "2024_New_a").unwrap_err(), "no paper folder 2024_New_a");
 }
 
 #[test]
-fn store_and_duplicate_take_only_a_plain_folder_name() {
+fn duplicate_takes_only_a_plain_folder_name() {
     for good in ["2024_New_a", "a.b", "x y"] {
         assert!(plain_folder(good), "{good}");
     }
@@ -254,10 +239,8 @@ fn store_and_duplicate_take_only_a_plain_folder_name() {
     let tmp = repo("plain");
     let outside = tmp.path().join("victim");
     std::fs::create_dir_all(outside.join("not_to_use")).unwrap();
-    let store_root = tmp.path().join("store");
-    assert_eq!(store(tmp.path(), "../victim", false, Some(&store_root)).unwrap_err(), not_plain("../victim"));
     assert_eq!(duplicate(tmp.path(), "../victim").unwrap_err(), not_plain("../victim"));
-    assert!(outside.is_dir() && !store_root.exists());
+    assert!(outside.is_dir());
 }
 
 #[test]
@@ -299,7 +282,7 @@ fn an_early_return_after_the_spawn_kills_the_agent() {
 #[test]
 fn the_scan_json() {
     let tmp = repo("scanjson");
-    let data = scan_json(tmp.path(), &[], DEFAULT_RATE, None, &mut Vec::new());
+    let data = scan_json(tmp.path(), &[], DEFAULT_RATE, &mut Vec::new());
     let pdfs: Vec<String> = data.get("papers").unwrap().as_arr().unwrap().iter().map(|r| text_of(r, "pdf")).collect();
     assert_eq!(pdfs, ["papers/a.pdf", "papers/b.pdf", "papers/c.pdf"]);
     let folders: Vec<String> = data.get("supplements").unwrap().as_arr().unwrap().iter().map(|r| text_of(r, "folder")).collect();
@@ -335,7 +318,7 @@ fn the_scan_flags_duplicates_against_the_base_and_each_other() {
     std::fs::write(papers.join("b.pdf"), minimal_pdf(&["nothing known here twin"])).unwrap();
     std::fs::write(papers.join("gao.pdf"), minimal_pdf(&[TITLE])).unwrap();
     std::fs::write(papers.join("new.pdf"), minimal_pdf(&["nothing known here new"])).unwrap();
-    let data = scan_json(tmp.path(), &[], DEFAULT_RATE, None, &mut Vec::new());
+    let data = scan_json(tmp.path(), &[], DEFAULT_RATE, &mut Vec::new());
     let row = |name: &str| data.get("papers").unwrap().as_arr().unwrap().iter().find(|r| text_of(r, "name") == name).unwrap().clone();
     let dups = |name: &str| row(name).get("duplicates").unwrap().dumps();
     assert_eq!(dups("gao.pdf"), format!("[\"likely Gao_2020 ({FOLDER}): same title on page 1\"]"));
@@ -343,6 +326,13 @@ fn the_scan_flags_duplicates_against_the_base_and_each_other() {
     assert_eq!(dups("b.pdf"), "[\"identical file to a.pdf\"]");
     assert_eq!(dups("a.pdf"), "[]");
     assert_eq!(dups("new.pdf"), "[]");
+    // a loose PDF identical to a paper's not_to_use/ PDF is flagged
+    let kept = papers.join(FOLDER).join("not_to_use");
+    std::fs::create_dir_all(&kept).unwrap();
+    std::fs::write(kept.join("kept.pdf"), minimal_pdf(&["nothing known here new"])).unwrap();
+    let data = scan_json(tmp.path(), &[], DEFAULT_RATE, &mut Vec::new());
+    let new = data.get("papers").unwrap().as_arr().unwrap().iter().find(|r| text_of(r, "name") == "new.pdf").unwrap().clone();
+    assert_eq!(new.get("duplicates").unwrap().dumps(), format!("[\"identical to the stored PDF of {FOLDER}\"]"));
     assert_eq!(row("a.pdf").get("pages"), Some(&Value::Int(1)));
 }
 
@@ -354,10 +344,9 @@ fn the_scan_says_when_a_check_could_not_run() {
     add_card(&papers, FOLDER, "Gao_2020", TITLE);
     std::fs::write(papers.join("x.pdf"), b"%PDF-1.7 x").unwrap();
     let mut out = Vec::new();
-    scan(tmp.path(), &[], DEFAULT_RATE, false, None, &mut out, &mut Vec::new());
+    scan(tmp.path(), &[], DEFAULT_RATE, false, &mut out, &mut Vec::new());
     let out = String::from_utf8(out).unwrap();
     assert!(out.contains("Not checked: DOI and title not compared (unreadable PDF"), "{out}");
-    assert!(out.contains("Not checked: PDF store not compared"), "{out}");
 }
 
 // test_ingest.py: test_scan_lists_loose_pdfs_in_papers, test_scan_backfill_lists_folders_without_card
@@ -398,7 +387,7 @@ fn the_scan_lists_supplements_separately() {
     assert_eq!(names(si_pdfs(tmp.path(), &target, &mut Vec::new())), ["supplement.pdf"]);
     assert!(loose_pdfs(tmp.path(), &target, &mut Vec::new()).is_empty());
     let mut out = Vec::new();
-    scan(tmp.path(), &[], DEFAULT_RATE, false, None, &mut out, &mut Vec::new());
+    scan(tmp.path(), &[], DEFAULT_RATE, false, &mut out, &mut Vec::new());
     let out = String::from_utf8(out).unwrap();
     let at = |s: &str| out.find(s).unwrap_or_else(|| panic!("{s} not in {out}"));
     assert!(at("Loose papers") < at("loose.pdf") && at("loose.pdf") < at("Supplements") && at("Supplements") < at("supplement.pdf"));

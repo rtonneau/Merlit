@@ -230,20 +230,18 @@ runs `literarthur tasks generate --issue issues/<id>.md` and adds the task to th
 - `GET /api/issues`, `GET /api/issues/<id>` (issue plus passage; `raised_by` = the issue's `task:` line, `task` =
   `{name, status}` of the task made from it, or null), `POST /api/issues/<id>/ruling` with `{"text": "..."}`,
   `POST /api/issues/<id>/task` (results as for `from-issues` below), `POST /api/issues/<id>/done` (409 unless decided).
-- `GET /api/pdf/<folder>` streams `<pdf_store>/papers/<folder>/not_to_use/<stem>.pdf`.
-  `pdf_store` comes from the machine settings (below); when it is not set the endpoint answers 503 with a message.
+- `GET /api/pdf/<folder>` streams `<Data root>/papers/<folder>/not_to_use/<stem>.pdf`; 404 when the paper has none.
 
 ## Machine settings
 
 `env/<MACHINE>/settings.toml` (MACHINE = `COMPUTERNAME` upper-cased; one tracked file per desktop, ADR 0002)
-holds `pdf_store`, `pdfcraft_exe`, `default_ocr_cap`, `ingest_budget_usd` (USD per PDF for an Ingest run's agent, default 3, 0 < x ≤ 100), the optional `theme` (`system` | `light` | `dark`; absent means
+holds `pdfcraft_exe`, `default_ocr_cap`, `ingest_budget_usd` (USD per PDF for an Ingest run's agent, default 3, 0 < x ≤ 100), the optional `theme` (`system` | `light` | `dark`; absent means
 `system`), `viewers` (extra "Open with" entries, `[[viewers]]` tables with `name` and `exe`), `last_viewer` and
 `crossref_mailto` (the Crossref Contact e-mail, below). It is read on every request, so an edit applies without
 a restart. The Settings view (gear icon) edits it; nothing is committed.
 
 - `GET /api/settings` (`machine`, `file`, `settings`, `problems` per field, `default_pdfcraft`).
-- `PUT /api/settings` with `{"pdf_store": "...", "pdfcraft_exe": "...", "default_ocr_cap": N, "theme": "..."}`: a store
-  that is not a folder with `papers/`, a PdfCraft path that is not a file, or a `theme` other than `system`, `light` or
+- `PUT /api/settings` with `{"pdfcraft_exe": "...", "default_ocr_cap": N, "theme": "..."}`: a PdfCraft path that is not a file, or a `theme` other than `system`, `light` or
   `dark`, or a viewer with no name, a built-in name (`pdfcraft`, `system`), a duplicate name or an `exe` that is not a
   file, is refused (422) and nothing is written. The PUT replaces the whole file, so a client must send `theme` and
   `viewers` back (the Settings view does); a PUT without `last_viewer` or `crossref_mailto` keeps the stored one, and a
@@ -726,7 +724,7 @@ without a watcher). Each takes a
 `/`-separated path relative to the repository root. The server's implementation is `DiskSource`
 (`crates/cli/src/source.rs`, shared with the `literarthur` command; `src/source.rs` re-exports it); the core's own `MemSource`, a map of paths to bytes, serves its unit tests, and a server
 test checks that both give the same answers on the golden corpus. The read routes call the core; the
-writes (tag rename, author rename and merge, card edit, rulings), the PDF store, figures and the watcher
+writes (tag rename, author rename and merge, card edit, rulings), the PDF route, figures and the watcher
 stay in the server and use the core's parsers. The read routes answer with the core's types (a few wrap
 them in a small object: `{tags}`, `{authors}`, `{issue, context}`, `{page, si, text}`, `{si, file, text}`).
 Those wrappers are the structs of `crates/core/src/api.rs` (`TagList`, `AuthorList`, `IssueDetail`,

@@ -510,7 +510,7 @@ pub enum Status {
     Differs,
     /// A differing text overwritten (`--force`).
     Forced,
-    /// No OCR response, locally or in the PDF store: nothing written.
+    /// No OCR response: nothing written.
     Skipped,
     /// The text already equals the rebuild.
     Unchanged,

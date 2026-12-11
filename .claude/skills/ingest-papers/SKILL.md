@@ -44,7 +44,7 @@ a supplement row is never converted as a paper. Mistral bills OCR per processed 
 The backfill list needs no OCR (steps 4, 6, 7 and 8 only).
 
 Before anything is paid for, the scan checks each loose paper against the base: a
-byte-identical PDF in the PDF store, its first DOI or a card title on page 1, and the other
+byte-identical PDF in a paper's `not_to_use/`, its first DOI or a card title on page 1, and the other
 loose PDFs. A match shows as `DUPLICATE?` in the note column, and the checks that could not
 run are listed under the table. It is a likely duplicate, not a proof: an identical file is
 certain; for a DOI or title match, read the card and page 1 before saying so.
@@ -124,7 +124,7 @@ edition, preprint against published) is the user's decision. A citekey that is a
 is a reason to compare the two papers before adding a suffix.
 Already present → the PDF is a duplicate: move its new folder out of the base,
 to `duplicates/<folder>/` in the state folder (outside the Data root and the check), with its PDF
-still inside; put nothing in the PDF store and write no card. List both folders
+still inside; write no card. List both folders
 in the report for the user to decide; delete nothing.
 
 Set the citekey to `FirstAuthorFamilyName_Year` (ASCII, accents folded; add `a`,
@@ -132,29 +132,14 @@ Set the citekey to `FirstAuthorFamilyName_Year` (ASCII, accents folded; add `a`,
 authors, journal and year from the paper's first page and mark `doi: none` in
 the card.
 
-## 5. Tidy and store the PDF
+## 5. Tidy the PDF
 
 Skip duplicates (step 4). For each new paper folder: the full `<stem>.md`
 belongs in `not_to_use/` (`literarthur ocr` puts it there; move it
-when it is still loose). Leave `.lite.md` and `assets/` where they are. The only
-loose PDFs left in `papers/` are the failed ones and those the user left out of
-the selection.
-
-PDFs live only in the PDF store (`AGENTS.md`, "PDF store"; `pdf_store` in
-`env/<MACHINE>/settings.toml`, printed by `literarthur settings`; unset → stop
-and ask). Per new folder, with the same relative path in the store:
-
-1. Move `papers/<folder>/not_to_use/<stem>.pdf` to
-   `<pdf_store>/papers/<folder>/not_to_use/<stem>.pdf`.
-2. Copy `papers/<folder>/assets/ocr.json` to
-   `<pdf_store>/papers/<folder>/assets/ocr.json` (the local copy stays).
-
-Create the store folders as needed. Never overwrite: test each destination
-first (PowerShell `Test-Path`, Git Bash `[ -e ]`, or `mv -n` / `cp -n`). When it
-exists, leave the repository file where it is, unless it is an `ocr.json`
-byte-identical to the store copy, and list it in the report as a store conflict.
-After the move, the PDF must be gone from the repository folder and present in
-the store.
+when it is still loose). Leave `.lite.md` and `assets/` where they are. The converted PDF
+stays in `papers/<folder>/not_to_use/` and `ocr.json` in `assets/`: nothing is moved or
+copied elsewhere. The only loose PDFs left in `papers/` are the failed ones and those the
+user left out of the selection.
 
 ## 6. Write card.md
 
@@ -298,14 +283,10 @@ card and `<folder>.lite.md`):
    `assets/ocr.si.json` in that folder; it never renames the folder or touches the main text,
    and moves the PDF to `papers/<folder>/not_to_use/<folder>.si.pdf`. Rebuild for free with
    `--from-json --force`. The text is what `literarthur build lite <folder>` rebuilds.
-2. Move `papers/<folder>/not_to_use/<folder>.si.pdf` to
-   `<pdf_store>/papers/<folder>/not_to_use/<folder>.si.pdf`, and copy
-   `assets/ocr.si.json` to `<pdf_store>/papers/<folder>/assets/ocr.si.json`
-   (same never-overwrite rules as step 5).
-3. Add one line to the card's `## OCR caveats` section: `SI in base: <folder>.si.lite.md
+2. Add one line to the card's `## OCR caveats` section: `SI in base: <folder>.si.lite.md
    (page markers are SI PDF pages; cite as SI p. N).`
-4. Records drawn from the SI carry `source: si` (`AGENTS.md`, Records).
-5. Run step 8 (index, bib, check).
+3. Records drawn from the SI carry `source: si` (`AGENTS.md`, Records).
+4. Run step 8 (index, bib, check).
 
 ## 10. Supplements that are not PDFs
 
@@ -317,7 +298,7 @@ supplementary data held only in that format.
 ## 11. Report
 
 Print a table (add a Supplements table: SI PDF → folder, pages, status): PDF → folder, key, tags (Primary tag first), records (count), status (converted / backfilled /
-duplicate / store conflict / failed + error / not selected). Add the pages billed: the sum of
+duplicate / failed + error / not selected). Add the pages billed: the sum of
 `usage_info.pages_processed` in the new `assets/ocr.json` files, plus the pages the converter
 reports for each duplicate it stopped, next to the
 estimate from step 1. Then list OCR caveats found, any new tags added and the
@@ -334,15 +315,12 @@ differences:
   Never pass `--allow-duplicate`. When the converter exits 3 (duplicate guard), no folder
   exists: run `mark ... --state duplicate --error "duplicate of <folder it names>"` and stop.
 - **Report each step** with `literarthur ingest mark <status> <index> --step "<what>"`:
-  at least `ocr`, `identify`, `store`, `card`, `records`, `figures`. Once the folder exists under its final
+  at least `ocr`, `identify`, `card`, `records`, `figures`. Once the folder exists under its final
   name, pass `--folder <folder>` too. On a failure you cannot get past, run
   `mark ... --state failed --error "<one line>"` and stop.
 - **Duplicate** (step 4): `literarthur ingest duplicate <folder>` moves the new folder
   to `duplicates/` in the state folder; then `mark ... --state duplicate --error "duplicate of <existing folder>"`
   and stop.
-- **Store** (steps 5 and 9.2): `literarthur ingest store <folder>` (`--si` for a
-  supplement) moves the PDF and copies the OCR JSON, never overwriting; its output names any
-  conflict, which goes into the card's `## OCR caveats`.
 - **DOI, BibTeX** (step 4): run `literarthur crossref search "<title>"`,
   `literarthur crossref work <DOI>` and `literarthur crossref bibtex <DOI>` as
   written (the allowed rules); WebFetch reaches only `https://doi.org/<DOI>`, for a DOI the command

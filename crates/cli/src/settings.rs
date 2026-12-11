@@ -17,9 +17,6 @@ pub const DEFAULT_PDFCRAFT: &str = r"C:\Program Files\ArtCraft\PdfCraft\pdfcraft
 #[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
-    /// The PDF store root.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pdf_store: Option<String>,
     /// PdfCraft's desktop executable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pdfcraft_exe: Option<String>,
@@ -66,9 +63,6 @@ impl Settings {
     /// A set string field, trimmed; None when missing or blank.
     fn text(v: &Option<String>) -> Option<&str> {
         v.as_deref().map(str::trim).filter(|s| !s.is_empty())
-    }
-    pub fn pdf_store(&self) -> Option<PathBuf> {
-        Self::text(&self.pdf_store).map(PathBuf::from)
     }
     pub fn pdfcraft_exe(&self) -> Option<PathBuf> {
         Self::text(&self.pdfcraft_exe).map(PathBuf::from)
@@ -124,12 +118,19 @@ pub fn load_table(root: &Path, machine: &str) -> Result<toml::Table, String> {
     }
 }
 
-/// The text `literarthur settings` prints: the file's path, then one `  key = value` line per key.
+/// A key the file may still hold, ignored since the PDFs moved into the Data root (ADR 0016), and its warning.
+pub const RETIRED_KEY: (&str, &str) = ("pdf_store", "pdf_store is no longer used: PDFs live in the Data root");
+
+/// The text `literarthur settings` prints: the file's path, then one `  key = value` line per key,
+/// then the warning of a leftover retired key.
 pub fn report(root: &Path, machine: &str) -> Result<String, String> {
     let table = load_table(root, machine)?;
     let mut out = format!("{}\n", path(root, machine).display());
     for (k, v) in &table {
         out.push_str(&format!("  {k} = {v}\n"));
+    }
+    if table.contains_key(RETIRED_KEY.0) {
+        out.push_str(&format!("warning: {}\n", RETIRED_KEY.1));
     }
     Ok(out)
 }
@@ -137,7 +138,6 @@ pub fn report(root: &Path, machine: &str) -> Result<String, String> {
 /// Write the settings (blank strings dropped), through a temporary file and a rename.
 pub fn save(root: &Path, machine: &str, s: &Settings) -> Result<(), String> {
     let clean = Settings {
-        pdf_store: Settings::text(&s.pdf_store).map(String::from),
         pdfcraft_exe: Settings::text(&s.pdfcraft_exe).map(String::from),
         digiplot_exe: Settings::text(&s.digiplot_exe).map(String::from),
         default_ocr_cap: s.default_ocr_cap,
@@ -180,7 +180,6 @@ mod tests {
         let root = tmp("roundtrip");
         assert_eq!(load(&root, "PC").unwrap(), Settings::default());
         let s = Settings {
-            pdf_store: Some(r"E:\Store with 'quote' é".into()),
             pdfcraft_exe: Some("  ".into()),
             digiplot_exe: Some(r" C:\D\digiplot.exe ".into()),
             default_ocr_cap: Some(5),
@@ -192,7 +191,6 @@ mod tests {
         };
         save(&root, "PC", &s).unwrap();
         let back = load(&root, "PC").unwrap();
-        assert_eq!(back.pdf_store.as_deref(), Some(r"E:\Store with 'quote' é"));
         assert_eq!(back.pdfcraft_exe, None);
         assert_eq!(back.digiplot_exe(), Some(PathBuf::from(r"C:\D\digiplot.exe")));
         assert_eq!(back.default_ocr_cap, Some(5));
@@ -211,7 +209,7 @@ mod tests {
     fn bad_toml_is_an_error() {
         let root = tmp("bad");
         std::fs::create_dir_all(root.join("env/PC")).unwrap();
-        std::fs::write(root.join("env/PC/settings.toml"), "pdf_store = [").unwrap();
+        std::fs::write(root.join("env/PC/settings.toml"), "theme = [").unwrap();
         assert!(load(&root, "PC").is_err());
         assert!(load_table(&root, "PC").is_err());
         assert!(report(&root, "PC").unwrap_err().contains("cannot read"));
@@ -225,12 +223,17 @@ mod tests {
         std::fs::create_dir_all(root.join("env/PC")).unwrap();
         std::fs::write(
             root.join("env/PC/settings.toml"),
-            "pdf_store = 'D:/Store'\ndefault_ocr_cap = 0\nfuture_key = true\n",
+            format!("{} = 'D:/Store'\ndefault_ocr_cap = 0\nfuture_key = true\n", RETIRED_KEY.0),
         )
         .unwrap();
         let text = report(&root, "PC").unwrap();
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(&lines[1..], ["  pdf_store = \"D:/Store\"", "  default_ocr_cap = 0", "  future_key = true"]);
+        assert_eq!(
+            &lines[1..],
+            [&format!("  {} = \"D:/Store\"", RETIRED_KEY.0), "  default_ocr_cap = 0", "  future_key = true", &format!("warning: {}", RETIRED_KEY.1)]
+        );
+        // the leftover key is ignored by `load`
+        assert_eq!(load(&root, "PC").unwrap().default_ocr_cap, Some(0));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

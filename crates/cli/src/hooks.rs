@@ -5,8 +5,7 @@
 //! check fails (bypass once with `git commit --no-verify`). It finds the command as the former
 //! tools/base/tasks.py did (`literarthur_bin`): `$LITERARTHUR_BIN`, else `literarthur` on `PATH`, else this
 //! checkout's cargo build (`target/release`, then `target/debug`); without one it says how to
-//! install it and blocks the commit. The check reads only the repository, never the PDF store, so
-//! the hook works without the store.
+//! install it and blocks the commit. The check reads only the repository, never a PDF.
 //!
 //! Re-running is safe: a hook this command wrote (any version, including the ones that ran
 //! `tools/base/check.py`) or the former `tools/base/install-hooks.py` wrote is replaced. A

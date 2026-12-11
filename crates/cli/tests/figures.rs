@@ -1,5 +1,5 @@
 //! `literarthur figures prepare`: the Working project of a synthetic paper (a figures.yaml, an
-//! ocr.json with image boxes, a small PDF in a fake PDF store), read back with digiplot-core; and
+//! ocr.json with image boxes, a small PDF in not_to_use/), read back with digiplot-core; and
 //! `literarthur figures import` (at the end of the file), on a copy of the fixture paper.
 
 use std::path::PathBuf;
@@ -81,7 +81,7 @@ struct Env {
     repo: PathBuf,
 }
 
-/// A repo with the synthetic paper; `with_pdf` also fills the PDF store (main 3 pages, SI 1 page).
+/// A repo with the synthetic paper; `with_pdf` also writes the PDFs (main 3 pages, SI 1 page).
 fn env(name: &str, with_pdf: bool) -> Env {
     let base = std::env::temp_dir().join(format!("literarthur-figures-it-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
@@ -97,14 +97,10 @@ fn env(name: &str, with_pdf: bool) -> Env {
         std::fs::write(paper.join("assets").join(id), small_image()).unwrap();
     }
     if with_pdf {
-        let store = base.join("store");
-        let dir = store.join("papers").join(FOLDER).join("not_to_use");
+        let dir = paper.join("not_to_use");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("synthetic.pdf"), pdf(3)).unwrap();
         std::fs::write(dir.join("synthetic.si.pdf"), pdf(1)).unwrap();
-        let settings = repo.join("env").join(MACHINE);
-        std::fs::create_dir_all(&settings).unwrap();
-        std::fs::write(settings.join("settings.toml"), format!("pdf_store = '{}'\n", store.display().to_string().replace('\\', "/"))).unwrap();
     }
     Env { base, repo }
 }
@@ -120,7 +116,7 @@ fn figure<'a>(p: &'a Project, slug: &str) -> &'a Figure {
 #[test]
 fn prepare_builds_one_figure_per_panel_with_crops_and_metadata() {
     let e = env("full", true);
-    let done = prepare(&e.repo, MACHINE, FOLDER, &[]).unwrap();
+    let done = prepare(&e.repo, FOLDER, &[]).unwrap();
     assert_eq!(done.added, ["img-0-a", "img-0-b", "img-1", "si-img-0"]);
     assert!(done.kept.is_empty() && done.warnings.is_empty(), "{:?}", done.warnings);
 
@@ -153,9 +149,9 @@ fn prepare_builds_one_figure_per_panel_with_crops_and_metadata() {
 }
 
 #[test]
-fn without_the_pdf_store_the_ocr_image_is_used_with_a_warning() {
+fn without_the_pdf_the_ocr_image_is_used_with_a_warning() {
     let e = env("fallback", false);
-    let done = prepare(&e.repo, MACHINE, KEY, &["img-1".to_string()]).unwrap();
+    let done = prepare(&e.repo, KEY, &["img-1".to_string()]).unwrap();
     assert_eq!(done.added, ["img-1"]);
     assert_eq!(done.warnings.len(), 1, "{:?}", done.warnings);
     assert!(done.warnings[0].starts_with("img-1.jpeg:") && done.warnings[0].contains("assets/img-1.jpeg"), "{:?}", done.warnings);
@@ -169,14 +165,14 @@ fn without_the_pdf_store_the_ocr_image_is_used_with_a_warning() {
 #[test]
 fn rerun_adds_only_missing_figures_and_keeps_edits() {
     let e = env("rerun", true);
-    prepare(&e.repo, MACHINE, FOLDER, &["img-0".to_string()]).unwrap();
+    prepare(&e.repo, FOLDER, &["img-0".to_string()]).unwrap();
     // the user edits a Figure in digiplot
     let (mut file, mut p) = open(&e);
     p.figure_mut(0).unwrap().metadata.note = Some("read off to 2 %".into());
     p.figure_mut(0).unwrap().metadata.figure = Some("Fig. 1(a)".into());
     file.save_checked(&p).unwrap();
 
-    let done = prepare(&e.repo, MACHINE, FOLDER, &[]).unwrap();
+    let done = prepare(&e.repo, FOLDER, &[]).unwrap();
     assert_eq!(done.kept, ["img-0-a", "img-0-b"]);
     assert_eq!(done.added, ["img-1", "si-img-0"]);
     let (_, p) = open(&e);
@@ -185,7 +181,7 @@ fn rerun_adds_only_missing_figures_and_keeps_edits() {
     assert_eq!(figure(&p, "img-0-a").metadata.figure.as_deref(), Some("Fig. 1(a)"));
 
     // nothing missing: nothing written
-    let done = prepare(&e.repo, MACHINE, FOLDER, &[]).unwrap();
+    let done = prepare(&e.repo, FOLDER, &[]).unwrap();
     assert!(done.added.is_empty() && done.kept.len() == 4);
     let _ = std::fs::remove_dir_all(e.base);
 }
@@ -215,7 +211,8 @@ fn open_needs_digiplot_exe_then_launches_through_the_seam() {
     assert!(!working_dir(&e.repo).exists());
     // set to a missing file
     let settings = e.repo.join("env").join(MACHINE).join("settings.toml");
-    let base = std::fs::read_to_string(&settings).unwrap();
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    let base = String::new();
     std::fs::write(&settings, format!("{base}digiplot_exe = 'C:/nope/digiplot.exe'\n")).unwrap();
     let err = open(&e.repo, MACHINE, KEY, &[], &mut { none }).unwrap_err();
     assert!(err.contains("digiplot_exe") && err.contains("not a file"), "{err}");
@@ -298,7 +295,7 @@ impl Repo {
         for id in ["img-0.jpeg", "img-1.jpeg"] {
             std::fs::write(repo.paper().join("assets").join(id), hayro::vello_cpu::Pixmap::new(120, 80).into_png().unwrap()).unwrap();
         }
-        let done = prepare(&repo.root, MACHINE, KEY, &[]).unwrap();
+        let done = prepare(&repo.root, KEY, &[]).unwrap();
         assert_eq!(done.added, ["img-0-a", "img-0-b", "img-1"]);
         repo
     }
@@ -632,7 +629,7 @@ fn prepare_seeds_a_digitised_figure_from_its_stored_files() {
 
     // a new Working project: the digitised Figure comes back with its Calibration, Points and metadata
     std::fs::remove_dir_all(working_dir(&r.root)).unwrap();
-    let done = prepare(&r.root, MACHINE, KEY, &[]).unwrap();
+    let done = prepare(&r.root, KEY, &[]).unwrap();
     assert_eq!((done.added.len(), done.seeded.clone()), (3, vec!["img-0-a".to_string()]));
     assert!(done.report().contains("seeded 1 figure(s) from their earlier Digitisation: img-0-a"));
     let (_, p) = open(&Env { base: r.root.clone(), repo: r.root.clone() });
@@ -647,8 +644,8 @@ fn prepare_seeds_a_digitised_figure_from_its_stored_files() {
 
     // into an existing Working project too
     std::fs::remove_dir_all(working_dir(&r.root)).unwrap();
-    prepare(&r.root, MACHINE, KEY, &["img-1".to_string()]).unwrap();
-    let done = prepare(&r.root, MACHINE, KEY, &[]).unwrap();
+    prepare(&r.root, KEY, &["img-1".to_string()]).unwrap();
+    let done = prepare(&r.root, KEY, &[]).unwrap();
     assert_eq!((done.added, done.seeded), (vec!["img-0-a".to_string(), "img-0-b".to_string()], vec!["img-0-a".to_string()]));
     let (_, p) = open(&Env { base: r.root.clone(), repo: r.root.clone() });
     let back = figure(&p, "img-0-a");
@@ -675,7 +672,7 @@ fn prepare_reseeds_a_blank_figure_made_before_its_digitisation_and_keeps_any_wor
 
     // a blank Figure (no Calibration point, no Point) is replaced by the stored Digitisation
     restore_blank();
-    let done = prepare(&r.root, MACHINE, KEY, &[]).unwrap();
+    let done = prepare(&r.root, KEY, &[]).unwrap();
     assert!(done.added.is_empty(), "{:?}", done.added);
     assert_eq!(done.reseeded, ["img-0-a"]);
     assert!(done.report().contains("reseeded 1 blank figure(s) from their earlier Digitisation: img-0-a"), "{}", done.report());
@@ -686,13 +683,13 @@ fn prepare_reseeds_a_blank_figure_made_before_its_digitisation_and_keeps_any_wor
     assert_eq!(std::fs::read(working.join("figures").join("img-0-a").join(&back.image_file)).unwrap(), image);
     assert_eq!(p.figures.iter().map(|f| f.slug.as_str()).collect::<Vec<_>>(), ["img-0-a", "img-0-b", "img-1"]);
     // a second run has nothing left to do
-    let again = prepare(&r.root, MACHINE, KEY, &[]).unwrap();
+    let again = prepare(&r.root, KEY, &[]).unwrap();
     assert!(again.reseeded.is_empty() && again.added.is_empty());
 
     // a Figure with any work on it (here a Calibration alone) is never replaced
     restore_blank();
     r.work(|p| calibrate(p.figures.iter_mut().find(|f| f.slug == "img-0-a").unwrap()));
-    let done = prepare(&r.root, MACHINE, KEY, &[]).unwrap();
+    let done = prepare(&r.root, KEY, &[]).unwrap();
     assert!(done.reseeded.is_empty());
     assert!(figure(&open(&Env { base: r.root.clone(), repo: r.root.clone() }).1, "img-0-a").datasets.is_empty());
 }

@@ -54,7 +54,6 @@
 
   /** The form; a number input holds null while it is empty. */
   interface Form {
-    pdf_store: string;
     pdfcraft_exe: string;
     digiplot_exe: string;
     default_ocr_cap: number | null;
@@ -68,7 +67,7 @@
 
   let view = $state<SettingsView | null>(null); // { machine, file, settings, problems, default_pdfcraft }
   let filled = ''; // the form as last filled from the server, to tell what is typed and not saved
-  let form = $state<Form>({ pdf_store: '', pdfcraft_exe: '', digiplot_exe: '', default_ocr_cap: 0, ingest_budget_usd: 3, theme: 'system', viewers: [] });
+  let form = $state<Form>({ pdfcraft_exe: '', digiplot_exe: '', default_ocr_cap: 0, ingest_budget_usd: 3, theme: 'system', viewers: [] });
   let failure = $state('');
   let saving = $state(false);
   let saveError = $state('');
@@ -78,7 +77,6 @@
     view = v;
     dataRootInput = v.config_data_root ?? '';
     form = {
-      pdf_store: v.settings.pdf_store ?? '',
       pdfcraft_exe: v.settings.pdfcraft_exe ?? '',
       digiplot_exe: v.settings.digiplot_exe ?? '',
       default_ocr_cap: v.settings.default_ocr_cap ?? 0,
@@ -222,7 +220,6 @@
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          pdf_store: form.pdf_store,
           pdfcraft_exe: form.pdfcraft_exe,
           digiplot_exe: form.digiplot_exe,
           default_ocr_cap: Math.max(0, Math.floor(Number(form.default_ocr_cap) || 0)),
@@ -338,11 +335,6 @@
         </div>
         {#if dataRootError}<p class="err">{dataRootError}</p>{/if}
         {#if dataRootSaved}<small>Saved in the User config.</small>{/if}
-      </div>
-      <div class="flex flex-col gap-1.5">
-        <span class="font-medium text-slate-800 dark:text-slate-100">PDF store</span>
-        <input type="text" class="w-full font-mono" bind:value={form.pdf_store} placeholder="folder that holds papers/&lt;folder&gt;/not_to_use/*.pdf" />
-        {#if view.problems.pdf_store}<p class="err">{view.problems.pdf_store}</p>{/if}
       </div>
       <div class="flex flex-col gap-1.5">
         <span class="font-medium text-slate-800 dark:text-slate-100">PdfCraft executable</span>

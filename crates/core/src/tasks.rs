@@ -35,8 +35,8 @@ pub const SETTLED: [&str; 2] = ["accepted", "rejected"];
 /// what it must not settle itself.
 pub const ISSUE_GLOB: &str = "issues/*.md";
 pub const READ_TOOLS: [&str; 3] = ["Read", "Glob", "Grep"];
-/// Explicit Bash rules, never a wildcard: `literarthur flatten` writes to the PDF store, `literarthur
-/// install-hooks` rewrites the shared git hook, `literarthur tasks` would launch a batch, `literarthur
+/// Explicit Bash rules, never a wildcard: `literarthur install-hooks`
+/// rewrites the shared git hook, `literarthur tasks` would launch a batch, `literarthur
 /// build lite` rewrites papers, and a bare `*` would let `..` leave the folder. `literarthur build
 /// index|bib` get no argument: `--root` could write INDEX.md elsewhere.
 pub const BASH_RULES: [&str; 5] = [
@@ -690,8 +690,8 @@ Follow `{INGEST_SKILL}` (and AGENTS.md), with these changes because you run unat
   not on Crossref); curl is not available. If the DOI is already in `library.bib` or in
   another card, this PDF is a duplicate: write no card, and file an issue (`issues/README.md`) naming both
   folders; the launcher will then reject the task, which is what is wanted.
-- Step 5 (the PDF store) is not yours: the store is outside this worktree. Leave the PDF in `not_to_use/` and
-  `assets/ocr.json` where they are (both gitignored); the user moves them to the store after accepting the batch.
+- Step 5 (tidy the PDF) is not yours: leave the PDF in `not_to_use/` and `assets/ocr.json` where they are
+  (both gitignored); nothing is moved.
 - Step 6: write `card.md`. Use only the tags of the AGENTS.md list and never edit AGENTS.md: when the paper needs a
   tag the list lacks, file an issue. When the Primary tag (the first tag) is genuinely doubtful, file an issue instead of asking.
 - Step 7 (records): write `records.yaml` as the skill says, unverified. Do not run `literarthur build db`: you may not, and the

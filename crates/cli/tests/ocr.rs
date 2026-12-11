@@ -311,10 +311,10 @@ fn ocr_si_json_is_never_tracked_by_git() {
 }
 
 #[test]
-fn ingest_store_and_duplicate_refuse_a_folder_outside_papers() {
+fn ingest_duplicate_refuses_a_folder_outside_papers() {
     let base = Base::new("plain");
     let root = base.root();
-    for args in [["ingest", "store", "../papers"], ["ingest", "duplicate", "a/b"]] {
+    for args in [["ingest", "duplicate", "../papers"], ["ingest", "duplicate", "a/b"]] {
         let out = literarthur(&root, &args);
         assert_eq!(code(&out), 2, "{args:?}");
         assert!(String::from_utf8_lossy(&out.stdout).contains("not a paper folder name"), "{args:?}");

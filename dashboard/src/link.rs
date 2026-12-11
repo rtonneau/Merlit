@@ -2084,7 +2084,7 @@ pub(crate) mod tests {
             program: "python".into(),
             args: vec![root.join("tools/generate.py").display().to_string()],
         };
-        crate::app_with_generator(root.to_path_buf(), None, launcher, generator)
+        crate::app_with_generator(root.to_path_buf(), launcher, generator)
     }
 
     /// Every file of the base, but git's and Python's own.
@@ -2216,8 +2216,8 @@ pub(crate) mod tests {
             row("POST", "/api/ingest/remove", "/api/ingest/remove", Some(json!({ "pdf": "papers/loose.pdf" })), Closed(PDF_FILES_REASON)),
             row("POST", "/api/ingest/start", "/api/ingest/start", Some(json!({ "pdfs": ["papers/loose.pdf"] })), Closed(INGEST_REASON)),
             get("/api/ingest/status", "/api/ingest/status", Read(200)),
-            // no PDF store is set up
-            get("/api/pdf/{folder}", "/api/pdf/2099_T_p", Read(503)),
+            // the fixture paper has no PDF
+            get("/api/pdf/{folder}", "/api/pdf/2099_T_p", Read(404)),
             get("/api/settings", "/api/settings", Closed(SETTINGS_REASON)),
             row("PUT", "/api/settings", "/api/settings", Some(json!({ "theme": "dark" })), Closed(SETTINGS_REASON)),
             row("PUT", "/api/settings/data-root", "/api/settings/data-root", Some(json!({ "path": "x" })), Closed(SETTINGS_REASON)),
@@ -2612,8 +2612,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn an_agent_opens_a_pdf_with_a_configured_viewer_and_the_tabs_learn_the_default() {
         let root = base("open-pdf");
-        let store = root.join("store");
-        let dir = store.join("papers/2099_T_p/not_to_use");
+        let dir = root.join("papers/2099_T_p/not_to_use");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("2099_T_p.pdf"), b"%PDF-1.7").unwrap();
         // a viewer that does nothing
@@ -2625,7 +2624,6 @@ pub(crate) mod tests {
             PathBuf::from("/bin/true")
         };
         let settings = crate::settings::Settings {
-            pdf_store: Some(store.display().to_string()),
             viewers: vec![crate::settings::Viewer { name: "Stub".into(), exe: viewer.display().to_string() }],
             ..Default::default()
         };

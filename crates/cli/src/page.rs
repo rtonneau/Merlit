@@ -1,5 +1,5 @@
 //! `literarthur page KEY PAGE [--si] [--png]`: locate (and optionally render) one page of a
-//! paper's PDF in the PDF store.
+//! paper's PDF in its `not_to_use/` folder.
 //!
 //! KEY is the paper's key from its card. PAGE is the PDF page index, 1-based: the same
 //! "PDF p. N" convention as the `<!-- page N -->` markers of the `.lite.md` files. With `si` the
@@ -15,8 +15,6 @@ use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::vello_cpu::Pixmap;
 use hayro::{render, PixmapSettings, RenderCache, RenderSettings};
 use literarthur_core::frontmatter::{self, Value};
-
-use crate::settings;
 
 const PAPERS_DIR: &str = "papers";
 /// 72 dpi * 2: the scale of `literarthur page --png`.
@@ -58,22 +56,11 @@ fn folder_of(root: &Path, key: &str) -> Result<String, String> {
     Err(format!("no paper with key {key:?} in {}", papers.display()))
 }
 
-/// The folder and the PDF path in the store for a card key: the main PDF, or with `si` the
+/// The folder and the PDF path in the paper's `not_to_use/` for a card key: the main PDF, or with `si` the
 /// supplement (`*.si.pdf`; the main PDF is the one that is not a `*.si.pdf`).
-pub fn find_pdf(root: &Path, machine: &str, key: &str, si: bool) -> Result<(String, PathBuf), String> {
-    let store = settings::load(root, machine)
-        .map_err(|e| e.to_string())?
-        .pdf_store()
-        .ok_or_else(|| {
-            format!(
-                "`pdf_store` is not set in {}: set it in the Dashboard's Settings view (gear icon) or in that file",
-                settings::path(root, machine).display()
-            )
-        })?;
+pub fn find_pdf(root: &Path, key: &str, si: bool) -> Result<(String, PathBuf), String> {
     let folder = folder_of(root, key)?;
-    // `Path::components` normalises the separators (the setting may hold `/`), as pathlib did.
-    let store: PathBuf = store.components().collect();
-    let pdf_dir = store.join(PAPERS_DIR).join(&folder).join("not_to_use");
+    let pdf_dir = root.join(PAPERS_DIR).join(&folder).join("not_to_use");
     let mut pdfs: Vec<PathBuf> = std::fs::read_dir(&pdf_dir)
         .map(|rd| {
             rd.filter_map(|e| e.ok())
@@ -88,9 +75,9 @@ pub fn find_pdf(root: &Path, machine: &str, key: &str, si: bool) -> Result<(Stri
     pdfs.sort();
     let what = if si { "supplement PDF" } else { "PDF" };
     match pdfs.len() {
-        0 => Err(format!("no {what} for {key} in the PDF store: {}", pdf_dir.display())),
+        0 => Err(format!("no {what} for {key} in {}", pdf_dir.display())),
         1 => Ok((folder, pdfs.remove(0))),
-        _ => Err(format!("several {what}s for {key} in the PDF store: {}", pdf_dir.display())),
+        _ => Err(format!("several {what}s for {key} in {}", pdf_dir.display())),
     }
 }
 
@@ -126,8 +113,8 @@ fn render_png(pdf: &Pdf, page: u32, key: &str, si: bool) -> Result<PathBuf, Stri
     Ok(out)
 }
 
-pub fn run(root: &Path, machine: &str, key: &str, page: u32, png: bool, si: bool) -> Result<Located, String> {
-    let (_, pdf_path) = find_pdf(root, machine, key, si)?;
+pub fn run(root: &Path, key: &str, page: u32, png: bool, si: bool) -> Result<Located, String> {
+    let (_, pdf_path) = find_pdf(root, key, si)?;
     let pdf = open_pdf(&pdf_path)?;
     let count = pdf.pages().len();
     let name = pdf_path.file_name().unwrap_or_default().to_string_lossy();
