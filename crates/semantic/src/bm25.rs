@@ -7,8 +7,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use literarthur_core::papers;
-use literarthur_core::FileSource;
+use merlit_core::papers;
+use merlit_core::FileSource;
 
 const K1: f64 = 1.2;
 const B: f64 = 0.75;
@@ -125,7 +125,7 @@ fn without_markers(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use literarthur_core::MemSource;
+    use merlit_core::MemSource;
 
     #[test]
     fn terms_are_lower_case_alphanumeric_without_stop_words() {

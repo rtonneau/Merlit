@@ -1,4 +1,4 @@
-//! `literarthur build migrate` and the canonical writer on the repository's own records.yaml files,
+//! `merlit build migrate` and the canonical writer on a synthetic records.yaml of the fixture paper,
 //! ported from tests/test_migrate.py. The writer and the migration steps themselves are tested in the
 //! core (crates/core/src/records.rs); here they run on copies of the pilot files (the
 //! `papers/*/records.yaml` of the repository, read only) in a temp copy of tests/fixture.
@@ -6,8 +6,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use literarthur_cli::build::migrate;
-use literarthur_core::records::{self, Doc, PlainDoc, Scalar, Step, Value};
+use merlit_cli::build::migrate;
+use merlit_core::records::{self, Doc, PlainDoc, Scalar, Step, Value};
 
 const PAPER: &str = "papers/2099_Testauthor_synthetic_paper";
 
@@ -15,22 +15,53 @@ fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().to_path_buf()
 }
 
-/// The folders of the repository that hold a records.yaml (test_migrate.py `PILOTS`).
+/// A synthetic v2 records.yaml with every record type, a digitised record, a verified one and notes
+/// that hold a `#` and escapes (it stands for the pilot files of the old suite, which were the live base's).
+const PILOT: &str = "\
+schema_version: 2
+records:
+  - id: Testauthor_2099#rate-1
+    type: rate
+    page: 2
+    reaction: \"e-aq + O2 -> O2.-\"
+    k: {value: 1.9e10, unit: \"M-1 s-1\"}
+    o2: {value: 21, unit: \"%\"}
+    verified: {date: 2026-11-24, page: 2}
+    note: \"see #4 and \\\"#5\\\"\"
+  - id: Testauthor_2099#gvalue-1
+    type: gvalue
+    page: 1
+    species: •OH
+    g: {value: 2.7, unit: molecules/100 eV}
+    dose: {value: 2, unit: Gy}
+    dpp: {value: 1.5, unit: Gy}
+  - id: Testauthor_2099#beam-1
+    type: beam
+    page: 2
+    particle: electron
+    energy: {value: 6, unit: MeV}
+    pulse_length: {value: 1, unit: \"µs\"}
+  - id: Testauthor_2099#amount-1
+    type: amount
+    page: 2
+    species: H2O2
+    amount: {value: 0.5, unit: \"µM\"}
+    time: {value: 10, unit: s}
+    figure: {name: \"Fig. 3\", file: \"fig-3.json\"}
+    note: \"read off the curve, +/- 0.1\"
+  - id: Testauthor_2099#finding-1
+    type: finding
+    page: 2
+    statement: \"Oxygen is depleted within the pulse.\"
+";
+
+/// The folders that hold a records.yaml: the fixture's one paper, given [`PILOT`] as its file.
 fn pilots() -> Vec<String> {
-    let papers = repo_root().join("papers");
-    let mut out: Vec<String> = std::fs::read_dir(&papers)
-        .unwrap()
-        .flatten()
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|f| papers.join(f).join("records.yaml").is_file())
-        .collect();
-    out.sort();
-    assert!(!out.is_empty(), "the pilot records.yaml files are gone");
-    out
+    vec!["2099_Testauthor_synthetic_paper".to_string()]
 }
 
-fn pilot_text(folder: &str) -> String {
-    String::from_utf8(std::fs::read(repo_root().join("papers").join(folder).join("records.yaml")).unwrap()).unwrap()
+fn pilot_text(_folder: &str) -> String {
+    PILOT.to_string()
 }
 
 fn copy_dir(from: &Path, to: &Path) {
@@ -47,7 +78,7 @@ fn copy_dir(from: &Path, to: &Path) {
 }
 
 fn root(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("literarthur-migrate-{name}-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("merlit-migrate-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     copy_dir(&repo_root().join("tests").join("fixture"), &d);
     d
@@ -128,7 +159,7 @@ fn outside_quotes(text: &str) -> String {
 }
 
 fn bin(root: &Path) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_literarthur")).arg("--root").arg(root).args(["build", "migrate"]).output().unwrap()
+    Command::new(env!("CARGO_BIN_EXE_merlit")).arg("--root").arg(root).args(["build", "migrate"]).output().unwrap()
 }
 
 fn out(o: &Output) -> String {
@@ -143,7 +174,7 @@ fn copy_pilots(root: &Path, edit: impl Fn(&str) -> String) -> Vec<(String, Doc)>
         .map(|folder| {
             let dir = root.join("papers").join(&folder);
             std::fs::create_dir_all(&dir).unwrap();
-            std::fs::copy(repo_root().join("papers").join(&folder).join("card.md"), dir.join("card.md")).unwrap();
+            std::fs::copy(repo_root().join("tests").join("fixture").join("papers").join(&folder).join("card.md"), dir.join("card.md")).unwrap();
             let text = pilot_text(&folder);
             std::fs::write(dir.join("records.yaml"), edit(&text)).unwrap();
             (folder, parse(&text))
@@ -192,7 +223,7 @@ fn real_migration_upgrades_v1_copies_of_the_pilot_files() {
         v1
     });
     let first = parse(&read(&root.join("papers").join(&originals[0].0).join("records.yaml")));
-    assert!(records::validate(&first, None, None, None).iter().any(|e| e.contains("literarthur build migrate"))); // v1 is refused
+    assert!(records::validate(&first, None, None, None).iter().any(|e| e.contains("merlit build migrate"))); // v1 is refused
     let o = bin(&root);
     assert!(o.status.success(), "{}", out(&o));
     assert_eq!(out(&o).lines().filter(|l| l.starts_with("migrated ") && l.ends_with("(schema 1 -> 2)")).count(), originals.len());

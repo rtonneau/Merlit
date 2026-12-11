@@ -1,7 +1,7 @@
-//! Sets `LITERARTHUR_BUILD_ID`: a hash of the sources the `literarthur` binary and the library the
+//! Sets `MERLIT_BUILD_ID`: a hash of the sources the `merlit` binary and the library the
 //! Dashboard links are built from (this crate's and the core's `src/` and `Cargo.toml`). The
 //! version alone does not change between builds, so the Dashboard compares this id, through
-//! `literarthur --version`, to refuse a stale installed runner (`literarthur_cli::VERSION`).
+//! `merlit --version`, to refuse a stale installed runner (`merlit_cli::VERSION`).
 //! FNV-1a 64 over the files in path order, each as its relative path and its text with CRLF read
 //! as LF, so a checkout on any system gives the same id.
 
@@ -56,5 +56,5 @@ fn main() {
         feed(&(text.len() as u64).to_le_bytes());
         feed(&text);
     }
-    println!("cargo:rustc-env=LITERARTHUR_BUILD_ID={hash:016x}");
+    println!("cargo:rustc-env=MERLIT_BUILD_ID={hash:016x}");
 }

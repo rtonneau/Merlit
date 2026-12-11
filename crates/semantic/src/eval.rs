@@ -1,6 +1,6 @@
 //! The evaluation set of the semantic search (`eval/semantic-questions.yaml`) and its metrics:
 //! recall@5, recall@10 and MRR at paper level, the rank of a question being the position of the
-//! first expected paper in the ranking. `literarthur semantic-eval` is the command-line side.
+//! first expected paper in the ranking. `merlit semantic-eval` is the command-line side.
 //!
 //! The question file is a strict YAML subset (a list of `- question:` items with `expected: [Key, ...]`
 //! and an optional `note:`), parsed here by hand: the crate has no YAML dependency.
@@ -180,7 +180,7 @@ mod tests {
     use crate::fake::{FakeEmbedder, MODEL_ID, REVISION};
     use crate::rank;
     use crate::rerank::fake::FakeReranker;
-    use literarthur_core::MemSource;
+    use merlit_core::MemSource;
 
     const FILE: &str = "# header\n\n- question: \"how does oxygen vanish in water\"\n  expected: [A_1, C_3]\n  note: 'a note'\n- question: pulse length of the beam\n  expected: [B_2]\n";
 

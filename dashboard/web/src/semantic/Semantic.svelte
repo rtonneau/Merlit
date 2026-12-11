@@ -1,6 +1,6 @@
 <script lang="ts">
   // Search the base by meaning (Semantic) or by meaning and terms together (Hybrid), and list the
-  // papers nearest to one paper (Related). Desktop only: the Mobile Dashboard does not mount it.
+  // papers nearest to one paper (Related).
   // A passage opens its paper at that page in the Library (`onopen`).
   import { errorText } from '../shared/errors.js';
   import type { RelatedResult, SemanticResult } from '../generated/api.js';

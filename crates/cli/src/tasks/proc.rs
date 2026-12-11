@@ -1,20 +1,17 @@
-//! The processes of a batch: git, the agent (`claude -p`), a task's `done` commands through the
-//! shell, and Ctrl-C.
+//! The processes of a batch: the agent (`claude -p`), a task's `done` commands through the shell, and
+//! Ctrl-C.
 //!
 //! The agent and the shell commands start in a process group of their own (Windows
 //! `CREATE_NEW_PROCESS_GROUP`, Unix a new session), as tasks.py started them, so a Ctrl-C in the
 //! console reaches only the launcher: it then kills their process tree (on Windows `claude` is a
 //! .cmd shim, so killing the shim alone would leave node running) and stops. tasks.py got the same
-//! from Python's KeyboardInterrupt; here a console handler sets a flag that every wait and every
-//! git call looks at.
+//! from Python's KeyboardInterrupt; here a console handler sets a flag that every wait looks at.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
-
-use literarthur_core::pytext::{strip, universal_newlines};
 
 use super::Fault;
 use crate::ingest::{kill_tree, which};
@@ -31,19 +28,7 @@ pub fn set_interrupted(on: bool) {
     INTERRUPTED.store(on, Ordering::SeqCst);
 }
 
-/// Run `f` with the interrupt flag down (a git call that must run after a Ctrl-C, like the reset
-/// of an unchecked commit), then put the flag back as it was.
-pub fn without_interrupt<T>(f: impl FnOnce() -> T) -> T {
-    let was = INTERRUPTED.swap(false, Ordering::SeqCst);
-    let r = f();
-    if was {
-        set_interrupted(true);
-    }
-    r
-}
-
-/// Catch Ctrl-C instead of dying at once, so a batch can kill its agent and reset an unchecked
-/// commit before it stops (`literarthur tasks run` installs it).
+/// Catch Ctrl-C instead of dying at once, so a batch can kill its agent before it stops (`merlit tasks run` installs it).
 pub fn install_interrupt_handler() {
     #[cfg(windows)]
     {
@@ -73,48 +58,18 @@ pub fn install_interrupt_handler() {
     }
 }
 
-/// What a git command gave: exit code and its output as Python's `text=True` read it (UTF-8 with
-/// replacement, universal newlines).
-#[derive(Debug, Clone)]
-pub struct Out {
-    pub code: i32,
-    pub stdout: String,
-    pub stderr: String,
-}
-
-impl Out {
-    pub fn ok(&self) -> bool {
-        self.code == 0
-    }
-}
-
-/// `git -C <cwd> <args>`. With `check`, a non-zero exit is a RuntimeError naming the command;
-/// a Ctrl-C meanwhile is [`Fault::Interrupted`].
-pub fn git(cwd: &Path, args: &[&str], check: bool) -> Result<Out, Fault> {
-    let r = Command::new("git").arg("-C").arg(cwd).args(args).stdin(Stdio::null()).output();
-    if interrupted() {
-        return Err(Fault::Interrupted);
-    }
-    let r = r.map_err(|e| Fault::error("FileNotFoundError", format!("cannot run git: {e}")))?;
-    let out = Out {
-        code: r.status.code().unwrap_or(-1),
-        stdout: universal_newlines(&String::from_utf8_lossy(&r.stdout)),
-        stderr: universal_newlines(&String::from_utf8_lossy(&r.stderr)),
-    };
-    if check && !out.ok() {
-        let text = if out.stderr.is_empty() { &out.stdout } else { &out.stderr };
-        return Err(Fault::runtime(format!("git {} failed in {}: {}", args.join(" "), cwd.display(), strip(text))));
-    }
-    Ok(out)
-}
-
-/// The environment of an agent or `done` command in a task worktree: no .pyc written there, and
-/// `exe` (the `literarthur` of the batch; a worktree has no target/ of its own) as LITERARTHUR_BIN
-/// and its folder first on PATH, so `literarthur ...` finds it.
-fn worktree_env(cmd: &mut Command, exe: &Path) {
+/// The environment of an agent or `done` command of a batch: no .pyc written, `exe` (the
+/// `merlit` of the batch) as MERLIT_BIN and its folder first on PATH, so `merlit ...`
+/// finds it. The Data root of these commands is the Staging copy `staging` (MERLIT_DATA); the
+/// PDFs and OCR responses it leaves out are read from `source`, the Data root it was made from
+/// (MERLIT_SOURCE_DATA).
+fn batch_env(cmd: &mut Command, exe: &Path, staging: &Path, source: &Path) {
+    // the Staging copy is the base these commands read and write, not the Data root of the config
+    crate::dataroot::pin_data_and_state(cmd, staging);
+    cmd.env(crate::dataroot::SOURCE_DATA_ENV, std::path::absolute(source).unwrap_or_else(|_| source.to_path_buf()));
     cmd.env("PYTHONDONTWRITEBYTECODE", "1");
     let exe = std::fs::canonicalize(exe).map(|p| crate::check::resolved_root(&p)).unwrap_or_else(|_| exe.to_path_buf());
-    cmd.env("LITERARTHUR_BIN", &exe);
+    cmd.env("MERLIT_BIN", &exe);
     if let Some(dir) = exe.parent() {
         let path = std::env::var_os("PATH").unwrap_or_default();
         let joined = std::env::join_paths(std::iter::once(dir.to_path_buf()).chain(std::env::split_paths(&path))).unwrap_or(path);
@@ -206,13 +161,13 @@ fn tail(text: &str, n: usize) -> String {
     chars[chars.len().saturating_sub(n)..].iter().collect()
 }
 
-/// Run one task's agent in `cwd` (`command`: its command line, the program first, which is looked
+/// Run one task's agent in the Staging copy `cwd` (`source`: the Data root it was made from; `command`: its command line, the program first, which is looked
 /// up on PATH); return (exit code, the last 4000 characters of its output). stdout and stderr go
 /// straight to the file `log` (a pipe could block on a surviving grandchild after a kill); the
 /// process tree is killed when `timeout` seconds pass (exit 124) and on Ctrl-C (then
 /// [`Fault::Interrupted`]). A missing claude (127) or a start failure (126) is returned as an exit
 /// code, not raised.
-pub fn run_agent(command: &[String], body: &str, cwd: &Path, timeout: u64, log: &Path, exe: &Path) -> Result<(i32, String), Fault> {
+pub fn run_agent(command: &[String], body: &str, cwd: &Path, source: &Path, timeout: u64, log: &Path, exe: &Path) -> Result<(i32, String), Fault> {
     let Some(claude) = which(&command[0]) else {
         return Ok((127, "claude CLI not found on PATH".into()));
     };
@@ -224,7 +179,7 @@ pub fn run_agent(command: &[String], body: &str, cwd: &Path, timeout: u64, log: 
         let err = out.try_clone()?;
         let mut cmd = Command::new(&claude);
         cmd.args(&command[1..]).stdin(Stdio::piped()).stdout(out).stderr(err).current_dir(cwd);
-        worktree_env(&mut cmd, exe);
+        batch_env(&mut cmd, exe, cwd, source);
         own_group(&mut cmd);
         cmd.spawn()
     })();
@@ -256,18 +211,18 @@ pub fn run_agent(command: &[String], body: &str, cwd: &Path, timeout: u64, log: 
 
 static TEMP: AtomicU64 = AtomicU64::new(0);
 
-/// Run a shell command in `cwd` (Windows `%COMSPEC% /c "<command>"`, else `/bin/sh -c`); return
+/// Run a shell command in the Staging copy `cwd` (`source`: the Data root it was made from; Windows `%COMSPEC% /c "<command>"`, else `/bin/sh -c`); return
 /// (exit code, the last 2000 characters of its output). The tree is killed on timeout (exit 124,
 /// a `timed out after N s` line) and on Ctrl-C ([`Fault::Interrupted`]).
-pub fn run_shell(command: &str, cwd: &Path, timeout: u64, exe: &Path) -> Result<(i32, String), Fault> {
+pub fn run_shell(command: &str, cwd: &Path, source: &Path, timeout: u64, exe: &Path) -> Result<(i32, String), Fault> {
     let n = TEMP.fetch_add(1, Ordering::SeqCst);
-    let path: PathBuf = std::env::temp_dir().join(format!("literarthur-done-{}-{n}.out", std::process::id()));
+    let path: PathBuf = std::env::temp_dir().join(format!("merlit-done-{}-{n}.out", std::process::id()));
     let result = (|| {
         let out = std::fs::File::create(&path).map_err(|e| (126, format!("could not start: {e}")))?;
         let err = out.try_clone().map_err(|e| (126, format!("could not start: {e}")))?;
         let mut cmd = shell(command);
         cmd.current_dir(cwd).stdin(Stdio::null()).stdout(out).stderr(err);
-        worktree_env(&mut cmd, exe);
+        batch_env(&mut cmd, exe, cwd, source);
         own_group(&mut cmd);
         cmd.spawn().map_err(|e| (126, format!("could not start: {e}")))
     })();

@@ -1,8 +1,8 @@
 //! The Figures tab of the paper view: a paper's Figure list with how far each Figure has come, and
-//! the three buttons that act on it. The work is `literarthur_cli::figures` (the commands'
+//! the three buttons that act on it. The work is `merlit_cli::figures` (the commands'
 //! own code): `open` (prepare the Working project and start digiplot), `import` (method manual,
 //! by the user) and `verify` (Mark verified). Each button writes through the write lock and
-//! leaves the files uncommitted, as every Dashboard write does; Publish commits them.
+//! leaves the files uncommitted, as every Dashboard write does.
 //!
 //! The three buttons are the user's: the agent gate (`link.rs`) closes their routes, and Mark
 //! verified in particular has no Confirm request, because the user's own comparison of the Overlay
@@ -17,8 +17,8 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use literarthur_cli::figures as cli;
-use literarthur_core::figures::{Digitisation, FigureList};
+use merlit_cli::figures as cli;
+use merlit_core::figures::{Digitisation, FigureList};
 use serde::Deserialize;
 
 use crate::dto::{self, DigitisationView, FigurePart, FigureStatus, FigureView, FiguresView};
@@ -35,13 +35,13 @@ pub const LAUNCH: Launch = test_launch;
 
 #[cfg(not(test))]
 fn start(exe: &Path, args: &[&std::ffi::OsStr]) -> std::io::Result<()> {
-    literarthur_cli::spawn::gui(exe, args)
+    merlit_cli::spawn::gui(exe, args)
 }
 
 /// The file the tests' launcher appends to.
 #[cfg(test)]
 pub fn test_launch_log() -> std::path::PathBuf {
-    std::env::temp_dir().join(format!("literarthur-test-launch-{}.txt", std::process::id()))
+    std::env::temp_dir().join(format!("merlit-test-launch-{}.txt", std::process::id()))
 }
 
 #[cfg(test)]
@@ -61,7 +61,7 @@ fn status(block: Option<&Digitisation>, ready: bool) -> FigureStatus {
     }
 }
 
-fn axis(a: &literarthur_core::figures::Axis) -> String {
+fn axis(a: &merlit_core::figures::Axis) -> String {
     if a.unit.is_empty() {
         a.quantity.clone()
     } else {
@@ -118,7 +118,7 @@ fn refused(message: String) -> Response {
 /// `folder` as a paper folder name (never a path), or the 404.
 #[allow(clippy::result_large_err)] // the error is an axum response, returned as is
 fn paper(st: &AppState, folder: &str) -> Result<(), Response> {
-    if literarthur_core::issues::safe_name(folder) && st.root.join("papers").join(folder).join("card.md").is_file() {
+    if merlit_core::issues::safe_name(folder) && st.root.join("papers").join(folder).join("card.md").is_file() {
         Ok(())
     } else {
         Err(error(StatusCode::NOT_FOUND, "no such paper"))
@@ -243,7 +243,7 @@ mod tests {
                 }
             }
         }
-        let root = std::env::temp_dir().join(format!("literarthur-dashfig-{name}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("merlit-dashfig-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         copy(&Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("tests").join("fixture"), &root);
         let paper = root.join("papers").join(FOLDER);
@@ -251,13 +251,13 @@ mod tests {
         for id in ["img-0.jpeg", "img-1.jpeg"] {
             std::fs::write(paper.join("assets").join(id), hayro::vello_cpu::Pixmap::new(120, 80).into_png().unwrap()).unwrap();
         }
-        cli::prepare(&root, crate::TEST_MACHINE, KEY, &[]).unwrap();
+        cli::prepare(&root, KEY, &[]).unwrap();
         root
     }
 
     /// Calibrate Figure `slug` of the Working project and trace three points, as the window would.
     fn digitise(root: &Path, slug: &str) {
-        let (mut file, mut p) = ProjectFile::open(&root.join(cli::WORKING_DIR).join(format!("{FOLDER}.digiplot"))).unwrap();
+        let (mut file, mut p) = ProjectFile::open(&cli::working_dir(&root).join(format!("{FOLDER}.digiplot"))).unwrap();
         let f = p.figures.iter_mut().find(|f| f.slug == slug).unwrap();
         for (slot, px, py, value) in [(X1, 10.0, 70.0, 0.0), (X2, 110.0, 70.0, 10.0), (Y1, 10.0, 70.0, 0.0), (Y2, 10.0, 10.0, 6.0)] {
             f.calibration.set_point(slot, CalibrationPoint { px, py, value }).unwrap();
@@ -278,7 +278,7 @@ mod tests {
             req = req.header("content-type", "application/json");
         }
         let req = req.body(body.map_or_else(Body::empty, |b| Body::from(b.to_string()))).unwrap();
-        let res = crate::app_with(root.to_path_buf(), None).oneshot(req).await.unwrap();
+        let res = crate::app_with(root.to_path_buf()).oneshot(req).await.unwrap();
         (res.status(), res.into_body().collect().await.unwrap().to_bytes().to_vec())
     }
 
@@ -298,7 +298,7 @@ mod tests {
 
     #[test]
     fn a_part_is_tagged_ready_digitised_or_verified() {
-        let mut list = literarthur_core::figures::load(LIST, Some(KEY)).unwrap();
+        let mut list = merlit_core::figures::load(LIST, Some(KEY)).unwrap();
         let ready: BTreeSet<String> = ["img-0-b".to_string()].into();
         let v = view(Some(&list), &ready);
         let states = |v: &FiguresView| v.figures.iter().flat_map(|f| f.parts.iter().map(|p| (p.panel.clone(), p.status, p.ready))).collect::<Vec<_>>();
@@ -308,7 +308,7 @@ mod tests {
         );
         assert_eq!(v.screened.as_deref(), Some("2026-12-10"));
         // a stored block makes a part digitised, a verified one verified, ready or not
-        let block = literarthur_core::figures::Digitisation {
+        let block = merlit_core::figures::Digitisation {
             panel: Some("a".into()),
             export: "fig-1-a.json".into(),
             overlay: "fig-1-a.overlay.png".into(),
@@ -318,8 +318,8 @@ mod tests {
             by: "user".into(),
             tool: "digiplot 1.0.0".into(),
             date: "2026-12-11".into(),
-            x: literarthur_core::figures::Axis { quantity: "dose".into(), unit: "Gy".into() },
-            y: literarthur_core::figures::Axis { quantity: "g".into(), unit: String::new() },
+            x: merlit_core::figures::Axis { quantity: "dose".into(), unit: "Gy".into() },
+            y: merlit_core::figures::Axis { quantity: "g".into(), unit: String::new() },
             conditions: Vec::new(),
             note: None,
             records: Vec::new(),
@@ -379,7 +379,7 @@ mod tests {
         let (st, v) = json_of(&root, "POST", &url("figures/import"), Some(body.clone())).await;
         assert_eq!(st, StatusCode::OK, "{v}");
         assert!(v["message"].as_str().unwrap().contains("imported img-0-a as digitised/fig-1-a.json"), "{v}");
-        let list = literarthur_cli::figures::read_list(&root, KEY).unwrap().unwrap();
+        let list = merlit_cli::figures::read_list(&root, KEY).unwrap().unwrap();
         let block = &list.figures[0].digitised[0];
         assert_eq!((block.method.as_str(), block.by.as_str(), block.verified.clone()), ("manual", "user", None));
         let (records, _) = texts(&root);
@@ -405,7 +405,7 @@ mod tests {
         assert!(figures.contains(&format!("verified: {{date: {today}}}")), "{figures}");
         let (_, v) = json_of(&root, "GET", &url("figures"), None).await;
         assert_eq!(v["figures"][0]["parts"][0]["status"], "verified");
-        let errors = literarthur_cli::check::check(&root).errors;
+        let errors = merlit_cli::check::check(&root).errors;
         assert!(errors.is_empty(), "{}", serde_json::to_string(&errors).unwrap());
         // a second click is refused and writes nothing
         let before = texts(&root);

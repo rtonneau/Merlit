@@ -1,4 +1,4 @@
-//! The network side of `literarthur crossref` and `literarthur openalex`: one blocking HTTPS GET
+//! The network side of `merlit crossref` and `merlit openalex`: one blocking HTTPS GET
 //! (reqwest with rustls), behind a `Transport` so that tests answer from memory, and a `Clock` so
 //! that tests decide how time passes. No other module of the CLI reaches the network, and the core
 //! never does.

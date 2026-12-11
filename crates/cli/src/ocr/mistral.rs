@@ -1,23 +1,23 @@
-//! The Mistral API as `literarthur ocr` uses it (the calls the former mistral-ocr.py made through
+//! The Mistral API as `merlit ocr` uses it (the calls the former mistral-ocr.py made through
 //! the `mistralai` SDK): check the key (`GET /v1/models`, free), upload the PDF (`POST /v1/files`,
 //! purpose `ocr`), run the OCR on the upload (`POST /v1/ocr`), delete the upload
 //! (`DELETE /v1/files/<id>`). Behind the [`Mistral`] trait, so that tests answer from memory.
 //!
 //! A failed call is reported from its HTTP status alone, never its body (which may hold
 //! credentials or document details), and no message holds the key. A debug build (the tests'
-//! binary) asks the API root named by `LITERARTHUR_MISTRAL_API` instead of Mistral's.
+//! binary) asks the API root named by `MERLIT_MISTRAL_API` instead of Mistral's.
 
 use std::time::Duration;
 
-use literarthur_core::pytext::{int_of_digits, is_word, py_regex};
+use merlit_core::pytext::{int_of_digits, is_word, py_regex};
 
 use crate::net;
 use crate::pyjson::Value;
 
 pub const API_ROOT: &str = "https://api.mistral.ai";
 /// Debug builds only: another API root (the integration tests' mock server).
-pub const API_ENV: &str = "LITERARTHUR_MISTRAL_API";
-pub const USER_AGENT: &str = "LiterArthur/0.1";
+pub const API_ENV: &str = "MERLIT_MISTRAL_API";
+pub const USER_AGENT: &str = "Merlit/0.1";
 /// The whole of a short call (key check, delete): the SDK's 300 s. reqwest's blocking client has
 /// only a total deadline, not httpx's per-operation one, hence the longer [`TRANSFER_TIMEOUT`].
 pub const TIMEOUT: Duration = Duration::from_secs(300);
@@ -141,7 +141,7 @@ pub fn upload_body(boundary: &str, name: &str, data: &[u8]) -> Vec<u8> {
 
 impl Mistral for Https {
     fn upload(&mut self, name: &str, data: &[u8]) -> Result<String, ApiError> {
-        let boundary = format!("literarthur-{:x}", chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0));
+        let boundary = format!("merlit-{:x}", chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0));
         let request = self
             .client
             .post(format!("{}/v1/files", self.root))

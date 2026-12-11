@@ -1874,103 +1874,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
 
 [[package]]
-name = "literarthur-cli"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "clap",
- "digiplot-core",
- "flate2",
- "hayro",
- "keyring",
- "libc",
- "literarthur-core",
- "literarthur-semantic",
- "regex",
- "reqwest",
- "rpassword",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "toml",
- "tsify",
- "unicode-normalization",
- "wasm-bindgen",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "literarthur-core"
-version = "0.1.0"
-dependencies = [
- "regex",
- "serde",
- "serde_json",
- "toml",
- "tsify",
- "unicode-normalization",
- "wasm-bindgen",
-]
-
-[[package]]
-name = "literarthur-dashboard"
-version = "0.1.0"
-dependencies = [
- "axum",
- "chrono",
- "clap",
- "digiplot-core",
- "futures-core",
- "hayro",
- "http-body-util",
- "literarthur-cli",
- "literarthur-core",
- "literarthur-semantic",
- "mime_guess",
- "notify",
- "rust-embed",
- "serde",
- "serde_json",
- "tokio",
- "tokio-util",
- "toml",
- "tower",
- "trash",
- "tsify",
- "wasm-bindgen",
-]
-
-[[package]]
-name = "literarthur-semantic"
-version = "0.1.0"
-dependencies = [
- "candle-core",
- "candle-nn",
- "candle-transformers",
- "hf-hub",
- "literarthur-core",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "tokenizers 0.22.2",
- "tsify",
- "wasm-bindgen",
-]
-
-[[package]]
-name = "literarthur-wasm"
-version = "0.1.0"
-dependencies = [
- "literarthur-core",
- "serde",
- "serde_json",
- "tsify",
- "wasm-bindgen",
-]
-
-[[package]]
 name = "lock_api"
 version = "0.4.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2027,6 +1930,92 @@ checksum = "6b0ca1155a9ecc25aa12e8313a119f32edf0255fea2f44839c4ac0a12b2ac157"
 dependencies = [
  "libc",
  "stable_deref_trait",
+]
+
+[[package]]
+name = "merlit-cli"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "clap",
+ "digiplot-core",
+ "flate2",
+ "hayro",
+ "keyring",
+ "libc",
+ "merlit-core",
+ "merlit-semantic",
+ "regex",
+ "reqwest",
+ "rpassword",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "toml",
+ "tsify",
+ "unicode-normalization",
+ "wasm-bindgen",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "merlit-core"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde",
+ "serde_json",
+ "toml",
+ "tsify",
+ "unicode-normalization",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "merlit-dashboard"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "clap",
+ "digiplot-core",
+ "futures-core",
+ "hayro",
+ "http-body-util",
+ "merlit-cli",
+ "merlit-core",
+ "merlit-semantic",
+ "mime_guess",
+ "notify",
+ "rust-embed",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "tower",
+ "trash",
+ "tsify",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "merlit-semantic"
+version = "0.1.0"
+dependencies = [
+ "candle-core",
+ "candle-nn",
+ "candle-transformers",
+ "hf-hub",
+ "merlit-core",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokenizers 0.22.2",
+ "tsify",
+ "wasm-bindgen",
 ]
 
 [[package]]

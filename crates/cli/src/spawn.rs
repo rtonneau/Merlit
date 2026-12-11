@@ -1,5 +1,5 @@
 //! Start a desktop program detached from this process (it outlives it), with no output kept.
-//! The Dashboard server and `literarthur figures open` share it.
+//! The Dashboard server and `merlit figures open` share it.
 
 use std::ffi::OsStr;
 use std::path::Path;

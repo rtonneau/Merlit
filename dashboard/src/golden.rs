@@ -1,22 +1,17 @@
-//! Golden JSON of the read endpoints, shared with the offline wasm core.
+//! Golden JSON of the read endpoints.
 //!
-//! The mobile dashboard (the wasm core, `crates/wasm`) answers the same read requests from a
-//! snapshot of the base. This test asks the real router for each case below on
-//! `tests/fixture` plus `web/test/fixture-extra` (files the fixture does not hold: math,
-//! unicode, broken cards, more issues, citations, tags.toml, authors.toml and library.bib,
-//! which replace the fixture's) and compares the response with
-//! `web/test/golden/<case>.json`; `web/test/core.test.ts` checks the same files against
-//! the wasm core (`crates/wasm`), and `web/test/api.test.ts` through the service. A difference fails
-//! this test: either the server changed (regenerate and review the diff, and the Core crate answers
-//! the new way in the wasm tests too) or the golden file was edited.
+//! This test asks the real router for each case below on `tests/fixture` plus
+//! `web/test/fixture-extra` (files the fixture does not hold: math, unicode, broken cards, more
+//! issues, citations, tags.toml, authors.toml and library.bib, which replace the fixture's) and
+//! compares the response with `web/test/golden/<case>.json`. A difference fails this test: either
+//! the server changed (regenerate and review the diff) or the golden file was edited.
 //!
 //! The server answers these reads through the Core crate (`crates/core`) on a `DiskSource`;
 //! `source.rs` checks that the core answers the same from an in-memory copy of this corpus.
 //!
 //! Regenerate with `GOLDEN_UPDATE=1 cargo test golden`.
 //!
-//! The test depends on neither the machine settings nor the PDF store: the router gets no
-//! `pdf_store` and these endpoints never read it.
+//! The test depends on neither the machine settings nor any PDF: these endpoints never read them.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -191,7 +186,7 @@ pub(crate) fn corpus() -> PathBuf {
 }
 
 async fn respond(root: &Path, uri: &str) -> Value {
-    let res = app_with(root.to_path_buf(), None)
+    let res = app_with(root.to_path_buf())
         .oneshot(Request::get(uri).body(Body::empty()).unwrap())
         .await
         .unwrap();
@@ -256,8 +251,7 @@ fn clip(v: &Value) -> String {
     v.to_string().chars().take(600).collect()
 }
 
-/// The cases must keep covering what the wasm core has to match (a stale case list would
-/// let both sides pass while testing nothing).
+/// The cases must keep covering hits, misses and errors (a stale case list would test nothing).
 #[tokio::test]
 async fn the_cases_cover_hits_misses_and_errors() {
     let root = corpus();

@@ -1,5 +1,5 @@
 {
-  "name": "literarthur-dashboard-web",
+  "name": "merlit-dashboard-web",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -10,9 +10,6 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "build:wasm": "jiti scripts/build-wasm.ts",
-    "build:mobile": "npm run build:wasm && vite build -c vite.mobile.config.ts",
-    "preview:mobile": "vite preview -c vite.mobile.config.ts --port 4174",
     "test": "vitest run",
     "typecheck": "tsc --noEmit && svelte-check --tsconfig ./tsconfig.json",
     "lint": "eslint .",

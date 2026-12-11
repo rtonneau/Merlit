@@ -1,13 +1,14 @@
 [package]
-name = "literarthur-dashboard"
+name = "merlit-dashboard"
 version = "0.1.0"
 edition = "2021"
-description = "Local dashboard for the LiterArthur knowledge base"
+description = "Local dashboard for the Merlit knowledge base"
+license = "MIT"
 
 [dependencies]
-literarthur-core = { path = "../crates/core" }
-literarthur-cli = { path = "../crates/cli" }
-literarthur-semantic = { path = "../crates/semantic" }
+merlit-core = { path = "../crates/core" }
+merlit-cli = { path = "../crates/cli" }
+merlit-semantic = { path = "../crates/semantic" }
 axum = { version = "0.8", features = ["multipart"] }
 clap = { version = "4", features = ["derive"] }
 rust-embed = "8"
@@ -28,9 +29,9 @@ tower = { version = "0.5", features = ["util"] }
 # Generated TypeScript types (src/dto.rs, test `generated_api_types_are_current`): the DTO derives
 # are `cfg_attr(test, ...)`, so the shipped binary carries none of it. The core's `ts` feature
 # adds the derive to the core's DTOs for the test build only.
-literarthur-core = { path = "../crates/core", features = ["ts"] }
-literarthur-cli = { path = "../crates/cli", features = ["ts"] }
-literarthur-semantic = { path = "../crates/semantic", features = ["ts", "fake"] }
+merlit-core = { path = "../crates/core", features = ["ts"] }
+merlit-cli = { path = "../crates/cli", features = ["ts"] }
+merlit-semantic = { path = "../crates/semantic", features = ["ts", "fake"] }
 tsify = "0.5.8"
 # The Figures tab tests calibrate a Working project the way the digiplot window saves it (the CLI
 # crate's own dependency, same tag), and make its PNG fixtures with hayro (both already in the CLI crate).

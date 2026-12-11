@@ -9,7 +9,6 @@ mod ingest;
 mod issues;
 mod link;
 mod papers;
-mod publish;
 mod search;
 mod semantic;
 mod settings;
@@ -40,32 +39,32 @@ use source::DiskSource;
 struct Assets;
 
 #[derive(Parser)]
-#[command(about = "Local dashboard for the LiterArthur knowledge base")]
+#[command(about = "Local dashboard for the Merlit knowledge base")]
 struct Args {
     /// Port to listen on (127.0.0.1 only).
     #[arg(long, default_value_t = 7878)]
     port: u16,
-    /// Repository root (default: current directory).
-    #[arg(long)]
-    root: Option<PathBuf>,
-    /// Command Start runs from the repository root, split on white space; `--ocr-cap N --date D`
+    /// The Data root (default: MERLIT_DATA, else data_root of the User config).
+    #[arg(long, alias = "root")]
+    data: Option<PathBuf>,
+    /// Command Start runs from the Data root, split on white space; `--ocr-cap N --date D`
     /// is appended. Default: the CLI's launcher.
-    #[arg(long, default_value = "literarthur tasks run")]
+    #[arg(long, default_value = "merlit tasks run")]
     launcher: String,
-    /// Command "Add papers" runs from the repository root, split on white space; `run <status>
-    /// --budget B` is appended. Default: the CLI's ingest launcher (`literarthur ingest`).
-    #[arg(long, default_value = "literarthur ingest")]
+    /// Command "Add papers" runs from the Data root, split on white space; `run <status>
+    /// --budget B` is appended. Default: the CLI's ingest launcher (`merlit ingest`).
+    #[arg(long, default_value = "merlit ingest")]
     ingest_launcher: String,
-    /// Command "Make task" and "Tasks from decided issues" run from the repository root, split on
+    /// Command "Make task" and "Tasks from decided issues" run from the Data root, split on
     /// white space; `--issue issues/<id>.md` or `--issues` is appended. Default: the CLI's generator.
-    #[arg(long, default_value = "literarthur tasks generate")]
+    #[arg(long, default_value = "merlit tasks generate")]
     generator: String,
 }
 
 /// The Ingest run launcher the tests' app uses (never started by them).
 #[cfg(test)]
 fn ingest_cli() -> tasks::Launcher {
-    tasks::Launcher { program: "literarthur".into(), args: vec!["ingest".into()] }
+    tasks::Launcher { program: "merlit".into(), args: vec!["ingest".into()] }
 }
 
 #[derive(Clone)]
@@ -77,13 +76,13 @@ struct AppState {
     search: Arc<search::SearchIndex>,
     /// The embedding model and the Vector cache of the semantic search (loaded by the first request).
     semantic: Arc<semantic::Semantic>,
-    /// What Start runs (`literarthur tasks run`; a stub in tests).
+    /// What Start runs (`merlit tasks run`; a stub in tests).
     launcher: Arc<tasks::Launcher>,
     /// The launcher this server started last: a second Start is refused while it is alive.
     batch: Arc<tasks::BatchSlot>,
-    /// What "Make task" runs (`literarthur tasks generate`; a stub in tests).
+    /// What "Make task" runs (`merlit tasks generate`; a stub in tests).
     generator: Arc<tasks::Launcher>,
-    /// What "Add papers" runs (`literarthur ingest`; `run <status> --budget B` is appended).
+    /// What "Add papers" runs (`merlit ingest`; `run <status> --budget B` is appended).
     ingest_launcher: Arc<tasks::Launcher>,
     /// The Ingest run launcher this server started last.
     ingest: Arc<tasks::BatchSlot>,
@@ -92,13 +91,13 @@ struct AppState {
     /// How a Loose PDF is removed: the OS Recycle Bin (a folder under the temp directory in tests).
     remover: ingest::Remover,
     /// The API keys (the OS keyring and the environment; a keyring file in tests).
-    keys: literarthur_cli::apikeys::Keys,
+    keys: merlit_cli::apikeys::Keys,
     /// The network of the Settings view's tests (canned answers in tests).
     net: settings::NetFactory,
 }
 
 fn error(status: StatusCode, msg: impl Into<String>) -> Response {
-    (status, dto::sorted(&literarthur_core::api::ApiError { error: msg.into() })).into_response()
+    (status, dto::sorted(&merlit_core::api::ApiError { error: msg.into() })).into_response()
 }
 
 /// Run `op` with the write lock held, in a blocking thread.
@@ -119,9 +118,9 @@ async fn health(State(st): State<AppState>) -> Json<Value> {
     dto::sorted(&dto::Health { root: st.root.display().to_string(), status: "ok".into() })
 }
 
-async fn list_papers(State(st): State<AppState>) -> Json<literarthur_core::papers::Library> {
+async fn list_papers(State(st): State<AppState>) -> Json<merlit_core::papers::Library> {
     let root = st.root.clone();
-    let lib = tokio::task::spawn_blocking(move || literarthur_core::papers::scan(&DiskSource::new(&root)))
+    let lib = tokio::task::spawn_blocking(move || merlit_core::papers::scan(&DiskSource::new(&root)))
         .await
         .unwrap_or_default();
     Json(lib)
@@ -209,9 +208,9 @@ async fn related_papers(
     }
 }
 
-async fn list_issues(State(st): State<AppState>) -> Json<literarthur_core::issues::IssueList> {
+async fn list_issues(State(st): State<AppState>) -> Json<merlit_core::issues::IssueList> {
     let root = st.root.clone();
-    let list = tokio::task::spawn_blocking(move || literarthur_core::issues::list(&DiskSource::new(&root)))
+    let list = tokio::task::spawn_blocking(move || merlit_core::issues::list(&DiskSource::new(&root)))
         .await
         .unwrap_or_default();
     Json(list)
@@ -222,15 +221,15 @@ async fn get_issue(State(st): State<AppState>, UrlPath(id): UrlPath<String>) -> 
     let root = st.root.clone();
     let found = tokio::task::spawn_blocking(move || {
         let src = DiskSource::new(&root);
-        literarthur_core::issues::get(&src, &id).map(|i| {
-            let ctx = literarthur_core::issues::context(&src, &i);
+        merlit_core::issues::get(&src, &id).map(|i| {
+            let ctx = merlit_core::issues::context(&src, &i);
             (i, ctx)
         })
     })
     .await
     .unwrap_or(None);
     match found {
-        Some((issue, context)) => dto::sorted(&literarthur_core::api::IssueDetail { context, issue }).into_response(),
+        Some((issue, context)) => dto::sorted(&merlit_core::api::IssueDetail { context, issue }).into_response(),
         None => error(StatusCode::NOT_FOUND, "no such issue"),
     }
 }
@@ -306,12 +305,12 @@ async fn generate_tasks(st: AppState, args: Vec<String>) -> Response {
     }
 }
 
-/// Make the task of one issue (`literarthur tasks generate --issue issues/<id>.md`).
+/// Make the task of one issue (`merlit tasks generate --issue issues/<id>.md`).
 async fn make_issue_task(State(st): State<AppState>, UrlPath(id): UrlPath<String>) -> Response {
     let root = st.root.clone();
     let known = {
         let id = id.clone();
-        tokio::task::spawn_blocking(move || literarthur_core::issues::exists(&DiskSource::new(&root), &id))
+        tokio::task::spawn_blocking(move || merlit_core::issues::exists(&DiskSource::new(&root), &id))
             .await
             .unwrap_or(false)
     };
@@ -321,7 +320,7 @@ async fn make_issue_task(State(st): State<AppState>, UrlPath(id): UrlPath<String
     generate_tasks(st, vec!["--issue".into(), format!("issues/{id}.md")]).await
 }
 
-/// Make the tasks of every decided issue (`literarthur tasks generate --issues`).
+/// Make the tasks of every decided issue (`merlit tasks generate --issues`).
 async fn make_issue_tasks(State(st): State<AppState>) -> Response {
     generate_tasks(st, vec!["--issues".into()]).await
 }
@@ -332,7 +331,7 @@ async fn list_tasks(State(st): State<AppState>) -> Json<Value> {
     let (list, selection) = tokio::task::spawn_blocking(move || (tasks::list(&root), tasks::selection(&root)))
         .await
         .unwrap_or_default();
-    dto::sorted(&dto::TaskListing { errors: list.errors, selection, tasks: list.tasks })
+    dto::sorted(&dto::TaskListing { errors: list.errors, lock: list.lock, selection, tasks: list.tasks })
 }
 
 #[derive(serde::Deserialize)]
@@ -357,52 +356,6 @@ async fn save_selection(State(st): State<AppState>, Json(body): Json<SelectionBo
         Ok(Err(tasks::SelectionError::Io(m))) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
-}
-
-/// An Ingest run or a Batch this server started is live: Publish waits for it.
-fn publish_busy(st: &AppState) -> bool {
-    ingest::is_live(&st.root, &st.ingest) || tasks::slot_alive(&st.batch)
-}
-
-/// What Publish would do: `{branch, files, ahead, busy}` (see `publish::pending`).
-async fn publish_status(State(st): State<AppState>) -> Response {
-    let busy = publish_busy(&st);
-    let root = st.root.clone();
-    match tokio::task::spawn_blocking(move || publish::pending(&root)).await {
-        Ok(Ok(p)) => {
-            dto::sorted(&dto::PublishStatus { ahead: p.ahead, branch: p.branch, busy, files: p.files }).into_response()
-        }
-        Ok(Err(publish::PublishError::Invalid(m) | publish::PublishError::Conflict(m))) => {
-            error(StatusCode::INTERNAL_SERVER_ERROR, m)
-        }
-        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-    }
-}
-
-pub(crate) const PUBLISH_BUSY: &str = "an Ingest run or a Batch is live; publish when it ends";
-
-/// The answer to a refused or failed Publish (or to its preview).
-fn publish_error(e: publish::PublishError) -> Response {
-    match e {
-        publish::PublishError::Invalid(m) => error(StatusCode::UNPROCESSABLE_ENTITY, m),
-        publish::PublishError::Conflict(m) => error(StatusCode::CONFLICT, m),
-    }
-}
-
-/// Publish (the write lock held: see `locked`).
-fn publish_locked(st: &AppState) -> Response {
-    if publish_busy(st) {
-        return error(StatusCode::CONFLICT, PUBLISH_BUSY);
-    }
-    match publish::publish(&st.root) {
-        Ok(p) => Json(p).into_response(),
-        Err(e) => publish_error(e),
-    }
-}
-
-/// Commit the base content and push it to origin/main (see `publish::publish`).
-async fn publish_now(State(st): State<AppState>) -> Response {
-    locked(st, publish_locked).await
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -437,6 +390,67 @@ fn start_error(e: tasks::StartError) -> Response {
 async fn start_tasks(State(st): State<AppState>, Json(body): Json<StartBody>) -> Response {
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     locked(st, move |st| start_tasks_locked(st, body.ocr_cap, &today)).await
+}
+
+/// The Change sets of every batch still to accept or reject.
+async fn batch_review(State(st): State<AppState>) -> Json<Value> {
+    let root = st.root.clone();
+    let review = tokio::task::spawn_blocking(move || tasks::review(&root)).await.unwrap_or_default();
+    dto::sorted(&review)
+}
+
+#[derive(serde::Deserialize)]
+struct ReviewFileParams {
+    date: String,
+    task: String,
+    path: String,
+}
+
+/// The answer to a refused or failed Batch review request.
+fn review_error(e: tasks::ReviewError) -> Response {
+    match e {
+        tasks::ReviewError::NotFound(m) => error(StatusCode::NOT_FOUND, m),
+        tasks::ReviewError::Invalid(m) => error(StatusCode::UNPROCESSABLE_ENTITY, m),
+        tasks::ReviewError::Conflict(m) => error(StatusCode::CONFLICT, m),
+        tasks::ReviewError::Io(m) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
+    }
+}
+
+/// One file of a Change set, its before and after as text (the view draws the diff).
+async fn batch_review_file(State(st): State<AppState>, axum::extract::Query(p): axum::extract::Query<ReviewFileParams>) -> Response {
+    let root = st.root.clone();
+    match tokio::task::spawn_blocking(move || tasks::review_diff(&root, &p.date, &p.task, &p.path)).await {
+        Ok(Ok(diff)) => dto::sorted(&diff).into_response(),
+        Ok(Err(e)) => review_error(e),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct SettleBody {
+    date: String,
+    /// The tasks to settle; all of the batch's when empty or absent.
+    #[serde(default)]
+    tasks: Vec<String>,
+}
+
+/// Accept or reject Change sets (the write lock held: see `locked`). A running batch does not stop
+/// it: the batch writes no Data root, and the before-hash check protects a later accept.
+fn settle_locked(st: &AppState, accept: bool, body: &SettleBody) -> Response {
+    match tasks::settle(&st.root, accept, &body.date, &body.tasks) {
+        Ok(message) => dto::sorted(&dto::ReviewSettled { message }).into_response(),
+        Err(e) => review_error(e),
+    }
+}
+
+/// Copy Change sets into the Data root (`merlit tasks accept`).
+async fn accept_review(State(st): State<AppState>, Json(body): Json<SettleBody>) -> Response {
+    locked(st, move |st| settle_locked(st, true, &body)).await
+}
+
+/// Drop Change sets (`merlit tasks reject`).
+async fn reject_review(State(st): State<AppState>, Json(body): Json<SettleBody>) -> Response {
+    locked(st, move |st| settle_locked(st, false, &body)).await
 }
 
 fn ingest_error(e: ingest::IngestError) -> Response {
@@ -477,8 +491,7 @@ async fn ingest_scan(
                 }],
             })
         };
-        let store = settings::load(&st.root, &st.machine).ok().and_then(|s| s.pdf_store());
-        (ingest::scan(&st.root, store.as_deref()), expired)
+        (ingest::scan(&st.root), expired)
     })
     .await;
     match res {
@@ -650,8 +663,8 @@ async fn save_paper_meta(
 /// The Author entries of the base, each with its full name, paper count and papers.
 async fn list_authors(State(st): State<AppState>) -> Response {
     let root = st.root.clone();
-    match tokio::task::spawn_blocking(move || literarthur_core::authors::list(&DiskSource::new(&root))).await {
-        Ok(authors) => dto::sorted(&literarthur_core::api::AuthorList { authors }).into_response(),
+    match tokio::task::spawn_blocking(move || merlit_core::authors::list(&DiskSource::new(&root))).await {
+        Ok(authors) => dto::sorted(&merlit_core::api::AuthorList { authors }).into_response(),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
@@ -707,7 +720,7 @@ async fn author_write(
     locked(st, move |st| author_locked(st, op)).await
 }
 
-/// The rebuild of an edit: `literarthur build` in-process (a stand-in in some tests).
+/// The rebuild of an edit: `merlit build` in-process (a stand-in in some tests).
 fn builder_of(st: &AppState) -> cardmeta::Builder {
     cardmeta::builder_for(&st.root)
 }
@@ -737,7 +750,7 @@ struct FetchBody {
     author: Option<String>,
 }
 
-/// The proposals of `literarthur authors fetch --json` (OpenAlex and Crossref; writes nothing),
+/// The proposals of `merlit authors fetch --json` (OpenAlex and Crossref; writes nothing),
 /// computed in-process with the server's keys and network.
 async fn fetch_authors(State(st): State<AppState>, body: axum::body::Bytes) -> Response {
     let body: FetchBody = if body.iter().all(u8::is_ascii_whitespace) {
@@ -754,15 +767,15 @@ async fn fetch_authors(State(st): State<AppState>, body: axum::body::Bytes) -> R
         let ctx = crossref_context(&st);
         let (openalex_key, _) = st.keys.lookup("openalex").unwrap_or_default();
         let mut client = ctx.client(Box::new(|_| {}));
-        let mut services = literarthur_cli::authors::Services {
+        let mut services = merlit_cli::authors::Services {
             openalex: ctx.transport.as_ref(),
-            openalex_root: literarthur_cli::openalex::API_ROOT,
+            openalex_root: merlit_cli::openalex::API_ROOT,
             openalex_key: &openalex_key,
             crossref: &mut client,
         };
-        literarthur_cli::authors::fetch_details(&st.root, author.as_deref(), &mut services)
+        merlit_cli::authors::fetch_details(&st.root, author.as_deref(), &mut services)
             .map(|r| r.to_value().to_serde())
-            .map_err(|e| format!("literarthur authors fetch failed: ERROR {e}"))
+            .map_err(|e| format!("merlit authors fetch failed: ERROR {e}"))
     })
     .await;
     match res {
@@ -785,17 +798,17 @@ async fn accept_authors(State(st): State<AppState>, Json(body): Json<AcceptBody>
     link::noted(res, note)
 }
 
-// ---- API keys (ADR 0005): kept by `literarthur_cli::apikeys` in the OS keyring, never sent back ----
+// ---- API keys (ADR 0005): kept by `merlit_cli::apikeys` in the OS keyring, never sent back ----
 
-/// The keys `literarthur apikeys` knows; any other name is a 404.
-const API_KEYS: [&str; 2] = [literarthur_cli::apikeys::KEYS[0].name, literarthur_cli::apikeys::KEYS[1].name];
+/// The keys `merlit apikeys` knows; any other name is a 404.
+const API_KEYS: [&str; 2] = [merlit_cli::apikeys::KEYS[0].name, merlit_cli::apikeys::KEYS[1].name];
 
 /// Run `op` (keyring and network calls) in a blocking thread and answer its JSON; an error text
 /// never holds `secret`.
 async fn external_json(
     st: AppState,
     secret: Option<String>,
-    op: impl FnOnce(&AppState) -> Result<literarthur_cli::pyjson::Value, String> + Send + 'static,
+    op: impl FnOnce(&AppState) -> Result<merlit_cli::pyjson::Value, String> + Send + 'static,
 ) -> Response {
     let res = tokio::task::spawn_blocking(move || op(&st)).await;
     let redact = |m: String| match secret.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -849,23 +862,23 @@ async fn clear_key(State(st): State<AppState>, UrlPath(name): UrlPath<String>) -
     .await
 }
 
-// ---- Crossref (`literarthur_cli::crossref` owns the pool rule; ADR 0005, ADR 0006) ----
+// ---- Crossref (`merlit_cli::crossref` owns the pool rule; ADR 0005, ADR 0006) ----
 
 /// The Crossref context of this app: its root, the settings file it edits, its keys and network.
-fn crossref_context(st: &AppState) -> literarthur_cli::crossref::Context {
-    literarthur_cli::crossref::Context {
+fn crossref_context(st: &AppState) -> merlit_cli::crossref::Context {
+    merlit_cli::crossref::Context {
         root: st.root.as_ref().clone(),
         machine: st.machine.to_string(),
         keys: st.keys.clone(),
         transport: (st.net)(),
-        clock: Arc::new(literarthur_cli::net::SystemClock::default()),
-        api_root: literarthur_cli::crossref::API_ROOT.into(),
+        clock: Arc::new(merlit_cli::net::SystemClock::default()),
+        api_root: merlit_cli::crossref::API_ROOT.into(),
         cache: true,
     }
 }
 
 /// The Crossref status: `{mode, label, mailto, mailto_source, mailto_env, key_set, key_source,
-/// key_env, warnings}` (`literarthur crossref status --json`; never the key).
+/// key_env, warnings}` (`merlit crossref status --json`; never the key).
 async fn crossref_status_json(st: AppState) -> Response {
     external_json(st, None, |st| Ok(crossref_context(st).access(&mut |_| {}).status())).await
 }
@@ -905,17 +918,17 @@ async fn set_crossref_mailto(State(st): State<AppState>, Json(body): Json<Mailto
 }
 
 /// One uncached request to Crossref: the pool it answers from (`x-api-pool`) against the expected one
-/// (`literarthur crossref test --json`).
+/// (`merlit crossref test --json`).
 async fn crossref_test(State(st): State<AppState>) -> Response {
     external_json(st, None, |st| Ok(crossref_context(st).client(Box::new(|_| {})).test())).await
 }
 
 /// One uncached request to OpenAlex: whether the API key is set and accepted, with its daily budget
-/// (`literarthur openalex test --json`; never the key).
+/// (`merlit openalex test --json`; never the key).
 async fn openalex_test(State(st): State<AppState>) -> Response {
     external_json(st, None, |st| {
         let (key, source) = st.keys.lookup("openalex")?;
-        Ok(literarthur_cli::openalex::test(&key, source, (st.net)().as_ref(), literarthur_cli::openalex::API_ROOT))
+        Ok(merlit_cli::openalex::test(&key, source, (st.net)().as_ref(), merlit_cli::openalex::API_ROOT))
     })
     .await
 }
@@ -923,8 +936,8 @@ async fn openalex_test(State(st): State<AppState>) -> Response {
 /// The tag list with, for each tag, its description and the cards that use it.
 async fn list_tags(State(st): State<AppState>) -> Response {
     let root = st.root.clone();
-    match tokio::task::spawn_blocking(move || literarthur_core::tags::list(&DiskSource::new(&root))).await {
-        Ok(tags) => dto::sorted(&literarthur_core::api::TagList { tags }).into_response(),
+    match tokio::task::spawn_blocking(move || merlit_core::tags::list(&DiskSource::new(&root))).await {
+        Ok(tags) => dto::sorted(&merlit_core::api::TagList { tags }).into_response(),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
@@ -1007,7 +1020,7 @@ async fn remove_tag(State(st): State<AppState>, UrlPath(name): UrlPath<String>) 
 /// One paper: card, text files and their page markers.
 async fn get_paper(State(st): State<AppState>, UrlPath(folder): UrlPath<String>) -> Response {
     let root = st.root.clone();
-    match tokio::task::spawn_blocking(move || literarthur_core::papers::detail(&DiskSource::new(&root), &folder)).await {
+    match tokio::task::spawn_blocking(move || merlit_core::papers::detail(&DiskSource::new(&root), &folder)).await {
         Ok(Some(Ok(d))) => Json(d).into_response(),
         Ok(Some(Err(e))) => error(StatusCode::UNPROCESSABLE_ENTITY, format!("cannot read the card: {e}")),
         Ok(None) => error(StatusCode::NOT_FOUND, "no such paper"),
@@ -1029,9 +1042,9 @@ async fn get_paper_page(
     axum::extract::Query(p): axum::extract::Query<PageParams>,
 ) -> Response {
     let root = st.root.clone();
-    let page = move || literarthur_core::papers::page(&DiskSource::new(&root), &folder, p.si, p.page);
+    let page = move || merlit_core::papers::page(&DiskSource::new(&root), &folder, p.si, p.page);
     match tokio::task::spawn_blocking(page).await {
-        Ok(Some(text)) => dto::sorted(&literarthur_core::api::PageText { page: p.page, si: p.si, text }).into_response(),
+        Ok(Some(text)) => dto::sorted(&merlit_core::api::PageText { page: p.page, si: p.si, text }).into_response(),
         Ok(None) => error(StatusCode::NOT_FOUND, format!("no text for page {}", p.page)),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
@@ -1045,8 +1058,8 @@ async fn get_paper_text(
 ) -> Response {
     let root = st.root.clone();
     let si = q.si;
-    match tokio::task::spawn_blocking(move || literarthur_core::papers::full_text(&DiskSource::new(&root), &folder, si)).await {
-        Ok(Some((file, text))) => dto::sorted(&literarthur_core::api::FullText { file, si, text }).into_response(),
+    match tokio::task::spawn_blocking(move || merlit_core::papers::full_text(&DiskSource::new(&root), &folder, si)).await {
+        Ok(Some((file, text))) => dto::sorted(&merlit_core::api::FullText { file, si, text }).into_response(),
         Ok(None) => error(StatusCode::NOT_FOUND, "no such text"),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
@@ -1069,19 +1082,10 @@ async fn get_paper_asset(
     }
 }
 
-/// The PDF path of a paper in the PDF store, or the error response.
+/// The PDF path of a paper in its `not_to_use/` folder, or the error response.
 #[allow(clippy::result_large_err)] // the error is an axum response, returned as is
 fn store_pdf(st: &AppState, folder: &str, si: bool) -> Result<PathBuf, Response> {
-    let pdf_root = settings::load(&st.root, &st.machine)
-        .map_err(|e| error(StatusCode::SERVICE_UNAVAILABLE, e))?
-        .pdf_store()
-        .ok_or_else(|| {
-            error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "pdf_store is not set: set the PDF store folder in Settings (gear icon)",
-            )
-        })?;
-    issues::pdf_path_of(&st.root, &pdf_root, folder, si)
+    issues::pdf_path_of(&st.root, folder, si)
         .map_err(|(code, msg)| error(StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_REQUEST), msg))
 }
 
@@ -1204,7 +1208,7 @@ async fn open_in_pdfcraft(
     open_with(st, folder, Some(Json(OpenParam { si, viewer: Some(settings::PDFCRAFT.into()) }))).await
 }
 
-/// Stream a paper's PDF from the PDF store (`?si=true`: its supplement).
+/// Stream a paper's PDF from its `not_to_use/` folder (`?si=true`: its supplement).
 async fn get_pdf(
     State(st): State<AppState>,
     UrlPath(folder): UrlPath<String>,
@@ -1259,6 +1263,9 @@ async fn get_settings(State(st): State<AppState>) -> Response {
 
 fn settings_view(st: &AppState, s: &settings::Settings) -> dto::SettingsView {
     dto::SettingsView {
+        config_data_root: merlit_cli::dataroot::config_data_root().ok().flatten().map(|p| p.display().to_string()),
+        config_file: merlit_cli::dataroot::config_path().map(|p| p.display().to_string()).unwrap_or_default(),
+        data_root: st.root.display().to_string(),
         default_pdfcraft: settings::DEFAULT_PDFCRAFT.into(),
         error: None,
         file: format!("{}/{}/{}", settings::ENV_DIR, st.machine, settings::FILE_NAME),
@@ -1293,6 +1300,33 @@ async fn save_settings(State(st): State<AppState>, Json(body): Json<settings::Se
     }
 }
 
+#[derive(serde::Deserialize)]
+struct DataRootBody {
+    path: String,
+}
+
+/// Name the Data root in the User config, as `merlit settings set-data` does; refused (422) when
+/// it is not a folder. It applies when the Dashboard restarts (this server keeps its own root).
+async fn save_data_root(State(st): State<AppState>, Json(body): Json<DataRootBody>) -> Response {
+    let path = PathBuf::from(body.path.trim());
+    let settings_now = || settings::load(&st.root, &st.machine).map(|s| settings_view(&st, &s));
+    if !path.is_dir() {
+        let mut v = match settings_now() {
+            Ok(v) => v,
+            Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e),
+        };
+        let msg = format!("{} is not a folder", path.display());
+        v.problems.insert("data_root".into(), msg.clone());
+        v.error = Some(msg);
+        return (StatusCode::UNPROCESSABLE_ENTITY, dto::sorted(&v)).into_response();
+    }
+    let _guard = st.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+    match merlit_cli::dataroot::set_data_root(&path).and_then(|_| settings_now()) {
+        Ok(v) => dto::sorted(&v).into_response(),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
 /// Machine name the tests' app uses for its settings file.
 #[cfg(test)]
 const TEST_MACHINE: &str = "TEST-MACHINE";
@@ -1304,33 +1338,27 @@ const TEST_PORT: u16 = 7878;
 /// The app with its own search index of `root` (no file watcher; `main` adds one).
 #[cfg(test)]
 fn app(root: PathBuf) -> Router {
-    app_with(root, None)
+    app_with(root)
 }
 
 #[cfg(test)]
-fn app_with(root: PathBuf, pdf_root: Option<PathBuf>) -> Router {
-    app_with_launcher(root, pdf_root, tasks::Launcher::default_cli())
+fn app_with(root: PathBuf) -> Router {
+    app_with_launcher(root, tasks::Launcher::default_cli())
 }
 
-/// Tests give Start a stub command; none ever runs the real `literarthur tasks run`.
-/// A `pdf_root` is written to the root's test-machine settings file first.
+/// Tests give Start a stub command; none ever runs the real `merlit tasks run`.
 #[cfg(test)]
-fn app_with_launcher(root: PathBuf, pdf_root: Option<PathBuf>, launcher: tasks::Launcher) -> Router {
-    app_with_generator(root, pdf_root, launcher, tasks::Launcher::default_generator())
+fn app_with_launcher(root: PathBuf, launcher: tasks::Launcher) -> Router {
+    app_with_generator(root, launcher, tasks::Launcher::default_generator())
 }
 
 /// As `app_with_launcher`, with a stub for the generator behind "Make task" too.
 #[cfg(test)]
 fn app_with_generator(
     root: PathBuf,
-    pdf_root: Option<PathBuf>,
     launcher: tasks::Launcher,
     generator: tasks::Launcher,
 ) -> Router {
-    if let Some(store) = pdf_root {
-        let s = settings::Settings { pdf_store: Some(store.display().to_string()), ..Default::default() };
-        settings::save(&root, TEST_MACHINE, &s).expect("write test settings");
-    }
     let index = Arc::new(search::SearchIndex::build(&root));
     let link = Arc::new(link::Link::new());
     router(root, TEST_MACHINE.into(), index, launcher, ingest_cli(), generator, TEST_PORT, link)
@@ -1395,8 +1423,8 @@ fn semantic_of(index: &search::SearchIndex) -> semantic::Semantic {
     #[cfg(test)]
     return semantic::Semantic::with_factory(
         index.semantic_stale(),
-        Box::new(|| Ok(Box::new(literarthur_semantic::fake::FakeEmbedder::new()))),
-        Box::new(|| Ok(Box::new(literarthur_semantic::rerank::fake::FakeReranker::new()))),
+        Box::new(|| Ok(Box::new(merlit_semantic::fake::FakeEmbedder::new()))),
+        Box::new(|| Ok(Box::new(merlit_semantic::rerank::fake::FakeReranker::new()))),
     );
     #[cfg(not(test))]
     semantic::Semantic::new(index.semantic_stale())
@@ -1464,8 +1492,11 @@ fn router(
         .route("/api/tasks", get(list_tasks))
         .route("/api/tasks/selection", put(save_selection))
         .route("/api/tasks/start", post(start_tasks))
+        .route("/api/tasks/review", get(batch_review))
+        .route("/api/tasks/review/file", get(batch_review_file))
+        .route("/api/tasks/review/accept", post(accept_review))
+        .route("/api/tasks/review/reject", post(reject_review))
         .route("/api/tasks/log", get(batch_log))
-        .route("/api/publish", get(publish_status).post(publish_now))
         .route("/api/ingest/scan", get(ingest_scan))
         .route(
             "/api/ingest/upload",
@@ -1476,6 +1507,7 @@ fn router(
         .route("/api/ingest/status", get(ingest_status))
         .route("/api/pdf/{folder}", get(get_pdf))
         .route("/api/settings", get(get_settings).put(save_settings))
+        .route("/api/settings/data-root", put(save_data_root))
         .route("/api/keys", get(list_keys))
         .route("/api/keys/{name}", put(set_key).delete(clear_key))
         .route("/api/crossref", get(crossref_status))
@@ -1514,9 +1546,10 @@ pub fn strip_verbatim(path: &Path) -> PathBuf {
 #[tokio::main]
 async fn main() {
     let args = Args::parse();
-    let root = args
-        .root
-        .unwrap_or_else(|| std::env::current_dir().expect("current dir"));
+    let root = merlit_cli::dataroot::resolve(args.data.as_deref()).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(2);
+    });
     let root = canonicalize(&root).unwrap_or(root);
     // Loopback only: no option for another host.
     let addr = SocketAddr::from(([127, 0, 0, 1], args.port));
@@ -1525,7 +1558,7 @@ async fn main() {
         std::process::exit(1);
     });
     println!(
-        "LiterArthur dashboard on http://{addr} (root {})",
+        "Merlit dashboard on http://{addr} (Data root {})",
         root.display()
     );
     // Index the base, then keep the index current while the server runs.
@@ -1557,6 +1590,7 @@ async fn main() {
 
 #[cfg(test)]
 mod tests {
+    use merlit_cli::ingest::{state_dir as dash_dir, state_file as dash_file};
     use super::*;
     use axum::{body::Body, http::Request};
     use http_body_util::BodyExt;
@@ -1587,10 +1621,7 @@ mod tests {
 
     #[tokio::test]
     async fn papers_endpoint_lists_cards() {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .to_path_buf();
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("tests/fixture");
         let n = std::fs::read_dir(root.join("papers"))
             .unwrap()
             .flatten()
@@ -1642,7 +1673,7 @@ mod tests {
     #[tokio::test]
     async fn issues_endpoints_list_show_and_rule() {
         let root = fixture("api-issues");
-        let r = || app_with(root.clone(), None);
+        let r = || app_with(root.clone());
         let (st, body, _) = call(r(), Request::get("/api/issues").body(Body::empty()).unwrap()).await;
         assert_eq!(st, StatusCode::OK);
         let v: Value = serde_json::from_slice(&body).unwrap();
@@ -1689,22 +1720,16 @@ mod tests {
     #[tokio::test]
     async fn pdf_endpoint_streams_and_refuses() {
         let root = fixture("api-pdf-repo");
-        let store = tmp("api-pdf-store");
-        // no pdf_store setting: a clear error
-        let (st, body, _) = call(app_with(root.clone(), None), Request::get("/api/pdf/2099_T_p").body(Body::empty()).unwrap()).await;
-        assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
-        assert!(String::from_utf8_lossy(&body).contains("pdf_store"));
-
-        let r = || app_with(root.clone(), Some(store.clone()));
+        let r = || app_with(root.clone());
         let get = |u: &str| Request::get(u).body(Body::empty()).unwrap();
-        // store has no PDF yet
+        // the paper has no PDF yet
         let (st, _, _) = call(r(), get("/api/pdf/2099_T_p")).await;
         assert_eq!(st, StatusCode::NOT_FOUND);
-        let dir = store.join("papers/2099_T_p/not_to_use");
+        let dir = root.join("papers/2099_T_p/not_to_use");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("2099_T_p.pdf"), b"%PDF-1.4 test").unwrap();
-        // a file outside the store that traversal would reach
-        std::fs::write(store.join("secret.pdf"), b"secret").unwrap();
+        // a file outside the paper folder that traversal would reach
+        std::fs::write(root.join("papers/secret.pdf"), b"secret").unwrap();
         let (st, body, h) = call(r(), get("/api/pdf/2099_T_p")).await;
         assert_eq!(st, StatusCode::OK);
         assert_eq!(body, b"%PDF-1.4 test");
@@ -1716,7 +1741,6 @@ mod tests {
             assert_ne!(body, b"secret", "{bad}");
         }
         let _ = std::fs::remove_dir_all(&root);
-        let _ = std::fs::remove_dir_all(&store);
     }
 
     #[tokio::test]
@@ -1725,7 +1749,7 @@ mod tests {
         let assets = root.join("papers/2099_T_p/assets");
         std::fs::create_dir_all(&assets).unwrap();
         std::fs::write(assets.join("img-0.jpeg"), b"jpg-bytes").unwrap();
-        let r = || app_with(root.clone(), None);
+        let r = || app_with(root.clone());
         let get = |u: &str| Request::get(u).body(Body::empty()).unwrap();
         let (st, body, _) = call(r(), get("/api/papers/2099_T_p/text")).await;
         assert_eq!(st, StatusCode::OK);
@@ -1756,32 +1780,65 @@ mod tests {
     #[tokio::test]
     async fn settings_endpoint_reads_validates_and_writes() {
         let root = fixture("api-settings-repo");
-        let store = tmp("api-settings-store");
-        let r = || app_with(root.clone(), None);
+        let r = || app_with(root.clone());
         let (st, body, _) = call(r(), Request::get("/api/settings").body(Body::empty()).unwrap()).await;
         assert_eq!(st, StatusCode::OK);
         let v: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(v["machine"], TEST_MACHINE);
-        assert!(v["settings"]["pdf_store"].is_null());
+        assert!(v["settings"].get(merlit_cli::settings::RETIRED_KEY.0).is_none());
         let put = |b: Value| {
             Request::put("/api/settings")
                 .header("content-type", "application/json")
                 .body(Body::from(b.to_string()))
                 .unwrap()
         };
-        // a store without papers/ is refused and nothing is written
-        let (st, _, _) = call(r(), put(json!({"pdf_store": store.display().to_string()}))).await;
+        // a bad value is refused and nothing is written
+        let (st, _, _) = call(r(), put(json!({"theme": "blue"}))).await;
         assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
         assert!(!settings::path(&root, TEST_MACHINE).exists());
-        std::fs::create_dir_all(store.join("papers")).unwrap();
-        let (st, body, _) =
-            call(r(), put(json!({"pdf_store": store.display().to_string(), "default_ocr_cap": 3}))).await;
+        // a leftover retired key is ignored and not written back
+        let retired = merlit_cli::settings::RETIRED_KEY.0;
+        let (st, body, _) = call(r(), put(json!({ retired: "E:/old", "default_ocr_cap": 3 }))).await;
         assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
         let s = settings::load(&root, TEST_MACHINE).unwrap();
-        assert_eq!(s.pdf_store(), Some(store.clone()));
+        assert!(!std::fs::read_to_string(settings::path(&root, TEST_MACHINE)).unwrap().contains(retired));
         assert_eq!(s.default_ocr_cap, Some(3));
         let _ = std::fs::remove_dir_all(&root);
-        let _ = std::fs::remove_dir_all(&store);
+    }
+
+    #[tokio::test]
+    async fn the_settings_view_shows_the_data_root_and_can_change_it() {
+        let root = fixture("api-data-root");
+        let next = tmp("api-data-root-next");
+        // the User config of this test is its own, not the shared one (this is the only test that reads or writes it)
+        std::env::set_var(merlit_cli::dataroot::CONFIG_DIR_ENV, tmp("api-data-root-config"));
+        let r = || app_with(root.clone());
+        let put = |p: &str| {
+            Request::put("/api/settings/data-root")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "path": p }).to_string()))
+                .unwrap()
+        };
+        let (st, body, _) = call(r(), Request::get("/api/settings").body(Body::empty()).unwrap()).await;
+        assert_eq!(st, StatusCode::OK);
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["data_root"], root.display().to_string());
+        assert!(v["config_file"].as_str().unwrap().ends_with("config.toml"));
+        // not a folder: refused, the User config unchanged
+        let before = merlit_cli::dataroot::config_data_root().unwrap();
+        let missing = next.join("nope");
+        let (st, body, _) = call(r(), put(&missing.display().to_string())).await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{}", String::from_utf8_lossy(&body));
+        assert_eq!(merlit_cli::dataroot::config_data_root().unwrap(), before);
+        // a folder: written to the User config, shown back; this server keeps its root
+        let (st, body, _) = call(r(), put(&next.display().to_string())).await;
+        assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["config_data_root"], next.display().to_string());
+        assert_eq!(v["data_root"], root.display().to_string());
+        assert_eq!(merlit_cli::dataroot::config_data_root().unwrap(), Some(next.clone()));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&next);
     }
 
     #[tokio::test]
@@ -1806,12 +1863,12 @@ doi: {d}
         )
         .unwrap();
         let get = |u: &str| Request::get(u).body(Body::empty()).unwrap();
-        let (st, body, _) = call(app_with(root.clone(), None), get("/api/papers/2099_B_b")).await;
+        let (st, body, _) = call(app_with(root.clone()), get("/api/papers/2099_B_b")).await;
         assert_eq!(st, StatusCode::OK);
         let v: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(v["citations"]["cites"], json!([{"n": 1, "key": "A_2099", "folder": "2099_A_a"}]));
         assert_eq!(v["citations"]["cited_by"], json!([]));
-        let (_, body, _) = call(app_with(root.clone(), None), get("/api/papers/2099_A_a")).await;
+        let (_, body, _) = call(app_with(root.clone()), get("/api/papers/2099_A_a")).await;
         let v: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(v["citations"]["cited_by"], json!([{"key": "B_2099", "folder": "2099_B_b", "n": 1}]));
         let _ = std::fs::remove_dir_all(&root);
@@ -1820,8 +1877,7 @@ doi: {d}
     #[tokio::test]
     async fn paper_view_endpoints() {
         let root = fixture("api-paper-repo");
-        let store = tmp("api-paper-store");
-        let r = || app_with(root.clone(), Some(store.clone()));
+        let r = || app_with(root.clone());
         let get = |u: &str| Request::get(u).body(Body::empty()).unwrap();
         let (st, body, _) = call(r(), get("/api/papers/2099_T_p")).await;
         assert_eq!(st, StatusCode::OK);
@@ -1838,7 +1894,7 @@ doi: {d}
         let (st, _, _) = call(r(), get("/api/papers/..")).await;
         assert_ne!(st, StatusCode::OK);
         // the supplement PDF is <folder>.si.pdf
-        let dir = store.join("papers/2099_T_p/not_to_use");
+        let dir = root.join("papers/2099_T_p/not_to_use");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("2099_T_p.si.pdf"), b"%PDF si").unwrap();
         let (st, body, _) = call(r(), get("/api/pdf/2099_T_p?si=true")).await;
@@ -1871,7 +1927,7 @@ doi: {d}
         s.viewers = vec![settings::Viewer { name: "Shell".into(), exe: exe.display().to_string() }];
         settings::save(&root, TEST_MACHINE, &s).unwrap();
         // from here on an app that leaves the settings file as it is
-        let r = || app_with(root.clone(), None);
+        let r = || app_with(root.clone());
         let (st, body, _) = call(r(), get("/api/viewers")).await;
         assert_eq!(st, StatusCode::OK);
         let v: Value = serde_json::from_slice(&body).unwrap();
@@ -1880,21 +1936,23 @@ doi: {d}
         let (st, body, _) = call(r(), post(r#"{"viewer":"Shell","si":true}"#)).await;
         assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
         assert_eq!(settings::load(&root, TEST_MACHINE).unwrap().last_viewer(), Some("Shell"));
+        // the viewer start is recorded, never run
+        let log = std::fs::read_to_string(crate::figures::test_launch_log()).unwrap_or_default();
+        assert!(log.lines().any(|l| l.starts_with(&format!("{}\t", exe.display()))), "{log}");
         let put = Request::put("/api/settings")
             .header("content-type", "application/json")
-            .body(Body::from(serde_json::to_string(&json!({ "pdf_store": store.display().to_string(), "viewers": [{ "name": "Shell", "exe": exe.display().to_string() }] })).unwrap()))
+            .body(Body::from(serde_json::to_string(&json!({ "viewers": [{ "name": "Shell", "exe": exe.display().to_string() }] })).unwrap()))
             .unwrap();
         let (st, body, _) = call(r(), put).await;
         assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
         assert_eq!(settings::load(&root, TEST_MACHINE).unwrap().last_viewer(), Some("Shell"));
         let _ = std::fs::remove_dir_all(&root);
-        let _ = std::fs::remove_dir_all(&store);
     }
 
     #[tokio::test]
     async fn pdfjs_is_vendored_and_served_as_javascript() {
         for f in ["/pdfjs/pdf.min.mjs", "/pdfjs/pdf.worker.min.mjs"] {
-            let (st, body, h) = call(app_with(PathBuf::from("."), None), Request::get(f).body(Body::empty()).unwrap()).await;
+            let (st, body, h) = call(app_with(PathBuf::from(".")), Request::get(f).body(Body::empty()).unwrap()).await;
             assert_eq!(st, StatusCode::OK, "{f}");
             assert!(body.len() > 100_000, "{f}");
             let ct = h[header::CONTENT_TYPE].to_str().unwrap().to_string();
@@ -1925,7 +1983,7 @@ tags: [flash]
         add_paper(&root, "2099_A_oxygen", "A_2099", "Oxygen depletion in water", "Oxygen depletion in irradiated water.");
         add_paper(&root, "2099_B_oxygen", "B_2099", "Oxygen depletion in tissue", "Oxygen depletion in irradiated tissue.");
         add_paper(&root, "2099_C_pfas", "C_2099", "Fluorinated compounds", "Defluorination by hydrated electrons.");
-        let app = app_with(root.clone(), None);
+        let app = app_with(root.clone());
         let get = |u: &str| Request::get(u).body(Body::empty()).unwrap();
         let (st, body, _) = call(app.clone(), get("/api/semantic?q=oxygen%20depletion&limit=2")).await;
         assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
@@ -1962,14 +2020,14 @@ tags: [flash]
     #[tokio::test]
     async fn semantic_endpoint_refuses_a_cold_large_base_with_a_503() {
         let root = fixture("api-semantic-cold");
-        for i in 0..=literarthur_cli::mcp::semantic::COLD_BUILD_MAX_PAPERS {
+        for i in 0..=merlit_cli::mcp::semantic::COLD_BUILD_MAX_PAPERS {
             add_paper(&root, &format!("2099_P{i}_x"), &format!("P{i}_2099"), "Title", "Text.");
         }
-        let app = app_with(root.clone(), None);
+        let app = app_with(root.clone());
         let (st, body, _) = call(app, Request::get("/api/semantic?q=title").body(Body::empty()).unwrap()).await;
         assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
         let v: Value = serde_json::from_slice(&body).unwrap();
-        assert!(v["error"].as_str().unwrap().contains("literarthur embed"));
+        assert!(v["error"].as_str().unwrap().contains("merlit embed"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1981,7 +2039,7 @@ tags: [flash]
             "<!-- page 1 -->\n\nFirst.\n\n<!-- page 2 -->\n\nA 2 \\( \\mu \\) m foil.\n",
         )
         .unwrap();
-        let r = || app_with(root.clone(), None);
+        let r = || app_with(root.clone());
         let get = |u: &str| Request::get(u).body(Body::empty()).unwrap();
         let (st, body, _) = call(r(), get("/api/search?q=2%20%C2%B5m")).await;
         assert_eq!(st, StatusCode::OK);
@@ -2003,36 +2061,24 @@ tags: [flash]
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    fn git_in(root: &std::path::Path, args: &[&str]) -> String {
-        let out = std::process::Command::new("git").arg("-C").arg(root).args(args).output().unwrap();
-        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-        String::from_utf8_lossy(&out.stdout).trim().to_string()
-    }
-
     fn task_doc(status: &str, paper: &str, ocr: u32) -> String {
-        format!("---\nstatus: {status}\npaper: {paper}\nallowed: [notes/*.md]\ndone: [literarthur check]\nocr_pages: {ocr}\n---\nDo it.\n")
+        format!("---\nstatus: {status}\npaper: {paper}\nallowed: [notes/*.md]\ndone: [merlit check]\nocr_pages: {ocr}\n---\nDo it.\n")
     }
 
-    /// A temp git repo: tasks a (failed), b (running), c (done), all committed, plus a README.
+    /// A temp git repo: tasks a (failed), b (running), c (done), plus a README.
+    /// A Data root with three tasks (a failed, b running, c done) and an unrelated file.
     fn task_repo(name: &str) -> PathBuf {
         let root = tmp(name);
-        git_in(&root, &["init", "-q"]);
-        for (k, v) in [("user.name", "T"), ("user.email", "t@example.org"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")] {
-            git_in(&root, &["config", k, v]);
-        }
         std::fs::create_dir_all(root.join("tasks")).unwrap();
         std::fs::write(root.join("tasks/README.md"), "# Tasks\n").unwrap();
         std::fs::write(root.join("tasks/a.md"), task_doc("failed", "P_a", 0)).unwrap();
         std::fs::write(root.join("tasks/b.md"), task_doc("running", "P_b", 3)).unwrap();
         std::fs::write(root.join("tasks/c.md"), task_doc("done", "P_c", 12)).unwrap();
         std::fs::write(root.join("other.txt"), "one\n").unwrap();
-        std::fs::write(root.join("staged.txt"), "one\n").unwrap();
-        git_in(&root, &["add", "-A"]);
-        git_in(&root, &["commit", "-q", "-m", "init"]);
         root
     }
 
-    /// A stand-in for `literarthur tasks run`: prints its arguments and its directory, waits, prints again.
+    /// A stand-in for `merlit tasks run`: prints its arguments and its directory, waits, prints again.
     fn stub_launcher(name: &str) -> tasks::Launcher {
         stub_launcher_for(name, 4)
     }
@@ -2064,7 +2110,7 @@ tags: [flash]
         }
     }
 
-    /// A `literarthur build` step that fails (exit 3) and writes nothing.
+    /// A `merlit build` step that fails (exit 3) and writes nothing.
     fn failing_build(_: &Path, _: &[String], _: &mut dyn std::io::Write) -> u8 {
         3
     }
@@ -2077,9 +2123,9 @@ tags: [flash]
         root
     }
 
-    /// `literarthur check` on a temp base, in-process: whether it passes, and its errors.
+    /// `merlit check` on a temp base, in-process: whether it passes, and its errors.
     fn base_check(root: &Path) -> (bool, String) {
-        let report = literarthur_cli::check::check(root);
+        let report = merlit_cli::check::check(root);
         (report.errors.is_empty(), report.errors.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("\n"))
     }
 
@@ -2152,8 +2198,8 @@ tags: [flash]
     #[tokio::test]
     async fn card_meta_save_is_refused_while_an_ingest_run_is_live() {
         let root = meta_fixture("meta-lock");
-        std::fs::create_dir_all(root.join(".scratch/dashboard")).unwrap();
-        std::fs::write(root.join(".scratch/dashboard/ingest.lock"), "").unwrap();
+        std::fs::create_dir_all(dash_dir(&root)).unwrap();
+        std::fs::write(dash_file(&root, "ingest.lock"), "").unwrap();
         let (st, _, _) = call(app(root.clone()), put_meta(json!({ "tags": ["flash"] }))).await;
         assert_eq!(st, StatusCode::CONFLICT);
         let _ = std::fs::remove_dir_all(&root);
@@ -2395,8 +2441,8 @@ flash = \"only\"
     #[tokio::test]
     async fn tag_edits_are_refused_while_an_ingest_run_is_live() {
         let root = tags_fixture("tags-lock");
-        std::fs::create_dir_all(root.join(".scratch/dashboard")).unwrap();
-        std::fs::write(root.join(".scratch/dashboard/ingest.lock"), "").unwrap();
+        std::fs::create_dir_all(dash_dir(&root)).unwrap();
+        std::fs::write(dash_file(&root, "ingest.lock"), "").unwrap();
         let before = read(&root, "tags.toml");
         let (st, _, _) = call(app(root.clone()), tag_req("DELETE", "/api/tags/flash", None)).await;
         assert_eq!(st, StatusCode::CONFLICT);
@@ -2404,13 +2450,13 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// A rename done through the API leaves a base that `literarthur check` accepts (run on the temp copy).
+    /// A rename done through the API leaves a base that `merlit check` accepts (run on the temp copy).
     #[tokio::test]
     async fn check_passes_after_a_rename() {
         let root = tags_fixture("tags-check");
         let check = base_check;
         for what in ["index", "bib"] {
-            assert_eq!(literarthur_cli::build::run_step(&root, &[what.to_string()], &mut Vec::new()), 0, "literarthur build {what}");
+            assert_eq!(merlit_cli::build::run_step(&root, &[what.to_string()], &mut Vec::new()), 0, "merlit build {what}");
         }
         let (ok, text) = check(&root);
         assert!(ok, "the check fails on the fixture before the rename: {text}");
@@ -2460,14 +2506,14 @@ flash = \"only\"
     const ORCID_A: &str = "0000-0002-1825-0097";
     const ORCID_B: &str = "0000-0002-1694-233X";
 
-    /// A `literarthur build` step that logs its sub-command to `<root>/build-calls.log`, then runs.
+    /// A `merlit build` step that logs its sub-command to `<root>/build-calls.log`, then runs.
     fn logging_build(root: &Path, args: &[String], out: &mut dyn std::io::Write) -> u8 {
         let mut log = std::fs::OpenOptions::new().create(true).append(true).open(root.join("build-calls.log")).unwrap();
         std::io::Write::write_all(&mut log, format!("{}\n", args[0]).as_bytes()).unwrap();
-        literarthur_cli::build::run_step(root, args, out)
+        merlit_cli::build::run_step(root, args, out)
     }
 
-    /// Make the server's `literarthur build` steps (not `db`) log their sub-command; the log's path.
+    /// Make the server's `merlit build` steps (not `db`) log their sub-command; the log's path.
     fn log_build_calls(root: &Path) -> PathBuf {
         cardmeta::stub_build(root, logging_build);
         root.join("build-calls.log")
@@ -2516,7 +2562,7 @@ flash = \"only\"
         assert_eq!((a["affiliation"].as_str(), a["affiliation_source"].as_str()), (Some("Univ. Test, FR"), Some("manual")));
         assert_eq!((a["email"].as_str(), a["full_name"].as_str(), a["used"].as_bool()), (Some("t@x.org"), Some("Testauthor, Alice"), Some(true)));
         assert_eq!(v["changed"], json!([]));
-        // only `db` runs (`literarthur build db`): no index or bib step, records.sql is written
+        // only `db` runs (`merlit build db`): no index or bib step, records.sql is written
         assert!(calls(&log).is_empty());
         let toml = read(&root, "authors.toml");
         assert!(toml.ends_with(&format!(
@@ -2769,7 +2815,7 @@ flash = \"only\"
         )
         .unwrap();
         // a database to put back
-        assert_eq!(literarthur_cli::build::db::run(&root, &mut Vec::new()), 0);
+        assert_eq!(merlit_cli::build::db::run(&root, &mut Vec::new()), 0);
         let before = snapshot(&root);
         assert!(before[6].is_some() && before[7].is_some());
         // the failing step is the last one (`db`), after the cards and authors.toml were written:
@@ -2802,15 +2848,15 @@ flash = \"only\"
     async fn author_edits_are_refused_while_an_ingest_run_is_live_or_authors_toml_is_malformed() {
         let root = authors_fixture("authors-lock");
         std::fs::write(root.join("authors.toml"), "[\"Third A.\"]\nemail = \"t@x.org\"\n").unwrap();
-        std::fs::create_dir_all(root.join(".scratch/dashboard")).unwrap();
-        std::fs::write(root.join(".scratch/dashboard/ingest.lock"), "").unwrap();
+        std::fs::create_dir_all(dash_dir(&root)).unwrap();
+        std::fs::write(dash_file(&root, "ingest.lock"), "").unwrap();
         let before = snapshot(&root);
         let (st, _) = send(&root, "PUT", "/api/authors/Third%20A.", Some(json!({ "email": "n@x.org" }))).await;
         assert_eq!(st, StatusCode::CONFLICT);
         let (st, _) = send(&root, "DELETE", "/api/authors/Ghost%20G.", None).await;
         assert_eq!(st, StatusCode::CONFLICT);
         assert_eq!(snapshot(&root), before);
-        std::fs::remove_file(root.join(".scratch/dashboard/ingest.lock")).unwrap();
+        std::fs::remove_file(dash_file(&root, "ingest.lock")).unwrap();
         for bad in ["[\"Third A.\"]\nemail = 3\n", "[\"Third A.\"]\nphone = \"1\"\n", "not toml [", "\"Third A.\" = \"x\"\n"] {
             std::fs::write(root.join("authors.toml"), bad).unwrap();
             let (st, v) = send(&root, "PUT", "/api/authors/Third%20A.", Some(json!({ "email": "n@x.org" }))).await;
@@ -2822,7 +2868,7 @@ flash = \"only\"
 
     #[tokio::test]
     async fn api_keys_are_kept_in_the_keyring_and_never_sent_back() {
-        use literarthur_cli::apikeys::{spec, FileVault, Vault};
+        use merlit_cli::apikeys::{spec, FileVault, Vault};
         let root = authors_fixture("api-keys");
         // the test build keeps keys in this file, never in the OS keyring
         let vault = FileVault::new(root.join(".scratch/test-keyring.json"));
@@ -2913,10 +2959,10 @@ flash = \"only\"
     #[tokio::test]
     async fn an_agent_scan_or_a_scan_without_expiry_removes_no_old_upload() {
         let root = fixture("ingest-no-expiry");
-        std::fs::create_dir_all(root.join(".scratch/dashboard")).unwrap();
+        std::fs::create_dir_all(dash_dir(&root)).unwrap();
         std::fs::write(root.join("papers/old.pdf"), "%PDF-1.7 x").unwrap();
         std::fs::write(
-            root.join(".scratch/dashboard/uploads.json"),
+            dash_file(&root, "uploads.json"),
             r#"{"uploads": [{"pdf": "papers/old.pdf", "uploaded": "2000-01-01T00:00:00"}]}"#,
         )
         .unwrap();
@@ -2947,7 +2993,7 @@ flash = \"only\"
         let v: Value = serde_json::from_slice(&b).unwrap();
         assert_eq!(st, StatusCode::OK, "{v}");
         assert_eq!((v["saved"].clone(), v["errors"].clone()), (json!(["papers/up.pdf"]), json!([])));
-        let record: Value = serde_json::from_slice(&std::fs::read(root.join(".scratch/dashboard/uploads.json")).unwrap()).unwrap();
+        let record: Value = serde_json::from_slice(&std::fs::read(dash_file(&root, "uploads.json")).unwrap()).unwrap();
         assert_eq!(record["uploads"][0]["pdf"], "papers/up.pdf");
         // a path that is not a Loose PDF is refused and nothing moves
         for bad in ["papers/../x.pdf", "papers/2099_T_p/card.md", "papers/2099_T_p/2099_T_p.lite.md", "papers/nope.pdf"] {
@@ -2962,7 +3008,7 @@ flash = \"only\"
         assert_eq!(st, StatusCode::OK, "{v}");
         assert_eq!(v["removed"], "papers/up.pdf");
         assert!(!root.join("papers/up.pdf").exists());
-        let record: Value = serde_json::from_slice(&std::fs::read(root.join(".scratch/dashboard/uploads.json")).unwrap()).unwrap();
+        let record: Value = serde_json::from_slice(&std::fs::read(dash_file(&root, "uploads.json")).unwrap()).unwrap();
         assert_eq!(record["uploads"], json!([]));
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -2984,11 +3030,11 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// The fetch runs in-process (`literarthur authors fetch --json`) on the server's keys and network
+    /// The fetch runs in-process (`merlit authors fetch --json`) on the server's keys and network
     /// (canned answers in tests: `settings::test_net`): OpenAlex and Crossref know only the work of
     /// the first card.
     #[tokio::test]
-    async fn fetch_returns_the_proposals_of_literarthur_authors_fetch() {
+    async fn fetch_returns_the_proposals_of_merlit_authors_fetch() {
         let root = authors_fixture("authors-fetch");
         let (st, v) = send(&root, "POST", "/api/authors/fetch", None).await;
         assert_eq!(st, StatusCode::OK, "{v}");
@@ -3097,9 +3143,9 @@ flash = \"only\"
     async fn check_passes_after_author_saves_renames_merges_and_deletes() {
         let root = authors_fixture("authors-check");
         for what in ["index", "bib"] {
-            assert_eq!(literarthur_cli::build::run_step(&root, &[what.to_string()], &mut Vec::new()), 0, "literarthur build {what}");
+            assert_eq!(merlit_cli::build::run_step(&root, &[what.to_string()], &mut Vec::new()), 0, "merlit build {what}");
         }
-        assert_eq!(literarthur_cli::build::db::run(&root, &mut Vec::new()), 0, "literarthur build db");
+        assert_eq!(merlit_cli::build::db::run(&root, &mut Vec::new()), 0, "merlit build db");
         let check = || base_check(&root);
         let (ok, text) = check();
         assert!(ok, "the check fails on the fixture before the edits: {text}");
@@ -3147,7 +3193,7 @@ flash = \"only\"
     }
 
     fn wait_for_log(root: &std::path::Path, needle: &str) -> String {
-        let log = root.join(format!(".scratch/dashboard/batch-{}.log", today()));
+        let log = dash_file(&root, &format!("batch-{}.log", today()));
         for _ in 0..600 {
             if let Ok(t) = std::fs::read_to_string(&log) {
                 if t.contains(needle) {
@@ -3169,7 +3215,7 @@ flash = \"only\"
     async fn tasks_endpoint_lists_and_saves_the_selection() {
         let root = task_repo("api-tasks-list");
         std::fs::write(root.join("tasks/d.md"), "no frontmatter\n").unwrap();
-        let r = || app_with_launcher(root.clone(), None, stub_launcher("api-tasks-list-stub"));
+        let r = || app_with_launcher(root.clone(), stub_launcher("api-tasks-list-stub"));
         let v = get_json(r(), "/api/tasks").await;
         let t = v["tasks"].as_array().unwrap();
         assert_eq!(t.len(), 3); // README.md is not a task
@@ -3187,7 +3233,7 @@ flash = \"only\"
         assert_eq!(st, StatusCode::OK);
         let v: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(v["selection"], json!(["c", "a"]));
-        let file = std::fs::read_to_string(root.join(".scratch/dashboard/selection.json")).unwrap();
+        let file = std::fs::read_to_string(dash_file(&root, "selection.json")).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&file).unwrap(), json!({ "tasks": ["c", "a"] }));
         assert_eq!(get_json(r(), "/api/tasks").await["selection"], json!(["c", "a"]));
 
@@ -3201,16 +3247,11 @@ flash = \"only\"
     }
 
     #[tokio::test]
-    async fn start_queues_and_commits_only_the_selected_tasks_then_launches_detached() {
+    async fn start_queues_the_selected_tasks_in_the_data_root_then_launches_detached() {
         let root = task_repo("api-tasks-start");
-        // unrelated work in the tree must stay out of the commit: one change unstaged, one staged
-        std::fs::write(root.join("other.txt"), "two\n").unwrap();
-        std::fs::write(root.join("staged.txt"), "two\n").unwrap();
-        git_in(&root, &["add", "staged.txt"]);
-        // a task made by `generate` and never committed
+        // a task made by `generate`, no commit anywhere: the Data root is not in git
         std::fs::write(root.join("tasks/e.md"), task_doc("queued", "P_e", 0)).unwrap();
-        let before = git_in(&root, &["rev-parse", "HEAD"]);
-        let r = || app_with_launcher(root.clone(), None, stub_launcher_for("api-tasks-start-stub", 15));
+        let r = || app_with_launcher(root.clone(), stub_launcher_for("api-tasks-start-stub", 15));
         let (st, _, _) = call(r(), put_selection(&["a", "c", "e"])).await;
         assert_eq!(st, StatusCode::OK);
 
@@ -3222,33 +3263,25 @@ flash = \"only\"
         let v: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(v["tasks"], json!(["a", "c", "e"]));
         assert_eq!(v["date"], today());
-        assert_eq!(v["log"], format!(".scratch/dashboard/batch-{}.log", today()));
+        assert_eq!(v["log"], dash_file(&root, &format!("batch-{}.log", today())).to_string_lossy().as_ref());
+        assert!(v.get("commit").is_none(), "{v}");
 
-        // one new commit, with the three task files and nothing else
-        assert_ne!(git_in(&root, &["rev-parse", "HEAD"]), before);
-        assert_eq!(git_in(&root, &["rev-list", "--count", &format!("{before}..HEAD")]), "1");
-        let mut files: Vec<String> = git_in(&root, &["show", "--name-only", "--format=", "HEAD"])
-            .lines().map(str::to_string).collect();
-        files.sort();
-        assert_eq!(files, ["tasks/a.md", "tasks/c.md", "tasks/e.md"]);
-        assert_eq!(v["commit"], git_in(&root, &["rev-parse", "--short", "HEAD"]));
+        // the three task files say queued, in the Data root itself, and nothing else changed
         for n in ["a", "c", "e"] {
             let text = std::fs::read_to_string(root.join(format!("tasks/{n}.md"))).unwrap();
             assert!(text.starts_with("---\nstatus: queued\n"), "{n}: {text}");
             assert!(text.ends_with("Do it.\n"));
         }
-        // b was not selected; the unrelated changes are still where they were
+        // b was not selected; the unrelated file is where it was
         assert!(std::fs::read_to_string(root.join("tasks/b.md")).unwrap().contains("status: running"));
-        let status = git_in(&root, &["status", "--porcelain", "--untracked-files=no"]);
-        assert!(status.starts_with("M other.txt"), "{status}");
-        assert!(status.contains("M  staged.txt"), "{status}");
-        assert!(!status.contains("tasks/"), "{status}");
+        assert_eq!(std::fs::read_to_string(root.join("other.txt")).unwrap(), "one\n");
+        assert!(!root.join(".git").exists());
 
         // the Selection is cleared, on disk too
-        let file = std::fs::read_to_string(root.join(".scratch/dashboard/selection.json")).unwrap();
+        let file = std::fs::read_to_string(dash_file(&root, "selection.json")).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&file).unwrap(), json!({ "tasks": [] }));
 
-        // the launcher got the batch date and the OCR cap, and ran from the repository root
+        // the launcher got the batch date and the OCR cap, and ran from the Data root
         let log = wait_for_log(&root, "stub cwd:");
         assert!(log.contains(&format!("stub args: --ocr-cap 12 --date {}", today())), "{log}");
         assert!(log.contains(&format!("stub cwd: {}", root.file_name().unwrap().to_string_lossy())), "{log}");
@@ -3265,8 +3298,8 @@ flash = \"only\"
     #[tokio::test]
     async fn start_refuses_a_running_task_and_changes_nothing() {
         let root = task_repo("api-tasks-running");
-        let r = || app_with_launcher(root.clone(), None, stub_launcher("api-tasks-running-stub"));
-        let before = git_in(&root, &["rev-parse", "HEAD"]);
+        let r = || app_with_launcher(root.clone(), stub_launcher("api-tasks-running-stub"));
+        let a_before = std::fs::read_to_string(root.join("tasks/a.md")).unwrap();
         // nothing selected
         let (st, _, _) = call(r(), start_req(json!({}))).await;
         assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
@@ -3275,34 +3308,32 @@ flash = \"only\"
         assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
         let msg = String::from_utf8_lossy(&body).to_string();
         assert!(msg.contains("running") && msg.contains('b'), "{msg}");
-        assert_eq!(git_in(&root, &["rev-parse", "HEAD"]), before);
-        assert!(std::fs::read_to_string(root.join("tasks/a.md")).unwrap().contains("status: failed"));
-        assert_eq!(git_in(&root, &["status", "--porcelain"]), "?? .scratch/");
-        assert!(!root.join(format!(".scratch/dashboard/batch-{}.log", today())).exists());
+        assert_eq!(std::fs::read_to_string(root.join("tasks/a.md")).unwrap(), a_before);
+        assert!(!dash_file(&root, &format!("batch-{}.log", today())).exists());
         // the Selection is kept, so the user can untick b and start again
         assert_eq!(get_json(r(), "/api/tasks").await["selection"], json!(["a", "b"]));
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]
-    async fn start_shows_a_failed_commit_and_puts_the_files_back() {
-        let root = task_repo("api-tasks-hook");
-        std::fs::write(root.join(".git/hooks/pre-commit"), "#!/bin/sh\necho hook says no >&2\nexit 1\n").unwrap();
+    async fn start_puts_the_files_back_when_the_launcher_does_not_start() {
+        let root = task_repo("api-tasks-nostart");
         std::fs::write(root.join("tasks/e.md"), task_doc("queued", "P_e", 0)).unwrap();
         let a_before = std::fs::read_to_string(root.join("tasks/a.md")).unwrap();
-        let r = || app_with_launcher(root.clone(), None, stub_launcher("api-tasks-hook-stub"));
-        let head = git_in(&root, &["rev-parse", "HEAD"]);
+        // a file that is on disk but is no program: it resolves, then cannot be started
+        let broken = tmp("api-tasks-nostart-bin").join(if cfg!(windows) { "broken.exe" } else { "broken" });
+        std::fs::write(&broken, "not a program").unwrap();
+        let launcher = tasks::Launcher { program: broken.display().to_string(), args: vec![] };
+        let r = || app_with_launcher(root.clone(), launcher.clone());
         call(r(), put_selection(&["a", "e"])).await;
         let (st, body, _) = call(r(), start_req(json!({}))).await;
-        assert_eq!(st, StatusCode::CONFLICT);
+        assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
         let v: Value = serde_json::from_slice(&body).unwrap();
         let msg = v["error"].as_str().unwrap();
-        assert!(msg.contains("commit failed") && msg.contains("hook says no"), "{msg}");
-        assert_eq!(git_in(&root, &["rev-parse", "HEAD"]), head);
+        assert!(msg.contains("the launcher did not start, the tasks are as they were"), "{msg}");
         assert_eq!(std::fs::read_to_string(root.join("tasks/a.md")).unwrap(), a_before);
-        // the never-committed file is untracked again, not left staged
-        assert!(git_in(&root, &["status", "--porcelain", "tasks/e.md"]).starts_with("??"));
-        assert!(!root.join(format!(".scratch/dashboard/batch-{}.log", today())).exists());
+        assert!(std::fs::read_to_string(root.join("tasks/e.md")).unwrap().contains("status: queued"));
+        // the Selection is kept, so the user can start again
         assert_eq!(get_json(r(), "/api/tasks").await["selection"], json!(["a", "e"]));
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -3310,47 +3341,53 @@ flash = \"only\"
     #[tokio::test]
     async fn start_refuses_when_the_batch_of_the_day_exists() {
         let root = task_repo("api-tasks-exists");
-        git_in(&root, &["branch", &format!("batch/{}", today())]);
-        let r = || app_with_launcher(root.clone(), None, stub_launcher("api-tasks-exists-stub"));
-        let head = git_in(&root, &["rev-parse", "HEAD"]);
+        // a batch of today whose Staging copy is still there (it runs, or died)
+        std::fs::create_dir_all(merlit_cli::tasks::changes::staging_dir(&root, &today())).unwrap();
+        let r = || app_with_launcher(root.clone(), stub_launcher("api-tasks-exists-stub"));
         call(r(), put_selection(&["a"])).await;
         let (st, body, _) = call(r(), start_req(json!({}))).await;
         assert_eq!(st, StatusCode::CONFLICT);
         assert!(String::from_utf8_lossy(&body).contains("already exists"));
-        assert_eq!(git_in(&root, &["rev-parse", "HEAD"]), head);
+        assert!(std::fs::read_to_string(root.join("tasks/a.md")).unwrap().contains("status: failed"));
+        // the mirror of a dead run alone is enough, and the refusal names it
+        std::fs::remove_dir_all(merlit_cli::tasks::changes::staging_dir(&root, &today())).unwrap();
+        let mirror = merlit_cli::tasks::changes::base_dir(&root, &today());
+        std::fs::create_dir_all(&mirror).unwrap();
+        let (st, body, _) = call(r(), start_req(json!({}))).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        let said: Value = serde_json::from_slice(&body).unwrap();
+        assert!(said["error"].as_str().unwrap().contains(&mirror.display().to_string()), "{said}");
         assert!(std::fs::read_to_string(root.join("tasks/a.md")).unwrap().contains("status: failed"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]
-    async fn start_refuses_a_task_running_in_a_batch_worktree() {
-        let root = task_repo("api-tasks-worktree");
-        // the runner writes `running` only in the batch worktree; here the main copy says `failed`
-        let wt = root.join(".scratch/worktrees/batch-2020-01-01/tasks");
+    async fn start_refuses_a_task_running_in_a_staging_copy() {
+        let root = task_repo("api-tasks-staging");
+        // the runner writes `running` only in the Staging copy; here the Data root says `failed`
+        let wt = merlit_cli::tasks::changes::staging_root(&root).join("2020-01-01/tasks");
         std::fs::create_dir_all(&wt).unwrap();
         std::fs::write(wt.join("a.md"), task_doc("running", "P_a", 0)).unwrap();
         // a finished batch and the logs folder do not count
-        let done = root.join(".scratch/worktrees/batch-2019-12-31/tasks");
+        let done = merlit_cli::tasks::changes::staging_root(&root).join("2019-12-31/tasks");
         std::fs::create_dir_all(&done).unwrap();
         std::fs::write(done.join("c.md"), task_doc("done", "P_c", 0)).unwrap();
-        let logs = root.join(".scratch/worktrees/batch-2020-01-01-logs/tasks");
+        let logs = merlit_cli::tasks::changes::staging_root(&root).join("2020-01-01-logs/tasks");
         std::fs::create_dir_all(&logs).unwrap();
         std::fs::write(logs.join("c.md"), task_doc("running", "P_c", 0)).unwrap();
-        let r = || app_with_launcher(root.clone(), None, stub_launcher("api-tasks-worktree-stub"));
+        let r = || app_with_launcher(root.clone(), stub_launcher("api-tasks-staging-stub"));
 
         let v = get_json(r(), "/api/tasks").await;
         let t = v["tasks"].as_array().unwrap();
         assert_eq!(t[0]["status"], "failed");
-        assert_eq!(t[0]["batch_running"], json!(["batch-2020-01-01"]));
+        assert_eq!(t[0]["batch_running"], json!(["2020-01-01"]));
         assert_eq!(t[2]["batch_running"], json!([]));
 
-        let head = git_in(&root, &["rev-parse", "HEAD"]);
         call(r(), put_selection(&["a"])).await;
         let (st, body, _) = call(r(), start_req(json!({}))).await;
         assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
         let msg = String::from_utf8_lossy(&body).to_string();
-        assert!(msg.contains("running") && msg.contains("batch-2020-01-01"), "{msg}");
-        assert_eq!(git_in(&root, &["rev-parse", "HEAD"]), head);
+        assert!(msg.contains("running") && msg.contains("2020-01-01"), "{msg}");
         assert!(std::fs::read_to_string(root.join("tasks/a.md")).unwrap().contains("status: failed"));
         // c is not running anywhere that counts: it can be started
         call(r(), put_selection(&["c"])).await;
@@ -3363,51 +3400,82 @@ flash = \"only\"
     #[tokio::test]
     async fn start_is_refused_while_the_last_launcher_is_alive() {
         let root = task_repo("api-tasks-alive");
-        let app = app_with_launcher(root.clone(), None, stub_launcher("api-tasks-alive-stub"));
+        let app = app_with_launcher(root.clone(), stub_launcher("api-tasks-alive-stub"));
         call(app.clone(), put_selection(&["a"])).await;
         let (st, body, _) = call(app.clone(), start_req(json!({}))).await;
         assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
-        let head = git_in(&root, &["rev-parse", "HEAD"]);
         // the stub sleeps 4 s: a second Start, with another task, is refused and changes nothing
         call(app.clone(), put_selection(&["c"])).await;
         let (st, body, _) = call(app.clone(), start_req(json!({}))).await;
         assert_eq!(st, StatusCode::CONFLICT);
         let msg = String::from_utf8_lossy(&body).to_string();
         assert!(msg.contains("still running"), "{msg}");
-        assert_eq!(git_in(&root, &["rev-parse", "HEAD"]), head);
         assert!(std::fs::read_to_string(root.join("tasks/c.md")).unwrap().contains("status: done"));
         assert_eq!(get_json(app.clone(), "/api/tasks").await["selection"], json!(["c"]));
         wait_for_log(&root, "stub finished");
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    fn post_json(uri: &str, body: Value) -> Request<Body> {
+        Request::post(uri).header("content-type", "application/json").body(Body::from(body.to_string())).unwrap()
+    }
+
     #[tokio::test]
-    async fn start_refuses_staged_changes_in_a_selected_task_file() {
-        let root = task_repo("api-tasks-staged");
-        let edited = format!("{}more\n", task_doc("failed", "P_a", 0));
-        std::fs::write(root.join("tasks/a.md"), &edited).unwrap();
-        git_in(&root, &["add", "tasks/a.md"]);
-        let head = git_in(&root, &["rev-parse", "HEAD"]);
-        let r = || app_with_launcher(root.clone(), None, stub_launcher("api-tasks-staged-stub"));
-        call(r(), put_selection(&["a"])).await;
-        let (st, body, _) = call(r(), start_req(json!({}))).await;
+    async fn the_batch_review_routes_list_show_accept_and_reject_change_sets() {
+        let root = task_repo("api-tasks-review");
+        std::fs::create_dir_all(root.join("notes")).unwrap();
+        std::fs::write(root.join("tasks/a.md"), task_doc("queued", "P_a", 0)).unwrap();
+        std::fs::write(root.join("tasks/b.md"), task_doc("queued", "P_b", 0)).unwrap();
+        std::fs::write(root.join("notes/n.md"), "one\n").unwrap();
+        let date = "2099-02-03";
+        tasks::test_change_set(&root, date, "a", 0, "done", &[("notes/n.md", b"one\n")], &[("notes/n.md", b"two\n"), ("notes/a.md", b"a\n")]);
+        tasks::test_change_set(&root, date, "b", 1, "done", &[], &[("notes/b.md", b"b\n")]);
+        let r = || app_with_launcher(root.clone(), stub_launcher("api-tasks-review-stub"));
+
+        let v = get_json(r(), "/api/tasks/review").await;
+        assert_eq!(v["errors"], json!([]));
+        assert_eq!(v["batches"][0]["date"], date);
+        let tasks = v["batches"][0]["tasks"].as_array().unwrap();
+        assert_eq!(tasks.iter().map(|t| t["task"].as_str().unwrap()).collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!(tasks[0]["files"][1], json!({ "path": "notes/n.md", "kind": "changed", "generated": false, "before_bytes": 4, "after_bytes": 4 }));
+
+        // a file's two sides, then the refusals: an unknown path (404) and a bad date (422)
+        let v = get_json(r(), &format!("/api/tasks/review/file?date={date}&task=a&path=notes/n.md")).await;
+        assert_eq!((v["before"].as_str(), v["after"].as_str(), v["binary"].as_bool()), (Some("one\n"), Some("two\n"), Some(false)));
+        let (st, _, _) = call(r(), Request::get(format!("/api/tasks/review/file?date={date}&task=a&path=notes/b.md")).body(Body::empty()).unwrap()).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        let (st, _, _) = call(r(), Request::get("/api/tasks/review/file?date=tomorrow&task=a&path=x").body(Body::empty()).unwrap()).await;
         assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
-        let msg = String::from_utf8_lossy(&body).to_string();
-        assert!(msg.contains("staged") && msg.contains("tasks/a.md"), "{msg}");
-        assert_eq!(git_in(&root, &["rev-parse", "HEAD"]), head);
-        assert_eq!(std::fs::read_to_string(root.join("tasks/a.md")).unwrap(), edited);
-        assert!(git_in(&root, &["status", "--porcelain", "tasks/a.md"]).starts_with("M "));
-        assert!(!root.join(format!(".scratch/dashboard/batch-{}.log", today())).exists());
+
+        // a changed file refuses the accept (409) and names it; nothing is written
+        std::fs::write(root.join("notes/n.md"), "edited\n").unwrap();
+        let (st, body, _) = call(r(), post_json("/api/tasks/review/accept", json!({ "date": date, "tasks": ["a"] }))).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        assert!(String::from_utf8_lossy(&body).contains("notes/n.md"), "{}", String::from_utf8_lossy(&body));
+        assert!(!root.join("notes/a.md").exists());
+        // the other one is free to accept; the first is rejected
+        let (st, body, _) = call(r(), post_json("/api/tasks/review/accept", json!({ "date": date, "tasks": ["b"] }))).await;
+        assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["message"], format!("accepted: b (batch {date}); 1 file(s) copied into the Data root"));
+        assert_eq!(std::fs::read_to_string(root.join("notes/b.md")).unwrap(), "b\n");
+        let (st, body, _) = call(r(), post_json("/api/tasks/review/reject", json!({ "date": date }))).await;
+        assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        assert_eq!(get_json(r(), "/api/tasks/review").await["batches"], json!([]));
+        assert_eq!(std::fs::read_to_string(root.join("notes/n.md")).unwrap(), "edited\n");
+        let listed = get_json(r(), "/api/tasks").await;
+        assert_eq!(listed["tasks"][0]["status"], "rejected");
+        assert_eq!(listed["tasks"][1]["status"], "accepted");
+        let _ = std::fs::remove_dir_all(merlit_cli::dataroot::state_root(&root).unwrap());
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]
     async fn the_batch_log_is_appended_not_truncated() {
         let root = task_repo("api-tasks-append");
-        let dir = root.join(".scratch/dashboard");
+        let dir = dash_dir(&root);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(format!("batch-{}.log", today())), "earlier run\n").unwrap();
-        let r = || app_with_launcher(root.clone(), None, stub_launcher("api-tasks-append-stub"));
+        let r = || app_with_launcher(root.clone(), stub_launcher("api-tasks-append-stub"));
         call(r(), put_selection(&["a"])).await;
         let (st, body, _) = call(r(), start_req(json!({}))).await;
         assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
@@ -3417,7 +3485,7 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// A stand-in for `literarthur tasks generate`: logs its arguments to `args.log` (beside the script),
+    /// A stand-in for `merlit tasks generate`: logs its arguments to `args.log` (beside the script),
     /// creates `tasks/<name>.md` in its working directory for each `created <name>` line of
     /// `out.txt`, prints `out.txt` and exits with the number in `code.txt` (0 when absent).
     /// Returns the launcher and the folder holding those files.
@@ -3451,7 +3519,7 @@ flash = \"only\"
         (res.0, v)
     }
 
-    /// `fixture` (one open issue) plus a decided issue, in a git repo with a `tasks/` folder.
+    /// `fixture` (one open issue) plus a decided issue, with a `tasks/` folder.
     fn issue_task_repo(name: &str) -> PathBuf {
         let root = fixture(name);
         std::fs::create_dir_all(root.join("tasks")).unwrap();
@@ -3461,21 +3529,15 @@ flash = \"only\"
             "---\nstatus: decided\npaper: 2099_T_p\n---\n# Y\n\nBody.\n\n## Decision\n\n**Ruling (user, 2026-01-03):** fix it\n",
         )
         .unwrap();
-        git_in(&root, &["init", "-q"]);
-        for (k, v) in [("user.name", "T"), ("user.email", "t@example.org"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")] {
-            git_in(&root, &["config", k, v]);
-        }
-        git_in(&root, &["add", "-A"]);
-        git_in(&root, &["commit", "-q", "-m", "init"]);
         root
     }
 
     #[tokio::test]
     async fn make_task_runs_the_generator_on_one_issue_and_selects_the_task() {
         let root = issue_task_repo("api-make-task");
-        let name = literarthur_core::issues::issue_task_name("2026-01-02_y");
+        let name = merlit_core::issues::issue_task_name("2026-01-02_y");
         let (generator, dir) = stub_generator("api-make-task-stub", &format!("created {name}\ngenerated 1 task(s), filed 0 issue(s); commit the new tasks before `run`\n"));
-        let r = || app_with_generator(root.clone(), None, tasks::Launcher::default_cli(), generator.clone());
+        let r = || app_with_generator(root.clone(), tasks::Launcher::default_cli(), generator.clone());
         let (st, v) = json_of(call(r(), post_empty("/api/issues/2026-01-02_y/task")).await).await;
         assert_eq!(st, StatusCode::OK, "{v}");
         assert_eq!(v, json!({ "results": [{ "name": name, "outcome": "created" }] }));
@@ -3512,8 +3574,6 @@ flash = \"only\"
             assert_eq!(st, StatusCode::NOT_FOUND, "{id}");
         }
         assert_eq!(std::fs::read_to_string(dir.join("args.log")).unwrap().lines().count(), runs);
-        // nothing was committed
-        assert_eq!(git_in(&root, &["rev-list", "--count", "HEAD"]), "1");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -3525,7 +3585,7 @@ flash = \"only\"
             "api-make-tasks-stub",
             "created issue-new-111111\nexists old\nskipped issue-bad-222222: issues/bad.md has no ruling\ngenerated 1 task(s), filed 0 issue(s)\n",
         );
-        let r = || app_with_generator(root.clone(), None, tasks::Launcher::default_cli(), generator.clone());
+        let r = || app_with_generator(root.clone(), tasks::Launcher::default_cli(), generator.clone());
         let (st, v) = json_of(call(r(), post_empty("/api/tasks/from-issues")).await).await;
         assert_eq!(st, StatusCode::OK, "{v}");
         assert_eq!(
@@ -3546,7 +3606,6 @@ flash = \"only\"
         assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
         assert!(v["error"].as_str().unwrap().contains("error: boom"), "{v}");
         assert_eq!(tasks::selection(&root), ["issue-new-111111", "old"]);
-        assert_eq!(git_in(&root, &["rev-list", "--count", "HEAD"]), "1");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -3554,7 +3613,6 @@ flash = \"only\"
     async fn mark_done_changes_only_the_status_of_a_decided_issue() {
         let root = issue_task_repo("api-mark-done");
         let r = || app(root.clone());
-        let head = git_in(&root, &["rev-parse", "HEAD"]);
         let before = std::fs::read_to_string(root.join("issues/2026-01-02_y.md")).unwrap();
         let (st, v) = json_of(call(r(), post_empty("/api/issues/2026-01-02_y/done")).await).await;
         assert_eq!(st, StatusCode::OK, "{v}");
@@ -3562,10 +3620,6 @@ flash = \"only\"
         assert_eq!(v["issue"]["decision"], "**Ruling (user, 2026-01-03):** fix it");
         let after = std::fs::read_to_string(root.join("issues/2026-01-02_y.md")).unwrap();
         assert_eq!(after, before.replacen("status: decided", "status: done", 1));
-        // the working tree changed that one file; nothing is staged or committed
-        assert_eq!(git_in(&root, &["rev-parse", "HEAD"]), head);
-        assert_eq!(git_in(&root, &["diff", "--name-only"]), "issues/2026-01-02_y.md");
-        assert_eq!(git_in(&root, &["diff", "--cached", "--name-only"]), "");
         // done, open and unknown issues are refused (409, 409, 404) and unchanged
         let open = std::fs::read_to_string(root.join("issues/2026-01-01_x.md")).unwrap();
         for (id, want) in [("2026-01-02_y", StatusCode::CONFLICT), ("2026-01-01_x", StatusCode::CONFLICT), ("nope", StatusCode::NOT_FOUND), ("README", StatusCode::NOT_FOUND)] {
@@ -3574,7 +3628,6 @@ flash = \"only\"
         }
         assert_eq!(std::fs::read_to_string(root.join("issues/2026-01-02_y.md")).unwrap(), after);
         assert_eq!(std::fs::read_to_string(root.join("issues/2026-01-01_x.md")).unwrap(), open);
-        assert_eq!(git_in(&root, &["rev-parse", "HEAD"]), head);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -3582,7 +3635,7 @@ flash = \"only\"
     async fn the_new_post_routes_keep_the_host_and_origin_guard() {
         let root = issue_task_repo("api-make-guard");
         let (generator, dir) = stub_generator("api-make-guard-stub", "created issue-g-000000\n");
-        let r = || app_with_generator(root.clone(), None, tasks::Launcher::default_cli(), generator.clone());
+        let r = || app_with_generator(root.clone(), tasks::Launcher::default_cli(), generator.clone());
         let before = std::fs::read_to_string(root.join("issues/2026-01-02_y.md")).unwrap();
         for uri in ["/api/issues/2026-01-02_y/task", "/api/issues/2026-01-02_y/done", "/api/tasks/from-issues"] {
             for (host, origin) in [("127.0.0.1:7878", "http://evil.example"), ("evil.example:7878", "http://127.0.0.1:7878")] {
@@ -3599,7 +3652,7 @@ flash = \"only\"
     #[tokio::test]
     async fn host_and_origin_must_be_this_dashboard() {
         let root = task_repo("api-guard");
-        let r = || app_with_launcher(root.clone(), None, stub_launcher("api-guard-stub"));
+        let r = || app_with_launcher(root.clone(), stub_launcher("api-guard-stub"));
         let req = |host: Option<&str>, origin: Option<&str>| {
             let mut b = Request::get("/api/tasks");
             if let Some(h) = host {
@@ -3636,7 +3689,7 @@ flash = \"only\"
             assert_eq!(st, StatusCode::FORBIDDEN, "{h:?} {o:?}");
         }
         // a cross-site Start changes nothing
-        let head = git_in(&root, &["rev-parse", "HEAD"]);
+        let a_before = std::fs::read_to_string(root.join("tasks/a.md")).unwrap();
         call(r(), put_selection(&["a"])).await;
         let evil = Request::post("/api/tasks/start")
             .header("host", "127.0.0.1:7878")
@@ -3646,8 +3699,8 @@ flash = \"only\"
             .unwrap();
         let (st, _, _) = call(r(), evil).await;
         assert_eq!(st, StatusCode::FORBIDDEN);
-        assert_eq!(git_in(&root, &["rev-parse", "HEAD"]), head);
-        assert!(!root.join(format!(".scratch/dashboard/batch-{}.log", today())).exists());
+        assert_eq!(std::fs::read_to_string(root.join("tasks/a.md")).unwrap(), a_before);
+        assert!(!dash_file(&root, &format!("batch-{}.log", today())).exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 

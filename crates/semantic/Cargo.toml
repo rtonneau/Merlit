@@ -1,15 +1,16 @@
 [package]
-name = "literarthur-semantic"
+name = "merlit-semantic"
 version = "0.1.0"
 edition = "2021"
-description = "Semantic search of the LiterArthur knowledge base: Card vectors, Passages, the Vector cache and the rankings"
+description = "Semantic search of the Merlit knowledge base: Card vectors, Passages, the Vector cache and the rankings"
+license = "MIT"
 publish = false
 
 # Kept out of the core crate so the wasm build stays small (ADR 0011): the core and wasm crates
 # never depend on this one. The model itself (an `Embedder`) is behind a trait here; the real one
 # is `Bge` (bge.rs), and a deterministic fake (feature `fake`) serves the tests.
 [dependencies]
-literarthur-core = { path = "../core" }
+merlit-core = { path = "../core" }
 serde = { version = "1", features = ["derive"] }
 # The Vector cache: the CLI's exact pin (see the comment in crates/cli/Cargo.toml: a newer
 # rusqlite is a different SQLite line).

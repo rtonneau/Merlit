@@ -1,4 +1,4 @@
-//! `literarthur apikeys status|set|clear`: the API keys of outside services, kept out of the
+//! `merlit apikeys status|set|clear`: the API keys of outside services, kept out of the
 //! repository (ADR 0005). The machine settings file is tracked in git (ADR 0002), so a key lives in
 //! the OS keyring (Windows Credential Manager, macOS Keychain, Linux keyutils), or in an
 //! environment variable for CI or a one-off run.
@@ -11,19 +11,19 @@
 //! ```
 //!
 //! A key is looked up in this order: its environment variable (trimmed; it wins), then this tool's
-//! keyring entry (service `literarthur-<name>`, user `api_key`), then the entry the Python tools
+//! keyring entry (service `merlit-<name>`, user `api_key`), then the entry the Python tools
 //! wrote (`tools/base/apikeys.py` through the `keyring` package: service `<name>`, user `api_key`),
 //! so a key stored before the move to Rust is still found. `set` writes only this tool's entry;
 //! `clear` removes both entries, so a cleared key is gone. On Windows the Python entry is a generic
 //! credential whose target is `<name>` (when its user name is `api_key`), else `api_key@<name>`,
-//! with a UTF-16 (else UTF-8) blob; this tool's entry has the target `literarthur-<name>` and the
-//! user name `api_key`, so the Python tools read it as `keyring.get_password("literarthur-<name>",
+//! with a UTF-16 (else UTF-8) blob; this tool's entry has the target `merlit-<name>` and the
+//! user name `api_key`, so the Python tools read it as `keyring.get_password("merlit-<name>",
 //! "api_key")`. On macOS both are generic passwords (service, account). On Linux this tool uses
 //! keyutils, where the Python Secret Service entry is not visible, and keyutils does not survive a
 //! reboot: on Linux prefer the environment variable (`set` says so).
 //!
 //! No output, message or error holds a key value. A debug build (the tests' binary) reads and
-//! writes the JSON file named by `LITERARTHUR_TEST_KEYRING` instead of the OS keyring, so tests
+//! writes the JSON file named by `MERLIT_TEST_KEYRING` instead of the OS keyring, so tests
 //! never touch it; a release build ignores the variable.
 
 use std::path::PathBuf;
@@ -44,7 +44,7 @@ pub const KEYS: [KeySpec; 2] = [
     KeySpec { name: "crossref", label: "Crossref Metadata Plus API key", env: "CROSSREF_PLUS_TOKEN" },
 ];
 
-/// The Mistral API key of `literarthur ocr`. Not one of [`KEYS`]: `status`, `set` and `clear` do not
+/// The Mistral API key of `merlit ocr`. Not one of [`KEYS`]: `status`, `set` and `clear` do not
 /// manage it. It is read as the former `tools/ocr/mistralkey.py` read it ([`Keys::mistral`]): the
 /// `MISTRAL_API_KEY` environment variable (trimmed; it wins), else the python-keyring entry
 /// (service `mistral`, user `api_key`), stored with `python -m keyring set mistral api_key`.
@@ -53,11 +53,11 @@ pub const MISTRAL: KeySpec = KeySpec { name: "mistral", label: "Mistral API key"
 /// The keyring user name of every entry (this tool's and the Python tools').
 pub const USERNAME: &str = "api_key";
 /// This tool's keyring service is this prefix and the key's name.
-pub const OWN_PREFIX: &str = "literarthur-";
+pub const OWN_PREFIX: &str = "merlit-";
 /// What a key value is replaced by in a message.
 pub const MASK: &str = "***";
 /// Debug builds only: a JSON file that stands in for the OS keyring (tests).
-pub const TEST_KEYRING_ENV: &str = "LITERARTHUR_TEST_KEYRING";
+pub const TEST_KEYRING_ENV: &str = "MERLIT_TEST_KEYRING";
 
 /// The spec of a known key name.
 pub fn spec(name: &str) -> Result<&'static KeySpec, String> {
@@ -219,7 +219,7 @@ impl Vault for OsKeyring {
 }
 
 /// A JSON file standing in for the keyring: `{"own": {name: value}, "legacy": {name: value}}`.
-/// For tests only (the Dashboard's, and the debug binary's through `LITERARTHUR_TEST_KEYRING`).
+/// For tests only (the Dashboard's, and the debug binary's through `MERLIT_TEST_KEYRING`).
 pub struct FileVault {
     path: PathBuf,
 }
@@ -291,7 +291,7 @@ pub struct Keys {
 
 /// Python's `str.strip()`.
 fn strip(s: &str) -> &str {
-    literarthur_core::pytext::strip(s)
+    merlit_core::pytext::strip(s)
 }
 
 impl Keys {
@@ -300,7 +300,7 @@ impl Keys {
     }
 
     /// The process environment and the OS keyring (in a debug build, the file named by
-    /// `LITERARTHUR_TEST_KEYRING` when it is set).
+    /// `MERLIT_TEST_KEYRING` when it is set).
     pub fn system() -> Keys {
         let test_file = if cfg!(debug_assertions) { std::env::var_os(TEST_KEYRING_ENV) } else { None };
         let vault: Arc<dyn Vault> = match test_file {
@@ -383,7 +383,7 @@ impl Keys {
         if value.is_empty() {
             return Err(format!("empty value for {}", spec.label));
         }
-        if value.chars().any(literarthur_core::pytext::is_space) {
+        if value.chars().any(merlit_core::pytext::is_space) {
             return Err(format!("{} must not contain white space", spec.label));
         }
         self.vault.write_own(spec, value).map_err(|e| format!("cannot store {} in the OS keyring: {e}", spec.label))
@@ -552,7 +552,7 @@ mod tests {
 
     #[test]
     fn the_file_vault_keeps_both_sides() {
-        let dir = std::env::temp_dir().join(format!("literarthur-filevault-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("merlit-filevault-{}", std::process::id()));
         let v = FileVault::new(dir.join("k.json"));
         let spec = spec("crossref").unwrap();
         v.write_legacy(spec, "old").unwrap();
@@ -571,8 +571,8 @@ mod tests {
     #[test]
     fn os_keyring_reads_the_python_layout_and_writes_its_own() {
         let pid = std::process::id();
-        let own = format!("literarthur-test-{pid}-");
-        let legacy = format!("literarthur-legacytest-{pid}-");
+        let own = format!("merlit-test-{pid}-");
+        let legacy = format!("merlit-legacytest-{pid}-");
         let kr = OsKeyring::with_prefixes(&own, &legacy);
         let openalex = spec("openalex").unwrap();
         let crossref = spec("crossref").unwrap();

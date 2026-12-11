@@ -1,8 +1,8 @@
-//! `literarthur ocr` and `literarthur trim-md`: scientific PDFs to Markdown with the Mistral OCR API
+//! `merlit ocr` and `merlit trim-md`: scientific PDFs to Markdown with the Mistral OCR API
 //! (the port of tools/ocr/mistral-ocr.py and mistral-trim-md.py; the text pipeline itself is the
 //! core's `lite` and `mdtrim`).
 //!
-//! `literarthur ocr PDF [PDF ...]` writes, for each PDF, the folder DIR (`<pdf-stem>/` next to the
+//! `merlit ocr PDF [PDF ...]` writes, for each PDF, the folder DIR (`<pdf-stem>/` next to the
 //! PDF, or `PARENT/<pdf-stem>/` with `-o PARENT`):
 //!
 //! ```text
@@ -26,8 +26,8 @@
 //! Nothing is billed before every check passes (a real PDF of at most 50 MiB, a writable output
 //! folder, an accepted key); the paid response is saved next to the PDF at once, and an error after
 //! that names the `--from-json` command that rebuilds without a new call. `--dry-run` previews
-//! every action with no network and no write. This command never touches the PDF store: the move
-//! there is `literarthur ingest store`.
+//! every action with no network and no write. The converted PDF stays in the paper's
+//! `not_to_use/`.
 //!
 //! Exit codes: 0 ok, 1 a PDF failed, 2 usage error, 3 a duplicate (a failure outranks it).
 //! Differences from the script: output is always plain (`--no-color` is accepted and changes
@@ -44,8 +44,8 @@ use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
-use literarthur_core::lite::{self, Conversion};
-use literarthur_core::{mdtrim, pytext};
+use merlit_core::lite::{self, Conversion};
+use merlit_core::{mdtrim, pytext};
 use regex::Regex;
 
 use self::bib::Biblio;
@@ -128,7 +128,7 @@ impl<'a> Ui<'a> {
 
 // ---------------------------------------------------------------- arguments
 
-/// The options of `literarthur ocr` (mistral-ocr.py's).
+/// The options of `merlit ocr` (mistral-ocr.py's).
 #[derive(clap::Args, Debug, Clone)]
 pub struct Args {
     /// PDF file, wildcard pattern (e.g. "papers/*.pdf", expanded by the command) or folder (its *.pdf files, not subfolders)
@@ -152,7 +152,7 @@ pub struct Args {
     /// Do not look references up on Crossref (no references.bib)
     #[arg(long)]
     pub no_resolve: bool,
-    /// Ask Crossref again instead of reusing its answers cached in .scratch/cache/crossref/
+    /// Ask Crossref again instead of reusing its answers cached in the state folder (cache/crossref/)
     #[arg(long)]
     pub no_cache: bool,
     /// Rebuild from a saved OCR response instead of calling Mistral (default PATH: DIR/assets/ocr.json; an explicit PATH needs a single PDF)
@@ -240,6 +240,21 @@ impl Services for System {
 }
 
 // ---------------------------------------------------------------- paths and small helpers
+
+/// The same folder in the source Data root (`MERLIT_SOURCE_DATA`) of a batch's Staging copy:
+/// `folder` is below the Data root this process runs on (`MERLIT_DATA`, as the batch's agents
+/// and `done` commands have it). None outside a batch.
+pub(crate) fn in_source(folder: &Path) -> Option<PathBuf> {
+    let source = crate::dataroot::source_data()?;
+    let data = resolve(&crate::dataroot::resolve(None).ok()?);
+    Some(source.join(folder.strip_prefix(&data).ok()?))
+}
+
+/// The `ocr.json` of a converted paper folder: its own, else (a batch's Staging copy leaves it out)
+/// the one in `source_folder`, the same folder of the source Data root, read only.
+pub(crate) fn ocr_json_of(folder: &Path, source_folder: Option<&Path>) -> Option<PathBuf> {
+    [Some(folder), source_folder].into_iter().flatten().map(|f| f.join("assets").join("ocr.json")).find(|p| p.is_file())
+}
 
 /// A path as Python's `sorted` orders them here (case-insensitive on Windows).
 pub(crate) fn sort_key(p: &Path) -> String {
@@ -589,7 +604,7 @@ pub fn check_writable(folders: &[PathBuf], name_len: usize, ui: &mut Ui) -> Resu
         if !folder.is_dir() {
             return Err(format!("Output parent folder does not exist: {}", folder.display()));
         }
-        let mut name = format!(".literarthur-ocr-probe-{}", stamp());
+        let mut name = format!(".merlit-ocr-probe-{}", stamp());
         while name.chars().count() < name_len + 32 {
             name.push('x');
         }
@@ -1122,7 +1137,7 @@ fn convert_si(pdf: &Path, args: &Args, ui: &mut Ui, run: &mut Run) -> Result<(&'
         let _ = std::fs::remove_file(cache);
     }
     if out.join("corrections.yaml").is_file() {
-        ui.warn(&format!("{stem} has a corrections.yaml: run `literarthur build lite {stem}` so its SI corrections are applied."));
+        ui.warn(&format!("{stem} has a corrections.yaml: run `merlit build lite {stem}` so its SI corrections are applied."));
     }
     ui.summary(
         &format!("Converted SI of {stem}"),
@@ -1158,7 +1173,7 @@ fn convert_one(pdf: &Path, args: &Args, ui: &mut Ui, run: &mut Run) -> (&'static
             if let Some(cache) = &run.cache {
                 let output = args.output.as_ref().map(|o| format!(" -o \"{}\"", o.display())).unwrap_or_default();
                 ui.warn(&format!(
-                    "The paid OCR response is saved in {}. Rebuild without a new API call:\n  literarthur ocr \"{}\"{output}{} --from-json \"{}\"",
+                    "The paid OCR response is saved in {}. Rebuild without a new API call:\n  merlit ocr \"{}\"{output}{} --from-json \"{}\"",
                     cache.display(),
                     pdf.display(),
                     if args.si { " --si" } else { "" },
@@ -1204,7 +1219,7 @@ fn convert_main(mut pdf: PathBuf, args: &Args, ui: &mut Ui, run: &mut Run) -> Re
             return Err(format!("Bad --pages value {}; use e.g. 0-5 or 0,2-4.", pytext::repr_str(p)).into());
         }
     }
-    if args.from_json.is_none() && !args.force && out.is_dir() && out.join("assets").join("ocr.json").is_file() {
+    if args.from_json.is_none() && !args.force && out.is_dir() && ocr_json_of(&out, in_source(&out).as_deref()).is_some() {
         // a second run on the same PDF: at most a tidy of an older layout, nothing billed
         if tidy(&pdf, &out, ui, args.dry_run) {
             return Ok(("already done", if args.dry_run { "would tidy" } else { "tidied" }.into(), 0));
@@ -1298,7 +1313,7 @@ fn convert_main(mut pdf: PathBuf, args: &Args, ui: &mut Ui, run: &mut Run) -> Re
     Ok(("converted", detail, 0))
 }
 
-/// `literarthur ocr`: every PDF of the arguments; the exit code.
+/// `merlit ocr`: every PDF of the arguments; the exit code.
 pub fn run(args: &Args, services: &mut dyn Services, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let mut ui = Ui::new(out, err);
     let (pdfs, failures) = expand_inputs(&args.inputs);
@@ -1344,7 +1359,7 @@ pub fn run(args: &Args, services: &mut dyn Services, out: &mut dyn Write, err: &
 
 // ---------------------------------------------------------------- trim-md
 
-/// `literarthur trim-md FILE...`: `<name>_lite.md` next to each Markdown file (mistral-trim-md.py),
+/// `merlit trim-md FILE...`: `<name>_lite.md` next to each Markdown file (mistral-trim-md.py),
 /// with a line of statistics each. The file is written with the platform's line ends, as the
 /// script's `write_text` did.
 pub fn trim_md(paths: &[PathBuf], out: &mut dyn Write) -> Result<(), String> {

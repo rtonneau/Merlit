@@ -1,9 +1,9 @@
-//! Tests of `literarthur mcp`, the Dashboard link's MCP bridge (formerly tests/test_dashboard_mcp.py).
+//! Tests of `merlit mcp`, the Dashboard link's MCP bridge (formerly tests/test_dashboard_mcp.py).
 //!
-//! The bridge runs as a subprocess (`CARGO_BIN_EXE_literarthur mcp`) driven over stdio, against a fake
+//! The bridge runs as a subprocess (`CARGO_BIN_EXE_merlit mcp`) driven over stdio, against a fake
 //! Dashboard server (a `TcpListener` on a free loopback port). The smoke test against a real Dashboard
 //! server is `dashboard/tests/mcp_smoke.rs` (it needs that package's binary). No test reaches the
-//! user's Dashboard on port 7878, the network, a viewer, a Publish, a Batch or an Ingest run.
+//! user's Dashboard on port 7878, the network, a viewer, a Batch or an Ingest run.
 //!
 //! Mapping (test_dashboard_mcp.py → here; same names without `test_`):
 //! - initialize_negotiates_the_protocol_and_answers_ping, the_tool_list_is_the_agreed_one_and_says_what_needs_a_click,
@@ -40,11 +40,11 @@ use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use literarthur_cli::mcp::http::{parse_url, Client};
-use literarthur_cli::mcp::render::char_len;
-use literarthur_cli::mcp::tools::{AT_ONCE, CLICK, DATA_NOTE, READ, SCREEN};
-use literarthur_cli::mcp::{self, Bridge, Fail, Server};
-use literarthur_cli::pyjson::Value as V;
+use merlit_cli::mcp::http::{parse_url, Client};
+use merlit_cli::mcp::render::char_len;
+use merlit_cli::mcp::tools::{AT_ONCE, CLICK, DATA_NOTE, READ, SCREEN};
+use merlit_cli::mcp::{self, Bridge, Fail, Server};
+use merlit_cli::pyjson::Value as V;
 
 const FOLDER: &str = "2099_Testauthor_synthetic_paper";
 const KEY: &str = "Testauthor_2099";
@@ -328,7 +328,6 @@ fn standard_routes() -> Vec<(&'static str, String, Handler)> {
             ),
         ),
         ("GET", "/api/viewers".into(), constant(200, js(serde_json::json!({"viewers": [{"id": "pdfcraft"}], "last": "pdfcraft"})))),
-        ("GET", "/api/publish".into(), constant(200, js(serde_json::json!({"branch": "main", "files": [], "ahead": 0, "busy": false})))),
         ("GET", "/api/ingest/scan".into(), constant(200, js(serde_json::json!({"papers": [], "supplements": [], "budget": 3})))),
         ("GET", "/api/ingest/status".into(), constant(200, js(serde_json::json!({"run": null})))),
         ("PUT", format!("{pp}/meta"), constant(200, js(serde_json::json!({"meta": {}, "changed": ["title"], "key_warning": null})))),
@@ -345,7 +344,7 @@ fn standard_routes() -> Vec<(&'static str, String, Handler)> {
             "/api/link/confirm/c1".into(),
             constant(
                 200,
-                j(r#"{"id": "c1", "action": "publish", "summary": "s", "state": "done", "reason": "", "result": {"commit": "abc"},
+                j(r#"{"id": "c1", "action": "ingest", "summary": "s", "state": "done", "reason": "", "result": {"commit": "abc"},
                      "createdAt": 1, "expiresAt": 2, "endedAt": 3, "preview": {"files": []}}"#),
             ),
         ),
@@ -374,14 +373,16 @@ impl Proc {
         Proc::start_in(url, extra_env, None)
     }
 
-    /// `literarthur [--root <root>] mcp`.
+    /// `merlit [--root <root>] mcp`.
     fn start_in(url: Option<&std::ffi::OsStr>, extra_env: &[(&str, &str)], root: Option<&std::path::Path>) -> Proc {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_literarthur"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_merlit"));
         if let Some(root) = root {
             cmd.arg("--root").arg(root);
         }
         cmd.arg("mcp").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         cmd.current_dir(std::env::temp_dir());
+        // never the user's real Data root from the shell
+        cmd.env_remove("MERLIT_DATA");
         for k in ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"] {
             cmd.env_remove(k);
         }
@@ -553,7 +554,6 @@ fn samples() -> Vec<(&'static str, V, &'static str, String)> {
         ("list_tags", empty(), "GET", "/api/tags".into()),
         ("list_authors", j(r#"{"text": "test"}"#), "GET", "/api/authors".into()),
         ("list_viewers", empty(), "GET", "/api/viewers".into()),
-        ("publish_status", empty(), "GET", "/api/publish".into()),
         ("ingest_scan", empty(), "GET", "/api/ingest/scan".into()),
         ("ingest_status", empty(), "GET", "/api/ingest/status".into()),
         ("edit_card", js(serde_json::json!({"paper": KEY, "fields": {"title": "New"}})), "PUT", format!("{pp}/meta")),
@@ -570,7 +570,6 @@ fn samples() -> Vec<(&'static str, V, &'static str, String)> {
         ("make_issue_task", j(r#"{"issue": "i1"}"#), "POST", "/api/issues/i1/task".into()),
         ("select_tasks", j(r#"{"tasks": ["a", "b"]}"#), "PUT", "/api/tasks/selection".into()),
         ("open_pdf", js(serde_json::json!({"paper": KEY, "supplement": true})), "POST", format!("{pp}/open")),
-        ("confirm_publish", empty(), "POST", "/api/link/confirm".into()),
         ("confirm_ingest", j(r#"{"pdfs": ["papers/x.pdf"]}"#), "POST", "/api/link/confirm".into()),
         ("confirm_batch", j(r#"{"ocr_cap": 5}"#), "POST", "/api/link/confirm".into()),
         ("confirm_ruling", j(r#"{"issue": "i1", "text": "Keep the value."}"#), "POST", "/api/link/confirm".into()),
@@ -582,24 +581,24 @@ fn samples() -> Vec<(&'static str, V, &'static str, String)> {
     ]
 }
 
-const READS: [&str; 17] = [
+const READS: [&str; 16] = [
     "link_status", "screen_read", "search", "list_papers", "read_card", "read_page", "read_text", "list_issues", "read_issue",
-    "list_tasks", "list_tags", "list_authors", "list_viewers", "publish_status", "ingest_scan", "ingest_status", "confirm_outcome",
+    "list_tasks", "list_tags", "list_authors", "list_viewers", "ingest_scan", "ingest_status", "confirm_outcome",
 ];
 const SCREENS: [&str; 6] = ["screen_view", "screen_filter", "screen_search", "screen_open_paper", "screen_open_issue", "screen_refresh"];
 const AT_ONCES: [&str; 9] = [
     "edit_card", "edit_author", "fetch_author_details", "save_author_proposals", "add_tag", "describe_tag", "make_issue_task",
     "select_tasks", "open_pdf",
 ];
-const CLICKS: [&str; 8] = [
-    "confirm_publish", "confirm_ingest", "confirm_batch", "confirm_ruling", "confirm_mark_done", "confirm_tag_rename",
+const CLICKS: [&str; 7] = [
+    "confirm_ingest", "confirm_batch", "confirm_ruling", "confirm_mark_done", "confirm_tag_rename",
     "confirm_tag_remove", "confirm_author_rename",
 ];
 /// The three tools that run in the bridge itself (ADR 0012): no route, no Dashboard.
 const SEMANTICS: [&str; 3] = ["search_semantic", "search_hybrid", "find_related"];
-const FORBIDDEN_PREFIXES: [&str; 14] = [
+const FORBIDDEN_PREFIXES: [&str; 13] = [
     "/api/settings", "/api/keys", "/api/crossref", "/api/openalex", "/api/ingest/upload", "/api/ingest/remove",
-    "/api/ingest/start", "/api/publish/", "/api/tasks/start", "/api/tasks/from-issues", "/api/link/pause", "/api/link/resume",
+    "/api/ingest/start", "/api/tasks/start", "/api/tasks/from-issues", "/api/link/pause", "/api/link/resume",
     "/api/link/events", "/api/link/tabs",
 ];
 
@@ -643,8 +642,8 @@ fn the_tool_list_is_the_agreed_one_and_says_what_needs_a_click() {
     groups.sort();
     assert_eq!(sorted, want);
     assert_eq!(sorted, groups);
-    assert_eq!(names.len(), 43);
-    assert_eq!(names[40..], SEMANTICS); // the 40 others come first, in their order
+    assert_eq!(names.len(), 41);
+    assert_eq!(names[38..], SEMANTICS); // the 38 others come first, in their order
     let tool = |n: &str| tools.iter().find(|t| t.get("name").and_then(V::as_str) == Some(n)).unwrap();
     for t in &tools {
         let name = t.get("name").and_then(V::as_str).unwrap();
@@ -762,12 +761,11 @@ fn every_tool_calls_its_route_with_the_agent_header_and_nothing_forbidden() {
         assert_eq!((last.method.as_str(), last.path.as_str()), (method, path.as_str()), "{name} {}", last.raw);
     }
     for req in f.requests() {
-        assert_eq!(req.headers.get("x-literarthur-agent").map(String::as_str), Some("1"), "{}", req.raw);
+        assert_eq!(req.headers.get("x-merlit-agent").map(String::as_str), Some("1"), "{}", req.raw);
         assert_eq!(req.headers.get("host"), Some(&format!("127.0.0.1:{}", f.port)));
         assert!(["GET", "POST", "PUT"].contains(&req.method.as_str()), "{}", req.raw);
         assert!(!FORBIDDEN_PREFIXES.iter().any(|p| req.path.starts_with(p)), "{}", req.raw);
         assert!(!(req.path.ends_with("/accept") || req.path.ends_with("/reject")) || req.path == "/api/authors/accept", "{}", req.raw);
-        assert!(!(req.method == "POST" && req.path == "/api/publish"), "Publish was called directly");
     }
 }
 
@@ -1121,26 +1119,22 @@ fn answers_are_bounded_with_an_explicit_notice() {
     let files: Vec<serde_json::Value> =
         (0..5000).map(|i| serde_json::json!({"path": format!("papers/{i:04}_some_long_folder_name/card.md"), "change": "changed"})).collect();
     let f = fake();
-    f.set("GET", "/api/publish", constant(200, js(serde_json::json!({"branch": "main", "files": files, "ahead": 0, "busy": false}))));
     f.set(
         "POST",
         "/api/link/confirm",
-        constant(200, js(serde_json::json!({"id": "c9", "state": "pending", "summary": "publish", "preview": {"branch": "main", "files": files}}))),
+        constant(200, js(serde_json::json!({"id": "c9", "state": "pending", "summary": "ingest", "preview": {"files": files}}))),
     );
     let mut card = V::obj([("paper", paper_row())]);
     card.set("card", V::Str("x".repeat(1_000_000)));
     card.set("pages", V::Arr(vec![]));
     f.set("GET", &p(), constant(200, card));
     let mut b = Proc::started(&f.url);
-    for (tool, args) in [("publish_status", empty()), ("confirm_publish", empty()), ("read_card", js(serde_json::json!({"paper": KEY})))] {
+    for (tool, args) in [("confirm_ingest", j(r#"{"pdfs": ["papers/x.pdf"]}"#)), ("read_card", js(serde_json::json!({"paper": KEY})))] {
         let t = text(&b.call(tool, args));
         assert!(char_len(&t) <= mcp::RESULT_MAX, "{tool}");
         assert!(t.contains("The answer was cut to stay small"), "{tool}");
     }
-    let publish = body(&b.call("publish_status", empty()));
-    assert!(publish.get("truncated").and_then(V::as_str).unwrap().contains("files: 5000 items, the first"));
-    assert_eq!(publish.get("branch").and_then(V::as_str), Some("main"));
-    let ask = body(&b.call("confirm_publish", empty()));
+    let ask = body(&b.call("confirm_ingest", j(r#"{"pdfs": ["papers/x.pdf"]}"#)));
     assert_eq!(ask.get("id").and_then(V::as_str), Some("c9"));
     assert!(ask.get("truncated").and_then(V::as_str).unwrap().contains("preview.files: 5000 items"));
 }
@@ -1199,7 +1193,7 @@ fn server_error_texts_are_bounded_with_a_note() {
     );
     f.set("POST", "/api/tags", text_answer(422, "t".repeat(100_000)));
     let mut b = Proc::started(&f.url);
-    let r = b.call("confirm_publish", empty());
+    let r = b.call("confirm_ingest", j(r#"{"pdfs": ["papers/x.pdf"]}"#));
     let t = text(&r);
     assert!(is_error(&r) && char_len(&t) <= 3 * mcp::ERROR_MAX + 200);
     assert!(t.contains(&format!("[cut: 100000 characters in all, the first {} shown]", mcp::ERROR_MAX)));
@@ -1538,7 +1532,7 @@ struct Base {
 
 impl Base {
     fn new(name: &str) -> Base {
-        let dir = std::env::temp_dir().join(format!("literarthur-mcp-semantic-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("merlit-mcp-semantic-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let root = dir.join("base");
         copy_dir(&repo().join("tests").join("fixture"), &root);
@@ -1555,7 +1549,7 @@ impl Base {
     /// The bridge on this base, with the fake embedder and a Dashboard URL that nobody listens on.
     fn bridge(&self) -> Proc {
         let url = format!("http://127.0.0.1:{}", free_port());
-        let mut b = Proc::start_in(Some(url.as_ref()), &[("LITERARTHUR_SEMANTIC_FAKE", "1")], Some(&self.root));
+        let mut b = Proc::start_in(Some(url.as_ref()), &[("MERLIT_SEMANTIC_FAKE", "1")], Some(&self.root));
         b.init("2025-06-18");
         b
     }
@@ -1575,7 +1569,7 @@ fn keys_of(result: &V) -> Vec<String> {
 fn the_semantic_tools_work_with_the_dashboard_down_and_make_no_request_to_it() {
     let f = fake();
     let base = Base::new("down");
-    let mut b = Proc::start_in(Some(f.url.as_ref()), &[("LITERARTHUR_SEMANTIC_FAKE", "1")], Some(&base.root));
+    let mut b = Proc::start_in(Some(f.url.as_ref()), &[("MERLIT_SEMANTIC_FAKE", "1")], Some(&base.root));
     b.init("2025-06-18");
     let mut down = base.bridge(); // its Dashboard is not there at all
     for p in [&mut b, &mut down] {
@@ -1604,7 +1598,7 @@ fn the_semantic_tools_work_with_the_dashboard_down_and_make_no_request_to_it() {
         assert_eq!(keys, vec![OTHER.to_string()], "the paper itself is left out");
     }
     assert_eq!(f.count(), 0, "the semantic tools must not call the Dashboard: {:?}", f.requests());
-    assert!(base.root.join(".scratch/cache/semantic/vectors.sqlite").is_file(), "the cache is built under the root");
+    assert!(merlit_cli::semantic::cache_path(&base.root).is_file(), "the cache is built under the root");
 }
 
 #[test]
@@ -1635,17 +1629,17 @@ fn semantic_failures_are_tool_errors_that_say_what_to_do() {
     for n in 0..30 {
         add_paper(&base.root, &format!("2090_Filler{n}_x"), &format!("Filler{n}_2090"), "Filler", "Filler text.");
     }
-    let _ = std::fs::remove_dir_all(base.root.join(".scratch"));
+    let _ = std::fs::remove_dir_all(merlit_cli::semantic::cache_path(&base.root).parent().unwrap());
     let mut b = base.bridge();
     let r = b.call("search_hybrid", js(serde_json::json!({"query": "filler"})));
-    assert!(is_error(&r) && text(&r).contains("literarthur embed"), "{}", text(&r));
+    assert!(is_error(&r) && text(&r).contains("merlit embed"), "{}", text(&r));
     assert!(b.alive());
-    // after `literarthur embed` has built it, the same call runs
-    let embed = Command::new(env!("CARGO_BIN_EXE_literarthur"))
+    // after `merlit embed` has built it, the same call runs
+    let embed = Command::new(env!("CARGO_BIN_EXE_merlit"))
         .arg("--root")
         .arg(&base.root)
         .arg("embed")
-        .env("LITERARTHUR_SEMANTIC_FAKE", "1")
+        .env("MERLIT_SEMANTIC_FAKE", "1")
         .output()
         .unwrap();
     assert!(embed.status.success(), "{}", String::from_utf8_lossy(&embed.stderr));
@@ -1654,14 +1648,26 @@ fn semantic_failures_are_tool_errors_that_say_what_to_do() {
 }
 
 #[test]
-fn a_root_without_papers_is_refused_by_the_semantic_tools() {
-    let dir = std::env::temp_dir().join(format!("literarthur-mcp-semantic-noroot-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+fn with_no_data_root_the_bridge_starts_and_the_semantic_tools_say_so() {
+    let cfg = std::env::temp_dir().join(format!("merlit-mcp-noconfig-{}", std::process::id()));
     let url = format!("http://127.0.0.1:{}", free_port());
-    let mut b = Proc::start_in(Some(url.as_ref()), &[("LITERARTHUR_SEMANTIC_FAKE", "1")], Some(&dir));
+    let cfg_s = cfg.to_string_lossy().into_owned();
+    let mut b = Proc::start_in(Some(url.as_ref()), &[("MERLIT_SEMANTIC_FAKE", "1"), ("MERLIT_CONFIG_DIR", cfg_s.as_str())], None);
     b.init("2025-06-18");
     let r = b.call("search_semantic", j(r#"{"query": "x"}"#));
-    assert!(is_error(&r) && text(&r).contains("papers/") && text(&r).contains("--root"), "{}", text(&r));
+    assert!(is_error(&r) && text(&r).contains("--data") && text(&r).contains("settings set-data"), "{}", text(&r));
+    assert!(b.alive());
+}
+
+#[test]
+fn a_root_without_papers_is_refused_by_the_semantic_tools() {
+    let dir = std::env::temp_dir().join(format!("merlit-mcp-semantic-noroot-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let url = format!("http://127.0.0.1:{}", free_port());
+    let mut b = Proc::start_in(Some(url.as_ref()), &[("MERLIT_SEMANTIC_FAKE", "1")], Some(&dir));
+    b.init("2025-06-18");
+    let r = b.call("search_semantic", j(r#"{"query": "x"}"#));
+    assert!(is_error(&r) && text(&r).contains("papers/") && text(&r).contains("--data"), "{}", text(&r));
     drop(b);
     let _ = std::fs::remove_dir_all(&dir);
 }

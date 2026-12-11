@@ -2,7 +2,7 @@
 status: queued
 paper: 2099_Testauthor_synthetic_paper
 allowed: [papers/2099_Testauthor_synthetic_paper/card.md, notes/*.md]
-done: [literarthur check]
+done: [merlit check]
 ocr_pages: 0
 web: [doi.org]
 ---

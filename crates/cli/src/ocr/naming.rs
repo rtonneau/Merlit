@@ -6,8 +6,8 @@
 use std::sync::OnceLock;
 
 use chrono::Datelike;
-use literarthur_core::lite::ref_heading;
-use literarthur_core::pytext::{self, digit_value, is_space, RE_SPACE, RE_WORD};
+use merlit_core::lite::ref_heading;
+use merlit_core::pytext::{self, digit_value, is_space, RE_SPACE, RE_WORD};
 use regex::Regex;
 use unicode_normalization::UnicodeNormalization;
 

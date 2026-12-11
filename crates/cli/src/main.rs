@@ -1,42 +1,49 @@
-//! `literarthur`: the command-line tool of the LiterArthur knowledge base.
+//! `merlit`: the command-line tool of the Merlit knowledge base.
 //!
 //! Install it once per machine with `cargo install --path crates/cli` (`dashboard/install.ps1`
-//! does it) so that `literarthur` is on `PATH`. Every command takes the repository root from
-//! `--root`, else the nearest ancestor of the working directory that holds `papers/` and
-//! `tags.toml`.
+//! does it) so that `merlit` is on `PATH`. Every command takes the Data root from `--data`,
+//! else `MERLIT_DATA`, else `data_root` in the User config (`merlit settings set-data
+//! <path>` writes it); see `merlit_cli::dataroot`.
 
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
-use literarthur_cli::apikeys::{self, Keys};
-use literarthur_cli::{authors, build, check, crossref, dedup, digitise, figures, find_root, flatten, hooks, ingest, issue, mcp, net, ocr, openalex, page, records, review, semantic, settings};
+use merlit_cli::apikeys::{self, Keys};
+use merlit_cli::{authors, build, check, crossref, data, dataroot, dedup, digitise, figures, ingest, issue, mcp, net, ocr, openalex, page, records, review, semantic, settings};
 
 #[derive(Parser)]
-#[command(name = "literarthur", version = literarthur_cli::VERSION, about = "The LiterArthur knowledge-base tool")]
+#[command(name = "merlit", version = merlit_cli::VERSION, about = "The Merlit knowledge-base tool")]
 struct Cli {
-    /// The repository root (default: found from the working directory)
-    #[arg(long, global = true)]
-    root: Option<PathBuf>,
+    /// The Data root, the folder that holds the base (default: MERLIT_DATA, else data_root of the User config; see `settings`)
+    #[arg(long, global = true, alias = "root")]
+    data: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
 
 #[derive(Subcommand)]
 enum Command {
-    /// Print this machine's settings file path and its values
+    /// Print the User config path, the Data root, the state dir and this machine's settings (`settings set-data <path>` names the Data root)
     Settings {
         /// The machine whose settings to read (default: this computer, upper-cased)
         #[arg(long)]
         machine: Option<String>,
+        #[command(subcommand)]
+        action: Option<SettingsCommand>,
+    },
+    /// Make a Data root, refresh the template files (AGENTS.md, skills, READMEs) of one, or migrate an old checkout into one
+    Data {
+        #[command(subcommand)]
+        action: DataCommand,
     },
     /// Issues for the user (issues/README.md)
     Issue {
         #[command(subcommand)]
         action: IssueCommand,
     },
-    /// Locate one page of a paper's PDF in the PDF store; with --png, render it to the temp directory
+    /// Locate one page of a paper's PDF (papers/<folder>/not_to_use/); with --png, render it to the temp directory
     Page {
         /// The paper's key from its card (e.g. Chappuis_2024)
         key: String,
@@ -102,8 +109,6 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Flatten the base: `<TOPIC>/<folder>/` becomes `papers/<folder>/`, in the repository and the PDF store
-    Flatten(FlattenArgs),
     /// Duplicate checks of the base (the ingest skill's scan, the OCR guard); answers JSON
     Dedup {
         #[command(subcommand)]
@@ -136,9 +141,9 @@ enum Command {
         /// Report only the errors of this paper folder (or card key)
         #[arg(long, value_name = "FOLDER|KEY", num_args = 0..=1, default_missing_value = check::NO_VALUE)]
         paper: Option<String>,
-        /// Report only the errors of the paper folders absent from git revision REV (default HEAD)
-        #[arg(long, value_name = "REV", num_args = 0..=1, require_equals = true, default_missing_value = "HEAD")]
-        new: Option<String>,
+        /// Report only the errors of the papers whose card `added:` date is on or after DATE (YYYY-MM-DD)
+        #[arg(long, value_name = "DATE")]
+        added_since: Option<String>,
         /// Print the result as one JSON object: {"papers": N, "errors": [{"message", "paper", "kind"}], "warnings": [...]}
         #[arg(long)]
         json: bool,
@@ -179,16 +184,58 @@ enum Command {
     },
     /// The Dashboard link's MCP server on stdin and stdout (mcp-hub starts it): tools that see and move
     /// the user's open Dashboard tab, search and read the base, and change it through the Dashboard
-    /// server, Publish and runs only after the user's click. LITERARTHUR_DASHBOARD_URL gives the server
+    /// server, runs only after the user's click. MERLIT_DASHBOARD_URL gives the server
     /// (default http://127.0.0.1:7878; only http://127.0.0.1:<port> or http://localhost:<port>).
-    /// --root only names the repository in the hint given when the server is down (default: the
-    /// repository this binary was built from).
+    /// The semantic tools read the Data root (--data, MERLIT_DATA or the User config); the hint
+    /// given when the server is down names it.
     Mcp,
-    /// Install the git pre-commit hook that runs the base check
-    InstallHooks {
-        /// Replace a pre-commit hook this command did not write
+}
+
+#[derive(Subcommand)]
+enum DataCommand {
+    /// Make a Data root in a missing or empty folder: the template files, papers/, notes/, env/, empty tags.toml and
+    /// authors.toml and the generated files; writes data_root in the User config
+    Init {
+        /// The new Data root folder
+        path: PathBuf,
+    },
+    /// Rewrite the template files of the Data root (the one with a .merlit-data.toml marker) that differ from this build's, and list them
+    Update,
+    /// Copy an old checkout's data paths and its PDF store into a Data root with the templates, verify (SHA-256 of every
+    /// file, every target file readable, `check`), and only then write data_root in the User config. Refused with
+    /// uncommitted or unpushed data changes, a checkout behind its upstream, a batch/* branch, an unfinished Ingest run,
+    /// or a target that is neither empty nor a Data root. Exit 1 on a refusal or a failed verification
+    Migrate {
+        /// The old checkout: a git clone with the base at its root (runs git there, read only)
         #[arg(long)]
-        force: bool,
+        from_repo: PathBuf,
+        /// The Data root to fill: a missing or empty folder, or a Data root (only the files it lacks are copied; one it
+        /// has is compared, never overwritten)
+        #[arg(long)]
+        to: PathBuf,
+        /// The PDF store (default: pdf_store of <checkout>/env/<MACHINE>/settings.toml)
+        #[arg(long)]
+        pdf_store: Option<PathBuf>,
+        /// Check the preconditions and say what would be copied; write nothing
+        #[arg(long, conflicts_with = "delete_sources")]
+        dry_run: bool,
+        /// After a passing verification, delete the PDF store folder and the checkout's data paths (each printed); nothing
+        /// when a source file appeared or changed since it was listed
+        #[arg(long)]
+        delete_sources: bool,
+    },
+    /// The data paths, one per line (a folder ends in /): what `migrate` copies, and what the publication audit
+    /// forbids at the root of the software repository
+    #[command(hide = true)]
+    Paths,
+}
+
+#[derive(Subcommand)]
+enum SettingsCommand {
+    /// Write data_root in the User config: the Data root of every command that gets no --data and no MERLIT_DATA
+    SetData {
+        /// The Data root folder
+        path: PathBuf,
     },
 }
 
@@ -208,8 +255,8 @@ Duplicate guard: in a papers/ folder with cards, the first 3 pages are OCR'd fir
 the base; a match stops there (exit 3, --allow-duplicate converts anyway). Nothing is billed before
 the PDF, the output folder and the API key are checked. The paid response is saved next to the PDF
 until the output is written; an error after the OCR names the --from-json command that rebuilds it.
---dry-run previews every action with no network and no write. This command never writes to the PDF
-store (that is `literarthur ingest store`).
+--dry-run previews every action with no network and no write. The PDF stays in the paper's
+not_to_use/ folder.
 
 The Mistral API key: MISTRAL_API_KEY, else the OS keyring (service mistral, user api_key; store it
 with: python -m keyring set mistral api_key). Not needed with --from-json. Exit 0 ok, 1 a PDF failed,
@@ -262,14 +309,7 @@ enum IngestCommand {
         #[arg(long)]
         error: Option<String>,
     },
-    /// Move a paper's PDF to the PDF store and copy its ocr.json there (never overwrites)
-    Store {
-        folder: String,
-        /// The supplement's PDF and ocr.si.json
-        #[arg(long)]
-        si: bool,
-    },
-    /// Move a duplicate's new folder out of the base, to .scratch/duplicates/
+    /// Move a duplicate's new folder out of the base, to `duplicates/` in the state folder
     Duplicate { folder: String },
 }
 
@@ -277,7 +317,7 @@ enum IngestCommand {
 enum TasksCommand {
     /// List tasks
     List,
-    /// Create queued tasks (and open issues) from decided issues, loose PDFs and `literarthur check` failures
+    /// Create queued tasks (and open issues) from decided issues, loose PDFs and `merlit check` failures
     Generate {
         /// From the decided issues only
         #[arg(long, conflicts_with = "issue")]
@@ -294,21 +334,27 @@ enum TasksCommand {
         #[arg(long, value_name = "KEY")]
         paper: Vec<String>,
     },
-    /// Merge batch/<date>, or cherry-pick the named tasks, and mark them accepted
+    /// Copy the Change sets of batch <date> (or of the named tasks) into the Data root and mark the tasks accepted
     Accept {
         /// Batch date, YYYY-MM-DD
         date: String,
         /// Task names (default: the whole batch)
         tasks: Vec<String>,
     },
-    /// Mark the named tasks (default: every done one) of batch/<date> rejected
+    /// Drop the Change sets of batch <date> (or of the named tasks) and mark the tasks rejected
     Reject {
         /// Batch date, YYYY-MM-DD
         date: String,
         /// Task names (default: the whole batch)
         tasks: Vec<String>,
     },
-    /// Run the queued tasks in a batch worktree
+    /// Remove the Data root lock (`.lock`) after printing it; another machine's lock needs --force
+    Unlock {
+        /// Remove a lock held by another machine, or by a live process here
+        #[arg(long)]
+        force: bool,
+    },
+    /// Run the queued tasks in a Staging copy of the Data root; each task ends in a Change set to accept or reject
     Run {
         /// Most OCR pages this batch may spend
         #[arg(long, default_value_t = 0, allow_negative_numbers = true)]
@@ -317,10 +363,10 @@ enum TasksCommand {
         #[arg(long)]
         date: Option<String>,
         /// Seconds allowed per task
-        #[arg(long, default_value_t = literarthur_core::tasks::DEFAULT_TIMEOUT)]
+        #[arg(long, default_value_t = merlit_core::tasks::DEFAULT_TIMEOUT)]
         timeout: u64,
         /// Most API dollars one task may spend
-        #[arg(long = "max-budget-usd", default_value_t = literarthur_core::tasks::DEFAULT_BUDGET, allow_negative_numbers = true)]
+        #[arg(long = "max-budget-usd", default_value_t = merlit_core::tasks::DEFAULT_BUDGET, allow_negative_numbers = true)]
         budget: f64,
         /// The agent program looked up on PATH
         #[arg(long, default_value = "claude", hide = true)]
@@ -328,30 +374,31 @@ enum TasksCommand {
     },
 }
 
-/// `literarthur tasks`: prints as tasks.py did. A refusal is `error: ...` on stdout and exit 1;
+/// `merlit tasks`: prints as tasks.py did. A refusal is `error: ...` on stdout and exit 1;
 /// an unexpected failure is reported on stderr (exit 1); a Ctrl-C during `run` exits 130.
 fn run_tasks(root: &std::path::Path, action: &TasksCommand) -> u8 {
-    use literarthur_cli::tasks::{self, Refusal};
+    use merlit_cli::tasks::{self, Refusal};
     // the root as Python's `Path(root)` shows it (separators normalised: `D:/x` prints as `D:\x` on Windows)
     let root: &std::path::Path = &root.components().collect::<PathBuf>();
     let out = &mut std::io::stdout().lock();
-    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("literarthur"));
+    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("merlit"));
     let claude = match action {
         TasksCommand::Run { claude, .. } => claude.clone(),
         _ => "claude".into(),
     };
-    let digiplot_exe = literarthur_cli::settings::load(root, &literarthur_cli::settings::machine_name()).ok().and_then(|s| s.digiplot_exe());
+    let digiplot_exe = merlit_cli::settings::load(root, &merlit_cli::settings::machine_name()).ok().and_then(|s| s.digiplot_exe());
     let mut system = tasks::System { exe, claude, digiplot_exe };
     let result: Result<u8, Refusal> = match action {
         TasksCommand::List => Ok(tasks::list(root, out)),
         TasksCommand::Generate { issues, issue } => tasks::generate::generate(root, *issues, issue.as_deref(), &mut system, out, &mut std::io::stderr().lock()),
         TasksCommand::Backfill { source, paper } => tasks::generate::backfill(root, source, paper, out).map_err(Refusal::from),
         TasksCommand::Accept { date, tasks: names } => tasks::accept::accept(root, date, names, &mut system, out),
-        TasksCommand::Reject { date, tasks: names } => tasks::accept::reject(root, date, names, &mut system, out),
+        TasksCommand::Reject { date, tasks: names } => tasks::accept::reject(root, date, names, out),
+        TasksCommand::Unlock { force } => merlit_cli::lock::unlock(root, *force, out).map_err(Refusal::User),
         TasksCommand::Run { ocr_cap, date, timeout, budget, .. } => {
             tasks::proc::install_interrupt_handler();
             // the log's first line names the runner, so a batch run by a stale install shows it
-            let _ = writeln!(out, "literarthur {} ({})", literarthur_cli::VERSION, system.exe.display());
+            let _ = writeln!(out, "merlit {} ({})", merlit_cli::VERSION, system.exe.display());
             let options = tasks::run::Options { ocr_cap: *ocr_cap, date: date.clone(), timeout: *timeout, budget: *budget };
             tasks::run::run(root, &options, &mut system, out).map_err(Refusal::from)
         }
@@ -363,13 +410,13 @@ fn posix(p: &std::path::Path) -> String {
     p.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/")
 }
 
-/// `literarthur ingest`: errors print `error: ...` on stdout, exit 1, as ingest.py did.
+/// `merlit ingest`: errors print `error: ...` on stdout, exit 1, as ingest.py did.
 fn run_ingest(root: &std::path::Path, action: &IngestCommand) -> u8 {
     let root = &ocr::resolve(root);
     let out = &mut std::io::stdout().lock();
     let rooted = |p: &PathBuf| if p.is_absolute() { p.clone() } else { root.join(p) };
     // a folder that is not one plain name could reach outside papers/: a usage error
-    if let IngestCommand::Store { folder, .. } | IngestCommand::Duplicate { folder } = action {
+    if let IngestCommand::Duplicate { folder } = action {
         if !ingest::plain_folder(folder) {
             println!("error: {}", ingest::not_plain(folder));
             return 2;
@@ -377,8 +424,7 @@ fn run_ingest(root: &std::path::Path, action: &IngestCommand) -> u8 {
     }
     let result: Result<u8, String> = match action {
         IngestCommand::Scan { targets, rate, json } => {
-            let store = ingest::machine_pdf_store(root);
-            ingest::scan(root, targets, *rate, *json, store.as_deref(), out, &mut std::io::stderr().lock());
+            ingest::scan(root, targets, *rate, *json, out, &mut std::io::stderr().lock());
             Ok(0)
         }
         IngestCommand::New { pdfs, budget } => ingest::new_status(root, pdfs, *budget, None).map(|p| {
@@ -389,6 +435,7 @@ fn run_ingest(root: &std::path::Path, action: &IngestCommand) -> u8 {
             if *budget <= 0.0 {
                 Err("--budget must be > 0".into())
             } else {
+                merlit_cli::tasks::proc::install_interrupt_handler();
                 ingest::run(root, &rooted(status), *budget, claude, *timeout, &mut ingest::Claude, out)
             }
         }
@@ -398,10 +445,6 @@ fn run_ingest(root: &std::path::Path, action: &IngestCommand) -> u8 {
                 0
             })
         }
-        IngestCommand::Store { folder, si } => ingest::store(root, folder, *si, ingest::machine_pdf_store(root).as_deref()).map(|lines| {
-            println!("{}", lines.join("\n"));
-            0
-        }),
         IngestCommand::Duplicate { folder } => ingest::duplicate(root, folder).map(|d| {
             println!("moved to {}", posix(d.strip_prefix(root).unwrap_or(&d)));
             0
@@ -431,16 +474,16 @@ enum FiguresCommand {
         /// The figure's name, e.g. "Fig. 3"
         #[arg(long, requires = "id")]
         name: Option<String>,
-        #[arg(long, requires = "id", value_parser = literarthur_core::figures::KINDS)]
+        #[arg(long, requires = "id", value_parser = merlit_core::figures::KINDS)]
         kind: Option<String>,
         /// The record type the y axis could feed, else none
-        #[arg(long, requires = "id", value_parser = literarthur_core::figures::HINTS)]
+        #[arg(long, requires = "id", value_parser = merlit_core::figures::HINTS)]
         hint: Option<String>,
         /// Panel labels, comma separated
         #[arg(long, requires = "id", value_delimiter = ',')]
         panels: Option<Vec<String>>,
         /// The text the image belongs to
-        #[arg(long, requires = "id", value_parser = literarthur_core::records::SOURCES)]
+        #[arg(long, requires = "id", value_parser = merlit_core::records::SOURCES)]
         source: Option<String>,
         /// Set `screened` to today: every figure of the paper was looked at (also with none tagged)
         #[arg(long)]
@@ -458,7 +501,7 @@ enum FiguresCommand {
         #[arg(long, value_name = "KEY")]
         paper: Vec<String>,
     },
-    /// Build or complete .scratch/digiplot/<folder>.digiplot/: one Figure per tagged image (per panel) of figures.yaml, a 300 dpi crop of the PDF page with its metadata pre-filled; only missing Figures are added
+    /// Build or complete digiplot/<folder>.digiplot/ in the state folder (see `settings`): one Figure per tagged image (per panel) of figures.yaml, a 300 dpi crop of the PDF page with its metadata pre-filled; only missing Figures are added
     Prepare {
         /// The paper folder under papers/, or its card key
         paper: String,
@@ -481,7 +524,7 @@ enum FiguresCommand {
         /// The panel, for a figure whose entry lists panels
         #[arg(long)]
         panel: Option<String>,
-        #[arg(long, default_value = "manual", value_parser = literarthur_core::figures::METHODS)]
+        #[arg(long, default_value = "manual", value_parser = merlit_core::figures::METHODS)]
         method: String,
         /// Who digitised it (default: agent for --method auto, else user)
         #[arg(long)]
@@ -512,10 +555,10 @@ struct DigitiseArgs {
     #[arg(long)]
     page: i64,
     /// The record type; y is `g` (gvalue), `k` (rate), `energy` (beam) or `amount`
-    #[arg(long = "type", value_parser = literarthur_core::digitise::TYPES)]
+    #[arg(long = "type", value_parser = merlit_core::digitise::TYPES)]
     kind: String,
     /// The condition holding the x value
-    #[arg(long = "x", value_parser = literarthur_core::records::CONDITIONS)]
+    #[arg(long = "x", value_parser = merlit_core::records::CONDITIONS)]
     x_name: String,
     #[arg(long)]
     x_unit: String,
@@ -524,7 +567,7 @@ struct DigitiseArgs {
     /// Figure name, e.g. 'Fig. 35' (default: the file's stem)
     #[arg(long)]
     figure: Option<String>,
-    #[arg(long, default_value = "main", value_parser = literarthur_core::records::SOURCES)]
+    #[arg(long, default_value = "main", value_parser = merlit_core::records::SOURCES)]
     source: String,
     /// Import only this dataset (repeatable; default all)
     #[arg(long = "dataset")]
@@ -548,7 +591,7 @@ struct DigitiseArgs {
 
 #[derive(Subcommand)]
 enum RecordsCommand {
-    /// Check records.yaml files against the schema (no card key or page check: `literarthur check` adds them); prints `ERROR <file>: <error>` lines (exit 1 when there are some)
+    /// Check records.yaml files against the schema (no card key or page check: `merlit check` adds them); prints `ERROR <file>: <error>` lines (exit 1 when there are some)
     Validate {
         #[arg(required = true, value_name = "FILE")]
         files: Vec<PathBuf>,
@@ -574,7 +617,7 @@ enum BuildCommand {
     Db,
     /// Upgrade every records.yaml to the current schema (rewritten canonically: comments are lost)
     Migrate,
-    /// Rebuild a paper's .lite.md (and .si.lite.md) from its assets/ocr.json (else the PDF store's copy) and corrections.yaml
+    /// Rebuild a paper's .lite.md (and .si.lite.md) from its assets/ocr.json  and corrections.yaml
     Lite {
         /// The paper folder (its name, or its path papers/<folder>, which also gives the root)
         #[arg(required_unless_present = "all", conflicts_with = "all")]
@@ -611,31 +654,6 @@ enum ReviewCommand {
     },
 }
 
-#[derive(Args)]
-struct FlattenArgs {
-    /// List every move, change nothing
-    #[arg(long)]
-    dry_run: bool,
-    /// The PDF store root (default: pdf_store of this machine's settings)
-    #[arg(long)]
-    store: Option<PathBuf>,
-    /// Leave the repository alone
-    #[arg(long)]
-    skip_repo: bool,
-    /// Leave the PDF store alone
-    #[arg(long)]
-    skip_store: bool,
-    /// Where to write the move manifest (default: <root>/.scratch/flatten-manifest-<time>.json)
-    #[arg(long)]
-    manifest: Option<PathBuf>,
-    /// The topic folders to flatten
-    #[arg(long, num_args = 1.., value_name = "TOPIC", default_values_t = flatten::LEGACY_TOPICS.map(String::from))]
-    topics: Vec<String>,
-    /// Move the store folders of MANIFEST back
-    #[arg(long, value_name = "MANIFEST")]
-    reverse: Option<PathBuf>,
-}
-
 #[derive(Subcommand)]
 enum DedupCommand {
     /// The cards of the base as JSON: key, folder, title, doi
@@ -648,11 +666,8 @@ enum DedupCommand {
     MatchText,
     /// Records matching a paper's DOI and titles; standard input: {"doi": ..., "titles": [...], "records": [...]}
     MatchIdentity,
-    /// The PDFs that have a byte-identical file in the PDF store: {pdf: paper folder}
+    /// The PDFs that have a byte-identical file in a paper's not_to_use/ folder of the Data root: {pdf: paper folder}
     StoredCopies {
-        /// The PDF store root
-        #[arg(long)]
-        store: PathBuf,
         /// The PDFs to look for
         #[arg(required = true)]
         pdfs: Vec<PathBuf>,
@@ -792,13 +807,7 @@ struct FileArgs {
 }
 
 fn root_of(cli: &Cli) -> Result<PathBuf, String> {
-    if let Some(r) = &cli.root {
-        return Ok(r.clone());
-    }
-    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    find_root(&cwd).ok_or_else(|| {
-        format!("{} is not inside a LiterArthur repository (no papers/ and tags.toml above it); use --root", cwd.display())
-    })
+    dataroot::resolve(cli.data.as_deref())
 }
 
 fn body_of(a: &FileArgs) -> Result<String, String> {
@@ -841,36 +850,6 @@ fn stdin_text() -> Result<String, Failure> {
     Ok(s)
 }
 
-/// `flatten` runs on a base that has no `papers/` yet: the root is `--root`, else the nearest
-/// ancestor with a `tags.toml`.
-fn flatten_root(cli: &Cli) -> Result<PathBuf, Failure> {
-    if let Some(r) = &cli.root {
-        return Ok(r.clone());
-    }
-    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    cwd.ancestors()
-        .find(|d| d.join("tags.toml").is_file())
-        .map(std::path::Path::to_path_buf)
-        .ok_or_else(|| format!("{} is not inside a LiterArthur repository (no tags.toml above it); use --root", cwd.display()).into())
-}
-
-fn run_flatten(cli: &Cli, a: &FlattenArgs) -> Result<(), Failure> {
-    let o = flatten::Options {
-        root: flatten_root(cli)?,
-        store: a.store.clone(),
-        topics: a.topics.clone(),
-        skip_repo: a.skip_repo,
-        skip_store: a.skip_store,
-        dry_run: a.dry_run,
-        manifest: a.manifest.clone(),
-        reverse: a.reverse.clone(),
-    };
-    flatten::run(&o, &settings::machine_name(), &flatten::Mover::real(), &mut |line| println!("{line}")).map_err(|e| match e {
-        flatten::Error::Usage(message) => Failure { message, code: 2 },
-        flatten::Error::Failed(message) => Failure { message, code: 1 },
-    })
-}
-
 /// A key value from standard input: a hidden prompt on a terminal, else everything piped in.
 fn key_value() -> Result<String, String> {
     use std::io::IsTerminal;
@@ -890,7 +869,7 @@ fn run_apikeys(action: &ApikeysCommand) -> u8 {
         ApikeysCommand::Status { json: false } => Ok(keys.status_text()),
         ApikeysCommand::Set { name } => {
             #[cfg(target_os = "linux")]
-            eprintln!("literarthur: warning: on Linux the key is kept in the kernel keyring (keyutils), which is lost at reboot; prefer the environment variable");
+            eprintln!("merlit: warning: on Linux the key is kept in the kernel keyring (keyutils), which is lost at reboot; prefer the environment variable");
             key_value().and_then(|v| keys.store(name, &v)).and_then(|()| keys.status_of(name)).map(|st| st.dumps() + "\n")
         }
         ApikeysCommand::Clear { name } => keys.clear(name).and_then(|()| keys.status_of(name)).map(|st| st.dumps() + "\n"),
@@ -972,9 +951,8 @@ fn run_authors(root: PathBuf, action: &AuthorsCommand) -> u8 {
 }
 
 fn run(cli: &Cli) -> Result<(), Failure> {
-    // `flatten` and the stdin-driven `dedup` checks need no `papers/` folder.
+    // the stdin-driven `dedup` checks need no `papers/` folder.
     match &cli.command {
-        Command::Flatten(a) => return run_flatten(cli, a),
         Command::Dedup { action: DedupCommand::Records { papers: Some(papers) } } => {
             println!("{}", dedup::records(papers));
             return Ok(());
@@ -987,8 +965,8 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             println!("{}", dedup::match_identity(&stdin_text()?)?);
             return Ok(());
         }
-        Command::Dedup { action: DedupCommand::StoredCopies { store, pdfs } } => {
-            println!("{}", dedup::stored_copies(pdfs, store)?);
+        Command::Dedup { action: DedupCommand::StoredCopies { pdfs } } => {
+            println!("{}", dedup::stored_copies(pdfs, &root_of(cli)?)?);
             return Ok(());
         }
         _ => {}
@@ -998,12 +976,48 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         println!("{}", review::extract(&draft_text(draft)?).dump());
         return Ok(());
     }
+    // `settings set-data` needs no Data root: it is how one is named.
+    if let Command::Settings { action: Some(SettingsCommand::SetData { path }), .. } = &cli.command {
+        let written = dataroot::set_data_root(path)?;
+        println!("data_root = {} (in {})", written.display(), dataroot::config_path()?.display());
+        return Ok(());
+    }
+    // `data init` and `data migrate` make the Data root; `data update` needs only one, found as for every command.
+    if let Command::Data { action } = &cli.command {
+        let out = &mut std::io::stdout().lock();
+        match action {
+            DataCommand::Init { path } => data::init(path, out)?,
+            DataCommand::Update => data::update(&root_of(cli)?, out)?,
+            DataCommand::Migrate { from_repo, to, pdf_store, dry_run, delete_sources } => {
+                let options = data::migrate::Options {
+                    checkout: from_repo.clone(),
+                    target: to.clone(),
+                    pdf_store: pdf_store.clone(),
+                    dry_run: *dry_run,
+                    delete_sources: *delete_sources,
+                };
+                data::migrate::run(&options, out)?
+            }
+            DataCommand::Paths => {
+                for p in data::paths::DATA_PATHS {
+                    let _ = writeln!(out, "{p}");
+                }
+            }
+        }
+        return Ok(());
+    }
     let root = root_of(cli)?;
     match &cli.command {
-        Command::Settings { machine } => {
+        Command::Settings { machine, .. } => {
             let machine = machine.as_ref().map(|m| m.trim().to_uppercase()).unwrap_or_else(settings::machine_name);
-            print!("{}", settings::report(&root, &machine)?);
+            let report = settings::report(&root, &machine)?;
+            println!("User config: {}", dataroot::config_path()?.display());
+            println!("Data root: {}", root.display());
+            println!("State dir: {}", dataroot::state_dir()?.display());
+            println!("State of this Data root: {}", dataroot::state_root(&root)?.display());
+            print!("Machine settings: {report}");
         }
+        Command::Data { .. } => unreachable!("handled above"),
         Command::Issue { action: IssueCommand::File(a) } => {
             let body = body_of(a)?;
             let new = issue::NewIssue {
@@ -1026,10 +1040,10 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         }
         Command::Related { key, limit, json } => semantic::related(&root, key, *limit, *json, &mut std::io::stdout().lock(), &mut std::io::stderr().lock())?,
         Command::Page { key, page, png, si } => {
-            print!("{}", page::run(&root, &settings::machine_name(), key, *page, *png, *si)?.report());
+            print!("{}", page::run(&root, key, *page, *png, *si)?.report());
         }
         Command::Figures { action: FiguresCommand::List { paper, json } } => {
-            print!("{}", figures::list_report(&figures::list_images(&root, &settings::machine_name(), paper)?, *json));
+            print!("{}", figures::list_report(&figures::list_images(&root, paper)?, *json));
         }
         Command::Figures { action: FiguresCommand::Tag { paper, id, name, kind, hint, panels, source, screened } } => {
             let args = figures::TagArgs {
@@ -1042,26 +1056,26 @@ fn run(cli: &Cli) -> Result<(), Failure> {
                 source: source.clone(),
                 screened: *screened,
             };
-            print!("{}", figures::tag(&root, &settings::machine_name(), &args)?);
+            print!("{}", figures::tag(&root, &args)?);
         }
         Command::Figures { action: FiguresCommand::Tasks { paper, digitise, .. } } => {
             let out = &mut std::io::stdout().lock();
             let made = if *digitise {
-                literarthur_cli::tasks::generate::figures_digitise(&root, paper, out)
+                merlit_cli::tasks::generate::figures_digitise(&root, paper, out)
             } else {
-                literarthur_cli::tasks::generate::figures_tag(&root, paper, out)
+                merlit_cli::tasks::generate::figures_tag(&root, paper, out)
             };
             made.map_err(|f| format!("{f:?}"))?;
         }
         Command::Figures { action: FiguresCommand::Prepare { paper, ids } } => {
-            let prepared = figures::prepare(&root, &settings::machine_name(), paper, ids)?;
+            let prepared = figures::prepare(&root, paper, ids)?;
             for w in &prepared.warnings {
                 eprintln!("warning: {w}");
             }
             print!("{}", prepared.report());
         }
         Command::Figures { action: FiguresCommand::Open { paper, ids } } => {
-            let opened = figures::open(&root, &settings::machine_name(), paper, ids, &mut |exe, args| literarthur_cli::spawn::gui(exe, args))?;
+            let opened = figures::open(&root, &settings::machine_name(), paper, ids, &mut |exe, args| merlit_cli::spawn::gui(exe, args))?;
             for w in &opened.prepared.warnings {
                 eprintln!("warning: {w}");
             }
@@ -1093,7 +1107,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             let papers = papers.clone().unwrap_or_else(|| root.join("papers"));
             println!("{}", dedup::records(&papers));
         }
-        Command::Flatten(_) | Command::Dedup { .. } => unreachable!("handled above"),
+        Command::Dedup { .. } => unreachable!("handled above"),
         Command::Apikeys { .. }
         | Command::Crossref { .. }
         | Command::Openalex { .. }
@@ -1109,7 +1123,6 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         | Command::Mcp => {
             unreachable!("handled in main")
         }
-        Command::InstallHooks { force } => println!("installed {}", hooks::install(&root, *force)?.display()),
     }
     Ok(())
 }
@@ -1126,7 +1139,7 @@ fn main() -> ExitCode {
             };
             // as build.py: a folder given as papers/<folder> names the root, unless --root does
             let parent = folder.as_ref().and_then(|f| f.parent()).filter(|p| p.file_name().is_some_and(|n| n == "papers"));
-            let root = match (&cli.root, parent) {
+            let root = match (&cli.data, parent) {
                 (None, Some(papers)) => Ok(papers.parent().map(PathBuf::from).unwrap_or_default()),
                 _ => root_of(&cli),
             };
@@ -1141,13 +1154,13 @@ fn main() -> ExitCode {
                     build::bib::run(&root, wins.as_ref().map(|(k, f)| (*k, f.as_slice())), out, &mut std::io::stderr().lock())
                 }
                 BuildCommand::Db => build::db::run(&root, out),
-                BuildCommand::Migrate => build::migrate::run(&root, literarthur_core::records::MIGRATIONS, literarthur_core::records::SCHEMA_VERSION, out),
+                BuildCommand::Migrate => build::migrate::run(&root, merlit_core::records::MIGRATIONS, merlit_core::records::SCHEMA_VERSION, out),
                 BuildCommand::Lite { .. } => unreachable!("handled above"),
             }
         })),
         Command::Digitise(a) => Some(root_of(&cli).map_err(Failure::from).map(|root| run_digitise(&root, a))),
-        Command::Check { paper, new, json } => Some(root_of(&cli).map_err(Failure::from).map(|root| {
-            let options = check::Options { paper: paper.clone(), new: new.clone(), json: *json };
+        Command::Check { paper, added_since, json } => Some(root_of(&cli).map_err(Failure::from).map(|root| {
+            let options = check::Options { paper: paper.clone(), added_since: added_since.clone(), json: *json };
             check::run(&root, &options, &mut std::io::stdout().lock())
         })),
         Command::Records { action: RecordsCommand::Validate { files } } => Some(Ok(records::run_validate(files, &mut std::io::stdout().lock()))),
@@ -1167,7 +1180,9 @@ fn main() -> ExitCode {
         Command::Ingest { action } => Some(root_of(&cli).map(|root| run_ingest(&root, action)).map_err(Failure::from)),
         Command::Tasks { action } => Some(root_of(&cli).map(|root| run_tasks(&root, action)).map_err(Failure::from)),
         Command::Mcp => {
-            let repo = cli.root.as_deref().map_or_else(mcp::built_repo, |r| std::path::absolute(r).unwrap_or_else(|_| r.to_path_buf()));
+            // the Data root of the semantic tools; with none set the bridge still starts and they say so,
+            // and the cause (no root, or an unreadable or malformed User config) goes to stderr
+            let repo = root_of(&cli).map_err(|e| eprintln!("merlit mcp: {e}")).ok();
             mcp::serve(repo);
             Some(Ok(0))
         }
@@ -1182,7 +1197,7 @@ fn main() -> ExitCode {
         return match code {
             Ok(c) => ExitCode::from(c),
             Err(e) => {
-                eprintln!("literarthur: {}", e.message);
+                eprintln!("merlit: {}", e.message);
                 ExitCode::from(e.code)
             }
         };
@@ -1190,7 +1205,7 @@ fn main() -> ExitCode {
     match run(&cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("literarthur: {}", e.message);
+            eprintln!("merlit: {}", e.message);
             ExitCode::from(e.code)
         }
     }

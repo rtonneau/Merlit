@@ -1,6 +1,6 @@
-# LiterArthur glossary
+# Merlit glossary
 
-A research knowledge base of scientific papers (UHDR/FLASH and PFAS) converted from PDF to Markdown, read by agents to answer questions and extract simulation inputs.
+Merlit turns literature into knowledge: scientific papers converted from PDF to Markdown, one card per paper, read by agents to answer questions and extract simulation inputs. The software is the public Software repo; the papers, cards and everything else live in a Data root outside git.
 
 <!-- Format adapted from mattpocock-skills' domain-modeling (GLOSSARY-FORMAT.md): https://github.com/mattpocock/skills.git -->
 
@@ -19,9 +19,25 @@ _Avoid_: the other words people use for it
 
 ## Language
 
-**PDF store**:
-The OneDrive folder outside git, located by `$LITERARTHUR_PDF_ROOT`, holding each paper's PDF and raw `ocr.json` at the same relative path as in the repo.
-_Avoid_: OneDrive copy, PDF folder
+**Data root**:
+The one OneDrive folder (`Merlit-data`) that holds the whole base outside git: every paper folder with its card, text, assets, `ocr.json` and PDFs, plus issues, tasks, notes, synthesis, the tag list, authors, the generated files, the machine settings and the content agents' instructions. Each machine finds it through `data_root` in its User config.
+_Avoid_: data repo, vault, PDF store (retired: merged into the Data root)
+
+**Software repo**:
+The public git repository `rtonneau/Merlit` (MIT) of the code only (crates, Dashboard, tests with the Fixture papers, tools, the templates of the content agents' instructions); it holds no paper data.
+_Avoid_: the repo (ambiguous since the split), code base
+
+**User config**:
+The per-user file `%APPDATA%\merlit\config.toml` naming the machine's Data root; overridden by `--data` or `MERLIT_DATA`.
+_Avoid_: settings (the Machine settings live in the Data root)
+
+**Staging copy**:
+A Batch's local working copy of the Data root, in the state folder outside OneDrive, where its Tasks write: every file of the Data root except the PDFs and the `ocr.json` files, which the tools read from the source Data root (`MERLIT_SOURCE_DATA`) and never write. Each Task's agent and `done` commands run in it, with `MERLIT_DATA` set to it; each Task's changes are kept as a Change set, and the copy is removed when the Batch ends.
+_Avoid_: batch branch, sandbox, worktree
+
+**Change set**:
+The files one Task changed in the Staging copy (added, changed or removed), kept in the state folder as a JSON manifest with each path's before-hash and the before and after files, until the user accepts or rejects it, when it is deleted. Accepting copies them into the Data root (refused, naming the files, when one changed there since; INDEX.md, library.bib and the records database are regenerated instead), rejecting drops them (also the Change set of a Task settled elsewhere, which can no longer be accepted). A queued Task whose Change set still waits is not run again by a later Batch. A Change set touching a path outside the Task's `allowed` globs marks the Task `failed`.
+_Avoid_: patch, diff, commit
 
 **Correction**:
 A confirmed OCR conversion error recorded in a paper's `corrections.yaml` as wrong text, right text and PDF page, re-applied to the `.lite.md` on every rebuild.
@@ -40,8 +56,8 @@ One small, self-contained piece of content work on one paper, stored as a Markdo
 _Avoid_: job, ticket (a ticket belongs to a gps plan)
 
 **Batch**:
-One launcher run: a `batch/<date>` branch holding one commit per task that ran, plus a morning report, held for the user to accept or reject.
-_Avoid_: run, queue
+One launcher run (`merlit tasks run`, or Start in the Dashboard): the queued Tasks run one after the other in a Staging copy, each ends in a Change set, and a morning report is written from them; the user accepts or rejects each Change set. No branch, no commit.
+_Avoid_: run, queue, batch branch
 
 **Issue**:
 A Markdown file in `issues/` describing a problem or decision about the base; only an issue the user marked `decided` can generate a task.
@@ -56,11 +72,11 @@ A paper's supplementary-information PDF, converted into the paper's own folder a
 _Avoid_: SI file, appendix (an appendix is part of the main PDF)
 
 **Digitised record**:
-A record whose value was read off a figure curve, with digiplot (a Digitisation, imported by `literarthur figures import`) or, for older records, with WebPlotDigitizer (`literarthur digitise`). Its `figure` field names the figure and the tracked Export (a WPD-format JSON or CSV) under `papers/<folder>/digitised/`.
+A record whose value was read off a figure curve, with digiplot (a Digitisation, imported by `merlit figures import`) or, for older records, with WebPlotDigitizer (`merlit digitise`). Its `figure` field names the figure and the tracked Export (a WPD-format JSON or CSV) under `papers/<folder>/digitised/`.
 _Avoid_: estimated value, curve record
 
 **Dashboard**:
-The local web app (Rust backend, Svelte frontend, bound to 127.0.0.1) for viewing and maintaining the base, used by the user and, over the Dashboard link, by an agent; it writes only a Ruling on an Issue and its `done` status, the Tasks it makes from decided Issues (through `tasks.py generate`), the task Selection, on Start the `queued` status of the selected tasks (committed before the Batch), uploaded PDFs (and the Upload record; a Loose PDF it removes goes to the OS Recycle Bin), Ingest runs, card metadata, the Tag list with the `tags:` line of the cards a tag rename or removal touches, Author details in `authors.toml` with the `authors:` line of the cards an author rename touches, the Machine settings, API keys (in the OS keyring) and Publish (base edits rebuild INDEX.md, library.bib or records.sql as needed; only Start and Publish commit).
+The local web app (Rust backend, Svelte frontend, bound to 127.0.0.1) for viewing and maintaining the base, used by the user and, over the Dashboard link, by an agent; it writes only a Ruling on an Issue and its `done` status, the Tasks it makes from decided Issues (through `merlit tasks generate`), the task Selection, on Start the `queued` status of the selected tasks, the Change sets a Batch left (accepted or rejected in the Batch review), uploaded PDFs (and the Upload record; a Loose PDF it removes goes to the OS Recycle Bin), Ingest runs, card metadata, the Tag list with the `tags:` line of the cards a tag rename or removal touches, Author details in `authors.toml` with the `authors:` line of the cards an author rename touches, the Machine settings and API keys (in the OS keyring); base edits rebuild INDEX.md, library.bib or records.sql as needed, and nothing is committed (the Data root is outside git).
 _Avoid_: UI, front end, viewer
 
 **Ruling**:
@@ -72,7 +88,7 @@ The Task made from a decided Issue whose Ruling has no `primary:` or `rename:` l
 _Avoid_: generic task, ruling job
 
 **Selection**:
-The set of tasks the user ticked in the Dashboard, kept in a gitignored file under `.scratch/` until Start marks them `queued`, commits them and launches a Batch.
+The set of tasks the user ticked in the Dashboard, kept in a file of the state folder until Start marks them `queued` in the Data root (no commit) and launches a Batch.
 _Avoid_: queue, picked tasks
 
 **Added date**:
@@ -84,7 +100,7 @@ The first entry of a card's `tags:` list: the paper's main subject, any tag from
 _Avoid_: topic, category
 
 **Machine settings**:
-The tracked file `env/<COMPUTERNAME>/settings.toml` holding one desktop's PDF store path, PdfCraft executable path, default OCR cap and Contact e-mail; read by every tool, edited in the Dashboard's Settings view.
+The file `<Data root>/env/<COMPUTERNAME>/settings.toml` holding one desktop's PdfCraft executable path, default OCR cap and Contact e-mail; read by every tool, edited in the Dashboard's Settings view.
 _Avoid_: config, env file, environment variable
 
 **Severity**:
@@ -115,11 +131,11 @@ _Avoid_: author profile, author metadata
 A Dashboard lookup of a paper's DOI on OpenAlex and Crossref that proposes ORCID, affiliation and full name for its Author entries; nothing is written until the user accepts the proposals.
 _Avoid_: sync, import
 
-**Mobile Dashboard**:
+**Mobile Dashboard** (removed, ADR 0018):
 The installable, read-only, offline web app (PWA) for reading the base on an Android phone: the Dashboard's Library, Paper and Issues views over a Snapshot, with no PDFs and no writes; its app code is served by the Raspberry Pi on the tailnet.
 _Avoid_: PWA, Reader, phone app
 
-**Snapshot**:
+**Snapshot** (removed, ADR 0018):
 The Mobile Dashboard's on-phone copy of the tracked files of `main` at one commit, downloaded from the GitHub API and updated by Sync with only the files that changed.
 _Avoid_: cache, offline copy, mirror
 
@@ -143,20 +159,16 @@ _Avoid_: pending PDF, upload (an upload is one way a Loose PDF arrives)
 The Dashboard's gitignored list of the Loose PDFs it uploaded, with the upload date; only these are moved to the Recycle Bin automatically when older than 30 days.
 _Avoid_: upload log, upload history
 
-**Publish**:
-The Dashboard's one-click commit and push to `origin/main` of every uncommitted change to the base content (papers, issues, synthesis, notes, generated files, tags.toml, authors.toml; never code or `env/`), with a commit message generated from what changed; the phone then gets it by Sync.
-_Avoid_: sync (that is the Mobile Dashboard's download), commit, upload
-
 **Dashboard link**:
 The connection that lets an agent, through the Dashboard's MCP tools, see and move the user's open Dashboard tab and change the base through it; the user can pause it, and its activity list shows the agent's screen commands and screen reads, writes, Confirm requests and refusals.
 _Avoid_: remote control, MCP control, agent mode
 
 **Confirm request**:
-An action an agent asks for over the Dashboard link that runs only when the user clicks to confirm it in the tab: Publish, starting an Ingest run or a Batch, a Ruling, Mark done, a tag rename or removal, and an author rename or merge.
+An action an agent asks for over the Dashboard link that runs only when the user clicks to confirm it in the tab: starting an Ingest run or a Batch, a Ruling, Mark done, a tag rename or removal, and an author rename or merge.
 _Avoid_: approval, permission prompt
 
 **Core crate**:
-The Rust crate holding the base's domain logic (cards, frontmatter, authors, tags, citations, issues, records, search, page markers) with no file-system or network access of its own: it reads through a file source, and the Dashboard server, the `literarthur` CLI and the Mobile Dashboard (as WebAssembly) all call it.
+The Rust crate holding the base's domain logic (cards, frontmatter, authors, tags, citations, issues, records, search, page markers) with no file-system or network access of its own: it reads through a file source, and the Dashboard server and the `merlit` CLI both call it.
 _Avoid_: shared lib, engine, read core (that was the JS port)
 
 **Semantic search**:
@@ -204,5 +216,5 @@ The PNG digiplot writes next to an Export: the calibration points and picked cur
 _Avoid_: preview, verification image
 
 **Working project**:
-The gitignored digiplot Project of one paper under `.scratch/digiplot/`, prepared by LiterArthur (high-resolution crops, pre-filled metadata) and edited by digiplot; only an import copies its results into the paper folder.
+The gitignored digiplot Project of one paper under `.scratch/digiplot/`, prepared by Merlit (high-resolution crops, pre-filled metadata) and edited by digiplot; only an import copies its results into the paper folder.
 _Avoid_: draft project, scratch project

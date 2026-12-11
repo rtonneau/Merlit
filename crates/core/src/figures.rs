@@ -976,7 +976,7 @@ pub fn file_errors(
 
 // ---- the images of a paper ----
 
-/// One OCR image of a paper, as `literarthur figures list` shows it.
+/// One OCR image of a paper, as `merlit figures list` shows it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImageInfo {
     /// The image file under `assets/` (`img-3.jpeg`, `si-img-3.jpeg`).

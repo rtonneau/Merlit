@@ -1,29 +1,22 @@
 //! Machine settings, server side. Reading, writing and the `Settings` type are the CLI crate's
-//! `literarthur_cli::settings` (`env/<MACHINE>/settings.toml`, ADR 0002), shared with the
-//! `literarthur settings` command; what is here is the validation the Settings view needs. The
+//! `merlit_cli::settings` (`env/<MACHINE>/settings.toml`, ADR 0002), shared with the
+//! `merlit settings` command; what is here is the validation the Settings view needs. The
 //! file is read on every request, so an edit (from the Settings view or by hand) applies without a
 //! restart. Writing it never commits.
 
 use std::path::Path;
 
-pub use literarthur_cli::settings::{
+pub use merlit_cli::settings::{
     load, machine_name, save, Settings, DEFAULT_INGEST_BUDGET, DEFAULT_PDFCRAFT, ENV_DIR, FILE_NAME, PDFCRAFT,
     SYSTEM, THEMES,
 };
 // Only the tests build a `Viewer` or ask where the file is.
 #[cfg(test)]
-pub use literarthur_cli::settings::{path, Viewer};
+pub use merlit_cli::settings::{path, Viewer};
 
 /// Problems with the values, as (field, message); empty when all set values are usable.
 pub fn validate(s: &Settings) -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
-    if let Some(store) = s.pdf_store() {
-        if !store.is_dir() {
-            out.push(("pdf_store", format!("{} is not a folder", store.display())));
-        } else if !store.join("papers").is_dir() {
-            out.push(("pdf_store", format!("{} has no papers/ folder", store.display())));
-        }
-    }
     if let Some(exe) = s.pdfcraft_exe() {
         if !exe.is_file() {
             out.push(("pdfcraft_exe", format!("{} is not a file", exe.display())));
@@ -65,29 +58,29 @@ pub fn validate(s: &Settings) -> Vec<(&'static str, String)> {
     out
 }
 
-// ---- External services (Settings view): API keys, Crossref, OpenAlex (`literarthur_cli`) ----
+// ---- External services (Settings view): API keys, Crossref, OpenAlex (`merlit_cli`) ----
 
 /// A transport for one request handler. The reqwest client is built and dropped in the blocking
 /// thread that uses it (a blocking client must not be dropped inside the async runtime).
-pub type NetFactory = fn() -> std::sync::Arc<dyn literarthur_cli::net::Transport>;
+pub type NetFactory = fn() -> std::sync::Arc<dyn merlit_cli::net::Transport>;
 
 /// The API keys the server reads and writes: the OS keyring and the process environment.
 #[cfg(not(test))]
-pub fn keys(_root: &Path) -> literarthur_cli::apikeys::Keys {
-    literarthur_cli::apikeys::Keys::system()
+pub fn keys(_root: &Path) -> merlit_cli::apikeys::Keys {
+    merlit_cli::apikeys::Keys::system()
 }
 
 /// In tests: a keyring file under the root and no environment, so no test touches the real keyring
 /// or reads the developer's keys.
 #[cfg(test)]
-pub fn keys(root: &Path) -> literarthur_cli::apikeys::Keys {
-    let vault = literarthur_cli::apikeys::FileVault::new(root.join(".scratch").join("test-keyring.json"));
-    literarthur_cli::apikeys::Keys::new(std::sync::Arc::new(vault), std::sync::Arc::new(|_| None))
+pub fn keys(root: &Path) -> merlit_cli::apikeys::Keys {
+    let vault = merlit_cli::apikeys::FileVault::new(root.join(".scratch").join("test-keyring.json"));
+    merlit_cli::apikeys::Keys::new(std::sync::Arc::new(vault), std::sync::Arc::new(|_| None))
 }
 
 #[cfg(not(test))]
-fn https() -> std::sync::Arc<dyn literarthur_cli::net::Transport> {
-    std::sync::Arc::new(literarthur_cli::net::Https::new())
+fn https() -> std::sync::Arc<dyn merlit_cli::net::Transport> {
+    std::sync::Arc::new(merlit_cli::net::Https::new())
 }
 
 /// The network of this build: HTTPS, or in tests canned answers (never the network).
@@ -98,7 +91,7 @@ pub const NET: NetFactory = test_net::factory;
 
 #[cfg(test)]
 pub mod test_net {
-    use literarthur_cli::net::{Request, Response, Transport};
+    use merlit_cli::net::{Request, Response, Transport};
     use std::sync::Arc;
 
     /// Crossref's `/works?rows=0` answers from the pool the request asks for (plus with the key
@@ -161,7 +154,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn tmp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("literarthur-settings-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("merlit-settings-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -172,7 +165,6 @@ mod tests {
         let root = tmp("roundtrip");
         assert_eq!(load(&root, "PC").unwrap(), Settings::default());
         let s = Settings {
-            pdf_store: Some(r"E:\Store with 'quote' é".into()),
             pdfcraft_exe: Some("  ".into()),
             digiplot_exe: Some("  ".into()),
             default_ocr_cap: Some(5),
@@ -184,7 +176,6 @@ mod tests {
         };
         save(&root, "PC", &s).unwrap();
         let back = load(&root, "PC").unwrap();
-        assert_eq!(back.pdf_store.as_deref(), Some(r"E:\Store with 'quote' é"));
         assert_eq!(back.pdfcraft_exe, None);
         assert_eq!(back.digiplot_exe, None);
         assert_eq!(back.default_ocr_cap, Some(5));
@@ -218,10 +209,7 @@ mod tests {
     #[test]
     fn validation_names_the_bad_field() {
         let root = tmp("validate");
-        let s = Settings { pdf_store: Some(root.display().to_string()), ..Default::default() };
-        assert_eq!(validate(&s)[0].0, "pdf_store");
-        std::fs::create_dir_all(root.join("papers")).unwrap();
-        assert!(validate(&s).is_empty());
+        assert!(validate(&Settings::default()).is_empty());
         let s = Settings { pdfcraft_exe: Some(root.join("nope.exe").display().to_string()), ..Default::default() };
         assert_eq!(validate(&s)[0].0, "pdfcraft_exe");
         let s = Settings { digiplot_exe: Some(root.join("nope.exe").display().to_string()), ..Default::default() };
@@ -264,7 +252,7 @@ mod tests {
     fn bad_toml_is_an_error() {
         let root = tmp("bad");
         std::fs::create_dir_all(root.join("env/PC")).unwrap();
-        std::fs::write(root.join("env/PC/settings.toml"), "pdf_store = [").unwrap();
+        std::fs::write(root.join("env/PC/settings.toml"), "theme = [").unwrap();
         assert!(load(&root, "PC").is_err());
         let _ = std::fs::remove_dir_all(&root);
     }

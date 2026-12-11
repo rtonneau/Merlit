@@ -1,40 +1,43 @@
-//! `literarthur tasks run`: a batch of the queued tasks, in its own worktree.
+//! `merlit tasks run`: a batch of the queued tasks, in a Staging copy of the Data root.
 //!
-//! It reads the tasks committed at HEAD (none queued: it stops there), creates branch
-//! `batch/<date>` (date defaults to today) in its own git worktree,
-//! ROOT/.scratch/worktrees/batch-<date> (`.scratch/` is gitignored), so the user's checkout is
-//! untouched, and runs the worktree's `queued` tasks in file-name order, each as a separate
-//! `claude -p` process whose prompt is the task body. Per task: status `running` then `done`
-//! (written in the worktree's task file), INDEX.md, library.bib and the records database
-//! regenerated, and one commit that carries a `Task: tasks/<name>.md` trailer. A task whose
-//! `ocr_pages` would take the running total past `--ocr-cap` (default 0: no OCR credits) is skipped
-//! and stays `queued`; so is an invalid task file. An agent that exits non-zero, times out or
+//! It reads the tasks of the Data root (none queued: it stops there; Start marks tasks `queued` in
+//! the Data root itself), copies the Data root into a Staging copy in the state folder
+//! ([`changes::make_staging`]) and runs the copy's `queued` tasks in file-name order, each as a
+//! separate `claude -p` process whose prompt is the task body and whose working directory is the
+//! copy (`MERLIT_DATA` is the copy, `MERLIT_SOURCE_DATA` the Data root). The Data root is
+//! not written while the batch runs. Per task: status `running` (in the copy's task file, for the
+//! Dashboard), INDEX.md, library.bib and the records database regenerated, the guardrail, then one
+//! Change set ([`changes`]) of what the task changed. A task whose `ocr_pages` would take the running
+//! total past `--ocr-cap` (default 0: no OCR credits) is skipped and stays `queued`; so is an
+//! invalid task file, and a task whose Change set of an earlier batch still waits to be accepted or
+//! rejected (it would be run, and paid for, twice). An agent that exits non-zero, times out or
 //! cannot start leaves its edits out and the task `failed`.
 //!
-//! Guardrail, after each task's commit: every changed path must match the task's `allowed` globs
-//! (or be the task file, a generated file or a new issues/*.md); no record may become (or change
-//! while) `verified`; then each `done` command must exit 0 in the worktree and leave it clean, and
-//! `literarthur check` must find no error that was not there before the agent ran. Any failure
-//! resets the commit, marks the task `failed` with the reason in the report, and files an issue.
-//! An agent that files an issue and changes no content is recorded `failed` (stopped by agent), its
-//! issue kept. The batch ends with tasks/reports/<date>.md, committed on the branch; the worktree
-//! is left in place for review.
+//! Guardrail, on the files a task changed: every changed path must match the task's `allowed` globs
+//! (or be a generated file or a new issues/*.md); no record may become (or change while)
+//! `verified`; then each `done` command must exit 0 and leave the copy as it found it, and
+//! `merlit check` must find no error that was not there before the agent ran. Any failure puts
+//! the copy back as it was, marks the task `failed` with the reason in the report, and files an
+//! issue (the Change set of a failed task is that issue). An agent that files an issue and changes
+//! no content is recorded `failed` (stopped by agent), its issue kept. The batch ends with its
+//! report, `batches/<date>/report.md` of the state folder, written from the Change sets; the copy is
+//! then removed and the Change sets wait for `accept` or `reject`.
 
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use literarthur_core::check::Failure;
-use literarthur_core::frontmatter::py_get;
-use literarthur_core::pytext::{repr_str, splitlines, strip};
-use literarthur_core::records::{self, Scalar, Value};
-use literarthur_core::tasks::{
-    self as core, commit_message, first_five, one_line, plan, report_text, stopped_by_agent, stray_paths, valid_date, Row, Task, BATCH_PREFIX, DB_FILES,
-    INSTALL_HINT, PAPERS_DIR, REPORTS_DIR, TASKS_DIR,
+use merlit_core::check::Failure;
+use merlit_core::frontmatter::py_get;
+use merlit_core::pytext::{repr_str, splitlines, strip};
+use merlit_core::records::{self, Scalar, Value};
+use merlit_core::tasks::{
+    self as core, first_five, one_line, plan, report_text, stopped_by_agent, stray_paths, valid_date, Queued, Row, Task, DB_FILES, GENERATED,
+    INSTALL_HINT, PAPERS_DIR, TASKS_DIR,
 };
 
-use super::proc::git;
+use super::changes::{self, ChangeSet, FileChange};
 use super::{load_tasks, os_error, set_status, Fault, Hooks};
 
 /// The options of `run`.
@@ -64,77 +67,12 @@ fn clock() -> String {
     chrono::Local::now().format("%H:%M:%S").to_string()
 }
 
-/// The worktree of the batch of `date`.
-pub fn worktree(root: &Path, date: &str) -> PathBuf {
-    root.join(".scratch").join("worktrees").join(format!("batch-{date}"))
-}
-
-// ---- git ------------------------------------------------------------------------
-
-/// The tasks as committed at HEAD: (name, status), read through git, not the working tree.
-fn committed_tasks(root: &Path) -> Result<Vec<(String, String)>, Fault> {
-    let out = git(root, &["ls-tree", "-r", "--name-only", "HEAD", "--", &format!("{TASKS_DIR}/")], false)?.stdout;
-    let mut rels: Vec<&str> = out.lines().collect();
-    rels.sort_unstable();
-    let mut found = Vec::new();
-    for rel in rels {
-        let name = rel.rsplit('/').next().unwrap_or(rel);
-        if rel.matches('/').count() != 1 || !name.ends_with(".md") || name.to_lowercase() == "readme.md" {
-            continue;
-        }
-        let text = git(root, &["show", &format!("HEAD:{rel}")], true)?.stdout;
-        let task = Task::parse(&name[..name.len() - 3], &text);
-        found.push((task.name.clone(), task.status().to_string()));
-    }
-    Ok(found)
-}
-
-pub(crate) fn branch_exists(root: &Path, branch: &str) -> Result<bool, Fault> {
-    Ok(git(root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")], false)?.ok())
-}
-
-fn is_ignored(root: &Path, rel: &str) -> Result<bool, Fault> {
-    Ok(git(root, &["check-ignore", "-q", rel], false)?.ok())
-}
-
-/// [`Hooks::commit_all`]'s default: `git add -A`, `git commit -q [--no-verify] -m`, the short hash.
-pub fn default_commit_all(wt: &Path, message: &str, verify: bool) -> Result<String, Fault> {
-    git(wt, &["add", "-A"], true)?;
-    let mut args = vec!["commit", "-q"];
-    if !verify {
-        args.push("--no-verify");
-    }
-    args.extend(["-m", message]);
-    git(wt, &args, true)?;
-    Ok(strip(&git(wt, &["rev-parse", "--short", "HEAD"], true)?.stdout).to_string())
-}
-
-/// Drop every uncommitted change in the worktree (tracked and untracked).
-fn discard_changes(wt: &Path) -> Result<(), Fault> {
-    git(wt, &["reset", "-q", "--hard", "HEAD"], true)?;
-    git(wt, &["clean", "-q", "-fd"], true)?;
-    Ok(())
-}
-
-/// Put INDEX.md, library.bib, records.sql and records.sqlite back as HEAD has them (a file HEAD
-/// lacks is removed), so each is either regenerated from the base or HEAD's copy, never what the
-/// agent wrote.
-pub fn restore_generated(wt: &Path) -> Result<(), Fault> {
-    for name in core::GENERATED.iter().chain(DB_FILES.iter()) {
-        if git(wt, &["cat-file", "-e", &format!("HEAD:{name}")], false)?.ok() {
-            git(wt, &["checkout", "HEAD", "--", name], true)?;
-        } else if wt.join(name).is_file() {
-            std::fs::remove_file(wt.join(name)).map_err(os_error)?;
-        }
-    }
-    Ok(())
-}
-
-/// [`Hooks::regenerate`]'s default: INDEX.md and library.bib from the cards (`literarthur build
-/// index`, `bib`), and records.sql and records.sqlite from the records.yaml files (`literarthur
+/// [`Hooks::regenerate`]'s default: INDEX.md and library.bib from the cards (`merlit build
+/// index`, `bib`), and records.sql and records.sqlite from the records.yaml files (`merlit
 /// build db`) once the base has any; a records.yaml that does not validate leaves the database
-/// alone (`literarthur check` reports it). RuntimeError when index or bib fails.
-pub fn default_regenerate(root: &Path) -> Result<(), Fault> {
+/// alone (`merlit check` reports it): the warning that says so is returned. RuntimeError when
+/// index or bib fails.
+pub fn default_regenerate(root: &Path) -> Result<Option<String>, Fault> {
     for kind in ["index", "bib"] {
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let rc = if kind == "index" {
@@ -144,34 +82,22 @@ pub fn default_regenerate(root: &Path) -> Result<(), Fault> {
         };
         if rc != 0 {
             out.extend(err);
-            return Err(Fault::runtime(format!("literarthur build {kind} failed (exit {rc}): {}", strip(&String::from_utf8_lossy(&out)))));
+            return Err(Fault::runtime(format!("merlit build {kind} failed (exit {rc}): {}", strip(&String::from_utf8_lossy(&out)))));
         }
     }
     let has_records = std::fs::read_dir(root.join(PAPERS_DIR)).map(|rd| rd.flatten().any(|e| e.path().join("records.yaml").is_file())).unwrap_or(false);
     if has_records || DB_FILES.iter().any(|n| root.join(n).is_file()) {
         let mut out = Vec::new();
         let rc = crate::build::db::run(root, &mut out);
+        let said = strip(&String::from_utf8_lossy(&out)).to_string();
         if rc != 0 && rc != 1 {
-            return Err(Fault::runtime(format!("literarthur build db failed (exit {rc}): {}", strip(&String::from_utf8_lossy(&out)))));
+            return Err(Fault::runtime(format!("merlit build db failed (exit {rc}): {said}")));
+        }
+        if rc == 1 {
+            return Ok(Some(format!("the records database was left as it was: {}", one_line(&said, 200))));
         }
     }
-    Ok(())
-}
-
-/// (status, path) of what `git diff <rev>` changes: status A, M or D, POSIX-style path, renames
-/// counted as a delete plus an add.
-fn changed_status(wt: &Path, rev: &[&str]) -> Result<Vec<(String, String)>, Fault> {
-    let mut args = vec!["diff", "-z", "--no-renames", "--name-status"];
-    args.extend(rev);
-    let out = git(wt, &args, true)?.stdout;
-    let parts: Vec<&str> = out.split('\0').collect();
-    Ok(parts.chunks(2).filter(|c| c.len() == 2).map(|c| (c[0].to_string(), c[1].to_string())).collect())
-}
-
-/// Paths git sees as changed in the worktree (ignored files and __pycache__ left aside).
-fn untracked_or_modified(wt: &Path) -> Result<Vec<String>, Fault> {
-    let out = git(wt, &["status", "--porcelain", "-uall"], true)?.stdout;
-    Ok(splitlines(&out).into_iter().filter(|l| !l.contains("__pycache__")).map(|l| l.chars().skip(3).collect()).collect())
+    Ok(None)
 }
 
 // ---- the guardrail ----------------------------------------------------------------
@@ -207,7 +133,7 @@ impl PartialEq for Field {
 fn scalar_text(s: &Scalar) -> String {
     match s {
         Scalar::Text(t) | Scalar::Int(t) => t.clone(),
-        Scalar::Float(f) => literarthur_core::pytext::float_repr(*f),
+        Scalar::Float(f) => merlit_core::pytext::float_repr(*f),
     }
 }
 
@@ -233,19 +159,20 @@ fn verified_records(text: &str) -> BTreeMap<String, BTreeMap<String, Field>> {
     found
 }
 
-/// The verified records a candidate commit (HEAD of the worktree) adds or changes compared with its
-/// parent: a record marked `verified` that was not, or a verified record whose content differs. An
-/// unattended task never sets or changes `verified` (AGENTS.md, Records).
-fn newly_verified(wt: &Path) -> Result<Vec<String>, Fault> {
+/// The verified records a task adds or changes: a record marked `verified` that was not, or a
+/// verified record whose content differs, comparing each changed `papers/<folder>/records.yaml` of
+/// the Staging copy with the mirror (the copy as the task found it). An unattended task never sets
+/// or changes `verified` (AGENTS.md, Records).
+fn newly_verified(b: &Batch, changes: &[FileChange]) -> Result<Vec<String>, Fault> {
     let mut found = Vec::new();
-    for (status, path) in changed_status(wt, &["HEAD~1", "HEAD"])? {
-        let parts: Vec<&str> = path.split('/').collect();
-        if status == "D" || !(parts.len() == 3 && parts[0] == PAPERS_DIR && !parts[1].is_empty() && parts[2] == "records.yaml") {
+    for c in changes {
+        let parts: Vec<&str> = c.path.split('/').collect();
+        if c.kind == "removed" || !(parts.len() == 3 && parts[0] == PAPERS_DIR && !parts[1].is_empty() && parts[2] == "records.yaml") {
             continue;
         }
-        let before = git(wt, &["show", &format!("HEAD~1:{path}")], false)?;
-        let known = if before.ok() { verified_records(&before.stdout) } else { BTreeMap::new() };
-        let after = verified_records(&git(wt, &["show", &format!("HEAD:{path}")], true)?.stdout);
+        let text = |dir: &Path| std::fs::read(dir.join(&c.path)).ok().map(|bytes| merlit_core::pytext::universal_newlines(&String::from_utf8_lossy(&bytes)));
+        let known = text(b.base).map(|t| verified_records(&t)).unwrap_or_default();
+        let after = verified_records(&text(b.staging).unwrap_or_default());
         let mut ids: Vec<String> = after.into_iter().filter(|(id, rec)| known.get(id) != Some(rec)).map(|(id, _)| id).collect();
         ids.sort();
         found.extend(ids);
@@ -253,70 +180,108 @@ fn newly_verified(wt: &Path) -> Result<Vec<String>, Fault> {
     Ok(found)
 }
 
-/// A reason when `literarthur check` finds errors in the worktree, else "". With a `baseline` (the
-/// messages it reported before the agent ran), only the errors that are not in it count.
-fn check_failure(hooks: &mut dyn Hooks, wt: &Path, baseline: Option<&[String]>) -> Result<String, Fault> {
-    let errors: Vec<Failure> = hooks.check_errors(wt)?.into_iter().filter(|e| baseline.is_none_or(|b| !b.contains(&e.message))).collect();
+/// A reason when `merlit check` finds errors in the Staging copy, else "". With a `baseline`
+/// (the messages it reported before the agent ran), only the errors that are not in it count.
+fn check_failure(hooks: &mut dyn Hooks, b: &Batch, baseline: Option<&[String]>) -> Result<String, Fault> {
+    let errors: Vec<Failure> = hooks.check_errors(b.staging, Some(b.root))?.into_iter().filter(|e| baseline.is_none_or(|m| !m.contains(&e.message))).collect();
     if errors.is_empty() {
         return Ok(String::new());
     }
-    let (resolved, given) = (crate::check::resolved_root(wt).to_string_lossy().into_owned(), wt.to_string_lossy().into_owned());
+    let (resolved, given) = (crate::check::resolved_root(b.staging).to_string_lossy().into_owned(), b.staging.to_string_lossy().into_owned());
     let first = errors.iter().take(3).map(|e| one_line(&e.message.replace(&resolved, ".").replace(&given, "."), 120)).collect::<Vec<_>>().join("; ");
     let new = if baseline.is_some() { "new errors" } else { "errors" };
-    Ok(format!("literarthur check failed ({} {new}): {first}", errors.len()))
+    Ok(format!("merlit check failed ({} {new}): {first}", errors.len()))
 }
 
-/// Run the guardrail on the commit just made at HEAD of the worktree: a reason, or "" if it holds.
-fn guardrail_failure(hooks: &mut dyn Hooks, task: &Task, wt: &Path, baseline: Option<&[String]>) -> Result<String, Fault> {
-    let strays = stray_paths(task, &changed_status(wt, &["HEAD~1", "HEAD"])?);
+/// Run the guardrail on what the task changed (`changes`; `now`: the Staging copy's snapshot with
+/// them): a reason, or "" if it holds.
+fn guardrail_failure(hooks: &mut dyn Hooks, task: &Task, b: &Batch, changes: &[FileChange], now: &BTreeMap<String, String>, baseline: Option<&[String]>) -> Result<String, Fault> {
+    let entries: Vec<(String, String)> = changes.iter().map(|c| (c.letter().to_string(), c.path.clone())).collect();
+    let strays = stray_paths(task, &entries);
     if !strays.is_empty() {
         return Ok(format!("paths outside allowed: {}", first_five(&strays)));
     }
-    let verified = newly_verified(wt)?;
+    let verified = newly_verified(b, changes)?;
     if !verified.is_empty() {
         return Ok(format!("verified records added or changed by the task (only an interactive PDF check sets verified): {}", first_five(&verified)));
     }
     for command in task.done() {
-        let (rc, output) = hooks.run_shell(&command, wt, core::DONE_TIMEOUT)?;
+        let (rc, output) = hooks.run_shell(&command, b.staging, b.root, core::DONE_TIMEOUT)?;
         if rc != 0 {
             let chars: Vec<char> = output.chars().collect();
             let last: String = chars[chars.len().saturating_sub(300)..].iter().collect();
             return Ok(format!("done command failed (exit {rc}): {command}: {}", one_line(&last, 200)));
         }
     }
-    // a `done` command must not write files: they would leak into the next commit
-    let left = untracked_or_modified(wt)?;
+    // a `done` command must not write files: they would be in the Change set without the guardrail having judged them
+    let left: Vec<String> = changes::diff(now, &changes::snapshot(b.staging)?).into_iter().map(|c| c.path).collect();
     if !left.is_empty() {
-        return Ok(format!("done commands left uncommitted changes: {}", first_five(&left)));
+        return Ok(format!("done commands changed files in the Staging copy: {}", first_five(&left)));
     }
-    check_failure(hooks, wt, baseline)
+    check_failure(hooks, b, baseline)
 }
 
-/// Mark the task failed in a commit of its own, on a worktree already clean of its edits. With
-/// `issue_title`, first file an issue that carries `note`. Returns (status, commit, note).
-fn fail_task(hooks: &mut dyn Hooks, task: &Task, path: &Path, wt: &Path, note: String, date: Option<&str>, issue_title: Option<String>) -> Result<(String, String, String), Fault> {
+// ---- one task ---------------------------------------------------------------------
+
+/// What a batch works on: the Data root, its Staging copy, the mirror of the copy as the running
+/// task found it, and the batch's own paths and options.
+struct Batch<'a> {
+    root: &'a Path,
+    staging: &'a Path,
+    base: &'a Path,
+    logs: &'a Path,
+    date: &'a str,
+    options: &'a Options,
+}
+
+/// Record the Change set of `task`: its files differ from `snap` (the copy as the task found it)
+/// by what the copy `now` holds. The copy's mirror moves on to it. Returns how many files the Change set holds.
+fn record(task: &Task, b: &Batch, snap: &mut BTreeMap<String, String>, seq: usize, status: &str, note: &str, now: BTreeMap<String, String>) -> Result<usize, Fault> {
+    let files = changes::diff(snap, &now);
+    let set = ChangeSet {
+        task: task.name.clone(),
+        batch: b.date.to_string(),
+        seq,
+        status: status.to_string(),
+        note: note.to_string(),
+        paper: py_get(&task.fm, "paper"),
+        ocr_pages: task.ocr_pages(),
+        files,
+    };
+    changes::write_change_set(b.root, &set, b.base, b.staging)?;
+    // the mirror moves on to what the task left
+    changes::sync_paths(b.staging, b.base, &set.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>())?;
+    *snap = now;
+    Ok(set.files.len())
+}
+
+/// Put the Staging copy back as the task found it (the mirror), whatever the task or a `done`
+/// command wrote.
+fn discard_changes(b: &Batch, snap: &BTreeMap<String, String>) -> Result<(), Fault> {
+    let now = changes::snapshot(b.staging)?;
+    let changed = changes::diff(snap, &now);
+    changes::sync_paths(b.base, b.staging, &changed.iter().map(|f| f.path.as_str()).collect::<Vec<_>>())
+}
+
+/// Mark the task failed: its edits are already discarded. With `issue_title`, first file an issue
+/// that carries `note`. The Change set holds what is left, the issue. Returns (status, files, note).
+fn fail_task(task: &Task, b: &Batch, snap: &mut BTreeMap<String, String>, seq: usize, note: String, issue_title: Option<String>) -> Result<(String, usize, String), Fault> {
     let mut note = note;
     if let Some(title) = issue_title {
-        let body = format!("The launcher rejected the work of task `{}`: {note}.\n\nThe commit was reset.", task.name);
-        let new = crate::issue::NewIssue { paper: task.paper(), task: Some(&task.name), title: &title, body: &body, severity: "error", today: date };
-        if let Err(e) = crate::issue::file(wt, &new) {
+        let body = format!("The launcher rejected the work of task `{}`: {note}.\n\nIts changes were dropped.", task.name);
+        let new = crate::issue::NewIssue { paper: task.paper(), task: Some(&task.name), title: &title, body: &body, severity: "error", today: Some(b.date) };
+        if let Err(e) = crate::issue::file(b.staging, &new) {
             // e.g. a paper value the command refuses: the report still has the reason
             note = format!("{note}; issue not filed: {}", one_line(&e, 80));
         }
     }
-    set_status(path, "failed")?;
-    match hooks.commit_all(wt, &commit_message(task, "failed"), true) {
-        Ok(commit) => Ok(("failed".into(), commit, note)),
-        Err(Fault::Interrupted) => Err(Fault::Interrupted),
-        Err(e) => {
-            discard_changes(wt)?;
-            Ok(("failed".into(), "-".into(), format!("{note}; failure not committed: {}", literarthur_core::pytext::head(&e.message(), 120))))
-        }
-    }
+    let now = changes::snapshot(b.staging)?;
+    let files = record(task, b, snap, seq, "failed", &note, now)?;
+    Ok(("failed".into(), files, note))
 }
 
 /// Run `f`, turning a panic in it into a runtime fault, as the old subprocess path saw a crashed
-/// `literarthur` as a failed command. The panic message is still printed to stderr (the log).
+/// `merlit` as a failed command. The panic message is still printed to stderr (the log).
 fn unpanicked<T>(what: &str, f: impl FnOnce() -> Result<T, Fault>) -> Result<T, Fault> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|payload| {
         let message = payload
@@ -333,87 +298,85 @@ fn unpanicked<T>(what: &str, f: impl FnOnce() -> Result<T, Fault>) -> Result<T, 
 struct Settling {
     /// Why the guardrail rejected the work ("" when it did not, or did not run).
     reason: String,
-    /// A candidate commit is left to reset.
-    committed: bool,
+    /// The work reached the guardrail (a fault after that still files an issue).
+    judged: bool,
 }
 
+/// How a task ended well enough to keep: its status, note and the Staging copy's snapshot.
+type Kept = (String, String, BTreeMap<String, String>);
+
 /// The part of [`run_task`] after the agent: put back what the agent may not change, regenerate,
-/// commit and judge. `Some` when the task ends here; `None` when the guardrail rejected it (the
-/// reason in `reason`; `committed` when a candidate commit is left to reset).
-fn settle(hooks: &mut dyn Hooks, task: &Task, path: &Path, wt: &Path, original: &[u8], baseline: Option<&[String]>, state: &mut Settling) -> Result<Option<(String, String, String)>, Fault> {
-    let Settling { reason, committed } = state;
-    std::fs::write(path, original).map_err(os_error)?; // the agent may not edit its own task: only the status changes
-    restore_generated(wt)?; // regenerate keeps hand-added bib fields, and leaves the database alone when a records.yaml is invalid
-    hooks.regenerate(wt)?;
-    git(wt, &["add", "-A"], true)?;
-    let issues = stopped_by_agent(task, &changed_status(wt, &["--cached"])?);
+/// and judge. `Some` when the task ends here; `None` when the guardrail rejected it (the reason in
+/// `reason`; `judged` when it ran).
+fn settle(hooks: &mut dyn Hooks, task: &Task, b: &Batch, snap: &BTreeMap<String, String>, baseline: Option<&[String]>, state: &mut Settling) -> Result<Option<Kept>, Fault> {
+    let Settling { reason, judged } = state;
+    // regenerate keeps hand-added bib fields, and leaves the database alone when a records.yaml is invalid
+    // (the generated files go back as the task found them, so each is regenerated from the base or as it was, never what the agent wrote)
+    let generated: Vec<&str> = GENERATED.iter().chain(DB_FILES.iter()).copied().collect();
+    changes::sync_paths(b.base, b.staging, &generated)?;
+    hooks.regenerate(b.staging)?;
+    let now = changes::snapshot(b.staging)?;
+    let changed = changes::diff(snap, &now);
+    let entries: Vec<(String, String)> = changed.iter().map(|c| (c.letter().to_string(), c.path.clone())).collect();
+    let issues = stopped_by_agent(task, &entries);
     if !issues.is_empty() {
         // it filed issues and did nothing else: keep them, record the stop
-        set_status(path, "failed")?;
-        *reason = check_failure(hooks, wt, baseline)?;
+        *reason = check_failure(hooks, b, baseline)?;
         if reason.is_empty() {
-            let commit = hooks.commit_all(wt, &commit_message(task, "failed"), false)?;
-            return Ok(Some(("failed".into(), commit, format!("stopped by agent: {}", issues.join(", ")))));
+            return Ok(Some(("failed".into(), format!("stopped by agent: {}", issues.join(", ")), now)));
         }
     } else {
-        set_status(path, "done")?;
-        // The candidate commits skip the pre-commit hook (it would run `literarthur check` too, but a
-        // rejection there would come before the guardrail could reset, mark and file): the guardrail's
-        // check is the gate.
-        let commit = hooks.commit_all(wt, &commit_message(task, "done"), false)?;
-        *committed = true;
-        *reason = guardrail_failure(hooks, task, wt, baseline)?;
+        *judged = true;
+        *reason = guardrail_failure(hooks, task, b, &changed, &now, baseline)?;
         if reason.is_empty() {
-            return Ok(Some(("done".into(), commit, String::new())));
+            return Ok(Some(("done".into(), String::new(), now)));
         }
     }
     Ok(None)
 }
 
-/// Run one task in the worktree and commit it: (status, commit, note).
-fn run_task(hooks: &mut dyn Hooks, task: &Task, path: &Path, wt: &Path, logs: &Path, o: &Options, date: &str) -> Result<(String, String, String), Fault> {
-    let original = std::fs::read(path).map_err(os_error)?;
+/// Run one task in the Staging copy and record its Change set: (status, files in it, note).
+fn run_task(hooks: &mut dyn Hooks, task: &Task, b: &Batch, snap: &mut BTreeMap<String, String>, seq: usize) -> Result<(String, usize, String), Fault> {
+    let path = b.staging.join(TASKS_DIR).join(format!("{}.md", task.name));
+    let original = std::fs::read(&path).map_err(os_error)?;
     // what is wrong before the agent starts is not its doing; a check that fails here fails the
     // guardrail too, which then fails the task cleanly
-    let baseline: Option<Vec<String>> = match unpanicked("the baseline check", || hooks.check_errors(wt)) {
+    let baseline: Option<Vec<String>> = match unpanicked("the baseline check", || hooks.check_errors(b.staging, Some(b.root))) {
         Ok(errors) => Some(errors.into_iter().map(|e| e.message).collect()),
         Err(Fault::Interrupted) => return Err(Fault::Interrupted),
         Err(_) => None,
     };
-    set_status(path, "running")?;
+    set_status(&path, "running")?;
     // issues the agent files carry the batch date
-    let (rc, output) = hooks.run_agent(task, wt, o.timeout, &logs.join(format!("{}.log", task.name)), o.budget, date)?;
+    let ran = hooks.run_agent(task, b.staging, b.root, b.options.timeout, &b.logs.join(format!("{}.log", task.name)), b.options.budget, b.date);
+    // the agent may not edit its own task: only the status changes, and only while it runs
+    std::fs::write(&path, original).map_err(os_error)?;
+    let (rc, output) = ran?;
     if rc != 0 {
         let out = strip(&output);
-        let last = if out.is_empty() { "no output".to_string() } else { literarthur_core::pytext::head(splitlines(out).last().copied().unwrap_or(""), 120) };
-        discard_changes(wt)?;
-        return fail_task(hooks, task, path, wt, format!("agent exited {rc}: {last}"), None, None);
+        let last = if out.is_empty() { "no output".to_string() } else { merlit_core::pytext::head(splitlines(out).last().copied().unwrap_or(""), 120) };
+        discard_changes(b, snap)?;
+        return fail_task(task, b, snap, seq, format!("agent exited {rc}: {last}"), None);
     }
     let mut state = Settling::default();
     let mut note = String::new();
-    // check, regenerate and records parsing run in this process: a panic there must not leave a
-    // candidate commit with no report behind (accept would merge it), so it fails the task instead
-    let result = unpanicked("settling the task", || settle(hooks, task, path, wt, &original, baseline.as_deref(), &mut state));
-    let Settling { reason, committed } = state;
+    // check, regenerate and records parsing run in this process: a panic there must fail the task, not the batch
+    let result = unpanicked("settling the task", || settle(hooks, task, b, snap, baseline.as_deref(), &mut state));
+    let Settling { reason, judged } = state;
     match result {
-        Ok(Some(result)) => return Ok(result),
-        Ok(None) => {}
-        Err(Fault::Interrupted) => {
-            // Ctrl-C: never leave a candidate commit nobody checked
-            if committed {
-                let _ = super::proc::without_interrupt(|| git(wt, &["reset", "-q", "--hard", "HEAD~1"], false));
-            }
-            return Err(Fault::Interrupted);
+        Ok(Some((status, note, now))) => {
+            let files = record(task, b, snap, seq, &status, &note, now)?;
+            return Ok((status, files, note));
         }
-        Err(e) => note = e.note(200), // regenerate, git or the guardrail itself failed
+        Ok(None) => {}
+        // Ctrl-C: no Change set is recorded for a task nobody checked
+        Err(Fault::Interrupted) => return Err(Fault::Interrupted),
+        Err(e) => note = e.note(200), // regenerate or the guardrail itself failed
     }
-    if committed {
-        git(wt, &["reset", "-q", "--hard", "HEAD~1"], true)?;
-    }
-    discard_changes(wt)?;
-    let title = (!reason.is_empty() || committed).then(|| format!("Task {} rejected by the guardrail", task.name));
+    discard_changes(b, snap)?;
+    let title = (!reason.is_empty() || judged).then(|| format!("Task {} rejected by the guardrail", task.name));
     let why = if reason.is_empty() { note } else { reason };
-    fail_task(hooks, task, path, wt, why, Some(date), title)
+    fail_task(task, b, snap, seq, why, title)
 }
 
 /// One progress line of `run`, flushed so a redirected or piped log shows it at once.
@@ -422,7 +385,9 @@ fn progress(out: &mut dyn Write, line: &str) {
     let _ = out.flush();
 }
 
-/// `literarthur tasks run`: prints as tasks.py did and returns its exit code (0, 1 a refusal, 2 a
+// ---- the batch --------------------------------------------------------------------
+
+/// `merlit tasks run`: prints as tasks.py did and returns its exit code (0, 1 a refusal, 2 a
 /// bad option value). Err: a Ctrl-C ([`Fault::Interrupted`]), or a step outside any task that failed.
 pub fn run(root: &Path, o: &Options, hooks: &mut dyn Hooks, out: &mut dyn Write) -> Result<u8, Fault> {
     let date = o.date.clone().unwrap_or_else(today);
@@ -447,44 +412,50 @@ pub fn run(root: &Path, o: &Options, hooks: &mut dyn Hooks, out: &mut dyn Write)
         let _ = writeln!(out, "error: --timeout is too large");
         return Ok(2);
     }
-    let cap = o.ocr_cap as u64;
-    if !committed_tasks(root)?.iter().any(|(_, s)| s == "queued") {
-        let _ = writeln!(out, "no queued tasks (committed at HEAD)");
+    if !load_tasks(root).iter().any(|(t, _)| t.status() == "queued") {
+        let _ = writeln!(out, "no queued tasks");
         return Ok(0);
     }
-    let branch = format!("{BATCH_PREFIX}{date}");
-    let rel = format!("{}/batch-{date}", core::WORKTREES_DIR);
-    let wt = worktree(root, &date);
-    if branch_exists(root, &branch)? || wt.exists() {
-        let _ = writeln!(out, "error: {branch} or {rel} already exists; pick another --date or remove them");
-        return Ok(1);
-    }
-    if !is_ignored(root, &rel)? {
-        let _ = writeln!(out, "error: {rel} is not gitignored; add `.scratch/` to .gitignore first");
+    if changes::batch_exists(root, &date) {
+        let _ = writeln!(out, "error: batch {date} already exists ({}); accept or reject its Change sets, remove the folders, or pick another --date", changes::batch_folders(root, &date));
         return Ok(1);
     }
     // an absent command would fail every task after its agent ran
     if !hooks.exe().is_file() {
         let _ = writeln!(
             out,
-            "error: the `literarthur` command cannot run the checks a batch needs: {} is not a program ({INSTALL_HINT})",
+            "error: the `merlit` command cannot run the checks a batch needs: {} is not a program ({INSTALL_HINT})",
             hooks.exe().display()
         );
         return Ok(1);
     }
-    if let Some(parent) = wt.parent() {
-        std::fs::create_dir_all(parent).map_err(os_error)?;
-    }
-    git(root, &["worktree", "add", "-q", "-b", &branch, &wt.to_string_lossy(), "HEAD"], true)?;
-    let logs = wt.with_file_name(format!("batch-{date}-logs"));
-    std::fs::create_dir_all(&logs).map_err(os_error)?;
+    // the Data root's lock, never the Staging copy's: held until the batch ends, also on error or Ctrl-C
+    let _lock = match crate::lock::take(root, "batch") {
+        Ok(g) => g,
+        Err(why) => {
+            let _ = writeln!(out, "error: {why}");
+            return Ok(1);
+        }
+    };
+    progress(out, &format!("batch {date}: copying the Data root into the Staging copy {}", changes::staging_dir(root, &date).display()));
+    let result = changes::make_staging(root, &date).and_then(|(staging, base)| run_batch(root, &staging, &base, &date, o, hooks, out));
+    // the copy and its mirror are only the batch's working area: the Change sets hold its result
+    changes::drop_staging(root, &date);
+    result
+}
 
-    let queued: Vec<(Task, PathBuf)> = load_tasks(&wt).into_iter().filter(|(t, _)| t.status() == "queued").collect();
+fn run_batch(root: &Path, staging: &Path, base: &Path, date: &str, o: &Options, hooks: &mut dyn Hooks, out: &mut dyn Write) -> Result<u8, Fault> {
+    let cap = o.ocr_cap as u64;
+    let logs = changes::logs_dir(root, date);
+    std::fs::create_dir_all(&logs).map_err(os_error)?;
+    let b = Batch { root, staging, base, logs: &logs, date, options: o };
+
+    let queued: Vec<(Task, PathBuf)> = load_tasks(staging).into_iter().filter(|(t, _)| t.status() == "queued").collect();
     // (valid, why the launcher cannot set its status when that alone makes it invalid): the check
     // does not report the second, so the skip note names it rather than send the user there
     let validity: Vec<(bool, Option<String>)> = queued
         .iter()
-        .map(|(_, p)| match std::fs::read(p).ok().and_then(|b| String::from_utf8(b).ok()) {
+        .map(|(_, p)| match std::fs::read(p).ok().and_then(|bytes| String::from_utf8(bytes).ok()) {
             Some(raw) => {
                 let f = p.to_string_lossy();
                 let errors = core::task_errors(&f, &raw);
@@ -494,15 +465,19 @@ pub fn run(root: &Path, o: &Options, hooks: &mut dyn Hooks, out: &mut dyn Write)
             None => (false, None),
         })
         .collect();
-    let decisions = plan(&queued.iter().zip(&validity).map(|((t, _), (valid, _))| (*valid, t.ocr_pages())).collect::<Vec<_>>(), cap);
+    let candidates: Vec<Queued> =
+        queued.iter().zip(&validity).map(|((t, _), (valid, _))| Queued { valid: *valid, pages: t.ocr_pages(), pending: changes::pending_batch(root, &t.name) }).collect();
+    let decisions = plan(&candidates, cap);
     let started = Instant::now();
     let n = queued.len();
-    progress(out, &format!("batch {branch}: {n} queued task(s), OCR cap {cap}; worktree {}; logs {}", wt.display(), logs.display()));
+    progress(out, &format!("batch {date}: {n} queued task(s), OCR cap {cap}; Staging copy {}; logs {}", staging.display(), logs.display()));
+    let mut snap = changes::snapshot(base)?;
     let (mut rows, mut spent) = (Vec::new(), 0u64);
-    for (i, (((task, path), skip), (_, status_error))) in queued.iter().zip(decisions).zip(&validity).enumerate() {
+    for (i, (((task, _), skip), (_, status_error))) in queued.iter().zip(decisions).zip(&validity).enumerate() {
         if super::proc::interrupted() {
             return Err(Fault::Interrupted);
         }
+        let seq = i;
         let i = i + 1;
         let paper = py_get(&task.fm, "paper");
         let mut row = Row { name: task.name.clone(), paper: paper.clone(), ocr_pages: task.ocr_pages(), ..Row::default() };
@@ -517,28 +492,28 @@ pub fn run(root: &Path, o: &Options, hooks: &mut dyn Hooks, out: &mut dyn Write)
             spent += task.ocr_pages();
             progress(out, &format!("[{i}/{n}] {} start {} ({paper}); log {}", clock(), task.name, logs.join(format!("{}.log", task.name)).display()));
             let t0 = Instant::now();
-            let (status, commit, note) = run_task(hooks, task, path, &wt, &logs, o, &date)?;
-            (row.status, row.commit, row.note) = (status, commit, note);
+            let (status, files, note) = run_task(hooks, task, &b, &mut snap, seq)?;
+            (row.status, row.files, row.note) = (status, Some(files), note);
             took = Some(core::duration(t0.elapsed().as_secs_f64()));
         }
         progress(out, &core::progress_line(i, n, &row, took.as_deref()));
         rows.push(row);
     }
 
-    let report = wt.join(TASKS_DIR).join(REPORTS_DIR).join(format!("{date}.md"));
+    let report = changes::report_path(root, date);
     if let Some(parent) = report.parent() {
         std::fs::create_dir_all(parent).map_err(os_error)?;
     }
-    std::fs::write(&report, report_text(&date, cap, spent, &rows)).map_err(os_error)?;
-    hooks.commit_all(&wt, &format!("report: batch {date}\n"), true)?;
+    std::fs::write(&report, report_text(date, cap, spent, &rows)).map_err(os_error)?;
     progress(out, &format!("{} batch finished in {}: {}", clock(), core::duration(started.elapsed().as_secs_f64()), core::summary(&rows)));
-    let _ = writeln!(out, "batch {branch} in {}; report {TASKS_DIR}/{REPORTS_DIR}/{date}.md", wt.display());
+    let _ = writeln!(out, "batch {date}: Change sets in {}; report {}", changes::batch_dir(root, date).display(), report.display());
+    let _ = writeln!(out, "review them in the Dashboard's Tasks view, or run `merlit tasks accept {date} [TASK...]` / `merlit tasks reject {date} [TASK...]`");
     Ok(0)
 }
 
 /// The rows of the report `run` wrote for `date` (name, status, note): what the batch decided.
 pub fn report_rows(root: &Path, date: &str) -> Option<Vec<(String, String, String)>> {
-    let text = std::fs::read_to_string(worktree(root, date).join(TASKS_DIR).join(REPORTS_DIR).join(format!("{date}.md"))).ok()?;
+    let text = std::fs::read_to_string(changes::report_path(root, date)).ok()?;
     Some(
         text.lines()
             .skip_while(|l| !l.starts_with("|---"))

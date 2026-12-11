@@ -1,21 +1,21 @@
-//! `literarthur build lite` and the corrections part of `literarthur check` on temp copies of
+//! `merlit build lite` and the corrections part of `merlit check` on temp copies of
 //! tests/fixture, ported from the rebuild, command and corrections-check cases of tests/test_lite.py
 //! and tests/test_corrections.py (build.py `lite` and check.py are gone). A Python
 //! `rebuild_lite(root, FOLDER, ...)` call is [`rebuild`] here (the library function the command runs
 //! per text), `build.main(["lite", ...])` is the command, and the corrections part of
-//! `check.check(root)` is the core's `correction_errors` (what `literarthur check` runs per paper).
+//! `check.check(root)` is the core's `correction_errors` (what `merlit check` runs per paper).
 //!
 //! Python test (at the ticket base) → Rust test here:
 //! - test_lite.py test_fixture_lite_equals_a_rebuild_from_its_ocr_json → `fixture_lite_equals_a_rebuild_from_its_ocr_json`
 //! - test_rebuild_inserts_markers_into_a_marker_free_text → `rebuild_inserts_markers_into_a_marker_free_text`
 //! - test_rebuild_refuses_to_change_other_text → `rebuild_refuses_to_change_other_text`
-//! - test_rebuild_falls_back_to_the_store_copy → `rebuild_falls_back_to_the_store_copy`
+//! - test_rebuild_falls_back_to_the_store_copy → `rebuild_without_the_ocr_response_is_skipped` (the store copy is retired)
 //! - test_lite_command_all → `lite_command_all`
 //! - test_fixture_si_lite_equals_a_rebuild_from_its_ocr_si_json → `fixture_si_lite_equals_a_rebuild_from_its_ocr_si_json`
 //! - test_si_rebuild_inserts_markers_and_applies_its_correction → `si_rebuild_inserts_markers_and_applies_its_correction`
 //! - test_si_rebuild_refuses_to_change_other_text → `si_rebuild_refuses_to_change_other_text`
 //! - test_si_text_is_created_from_the_ocr_response → `si_text_is_created_from_the_ocr_response`
-//! - test_si_falls_back_to_the_store_copy → `si_falls_back_to_the_store_copy`
+//! - test_si_falls_back_to_the_store_copy → `si_without_its_ocr_response_is_skipped` (the store copy is retired)
 //! - test_lite_command_rebuilds_the_si_on_its_own_line → `lite_command_rebuilds_the_si_on_its_own_line`
 //! - test_a_paper_without_si_is_built_as_before → `a_paper_without_si_is_built_as_before`
 //! - test_corrections.py test_fixture_carries_a_correction_and_a_known_issue → `fixture_carries_a_correction_and_a_known_issue`
@@ -56,13 +56,13 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use literarthur_cli::build::lite;
-use literarthur_cli::check::{paths_of, resolved_root};
-use literarthur_cli::source::DiskSource;
-use literarthur_core::check::{correction_errors, KIND_CORRECTION, KIND_CORRECTION_STALE};
-use literarthur_core::corrections;
-use literarthur_core::lite::Status;
-use literarthur_core::mdtrim::strip_markers;
+use merlit_cli::build::lite;
+use merlit_cli::check::{paths_of, resolved_root};
+use merlit_cli::source::DiskSource;
+use merlit_core::check::{correction_errors, KIND_CORRECTION, KIND_CORRECTION_STALE};
+use merlit_core::corrections;
+use merlit_core::lite::Status;
+use merlit_core::mdtrim::strip_markers;
 
 const FOLDER: &str = "2099_Testauthor_synthetic_paper";
 const CORRECTED: &str = "<!-- page 1 -->\n\n# Synthetic paper\n\n<!-- page 2 -->\n\nBody text of the synthetic fixture paper.\n";
@@ -101,9 +101,9 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
-/// A temp copy of the fixture base (and a sibling folder for a PDF store).
+/// A temp copy of the fixture base .
 fn base(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("literarthur-lite-{name}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("merlit-lite-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     copy_dir(&fixture(), &dir.join("base"));
     dir.join("base")
@@ -141,26 +141,9 @@ fn set_page2(root: &Path, markdown: &str) {
     write(&path, &doc.to_string());
 }
 
-/// The machine settings of the process (the library reads them through `settings::machine_name`)
-/// and of the command (run as [`MACHINE`]), with this pdf_store; None removes them.
-fn set_store(root: &Path, store: Option<&Path>) {
-    for machine in [literarthur_cli::settings::machine_name(), MACHINE.to_string()] {
-        let path = literarthur_cli::settings::path(root, &machine);
-        match store {
-            None => {
-                let _ = std::fs::remove_file(&path);
-            }
-            Some(s) => {
-                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-                write(&path, &format!("pdf_store = '{}'\n", s.to_string_lossy().replace('\\', "/")));
-            }
-        }
-    }
-}
-
 /// build.py `rebuild_lite(root, FOLDER, force, si)`: the status of one text and its details.
 fn rebuild_with(root: &Path, si: bool, force: bool) -> (Status, Vec<String>) {
-    lite::rebuild_lite(root, FOLDER, lite::pdf_store(root).as_deref(), force, si).unwrap()
+    lite::rebuild_lite(root, FOLDER, force, si).unwrap()
 }
 
 fn rebuild(root: &Path) -> Status {
@@ -174,7 +157,7 @@ fn rebuild_si(root: &Path) -> Status {
 /// build.py `corrected_lite(root, FOLDER, si=si)`: the states of the corrections applied to the raw
 /// rebuild (states[0] the raw text, the last one the result).
 fn corrected(root: &Path, si: bool) -> Vec<String> {
-    let ocr = paper(root).join("assets").join(literarthur_core::lite::ocr_name(si));
+    let ocr = paper(root).join("assets").join(merlit_core::lite::ocr_name(si));
     let (raw, _) = lite::raw_lite(&ocr, si).unwrap();
     let all = lite::load_corrections(root, FOLDER).unwrap().unwrap();
     let (states, problems) = corrections::apply(&raw, &corrections::of_source(&all, si));
@@ -182,7 +165,7 @@ fn corrected(root: &Path, si: bool) -> Vec<String> {
     states
 }
 
-/// The corrections errors of the paper as `literarthur check` reports them: (kind, message).
+/// The corrections errors of the paper as `merlit check` reports them: (kind, message).
 fn check(root: &Path) -> Vec<(&'static str, String)> {
     let root = resolved_root(root);
     correction_errors(&DiskSource::new(&root), &paths_of(&root), FOLDER).into_iter().map(|f| (f.kind, f.message)).collect()
@@ -193,10 +176,10 @@ fn messages(root: &Path) -> Vec<String> {
 }
 
 fn run(root: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_literarthur")).env("COMPUTERNAME", MACHINE).arg("--root").arg(root).args(args).output().unwrap()
+    Command::new(env!("CARGO_BIN_EXE_merlit")).env("COMPUTERNAME", MACHINE).arg("--root").arg(root).args(args).output().unwrap()
 }
 
-/// The exit code and the standard output of `literarthur --root <root> build lite <args>`.
+/// The exit code and the standard output of `merlit --root <root> build lite <args>`.
 fn lite_command(root: &Path, args: &[&str]) -> (i32, String) {
     let out = run(root, &[&["build", "lite"], args].concat());
     assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -233,17 +216,10 @@ fn rebuild_refuses_to_change_other_text() {
 }
 
 #[test]
-fn rebuild_falls_back_to_the_store_copy() {
-    let root = base("store");
-    let store = root.parent().unwrap().join("store");
-    let assets = store.join("papers").join(FOLDER).join("assets");
-    std::fs::create_dir_all(&assets).unwrap();
-    std::fs::rename(paper(&root).join("assets").join("ocr.json"), assets.join("ocr.json")).unwrap();
+fn rebuild_without_the_ocr_response_is_skipped() {
+    let root = base("no-ocr");
+    std::fs::remove_file(paper(&root).join("assets").join("ocr.json")).unwrap();
     write(&lite_path(&root), &strip_markers(CORRECTED));
-    set_store(&root, Some(&store));
-    assert_eq!(rebuild(&root), Status::Written);
-    set_store(&root, None);
-    std::fs::remove_file(assets.join("ocr.json")).unwrap();
     assert_eq!(rebuild(&root), Status::Skipped);
 }
 
@@ -300,17 +276,10 @@ fn si_text_is_created_from_the_ocr_response() {
 }
 
 #[test]
-fn si_falls_back_to_the_store_copy() {
-    let root = base("si-store");
-    let store = root.parent().unwrap().join("store");
-    let assets = store.join("papers").join(FOLDER).join("assets");
-    std::fs::create_dir_all(&assets).unwrap();
-    std::fs::rename(paper(&root).join("assets").join("ocr.si.json"), assets.join("ocr.si.json")).unwrap();
+fn si_without_its_ocr_response_is_skipped() {
+    let root = base("si-no-ocr");
+    std::fs::remove_file(paper(&root).join("assets").join("ocr.si.json")).unwrap();
     write(&si_path(&root), &strip_markers(SI_CORRECTED));
-    set_store(&root, Some(&store));
-    assert_eq!(rebuild_si(&root), Status::Written);
-    set_store(&root, None);
-    std::fs::remove_file(assets.join("ocr.si.json")).unwrap();
     let (status, details) = rebuild_with(&root, true, false);
     assert!(status == Status::Skipped && details[0].contains("ocr.si.json"), "{details:?}");
 }
@@ -465,7 +434,7 @@ fn check_fails_when_the_lite_text_lacks_the_corrections() {
     write(&lite_path(&root), &raw());
     let found = check(&root);
     assert!(
-        found.iter().any(|(k, e)| *k == KIND_CORRECTION_STALE && e.contains("differs from a rebuild") && e.contains(&format!("`literarthur build lite {FOLDER}`"))),
+        found.iter().any(|(k, e)| *k == KIND_CORRECTION_STALE && e.contains("differs from a rebuild") && e.contains(&format!("`merlit build lite {FOLDER}`"))),
         "{found:?}"
     );
 }
@@ -679,7 +648,7 @@ fn the_si_heuristic_runs_without_ocr_si_json() {
 fn a_folder_path_names_the_root_and_the_arguments_are_checked() {
     let root = base("args");
     write(&lite_path(&root), &strip_markers(CORRECTED));
-    let out = Command::new(env!("CARGO_BIN_EXE_literarthur"))
+    let out = Command::new(env!("CARGO_BIN_EXE_merlit"))
         .env("COMPUTERNAME", MACHINE)
         .current_dir(std::env::temp_dir())
         .args(["build", "lite"])
@@ -695,7 +664,7 @@ fn a_folder_path_names_the_root_and_the_arguments_are_checked() {
     }
 }
 
-/// `literarthur check --json` gives each finding with its paper and kind (exit 1), and no error on
+/// `merlit check --json` gives each finding with its paper and kind (exit 1), and no error on
 /// the fixture (exit 0); formerly `corrections-check`'s JSON list of [kind, message].
 #[test]
 fn check_json_gives_the_kind_and_message_of_a_correction_finding() {
@@ -712,11 +681,68 @@ fn check_json_gives_the_kind_and_message_of_a_correction_finding() {
         got["errors"],
         serde_json::json!([{
             "message": format!(
-                "{}: differs from a rebuild with corrections.yaml; run `literarthur build lite {FOLDER}` (add --force when it reports a difference, e.g. after retracting a correction)",
+                "{}: differs from a rebuild with corrections.yaml; run `merlit build lite {FOLDER}` (add --force when it reports a difference, e.g. after retracting a correction)",
                 lite.display()
             ),
             "paper": FOLDER,
             "kind": KIND_CORRECTION_STALE,
         }])
     );
+}
+
+// ---- a batch's Staging copy: the OCR responses are read from the source Data root --------------
+
+/// A copy of `root` as a batch's Staging copy has it: without the OCR responses.
+fn staging_copy(root: &Path) -> PathBuf {
+    let copy = root.with_file_name("copy");
+    copy_dir(root, &copy);
+    for name in ["ocr.json", "ocr.si.json"] {
+        let _ = std::fs::remove_file(paper(&copy).join("assets").join(name));
+    }
+    copy
+}
+
+/// `merlit --root <root> <args>` with `MERLIT_SOURCE_DATA` set to `source`, or unset.
+fn run_from(root: &Path, source: Option<&Path>, args: &[&str]) -> Output {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_merlit"));
+    cmd.env("COMPUTERNAME", MACHINE).env_remove("MERLIT_SOURCE_DATA").arg("--root").arg(root).args(args);
+    if let Some(s) = source {
+        cmd.env("MERLIT_SOURCE_DATA", s);
+    }
+    cmd.output().unwrap()
+}
+
+#[test]
+fn build_lite_in_a_staging_copy_reads_the_ocr_response_from_the_source_data_root() {
+    let source = base("stage-lite");
+    let copy = staging_copy(&source);
+    write(&lite_path(&copy), &strip_markers(CORRECTED));
+    let ocr_before = std::fs::read(paper(&source).join("assets").join("ocr.json")).unwrap();
+    // alone, the copy has no OCR response to rebuild from
+    let o = run_from(&copy, None, &["build", "lite", FOLDER]);
+    assert!(String::from_utf8_lossy(&o.stdout).contains("no assets/ocr.json"), "{}", String::from_utf8_lossy(&o.stdout));
+    assert_eq!(read(&lite_path(&copy)), strip_markers(CORRECTED));
+    // with the source, it rebuilds the text in the copy, and writes nothing in the source or an OCR response in the copy
+    let o = run_from(&copy, Some(&source), &["build", "lite", FOLDER]);
+    assert_eq!(o.status.code(), Some(0), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    assert_eq!(read(&lite_path(&copy)), CORRECTED);
+    assert!(!paper(&copy).join("assets").join("ocr.json").exists());
+    assert_eq!(std::fs::read(paper(&source).join("assets").join("ocr.json")).unwrap(), ocr_before);
+    assert_eq!(read(&lite_path(&source)), CORRECTED);
+}
+
+#[test]
+fn check_in_a_staging_copy_reads_the_ocr_response_from_the_source_data_root() {
+    let source = base("stage-check");
+    let copy = staging_copy(&source);
+    write(&lite_path(&copy), &raw()); // the correction is not applied
+    let said = |source: Option<&Path>| String::from_utf8_lossy(&run_from(&copy, source, &["check", "--paper", FOLDER]).stdout).into_owned();
+    // alone: the heuristic on the committed text
+    let alone = said(None);
+    assert!(alone.contains("not applied") && !alone.contains("differs from a rebuild"), "{alone}");
+    // with the source: the rebuild decides, as it does in the Data root itself
+    let with = said(Some(&source));
+    assert!(with.contains("differs from a rebuild") && !with.contains("not applied"), "{with}");
+    let in_source = String::from_utf8_lossy(&run_from(&source, None, &["check", "--paper", FOLDER]).stdout).into_owned();
+    assert!(in_source.starts_with("OK"), "{in_source}");
 }

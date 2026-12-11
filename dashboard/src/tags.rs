@@ -1,12 +1,12 @@
 //! The tag list, write side: `tags.toml` at the repo root, a `[tags]` table of `name = "description"`
 //! (the check's `load_tag_table`). Reading it, and the cards that use each tag, is the core's
-//! (`literarthur_core::tags`, through a `DiskSource`).
+//! (`merlit_core::tags`, through a `DiskSource`).
 //! This module edits it: add a tag, describe or rename one, remove one. A rename or a removal
 //! rewrites only the `tags:` line of the cards that use the tag. Every edit rebuilds INDEX.md and
 //! library.bib through `cardmeta::write_and_rebuild` (which puts every file back when it fails)
 //! and commits nothing.
 //!
-//! `literarthur build bib` reads no tag (library.bib has no keywords field, and without `--card-wins` it
+//! `merlit build bib` reads no tag (library.bib has no keywords field, and without `--card-wins` it
 //! keeps the fields already there), so the bib run is a no-op today. It is still run, because the
 //! ticket asks for both rebuilds and it stays correct if a bib field is ever built from tags.
 
@@ -15,8 +15,8 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use literarthur_core::frontmatter::{self, Value};
-pub use literarthur_core::tags::{is_kebab, CardRef, TagInfo, FILE};
+use merlit_core::frontmatter::{self, Value};
+pub use merlit_core::tags::{is_kebab, CardRef, TagInfo, FILE};
 
 use crate::cardmeta::{self, Builder};
 use crate::source::DiskSource;
@@ -214,7 +214,7 @@ fn commit(root: &Path, builder: &Builder, tags: &[(String, String)], cards: Vec<
         changed.push(c.who);
     }
     cardmeta::write_and_rebuild(root, builder, &files, &["bib".to_string()], false).map_err(TagError::Failed)?;
-    Ok(TagsWritten { tags: literarthur_core::tags::list(&DiskSource::new(root)), changed })
+    Ok(TagsWritten { tags: merlit_core::tags::list(&DiskSource::new(root)), changed })
 }
 
 fn guard(live: bool) -> Result<(), TagError> {
@@ -328,7 +328,7 @@ fn plan_remove(root: &Path, name: &str) -> Result<Plan, TagError> {
     let at = tags.iter().position(|(n, _)| n == name).ok_or(TagError::NotFound)?;
     if tags.len() == 1 {
         return Err(TagError::Conflict(format!(
-            "'{name}' is the last tag of {FILE}; `literarthur check` rejects an empty tag list. Add another tag first."
+            "'{name}' is the last tag of {FILE}; `merlit check` rejects an empty tag list. Add another tag first."
         )));
     }
     tags.remove(at);
@@ -338,7 +338,7 @@ fn plan_remove(root: &Path, name: &str) -> Result<Plan, TagError> {
     let blocked: Vec<&str> = cards.iter().filter(|c| c.tags.is_empty()).map(|c| c.who.key.as_str()).collect();
     if !blocked.is_empty() {
         return Err(TagError::Conflict(format!(
-            "'{name}' is the only tag of {}; `literarthur check` requires every card to have a tag. Tag them differently first. Nothing was written.",
+            "'{name}' is the only tag of {}; `merlit check` requires every card to have a tag. Tag them differently first. Nothing was written.",
             blocked.join(", ")
         )));
     }
@@ -350,9 +350,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_the_repo_tags_in_file_order() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-        let tags = literarthur_core::tags::load(&DiskSource::new(root));
+    fn reads_the_fixture_tags_in_file_order() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("tests/fixture");
+        let tags = merlit_core::tags::load(&DiskSource::new(&root));
         assert_eq!(tags.first().map(|t| t.0.as_str()), Some("flash"));
         assert_eq!(tags.get(1).map(|t| t.0.as_str()), Some("pfas"));
         assert!(tags.iter().any(|t| t.0 == "thesis"));

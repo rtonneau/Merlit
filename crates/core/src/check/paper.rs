@@ -92,7 +92,7 @@ pub fn marker_errors(src: &dyn FileSource, paths: &Paths, rel: &str) -> Vec<Stri
         previous = previous.max(page);
     }
     if found == 0 && errors.is_empty() {
-        errors.push(format!("{shown}: no page markers; run `literarthur build lite <folder>`"));
+        errors.push(format!("{shown}: no page markers; run `merlit build lite <folder>`"));
     }
     errors
 }

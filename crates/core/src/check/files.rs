@@ -1,16 +1,12 @@
-//! The checks outside the paper folders: the flat layout, the task and issue files, and the files
-//! git must not track.
-
-use std::sync::OnceLock;
-
-use regex::Regex;
+//! The checks outside the paper folders: the flat layout, the task and issue files, and the OneDrive
+//! conflict copies.
 
 use super::paper::all_digits;
-use super::{glob, read_py, Env, Failure, Paths, ISSUES_DIR, PAPERS_DIR, TASKS_DIR};
+use super::{glob, read_py, Failure, Paths, ISSUES_DIR, PAPERS_DIR, TASKS_DIR};
 use crate::frontmatter::{self, Frontmatter, Value};
 use crate::issues::DECISION_HEADING;
 use crate::pytext::{lstrip, rstrip, splitlines, strip};
-use crate::source::FileSource;
+use crate::source::{join, FileSource};
 
 /// The pre-flatten topic folders, which must no longer exist.
 pub const LEGACY_TOPIC_DIRS: [&str; 2] = ["UHDR", "PFAS"];
@@ -114,7 +110,7 @@ pub fn task_errors(src: &dyn FileSource, paths: &Paths) -> Vec<Failure> {
 
 /// The errors of one task file whose text (universal newlines, as `read_text` gives it) is `text`,
 /// each `<f>: <problem>`: the rules of [`task_errors`], which the batch launcher applies to skip an
-/// invalid task (`literarthur tasks run`) and the Dashboard to tell which task it would skip.
+/// invalid task (`merlit tasks run`) and the Dashboard to tell which task it would skip.
 pub fn task_text_errors(f: &str, text: &str) -> Vec<String> {
     let mut errors = Vec::new();
     match frontmatter::parse_check(text) {
@@ -206,21 +202,48 @@ pub fn issue_errors(src: &dyn FileSource, paths: &Paths) -> Vec<Failure> {
     errors.into_iter().map(|e| Failure::new(e, None, "issue")).collect()
 }
 
-/// The files git tracks that must not be tracked: PDFs and OCR responses (the fixture's OCR
-/// responses are allowed).
-pub fn tracked_errors(env: &dyn Env) -> Vec<Failure> {
-    static OCR_COPY: OnceLock<Regex> = OnceLock::new();
-    let ocr_copy = OCR_COPY.get_or_init(|| Regex::new(r"\.ocr-.*\.json$").expect("ocr copy regex"));
+/// The folders `conflict_errors` does not walk.
+const SKIPPED_DIRS: [&str; 2] = ["node_modules", "target"];
+
+/// The OneDrive conflict copies under the root: a file `<stem>-<NAME>[-N].<ext>` next to
+/// `<stem>.<ext>`, `NAME` being one of `machines` (this machine's name and the folders of `env/`).
+pub fn conflict_errors(src: &dyn FileSource, paths: &Paths, machines: &[String]) -> Vec<Failure> {
     let mut out = Vec::new();
-    for rel in env.tracked_files() {
-        let low = rel.to_lowercase();
-        if low.starts_with("tests/fixture/") && (low.ends_with("ocr.json") || low.ends_with("ocr.si.json")) {
-            continue;
-        }
-        let name = low.rsplit('/').next().unwrap_or(&low);
-        if low.ends_with(".pdf") || name == "ocr.json" || name == "ocr.si.json" || ocr_copy.is_match(&low) {
-            out.push(Failure::new(format!("{rel}: PDF or ocr.json tracked by git"), None, "tracked"));
+    let mut stack = vec![String::new()];
+    while let Some(dir) = stack.pop() {
+        let mut names = src.list_dir(&dir).unwrap_or_default();
+        paths.sort(&mut names);
+        for name in &names {
+            let rel = join(&dir, name);
+            if src.is_dir(&rel) {
+                if !name.starts_with('.') && !SKIPPED_DIRS.contains(&name.as_str()) {
+                    stack.push(rel);
+                }
+            } else if let Some(original) = conflict_original(name, machines).filter(|o| names.contains(o)) {
+                out.push(Failure::new(format!("{}: OneDrive conflict copy of {original}", paths.show(&rel)), None, "conflict"));
+            }
         }
     }
     out
+}
+
+/// The name of the file `name` is a conflict copy of (`a-PC-2.md` gives `a.md`), without checking that it exists.
+fn conflict_original(name: &str, machines: &[String]) -> Option<String> {
+    let (stem, ext) = name.rsplit_once('.').map_or((name, String::new()), |(s, e)| (s, format!(".{e}")));
+    let lower = stem.to_lowercase();
+    // the stem as is, and with one trailing `-N` removed (the machine name may itself end in `-<digits>`)
+    let mut forms = vec![lower.as_str()];
+    if let Some((head, n)) = lower.rsplit_once('-') {
+        if all_digits(n, None) && !n.is_empty() {
+            forms.push(head);
+        }
+    }
+    machines.iter().find_map(|m| {
+        let tail = format!("-{}", m.to_lowercase());
+        forms.iter().find_map(|f| {
+            // the stem is cut at the byte length of the lower-cased text: only when lower-casing kept the length
+            let cut = f.strip_suffix(&tail)?.len();
+            (lower.len() == stem.len() && cut > 0).then(|| format!("{}{ext}", &stem[..cut]))
+        })
+    })
 }

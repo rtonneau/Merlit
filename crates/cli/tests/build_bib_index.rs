@@ -1,4 +1,4 @@
-//! `literarthur build index` and `literarthur build bib [--card-wins KEY FIELDS]` on temp copies of
+//! `merlit build index` and `merlit build bib [--card-wins KEY FIELDS]` on temp copies of
 //! tests/fixture, ported from the bib/index cases of tests/test_build.py (removed with build.py).
 //!
 //! Python test (test_build.py at the ticket base) → Rust test here:
@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use literarthur_core::bib;
+use merlit_core::bib;
 
 const PAPER: &str = "papers/2099_Testauthor_synthetic_paper";
 const BIB_WITH_FULL_NAMES: &str = "@article{Testauthor_2099, title={A synthetic paper for testing the base check},\n \
@@ -46,14 +46,14 @@ fn copy_dir(from: &Path, to: &Path) {
 
 /// A temp copy of the fixture base.
 fn base(name: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("literarthur-bibindex-{name}-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("merlit-bibindex-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     copy_dir(&repo().join("tests").join("fixture"), &root);
     root
 }
 
 fn run(root: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_literarthur")).arg("--root").arg(root).args(args).output().unwrap()
+    Command::new(env!("CARGO_BIN_EXE_merlit")).arg("--root").arg(root).args(args).output().unwrap()
 }
 
 fn build(root: &Path, kind: &str) {
@@ -195,14 +195,14 @@ fn card_wins_without_option_is_unchanged() {
     build(&root, "bib");
     let plain = read(&root, "library.bib");
     std::fs::write(root.join("library.bib"), BIB_WITH_FULL_NAMES).unwrap();
-    let cards = literarthur_cli::build::load_cards(&root).unwrap();
+    let cards = merlit_cli::build::load_cards(&root).unwrap();
     assert_eq!(bib::bib_text(&cards, Some(BIB_WITH_FULL_NAMES), None).unwrap(), plain);
 }
 
 #[test]
 fn card_wins_refuses_bad_key_or_field() {
     let root = base("winsbad");
-    let cards = literarthur_cli::build::load_cards(&root).unwrap();
+    let cards = merlit_cli::build::load_cards(&root).unwrap();
     for (key, names) in [("Nobody_2000", vec!["journal"]), ("Testauthor_2099", vec!["month"]), ("Testauthor_2099", vec![])] {
         let names: Vec<String> = names.into_iter().map(String::from).collect();
         let e = bib::bib_text(&cards, None, Some((key, &names))).unwrap_err();

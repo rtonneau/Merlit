@@ -1,10 +1,10 @@
-//! Smoke test of `literarthur mcp` (the Dashboard link's MCP bridge) against a real Dashboard server
+//! Smoke test of `merlit mcp` (the Dashboard link's MCP bridge) against a real Dashboard server
 //! (formerly `test_smoke_against_a_real_dashboard_server` in tests/test_dashboard_mcp.py).
 //!
 //! It lives in the dashboard package because only that package's tests get the server binary
-//! (`CARGO_BIN_EXE_literarthur-dashboard`). The server runs on a free loopback port over a temporary
+//! (`CARGO_BIN_EXE_merlit-dashboard`). The server runs on a free loopback port over a temporary
 //! copy of tests/fixture, with stub launchers that only note a run in a `.ran` file; the bridge is
-//! driven in process (`Bridge::call`, the code `literarthur mcp` runs for each `tools/call`). The
+//! driven in process (`Bridge::call`, the code `merlit mcp` runs for each `tools/call`). The
 //! stdio side is tested in crates/cli/tests/mcp.rs.
 
 use std::io::{Read, Write};
@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use literarthur_cli::mcp::Bridge;
-use literarthur_cli::pyjson::Value as V;
+use merlit_cli::mcp::Bridge;
+use merlit_cli::pyjson::Value as V;
 
 const FOLDER: &str = "2099_Testauthor_synthetic_paper";
 const KEY: &str = "Testauthor_2099";
@@ -93,7 +93,7 @@ fn j(text: &str) -> V {
 #[test]
 fn smoke_against_a_real_dashboard_server() {
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-    let dir = std::env::temp_dir().join(format!("literarthur-mcp-smoke-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("merlit-mcp-smoke-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let base = dir.join("base");
     copy_dir(&repo.join("tests").join("fixture"), &base);
@@ -111,7 +111,7 @@ fn smoke_against_a_real_dashboard_server() {
         l.local_addr().unwrap().port()
     };
     assert_ne!(port, 7878); // the user's Dashboard: never called
-    let server = Command::new(env!("CARGO_BIN_EXE_literarthur-dashboard"))
+    let server = Command::new(env!("CARGO_BIN_EXE_merlit-dashboard"))
         .args(["--port", &port.to_string(), "--root"])
         .arg(&base)
         .args(["--launcher", "no-such-batch-launcher", "--ingest-launcher"])
@@ -168,7 +168,7 @@ fn smoke_against_a_real_dashboard_server() {
     for (tool, args) in [
         ("screen_read", "{}"),
         ("screen_view", r#"{"view": "Issues"}"#),
-        ("confirm_publish", "{}"),
+        ("confirm_batch", "{}"),
         ("confirm_mark_done", r#"{"issue": "example_issue"}"#),
     ] {
         let r = call(&b, tool, j(args));

@@ -1,12 +1,12 @@
-//! Ingest runs (glossary): the Library's "Add papers". The scan is `literarthur ingest scan --json`,
-//! run in-process (`literarthur_cli::ingest::scan_json`); an upload saves PDFs loose in `papers/` (or
+//! Ingest runs (glossary): the Library's "Add papers". The scan is `merlit ingest scan --json`,
+//! run in-process (`merlit_cli::ingest::scan_json`); an upload saves PDFs loose in `papers/` (or
 //! in a paper folder, as its supplement); Start writes the run's status file
-//! (`.scratch/dashboard/ingest-<stamp>.json`, format: the docs of `crates/cli/src/ingest.rs`) and
-//! launches `literarthur ingest run` detached. The Dashboard never ingests
+//! (`dashboard/ingest-<stamp>.json` in the state folder of the Data root, format: the docs of `crates/cli/src/ingest.rs`) and
+//! launches `merlit ingest run` detached. The Dashboard never ingests
 //! itself: it reads the status file the launcher and its agents update.
 //!
 //! Loose PDFs (glossary) can be removed: the bin of a scan row sends one to the OS Recycle Bin
-//! (`remove_loose`), and every upload is kept in the Upload record (`.scratch/dashboard/uploads.json`,
+//! (`remove_loose`), and every upload is kept in the Upload record (`dashboard/uploads.json` there,
 //! `{"uploads": [{"pdf", "uploaded"}]}`), so a scan sends uploads older than `UPLOAD_EXPIRY_DAYS`
 //! that are still loose to the Recycle Bin too (`expire_uploads`). A PDF copied in by hand is in no
 //! record and is never removed automatically. A PDF of a live Ingest run is never removed.
@@ -18,16 +18,16 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde_json::{json, Value};
 
+use merlit_cli::ingest::{state_dir, state_file};
 use crate::issues::safe_name;
 use crate::tasks::{self, BatchSlot, Launcher};
 
-const STATE_DIR: &str = ".scratch/dashboard";
 const LOCK_NAME: &str = "ingest.lock";
 /// Most bytes of the run log the Library receives.
 const LOG_TAIL_BYTES: u64 = 16 * 1024;
 /// Most bytes of one uploaded PDF (Mistral's own limit is 50 MiB; the scan flags those).
 pub const MAX_UPLOAD_BYTES: usize = 200 * 1024 * 1024;
-/// The Upload record, in STATE_DIR.
+/// The Upload record, in the Dashboard state folder.
 const UPLOADS_NAME: &str = "uploads.json";
 /// An upload still loose after this many days goes to the Recycle Bin at the next scan.
 pub const UPLOAD_EXPIRY_DAYS: i64 = 30;
@@ -50,12 +50,12 @@ pub const REMOVER: Remover = recycle;
 #[cfg(test)]
 pub const REMOVER: Remover = test_bin;
 
-/// The test remover: moves the file into `literarthur-test-bin-<pid>` under the temp directory.
+/// The test remover: moves the file into `merlit-test-bin-<pid>` under the temp directory.
 #[cfg(test)]
 pub fn test_bin(path: &Path) -> Result<(), String> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static N: AtomicUsize = AtomicUsize::new(0);
-    let bin = std::env::temp_dir().join(format!("literarthur-test-bin-{}", std::process::id()));
+    let bin = std::env::temp_dir().join(format!("merlit-test-bin-{}", std::process::id()));
     fs::create_dir_all(&bin).map_err(|e| e.to_string())?;
     let name = format!("{}-{}", N.fetch_add(1, Ordering::Relaxed), path.file_name().unwrap().to_string_lossy());
     fs::rename(path, bin.join(name)).map_err(|e| e.to_string())
@@ -70,11 +70,11 @@ pub enum IngestError {
     Io(String),
 }
 
-/// The scan table, as `literarthur ingest scan --json` prints it (run in-process): the loose PDFs
-/// and supplements with page counts, cost and duplicate checks against the base and `pdf_store`.
-pub fn scan(root: &Path, pdf_store: Option<&Path>) -> Value {
-    let rate = literarthur_cli::ingest::DEFAULT_RATE;
-    literarthur_cli::ingest::scan_json(root, &[], rate, pdf_store, &mut std::io::sink()).to_serde()
+/// The scan table, as `merlit ingest scan --json` prints it (run in-process): the loose PDFs
+/// and supplements with page counts, cost and duplicate checks against the base and the stored PDFs.
+pub fn scan(root: &Path) -> Value {
+    let rate = merlit_cli::ingest::DEFAULT_RATE;
+    merlit_cli::ingest::scan_json(root, &[], rate, &mut std::io::sink()).to_serde()
 }
 
 /// A file name kept to letters, digits, `.`, `-`, `_` and spaces, ending in `.pdf`.
@@ -128,7 +128,7 @@ pub fn save_upload(root: &Path, name: &str, bytes: &[u8], supplement_of: Option<
 }
 
 /// Is `pdf` shaped like a Loose PDF: `papers/<name>.pdf` or `papers/<folder>/<name>.pdf`, each part
-/// a safe name (same rules as `entry_for` of `literarthur ingest`)?
+/// a safe name (same rules as `entry_for` of `merlit ingest`)?
 fn loose_shape(pdf: &str) -> bool {
     let parts: Vec<&str> = pdf.split('/').collect();
     parts.first() == Some(&"papers")
@@ -148,7 +148,7 @@ fn check_loose(root: &Path, pdf: &str) -> Result<(), IngestError> {
     Ok(())
 }
 
-/// One queued entry for a chosen PDF (same rules as `entry_for` of `literarthur ingest`).
+/// One queued entry for a chosen PDF (same rules as `entry_for` of `merlit ingest`).
 fn entry(root: &Path, pdf: &str) -> Result<Value, IngestError> {
     check_loose(root, pdf)?;
     let parts: Vec<&str> = pdf.split('/').collect();
@@ -179,12 +179,14 @@ pub fn check_start(root: &Path, pdfs: &[String], ingest: &BatchSlot, batch: &Bat
     if tasks::slot_alive(batch) {
         return Err(IngestError::Conflict("a Batch started from this dashboard is running; wait for it to end".into()));
     }
-    let lock = root.join(STATE_DIR).join(LOCK_NAME);
+    let lock = state_file(root, LOCK_NAME);
     if lock.is_file() {
         return Err(IngestError::Conflict(format!(
-            "{STATE_DIR}/{LOCK_NAME} exists: an Ingest run is live (started elsewhere). If none is, delete that file."
+            "{} exists: an Ingest run is live (started elsewhere). If none is, delete that file.",
+            lock.display()
         )));
     }
+    tasks::check_unlocked(root).map_err(IngestError::Conflict)?;
     pdfs.iter().map(|p| entry(root, p)).collect()
 }
 
@@ -203,34 +205,35 @@ pub fn start(
     let entries = check_start(root, pdfs, ingest, batch)?;
     // the installed CLI must be this server's build (see `tasks::checked_launcher`)
     let launcher = &tasks::checked_launcher(launcher).map_err(IngestError::Invalid)?;
-    let rel = format!("{STATE_DIR}/ingest-{stamp}.json");
-    let log = format!("{STATE_DIR}/ingest-{stamp}.log");
-    if root.join(&rel).exists() {
+    let status_path = state_file(root, &format!("ingest-{stamp}.json"));
+    let rel = status_path.to_string_lossy().into_owned();
+    let log = state_file(root, &format!("ingest-{stamp}.log"));
+    if status_path.exists() {
         return Err(IngestError::Conflict(format!("{rel} exists already")));
     }
     let status = json!({
         "started": chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string(),
-        "pid": null, "budget": budget, "log": log, "entries": entries, "final": null,
+        "pid": null, "budget": budget, "log": log.to_string_lossy(), "entries": entries, "final": null,
     });
-    fs::create_dir_all(root.join(STATE_DIR)).map_err(|e| IngestError::Io(e.to_string()))?;
-    fs::write(root.join(&rel), serde_json::to_vec_pretty(&status).unwrap())
+    fs::create_dir_all(state_dir(root)).map_err(|e| IngestError::Io(e.to_string()))?;
+    fs::write(&status_path, serde_json::to_vec_pretty(&status).unwrap())
         .map_err(|e| IngestError::Io(format!("cannot write {rel}: {e}")))?;
     let mut args = launcher.args.clone();
     args.extend(["run".into(), rel.clone(), "--budget".into(), format!("{budget}")]);
-    let (child, warning) = tasks::spawn_detached_args(root, &launcher.program, &args, &root.join(&log))
+    let (child, warning) = tasks::spawn_detached_args(root, &launcher.program, &args, &log)
         .map_err(|e| IngestError::Io(format!("the launcher did not start: {e}")))?;
+
     *ingest.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
     Ok(IngestStarted { status: rel, warnings: warning.into_iter().collect() })
 }
-
 /// An Ingest run is live: the launcher this server started runs, or the lock file exists.
 pub fn is_live(root: &Path, ingest: &BatchSlot) -> bool {
-    tasks::slot_alive(ingest) || root.join(STATE_DIR).join(LOCK_NAME).is_file()
+    tasks::slot_alive(ingest) || state_file(root, LOCK_NAME).is_file()
 }
 
 /// The newest status file, or None.
 fn latest(root: &Path) -> Option<PathBuf> {
-    let mut files: Vec<PathBuf> = fs::read_dir(root.join(STATE_DIR))
+    let mut files: Vec<PathBuf> = fs::read_dir(state_dir(root))
         .ok()?
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| {
@@ -260,6 +263,12 @@ fn tail(path: &Path) -> String {
 /// queued or processing in a run that is not live is shown as `interrupted`.
 /// `live`: the launcher this server started runs, or (none started here) the lock file exists.
 pub fn status(root: &Path, ingest: &BatchSlot) -> Value {
+    let mut v = run_status(root, ingest);
+    v["lock"] = json!(tasks::lock_holder(root));
+    v
+}
+
+fn run_status(root: &Path, ingest: &BatchSlot) -> Value {
     let Some(path) = latest(root) else { return json!({ "run": null }) };
     let mut run: Value = match fs::read(&path).map(|b| serde_json::from_slice::<Value>(&b)) {
         Ok(Ok(v)) => v,
@@ -267,7 +276,7 @@ pub fn status(root: &Path, ingest: &BatchSlot) -> Value {
         Err(e) => return json!({ "run": null, "error": format!("{}: {e}", path.display()) }),
     };
     let started_here = ingest.lock().unwrap_or_else(|e| e.into_inner()).is_some();
-    let live = if started_here { tasks::slot_alive(ingest) } else { root.join(STATE_DIR).join(LOCK_NAME).is_file() };
+    let live = if started_here { tasks::slot_alive(ingest) } else { state_file(root, LOCK_NAME).is_file() };
     if !live {
         if let Some(entries) = run.get_mut("entries").and_then(Value::as_array_mut) {
             for e in entries {
@@ -277,9 +286,8 @@ pub fn status(root: &Path, ingest: &BatchSlot) -> Value {
             }
         }
     }
-    let log = run.get("log").and_then(Value::as_str).map(|l| tail(&root.join(l))).unwrap_or_default();
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    json!({ "run": run, "file": format!("{STATE_DIR}/{name}"), "live": live, "log": log })
+    let log = run.get("log").and_then(Value::as_str).map(|l| tail(Path::new(l))).unwrap_or_default();
+    json!({ "run": run, "file": path.to_string_lossy(), "live": live, "log": log })
 }
 
 // ---- Upload record and removal of Loose PDFs ----
@@ -298,7 +306,7 @@ struct UploadRecord {
 }
 
 fn uploads_path(root: &Path) -> PathBuf {
-    root.join(STATE_DIR).join(UPLOADS_NAME)
+    state_file(root, UPLOADS_NAME)
 }
 
 /// The Upload record; a missing file is empty, an unreadable one an error (never overwritten then).
@@ -306,17 +314,17 @@ fn load_uploads(root: &Path) -> Result<Vec<Upload>, IngestError> {
     match fs::read(uploads_path(root)) {
         Ok(b) => serde_json::from_slice::<UploadRecord>(&b)
             .map(|r| r.uploads)
-            .map_err(|e| IngestError::Io(format!("{STATE_DIR}/{UPLOADS_NAME} is malformed ({e}); fix or delete it"))),
+            .map_err(|e| IngestError::Io(format!("the Upload record {UPLOADS_NAME} is malformed ({e}); fix or delete it"))),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(e) => Err(IngestError::Io(format!("cannot read {STATE_DIR}/{UPLOADS_NAME}: {e}"))),
+        Err(e) => Err(IngestError::Io(format!("cannot read the Upload record {UPLOADS_NAME}: {e}"))),
     }
 }
 
 /// Write the Upload record through a temporary file and a rename.
 fn save_uploads(root: &Path, uploads: Vec<Upload>) -> Result<(), IngestError> {
     let path = uploads_path(root);
-    let io = |e: std::io::Error| IngestError::Io(format!("cannot write {STATE_DIR}/{UPLOADS_NAME}: {e}"));
-    fs::create_dir_all(root.join(STATE_DIR)).map_err(io)?;
+    let io = |e: std::io::Error| IngestError::Io(format!("cannot write the Upload record {UPLOADS_NAME}: {e}"));
+    fs::create_dir_all(state_dir(root)).map_err(io)?;
     let tmp = path.with_extension("json.tmp");
     fs::write(&tmp, serde_json::to_vec_pretty(&UploadRecord { uploads }).unwrap()).map_err(io)?;
     fs::rename(&tmp, &path).map_err(io)
@@ -416,7 +424,7 @@ mod tests {
     use std::sync::Mutex;
 
     fn tmp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("literarthur-ingest-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("merlit-ingest-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(d.join("papers/2020_Old_paper")).unwrap();
         fs::write(d.join("papers/2020_Old_paper/card.md"), "---\nkey: Old_2020\n---\n").unwrap();
@@ -462,7 +470,7 @@ mod tests {
             Err(IngestError::Invalid(_))
         ));
         let s = start(&root, &l, &pdfs, 2.5, &ingest, &batch, "t1").unwrap();
-        assert_eq!(s.status, ".scratch/dashboard/ingest-t1.json");
+        assert_eq!(s.status, state_file(&root, "ingest-t1.json").to_string_lossy());
         let v: Value = serde_json::from_slice(&fs::read(root.join(&s.status)).unwrap()).unwrap();
         assert_eq!(v["entries"][0]["kind"], "paper");
         assert_eq!(v["entries"][1]["target"], "2020_Old_paper");
@@ -481,7 +489,7 @@ mod tests {
         let st = status(&root, &ingest);
         assert_eq!(st["live"], false);
         assert_eq!(st["run"]["entries"][1]["state"], "interrupted");
-        assert!(st["log"].as_str().unwrap().contains("run .scratch/dashboard/ingest-t1.json --budget 2.5"));
+        assert!(st["log"].as_str().unwrap().contains("ingest-t1.json --budget 2.5"));
     }
 
     #[test]
@@ -491,14 +499,32 @@ mod tests {
         let (ingest, batch) = (Mutex::new(None), Mutex::new(None));
         let l = stub(&root);
         let pdfs = vec!["papers/a.pdf".to_string()];
-        fs::create_dir_all(root.join(STATE_DIR)).unwrap();
-        fs::write(root.join(STATE_DIR).join(LOCK_NAME), "1").unwrap();
+        fs::create_dir_all(state_dir(&root)).unwrap();
+        fs::write(state_file(&root, LOCK_NAME), "1").unwrap();
         assert!(matches!(start(&root, &l, &pdfs, 3.0, &ingest, &batch, "a"), Err(IngestError::Conflict(_))));
-        fs::remove_file(root.join(STATE_DIR).join(LOCK_NAME)).unwrap();
+        fs::remove_file(state_file(&root, LOCK_NAME)).unwrap();
         let child = Command::new("python").args(["-c", "import time; time.sleep(3)"]).spawn().unwrap();
         *batch.lock().unwrap() = Some(child);
         assert!(matches!(start(&root, &l, &pdfs, 3.0, &ingest, &batch, "a"), Err(IngestError::Conflict(_))));
-        assert_eq!(status(&root, &ingest), json!({ "run": null }));
+        assert_eq!(status(&root, &ingest), json!({ "run": null, "lock": null }));
+    }
+
+    #[test]
+    fn the_data_root_lock_refuses_start_and_shows_in_the_status() {
+        let root = tmp("data-lock");
+        fs::write(root.join("papers/a.pdf"), b"%PDF").unwrap();
+        let (ingest, batch) = (Mutex::new(None), Mutex::new(None));
+        let pdfs = vec!["papers/a.pdf".to_string()];
+        fs::write(
+            root.join(".lock"),
+            "machine = \"OTHER\"\nkind = \"batch\"\nstarted = \"2026-12-11T09:00:00\"\npid = 7\n",
+        )
+        .unwrap();
+        let Err(IngestError::Conflict(why)) = start(&root, &stub(&root), &pdfs, 3.0, &ingest, &batch, "a") else {
+            panic!("start must be refused")
+        };
+        assert!(why.contains("OTHER") && why.contains("batch"), "{why}");
+        assert_eq!(status(&root, &ingest)["lock"]["machine"], "OTHER");
     }
 
     fn at(text: &str) -> chrono::NaiveDateTime {

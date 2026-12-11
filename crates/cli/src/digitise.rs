@@ -1,22 +1,22 @@
-//! `literarthur digitise`: import WebPlotDigitizer curve points into a paper's records.yaml as
+//! `merlit digitise`: import WebPlotDigitizer curve points into a paper's records.yaml as
 //! digitised records (digitise.py, ported). The check of the digitised records against their files
-//! is the base check's (`literarthur check`, through `literarthur_core::digitise::digitised_errors`).
+//! is the base check's (`merlit check`, through `merlit_core::digitise::digitised_errors`).
 //!
 //! Each export is copied to `papers/<folder>/digitised/<its file name>` (an existing file with other
 //! content is refused without `--force`) and every point of its datasets becomes one record appended
 //! to the paper's records.yaml, rewritten in canonical form (so its comments are lost); records that
 //! already hold the same figure file, dataset text and point are skipped, so an import can be
 //! repeated. Nothing is written when anything is wrong. The records and the number formats live in
-//! `literarthur_core::digitise`. A new record is numbered above the paper's retired IDs too (the
-//! `retired:` list of its `figures.yaml`), and `literarthur figures import` shares the loading and
+//! `merlit_core::digitise`. A new record is numbered above the paper's retired IDs too (the
+//! `retired:` list of its `figures.yaml`), and `merlit figures import` shares the loading and
 //! the validation of the document ([`load_doc`], [`checked_text`]).
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use literarthur_core::digitise::{self as core, Import, Points};
-use literarthur_core::records::{self, PlainDoc};
+use merlit_core::digitise::{self as core, Import, Points};
+use merlit_core::records::{self, PlainDoc};
 
 use crate::build::{card_folders, card_key, load_records, paper_file};
 
@@ -79,7 +79,7 @@ pub fn load_doc(root: &Path, folder: &str) -> Result<PlainDoc, String> {
             Some(v) if v == records::SCHEMA_VERSION => Ok(parsed.plain()),
             other => {
                 let v = other.map_or_else(|| "None".to_string(), |v| v.to_string());
-                Err(format!("records.yaml is schema {v}: run `literarthur build migrate` first"))
+                Err(format!("records.yaml is schema {v}: run `merlit build migrate` first"))
             }
         },
     }

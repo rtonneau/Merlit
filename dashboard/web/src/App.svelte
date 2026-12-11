@@ -11,12 +11,10 @@
   import { loadAuthorInfo } from './authorInfo.svelte.js';
   import { applyTheme } from './theme.js';
   import { oneUse } from './oneUse.js';
-  import { publishButton, type PublishStatus } from './publish.js';
   import { ConfirmDialog, LinkBadge, type FilterRequest, type LibraryFilter, type OpenRequest } from './shared/index.js';
   import type { ConfirmRequest } from './confirm/index.js';
   import { INITIAL, startLink, type Link, type LinkChange, type LinkState } from './link/index.js';
   import { createScreen, createViews, type Outdated, type ViewName } from './screen/index.js';
-  import { readOnly } from './mode.js';
   import type { Health, IssueList, SettingsView, TaskListing } from './generated/api.js';
 
   let current = $state<ViewName>('Library');
@@ -31,10 +29,6 @@
   let filterRequest = $state<FilterRequest | null>(null); // { tag } or { author }, plus a counter n: the Library shows that filter only
   let openRequest = $state<OpenRequest | null>(null); // { folder } plus a counter n: the Library opens that paper
   let filterCount = 0;
-  let publish = $state<PublishStatus | null>(null); // GET /api/publish: { branch, files, ahead, busy } or null
-  let publishing = $state(false);
-  let published = $state<{ ok: boolean; text: string } | null>(null); // { ok, text }: the last Publish result, shown under the header
-  let pub = $derived(publishButton(publish, publishing));
   let linkState = $state.raw<LinkState>(INITIAL); // the Dashboard link (src/link)
   // Set when the App mounts, before any control that uses it shows.
   let link: Link | null = null;
@@ -127,11 +121,6 @@
       issues = null;
     }
     try {
-      publish = await json<PublishStatus>('/api/publish');
-    } catch {
-      publish = null;
-    }
-    try {
       const d = await json<TaskListing>('/api/tasks');
       queued = d.tasks.filter((t) => t.status === 'queued').length;
     } catch {
@@ -187,27 +176,6 @@
     void refreshCounts();
   }
 
-  // Commit the base content and push it to origin/main; show the commit subject or git's error.
-  async function doPublish() {
-    publishing = true;
-    published = null;
-    try {
-      const r = await fetch('/api/publish', { method: 'POST' });
-      // A success carries commit, subject and pushed; a failure its error.
-      const d = (await r.json().catch(() => ({}))) as { commit: string; subject?: string; pushed: number; error?: string };
-      if (r.ok) {
-        const what = d.subject ? `${d.commit}: ${d.subject}` : 'local commits';
-        published = { ok: true, text: `Published ${what} (${String(d.pushed)} commit(s) pushed)` };
-      } else {
-        published = { ok: false, text: d.error ?? 'HTTP ' + String(r.status) };
-      }
-    } catch (e) {
-      published = { ok: false, text: String(e) };
-    }
-    publishing = false;
-    void refreshCounts();
-  }
-
   // The Authors view opens the Library filtered by one author.
   function showLibraryFiltered(f: LibraryFilter) {
     filterRequest = { ...f, n: ++filterCount };
@@ -229,7 +197,7 @@
     <div class="mx-auto flex max-w-[110rem] items-center gap-6 px-6 py-3">
       <div class="flex items-center gap-2">
         <span class="grid size-8 place-items-center rounded-lg bg-indigo-600 font-bold text-white">L</span>
-        <strong class="text-base text-slate-900 dark:text-slate-100">LiterArthur</strong>
+        <strong class="text-base text-slate-900 dark:text-slate-100">Merlit</strong>
       </div>
       <nav class="flex flex-1 items-center gap-1">
         <button
@@ -272,16 +240,7 @@
           title="scan, upload and ingest PDFs (Library panel)"
           onclick={() => { go('Add papers'); }}>Add papers</button>
       </nav>
-      {#if !readOnly}
-        <LinkBadge link={linkState} onpause={() => (link as Link).pause()} onresume={() => (link as Link).resume()} />
-      {/if}
-      <button
-        class="{tab} {pub.disabled
-          ? 'cursor-not-allowed text-slate-400 dark:text-slate-500'
-          : 'bg-indigo-600 text-white hover:bg-indigo-500'}"
-        title={pub.title}
-        disabled={pub.disabled}
-        onclick={doPublish}>{pub.label}</button>
+      <LinkBadge link={linkState} onpause={() => (link as Link).pause()} onresume={() => (link as Link).resume()} />
       <small class="hidden truncate font-mono lg:block" title={root}>{root}</small>
       <button
         class="grid size-9 place-items-center rounded-lg {current === 'Settings'
@@ -296,15 +255,6 @@
         </svg>
       </button>
     </div>
-    {#if published}
-      <div
-        class="mx-auto flex max-w-[110rem] items-start gap-3 px-6 pb-3 text-sm {published.ok
-          ? 'text-emerald-700 dark:text-emerald-400'
-          : 'text-rose-700 dark:text-rose-400'}">
-        <pre class="flex-1 whitespace-pre-wrap font-sans">{published.text}</pre>
-        <button class="text-slate-500 hover:text-slate-800 dark:hover:text-slate-200" aria-label="Dismiss" onclick={() => (published = null)}>✕</button>
-      </div>
-    {/if}
     {#if notes.length || outdated}
       <div role="status" class="mx-auto flex max-w-[110rem] items-start gap-3 px-6 pb-3 text-sm">
         <div class="min-w-0 flex-1">
@@ -342,7 +292,7 @@
     {/if}
   </main>
 
-  {#if !readOnly && confirmRequest}
+  {#if confirmRequest}
     {#key confirmRequest.id}
       <ConfirmDialog
         request={confirmRequest}

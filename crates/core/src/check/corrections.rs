@@ -1,7 +1,7 @@
-//! The corrections check of one paper (check.py `correction_errors`, then `literarthur
+//! The corrections check of one paper (check.py `correction_errors`, then `merlit
 //! corrections-check`): its `corrections.yaml` unparsable, unmatched, ambiguous or not applied, for
 //! the main text and (entries marked `source: si`) the SI text. Exact when the paper has its local
-//! OCR response (`assets/ocr.json`, `assets/ocr.si.json`; never the PDF store's): the texts must
+//! OCR response (`assets/ocr.json`, `assets/ocr.si.json`; never a copy elsewhere): the texts must
 //! equal the rebuild with the corrections. Without it, a heuristic on the committed text
 //! ([`crate::corrections::unchecked_errors`]).
 

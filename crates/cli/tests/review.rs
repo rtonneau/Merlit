@@ -1,4 +1,4 @@
-//! `literarthur review` end to end, ported one for one from tests/test_review.py: a temp copy of
+//! `merlit review` end to end, ported one for one from tests/test_review.py: a temp copy of
 //! tests/fixture with a records.yaml, the draft outside it, the binary run with `--root`.
 //! (`search` reads the papers' records.yaml; the Python helper read the records.sqlite built from them.)
 
@@ -59,7 +59,7 @@ impl Drop for Env {
 
 /// The fixture base with its records, and the fixture draft in a folder of its own.
 fn env(name: &str) -> Env {
-    let base = std::env::temp_dir().join(format!("literarthur-review-it-{name}-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("merlit-review-it-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let root = base.join("base");
     copy_dir(&repo_root().join("tests").join("fixture"), &root);
@@ -71,7 +71,7 @@ fn env(name: &str) -> Env {
 }
 
 fn run(args: &[&str], root: Option<&Path>) -> Output {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_literarthur"));
+    let mut c = Command::new(env!("CARGO_BIN_EXE_merlit"));
     c.arg("review").args(args);
     if let Some(r) = root {
         c.arg("--root").arg(r);
@@ -205,14 +205,16 @@ fn cli_outside_repo() {
     }
 }
 
-// test_cli_default_root_is_repo: with no --root the base is the repository's (found from the working directory)
+// test_cli_default_root_is_repo: with no --data the base is the one MERLIT_DATA names (an empty one here)
 #[test]
-fn cli_default_root_is_repo() {
+fn cli_default_root_is_the_env_data_root() {
     let env = env("default-root");
-    let o = Command::new(env!("CARGO_BIN_EXE_literarthur"))
+    let empty = env.base.join("empty-data-root");
+    std::fs::create_dir_all(&empty).unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_merlit"))
         .args(["review", "resolve"])
         .arg(&env.draft)
-        .current_dir(repo_root())
+        .env("MERLIT_DATA", &empty)
         .output()
         .unwrap();
     let data = json_of(&o);

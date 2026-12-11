@@ -86,7 +86,7 @@ fn agent_command_scopes_tools_and_web() {
 fn agent_command_isolation_flags() {
     let task = queued(0);
     let cmd = agent_command(&task, "claude", 1.5, "2000-01-01");
-    assert!(cmd.contains(&"--restricted".into())); // ignores settings files, confines file tools to the worktree
+    assert!(cmd.contains(&"--restricted".into())); // ignores settings files, confines file tools to the Staging copy
     assert_eq!(arg(&cmd, "--disallowedTools"), "Bash(git *)");
     assert_eq!(arg(&cmd, "--max-budget-usd"), "1.5");
     assert!(cmd.contains(&"--strict-mcp-config".into()) && cmd.contains(&"--no-session-persistence".into()));
@@ -94,23 +94,22 @@ fn agent_command_isolation_flags() {
     assert_eq!(arg(&default, "--max-budget-usd"), "2");
 }
 
-// test_bash_rules_exclude_dangerous_scripts (its 11 cases; `literarthur tasks run` stands for `tasks.py run`)
+// test_bash_rules_exclude_dangerous_scripts (its 11 cases; `merlit tasks run` stands for `tasks.py run`)
 #[test]
 fn bash_rules_exclude_dangerous_scripts() {
     let task = queued(0);
     assert_eq!(task.ocr_pages(), 0);
     for command in [
-        "literarthur flatten",
-        "literarthur flatten --reverse m.json",
-        "literarthur install-hooks --force",
-        "literarthur tasks run --ocr-cap 5",
-        "literarthur build lite --all",
-        "literarthur build lite --force 2099_Testauthor_synthetic_paper",
-        "literarthur --root /elsewhere build lite 2099_Testauthor_synthetic_paper",
-        "literarthur --root /elsewhere build index",
-        "literarthur build index --root /elsewhere",
-        "literarthur ocr x.pdf --force",
-        "literarthur ocr x.pdf", // not for a task without OCR pages
+        "merlit flatten",
+        "merlit flatten --reverse m.json",
+        "merlit tasks run --ocr-cap 5",
+        "merlit build lite --all",
+        "merlit build lite --force 2099_Testauthor_synthetic_paper",
+        "merlit --root /elsewhere build lite 2099_Testauthor_synthetic_paper",
+        "merlit --root /elsewhere build index",
+        "merlit build index --root /elsewhere",
+        "merlit ocr x.pdf --force",
+        "merlit ocr x.pdf", // not for a task without OCR pages
     ] {
         assert!(!matches(command, &bash_patterns(&task)), "{command}");
     }
@@ -120,12 +119,12 @@ fn bash_rules_exclude_dangerous_scripts() {
 #[test]
 fn bash_rules_include_the_checks_and_ocr_only_for_ocr_tasks() {
     let task = queued(0);
-    for command in ["literarthur check", &format!("literarthur check --paper {PAPER}"), "literarthur build index", "literarthur build bib", "literarthur page Chappuis_2024 3 --png"] {
+    for command in ["merlit check", &format!("merlit check --paper {PAPER}"), "merlit build index", "merlit build bib", "merlit page Chappuis_2024 3 --png"] {
         assert!(matches(command, &bash_patterns(&task)), "{command}");
     }
     let ocr = queued(9);
-    assert!(matches("literarthur ocr x.pdf -o papers --dry-run", &bash_patterns(&ocr)));
-    assert!(!matches("literarthur ocr x.pdf", &bash_patterns(&task)));
+    assert!(matches("merlit ocr x.pdf -o papers --dry-run", &bash_patterns(&ocr)));
+    assert!(!matches("merlit ocr x.pdf", &bash_patterns(&task)));
 }
 
 fn with_web(web: &str) -> Task {
@@ -140,12 +139,12 @@ fn a_crossref_web_entry_grants_the_shared_client_not_webfetch() {
     let cmd = agent_command(&task, "claude", DEFAULT_BUDGET, "2000-01-01");
     let rules = allowed_rules(&cmd);
     assert!(CROSSREF_RULES.iter().all(|r| rules.contains(&r.to_string())));
-    assert_eq!(CROSSREF_RULES, ["Bash(literarthur crossref work *)", "Bash(literarthur crossref search *)", "Bash(literarthur crossref bibtex *)"]);
+    assert_eq!(CROSSREF_RULES, ["Bash(merlit crossref work *)", "Bash(merlit crossref search *)", "Bash(merlit crossref bibtex *)"]);
     assert!(rules.contains(&"WebFetch(domain:doi.org)".into()) && !rules.contains(&"WebFetch(domain:api.crossref.org)".into()));
     assert!(arg(&cmd, "--tools").ends_with(",WebFetch"));
-    assert!(arg(&cmd, "--append-system-prompt").contains("literarthur crossref work *"));
-    assert!(matches("literarthur crossref search \"Some title, with a comma\"", &bash_patterns(&task)));
-    assert!(!matches("literarthur crossref status", &bash_patterns(&task)));
+    assert!(arg(&cmd, "--append-system-prompt").contains("merlit crossref work *"));
+    assert!(matches("merlit crossref search \"Some title, with a comma\"", &bash_patterns(&task)));
+    assert!(!matches("merlit crossref status", &bash_patterns(&task)));
     let task = with_web("crossref.org"); // Crossref only: no WebFetch tool at all
     let cmd = agent_command(&task, "claude", DEFAULT_BUDGET, "2000-01-01");
     assert_eq!(arg(&cmd, "--tools"), "Read,Glob,Grep,Edit,Write,Bash");
@@ -159,8 +158,8 @@ fn a_crossref_web_entry_grants_the_shared_client_not_webfetch() {
 fn agent_prompt_lists_shell_commands_and_issue_form() {
     let task = queued(0);
     let notes = agent_command(&task, "claude", DEFAULT_BUDGET, "2000-01-01").pop().unwrap();
-    assert!(notes.contains("literarthur check") && notes.contains("literarthur build index"));
-    assert!(notes.contains("that one command only") && notes.contains("always run literarthur check"));
+    assert!(notes.contains("merlit check") && notes.contains("merlit build index"));
+    assert!(notes.contains("that one command only") && notes.contains("always run merlit check"));
     assert!(notes.contains("issues/2000-01-01_SLUG.md") && notes.contains(&format!("task: {}", task.name)));
     assert!(!notes.chars().any(|c| "\"%<>|&\n".contains(c))); // one plain line through the .cmd shim
 }
@@ -210,7 +209,7 @@ fn check_paper_done_accepts_only_plain_folder_names() {
         assert!(check_paper_done(bad).is_err(), "{bad}");
     }
     assert_eq!(check_paper_done("a b").unwrap_err(), "the folder name 'a b' is not plain (only letters, digits, `_`, `.`, `-`)");
-    assert_eq!(check_paper_done(PAPER).unwrap(), format!("literarthur check --paper {PAPER}"));
+    assert_eq!(check_paper_done(PAPER).unwrap(), format!("merlit check --paper {PAPER}"));
 }
 
 // test_list_items_keep_inner_quotes (the reader is the core's `frontmatter::parse_check`)
@@ -227,45 +226,41 @@ fn short_hashes_and_names_are_tasks_pys() {
     assert_eq!(short_hash(&["a", "b"]), &sha1_hex(b"a\0b")[..6]);
     assert_eq!(ingest_paper("Some Paper, 2024"), "Some_Paper_2024");
     assert_eq!(ingest_paper("  ,  "), "new_paper");
-    assert_eq!(pdf_relpath("x y.pdf"), "../../../papers/x y.pdf");
     assert!(ingest_task_name("Some Paper, 2024", "Some Paper, 2024.pdf").starts_with("ingest-some-paper-2024-"));
 }
 
 #[test]
 fn plan_skips_invalid_files_and_what_passes_the_cap() {
     // test_ocr_cap_skips_tasks_that_would_pass_it: b (5 + 10 > 8) is skipped, c (5 + 3 <= 8) still fits
-    let p = plan(&[(true, 5), (true, 10), (false, 0), (true, 3)], 8);
+    let q = |valid, pages, pending: Option<&str>| Queued { valid, pages, pending: pending.map(str::to_string) };
+    let p = plan(&[q(true, 5, None), q(true, 10, None), q(false, 0, None), q(true, 3, None)], 8);
     assert_eq!(p, [None, Some(Skip::Cap { spent: 5, pages: 10, cap: 8 }), Some(Skip::Invalid), None]);
     assert_eq!(p[1].as_ref().unwrap().note(), "skipped: 5 + 10 OCR pages would pass the cap of 8");
-    assert_eq!(Skip::Invalid.note(), "skipped: invalid task file (run literarthur check)");
+    assert_eq!(Skip::Invalid.note(), "skipped: invalid task file (run merlit check)");
+    // a task whose Change set waits is skipped without spending its pages: the next one still fits
+    let p = plan(&[q(true, 5, Some("2026-03-01")), q(true, 6, None), q(false, 0, Some("2026-03-01"))], 8);
+    assert_eq!(p, [Some(Skip::Pending { batch: "2026-03-01".into() }), None, Some(Skip::Invalid)]);
+    assert_eq!(p[0].as_ref().unwrap().note(), "skipped: its Change set of batch 2026-03-01 waits to be accepted or rejected");
 }
 
 #[test]
 fn report_and_progress_lines() {
     let rows = [
-        Row { name: "a".into(), paper: "P".into(), status: "done".into(), ocr_pages: 0, commit: "abc1234".into(), note: String::new() },
-        Row { name: "b".into(), paper: "P".into(), status: "queued".into(), ocr_pages: 4, commit: String::new(), note: "x | y\nz".into() },
+        Row { name: "a".into(), paper: "P".into(), status: "done".into(), ocr_pages: 0, files: Some(3), note: String::new() },
+        Row { name: "b".into(), paper: "P".into(), status: "queued".into(), ocr_pages: 4, files: None, note: "x | y\nz".into() },
+        Row { name: "c".into(), paper: "P".into(), status: "failed".into(), ocr_pages: 0, files: Some(1), note: "agent exited 1".into() },
     ];
     assert_eq!(
         report_text("2026-03-04", 3, 0, &rows),
-        "# Batch 2026-03-04\n\n- Branch: `batch/2026-03-04`\n- OCR pages: 0 spent, cap 3 (declared `ocr_pages`, not measured)\n\n\
-         | Task | Paper | Status | OCR pages (declared) | Commit | Note |\n|---|---|---|---|---|---|\n\
-         | a | P | done | 0 | abc1234 |  |\n| b | P | queued | 4 | - | x / y z |\n"
+        "# Batch 2026-03-04\n\n- OCR pages: 0 spent, cap 3 (declared `ocr_pages`, not measured)\n\
+         - Review: the Dashboard's Tasks view, or `merlit tasks accept 2026-03-04 [TASK...]` / `merlit tasks reject 2026-03-04 [TASK...]`\n\n\
+         | Task | Paper | Status | OCR pages (declared) | Files | Note |\n|---|---|---|---|---|---|\n\
+         | a | P | done | 0 | 3 |  |\n| b | P | queued | 4 | - | x / y z |\n| c | P | failed | 0 | 1 | agent exited 1 |\n"
     );
-    assert_eq!(progress_line(1, 2, &rows[0], Some("0m01s")), "[1/2] done    a (0m01s) abc1234");
-    assert_eq!(progress_line(2, 2, &rows[1], None), "[2/2] queued  b  x | y\nz");
-    assert_eq!(summary(&rows), "1 done, 1 queued");
-    assert_eq!(report_names("| Task | Paper |\n| a | P |\n| b.c-d | P |\n"), ["Task", "a", "b.c-d"]);
-}
-
-#[test]
-fn trailers_and_subjects() {
-    assert_eq!(trailer_task("task: a (done)\n\nTask: tasks/a.md\n").as_deref(), Some("a"));
-    assert_eq!(trailer_task("Task: tasks/sub/a.md\n"), None);
-    assert_eq!(subject_outcome("task: a (done)"), Some("done"));
-    assert_eq!(subject_outcome("task: a (failed)"), Some("failed"));
-    assert_eq!(subject_outcome("task:  (done)"), None);
-    assert_eq!(subject_outcome("report: batch 2026-03-04"), None);
+    assert_eq!(progress_line(1, 3, &rows[0], Some("0m01s")), "[1/3] done    a (0m01s) 3 files");
+    assert_eq!(progress_line(2, 3, &rows[1], None), "[2/3] queued  b  x | y\nz");
+    assert_eq!(progress_line(3, 3, &rows[2], None), "[3/3] failed  c 1 file agent exited 1");
+    assert_eq!(summary(&rows), "1 done, 1 failed, 1 queued");
 }
 
 #[test]
@@ -360,7 +355,7 @@ const LAUNCHER_READS: &[(&str, &str, &str, u64, bool)] = &[
     ("---\nstatus: queued\npaper: P\nallowed: [a]\ndone: [b]\nocr_pages: 0\n---\n\u{3000}\u{1c}\n", "queued", "P", 0, false),
 ];
 
-/// A task file whose status the launcher could not set is invalid, though `literarthur check`
+/// A task file whose status the launcher could not set is invalid, though `merlit check`
 /// passes it: lines ended by a lone CR, or two `status:` lines (the last is read, the first rewritten).
 #[test]
 fn a_task_whose_status_cannot_be_set_is_invalid() {

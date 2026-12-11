@@ -1,25 +1,26 @@
 [package]
-name = "literarthur-cli"
+name = "merlit-cli"
 version = "0.1.0"
 edition = "2021"
-description = "The `literarthur` command-line tool of the LiterArthur knowledge base, and the I/O modules the Dashboard server shares"
+description = "The `merlit` command-line tool of the Merlit knowledge base, and the I/O modules the Dashboard server shares"
+license = "MIT"
 publish = false
 
-# Installed with `cargo install --path crates/cli` (dashboard/install.ps1 does it): the `literarthur`
+# Installed with `cargo install --path crates/cli` (dashboard/install.ps1 does it): the `merlit`
 # binary. The library holds the file-system modules (machine settings, issue files, git hook) that
 # the Dashboard server shares; the core stays free of file-system access.
 [lib]
-name = "literarthur_cli"
+name = "merlit_cli"
 
 [[bin]]
-name = "literarthur"
+name = "merlit"
 path = "src/main.rs"
 
 [dependencies]
-literarthur-core = { path = "../core" }
+merlit-core = { path = "../core" }
 # `embed`, `semantic`, `related` (ADR 0011). Feature `fake`: the deterministic embedder that the hidden
-# test hook LITERARTHUR_SEMANTIC_FAKE selects (it is tiny).
-literarthur-semantic = { path = "../semantic", features = ["fake"] }
+# test hook MERLIT_SEMANTIC_FAKE selects (it is tiny).
+merlit-semantic = { path = "../semantic", features = ["fake"] }
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 toml = { version = "0.9", features = ["preserve_order"] }

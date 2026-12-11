@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use literarthur_core::lite::{Conversion, REFS_LINK};
+use merlit_core::lite::{Conversion, REFS_LINK};
 use regex::Regex;
 
 use super::naming::{find_doi, pyre, title_matches};
@@ -30,7 +30,7 @@ pub trait Biblio {
     }
 }
 
-/// The real Crossref client of the repository (its cache in `.scratch/cache/crossref/`), built on
+/// The real Crossref client of the repository (its cache in `cache/crossref/` of the state folder), built on
 /// first use so that a run that asks nothing reads no settings.
 pub struct Crossref {
     ctx: crossref::Context,
@@ -281,7 +281,7 @@ pub fn references_markdown(conv: &Conversion, dois: &[(u64, String)], source: &s
         lines.push(format!("<a id=\"ref-{number}\"></a>**{label}** {text}{link}"));
         lines.push(String::new());
     }
-    literarthur_core::pytext::rstrip(&lines.join("\n")).to_string() + "\n"
+    merlit_core::pytext::rstrip(&lines.join("\n")).to_string() + "\n"
 }
 
 /// The pointer to the reference list, as the main text writes it.

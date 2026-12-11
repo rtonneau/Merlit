@@ -1,4 +1,4 @@
-//! The base check (`literarthur check`, formerly `tools/base/check.py`): validates the paper
+//! The base check (`merlit check`, formerly `tools/base/check.py`): validates the paper
 //! folders and the other files of the base, reading them through a [`FileSource`].
 //!
 //! The layout is flat: every sub-folder of `papers/` is one paper folder. A card has no `topic:`
@@ -18,11 +18,11 @@
 //! `records.yaml`. `authors.toml` must be valid ([`crate::authors::validate`]); an entry no card
 //! lists is a warning. Every `tasks/*.md` and `issues/*.md` but README.md follows its README's
 //! format; every `synthesis/*.md` but README.md is a synthesis page whose `[@...]` citations follow
-//! synthesis/README.md. No PDF or OCR response may be tracked by git.
+//! synthesis/README.md. No OneDrive conflict copy of a file may be left.
 //!
 //! [`check`] returns every error as a [`Failure`]: its message (what check.py printed), the paper
 //! folder it concerns (None when it is not about one paper) and its kind (what failed; the
-//! `KIND_*` names are the mechanical ones `literarthur tasks generate` repairs). Messages name files by
+//! `KIND_*` names are the mechanical ones `merlit tasks generate` repairs). Messages name files by
 //! their path under the root as [`Paths`] spells them (check.py's resolved paths).
 //!
 //! What needs more than the files, git and the SQLite database, comes from an [`Env`].
@@ -48,6 +48,7 @@ use crate::source::FileSource;
 pub use corrections::correction_errors;
 pub use files::task_text_errors;
 pub use generated::{authors_problems, load_authors};
+pub use paper::valid_date;
 
 /// The folder of the papers, at the root.
 pub const PAPERS_DIR: &str = "papers";
@@ -102,11 +103,10 @@ pub struct Report {
     pub warnings: Vec<String>,
 }
 
-/// What the check needs beyond the files: git and the records database (SQLite).
+/// What the check needs beyond the files: this machine's name and the records database (SQLite).
 pub trait Env {
-    /// The files git tracks under the root, as `git ls-files -z --full-name .` lists them; none
-    /// when git cannot tell.
-    fn tracked_files(&self) -> Vec<String>;
+    /// This machine's name, which OneDrive puts in the name of a conflict copy.
+    fn machine_name(&self) -> String;
     /// The text of `records.sql` of a fresh build of the records database; None when the build
     /// stops on an error (a records.yaml or authors.toml error, reported by their own checks).
     fn fresh_records_sql(&self) -> Option<String>;
@@ -193,7 +193,7 @@ pub fn card_folders(src: &dyn FileSource, paths: &Paths) -> Vec<String> {
 }
 
 /// The allowed tag names of `tags.toml`, in file order, or why the list is unusable (check.py
-/// `load_tag_table`: a missing file, malformed TOML, no non-empty `[tags]` table, a name that is
+/// `load_tag_table`: a missing file, malformed TOML, no `[tags]` table, a name that is
 /// not kebab-case or a description that is not a string).
 pub fn load_tag_table(src: &dyn FileSource, paths: &Paths) -> Result<Vec<String>, String> {
     let f = paths.show(crate::tags::FILE);
@@ -207,8 +207,9 @@ pub fn load_tag_table(src: &dyn FileSource, paths: &Paths) -> Result<Vec<String>
         .and_then(|t| universal_newlines(&t).parse::<toml::Table>().map_err(|e| e.message().to_string()))
         .map_err(|e| format!("{f}: not valid TOML ({e})"))?;
     let table = match text.get("tags").and_then(toml::Value::as_table) {
-        Some(t) if !t.is_empty() => t,
-        _ => return Err(format!("{f}: needs a non-empty [tags] table")),
+        // an empty table is valid: a new Data root (`merlit data init`) has no tag yet
+        Some(t) => t,
+        None => return Err(format!("{f}: needs a [tags] table")),
     };
     for (name, desc) in table {
         if !crate::tags::is_kebab(name) {
@@ -236,7 +237,7 @@ pub fn paper_by_key(src: &dyn FileSource, paths: &Paths, paper: &str) -> Option<
 /// Run every check of the base, in check.py's order: the tag list, the layout, each paper folder
 /// (card, texts and their page markers, supplement, corrections, records, assets), the tasks, the
 /// issues, the generated files, authors.toml, the records database, the synthesis pages and the
-/// files tracked by git.
+/// OneDrive conflict copies.
 pub fn check(src: &dyn FileSource, env: &dyn Env, paths: &Paths) -> Report {
     let mut errors = Vec::new();
     let tags_ok: BTreeSet<String> = match load_tag_table(src, paths) {
@@ -260,7 +261,9 @@ pub fn check(src: &dyn FileSource, env: &dyn Env, paths: &Paths) -> Report {
     errors.extend(author_errors);
     errors.extend(generated::records_db_errors(src, env, paths));
     errors.extend(synthesis::synthesis_errors(src, paths, &keys, &tags_ok));
-    errors.extend(files::tracked_errors(env));
+    let mut machines = vec![env.machine_name()];
+    machines.extend(src.list_dir("env").unwrap_or_default().into_iter().filter(|m| src.is_dir(&format!("env/{m}"))));
+    errors.extend(files::conflict_errors(src, paths, &machines));
     Report { errors, papers: folders.len(), warnings }
 }
 

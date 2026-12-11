@@ -1,7 +1,18 @@
 <script lang="ts">
-  import { resultLines } from '../taskResults.js';
+  import { diffLines, fileNote, resultLines } from '../taskResults.js';
   import { errorText } from '../shared/errors.js';
-  import type { BatchLog, BatchStarted, GeneratedTasks, LogTail, SelectionSaved, Task, TaskListing } from '../generated/api.js';
+  import type {
+    BatchLog,
+    BatchReview,
+    BatchStarted,
+    GeneratedTasks,
+    LogTail,
+    ReviewDiff,
+    ReviewSettled,
+    SelectionSaved,
+    Task,
+    TaskListing,
+  } from '../generated/api.js';
   import type { Check, ViewControls, Views } from '../screen/index.js';
 
   // views: the registry of the agent's screen commands (src/screen; desktop only).
@@ -13,6 +24,7 @@
 
   let tasks = $state<Task[]>([]);
   let errors = $state<TaskListing['errors']>([]);
+  let lock = $state<TaskListing['lock']>(null);
   let selection = $state<string[]>([]); // task names, saved on the server at every tick
   let loading = $state(true);
   let failure = $state('');
@@ -29,6 +41,13 @@
   let making = $state(false);
   let makeLines = $state<string[]>([]);
   let makeError = $state('');
+  // Batch review: the Change sets a batch left, the files opened (by date, task and path) and what settling said.
+  let review = $state<BatchReview>({ batches: [], errors: [] });
+  let reviewFailure = $state('');
+  let opened = $state<Record<string, ReviewDiff | string>>({}); // a diff, or 'loading', or the error
+  let settling = $state(false);
+  let settleMessage = $state('');
+  let settleError = $state('');
 
   async function api<T>(url: string, opts?: RequestInit): Promise<T> {
     const r = await fetch(url, opts);
@@ -55,6 +74,7 @@
       const d = await api<TaskListing>('/api/tasks');
       tasks = d.tasks;
       errors = d.errors;
+      lock = d.lock;
       if (!during && saves === sent) selection = d.selection;
       failure = '';
     } catch (e) {
@@ -115,7 +135,7 @@
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ ocr_cap: Number(ocrCap) || 0 }),
       });
-      await Promise.all([load(), loadLog()]);
+      await Promise.all([load(), loadLog(), loadReview()]);
       onchange();
     } catch (e) {
       startError = errorText(e);
@@ -141,6 +161,55 @@
     }
   }
 
+  async function loadReview() {
+    try {
+      review = await api<BatchReview>('/api/tasks/review');
+      reviewFailure = '';
+    } catch (e) {
+      reviewFailure = errorText(e);
+    }
+  }
+
+  const fileKey = (date: string, task: string, path: string) => `${date}\n${task}\n${path}`;
+
+  // Open or close one file of a Change set: its two sides come from the server when it is first opened.
+  async function toggleFile(date: string, task: string, path: string) {
+    const key = fileKey(date, task, path);
+    if (key in opened) {
+      opened = Object.fromEntries(Object.entries(opened).filter(([k]) => k !== key));
+      return;
+    }
+    opened = { ...opened, [key]: 'loading' };
+    try {
+      const q = new URLSearchParams({ date, task, path });
+      opened = { ...opened, [key]: await api<ReviewDiff>('/api/tasks/review/file?' + q.toString()) };
+    } catch (e) {
+      opened = { ...opened, [key]: errorText(e) };
+    }
+  }
+
+  // Accept or reject the named tasks of a batch, or all of its Change sets: the CLI's own code runs.
+  async function settle(verb: 'accept' | 'reject', date: string, names: string[]) {
+    settling = true;
+    settleError = '';
+    settleMessage = '';
+    try {
+      const d = await api<ReviewSettled>('/api/tasks/review/' + verb, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ date, tasks: names }),
+      });
+      settleMessage = d.message;
+      opened = {};
+      await Promise.all([load(), loadReview()]);
+      onchange();
+    } catch (e) {
+      settleError = errorText(e);
+    } finally {
+      settling = false;
+    }
+  }
+
   let firstLoad: Promise<void> | undefined;
   const controls: ViewControls & { state(): Record<string, never> } = {
     ready: () => firstLoad as Promise<void>,
@@ -148,7 +217,7 @@
     // The Selection is saved at every tick; nothing here waits to be saved.
     async refresh(check: Check) {
       check();
-      await Promise.all([load(), loadLog()]);
+      await Promise.all([load(), loadLog(), loadReview()]);
       if (failure) throw new Error('cannot load the tasks: ' + failure);
     },
   };
@@ -157,19 +226,21 @@
   $effect(() => {
     firstLoad = load();
     void loadLog();
+    void loadReview();
     fetch('/api/settings')
       .then((r) => (r.ok ? (r.json() as Promise<{ settings: { default_ocr_cap?: number | null } }>) : null))
       .then((d) => d && d.settings.default_ocr_cap != null && (ocrCap = d.settings.default_ocr_cap))
       .catch(() => {});
     const timer = setInterval(() => {
       void loadLog();
+      void loadReview();
     }, 2000);
     return () => {
       clearInterval(timer);
     };
   });
 
-  // The status of a task being run is written in the batch worktree, not in this checkout.
+  // The status of a task being run is written in the batch's Staging copy, not in the Data root.
   const isRunning = (t: Task) => t.status === 'running' || t.batch_running.length > 0;
 
   let chosen = $derived(tasks.filter((t) => selection.includes(t.name)));
@@ -183,6 +254,12 @@
 {:else}
   <div class="layout">
     <section class="card p-4">
+      {#if lock}
+        <p class="warn">
+          The Data root is locked by {lock.machine}: a {lock.kind} run started {lock.started}.
+          Start is refused while that run is live; a lock left by a dead run of this machine is taken over (<code>merlit tasks unlock --force</code> for another machine's lock whose run is gone).
+        </p>
+      {/if}
       {#if errors.length}
         <div class="err">
           <strong>{errors.length} task file(s) could not be read:</strong>
@@ -209,7 +286,7 @@
               <td>
                 <span class="badge {t.status}">{t.status || '?'}</span>
                 {#if t.batch_running.length}
-                  <span class="badge running" title="the task file in the batch worktree says running">
+                  <span class="badge running" title="the task file in the batch's Staging copy says running">
                     running in {t.batch_running.join(', ')}
                   </span>
                 {/if}
@@ -238,7 +315,8 @@
           <input type="number" min="0" step="1" bind:value={ocrCap} />
         </label>
         <small>
-          Sets the selected tasks to queued, commits those files only, then runs the batch launcher in the background.
+          Sets the selected tasks to queued in the Data root, then runs the batch launcher in the background. It works in a
+          Staging copy: what each task changed is listed under Batch review, for you to accept or reject.
           {#if ocrPages > (ocrCap as number)}
             Selected tasks declare {ocrPages} OCR pages: the launcher skips those that do not fit the cap (0 spends no Mistral credits).
           {/if}
@@ -247,12 +325,13 @@
       {#if startError}<p class="err">Start refused: {startError}</p>{/if}
       {#if started}
         <p class="ok">
-          Started {started.tasks.length} task(s){started.commit ? `, commit ${started.commit}` : ' (already queued and committed)'}.
+          Started {started.tasks.length} task(s).
           The batch keeps running if this server stops; its log is <code>{started.log}</code>.
         </p>
         {#each started.warnings as w, i (i)}<p class="warn">Warning: {w}</p>{/each}
       {/if}
     </section>
+
 
     <section class="card p-4">
       <h2>Batch log</h2>
@@ -264,6 +343,63 @@
         <pre class="log" bind:this={logBox}>{log.text || '(empty so far)'}</pre>
       {/if}
     </section>
+
+    <section class="card p-4 review">
+      <h2>Batch review</h2>
+      <small>
+        What each task of a batch changed, kept apart from the Data root until you accept it. Accepting refuses a file that
+        changed in the Data root since the batch started.
+      </small>
+      {#if reviewFailure}<p class="err">Cannot read the Change sets: {reviewFailure}</p>{/if}
+      {#each review.errors as e, i (i)}<p class="err">{e}</p>{/each}
+      {#if settleError}<p class="err">{settleError}</p>{/if}
+      {#if settleMessage}<p class="ok">{settleMessage}</p>{/if}
+      {#each review.batches as b (b.date)}
+        <h3>Batch {b.date}</h3>
+        <div class="start">
+          <button class="btn btn-primary" disabled={settling} onclick={() => settle('accept', b.date, [])}>Accept all</button>
+          <button class="btn" disabled={settling} onclick={() => settle('reject', b.date, [])}>Reject all</button>
+        </div>
+        {#each b.tasks as t (t.task)}
+          <div class="change-set">
+            <div class="start">
+              <code>{t.task}</code>
+              <span class="badge {t.status}">{t.status}</span>
+              <small>{t.files.length} file(s){t.note ? ': ' + t.note : ''}</small>
+              <button
+                class="btn"
+                disabled={settling || t.status !== 'done'}
+                title={t.status === 'done' ? '' : 'a failed task is kept by Accept all (its issue), not by itself'}
+                onclick={() => settle('accept', b.date, [t.task])}>Accept</button>
+              <button class="btn" disabled={settling} onclick={() => settle('reject', b.date, [t.task])}>Reject</button>
+            </div>
+            <ul class="files">
+              {#each t.files as f (f.path)}
+                {@const key = fileKey(b.date, t.task, f.path)}
+                <li>
+                  <button class="link" onclick={() => toggleFile(b.date, t.task, f.path)}><code>{f.path}</code></button>
+                  <small>{fileNote(f)}</small>
+                  {#if key in opened}
+                    {@const d = opened[key]}
+                    {#if d === 'loading'}
+                      <p><small>Loading...</small></p>
+                    {:else if typeof d === 'string'}
+                      <p class="err">{d}</p>
+                    {:else if d.binary}
+                      <p><small>Not shown as text (binary, or too large).</small></p>
+                    {:else}
+                      <pre class="diff">{#each diffLines(d.before, d.after) as l, i (i)}<span class="line {l.kind}">{l.kind === 'add' ? '+' : l.kind === 'del' ? '-' : ' '} {l.text}</span>{/each}</pre>
+                    {/if}
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+          </div>
+        {/each}
+      {:else}
+        <p><small>No Change set is waiting: a batch leaves one per task, deleted once accepted or rejected.</small></p>
+      {/each}
+    </section>
   </div>
 {/if}
 
@@ -274,4 +410,12 @@
   :global(.dark) tr.picked { background: color-mix(in oklab, var(--color-indigo-400) 15%, transparent); }
   .start { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; margin-top: 1rem; }
   .start input[type='number'] { width: 5rem; }
+  .review { grid-column: 1 / -1; }
+  .change-set { margin-top: 0.75rem; }
+  ul.files { list-style: none; margin: 0.25rem 0 0; padding-left: 1rem; }
+  button.link { background: none; border: none; padding: 0; cursor: pointer; text-align: left; }
+  pre.diff { max-height: 24rem; overflow: auto; margin: 0.25rem 0 0.5rem; font-size: 0.8rem; }
+  .line { display: block; white-space: pre-wrap; }
+  .line.add { background: color-mix(in oklab, var(--color-green-500, #22c55e) 18%, transparent); }
+  .line.del { background: color-mix(in oklab, var(--color-red-500, #ef4444) 18%, transparent); }
 </style>

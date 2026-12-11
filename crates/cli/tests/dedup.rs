@@ -1,6 +1,6 @@
-//! `literarthur dedup` end to end. The matching rules are tested in the core (crates/core/src/dedup.rs,
+//! `merlit dedup` end to end. The matching rules are tested in the core (crates/core/src/dedup.rs,
 //! ported from tests/test_dedup.py); here the binary reads a temp base, answers JSON, and finds a
-//! byte-identical file in a fake PDF store (test_identical_to_a_stored_pdf).
+//! byte-identical file in a paper's not_to_use/ (test_identical_to_a_stored_pdf).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -13,7 +13,7 @@ const TITLE: &str = "Kinetic Model of Perfluoroalkyl Substances Removal via Elec
 const OTHER: &str = "Spatial tracking of molecular species in track structure simulations";
 
 fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("literarthur-dedup-{name}-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("merlit-dedup-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
@@ -36,7 +36,7 @@ fn base(name: &str) -> PathBuf {
 }
 
 fn bin(args: &[&str], stdin: Option<&Value>) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_literarthur"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_merlit"))
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -92,15 +92,14 @@ fn match_text_and_match_identity_answer_hits_with_their_description() {
 #[test]
 fn identical_to_a_stored_pdf() {
     let root = base("stored");
-    let store = root.join("store");
-    let kept = store.join("papers").join(FOLDER).join("not_to_use");
+    let kept = root.join("papers").join(FOLDER).join("not_to_use");
     std::fs::create_dir_all(&kept).unwrap();
     std::fs::write(kept.join("a.pdf"), b"%PDF-1.7 same").unwrap();
     let pdf = root.join("papers").join("loose.pdf");
     std::fs::write(&pdf, b"%PDF-1.7 same").unwrap();
     let other = root.join("papers").join("other.pdf");
     std::fs::write(&other, b"%PDF-1.7 diff").unwrap(); // same size, other content
-    let o = bin(&["dedup", "stored-copies", "--store", store.to_str().unwrap(), pdf.to_str().unwrap(), other.to_str().unwrap()], None);
+    let o = bin(&["--root", root.to_str().unwrap(), "dedup", "stored-copies", pdf.to_str().unwrap(), other.to_str().unwrap()], None);
     assert_eq!(answer(&o), json!({ pdf.to_string_lossy(): FOLDER }));
     let _ = std::fs::remove_dir_all(root);
 }
@@ -109,5 +108,5 @@ fn identical_to_a_stored_pdf() {
 fn bad_input_is_an_error_not_a_panic() {
     let o = bin(&["dedup", "match-text"], Some(&json!({"pages": "not a list"})));
     assert_eq!(o.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&o.stderr).starts_with("literarthur: `pages` must be a list of strings"));
+    assert!(String::from_utf8_lossy(&o.stderr).starts_with("merlit: `pages` must be a list of strings"));
 }

@@ -1,4 +1,4 @@
-//! `literarthur mcp`: the Dashboard link's MCP bridge (ADR 0008), formerly
+//! `merlit mcp`: the Dashboard link's MCP bridge (ADR 0008), formerly
 //! `tools/base/dashboard_mcp.py`. A stdio MCP server whose tools call the local Dashboard server, so
 //! that an agent can see and move the user's open Dashboard tab, search and read the base, make the
 //! changes that apply at once, and ask for the Confirm requests that run only after the user's click
@@ -7,23 +7,23 @@
 //! It is meant to be started by an MCP client (mcp-hub on this machine). It speaks newline-delimited
 //! JSON-RPC 2.0 on stdin and stdout, UTF-8 whatever the console code page, and writes nothing else on
 //! stdout (log lines go to stderr). It does not depend on the current directory. The server name,
-//! version, instructions, the first 40 of the 43 tools (names, descriptions, input schemas, in order)
+//! version, instructions, the first 38 of the 41 tools (names, descriptions, input schemas, in order)
 //! and every answer and error text of those are those of dashboard_mcp.py; the protocol loop is written
 //! by hand (no MCP SDK), so that the bytes on stdout stay the same. The last three tools
 //! (`search_semantic`, `search_hybrid`, `find_related`, in `semantic.rs`) are the exception of
 //! ADR 0012: they run the embedding model in this process and never call the Dashboard.
 //!
-//! Environment: `LITERARTHUR_DASHBOARD_URL`, the Dashboard server (default http://127.0.0.1:7878).
+//! Environment: `MERLIT_DASHBOARD_URL`, the Dashboard server (default http://127.0.0.1:7878).
 //! Only a loopback URL is accepted: http, host 127.0.0.1 or localhost (the server listens on
 //! 127.0.0.1 only, so [::1] is refused), an explicit port, no user, path, query or fragment.
 //! localhost is connected to as 127.0.0.1 (never resolved).
 //!
-//! Every request carries the header `X-LiterArthur-Agent: 1` and the Host header the server's guard
+//! Every request carries the header `X-Merlit-Agent: 1` and the Host header the server's guard
 //! expects. Requests go straight to the loopback address: no proxy from the environment, and a
 //! redirect is reported, never followed. A refusal of the server (paused, no tab, needs a Confirm
 //! request, ...) is returned as an error result with the server's own reason. With the server down
-//! every tool says how to start it (naming the repository: `--root`, else the one this binary was
-//! built from).
+//! every tool says how to start it (naming the checkout this binary was built from and the Data root:
+//! `--data`, else `MERLIT_DATA`, else the User config).
 //!
 //! What the tools may do is limited by the server (dashboard/src/link.rs, `agent_rule`); the bridge
 //! offers no tool for settings, API keys, uploading or removing PDFs, or answering a Confirm request.
@@ -42,13 +42,13 @@ use std::sync::{Arc, Mutex};
 use crate::pyjson::Value as V;
 pub use tools::Bridge;
 
-pub const NAME: &str = "literarthur-dashboard";
+pub const NAME: &str = "merlit";
 pub const VERSION: &str = "1.0.0";
 pub const PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
-pub const URL_ENV: &str = "LITERARTHUR_DASHBOARD_URL";
+pub const URL_ENV: &str = "MERLIT_DASHBOARD_URL";
 pub const DEFAULT_URL: &str = "http://127.0.0.1:7878";
-pub const AGENT_HEADER: &str = "X-LiterArthur-Agent";
+pub const AGENT_HEADER: &str = "X-Merlit-Agent";
 
 // Seconds. The server's screen commands give up after 20 s (link.rs COMMAND_TIMEOUT); an Author fetch
 // asks outside services (20 s per request) and has no limit of its own; mcp-hub gives a call 600 s.
@@ -83,7 +83,7 @@ pub type R<T> = Result<T, Fail>;
 
 /// A line on stderr.
 pub fn log(msg: &str) {
-    eprintln!("literarthur mcp: {msg}");
+    eprintln!("merlit mcp: {msg}");
 }
 
 /// The text of a caught panic.
@@ -91,8 +91,7 @@ pub fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
     p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_else(|| "a panic".into())
 }
 
-/// The repository the start hint names when `--root` is not given: the one this binary was built from
-/// (dashboard_mcp.py named the repository it lived in).
+/// The software checkout this binary was built from, which the start hint names.
 pub fn built_repo() -> PathBuf {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     manifest.parent().and_then(|p| p.parent()).map(PathBuf::from).unwrap_or(manifest)
@@ -244,9 +243,10 @@ impl Server {
     }
 }
 
-/// `literarthur mcp`: serves stdin and stdout until stdin ends. `repo` is the repository the start
-/// hint names.
-pub fn serve(repo: PathBuf) {
+/// `merlit mcp`: serves stdin and stdout until stdin ends. `repo` is the Data root of the semantic tools (None: they
+/// answer the missing-root error) and the start
+/// hint.
+pub fn serve(repo: Option<PathBuf>) {
     // A value that is not Unicode is a URL like any other, and refused (a lone surrogate or byte is
     // read as U+FFFD, which no part of an accepted URL can hold); only an absent variable means the
     // default.

@@ -1,4 +1,4 @@
-//! `literarthur build`: the files of the base generated from the papers. `index` writes `INDEX.md`
+//! `merlit build`: the files of the base generated from the papers. `index` writes `INDEX.md`
 //! and `bib` writes `library.bib` from the cards; `db` writes the records database (`records.sql`,
 //! `records.sqlite`), `migrate` upgrades the `records.yaml` files to the current schema and `lite`
 //! rebuilds a paper's `.lite.md` from its OCR response and `corrections.yaml`. They port
@@ -16,18 +16,18 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use literarthur_core::frontmatter::{self, Value};
-use literarthur_core::pytext::{repr_str, universal_newlines};
+use merlit_core::frontmatter::{self, Value};
+use merlit_core::pytext::{repr_str, universal_newlines};
 
 use crate::source::DiskSource;
 
 /// build.py `load_cards`: the cards with a key, in the order of their card paths, then sorted by
 /// year then key. Err names a card that is not UTF-8 text.
-pub fn load_cards(root: &Path) -> Result<Vec<literarthur_core::index::Card>, String> {
-    literarthur_core::index::load_cards(&DiskSource::new(root), &card_folders(root))
+pub fn load_cards(root: &Path) -> Result<Vec<merlit_core::index::Card>, String> {
+    merlit_core::index::load_cards(&DiskSource::new(root), &card_folders(root))
 }
 
-/// One step of `literarthur build`, as its arguments after `build`: `index`, `bib`,
+/// One step of `merlit build`, as its arguments after `build`: `index`, `bib`,
 /// `bib --card-wins KEY FIELDS` or `db`. Prints what the command prints (its errors too) on `out`
 /// and returns its exit code (2 for arguments it does not take).
 pub fn run_step(root: &Path, args: &[String], out: &mut dyn Write) -> u8 {
@@ -38,7 +38,7 @@ pub fn run_step(root: &Path, args: &[String], out: &mut dyn Write) -> u8 {
         ["bib", "--card-wins", key, fields] => bib::run(root, Some((key, &bib::split_fields(fields))), out, &mut err),
         ["db"] => db::run(root, out),
         _ => {
-            let _ = writeln!(err, "usage: literarthur build index | bib [--card-wins KEY FIELD[,FIELD...]] | db");
+            let _ = writeln!(err, "usage: merlit build index | bib [--card-wins KEY FIELD[,FIELD...]] | db");
             2
         }
     };
@@ -84,7 +84,7 @@ pub fn card_key(root: &Path, folder: &str) -> Option<String> {
 }
 
 /// A paper's `records.yaml`, parsed: None when there is none; Err for a file that is not UTF-8.
-fn read_records(path: &Path) -> Option<Result<(literarthur_core::records::Doc, Vec<String>), String>> {
+fn read_records(path: &Path) -> Option<Result<(merlit_core::records::Doc, Vec<String>), String>> {
     if !path.is_file() {
         return None;
     }
@@ -92,19 +92,19 @@ fn read_records(path: &Path) -> Option<Result<(literarthur_core::records::Doc, V
         Err(e) => Err(format!("cannot read it ({e})")),
         Ok(bytes) => match String::from_utf8(bytes) {
             Err(_) => Err("not UTF-8 text".into()),
-            Ok(text) => Ok(literarthur_core::records::parse(&text)),
+            Ok(text) => Ok(merlit_core::records::parse(&text)),
         },
     })
 }
 
 /// records.py `load_records`: the parsed `records.yaml` of a paper and its errors, each prefixed
 /// with the file's path; None when the paper has none.
-pub fn load_records(root: &Path, folder: &str) -> Option<(literarthur_core::records::Doc, Vec<String>)> {
-    let path = paper_file(root, folder, literarthur_core::records::RECORDS_NAME);
+pub fn load_records(root: &Path, folder: &str) -> Option<(merlit_core::records::Doc, Vec<String>)> {
+    let path = paper_file(root, folder, merlit_core::records::RECORDS_NAME);
     let shown = path.display();
     Some(match read_records(&path)? {
         Ok((doc, errors)) => (doc, errors.iter().map(|e| format!("{shown}: {e}")).collect()),
-        Err(e) => (literarthur_core::records::Doc::default(), vec![format!("{shown}: {e}")]),
+        Err(e) => (merlit_core::records::Doc::default(), vec![format!("{shown}: {e}")]),
     })
 }
 
@@ -113,7 +113,7 @@ mod tests {
     use super::*;
 
     fn tmp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("literarthur-build-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("merlit-build-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(d.join("papers").join("2099_A_x")).unwrap();
         d

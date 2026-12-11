@@ -1,8 +1,8 @@
 //! Authors of the base, write side: `authors.toml` (the author details, ADR 0004) and the
-//! `authors:` line of the cards. The read side is the core's (`literarthur_core::authors`, through a
+//! `authors:` line of the cards. The read side is the core's (`merlit_core::authors`, through a
 //! `DiskSource`): the author list from the cards and `library.bib`, by the same rule as the
 //! `authors` table of records.sqlite, and the parser of `authors.toml`. A write ends with the step
-//! `db`, `literarthur build db` run in-process; a test here compares the list's rule with the
+//! `db`, `merlit build db` run in-process; a test here compares the list's rule with the
 //! committed `records.sql`.
 
 use std::collections::BTreeMap;
@@ -11,11 +11,11 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use literarthur_core::authors::{card_authors, dump, list_with, parse, CardAuthors, SOURCES};
-pub use literarthur_core::authors::{check_email, check_orcid, normalise, AuthorInfo, Entry, FILE};
-use literarthur_core::frontmatter::{self, Value};
-use literarthur_core::pytext;
-use literarthur_core::tags::CardRef;
+use merlit_core::authors::{card_authors, dump, list_with, parse, CardAuthors, SOURCES};
+pub use merlit_core::authors::{check_email, check_orcid, normalise, AuthorInfo, Entry, FILE};
+use merlit_core::frontmatter::{self, Value};
+use merlit_core::pytext;
+use merlit_core::tags::CardRef;
 
 use crate::cardmeta::{self, Builder};
 use crate::source::DiskSource;
@@ -148,7 +148,7 @@ impl Update {
     }
 }
 
-/// One accepted proposal of `literarthur authors fetch` (extra fields of the proposal are ignored).
+/// One accepted proposal of `merlit authors fetch` (extra fields of the proposal are ignored).
 #[derive(Debug, serde::Deserialize)]
 pub struct Accepted {
     pub name: String,
@@ -305,7 +305,7 @@ fn commit(
         steps.push(vec!["db".into()]);
         cardmeta::write_and_run(root, builder, &files, &steps).map_err(AuthorError::Failed)?;
     }
-    let authors = literarthur_core::authors::list(&DiskSource::new(root));
+    let authors = merlit_core::authors::list(&DiskSource::new(root));
     let author = shown.and_then(|n| authors.iter().find(|a| a.name == n)).cloned();
     Ok(AuthorsWritten { authors, author, changed })
 }
@@ -435,7 +435,7 @@ pub fn remove(root: &Path, builder: &Builder, live: bool, name: &str) -> Result<
     commit(root, builder, &details, vec![], None)
 }
 
-/// Write accepted proposals of `literarthur authors fetch` (orcid, affiliation, full_name) with their source;
+/// Write accepted proposals of `merlit authors fetch` (orcid, affiliation, full_name) with their source;
 /// all or nothing.
 pub fn accept(root: &Path, builder: &Builder, live: bool, rows: &[Accepted]) -> Result<AuthorsWritten, AuthorError> {
     guard(live)?;
@@ -495,10 +495,6 @@ fn field_case(field: &str, v: &str) -> String {
 mod tests {
     use super::*;
 
-    fn repo_root() -> std::path::PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
-    }
-
     /// The SQL literals of `INSERT INTO authors (...) VALUES (a, b, ...);`: NULL or 'text' (`''` is a quote).
     fn sql_values(rest: &str) -> Vec<Option<String>> {
         let rest = rest.strip_suffix(");").unwrap();
@@ -533,12 +529,26 @@ mod tests {
         out
     }
 
-    /// The `authors` rows of the committed records.sql (as `build db` wrote them) against the list:
+    /// The `authors` rows of the records.sql that `build db` writes for a small base, against the list:
     /// name, full name, ORCID, affiliation and e-mail of every author a card lists.
     #[test]
-    fn agrees_with_records_sql_on_the_real_repo() {
-        let root = repo_root();
-        let sql = fs::read_to_string(root.join("records.sql")).unwrap();
+    fn agrees_with_records_sql_on_a_built_base() {
+        let root = std::env::temp_dir().join(format!("merlit-authors-sql-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let paper = root.join("papers/2099_Testauthor_p");
+        fs::create_dir_all(&paper).unwrap();
+        fs::write(
+            paper.join("card.md"),
+            "---\nkey: Testauthor_2099\ntitle: T\nauthors: [Testauthor A., da Silva G., Plain P.]\nyear: 2099\ntags: [flash]\n---\n",
+        )
+        .unwrap();
+        fs::write(root.join("tags.toml"), "[tags]\nflash = \"x\"\n").unwrap();
+        fs::write(
+            root.join("authors.toml"),
+            "[\"Testauthor A.\"]\nfull_name = \"Testauthor, Alice\"\norcid = \"0000-0002-1825-0097\"\norcid_source = \"manual\"\naffiliation = \"Univ X, FR\"\naffiliation_source = \"manual\"\nemail = \"a@example.org\"\n\n[\"da Silva G.\"]\nfull_name = \"da Silva, Gabriel\"\n\n[\"Nobody N.\"]\nfull_name = \"Nobody, Nina\"\n",
+        )
+        .unwrap();
+        let sql = merlit_cli::build::db::build(&root).unwrap_or_else(|e| panic!("{e:?}")).sql;
         let mut want: Vec<Vec<Option<String>>> = vec![];
         for line in sql.lines() {
             let Some(rest) = line.strip_prefix("INSERT INTO authors (name, full_name, orcid, affiliation, email) VALUES (") else {
@@ -548,9 +558,9 @@ mod tests {
             assert_eq!(row.len(), 5, "{line}");
             want.push(row);
         }
-        assert!(want.len() > 50, "only {} authors in records.sql", want.len());
+        assert_eq!(want.len(), 3, "{sql}");
         // records.sql has a row per name a card lists, none for an authors.toml entry no card lists
-        let got: Vec<Vec<Option<String>>> = literarthur_core::authors::list(&DiskSource::new(&root))
+        let got: Vec<Vec<Option<String>>> = merlit_core::authors::list(&DiskSource::new(&root))
             .into_iter()
             .filter(|a| a.used)
             .map(|a| vec![Some(a.name), a.full_name, a.orcid, a.affiliation, a.email])
@@ -558,6 +568,7 @@ mod tests {
         assert_eq!(got, want);
         let find = |n: &str| got.iter().find(|a| a[0].as_deref() == Some(n)).unwrap()[1].clone();
         assert_eq!(find("da Silva G."), Some("da Silva, Gabriel".to_string()));
-        assert_eq!(find("Jay-Gerin J.-P."), Some("Jay-Gerin, Jean-Paul".to_string()));
+        assert_eq!(find("Testauthor A."), Some("Testauthor, Alice".to_string()));
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -1,19 +1,19 @@
-//! Issue queue, server side: the PDF path in the PDF store, and saving a ruling. The issues, the
+//! Issue queue, server side: the PDF path of a paper, and saving a ruling. The issues, the
 //! passage an issue cites and the task made for it are read by the core
-//! (`literarthur_core::issues`) through a `DiskSource`. Format: issues/README.md. A ruling flips
+//! (`merlit_core::issues`) through a `DiskSource`. Format: issues/README.md. A ruling flips
 //! `status: open` to `decided` and appends a `## Decision` section; Mark done flips `decided` to
 //! `done`; nothing else in the file changes, and nothing is committed.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use literarthur_core::frontmatter::{self, Value};
-use literarthur_core::issues::{self as core_issues, split_decision, DECISION_HEADING};
+use merlit_core::frontmatter::{self, Value};
+use merlit_core::issues::{self as core_issues, split_decision, DECISION_HEADING};
 
 use crate::source::DiskSource;
 
 // The core's, re-exported for the server modules that check names and read issues.
-pub use literarthur_core::issues::{parse_issue, safe_name, Issue};
+pub use merlit_core::issues::{parse_issue, safe_name, Issue};
 
 #[derive(Debug, PartialEq)]
 pub enum RulingError {
@@ -30,28 +30,27 @@ pub fn issue_path(root: &Path, id: &str) -> Option<PathBuf> {
     core_issues::issue_file(&src, id).map(|rel| src.path(&rel))
 }
 
-/// Path of a paper's PDF in the PDF store:
-/// `<pdf_root>/papers/<folder>/not_to_use/<stem>.pdf`. `folder` must be a
-/// plain name of an existing `papers/` folder, so the path cannot leave the
-/// store. Err is (HTTP status, message).
+/// Path of a paper's PDF: `<root>/papers/<folder>/not_to_use/<stem>.pdf`. `folder` must be a
+/// plain name of an existing `papers/` folder, so the path cannot leave
+/// the Data root. Err is (HTTP status, message).
 #[cfg(test)]
-pub fn pdf_path(root: &Path, pdf_root: &Path, folder: &str) -> Result<PathBuf, (u16, String)> {
-    pdf_path_of(root, pdf_root, folder, false)
+pub fn pdf_path(root: &Path, folder: &str) -> Result<PathBuf, (u16, String)> {
+    pdf_path_of(root, folder, false)
 }
 
 /// The main PDF (as `pdf_path`), or with `si` the supplement `not_to_use/<folder>.si.pdf`.
-pub fn pdf_path_of(root: &Path, pdf_root: &Path, folder: &str, si: bool) -> Result<PathBuf, (u16, String)> {
+pub fn pdf_path_of(root: &Path, folder: &str, si: bool) -> Result<PathBuf, (u16, String)> {
     if !safe_name(folder) {
         return Err((400, format!("bad paper folder name: {folder:?}")));
     }
     if !root.join("papers").join(folder).is_dir() {
         return Err((404, format!("no such paper folder: {folder}")));
     }
-    let stem = literarthur_core::papers::lite_path(&DiskSource::new(root), folder)
+    let stem = merlit_core::papers::lite_path(&DiskSource::new(root), folder)
         .map(|p| p.rsplit('/').next().unwrap_or_default().trim_end_matches(".lite.md").to_string())
         .unwrap_or_else(|| folder.to_string());
     let stem = if si { format!("{folder}.si") } else { stem };
-    let path = pdf_root
+    let path = root
         .join("papers")
         .join(folder)
         .join("not_to_use")
@@ -60,14 +59,14 @@ pub fn pdf_path_of(root: &Path, pdf_root: &Path, folder: &str, si: bool) -> Resu
         return Err((
             404,
             format!(
-                "PDF not found in the PDF store: papers/{folder}/not_to_use/{stem}.pdf"
+                "PDF not found: papers/{folder}/not_to_use/{stem}.pdf"
             ),
         ));
     }
-    // Belt and braces: a symlink must not lead outside the store.
-    match (crate::canonicalize(&path), crate::canonicalize(pdf_root)) {
+    // Belt and braces: a symlink must not lead outside the Data root.
+    match (crate::canonicalize(&path), crate::canonicalize(root)) {
         (Ok(p), Ok(r)) if p.starts_with(&r) => Ok(path),
-        _ => Err((403, "PDF path leaves the PDF store".into())),
+        _ => Err((403, "PDF path leaves the Data root".into())),
     }
 }
 
@@ -240,8 +239,8 @@ mod tests {
 
     const OPEN: &str = "---\nstatus: open\npaper: 2099_T_p\ntask: t1\n---\n# Short title\n\nSee PDF p. 2, Table 3.\n";
 
-    fn repo_root() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
+    fn fixture_root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("tests/fixture")
     }
 
     fn tmp(name: &str) -> PathBuf {
@@ -252,8 +251,8 @@ mod tests {
     }
 
     #[test]
-    fn lists_real_issues_without_readme() {
-        let root = repo_root();
+    fn lists_fixture_issues_without_readme() {
+        let root = fixture_root();
         let n = fs::read_dir(root.join("issues"))
             .unwrap()
             .flatten()
@@ -285,20 +284,18 @@ mod tests {
     #[test]
     fn pdf_path_is_safe_and_explicit() {
         let root = base("iss-pdf");
-        let store = tmp("iss-store");
-        let dir = store.join("papers/2099_T_p/not_to_use");
+        let dir = root.join("papers/2099_T_p/not_to_use");
         fs::create_dir_all(&dir).unwrap();
         // missing file
-        assert_eq!(pdf_path(&root, &store, "2099_T_p").unwrap_err().0, 404);
+        assert_eq!(pdf_path(&root, "2099_T_p").unwrap_err().0, 404);
         fs::write(dir.join("2099_T_p.pdf"), b"%PDF-1.4").unwrap();
-        assert_eq!(pdf_path(&root, &store, "2099_T_p").unwrap(), dir.join("2099_T_p.pdf"));
+        assert_eq!(pdf_path(&root, "2099_T_p").unwrap(), dir.join("2099_T_p.pdf"));
         // traversal and unknown folders
         for bad in ["..", "../x", "..\\x", "a/b", "C:evil"] {
-            assert_eq!(pdf_path(&root, &store, bad).unwrap_err().0, 400, "{bad}");
+            assert_eq!(pdf_path(&root, bad).unwrap_err().0, 400, "{bad}");
         }
-        assert_eq!(pdf_path(&root, &store, "other").unwrap_err().0, 404);
+        assert_eq!(pdf_path(&root, "other").unwrap_err().0, 404);
         let _ = fs::remove_dir_all(&root);
-        let _ = fs::remove_dir_all(&store);
     }
 
     #[test]

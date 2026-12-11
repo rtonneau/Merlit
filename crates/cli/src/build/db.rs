@@ -1,7 +1,7 @@
-//! `literarthur build db`: `records.sql` and `records.sqlite` at the repository root, from every
+//! `merlit build db`: `records.sql` and `records.sqlite` at the repository root, from every
 //! paper's `records.yaml` and the cards' authors (with `authors.toml`), as `build.py db` wrote
 //! them: the same bytes for the same base. The rows, the schema and the SQL text are the core's
-//! (`literarthur_core::records_db`); this module reads the files, builds the SQLite database in
+//! (`merlit_core::records_db`); this module reads the files, builds the SQLite database in
 //! memory (records.py's steps: page size 4096, the schema, the rows in one transaction, `VACUUM`)
 //! and writes both files. Nothing is written when a `records.yaml` or `authors.toml` has an error.
 //!
@@ -10,10 +10,10 @@
 use std::io::Write;
 use std::path::Path;
 
-use literarthur_core::figures::{self, FigureList};
-use literarthur_core::records::{self, Doc};
-use literarthur_core::records_db::{self, Cell, Rows};
-use literarthur_core::authors;
+use merlit_core::figures::{self, FigureList};
+use merlit_core::records::{self, Doc};
+use merlit_core::records_db::{self, Cell, Rows};
+use merlit_core::authors;
 use rusqlite::types::{Value as SqlValue, ValueRef};
 use rusqlite::{params_from_iter, Connection, MAIN_DB};
 

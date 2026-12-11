@@ -1,13 +1,13 @@
 //! A PDF's page count and the text layer of its first pages, read with hayro (pure Rust): what the
-//! duplicate checks need before any OCR is paid for (`literarthur ingest scan`, the guard of
-//! `literarthur ocr`). It replaces the pypdfium2 reads of the former `tools/base/dedup.py`
+//! duplicate checks need before any OCR is paid for (`merlit ingest scan`, the guard of
+//! `merlit ocr`). It replaces the pypdfium2 reads of the former `tools/base/dedup.py`
 //! (`pdf_page_count`, `pdf_text`) and the page count of the ingest skill's `scan.py`.
 //!
 //! The text of a page is its glyphs in content order, with a space where the gap to the previous
 //! glyph on the line is wider than a fifth of the font size (or a space glyph is drawn) and a line
 //! break where the baseline moves. It is not pypdfium2's text to the byte, but it keeps what the
 //! checks read: a DOI ends at a gap or a line end, and titles are compared without spaces or case
-//! (`literarthur_core::dedup`). A scanned page gives an empty text.
+//! (`merlit_core::dedup`). A scanned page gives an empty text.
 //!
 //! When hayro cannot open a PDF, the page count falls back to `scan.py`'s heuristic: the largest
 //! `/Count` of a `/Type /Pages` node, else the number of `/Type /Page` objects, in the file and in
@@ -344,7 +344,7 @@ mod tests {
 
     #[test]
     fn the_text_layer_and_page_count_of_a_small_pdf() {
-        let dir = std::env::temp_dir().join(format!("literarthur-pdftext-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("merlit-pdftext-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("t.pdf");
         std::fs::write(&p, minimal_pdf(&["Water radiolysis (pulsed) doi:10.1000/abc", "Page two", "three", "four"])).unwrap();

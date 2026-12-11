@@ -1,11 +1,10 @@
-//! `literarthur build lite`: rebuild a paper's `.lite.md` (and its supplement's `.si.lite.md`) from
+//! `merlit build lite`: rebuild a paper's `.lite.md` (and its supplement's `.si.lite.md`) from
 //! its raw OCR response, then apply its `corrections.yaml`. Ported from `tools/base/build.py lite`;
-//! the text, the corrections and the rebuild decision are the core's (`literarthur_core::{lite,
-//! corrections}`). The check of a paper's corrections is the base check's (`literarthur check`,
-//! `literarthur_core::check`).
+//! the text, the corrections and the rebuild decision are the core's (`merlit_core::{lite,
+//! corrections}`). The check of a paper's corrections is the base check's (`merlit check`,
+//! `merlit_core::check`).
 //!
-//! The OCR response is `papers/<folder>/assets/ocr.json` (`ocr.si.json` for the SI), else its copy
-//! in the PDF store (`pdf_store` of the machine settings; read, never written). A paper's SI text is
+//! The OCR response is `papers/<folder>/assets/ocr.json` (`ocr.si.json` for the SI). A paper's SI text is
 //! rebuilt when it has one or an SI OCR response, and reported on its own line (`<folder> (SI)`).
 
 use std::collections::BTreeMap;
@@ -13,11 +12,9 @@ use std::fs;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
-use literarthur_core::corrections::{self, Correction};
-use literarthur_core::lite::{self, Status};
+use merlit_core::corrections::{self, Correction};
+use merlit_core::lite::{self, Status};
 use serde_json::Value;
-
-use crate::settings;
 
 /// The paper folder `root/papers/<folder>`, spelt as Python's `Path` spelt it in the messages: `.`
 /// components dropped, separators the platform's.
@@ -26,28 +23,21 @@ pub fn paper_dir(root: &Path, folder: &str) -> PathBuf {
     base.join("papers").join(folder)
 }
 
-/// The PDF store root of the machine settings of `root`; None when it is not set or the settings do
-/// not read.
-pub fn pdf_store(root: &Path) -> Option<PathBuf> {
-    let table = settings::load_table(root, &settings::machine_name()).ok()?;
-    let store = table.get("pdf_store")?.as_str()?.trim();
-    (!store.is_empty()).then(|| PathBuf::from(store))
-}
-
-/// The folder's `assets/ocr.json` (`assets/ocr.si.json` for the SI), else its copy in the PDF store
-/// `store`; None when neither exists.
-pub fn ocr_json_path(root: &Path, folder: &str, store: Option<&Path>, si: bool) -> Option<PathBuf> {
-    let local = paper_dir(root, folder).join("assets").join(lite::ocr_name(si));
-    if local.is_file() {
-        return Some(local);
+/// The folder's `assets/ocr.json` (`assets/ocr.si.json` for the SI); None when it does not exist.
+/// A Batch's Staging copy leaves the file out: it is then read from the source Data root
+/// (`MERLIT_SOURCE_DATA`), never written there.
+pub fn ocr_json_path(root: &Path, folder: &str, si: bool) -> Option<PathBuf> {
+    let path = paper_dir(root, folder).join("assets").join(lite::ocr_name(si));
+    if path.is_file() {
+        return Some(path);
     }
-    let copy = store?.join("papers").join(folder).join("assets").join(lite::ocr_name(si));
-    copy.is_file().then_some(copy)
+    let rel = Path::new("papers").join(folder).join("assets").join(lite::ocr_name(si));
+    crate::dataroot::source_data().map(|source| source.join(rel)).filter(|p| p.is_file())
 }
 
-/// The paper has a supplement: an SI text, or an SI OCR response (local or in the store).
-pub fn has_si(root: &Path, folder: &str, store: Option<&Path>) -> bool {
-    paper_dir(root, folder).join(lite::lite_name(folder, true)).is_file() || ocr_json_path(root, folder, store, true).is_some()
+/// The paper has a supplement: an SI text, or an SI OCR response.
+pub fn has_si(root: &Path, folder: &str) -> bool {
+    paper_dir(root, folder).join(lite::lite_name(folder, true)).is_file() || ocr_json_path(root, folder, true).is_some()
 }
 
 fn read_text(path: &Path) -> Result<String, String> {
@@ -79,10 +69,10 @@ pub fn load_corrections(root: &Path, folder: &str) -> Result<Result<Vec<Correcti
 /// Rebuild one text of a paper (its SI text when `si`); writes it when the decision says so.
 /// Returns the status and the lines printed under it; Err when a file does not read or write, or
 /// the OCR response is not one.
-pub fn rebuild_lite(root: &Path, folder: &str, store: Option<&Path>, force: bool, si: bool) -> Result<(Status, Vec<String>), String> {
-    let Some(source) = ocr_json_path(root, folder, store, si) else {
+pub fn rebuild_lite(root: &Path, folder: &str, force: bool, si: bool) -> Result<(Status, Vec<String>), String> {
+    let Some(source) = ocr_json_path(root, folder, si) else {
         let ocr = lite::ocr_name(si);
-        return Ok((Status::Skipped, vec![format!("no assets/{ocr}, locally or in the PDF store (pdf_store in env/<MACHINE>/settings.toml)")]));
+        return Ok((Status::Skipped, vec![format!("no assets/{ocr}")]));
     };
     let (raw, warnings) = raw_lite(&source, si)?;
     let corrections = load_corrections(root, folder)?.map(|all| corrections::of_source(&all, si));
@@ -104,7 +94,7 @@ pub fn rebuild_lite(root: &Path, folder: &str, store: Option<&Path>, force: bool
     Ok((done.status, done.details))
 }
 
-/// What `literarthur build lite` rebuilds: one paper folder, or every folder with a card.
+/// What `merlit build lite` rebuilds: one paper folder, or every folder with a card.
 pub enum Target {
     Folder(String),
     All,
@@ -123,7 +113,7 @@ fn all_folders(root: &Path) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// `literarthur build lite`: one line per text (`<status> <folder>[ (SI)]`, then its details
+/// `merlit build lite`: one line per text (`<status> <folder>[ (SI)]`, then its details
 /// indented), then the counts. Exit 1 when a text differs, is skipped or has corrections that do not
 /// apply, or on an error (printed on `err`; the run stops there); 0 otherwise.
 pub fn run(root: &Path, target: &Target, force: bool, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
@@ -137,14 +127,13 @@ pub fn run(root: &Path, target: &Target, force: bool, out: &mut dyn Write, err: 
             }
         },
     };
-    let store = pdf_store(root);
     let mut counts: BTreeMap<&'static str, usize> = BTreeMap::new();
     for folder in &folders {
         for si in [false, true] {
-            if si && !has_si(root, folder, store.as_deref()) {
+            if si && !has_si(root, folder) {
                 continue;
             }
-            let (status, details) = match rebuild_lite(root, folder, store.as_deref(), force, si) {
+            let (status, details) = match rebuild_lite(root, folder, force, si) {
                 Ok(done) => done,
                 Err(e) => {
                     let _ = writeln!(err, "error: {e}");

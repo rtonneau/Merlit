@@ -1,5 +1,5 @@
 //! The **Vector cache**: the gitignored, per-machine SQLite store of Card vectors (several per
-//! paper, see [`passages::card_texts`]) and Passage vectors, at `.scratch/cache/semantic/vectors.sqlite` under the repository root.
+//! paper, see [`passages::card_texts`]) and Passage vectors, at a path the caller gives ([`Cache::open`]; the CLI puts it in the state folder of the Data root).
 //!
 //! Rows are keyed by the model id and revision of the [`Embedder`] that made them, so a new model
 //! or revision starts from nothing and never mixes vectors, and by a SHA-256 of the text: one hash
@@ -14,19 +14,16 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
-use literarthur_core::papers;
-use literarthur_core::FileSource;
+use merlit_core::papers;
+use merlit_core::FileSource;
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 use sha2::{Digest, Sha256};
 
 use crate::passages::{self, Page, Source, OVERLAP_WORDS, WINDOW_WORDS};
 use crate::{Embedder, Error, Result};
-
-/// Where the cache lives under a repository root.
-pub const CACHE_FILE: &str = ".scratch/cache/semantic/vectors.sqlite";
 
 /// How long a writer waits for another process's write lock.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -168,16 +165,6 @@ fn page_hash(page: &Page) -> String {
 }
 
 impl Cache {
-    /// The cache file under a repository root.
-    pub fn path_in_root(root: &Path) -> PathBuf {
-        root.join(CACHE_FILE)
-    }
-
-    /// Open (creating it and its folders when missing) the cache under a repository root.
-    pub fn open_in_root(root: &Path) -> Result<Cache> {
-        Cache::open(&Cache::path_in_root(root))
-    }
-
     /// Open the cache file at `path`, creating it and its folders when missing.
     pub fn open(path: &Path) -> Result<Cache> {
         if let Some(dir) = path.parent() {
@@ -466,7 +453,12 @@ fn embed_all(embedder: &dyn Embedder, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
 mod tests {
     use super::*;
     use crate::fake::{FakeEmbedder, MODEL_ID, REVISION};
-    use literarthur_core::MemSource;
+    use merlit_core::MemSource;
+    use std::path::PathBuf;
+
+    fn cache_file(root: &Path) -> PathBuf {
+        root.join("vectors.sqlite")
+    }
 
     fn card(key: &str, title: &str) -> String {
         format!("---\nkey: {key}\ntitle: \"{title}\"\ntags: [flash]\n---\n\n## One-line summary\nSummary of {title}.\n\n## Key findings\n- Finding.\n")
@@ -552,22 +544,22 @@ S.
 
     #[test]
     fn a_cache_of_the_old_schema_is_discarded_and_rebuilt() {
-        let root = std::env::temp_dir().join(format!("literarthur-semantic-schema-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("merlit-semantic-schema-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let (src, e) = (base(), FakeEmbedder::new());
         {
-            let mut cache = Cache::open_in_root(&root).unwrap();
+            let mut cache = Cache::open(&cache_file(&root)).unwrap();
             cache.refresh(&src, &e).unwrap();
         }
         // make it look like a version-1 file: one card row per paper, no idx column
         {
-            let conn = Connection::open(Cache::path_in_root(&root)).unwrap();
+            let conn = Connection::open(cache_file(&root)).unwrap();
             conn.execute_batch(
                 "DROP TABLE cards; CREATE TABLE cards (model TEXT NOT NULL, revision TEXT NOT NULL, key TEXT NOT NULL,                  folder TEXT NOT NULL, title TEXT NOT NULL, hash TEXT NOT NULL, vec BLOB NOT NULL, PRIMARY KEY (model, revision, key)) WITHOUT ROWID;                  PRAGMA user_version = 1;",
             )
             .unwrap();
         }
-        let mut again = Cache::open_in_root(&root).unwrap();
+        let mut again = Cache::open(&cache_file(&root)).unwrap();
         assert!(again.load(MODEL_ID, REVISION).unwrap().cards.is_empty(), "the old rows are gone");
         assert_eq!(again.refresh(&src, &e).unwrap().embedded(), 8, "everything is embedded again");
         drop(again);
@@ -589,19 +581,19 @@ Finding.");
 
     #[test]
     fn a_cache_of_schema_2_keeps_its_vectors_and_only_gains_the_card_texts() {
-        let root = std::env::temp_dir().join(format!("literarthur-semantic-schema2-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("merlit-semantic-schema2-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let (src, e) = (base(), FakeEmbedder::new());
         {
-            let mut cache = Cache::open_in_root(&root).unwrap();
+            let mut cache = Cache::open(&cache_file(&root)).unwrap();
             cache.refresh(&src, &e).unwrap();
         }
         // make it a version-2 file: no `text` column on the cards
         {
-            let conn = Connection::open(Cache::path_in_root(&root)).unwrap();
+            let conn = Connection::open(cache_file(&root)).unwrap();
             conn.execute_batch("ALTER TABLE cards DROP COLUMN text; PRAGMA user_version = 2;").unwrap();
         }
-        let mut again = Cache::open_in_root(&root).unwrap();
+        let mut again = Cache::open(&cache_file(&root)).unwrap();
         let before = again.load(MODEL_ID, REVISION).unwrap();
         assert_eq!(before.cards.len(), 2, "the vectors are kept");
         assert!(before.cards.iter().all(|c| c.texts.iter().all(String::is_empty)), "the texts are not known yet");
@@ -711,16 +703,15 @@ Finding.");
 
     #[test]
     fn the_cache_file_is_created_under_the_root_and_reopened() {
-        let root = std::env::temp_dir().join(format!("literarthur-semantic-cache-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("merlit-semantic-cache-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let (src, e) = (base(), FakeEmbedder::new());
         {
-            let mut cache = Cache::open_in_root(&root).unwrap();
+            let mut cache = Cache::open(&cache_file(&root)).unwrap();
             assert_eq!(cache.refresh(&src, &e).unwrap().embedded(), 8);
         }
-        assert!(Cache::path_in_root(&root).ends_with(".scratch/cache/semantic/vectors.sqlite"));
-        assert!(Cache::path_in_root(&root).is_file());
-        let mut again = Cache::open_in_root(&root).unwrap();
+        assert!(cache_file(&root).is_file());
+        let mut again = Cache::open(&cache_file(&root)).unwrap();
         assert_eq!(again.refresh(&src, &e).unwrap().embedded(), 0);
         drop(again);
         let _ = fs::remove_dir_all(&root);

@@ -7,7 +7,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use literarthur_core::issues::slugify;
+use merlit_core::issues::slugify;
 
 pub const ISSUES_DIR: &str = "issues";
 pub const SEVERITIES: [&str; 2] = ["error", "warning"];
@@ -83,7 +83,7 @@ mod tests {
     use super::*;
 
     fn tmp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("literarthur-cli-issue-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("merlit-cli-issue-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d

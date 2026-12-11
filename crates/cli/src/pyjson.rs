@@ -253,7 +253,7 @@ fn close(out: &mut String, indent: Option<usize>, depth: usize) {
 
 /// A JSON string as `json.dumps(s, ensure_ascii=False)` writes it.
 pub fn write_str(out: &mut String, s: &str) {
-    out.push_str(&literarthur_core::pytext::json_str(s));
+    out.push_str(&merlit_core::pytext::json_str(s));
 }
 
 /// Python's `repr(float)`, as `json.dumps` writes a float (`NaN`, `Infinity`, `-Infinity` for the
@@ -265,7 +265,7 @@ pub fn py_float(f: f64) -> String {
     if f.is_infinite() {
         return if f > 0.0 { "Infinity" } else { "-Infinity" }.into();
     }
-    literarthur_core::pytext::float_repr(f)
+    merlit_core::pytext::float_repr(f)
 }
 
 impl<'de> Deserialize<'de> for Value {

@@ -3,7 +3,7 @@
 //! strict YAML subset ([`parse`]), the schema checks ([`validate`]), the canonical writer
 //! ([`dump`]) and the schema migrations ([`migrate`]). It is pure: the database files built from
 //! the records (`records.sql`, `records.sqlite`) are [`crate::records_db`] plus
-//! `literarthur build db`, and the commands that read and write files live in the CLI.
+//! `merlit build db`, and the commands that read and write files live in the CLI.
 //!
 //! Layout of a file (comments with `#`, blank lines are free):
 //!
@@ -32,7 +32,7 @@
 //!
 //! # Schema v2
 //!
-//! v1 files are refused: run `literarthur build migrate`. Top level: `schema_version: 2`
+//! v1 files are refused: run `merlit build migrate`. Top level: `schema_version: 2`
 //! (required, an integer) and `records:` (required, a list).
 //!
 //! Common fields of a record:
@@ -912,7 +912,7 @@ pub fn validate(doc: &Doc, key: Option<&str>, pages: Option<&BTreeSet<i64>>, si_
         None => errors.push(format!("line 1: missing 'schema_version' (want schema_version: {SCHEMA_VERSION})")),
         Some(line) => {
             if let Some(version) = doc.schema_version.filter(|v| *v != SCHEMA_VERSION) {
-                let hint = if version < SCHEMA_VERSION { "run `literarthur build migrate`" } else { "update the tools" };
+                let hint = if version < SCHEMA_VERSION { "run `merlit build migrate`" } else { "update the tools" };
                 errors.push(format!("line {line}: unsupported schema_version {version} (this tool reads only {SCHEMA_VERSION}; {hint})"));
             }
         }
@@ -1351,7 +1351,7 @@ records:
     #[test]
     fn missing_or_wrong_schema_version() {
         assert_error(&problems("records: []\n"), &["missing 'schema_version'"]);
-        assert_error(&problems("schema_version: 1\nrecords: []\n"), &["line 1: unsupported schema_version 1", "literarthur build migrate"]);
+        assert_error(&problems("schema_version: 1\nrecords: []\n"), &["line 1: unsupported schema_version 1", "merlit build migrate"]);
         assert_error(&problems("schema_version: 3\nrecords: []\n"), &["line 1: unsupported schema_version 3", "update the tools"]);
         assert_error(&problems("schema_version: 2\n"), &["missing 'records:'"]);
     }

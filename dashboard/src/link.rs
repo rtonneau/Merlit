@@ -29,7 +29,7 @@
 //!   bad arguments), 423 (paused), 502 (the tab failed or closed) or 504 (no answer in time). A
 //!   body that is not of the shape above gets 400, 413, 415 or 422.
 //!
-//! **Agent requests.** An agent marks its requests with the header `X-LiterArthur-Agent: 1` (any
+//! **Agent requests.** An agent marks its requests with the header `X-Merlit-Agent: 1` (any
 //! value counts). This is not a security boundary: it only limits what the link's tools can do.
 //! `agent_gate` covers every route of the app and denies by default: `agent_rule` lists what is
 //! open, by method and by the route the router matched, so a route added later is closed to agents
@@ -80,7 +80,7 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot};
 
 /// The header that marks a request as an agent's.
-pub const AGENT_HEADER: &str = "x-literarthur-agent";
+pub const AGENT_HEADER: &str = "x-merlit-agent";
 /// An agent counts as connected this long after its last request.
 pub const AGENT_RECENT: Duration = Duration::from_secs(5 * 60);
 /// Entries the activity list keeps; the oldest go first.
@@ -151,7 +151,6 @@ macro_rules! needs_confirm {
         concat!($what, " needs a Confirm request: it runs only after the user confirms it in the Dashboard")
     };
 }
-pub const PUBLISH_REASON: &str = needs_confirm!("Publish");
 pub const INGEST_REASON: &str = needs_confirm!("starting an Ingest run");
 pub const BATCH_REASON: &str = needs_confirm!("starting a Batch");
 pub const RULING_REASON: &str = needs_confirm!("a Ruling");
@@ -257,7 +256,7 @@ pub struct Confirm {
     /// What the action answered, once done; null otherwise.
     #[cfg_attr(
         test,
-        tsify(type = "Published | IngestStarted | BatchStarted | IssueWritten | TagsWritten | AuthorsWritten | null")
+        tsify(type = "IngestStarted | BatchStarted | IssueWritten | TagsWritten | AuthorsWritten | null")
     )]
     pub result: Value,
     /// Ms since 1970.
@@ -269,7 +268,7 @@ pub struct Confirm {
     #[cfg_attr(
         test,
         tsify(
-            type = "PublishPreview | IngestPreview | BatchPreview | RulingPreview | DonePreview | TagRenamePreview | TagRemovePreview | AuthorRenamePreview"
+            type = "IngestPreview | BatchPreview | RulingPreview | DonePreview | TagRenamePreview | TagRemovePreview | AuthorRenamePreview"
         )
     )]
     pub preview: Value,
@@ -1105,7 +1104,6 @@ fn agent_rule(method: &Method, route: Option<&str>) -> AgentRule {
             | "/api/issues/{id}"
             | "/api/tasks"
             | "/api/tasks/log"
-            | "/api/publish"
             | "/api/ingest/scan"
             | "/api/ingest/status",
         ) => Read,
@@ -1136,7 +1134,6 @@ fn agent_rule(method: &Method, route: Option<&str>) -> AgentRule {
             | "/api/link/confirm/{id}/reject",
         ) => OwnRules,
 
-        ("POST", "/api/publish") => Closed(PUBLISH_REASON),
         ("POST", "/api/papers/{folder}/figures/open" | "/api/papers/{folder}/figures/import") => Closed(FIGURE_BUTTON_REASON),
         ("POST", "/api/papers/{folder}/figures/verify") => Closed(VERIFY_REASON),
         ("POST", "/api/ingest/start") => Closed(INGEST_REASON),
@@ -1417,7 +1414,7 @@ pub(crate) mod tests {
     }
 
     fn agent(builder: Builder) -> Request<Body> {
-        builder.header("X-LiterArthur-Agent", "1").body(Body::empty()).unwrap()
+        builder.header("X-Merlit-Agent", "1").body(Body::empty()).unwrap()
     }
 
     fn focus_(id: &str, at: u64) -> Request<Body> {
@@ -2012,7 +2009,7 @@ pub(crate) mod tests {
 
     // ---- What an agent may do ----
 
-    /// A `literarthur build` step that writes `tools/base/started`, then waits (at most 30 s) for
+    /// A `merlit build` step that writes `tools/base/started`, then waits (at most 30 s) for
     /// `tools/base/go` and does nothing.
     pub(crate) fn waiting_build(root: &std::path::Path, _: &[String], _: &mut dyn std::io::Write) -> u8 {
         let here = root.join("tools/base");
@@ -2027,9 +2024,9 @@ pub(crate) mod tests {
 
     /// A base on which the Dashboard's writes work, in git, with a stand-in for every script the
     /// server runs (those that would reach the OS keyring or an outside service only leave a `.ran`
-    /// file) and for the `literarthur build` steps index and bib, which do nothing.
+    /// file) and for the `merlit build` steps index and bib, which do nothing.
     pub(crate) fn base(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("literarthur-link-{name}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("merlit-link-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let put = |rel: &str, text: &str| {
             let path = root.join(rel);
@@ -2051,7 +2048,8 @@ pub(crate) mod tests {
         put("issues/open.md", "---\nstatus: open\npaper: 2099_T_p\n---\n# Open\n\nSee PDF p. 1.\n");
         put("issues/decided.md", "---\nstatus: decided\npaper: 2099_T_p\n---\n# Decided\n\n## Decision\n\nDo it.\n");
         put("tasks/t1.md", "---\nstatus: done\npaper: 2099_T_p\n---\nbody\n");
-        put(".scratch/dashboard/selection.json", "{\"tasks\": [\"t1\"]}\n");
+        std::fs::create_dir_all(merlit_cli::ingest::state_dir(&root)).unwrap();
+        std::fs::write(merlit_cli::ingest::state_file(&root, "selection.json"), "{\"tasks\": [\"t1\"]}\n").unwrap();
         for script in ["apikeys", "crossref", "openalex"] {
             put(
                 &format!("tools/base/{script}.py"),
@@ -2060,19 +2058,6 @@ pub(crate) mod tests {
         }
         put("tools/generate.py", "print('exists t1')\n");
         crate::cardmeta::stub_build(&root, |_, _, _| 0);
-        for args in [
-            &["init", "-q", "-b", "main"][..],
-            &["config", "user.name", "T"],
-            &["config", "user.email", "t@example.org"],
-            &["config", "commit.gpgsign", "false"],
-            &["config", "core.autocrlf", "false"],
-            &["config", "core.hooksPath", "no-hooks"],
-            &["add", "-A"],
-            &["commit", "-q", "-m", "init"],
-        ] {
-            let out = std::process::Command::new("git").arg("-C").arg(&root).args(args).output().unwrap();
-            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-        }
         root
     }
 
@@ -2083,7 +2068,7 @@ pub(crate) mod tests {
             program: "python".into(),
             args: vec![root.join("tools/generate.py").display().to_string()],
         };
-        crate::app_with_generator(root.to_path_buf(), None, launcher, generator)
+        crate::app_with_generator(root.to_path_buf(), launcher, generator)
     }
 
     /// Every file of the base, but git's and Python's own.
@@ -2111,7 +2096,7 @@ pub(crate) mod tests {
             builder = builder.header(header::CONTENT_TYPE, content_type);
         }
         if by_agent {
-            builder = builder.header("X-LiterArthur-Agent", "1");
+            builder = builder.header("X-Merlit-Agent", "1");
         }
         builder.body(Body::from(body.to_string())).unwrap()
     }
@@ -2208,17 +2193,21 @@ pub(crate) mod tests {
             row("PUT", "/api/tasks/selection", "/api/tasks/selection", Some(json!({ "tasks": [] })), Write(200)),
             row("POST", "/api/tasks/start", "/api/tasks/start", Some(json!({ "ocr_cap": 0 })), Closed(BATCH_REASON)),
             get("/api/tasks/log", "/api/tasks/log", Read(200)),
-            get("/api/publish", "/api/publish", Read(200)),
-            row("POST", "/api/publish", "/api/publish", None, Closed(PUBLISH_REASON)),
+            // the Batch review is the user's own: an agent neither reads nor settles Change sets
+            get("/api/tasks/review", "/api/tasks/review", Closed(NOT_OPEN_REASON)),
+            get("/api/tasks/review/file", "/api/tasks/review/file?date=2020-01-01&task=a&path=x", Closed(NOT_OPEN_REASON)),
+            row("POST", "/api/tasks/review/accept", "/api/tasks/review/accept", Some(json!({ "date": "2020-01-01" })), Closed(NOT_OPEN_REASON)),
+            row("POST", "/api/tasks/review/reject", "/api/tasks/review/reject", Some(json!({ "date": "2020-01-01" })), Closed(NOT_OPEN_REASON)),
             get("/api/ingest/scan", "/api/ingest/scan", Read(200)),
             row("POST", "/api/ingest/upload", "/api/ingest/upload", None, Closed(PDF_FILES_REASON)),
             row("POST", "/api/ingest/remove", "/api/ingest/remove", Some(json!({ "pdf": "papers/loose.pdf" })), Closed(PDF_FILES_REASON)),
             row("POST", "/api/ingest/start", "/api/ingest/start", Some(json!({ "pdfs": ["papers/loose.pdf"] })), Closed(INGEST_REASON)),
             get("/api/ingest/status", "/api/ingest/status", Read(200)),
-            // no PDF store is set up
-            get("/api/pdf/{folder}", "/api/pdf/2099_T_p", Read(503)),
+            // the fixture paper has no PDF
+            get("/api/pdf/{folder}", "/api/pdf/2099_T_p", Read(404)),
             get("/api/settings", "/api/settings", Closed(SETTINGS_REASON)),
             row("PUT", "/api/settings", "/api/settings", Some(json!({ "theme": "dark" })), Closed(SETTINGS_REASON)),
+            row("PUT", "/api/settings/data-root", "/api/settings/data-root", Some(json!({ "path": "x" })), Closed(SETTINGS_REASON)),
             get("/api/keys", "/api/keys", Closed(SETTINGS_REASON)),
             row("PUT", "/api/keys/{name}", "/api/keys/openalex", Some(json!({ "value": "k" })), Closed(SETTINGS_REASON)),
             row("DELETE", "/api/keys/{name}", "/api/keys/crossref", None, Closed(SETTINGS_REASON)),
@@ -2235,7 +2224,7 @@ pub(crate) mod tests {
             row("POST", "/api/link/pause", "/api/link/pause", None, TabOnly),
             row("POST", "/api/link/resume", "/api/link/resume", None, TabOnly),
             // with no tab, a Confirm request is refused before anything is read
-            row("POST", "/api/link/confirm", "/api/link/confirm", Some(json!({ "action": "publish" })), OfLink(409)),
+            row("POST", "/api/link/confirm", "/api/link/confirm", Some(json!({ "action": "batch" })), OfLink(409)),
             get("/api/link/confirm/{id}", "/api/link/confirm/none", OfLink(404)),
             row("POST", "/api/link/confirm/{id}/accept", "/api/link/confirm/x/accept", Some(json!({ "tab": "x" })), TabOnly),
             row("POST", "/api/link/confirm/{id}/reject", "/api/link/confirm/x/reject", Some(json!({ "tab": "x" })), TabOnly),
@@ -2388,7 +2377,7 @@ pub(crate) mod tests {
         let app = app_on(&root);
         let refusals = [
             NOT_OPEN_REASON, SETTINGS_REASON, PDF_FILES_REASON, AUTHOR_REMOVAL_REASON, BULK_TASKS_REASON,
-            FIGURE_BUTTON_REASON, VERIFY_REASON, PUBLISH_REASON, INGEST_REASON, BATCH_REASON, RULING_REASON, MARK_DONE_REASON, TAG_RENAME_REASON,
+            FIGURE_BUTTON_REASON, VERIFY_REASON, INGEST_REASON, BATCH_REASON, RULING_REASON, MARK_DONE_REASON, TAG_RENAME_REASON,
             TAG_REMOVAL_REASON, AUTHOR_RENAME_REASON, TAB_ONLY_REASON,
         ];
         for r in every_route() {
@@ -2422,7 +2411,7 @@ pub(crate) mod tests {
             }
         }
         for reason in [
-            PUBLISH_REASON, INGEST_REASON, BATCH_REASON, RULING_REASON, MARK_DONE_REASON, TAG_RENAME_REASON,
+            INGEST_REASON, BATCH_REASON, RULING_REASON, MARK_DONE_REASON, TAG_RENAME_REASON,
             TAG_REMOVAL_REASON, AUTHOR_RENAME_REASON,
         ] {
             assert!(reason.contains("Confirm request"), "{reason}");
@@ -2610,8 +2599,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn an_agent_opens_a_pdf_with_a_configured_viewer_and_the_tabs_learn_the_default() {
         let root = base("open-pdf");
-        let store = root.join("store");
-        let dir = store.join("papers/2099_T_p/not_to_use");
+        let dir = root.join("papers/2099_T_p/not_to_use");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("2099_T_p.pdf"), b"%PDF-1.7").unwrap();
         // a viewer that does nothing
@@ -2623,7 +2611,6 @@ pub(crate) mod tests {
             PathBuf::from("/bin/true")
         };
         let settings = crate::settings::Settings {
-            pdf_store: Some(store.display().to_string()),
             viewers: vec![crate::settings::Viewer { name: "Stub".into(), exe: viewer.display().to_string() }],
             ..Default::default()
         };
@@ -2635,6 +2622,9 @@ pub(crate) mod tests {
         assert_eq!(st, StatusCode::NOT_FOUND);
         let (st, v) = send(&app, json_("POST", "/api/papers/2099_T_p/open", Some(json!({ "viewer": "Stub" })), true)).await;
         assert_eq!(st, StatusCode::OK, "{v}");
+        // the viewer start is recorded, never run
+        let log = std::fs::read_to_string(crate::figures::test_launch_log()).unwrap_or_default();
+        assert!(log.lines().any(|l| l.starts_with(&format!("{}\t", viewer.display()))), "{log}");
         let s = status_of(&app).await;
         assert_eq!(s["activity"][0]["detail"], "with Stub");
         let change = &s["changes"][0];

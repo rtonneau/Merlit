@@ -13,7 +13,7 @@
   /** What `PUT /api/settings` answers: the view, or an error body (`{error}`, with the view's problems on a refusal). */
   type SaveAnswer = Partial<SettingsView>;
 
-  /** An API key's state (`literarthur apikeys status`); never its value. */
+  /** An API key's state (`merlit apikeys status`); never its value. */
   interface KeyInfo {
     label: string;
     env: string;
@@ -22,7 +22,7 @@
   }
   type KeyMap = Partial<Record<string, KeyInfo>>;
 
-  /** The Crossref access (`literarthur crossref status --json`). */
+  /** The Crossref access (`merlit crossref status --json`). */
   interface Crossref {
     mode: string;
     label: string;
@@ -35,7 +35,7 @@
     warnings?: string[] | null;
   }
 
-  /** The Crossref connection test (`literarthur crossref test --json`). */
+  /** The Crossref connection test (`merlit crossref test --json`). */
   interface CrossrefTest {
     ok: boolean;
     message: string;
@@ -45,7 +45,7 @@
     concurrency?: string | null;
   }
 
-  /** The OpenAlex connection test (`literarthur openalex test --json`). */
+  /** The OpenAlex connection test (`merlit openalex test --json`). */
   interface OpenAlexTest {
     ok: boolean;
     state: string;
@@ -54,7 +54,6 @@
 
   /** The form; a number input holds null while it is empty. */
   interface Form {
-    pdf_store: string;
     pdfcraft_exe: string;
     digiplot_exe: string;
     default_ocr_cap: number | null;
@@ -68,7 +67,7 @@
 
   let view = $state<SettingsView | null>(null); // { machine, file, settings, problems, default_pdfcraft }
   let filled = ''; // the form as last filled from the server, to tell what is typed and not saved
-  let form = $state<Form>({ pdf_store: '', pdfcraft_exe: '', digiplot_exe: '', default_ocr_cap: 0, ingest_budget_usd: 3, theme: 'system', viewers: [] });
+  let form = $state<Form>({ pdfcraft_exe: '', digiplot_exe: '', default_ocr_cap: 0, ingest_budget_usd: 3, theme: 'system', viewers: [] });
   let failure = $state('');
   let saving = $state(false);
   let saveError = $state('');
@@ -76,8 +75,8 @@
 
   function fill(v: SettingsView) {
     view = v;
+    dataRootInput = v.config_data_root ?? '';
     form = {
-      pdf_store: v.settings.pdf_store ?? '',
       pdfcraft_exe: v.settings.pdfcraft_exe ?? '',
       digiplot_exe: v.settings.digiplot_exe ?? '',
       default_ocr_cap: v.settings.default_ocr_cap ?? 0,
@@ -99,7 +98,7 @@
       .catch((e: unknown) => (failure = errorText(e)));
   });
 
-  // API keys (ADR 0005): kept in the OS keyring by `literarthur apikeys`; the server never sends a value.
+  // API keys (ADR 0005): kept in the OS keyring by `merlit apikeys`; the server never sends a value.
   let keys = $state<KeyMap | null>(null); // { name: { label, env, set, source } }
   let keysFailure = $state('');
   let keyInput = $state<Partial<Record<string, string>>>({});
@@ -143,7 +142,7 @@
     }
   }
 
-  // Crossref access (`literarthur crossref`): the pool is Metadata Plus with the API key, else Polite with a
+  // Crossref access (`merlit crossref`): the pool is Metadata Plus with the API key, else Polite with a
   // Contact e-mail (crossref_mailto in the machine settings, ADR 0006), else Public.
   const POOL_TEXT: Partial<Record<string, string>> = {
     plus: 'Metadata Plus: the paid API key is sent with each request.',
@@ -190,7 +189,7 @@
     }
   }
 
-  // OpenAlex (`literarthur openalex`): whether the API key is set and accepted.
+  // OpenAlex (`merlit openalex`): whether the API key is set and accepted.
   let oaReport = $state<OpenAlexTest | null>(null); // { ok, state, key_set, key_source, status, budget_usd, remaining_usd, resets_at, message }
   let oaError = $state('');
 
@@ -221,7 +220,6 @@
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          pdf_store: form.pdf_store,
           pdfcraft_exe: form.pdfcraft_exe,
           digiplot_exe: form.digiplot_exe,
           default_ocr_cap: Math.max(0, Math.floor(Number(form.default_ocr_cap) || 0)),
@@ -247,6 +245,28 @@
     }
   }
 
+  // The Data root, named in the User config (`merlit settings set-data`); a server keeps its own root until it restarts.
+  let dataRootInput = $state('');
+  let dataRootBusy = $state(false);
+  let dataRootError = $state('');
+  let dataRootSaved = $state(false);
+
+  async function saveDataRoot() {
+    dataRootBusy = true;
+    dataRootError = '';
+    dataRootSaved = false;
+    try {
+      const d = await keyCall<SettingsView>('PUT', '/api/settings/data-root', { path: dataRootInput });
+      view = d;
+      dataRootInput = d.config_data_root ?? '';
+      dataRootSaved = true;
+    } catch (e) {
+      dataRootError = errorText(e);
+    } finally {
+      dataRootBusy = false;
+    }
+  }
+
   function typedAndNotSaved() {
     if (!view) return false;
     const savedMailto = crossref?.mailto_source === 'settings' ? crossref.mailto : '';
@@ -254,6 +274,8 @@
       saving ||
       mailtoBusy ||
       !!keyBusy ||
+      dataRootBusy ||
+      dataRootInput.trim() !== (view.config_data_root ?? '') ||
       JSON.stringify(form) !== filled ||
       Object.values(keyInput).some((v) => (v ?? '').trim()) ||
       (!!crossref && mailtoInput.trim() !== savedMailto)
@@ -298,13 +320,21 @@
   <div class="card max-w-3xl p-6">
     <p class="mb-5 text-slate-600 dark:text-slate-300">
       Settings of this desktop, <strong>{view.machine}</strong>, saved in <code>{view.file}</code>
-      (one tracked file per machine; saving does not commit it). Every tool reads them.
+      (one file per machine in the Data root). Every tool reads them.
     </p>
     <div class="flex flex-col gap-5">
       <div class="flex flex-col gap-1.5">
-        <span class="font-medium text-slate-800 dark:text-slate-100">PDF store</span>
-        <input type="text" class="w-full font-mono" bind:value={form.pdf_store} placeholder="folder that holds papers/&lt;folder&gt;/not_to_use/*.pdf" />
-        {#if view.problems.pdf_store}<p class="err">{view.problems.pdf_store}</p>{/if}
+        <span class="font-medium text-slate-800 dark:text-slate-100">Data root</span>
+        <small>
+          The folder that holds the base, named in the User config <code>{view.config_file}</code>. This server runs on
+          <code>{view.data_root}</code>; a change applies when the Dashboard restarts.
+        </small>
+        <div class="flex gap-2">
+          <input type="text" class="w-full font-mono" bind:value={dataRootInput} placeholder="folder of the base" />
+          <button class="btn shrink-0" disabled={dataRootBusy || !dataRootInput.trim()} onclick={saveDataRoot}>Set</button>
+        </div>
+        {#if dataRootError}<p class="err">{dataRootError}</p>{/if}
+        {#if dataRootSaved}<small>Saved in the User config.</small>{/if}
       </div>
       <div class="flex flex-col gap-1.5">
         <span class="font-medium text-slate-800 dark:text-slate-100">PdfCraft executable</span>
@@ -318,7 +348,7 @@
       </div>
       <div class="flex flex-col gap-1.5">
         <span class="font-medium text-slate-800 dark:text-slate-100">digiplot executable</span>
-        <small>Started by <code>literarthur figures open</code> on a paper's figures.</small>
+        <small>Started by <code>merlit figures open</code> on a paper's figures.</small>
         <input type="text" class="w-full font-mono" bind:value={form.digiplot_exe} placeholder="path to digiplot.exe" />
         {#if view.problems.digiplot_exe}<p class="err">{view.problems.digiplot_exe}</p>{/if}
       </div>

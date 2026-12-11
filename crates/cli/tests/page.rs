@@ -1,7 +1,7 @@
-//! `literarthur page` end to end, ported one for one from tests/test_page.py: a synthetic repo and
-//! PDF store in a temp directory, the binary run with `--root` and a private temp directory.
+//! `merlit page` end to end, ported one for one from tests/test_page.py: a synthetic repo and
+//! paper folder in a temp directory, the binary run with `--root` and a private temp directory.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Output};
 
 const FOLDER: &str = "2099_Testauthor_synthetic_paper";
@@ -38,39 +38,24 @@ fn pdf(pages: usize) -> Vec<u8> {
     out
 }
 
-fn set_store(env: &Env, store: Option<&Path>) {
-    let path = env.repo.join("env").join(MACHINE).join("settings.toml");
-    match store {
-        None => {
-            let _ = std::fs::remove_file(path);
-        }
-        Some(s) => {
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, format!("pdf_store = '{}'\n", s.display().to_string().replace('\\', "/"))).unwrap();
-        }
-    }
-}
-
-/// (fake repo root, fake store root, private temp dir) with a 3-page PDF for KEY.
+/// (fake repo root, the same root again, private temp dir) with a 3-page PDF for KEY.
 fn env(name: &str) -> Env {
-    let base = std::env::temp_dir().join(format!("literarthur-page-it-{name}-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("merlit-page-it-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let repo = base.join("repo");
     std::fs::create_dir_all(repo.join("papers").join(FOLDER)).unwrap();
     std::fs::write(repo.join("papers").join(FOLDER).join("card.md"), format!("---\nkey: {KEY}\nyear: 2099\ntitle: Synthetic\n---\n")).unwrap();
-    let store = base.join("store");
+    let store = repo.clone();
     let dir = store.join("papers").join(FOLDER).join("not_to_use");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("synthetic.pdf"), pdf(3)).unwrap();
     let tmp = base.join("tmp");
     std::fs::create_dir_all(&tmp).unwrap();
-    let e = Env { base, repo, store, tmp };
-    set_store(&e, Some(&e.store));
-    e
+    Env { base, repo, store, tmp }
 }
 
 fn page(e: &Env, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_literarthur"))
+    Command::new(env!("CARGO_BIN_EXE_merlit"))
         .arg("--root")
         .arg(&e.repo)
         .arg("page")
@@ -126,17 +111,6 @@ fn page_out_of_range_is_refused() {
         assert_eq!(o.status.code(), Some(1), "page {n}");
         assert!(err(&o).contains("out of range"), "{}", err(&o));
     }
-    done(e);
-}
-
-// test_missing_env_is_refused
-#[test]
-fn missing_pdf_store_is_refused() {
-    let e = env("nostore");
-    set_store(&e, None);
-    let o = page(&e, &[KEY, "1"]);
-    assert_eq!(o.status.code(), Some(1));
-    assert!(err(&o).contains("pdf_store"), "{}", err(&o));
     done(e);
 }
 
@@ -211,5 +185,34 @@ fn si_png_name_differs_from_the_main_one() {
     assert!(o.status.success(), "{}", err(&o));
     let png = png_line(&o);
     assert!(png.file_name().unwrap().to_string_lossy().contains("_si_p2") && png.is_file());
+    done(e);
+}
+
+// A batch's Staging copy leaves the PDFs out: `MERLIT_SOURCE_DATA` names the Data root it was
+// made from, and the page tool reads the PDF there (never writing to it).
+#[test]
+fn a_staging_copy_without_the_pdf_reads_the_source_data_root() {
+    let e = env("source");
+    let copy = e.base.join("copy");
+    std::fs::create_dir_all(copy.join("papers").join(FOLDER)).unwrap();
+    std::fs::copy(e.repo.join("papers").join(FOLDER).join("card.md"), copy.join("papers").join(FOLDER).join("card.md")).unwrap();
+    let run = |source: Option<&PathBuf>, args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_merlit"));
+        cmd.arg("--root").arg(&copy).arg("page").args(args).env("COMPUTERNAME", MACHINE).env("TMP", &e.tmp).env("TEMP", &e.tmp).env("TMPDIR", &e.tmp).env_remove("MERLIT_SOURCE_DATA");
+        if let Some(s) = source {
+            cmd.env("MERLIT_SOURCE_DATA", s);
+        }
+        cmd.output().unwrap()
+    };
+    let o = run(None, &[KEY, "2"]);
+    assert!(!o.status.success() && err(&o).contains("no PDF for"), "{}{}", out(&o), err(&o));
+    let o = run(Some(&e.repo), &[KEY, "2", "--png"]);
+    assert!(o.status.success(), "{}", err(&o));
+    let pdf_path = std::fs::canonicalize(e.repo.join("papers").join(FOLDER).join("not_to_use").join("synthetic.pdf")).unwrap();
+    let shown = out(&o).lines().next().unwrap().trim_start_matches("PDF: ").to_string();
+    assert_eq!(std::fs::canonicalize(&shown).unwrap(), pdf_path, "{shown}");
+    assert!(out(&o).contains("PDF p. 2 of 3") && png_line(&o).is_file());
+    // the copy gained nothing
+    assert!(!copy.join("papers").join(FOLDER).join("not_to_use").exists());
     done(e);
 }

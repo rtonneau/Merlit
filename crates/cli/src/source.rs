@@ -1,5 +1,5 @@
 //! The [`FileSource`] of the disk: the repository under its root, for the core's readers (the
-//! `literarthur` commands and the Dashboard server, which re-exports it).
+//! `merlit` commands and the Dashboard server, which re-exports it).
 //!
 //! A core path (`papers/<folder>/card.md`) becomes the root joined with each `/`-separated part,
 //! the same `root.join("papers").join(folder).join("card.md")` the server built before the core
@@ -19,17 +19,30 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use literarthur_core::FileSource;
+use merlit_core::FileSource;
 
 /// The base on disk under `root`.
 #[derive(Debug, Clone, Copy)]
 pub struct DiskSource<'a> {
     root: &'a Path,
+    /// A Batch's source Data root: the `papers/*/assets/ocr*.json` files its Staging copy leaves out are read there.
+    ocr_from: Option<&'a Path>,
 }
 
 impl<'a> DiskSource<'a> {
     pub fn new(root: &'a Path) -> DiskSource<'a> {
-        DiskSource { root }
+        DiskSource { root, ocr_from: None }
+    }
+
+    /// The same source, reading a missing `papers/*/assets/ocr*.json` from `source` (read only).
+    pub fn with_ocr_from(self, source: Option<&'a Path>) -> DiskSource<'a> {
+        DiskSource { ocr_from: source, ..self }
+    }
+
+    /// The disk path of the OCR response `path` in the source Data root, when there is one and `path` names one.
+    fn ocr_fallback(&self, path: &str) -> Option<PathBuf> {
+        let from = self.ocr_from?;
+        merlit_core::tasks::glob_match("papers/*/assets/ocr*.json", path).then(|| DiskSource::new(from).path(path))
     }
 
     /// The disk path of the core path `rel` (`""` is the root).
@@ -40,7 +53,13 @@ impl<'a> DiskSource<'a> {
 
 impl FileSource for DiskSource<'_> {
     fn read(&self, path: &str) -> io::Result<Vec<u8>> {
-        fs::read(self.path(path))
+        match fs::read(self.path(path)) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => match self.ocr_fallback(path) {
+                Some(from) => fs::read(from),
+                None => Err(e),
+            },
+            found => found,
+        }
     }
 
     fn list_dir(&self, path: &str) -> io::Result<Vec<String>> {
@@ -48,7 +67,7 @@ impl FileSource for DiskSource<'_> {
     }
 
     fn is_file(&self, path: &str) -> bool {
-        self.path(path).is_file()
+        self.path(path).is_file() || self.ocr_fallback(path).is_some_and(|p| p.is_file())
     }
 
     fn is_dir(&self, path: &str) -> bool {

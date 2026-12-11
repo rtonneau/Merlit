@@ -1,4 +1,4 @@
-//! `literarthur check` on temp copies of tests/fixture (and on the repository, read only), ported
+//! `merlit check` on temp copies of tests/fixture (and on the repository, read only), ported
 //! from tests/test_check.py, tests/test_synthesis.py and the check.py cases of test_build.py,
 //! test_records.py, test_records_db.py, test_authors.py, test_lite.py, test_corrections.py and
 //! test_migrate.py (check.py is gone). A Python `check.check(root)` is [`Base::errors`] here (the
@@ -11,7 +11,7 @@
 //! - test_tags_file_missing → `tags_file_missing`
 //! - test_tags_file_malformed[4 cases] → `tags_file_malformed`
 //! - test_tag_table_keeps_file_order_and_descriptions → `tag_table_keeps_file_order` (the descriptions:
-//!   tests/tasks.rs `tag_table_keeps_file_order_and_descriptions`, the reader `literarthur tasks` uses)
+//!   tests/tasks.rs `tag_table_keeps_file_order_and_descriptions`, the reader `merlit tasks` uses)
 //! - test_missing_field → `missing_field`
 //! - test_missing_added → `missing_added`
 //! - test_bad_added[4 cases] → `bad_added`
@@ -111,19 +111,19 @@
 //! - test_check_validates_the_si_markers → `markers_of_the_si_are_validated`
 //! - test_check_wants_the_si_named_after_the_folder → `si_named_after_the_folder`
 //! - test_corrections.py test_a_check_that_cannot_run_is_a_failure → `a_corrections_file_that_does_not_read_is_one_failure`
-//!   (its second half, a missing `literarthur` binary, has no counterpart: the check no longer runs a command)
+//!   (its second half, a missing `merlit` binary, has no counterpart: the check no longer runs a command)
 //! - test_a_paper_without_corrections_is_not_checked → `a_paper_without_corrections_is_not_checked`
 //!
 //! The other cases of those files were ported earlier (build_bib_index.rs, build_lite.rs,
-//! migrate.rs, records_db.rs and the core's records.rs, records_db.rs, authors.rs); `--new` and the
+//! migrate.rs, records_db.rs and the core's records.rs, records_db.rs, authors.rs); `--added-since` and the
 //! `--paper` output are tested through the batch launcher in tests/tasks.rs.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use literarthur_cli::check::{self, paths_of, resolved_root};
-use literarthur_cli::source::DiskSource;
-use literarthur_core::check::{load_authors, Failure};
+use merlit_cli::check::{self, paths_of, resolved_root};
+use merlit_cli::source::DiskSource;
+use merlit_core::check::{load_authors, Failure};
 
 const FOLDER: &str = "2099_Testauthor_synthetic_paper";
 const PAPER: &str = "papers/2099_Testauthor_synthetic_paper";
@@ -162,7 +162,7 @@ struct Base {
 
 impl Base {
     fn new(name: &str) -> Base {
-        let root = std::env::temp_dir().join(format!("literarthur-check-{name}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("merlit-check-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         copy_dir(&fixture(), &root);
         Base { root }
@@ -206,7 +206,7 @@ impl Base {
         }
     }
 
-    fn report(&self) -> literarthur_core::check::Report {
+    fn report(&self) -> merlit_core::check::Report {
         check::check(&self.root)
     }
 
@@ -223,12 +223,12 @@ impl Base {
         self.errors().into_iter().filter(|f| kinds.contains(&f.kind)).map(|f| f.message).collect()
     }
 
-    /// `literarthur --root <root> <args>`: exit code and standard output.
+    /// `merlit --root <root> <args>`: exit code and standard output.
     fn run(&self, args: &[&str]) -> (i32, String) {
         run_at(&self.root, args)
     }
 
-    /// `literarthur build db`, which must succeed.
+    /// `merlit build db`, which must succeed.
     fn build_db(&self) {
         let (code, out) = self.run(&["build", "db"]);
         assert_eq!(code, 0, "{out}");
@@ -242,7 +242,7 @@ impl Drop for Base {
 }
 
 fn run_at(root: &Path, args: &[&str]) -> (i32, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_literarthur")).arg("--root").arg(root).args(args).output().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_merlit")).arg("--root").arg(root).args(args).output().unwrap();
     (out.status.code().unwrap(), String::from_utf8(out.stdout).unwrap())
 }
 
@@ -287,7 +287,7 @@ fn tag_table_keeps_file_order() {
     let base = Base::new("tags-order");
     base.write("tags.toml", "[tags]\nzeta = \"last letter\"\nalpha = \"\"\n");
     let root = resolved_root(&base.root);
-    let names = literarthur_core::check::load_tag_table(&DiskSource::new(&root), &paths_of(&root)).unwrap();
+    let names = merlit_core::check::load_tag_table(&DiskSource::new(&root), &paths_of(&root)).unwrap();
     assert_eq!(names, ["zeta", "alpha"]);
 }
 
@@ -440,8 +440,8 @@ fn invalid_task_field() {
         (&format!("{ALLOWED}\n"), "", "missing field 'allowed'"),
         (ALLOWED, "allowed: []", "missing field 'allowed'"),
         (ALLOWED, "allowed: notes/*.md", "'allowed' must be a list"),
-        ("done: [literarthur check]\n", "", "missing field 'done'"),
-        ("done: [literarthur check]", "done: pytest", "'done' must be a list"),
+        ("done: [merlit check]\n", "", "missing field 'done'"),
+        ("done: [merlit check]", "done: pytest", "'done' must be a list"),
         ("ocr_pages: 0\n", "", "missing field 'ocr_pages'"),
         ("ocr_pages: 0", "ocr_pages: -1", "bad ocr_pages '-1'"),
         ("ocr_pages: 0", "ocr_pages: many", "bad ocr_pages 'many'"),
@@ -609,9 +609,9 @@ fn issue_decided_without_decision_section_is_valid() {
 
 #[test]
 fn list_items_keep_inner_quotes() {
-    let fm = literarthur_core::frontmatter::parse_check("---\ndone: [python -c \"raise SystemExit(3)\", \"quoted\", 'single']\n---\n").unwrap();
+    let fm = merlit_core::frontmatter::parse_check("---\ndone: [python -c \"raise SystemExit(3)\", \"quoted\", 'single']\n---\n").unwrap();
     let want: Vec<String> = ["python -c \"raise SystemExit(3)\"", "quoted", "single"].map(String::from).to_vec();
-    assert_eq!(fm.get("done"), Some(&literarthur_core::frontmatter::Value::List(want)));
+    assert_eq!(fm.get("done"), Some(&merlit_core::frontmatter::Value::List(want)));
 }
 
 #[test]
@@ -642,7 +642,7 @@ fn v1_records_are_refused_with_the_migrate_hint() {
     let base = Base::new("records-v1");
     put_records(&base, &V2_RECORD.replace("schema_version: 2", "schema_version: 1"));
     let errors = record_errors(&base);
-    assert!(errors.len() == 1 && errors[0].contains("unsupported schema_version 1") && errors[0].contains("literarthur build migrate"), "{errors:?}");
+    assert!(errors.len() == 1 && errors[0].contains("unsupported schema_version 1") && errors[0].contains("merlit build migrate"), "{errors:?}");
 }
 
 #[test]
@@ -965,12 +965,6 @@ fn synthesis_frontmatter_errors() {
 }
 
 #[test]
-fn synthesis_repository_pages_pass() {
-    let errors: Vec<Failure> = check::check(&repo()).errors.into_iter().filter(|e| e.kind == "synthesis").collect();
-    assert!(errors.is_empty(), "{errors:?}");
-}
-
-#[test]
 fn synthesis_valid_si_citations() {
     let base = synthesis_base("si-valid");
     for body in [format!("Claim [@{KEY}, SI p. 2]."), format!("Claim [@{KEY}, SI p. 1, §Table S1].")] {
@@ -1101,7 +1095,7 @@ fn records_check_reports_parse_error_with_path_and_line() {
 fn records_check_reports_wrong_version() {
     let base = Base::new("records-version");
     put_records(&base, "schema_version: 1\nrecords: []\n");
-    assert!(has(&record_errors(&base), &["unsupported schema_version 1", "literarthur build migrate"]));
+    assert!(has(&record_errors(&base), &["unsupported schema_version 1", "merlit build migrate"]));
 }
 
 #[test]
@@ -1214,7 +1208,7 @@ fn db_check_fails_when_the_files_are_missing() {
     put_records(&base, DB_TEXT);
     let errors = db_errors(&base);
     assert!(has(&errors, &["records.sql: missing"]) && has(&errors, &["records.sqlite: missing"]), "{errors:?}");
-    assert!(errors.iter().all(|e| e.contains("literarthur build db")), "{errors:?}");
+    assert!(errors.iter().all(|e| e.contains("merlit build db")), "{errors:?}");
 }
 
 #[test]
@@ -1288,14 +1282,6 @@ fn db_errors_are_not_about_a_paper() {
 }
 
 #[test]
-fn db_the_committed_files_are_fresh() {
-    let root = repo();
-    assert!(root.join("records.sql").is_file() && root.join("records.sqlite").is_file());
-    let errors: Vec<Failure> = check::check(&root).errors.into_iter().filter(|f| f.message.contains("records.sql")).collect();
-    assert!(errors.is_empty(), "{errors:?}");
-}
-
-#[test]
 fn db_check_fails_when_authors_toml_changed_after_the_build() {
     let base = fresh("authors-toml");
     assert_eq!(db_errors(&base), Vec::<String>::new());
@@ -1319,7 +1305,7 @@ fn db_check_fails_when_the_authors_tables_are_stale() {
 
 fn authors_of(base: &Base) -> (Vec<Failure>, Vec<String>) {
     let root = resolved_root(&base.root);
-    literarthur_core::check::authors_problems(&DiskSource::new(&root), &paths_of(&root))
+    merlit_core::check::authors_problems(&DiskSource::new(&root), &paths_of(&root))
 }
 
 #[test]
@@ -1328,12 +1314,6 @@ fn authors_load_of_a_missing_file_is_empty() {
     assert!(!base.path("authors.toml").exists());
     let root = resolved_root(&base.root);
     assert!(load_authors(&DiskSource::new(&root), &paths_of(&root)).unwrap().is_empty());
-}
-
-#[test]
-fn authors_the_committed_file_loads() {
-    let root = resolved_root(&repo());
-    assert!(load_authors(&DiskSource::new(&root), &paths_of(&root)).is_ok());
 }
 
 #[test]
@@ -1459,7 +1439,7 @@ fn a_paper_without_corrections_is_not_checked() {
 // ---- the JSON output ------------------------------------------------------------------------
 
 /// `--json` gives the papers, the errors with their paper and kind, and the warnings, with the
-/// text output's exit codes; `--paper` and `--new` filter it as they filter the text.
+/// text output's exit codes; `--paper` and `--added-since` filter it as they filter the text.
 #[test]
 fn json_output_carries_paper_and_kind() {
     let base = Base::new("json");

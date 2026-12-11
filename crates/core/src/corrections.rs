@@ -1,5 +1,5 @@
 //! A paper's `corrections.yaml`: its confirmed OCR errors, applied to the rebuilt `.lite.md` texts by
-//! `literarthur build lite` (the OCR response itself is never touched), and the check of them.
+//! `merlit build lite` (the OCR response itself is never touched), and the check of them.
 //!
 //! The file (optional, next to `card.md`) is a YAML list of entries:
 //!
@@ -40,7 +40,7 @@ pub const NAME: &str = "corrections.yaml";
 /// The values of `source`.
 pub const SOURCES: [&str; 2] = ["main", "si"];
 /// The command that rebuilds a paper's texts, as the messages name it.
-pub const REBUILD_COMMAND: &str = "literarthur build lite";
+pub const REBUILD_COMMAND: &str = "merlit build lite";
 
 /// One entry of `corrections.yaml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -489,12 +489,12 @@ mod tests {
         let text = "<!-- page 1 -->\n\n# T\n\n<!-- page 2 -->\n\ntwo\n";
         let chain = [c("one", "two", 2, 1), c("two", "three", 2, 4)];
         let found = unchecked_errors(text, &chain, "p/corrections.yaml", "X.lite.md", "X", false);
-        assert_eq!(found, [Finding { message: "p/corrections.yaml: line 4 (page 2): correction not applied; run `literarthur build lite X`".into(), stale: true }]);
+        assert_eq!(found, [Finding { message: "p/corrections.yaml: line 4 (page 2): correction not applied; run `merlit build lite X`".into(), stale: true }]);
         let found = unchecked_errors(text, &[c("zzz", "yyy", 2, 1), c("a", "b", 7, 4)], "p", "X.si.lite.md", "X", true);
         assert_eq!(
             found,
             [
-                Finding { message: "p: line 1 (SI page 2): correction unmatched: neither wrong nor right text found; run `literarthur build lite X`".into(), stale: false },
+                Finding { message: "p: line 1 (SI page 2): correction unmatched: neither wrong nor right text found; run `merlit build lite X`".into(), stale: false },
                 Finding { message: "p: line 4 (SI page 7): page 7 has no text in the X.si.lite.md".into(), stale: false },
             ]
         );

@@ -4,8 +4,7 @@
 // The views that are mounted register their controls here (`createViews`): `library`, `paper`
 // (the open paper), `ingest` (the Library's Add papers panel, refreshed with it; its `status`
 // reads the run's status only, after a confirmed Ingest run: change view "Ingest"), `issues`,
-// `tasks`, `tags`, `authors`, `semantic`, `settings`. Only the desktop App makes a registry, so in the Mobile
-// Dashboard the views register nothing.
+// `tasks`, `tags`, `authors`, `semantic`, `settings`.
 //
 // Commands (`args`) and their results; `screen` is the state below, without `selection`:
 //

@@ -11,7 +11,7 @@ use crate::source::FileSource;
 pub const FILE: &str = "tags.toml";
 
 /// The (name, description) pairs in file order. Empty when the file is missing, not UTF-8 or
-/// malformed (`literarthur check` reports why); a name that is not kebab-case is skipped.
+/// malformed (`merlit check` reports why); a name that is not kebab-case is skipped.
 pub fn load(src: &dyn FileSource) -> Vec<(String, String)> {
     let Some(text) = src.read_utf8(FILE) else { return vec![] };
     let Ok(doc) = text.parse::<toml::Table>() else { return vec![] };

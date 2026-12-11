@@ -20,8 +20,7 @@ pub const READ: &str = "Reads only; changes nothing.";
 pub const SCREEN: &str = "Moves the user's open Dashboard tab at once, without a click (refused with no tab, and while \
                           the tab holds unsaved input).";
 pub const AT_ONCE: &str = "Applies at once, without the user's click; the open tabs reload it and show a notice, and it \
-                           is listed in the Dashboard's activity list. Nothing is committed (Publish does that, after \
-                           the user's click).";
+                           is listed in the Dashboard's activity list.";
 pub const CLICK: &str = "Needs the user's click: asks for a Confirm request, which the Dashboard tab shows; nothing runs \
                          until the user accepts it there. Returns the request id at once; read the outcome with \
                          confirm_outcome. One request waits at a time; it expires after 10 minutes, and is dropped \
@@ -41,8 +40,8 @@ pub struct Tool {
 pub struct Bridge {
     pub target: Option<Target>,
     pub url_error: Option<String>,
-    /// The repository the start hint names, and the root of the semantic tools (ADR 0012).
-    pub repo: PathBuf,
+    /// The Data root, None when none is set: the root of the semantic tools (ADR 0012), which then answer the missing-root error, and what the start hint names.
+    pub repo: Option<PathBuf>,
     pub tools: Vec<Tool>,
     /// The embedding model of the semantic tools, loaded on their first call (`semantic.rs`).
     pub(super) semantic: super::semantic::Model,
@@ -138,9 +137,10 @@ fn refused<T>(msg: String) -> R<T> {
 }
 
 impl Bridge {
-    /// A bridge to the server `url` (LITERARTHUR_DASHBOARD_URL; None or empty: the default), whose
+    /// A bridge to the server `url` (MERLIT_DASHBOARD_URL; None or empty: the default), whose
     /// start hint names `repo`.
-    pub fn new(url: Option<&str>, repo: PathBuf) -> Bridge {
+    pub fn new(url: Option<&str>, repo: impl Into<Option<PathBuf>>) -> Bridge {
+        let repo = repo.into();
         let (target, url_error) = match configured_target(url) {
             Ok(t) => (Some(t), None),
             Err(e) => (None, Some(e)),
@@ -148,6 +148,11 @@ impl Bridge {
         let mut b = Bridge { target, url_error, repo, tools: Vec::new(), semantic: Default::default() };
         b.define();
         b
+    }
+
+    /// The Data root of the semantic tools; refused with the missing-root error when none is set.
+    pub fn root(&self) -> R<&std::path::Path> {
+        self.repo.as_deref().ok_or_else(|| Fail::Refused(crate::dataroot::missing_hint()))
     }
 
     // -- plumbing
@@ -487,15 +492,6 @@ impl Bridge {
             |b, _| Ok(ok(&b.get(&api(&["viewers"], &[]), READ_TIMEOUT)?, &[])),
         );
         self.tool(
-            "publish_status",
-            format!(
-                "{READ} What Publish would commit and push: branch, commits ahead, changed files, and whether an Ingest \
-                 run or a Batch is live. Publishing itself needs the user's click (confirm_publish)."
-            ),
-            obj(vec![], &[]),
-            |b, _| Ok(ok(&b.get(&api(&["publish"], &[]), READ_TIMEOUT)?, &[])),
-        );
-        self.tool(
             "ingest_scan",
             format!(
                 "{READ} The Loose PDFs (new papers and supplements) an Ingest run can take, with the budget per PDF; \
@@ -616,7 +612,7 @@ impl Bridge {
         self.tool(
             "make_issue_task",
             format!(
-                "{AT_ONCE} Makes the task of one decided issue (literarthur tasks generate) and adds it to the Selection; an \
+                "{AT_ONCE} Makes the task of one decided issue (merlit tasks generate) and adds it to the Selection; an \
                  undecided issue is skipped. Starting the Batch needs the user's click (confirm_batch)."
             ),
             obj(vec![("issue", issue())], &["issue"]),
@@ -646,7 +642,7 @@ impl Bridge {
         );
         self.tool(
             "open_pdf",
-            format!("{AT_ONCE} Opens a paper's PDF (or its supplement) from the PDF store in a viewer on the user's desktop."),
+            format!("{AT_ONCE} Opens a paper's PDF (or its supplement) from its paper folder in a viewer on the user's desktop."),
             obj(
                 vec![
                     ("paper", paper()),
@@ -659,15 +655,6 @@ impl Bridge {
         );
 
         // ---- Confirm requests
-        self.tool(
-            "confirm_publish",
-            format!(
-                "{CLICK} Publish: commits the base content and pushes it to origin/main. The preview lists the branch, \
-                 the commit subject and every changed file."
-            ),
-            obj(vec![], &[]),
-            |b, _| b.confirm(props(vec![("action", V::str("publish"))])),
-        );
         self.tool(
             "confirm_ingest",
             format!(
@@ -691,7 +678,7 @@ impl Bridge {
         self.tool(
             "confirm_batch",
             format!(
-                "{CLICK} Starting a Batch: the Selection, and every other task already queued at HEAD, which the \
+                "{CLICK} Starting a Batch: the Selection, and every other task already queued, which the \
                  launcher runs too. The preview lists them and the OCR page cap."
             ),
             obj(
@@ -1184,13 +1171,13 @@ impl Bridge {
             None => format!("({URL_ENV} is invalid)"),
         };
         format!(
-            "LiterArthur Dashboard link ({place}). These tools see and move the user's open Dashboard tab, search and \
+            "Merlit Dashboard link ({place}). These tools see and move the user's open Dashboard tab, search and \
              read the knowledge base, and change it through the Dashboard server.\n\
              - Reads change nothing. Screen tools move the user's tab at once; they need an open tab.\n\
              - Some changes apply at once, without a click (card fields, an author's details, Author fetch \
              proposals, adding or describing a tag, making a decided issue's task, the task Selection, opening a \
              PDF). Each is listed in the Dashboard's activity list and shown to the user.\n\
-             - Publish, starting an Ingest run or a Batch, a Ruling, Mark done, and a tag or author rename, merge \
+             - Starting an Ingest run or a Batch, a Ruling, Mark done, and a tag or author rename, merge \
              or removal need the user's click: the confirm_* tools only ask, then confirm_outcome tells what \
              happened. You cannot accept a request yourself.\n\
              - The user can pause the link; every tool is then refused with the reason, until they resume.\n\

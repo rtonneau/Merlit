@@ -1,5 +1,5 @@
 //! The search index on disk: the core's in-memory full-text index
-//! (`literarthur_core::search`) over the base under a root, read through a `DiskSource`, and
+//! (`merlit_core::search`) over the base under a root, read through a `DiskSource`, and
 //! the watcher (`notify`) that re-indexes a changed file without a restart. Indexed files,
 //! matching and snippets: see the core module.
 
@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
-pub use literarthur_core::search::SearchResult;
+pub use merlit_core::search::SearchResult;
 
 use crate::source::DiskSource;
 
@@ -22,7 +22,7 @@ const DEBOUNCE: Duration = Duration::from_millis(150);
 /// The core index of the base under `root`.
 pub struct SearchIndex {
     root: PathBuf,
-    index: literarthur_core::search::SearchIndex,
+    index: merlit_core::search::SearchIndex,
     /// Raised when a card or a `.lite.md` may have changed: the semantic search then refreshes its
     /// Vector cache on the next request (`semantic.rs`). True at start.
     semantic_stale: Arc<AtomicBool>,
@@ -33,7 +33,7 @@ impl SearchIndex {
     pub fn build(root: &Path) -> SearchIndex {
         SearchIndex {
             root: root.to_path_buf(),
-            index: literarthur_core::search::SearchIndex::build(&DiskSource::new(root)),
+            index: merlit_core::search::SearchIndex::build(&DiskSource::new(root)),
             semantic_stale: Arc::new(AtomicBool::new(true)),
         }
     }

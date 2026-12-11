@@ -1,17 +1,16 @@
-//! `literarthur ingest`: Ingest runs, the Dashboard's way to convert and index PDFs (glossary:
+//! `merlit ingest`: Ingest runs, the Dashboard's way to convert and index PDFs (glossary:
 //! Ingest run), and the scan of the PDFs to ingest (the port of tools/base/ingest.py and of the
 //! ingest-papers skill's scan.py).
 //!
 //! ```text
-//! literarthur ingest scan [TARGET ...] [--rate USD] [--json]   list the PDFs to ingest, with costs
-//! literarthur ingest new PDF [PDF ...] [--budget USD]           write a status file, print its path
-//! literarthur ingest run STATUS [--budget USD] [--claude EXE] [--timeout S]
-//! literarthur ingest mark STATUS INDEX [--state S] [--step T] [--folder F] [--error E]
-//! literarthur ingest store FOLDER [--si]                        move the PDF to the PDF store
-//! literarthur ingest duplicate FOLDER                           move a duplicate out of the base
+//! merlit ingest scan [TARGET ...] [--rate USD] [--json]   list the PDFs to ingest, with costs
+//! merlit ingest new PDF [PDF ...] [--budget USD]           write a status file, print its path
+//! merlit ingest run STATUS [--budget USD] [--claude EXE] [--timeout S]
+//! merlit ingest mark STATUS INDEX [--state S] [--step T] [--folder F] [--error E]
+//! merlit ingest duplicate FOLDER                           move a duplicate out of the base
 //! ```
 //!
-//! A status file (`.scratch/dashboard/ingest-<stamp>.json`) is the run's selection and its
+//! A status file (`dashboard/ingest-<stamp>.json` in the state folder of the Data root, `dataroot::state_path`) is the run's selection and its
 //! progress, one entry per PDF:
 //!
 //! ```text
@@ -26,19 +25,18 @@
 //! ingest-papers skill (section "Headless (Dashboard)") on that PDF alone, with a USD budget each.
 //! The agent reports its steps with `mark`; when it ends, an entry still `processing` becomes `done`
 //! if its folder has a card.md, else `failed` (with the agent's exit code and output tail). After
-//! the last entry it runs `literarthur build index`, `bib`, `db` and `check` once and records the
-//! result in `final`. Nothing is committed. One run at a time: `.scratch/dashboard/ingest.lock`
+//! the last entry it runs `merlit build index`, `bib`, `db` and `check` once and records the
+//! result in `final`. Nothing is committed. One run at a time: `dashboard/ingest.lock` there
 //! holds the launcher's PID; a lock whose process is gone is taken over.
 //!
-//! `store` is step 5 of the skill (move the PDF to the PDF store, copy ocr.json, never overwrite)
-//! and `duplicate` moves a duplicate's new folder to `.scratch/duplicates/`, so the headless agent
-//! needs no general shell.
+//! `duplicate` moves a duplicate's new folder to `duplicates/` there, so the headless agent
+//! needs no general shell. A converted PDF stays in its paper's `not_to_use/`.
 //!
 //! The scan lists the loose PDFs (every *.pdf directly in papers/, or the TARGETs) with their page
 //! count (the PDF's page tree, read by hayro, else a byte scan of it), size and OCR cost, the
 //! supplements (a PDF directly in a paper folder) in a table of their own, and the paper folders
 //! that need backfill (a .md but no card.md). Each loose paper is checked against the base before
-//! any OCR is paid for: a byte-identical PDF in the PDF store, its first DOI or a card title on its
+//! any OCR is paid for: a byte-identical PDF in a paper's `not_to_use/`, its first DOI or a card title on its
 //! first pages (the text layer, read by `crate::pdftext`), and the other loose PDFs. With `--json`,
 //! one object (the Dashboard's scan): `{rate, unchecked: [TEXT], papers: [ROW], supplements: [ROW],
 //! backfill: [folder]}`, ROW = `{pdf, folder, name, pages, mib, usd, note, duplicates (papers only)}`.
@@ -51,45 +49,45 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use literarthur_core::dedup as core_dedup;
+use merlit_core::dedup as core_dedup;
 
 use crate::pyjson::Value;
 
 pub const PAPERS_DIR: &str = "papers";
-pub const STATE_DIR: &str = ".scratch/dashboard";
+/// The Ingest run files (status, log, lock) and the Dashboard's own files, under the state folder of the Data root.
+pub const STATE_DIR: &str = "dashboard";
 pub const LOCK_NAME: &str = "ingest.lock";
-pub const DUPLICATES_DIR: &str = ".scratch/duplicates";
+pub const DUPLICATES_DIR: &str = "duplicates";
 pub const STATES: [&str; 5] = ["queued", "processing", "done", "duplicate", "failed"];
 /// US dollars per PDF (claude --max-budget-usd).
 pub const DEFAULT_BUDGET: f64 = 3.0;
 /// Seconds per PDF.
 pub const DEFAULT_TIMEOUT: u64 = 3600;
-/// `literarthur <args>`, in this order, after the last entry.
+/// `merlit <args>`, in this order, after the last entry.
 pub const FINAL_STEPS: [&[&str]; 4] = [&["build", "index"], &["build", "bib"], &["build", "db"], &["check"]];
 
 pub const SKILL: &str = ".claude/skills/ingest-papers/SKILL.md";
-pub const INGEST: &str = "literarthur ingest";
+pub const INGEST: &str = "merlit ingest";
 pub const READ_TOOLS: [&str; 3] = ["Read", "Glob", "Grep"];
 /// The shell commands of the headless agent; Crossref through the shared client, never WebFetch.
-pub const BASH_RULES: [&str; 15] = [
-    "Bash(literarthur ingest scan)",
-    "Bash(literarthur ingest scan *)",
-    "Bash(literarthur ocr *)",
-    "Bash(literarthur settings)",
-    "Bash(literarthur page *)",
-    "Bash(literarthur check)",
-    "Bash(literarthur check *)",
-    "Bash(literarthur ingest mark *)",
-    "Bash(literarthur ingest store *)",
-    "Bash(literarthur ingest duplicate *)",
-    "Bash(literarthur crossref work *)",
-    "Bash(literarthur crossref search *)",
-    "Bash(literarthur crossref bibtex *)",
-    "Bash(literarthur figures list *)",
-    "Bash(literarthur figures tag *)",
+pub const BASH_RULES: [&str; 14] = [
+    "Bash(merlit ingest scan)",
+    "Bash(merlit ingest scan *)",
+    "Bash(merlit ocr *)",
+    "Bash(merlit settings)",
+    "Bash(merlit page *)",
+    "Bash(merlit check)",
+    "Bash(merlit check *)",
+    "Bash(merlit ingest mark *)",
+    "Bash(merlit ingest duplicate *)",
+    "Bash(merlit crossref work *)",
+    "Bash(merlit crossref search *)",
+    "Bash(merlit crossref bibtex *)",
+    "Bash(merlit figures list *)",
+    "Bash(merlit figures tag *)",
 ];
-pub const EDIT_GLOBS: [&str; 3] = ["papers/**", "issues/*.md", "AGENTS.md"];
-/// Only for a DOI Crossref does not know (`literarthur crossref` exits 3).
+pub const EDIT_GLOBS: [&str; 2] = ["papers/**", "issues/*.md"];
+/// Only for a DOI Crossref does not know (`merlit crossref` exits 3).
 pub const WEB_DOMAINS: [&str; 1] = ["doi.org"];
 
 /// USD per 1000 pages, Mistral pricing page, 2026-11.
@@ -209,12 +207,12 @@ pub fn new_status(root: &Path, pdfs: &[String], budget: f64, stamp: Option<&str>
     let entries = pdfs.iter().map(|p| entry_for(root, p)).collect::<Result<Vec<_>, _>>()?;
     let now = chrono::Local::now();
     let stamp = stamp.map(str::to_string).unwrap_or_else(|| now.format("%Y%m%d-%H%M%S").to_string());
-    let path = root.join(STATE_DIR).join(format!("ingest-{stamp}.json"));
+    let path = state_file(root, &format!("ingest-{stamp}.json"));
     let data = Value::obj([
         ("started", Value::str(now.format("%Y-%m-%dT%H:%M:%S").to_string())),
         ("pid", Value::Null),
         ("budget", Value::Float(budget)),
-        ("log", Value::str(format!("{STATE_DIR}/ingest-{stamp}.log"))),
+        ("log", Value::str(state_file(root, &format!("ingest-{stamp}.log")).to_string_lossy().into_owned())),
         ("entries", Value::Arr(entries)),
         ("final", Value::Null),
     ]);
@@ -320,8 +318,18 @@ impl Drop for KillOnDrop<'_> {
     }
 }
 
+/// The Dashboard's folder in the state folder of the Data root: Ingest run files, the lock, the
+/// Selection, batch logs, the Upload record.
+pub fn state_dir(root: &Path) -> PathBuf {
+    crate::dataroot::state_path(root, STATE_DIR)
+}
+
+pub fn state_file(root: &Path, name: &str) -> PathBuf {
+    state_dir(root).join(name)
+}
+
 fn lock_path(root: &Path) -> PathBuf {
-    root.join(STATE_DIR).join(LOCK_NAME)
+    state_file(root, LOCK_NAME)
 }
 
 /// Write the lock with our PID; the PID of a live holder instead when there is one.
@@ -385,10 +393,10 @@ pub fn agent_command(claude: &str, budget: f64) -> Vec<String> {
     rules.extend(WEB_DOMAINS.iter().map(|d| format!("WebFetch(domain:{d})")));
     let commands: Vec<&str> = rules.iter().filter_map(|r| r.strip_prefix("Bash(").and_then(|r| r.strip_suffix(')'))).collect();
     let notes = format!(
-        "You run unattended, started by the Dashboard, in the main checkout. Follow AGENTS.md and {SKILL}. \
+        "You run unattended, started by the Dashboard, in the Data root. Follow AGENTS.md and {SKILL}. \
          Nobody can answer a question: never ask, decide as the Headless section says. \
          Write only files matching: {}. Do not run git. \
-         The only shell commands allowed are these patterns, run as written from the repository root: {}. \
+         The only shell commands allowed are these patterns, run as written from the Data root: {}. \
          Any other shell command is denied.",
         EDIT_GLOBS.join(", "),
         commands.join("; ")
@@ -436,7 +444,7 @@ pub fn which(name: &str) -> Option<PathBuf> {
 pub trait Agents {
     /// (exit code, output tail) of one agent, its output appended to `log`.
     fn run_agent(&mut self, job: &Job, root: &Path, log: &Path, claude: &str, budget: f64, timeout: u64) -> (i32, String);
-    /// `literarthur build index|bib|db` and `check`: `{ok, output}`.
+    /// `merlit build index|bib|db` and `check`: `{ok, output}`.
     fn final_steps(&mut self, root: &Path) -> Value;
     /// Whether the process holding the lock runs.
     fn alive(&self, pid: i64) -> bool {
@@ -460,7 +468,8 @@ impl Agents for Claude {
             let args = agent_command(&exe.to_string_lossy(), budget);
             let mut cmd = Command::new(&args[0]);
             cmd.args(&args[1..]).stdin(Stdio::piped()).stdout(out).stderr(err).current_dir(root);
-            // the agent's `literarthur` is this binary
+            crate::dataroot::pin_data_and_state(&mut cmd, root);
+            // the agent's `merlit` is this binary
             if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
                 let path = std::env::var_os("PATH").unwrap_or_default();
                 let joined = std::env::join_paths(std::iter::once(dir).chain(std::env::split_paths(&path))).unwrap_or(path);
@@ -486,6 +495,10 @@ impl Agents for Claude {
                 if let Some(status) = agent.child.try_wait()? {
                     agent.armed = false;
                     return Ok(status.code().unwrap_or(1));
+                }
+                if crate::tasks::proc::interrupted() {
+                    agent.kill();
+                    return Ok(130);
                 }
                 if Instant::now() >= deadline {
                     agent.kill();
@@ -513,16 +526,16 @@ impl Agents for Claude {
         let exe = match std::env::current_exe() {
             Ok(e) => e,
             Err(e) => {
-                return Value::obj([("ok", Value::Bool(false)), ("output", Value::str(format!("$ literarthur build index\n{}", io_text(&e))))]);
+                return Value::obj([("ok", Value::Bool(false)), ("output", Value::str(format!("$ merlit build index\n{}", io_text(&e))))]);
             }
         };
         let (mut out, mut ok) = (Vec::new(), true);
         for step in FINAL_STEPS {
-            let shown = format!("literarthur {}", step.join(" "));
+            let shown = format!("merlit {}", step.join(" "));
             match Command::new(&exe).arg("--root").arg(root).args(step).current_dir(root).output() {
                 Ok(r) => {
                     let text = String::from_utf8_lossy(&r.stdout).into_owned() + &String::from_utf8_lossy(&r.stderr);
-                    let text = literarthur_core::pytext::strip(&text);
+                    let text = merlit_core::pytext::strip(&text);
                     let chars: Vec<char> = text.chars().collect();
                     let tail: String = chars[chars.len().saturating_sub(1500)..].iter().collect();
                     let code = r.status.code().unwrap_or(1);
@@ -554,7 +567,7 @@ fn settle(root: &Path, entry: &mut Value, rc: i32, tail: &str) {
     } else {
         entry.set("state", Value::str("failed"));
         if !entry.get("error").is_some_and(Value::truthy) {
-            let tail = literarthur_core::pytext::strip(tail);
+            let tail = merlit_core::pytext::strip(tail);
             let chars: Vec<char> = tail.chars().collect();
             let last: String = chars[chars.len().saturating_sub(300)..].iter().collect();
             let error = if tail.is_empty() { format!("agent exit {rc}") } else { format!("agent exit {rc}: {last}") };
@@ -565,6 +578,14 @@ fn settle(root: &Path, entry: &mut Value, rc: i32, tail: &str) {
 
 /// Run the queued entries of a status file; the exit code (1 when another run is live).
 pub fn run(root: &Path, status: &Path, budget: f64, claude: &str, timeout: u64, agents: &mut dyn Agents, out: &mut dyn Write) -> Result<u8, String> {
+    // the Data root's cross-desktop lock, then the per-machine one below
+    let data_lock = match crate::lock::take(root, "ingest") {
+        Ok(g) => g,
+        Err(why) => {
+            let _ = writeln!(out, "error: {why}");
+            return Ok(1);
+        }
+    };
     if let Some(held) = take_lock(root, &|pid| agents.alive(pid))? {
         let _ = writeln!(out, "error: an ingest run is live (process {held})");
         return Ok(1);
@@ -574,9 +595,8 @@ pub fn run(root: &Path, status: &Path, budget: f64, claude: &str, timeout: u64, 
         data.set("pid", Value::Int(std::process::id() as i128));
         data.set("budget", Value::Float(budget));
         let stem = status.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let log_rel = data.get("log").filter(|l| l.truthy()).map(|l| l.to_string()).unwrap_or_else(|| format!("{STATE_DIR}/{stem}.log"));
-        let log = crate::ocr::join_rel(root, &log_rel);
-        data.set("log", Value::str(log.strip_prefix(root).map(posix).unwrap_or(log_rel)));
+        let log = data.get("log").filter(|l| l.truthy()).map(|l| PathBuf::from(l.to_string())).unwrap_or_else(|| state_file(root, &format!("{stem}.log")));
+        data.set("log", Value::str(log.to_string_lossy().into_owned()));
         write_json(status, &data)?;
         for i in 0..entries(&data)?.len() {
             let entry = entries(&read_json(status)?)?[i].clone();
@@ -591,6 +611,9 @@ pub fn run(root: &Path, status: &Path, budget: f64, claude: &str, timeout: u64, 
             let _ = write!(f, "\n== {} {}\n", chrono::Local::now().format("%Y-%m-%dT%H:%M:%S"), text_of(&entry, "pdf"));
             drop(f);
             let (rc, tail) = agents.run_agent(&Job::new(root, status, i, &entry), root, &log, claude, budget, timeout);
+            if crate::tasks::proc::interrupted() {
+                return Err("interrupted".into());
+            }
             let mut data = read_json(status)?;
             settle(root, &mut entries_mut(&mut data)?[i], rc, &tail);
             write_json(status, &data)?;
@@ -607,14 +630,15 @@ pub fn run(root: &Path, status: &Path, budget: f64, claude: &str, timeout: u64, 
         Ok(0)
     })();
     release_lock(root);
+    drop(data_lock);
     result
 }
 
 // ---- helpers the headless agent calls ------------------------------------------------------------
 
 /// True for a folder name that is exactly one plain path component: not empty, not `.` or `..`,
-/// no separator, not absolute, no drive. `store` and `duplicate` take only such a name, so neither
-/// can reach outside papers/ (and the store's papers/).
+/// no separator, not absolute, no drive. `duplicate` takes only such a name, so it
+/// cannot reach outside papers/.
 pub fn plain_folder(folder: &str) -> bool {
     use std::path::Component;
     let mut parts = Path::new(folder).components();
@@ -626,55 +650,7 @@ pub fn not_plain(folder: &str) -> String {
     format!("not a paper folder name (one plain path component): {folder}")
 }
 
-/// Skill step 5: move the PDF to the PDF store and copy ocr.json; never overwrite. The lines to print.
-pub fn store(root: &Path, folder: &str, si: bool, pdf_store: Option<&Path>) -> Result<Vec<String>, String> {
-    if !plain_folder(folder) {
-        return Err(not_plain(folder));
-    }
-    let d = root.join(PAPERS_DIR).join(folder);
-    if !d.is_dir() {
-        return Err(format!("no paper folder {folder}"));
-    }
-    let dest_root = pdf_store.ok_or("no pdf_store in this machine's settings")?;
-    let dest = dest_root.join(PAPERS_DIR).join(folder);
-    let mut pdfs: Vec<PathBuf> = std::fs::read_dir(d.join("not_to_use"))
-        .map(|it| it.flatten().map(|e| e.path()).filter(|p| is_pdf(p) && name_of(p).ends_with(".si.pdf") == si).collect())
-        .unwrap_or_default();
-    pdfs.sort_by_key(|p| sort_key(p));
-    let json = d.join("assets").join(if si { "ocr.si.json" } else { "ocr.json" });
-    let mut lines = Vec::new();
-    for pdf in &pdfs {
-        let target = dest.join("not_to_use").join(name_of(pdf));
-        if target.exists() {
-            let rel = pdf.strip_prefix(root).map(posix).unwrap_or_else(|_| pdf.display().to_string());
-            lines.push(format!("conflict: {} exists; {rel} left in place", target.display()));
-            continue;
-        }
-        std::fs::create_dir_all(target.parent().expect("parent")).map_err(|e| io_text(&e))?;
-        crate::ocr::move_file(pdf, &target).map_err(|e| io_text(&e))?;
-        lines.push(format!("moved {} to the PDF store", name_of(pdf)));
-    }
-    if json.is_file() {
-        let target = dest.join("assets").join(name_of(&json));
-        if target.exists() {
-            let same = std::fs::read(&target).ok() == std::fs::read(&json).ok();
-            lines.push(format!("{}: store copy {}", name_of(&json), if same { "identical" } else { "differs (conflict)" }));
-        } else {
-            std::fs::create_dir_all(target.parent().expect("parent")).map_err(|e| io_text(&e))?;
-            std::fs::copy(&json, &target).map_err(|e| io_text(&e))?;
-            if let Ok(modified) = std::fs::metadata(&json).and_then(|m| m.modified()) {
-                let _ = std::fs::File::options().write(true).open(&target).and_then(|f| f.set_modified(modified));
-            }
-            lines.push(format!("copied {} to the PDF store", name_of(&json)));
-        }
-    }
-    if lines.is_empty() {
-        lines.push("nothing to store".into());
-    }
-    Ok(lines)
-}
-
-/// Move a duplicate's new folder to `.scratch/duplicates/`; its new path.
+/// Move a duplicate's new folder to `duplicates/` of the state folder; its new path.
 pub fn duplicate(root: &Path, folder: &str) -> Result<PathBuf, String> {
     if !plain_folder(folder) {
         return Err(not_plain(folder));
@@ -683,7 +659,7 @@ pub fn duplicate(root: &Path, folder: &str) -> Result<PathBuf, String> {
     if !src.is_dir() {
         return Err(format!("no paper folder {folder}"));
     }
-    let dest = crate::ocr::join_rel(root, DUPLICATES_DIR).join(folder);
+    let dest = crate::dataroot::state_path(root, DUPLICATES_DIR).join(folder);
     if dest.exists() {
         return Err(format!("{} exists", posix(dest.strip_prefix(root).unwrap_or(&dest))));
     }
@@ -764,20 +740,17 @@ pub fn needs_backfill(root: &Path) -> Vec<PathBuf> {
 }
 
 /// (reasons per PDF, the checks that could not run) for the loose papers.
-pub fn find_duplicates(root: &Path, pdfs: &[PathBuf], pdf_store: Option<&Path>) -> (Vec<Vec<String>>, Vec<String>) {
+pub fn find_duplicates(root: &Path, pdfs: &[PathBuf]) -> (Vec<Vec<String>>, Vec<String>) {
     let mut found: Vec<Vec<String>> = vec![Vec::new(); pdfs.len()];
     let mut unchecked = Vec::new();
     if pdfs.is_empty() {
         return (found, unchecked);
     }
     let mut stored = serde_json::Map::new();
-    match pdf_store.filter(|s| s.join(PAPERS_DIR).is_dir()) {
-        Some(store) => match crate::dedup::stored_copies(pdfs, store) {
-            Ok(serde_json::Value::Object(m)) => stored = m,
-            Ok(_) => {}
-            Err(e) => unchecked.push(format!("PDF store not compared: {e}")),
-        },
-        None => unchecked.push("PDF store not compared: no reachable pdf_store in this machine's settings".into()),
+    match crate::dedup::stored_copies(pdfs, root) {
+        Ok(serde_json::Value::Object(m)) => stored = m,
+        Ok(_) => {}
+        Err(e) => unchecked.push(format!("stored PDFs not compared: {e}")),
     }
     let records = crate::dedup::base_records(&root.join(PAPERS_DIR));
     let mut hashes: Vec<(Vec<u8>, String)> = Vec::new();
@@ -835,7 +808,7 @@ fn describe(pdf: &Path) -> (Option<usize>, u64, String) {
     let size = std::fs::metadata(pdf).map(|m| m.len()).unwrap_or(0);
     let mut note = String::new();
     if pdf.to_string_lossy().chars().count() >= 260 {
-        note = "path over 260 chars: shorten the file name before literarthur ocr".into();
+        note = "path over 260 chars: shorten the file name before merlit ocr".into();
     }
     if size > MAX_BYTES {
         note = "over 50 MiB: Mistral will refuse it".into();
@@ -915,13 +888,13 @@ fn table(pdfs: &[PathBuf], rate: f64, duplicates: Option<&[Vec<String>]>, out: &
 }
 
 /// The scan as the Dashboard reads it (`--json`).
-pub fn scan_json(root: &Path, targets: &[String], rate: f64, pdf_store: Option<&Path>, warn: &mut dyn Write) -> Value {
+pub fn scan_json(root: &Path, targets: &[String], rate: f64, warn: &mut dyn Write) -> Value {
     let root = crate::ocr::resolve(root);
     let all = target_pdfs(&root, targets, warn);
     let pdfs: Vec<PathBuf> = all.iter().filter(|p| !is_si_target(&root, p)).cloned().collect();
     let sis: Vec<PathBuf> = if targets.is_empty() { si_pdfs(&root, &[], warn) } else { all.iter().filter(|p| is_si_target(&root, p)).cloned().collect() };
     let backfill = needs_backfill(&root);
-    let (duplicates, unchecked) = find_duplicates(&root, &pdfs, pdf_store);
+    let (duplicates, unchecked) = find_duplicates(&root, &pdfs);
     Value::obj([
         ("rate", Value::Float(rate)),
         ("unchecked", Value::Arr(unchecked.into_iter().map(Value::Str).collect())),
@@ -931,10 +904,10 @@ pub fn scan_json(root: &Path, targets: &[String], rate: f64, pdf_store: Option<&
     ])
 }
 
-/// `literarthur ingest scan`: the tables, or the JSON object with `json`.
-pub fn scan(root: &Path, targets: &[String], rate: f64, json: bool, pdf_store: Option<&Path>, out: &mut dyn Write, warn: &mut dyn Write) {
+/// `merlit ingest scan`: the tables, or the JSON object with `json`.
+pub fn scan(root: &Path, targets: &[String], rate: f64, json: bool, out: &mut dyn Write, warn: &mut dyn Write) {
     if json {
-        let _ = writeln!(out, "{}", scan_json(root, targets, rate, pdf_store, warn).dumps());
+        let _ = writeln!(out, "{}", scan_json(root, targets, rate, warn).dumps());
         return;
     }
     let root = crate::ocr::resolve(root);
@@ -942,7 +915,7 @@ pub fn scan(root: &Path, targets: &[String], rate: f64, json: bool, pdf_store: O
     let pdfs: Vec<PathBuf> = all.iter().filter(|p| !is_si_target(&root, p)).cloned().collect();
     let sis: Vec<PathBuf> = if targets.is_empty() { si_pdfs(&root, &[], warn) } else { all.iter().filter(|p| is_si_target(&root, p)).cloned().collect() };
     let backfill = needs_backfill(&root);
-    let (duplicates, unchecked) = find_duplicates(&root, &pdfs, pdf_store);
+    let (duplicates, unchecked) = find_duplicates(&root, &pdfs);
     if !backfill.is_empty() {
         let _ = writeln!(out, "Needs backfill (no card.md): {}\n", backfill.iter().map(|d| name_of(d)).collect::<Vec<_>>().join(", "));
     }
@@ -965,10 +938,6 @@ pub fn scan(root: &Path, targets: &[String], rate: f64, json: bool, pdf_store: O
     }
 }
 
-/// The PDF store of this machine's settings, None when unset or unreadable.
-pub fn machine_pdf_store(root: &Path) -> Option<PathBuf> {
-    crate::settings::load(root, &crate::settings::machine_name()).ok().and_then(|s| s.pdf_store())
-}
 
 #[cfg(test)]
 mod tests;

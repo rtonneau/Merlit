@@ -1,4 +1,4 @@
-//! `literarthur review extract|resolve|search`: the citation helper of the `/review-draft` skill.
+//! `merlit review extract|resolve|search`: the citation helper of the `/review-draft` skill.
 //!
 //! - `extract <draft.md>` prints the `[@...]` citations of a draft as JSON: `raw`, `key`, `record`,
 //!   `suffix`, `line`, `sentence`. Citations inside fenced or inline code are ignored.
@@ -21,10 +21,10 @@
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
-use literarthur_core::citation_ref::{self, Suffix};
-use literarthur_core::frontmatter::{self, Value as Fm};
-use literarthur_core::pytext::{self, splitlines, strip, universal_newlines};
-use literarthur_core::records::{self, Doc, Record, Scalar, Value};
+use merlit_core::citation_ref::{self, Suffix};
+use merlit_core::frontmatter::{self, Value as Fm};
+use merlit_core::pytext::{self, splitlines, strip, universal_newlines};
+use merlit_core::records::{self, Doc, Record, Scalar, Value};
 
 use crate::pyjson::py_float;
 

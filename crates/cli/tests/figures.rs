@@ -1,12 +1,12 @@
-//! `literarthur figures prepare`: the Working project of a synthetic paper (a figures.yaml, an
-//! ocr.json with image boxes, a small PDF in a fake PDF store), read back with digiplot-core; and
-//! `literarthur figures import` (at the end of the file), on a copy of the fixture paper.
+//! `merlit figures prepare`: the Working project of a synthetic paper (a figures.yaml, an
+//! ocr.json with image boxes, a small PDF in not_to_use/), read back with digiplot-core; and
+//! `merlit figures import` (at the end of the file), on a copy of the fixture paper.
 
 use std::path::PathBuf;
 use std::process::Command;
 
 use digiplot_core::{Figure, Project, ProjectFile, RecordType, Source};
-use literarthur_cli::figures::{prepare, WORKING_DIR};
+use merlit_cli::figures::{prepare, working_dir};
 
 const FOLDER: &str = "2099_Testauthor_synthetic_paper";
 const KEY: &str = "Testauthor_2099";
@@ -81,9 +81,9 @@ struct Env {
     repo: PathBuf,
 }
 
-/// A repo with the synthetic paper; `with_pdf` also fills the PDF store (main 3 pages, SI 1 page).
+/// A repo with the synthetic paper; `with_pdf` also writes the PDFs (main 3 pages, SI 1 page).
 fn env(name: &str, with_pdf: bool) -> Env {
-    let base = std::env::temp_dir().join(format!("literarthur-figures-it-{name}-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("merlit-figures-it-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let repo = base.join("repo");
     let paper = repo.join("papers").join(FOLDER);
@@ -97,20 +97,16 @@ fn env(name: &str, with_pdf: bool) -> Env {
         std::fs::write(paper.join("assets").join(id), small_image()).unwrap();
     }
     if with_pdf {
-        let store = base.join("store");
-        let dir = store.join("papers").join(FOLDER).join("not_to_use");
+        let dir = paper.join("not_to_use");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("synthetic.pdf"), pdf(3)).unwrap();
         std::fs::write(dir.join("synthetic.si.pdf"), pdf(1)).unwrap();
-        let settings = repo.join("env").join(MACHINE);
-        std::fs::create_dir_all(&settings).unwrap();
-        std::fs::write(settings.join("settings.toml"), format!("pdf_store = '{}'\n", store.display().to_string().replace('\\', "/"))).unwrap();
     }
     Env { base, repo }
 }
 
 fn open(e: &Env) -> (ProjectFile, Project) {
-    ProjectFile::open(&e.repo.join(WORKING_DIR).join(format!("{FOLDER}.digiplot"))).unwrap()
+    ProjectFile::open(&working_dir(&e.repo).join(format!("{FOLDER}.digiplot"))).unwrap()
 }
 
 fn figure<'a>(p: &'a Project, slug: &str) -> &'a Figure {
@@ -120,7 +116,7 @@ fn figure<'a>(p: &'a Project, slug: &str) -> &'a Figure {
 #[test]
 fn prepare_builds_one_figure_per_panel_with_crops_and_metadata() {
     let e = env("full", true);
-    let done = prepare(&e.repo, MACHINE, FOLDER, &[]).unwrap();
+    let done = prepare(&e.repo, FOLDER, &[]).unwrap();
     assert_eq!(done.added, ["img-0-a", "img-0-b", "img-1", "si-img-0"]);
     assert!(done.kept.is_empty() && done.warnings.is_empty(), "{:?}", done.warnings);
 
@@ -148,14 +144,14 @@ fn prepare_builds_one_figure_per_panel_with_crops_and_metadata() {
     let m = &si.metadata;
     assert_eq!((m.source, m.page, m.record_type), (Some(Source::Si), Some(1), Some(RecordType::Rate)));
     // the image copies are on disk
-    assert!(e.repo.join(WORKING_DIR).join(format!("{FOLDER}.digiplot")).join("figures").join("img-0-a").join("image.png").is_file());
+    assert!(working_dir(&e.repo).join(format!("{FOLDER}.digiplot")).join("figures").join("img-0-a").join("image.png").is_file());
     let _ = std::fs::remove_dir_all(e.base);
 }
 
 #[test]
-fn without_the_pdf_store_the_ocr_image_is_used_with_a_warning() {
+fn without_the_pdf_the_ocr_image_is_used_with_a_warning() {
     let e = env("fallback", false);
-    let done = prepare(&e.repo, MACHINE, KEY, &["img-1".to_string()]).unwrap();
+    let done = prepare(&e.repo, KEY, &["img-1".to_string()]).unwrap();
     assert_eq!(done.added, ["img-1"]);
     assert_eq!(done.warnings.len(), 1, "{:?}", done.warnings);
     assert!(done.warnings[0].starts_with("img-1.jpeg:") && done.warnings[0].contains("assets/img-1.jpeg"), "{:?}", done.warnings);
@@ -169,14 +165,14 @@ fn without_the_pdf_store_the_ocr_image_is_used_with_a_warning() {
 #[test]
 fn rerun_adds_only_missing_figures_and_keeps_edits() {
     let e = env("rerun", true);
-    prepare(&e.repo, MACHINE, FOLDER, &["img-0".to_string()]).unwrap();
+    prepare(&e.repo, FOLDER, &["img-0".to_string()]).unwrap();
     // the user edits a Figure in digiplot
     let (mut file, mut p) = open(&e);
     p.figure_mut(0).unwrap().metadata.note = Some("read off to 2 %".into());
     p.figure_mut(0).unwrap().metadata.figure = Some("Fig. 1(a)".into());
     file.save_checked(&p).unwrap();
 
-    let done = prepare(&e.repo, MACHINE, FOLDER, &[]).unwrap();
+    let done = prepare(&e.repo, FOLDER, &[]).unwrap();
     assert_eq!(done.kept, ["img-0-a", "img-0-b"]);
     assert_eq!(done.added, ["img-1", "si-img-0"]);
     let (_, p) = open(&e);
@@ -185,7 +181,7 @@ fn rerun_adds_only_missing_figures_and_keeps_edits() {
     assert_eq!(figure(&p, "img-0-a").metadata.figure.as_deref(), Some("Fig. 1(a)"));
 
     // nothing missing: nothing written
-    let done = prepare(&e.repo, MACHINE, FOLDER, &[]).unwrap();
+    let done = prepare(&e.repo, FOLDER, &[]).unwrap();
     assert!(done.added.is_empty() && done.kept.len() == 4);
     let _ = std::fs::remove_dir_all(e.base);
 }
@@ -194,7 +190,7 @@ fn rerun_adds_only_missing_figures_and_keeps_edits() {
 fn the_command_prepares_and_refuses_an_unknown_figure() {
     let e = env("cli", true);
     let run = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_literarthur")).arg("--root").arg(&e.repo).args(["figures", "prepare"]).args(args).env("COMPUTERNAME", MACHINE).output().unwrap()
+        Command::new(env!("CARGO_BIN_EXE_merlit")).arg("--root").arg(&e.repo).args(["figures", "prepare"]).args(args).env("COMPUTERNAME", MACHINE).output().unwrap()
     };
     let o = run(&[KEY, "img-1.jpeg"]);
     let out = String::from_utf8_lossy(&o.stdout);
@@ -206,16 +202,17 @@ fn the_command_prepares_and_refuses_an_unknown_figure() {
 
 #[test]
 fn open_needs_digiplot_exe_then_launches_through_the_seam() {
-    use literarthur_cli::figures::open;
+    use merlit_cli::figures::open;
     let e = env("open", true);
     let none = |_: &std::path::Path, _: &[&std::ffi::OsStr]| -> std::io::Result<()> { panic!("must not launch") };
     // unset: the error names the setting, and nothing is prepared
     let err = open(&e.repo, MACHINE, KEY, &[], &mut { none }).unwrap_err();
     assert!(err.contains("digiplot_exe is not set"), "{err}");
-    assert!(!e.repo.join(WORKING_DIR).exists());
+    assert!(!working_dir(&e.repo).exists());
     // set to a missing file
     let settings = e.repo.join("env").join(MACHINE).join("settings.toml");
-    let base = std::fs::read_to_string(&settings).unwrap();
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    let base = String::new();
     std::fs::write(&settings, format!("{base}digiplot_exe = 'C:/nope/digiplot.exe'\n")).unwrap();
     let err = open(&e.repo, MACHINE, KEY, &[], &mut { none }).unwrap_err();
     assert!(err.contains("digiplot_exe") && err.contains("not a file"), "{err}");
@@ -244,9 +241,9 @@ fn open_needs_digiplot_exe_then_launches_through_the_seam() {
 // its Working project made by `prepare` (the OCR image stands in for the page crop, so no PDF
 // store), and a Figure digitised the way the digiplot window would have saved it.
 
-use literarthur_cli::figures::{import, ImportArgs};
-use literarthur_core::figures as list;
-use literarthur_core::records;
+use merlit_cli::figures::{import, ImportArgs};
+use merlit_core::figures as list;
+use merlit_core::records;
 
 const IMPORT_LIST: &str = r#"schema_version: 1
 figures:
@@ -290,7 +287,7 @@ impl Repo {
     /// The fixture paper with the list above, its two OCR images and the Working project (Figures
     /// `img-0-a`, `img-0-b`, `img-1`, none digitised).
     fn new(name: &str) -> Repo {
-        let root = std::env::temp_dir().join(format!("literarthur-figimport-{name}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("merlit-figimport-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         copy_dir(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().join("tests").join("fixture"), &root);
         let repo = Repo { root };
@@ -298,7 +295,7 @@ impl Repo {
         for id in ["img-0.jpeg", "img-1.jpeg"] {
             std::fs::write(repo.paper().join("assets").join(id), hayro::vello_cpu::Pixmap::new(120, 80).into_png().unwrap()).unwrap();
         }
-        let done = prepare(&repo.root, MACHINE, KEY, &[]).unwrap();
+        let done = prepare(&repo.root, KEY, &[]).unwrap();
         assert_eq!(done.added, ["img-0-a", "img-0-b", "img-1"]);
         repo
     }
@@ -313,7 +310,7 @@ impl Repo {
 
     /// Edit the saved Working project, as the digiplot window does.
     fn work(&self, edit: impl FnOnce(&mut Project)) {
-        let (mut file, mut p) = ProjectFile::open(&self.root.join(WORKING_DIR).join(format!("{FOLDER}.digiplot"))).unwrap();
+        let (mut file, mut p) = ProjectFile::open(&working_dir(&self.root).join(format!("{FOLDER}.digiplot"))).unwrap();
         edit(&mut p);
         file.save_checked(&p).unwrap();
     }
@@ -334,9 +331,9 @@ impl Repo {
         });
     }
 
-    /// `literarthur check --json`: its exit code and the messages of its errors.
+    /// `merlit check --json`: its exit code and the messages of its errors.
     fn check(&self) -> (i32, Vec<String>) {
-        let o = Command::new(env!("CARGO_BIN_EXE_literarthur")).arg("--root").arg(&self.root).args(["check", "--json"]).output().unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_merlit")).arg("--root").arg(&self.root).args(["check", "--json"]).output().unwrap();
         let found: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&o.stdout)));
         (o.status.code().unwrap(), found["errors"].as_array().unwrap().iter().map(|e| e["message"].as_str().unwrap().to_string()).collect())
     }
@@ -369,7 +366,7 @@ fn import_stores_the_files_the_records_and_the_block() {
     let r = Repo::new("stores");
     r.digitise("img-0-a", &POINTS);
     // through the command, as an agent or the Dashboard would call it
-    let o = Command::new(env!("CARGO_BIN_EXE_literarthur"))
+    let o = Command::new(env!("CARGO_BIN_EXE_merlit"))
         .arg("--root")
         .arg(&r.root)
         .args(["figures", "import", KEY, "img-0.jpeg", "--panel", "a", "--note", "read off to 2 %"])
@@ -384,7 +381,7 @@ fn import_stores_the_files_the_records_and_the_block() {
         assert!(dir.join(f).is_file(), "{f}");
     }
     let export = std::fs::read_to_string(dir.join("fig-1-a.json")).unwrap();
-    let read = literarthur_core::digitise::read_points("fig-1-a.json", &export).unwrap();
+    let read = merlit_core::digitise::read_points("fig-1-a.json", &export).unwrap();
     assert_eq!((read.len(), read[0].0.as_str(), read[0].1.len()), (1, "OH", 3));
     assert!(std::fs::read(dir.join("fig-1-a.overlay.png")).unwrap().starts_with(b"\x89PNG"));
     let stored: Figure = serde_json::from_slice(&std::fs::read(dir.join("fig-1-a.figure.json")).unwrap()).unwrap();
@@ -498,7 +495,7 @@ fn a_verified_or_cited_digitisation_is_not_replaced_without_force() {
 
 #[test]
 fn read_list_and_ready_slugs_tell_what_the_dashboard_shows() {
-    use literarthur_cli::figures::{figure_slug, read_list, ready_slugs};
+    use merlit_cli::figures::{figure_slug, read_list, ready_slugs};
     let r = Repo::new("ready");
     assert_eq!(figure_slug("img-0.jpeg", Some("a")), "img-0-a");
     assert_eq!(figure_slug("si-img-3.jpeg", None), "si-img-3");
@@ -518,7 +515,7 @@ fn read_list_and_ready_slugs_tell_what_the_dashboard_shows() {
 
 #[test]
 fn verify_marks_the_block_and_its_records_and_the_check_passes() {
-    use literarthur_cli::figures::verify;
+    use merlit_cli::figures::verify;
     let r = Repo::new("verify");
     r.digitise("img-0-a", &POINTS);
     assert!(verify(&r.root, KEY, "img-0", Some("a")).unwrap_err().contains("no Digitisation to verify"));
@@ -543,7 +540,7 @@ fn verify_marks_the_block_and_its_records_and_the_check_passes() {
     r.work(|p| p.figures.iter_mut().find(|f| f.slug == "img-0-a").unwrap().move_point(0, 1, 60.0, 30.0).unwrap());
     assert!(import(&r.root, &args("img-0", Some("a"))).unwrap_err().contains("is verified"));
     // the command line cannot verify
-    let o = Command::new(env!("CARGO_BIN_EXE_literarthur")).arg("--root").arg(&r.root).args(["figures", "verify", KEY, "img-0"]).output().unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_merlit")).arg("--root").arg(&r.root).args(["figures", "verify", KEY, "img-0"]).output().unwrap();
     assert!(!o.status.success());
 }
 
@@ -602,8 +599,8 @@ fn an_import_the_figure_cannot_make_is_refused_and_writes_nothing() {
     assert!(refused(ImportArgs { x: Some("tumour volume".into()), ..args("img-0", Some("b")) }).contains("one of dose, dose_rate"));
     assert!(nothing());
     // no Working project at all
-    std::fs::remove_dir_all(r.root.join(WORKING_DIR)).unwrap();
-    assert!(refused(args("img-0", Some("a"))).contains("run `literarthur figures prepare"));
+    std::fs::remove_dir_all(working_dir(&r.root)).unwrap();
+    assert!(refused(args("img-0", Some("a"))).contains("run `merlit figures prepare"));
 }
 
 #[test]
@@ -631,8 +628,8 @@ fn prepare_seeds_a_digitised_figure_from_its_stored_files() {
     let image = std::fs::read(r.paper().join("digitised").join("fig-1-a.png")).unwrap();
 
     // a new Working project: the digitised Figure comes back with its Calibration, Points and metadata
-    std::fs::remove_dir_all(r.root.join(WORKING_DIR)).unwrap();
-    let done = prepare(&r.root, MACHINE, KEY, &[]).unwrap();
+    std::fs::remove_dir_all(working_dir(&r.root)).unwrap();
+    let done = prepare(&r.root, KEY, &[]).unwrap();
     assert_eq!((done.added.len(), done.seeded.clone()), (3, vec!["img-0-a".to_string()]));
     assert!(done.report().contains("seeded 1 figure(s) from their earlier Digitisation: img-0-a"));
     let (_, p) = open(&Env { base: r.root.clone(), repo: r.root.clone() });
@@ -640,15 +637,15 @@ fn prepare_seeds_a_digitised_figure_from_its_stored_files() {
     assert!(back.calibration.is_complete());
     assert_eq!((&back.calibration, &back.datasets, &back.metadata), (&was.calibration, &was.datasets, &was.metadata));
     assert_eq!(back.metadata.note.as_deref(), Some("read off to 2 %"));
-    assert_eq!(std::fs::read(r.root.join(WORKING_DIR).join(format!("{FOLDER}.digiplot")).join("figures").join("img-0-a").join("image.png")).unwrap(), image);
+    assert_eq!(std::fs::read(working_dir(&r.root).join(format!("{FOLDER}.digiplot")).join("figures").join("img-0-a").join("image.png")).unwrap(), image);
     // the others are new Figures (no Calibration), with the metadata of their entry
     assert!(!figure(&p, "img-0-b").calibration.is_complete());
     assert_eq!(figure(&p, "img-1").metadata.page, Some(2));
 
     // into an existing Working project too
-    std::fs::remove_dir_all(r.root.join(WORKING_DIR)).unwrap();
-    prepare(&r.root, MACHINE, KEY, &["img-1".to_string()]).unwrap();
-    let done = prepare(&r.root, MACHINE, KEY, &[]).unwrap();
+    std::fs::remove_dir_all(working_dir(&r.root)).unwrap();
+    prepare(&r.root, KEY, &["img-1".to_string()]).unwrap();
+    let done = prepare(&r.root, KEY, &[]).unwrap();
     assert_eq!((done.added, done.seeded), (vec!["img-0-a".to_string(), "img-0-b".to_string()], vec!["img-0-a".to_string()]));
     let (_, p) = open(&Env { base: r.root.clone(), repo: r.root.clone() });
     let back = figure(&p, "img-0-a");
@@ -659,7 +656,7 @@ fn prepare_seeds_a_digitised_figure_from_its_stored_files() {
 #[test]
 fn prepare_reseeds_a_blank_figure_made_before_its_digitisation_and_keeps_any_work() {
     let r = Repo::new("reseed");
-    let working = r.root.join(WORKING_DIR).join(format!("{FOLDER}.digiplot"));
+    let working = working_dir(&r.root).join(format!("{FOLDER}.digiplot"));
     // the Working project as another checkout made it, before the Digitisation was in the list
     let blank = r.root.join("blank.digiplot");
     copy_dir(&working, &blank);
@@ -675,7 +672,7 @@ fn prepare_reseeds_a_blank_figure_made_before_its_digitisation_and_keeps_any_wor
 
     // a blank Figure (no Calibration point, no Point) is replaced by the stored Digitisation
     restore_blank();
-    let done = prepare(&r.root, MACHINE, KEY, &[]).unwrap();
+    let done = prepare(&r.root, KEY, &[]).unwrap();
     assert!(done.added.is_empty(), "{:?}", done.added);
     assert_eq!(done.reseeded, ["img-0-a"]);
     assert!(done.report().contains("reseeded 1 blank figure(s) from their earlier Digitisation: img-0-a"), "{}", done.report());
@@ -686,13 +683,13 @@ fn prepare_reseeds_a_blank_figure_made_before_its_digitisation_and_keeps_any_wor
     assert_eq!(std::fs::read(working.join("figures").join("img-0-a").join(&back.image_file)).unwrap(), image);
     assert_eq!(p.figures.iter().map(|f| f.slug.as_str()).collect::<Vec<_>>(), ["img-0-a", "img-0-b", "img-1"]);
     // a second run has nothing left to do
-    let again = prepare(&r.root, MACHINE, KEY, &[]).unwrap();
+    let again = prepare(&r.root, KEY, &[]).unwrap();
     assert!(again.reseeded.is_empty() && again.added.is_empty());
 
     // a Figure with any work on it (here a Calibration alone) is never replaced
     restore_blank();
     r.work(|p| calibrate(p.figures.iter_mut().find(|f| f.slug == "img-0-a").unwrap()));
-    let done = prepare(&r.root, MACHINE, KEY, &[]).unwrap();
+    let done = prepare(&r.root, KEY, &[]).unwrap();
     assert!(done.reseeded.is_empty());
     assert!(figure(&open(&Env { base: r.root.clone(), repo: r.root.clone() }).1, "img-0-a").datasets.is_empty());
 }
@@ -709,7 +706,7 @@ const TAG_OCR: &str = r##"{"pages": [
 
 /// A copy of the fixture with the OCR images above (no figures.yaml) and the SI image `si-img-0.jpeg`.
 fn tagging(name: &str) -> Repo {
-    let root = std::env::temp_dir().join(format!("literarthur-figtag-{name}-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("merlit-figtag-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     copy_dir(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().join("tests").join("fixture"), &root);
     let repo = Repo { root };
@@ -722,9 +719,9 @@ fn tagging(name: &str) -> Repo {
 }
 
 impl Repo {
-    /// `literarthur figures <args>`: success, stdout and stderr.
+    /// `merlit figures <args>`: success, stdout and stderr.
     fn figures(&self, args: &[&str]) -> (bool, String) {
-        let o = Command::new(env!("CARGO_BIN_EXE_literarthur")).arg("--root").arg(&self.root).arg("figures").args(args).output().unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_merlit")).arg("--root").arg(&self.root).arg("figures").args(args).output().unwrap();
         (o.status.success(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
     }
 }
@@ -800,4 +797,42 @@ fn screened_alone_works_with_no_figure_and_bad_tags_are_refused() {
         assert!(!ok, "{args:?}: {out}");
         assert_eq!(r.text("figures.yaml"), before, "{args:?}");
     }
+}
+
+// A batch's Staging copy leaves the PDFs and OCR responses out: `figures prepare` run there
+// (MERLIT_SOURCE_DATA names the Data root it was made from) reads them from the source.
+#[test]
+fn prepare_in_a_staging_copy_reads_the_pdf_and_ocr_response_from_the_source_data_root() {
+    let e = env("source", true);
+    let copy = e.base.join("copy");
+    let (src, dst) = (e.repo.join("papers").join(FOLDER), copy.join("papers").join(FOLDER));
+    for name in ["card.md", "figures.yaml"] {
+        std::fs::create_dir_all(&dst).unwrap();
+        std::fs::copy(src.join(name), dst.join(name)).unwrap();
+    }
+    std::fs::create_dir_all(dst.join("assets")).unwrap();
+    for id in ["img-0.jpeg", "img-1.jpeg", "si-img-0.jpeg"] {
+        std::fs::copy(src.join("assets").join(id), dst.join("assets").join(id)).unwrap();
+    }
+    std::fs::write(copy.join("tags.toml"), "[tags]\n").unwrap();
+    let run = |source: bool| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_merlit"));
+        cmd.arg("--root").arg(&copy).args(["figures", "prepare", KEY, "img-1.jpeg"]).env("COMPUTERNAME", MACHINE).env_remove("MERLIT_SOURCE_DATA");
+        if source {
+            cmd.env("MERLIT_SOURCE_DATA", &e.repo);
+        }
+        cmd.output().unwrap()
+    };
+    // alone, the copy has no PDF: the figure falls back to the low-resolution OCR image
+    let o = run(false);
+    let said = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    assert!(o.status.success() && said.contains("no PDF for Testauthor_2099") && said.contains("low resolution"), "{said}");
+    let _ = std::fs::remove_dir_all(working_dir(&copy));
+    let o = run(true);
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(!String::from_utf8_lossy(&o.stderr).contains("no PDF for"), "the source's PDF is found: {}", String::from_utf8_lossy(&o.stderr));
+    assert!(o.status.success() && out.contains("added 1 figure(s): img-1"), "{out}{}", String::from_utf8_lossy(&o.stderr));
+    // read only: nothing of the PDF or the OCR response was written into the copy
+    assert!(!dst.join("not_to_use").exists() && !dst.join("assets").join("ocr.json").exists());
+    let _ = std::fs::remove_dir_all(&e.base);
 }

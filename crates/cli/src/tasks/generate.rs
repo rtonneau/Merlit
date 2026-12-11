@@ -1,8 +1,8 @@
-//! `literarthur tasks generate|backfill`: queued tasks (and open issues) made from the base itself.
+//! `merlit tasks generate|backfill`: queued tasks (and open issues) made from the base itself.
 //!
 //! `generate` makes one task per `decided` issue (a `primary: <tag>` or `rename: <folder>` line, or
 //! free text in its `## Decision` section), one ingestion task per loose PDF of papers/, and, from
-//! the `literarthur check` failures, one fix task per paper whose failures are all mechanical (an
+//! the `merlit check` failures, one fix task per paper whose failures are all mechanical (an
 //! open issue for every other failure). `--issues` limits it to the decided issues, `--issue FILE`
 //! to one. `backfill SOURCE [--paper KEY]...` makes one records task per paper a synthesis question
 //! needs that has no records.yaml. Both skip what exists (a task of that name, whatever its status,
@@ -12,11 +12,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use literarthur_core::frontmatter::{self, py_get, Value};
-use literarthur_core::issues::issue_task_name;
-use literarthur_core::pytext::{repr_str, split};
-use literarthur_core::tasks::{
-    self as core, check_paper_done, generated_text, Generated, ISSUES_DIR, MECHANICAL, NEW_DONE, PAPERS_DIR, SKIPPED_KINDS, SYNTHESIS_DIR, TASKS_DIR,
+use merlit_core::frontmatter::{self, py_get, Value};
+use merlit_core::issues::issue_task_name;
+use merlit_core::pytext::{repr_str, split};
+use merlit_core::tasks::{
+    self as core, check_paper_done, generated_text, Generated, ISSUES_DIR, MECHANICAL, PAPERS_DIR, SKIPPED_KINDS, SYNTHESIS_DIR, TASKS_DIR,
 };
 
 use super::{load_tasks, md_files, os_error, read_text, stem, Fault, Hooks, Refusal};
@@ -174,7 +174,7 @@ fn issue_task(root: &Path, known: &mut Known, path: &Path) -> Result<Option<Gene
         Err(e) => return Ok(Some(unsafe_folder_issue(root, known, &format!("{ISSUES_DIR}/{file_name}"), &e))),
     };
     if verb == "primary" {
-        let known_tags = match literarthur_core::check::load_tag_table(&crate::source::DiskSource::new(root), &crate::check::paths_of(root)) {
+        let known_tags = match merlit_core::check::load_tag_table(&crate::source::DiskSource::new(root), &crate::check::paths_of(root)) {
             Ok(t) => t,
             Err(e) => return Ok(Some(Generated::skipped(name, e))),
         };
@@ -221,13 +221,15 @@ fn pdf_task(root: &Path, known: &mut Known, pdf: &Path) -> Result<Generated, Fau
     if pages < 1 {
         return Ok(Generated::skipped(name, format!("cannot count the pages of {file_name}")));
     }
-    let relpath = core::pdf_relpath(&file_name);
+    // a loose PDF is copied into the Staging copy like any file of the Data root: the agent reads it there
+    let relpath = format!("{PAPERS_DIR}/{file_name}");
     let paper = core::ingest_paper(pdf_stem);
     // the new folder's name is known only after the OCR
     let allowed = [format!("{PAPERS_DIR}/**")];
     let web = ["api.crossref.org".to_string(), "doi.org".to_string()];
-    let fields = Fields { paper: &paper, allowed: &allowed, done: &[NEW_DONE.to_string()], ocr_pages: pages as u64, web: &web };
-    make_task(root, known, &name, &fields, &core::ingestion_body(&file_name, &relpath))
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let fields = Fields { paper: &paper, allowed: &allowed, done: &[core::new_done(&today)], ocr_pages: pages as u64, web: &web };
+    make_task(root, known, &name, &fields, &core::ingestion_body(&file_name, &relpath, &today))
 }
 
 /// The loose PDFs of papers/, sorted.
@@ -255,7 +257,7 @@ type Kinds = BTreeMap<String, Vec<String>>;
 /// A paper whose failures are all mechanical gets one fix task. A paper with any other failure gets
 /// issues instead, for all its failures: a fix task could not make its own `done` check pass.
 fn from_check(root: &Path, known: &mut Known, hooks: &mut dyn Hooks, err: &mut dyn Write) -> Result<Vec<Generated>, Fault> {
-    let errors = match hooks.check_errors(root) {
+    let errors = match hooks.check_errors(root, None) {
         Ok(e) => e,
         Err(Fault::Interrupted) => return Err(Fault::Interrupted),
         Err(e) => {
@@ -315,10 +317,10 @@ fn from_check(root: &Path, known: &mut Known, hooks: &mut dyn Hooks, err: &mut d
 /// The tag list sorted by name, with descriptions; empty when tags.toml does not load.
 fn tag_table(root: &Path) -> Vec<(String, String)> {
     let src = crate::source::DiskSource::new(root);
-    if literarthur_core::check::load_tag_table(&src, &crate::check::paths_of(root)).is_err() {
+    if merlit_core::check::load_tag_table(&src, &crate::check::paths_of(root)).is_err() {
         return Vec::new();
     }
-    let mut tags = literarthur_core::tags::load(&src);
+    let mut tags = merlit_core::tags::load(&src);
     tags.sort();
     tags
 }
@@ -340,7 +342,7 @@ fn issue_file(root: &Path, value: &str) -> Result<PathBuf, Refusal> {
     Err(Refusal::User(format!("no issue {} in {ISSUES_DIR}/", repr_str(value))))
 }
 
-/// `literarthur tasks generate`: create the queued tasks (and open issues) the base calls for.
+/// `merlit tasks generate`: create the queued tasks (and open issues) the base calls for.
 /// `issues_only`: from the decided issues alone; `issue`: from that one issue file.
 pub fn generate(root: &Path, issues_only: bool, issue: Option<&str>, hooks: &mut dyn Hooks, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8, Refusal> {
     let mut known = Known { tasks: load_tasks(root).into_iter().map(|(t, _)| t.name).collect(), titles: issue_titles(root)? };
@@ -415,7 +417,7 @@ fn wanted_cards(root: &Path, papers: &[String], out: &mut dyn Write) -> Result<V
     Ok(picked)
 }
 
-/// `literarthur figures tasks --tag`: one queued task per paper (`papers` names them, else all) whose
+/// `merlit figures tasks --tag`: one queued task per paper (`papers` names them, else all) whose
 /// figures.yaml has no `screened` date. Never overwrites a task file.
 pub fn figures_tag(root: &Path, papers: &[String], out: &mut dyn Write) -> Result<(), Fault> {
     let mut known = Known { tasks: load_tasks(root).into_iter().map(|(t, _)| t.name).collect(), titles: issue_titles(root)? };
@@ -433,7 +435,7 @@ pub fn figures_tag(root: &Path, papers: &[String], out: &mut dyn Write) -> Resul
             continue;
         }
         let allowed = core::figures_tag_allowed(&folder);
-        let done = ["literarthur check".to_string()];
+        let done = ["merlit check".to_string()];
         let body = core::figures_tag_body(&folder, &key);
         results.push(make_task(root, &mut known, &name, &Fields { paper: &folder, allowed: &allowed, done: &done, ocr_pages: 0, web: &[] }, &body)?);
     }
@@ -441,7 +443,7 @@ pub fn figures_tag(root: &Path, papers: &[String], out: &mut dyn Write) -> Resul
     Ok(())
 }
 
-/// `literarthur figures tasks --digitise`: one queued task per paper (`papers` names them, else all)
+/// `merlit figures tasks --digitise`: one queued task per paper (`papers` names them, else all)
 /// whose figures.yaml has tagged figures or panels with no Digitisation. Never overwrites a task file.
 pub fn figures_digitise(root: &Path, papers: &[String], out: &mut dyn Write) -> Result<(), Fault> {
     let mut known = Known { tasks: load_tasks(root).into_iter().map(|(t, _)| t.name).collect(), titles: issue_titles(root)? };
@@ -452,14 +454,14 @@ pub fn figures_digitise(root: &Path, papers: &[String], out: &mut dyn Write) -> 
             continue; // not tagged: nothing to digitise
         };
         let name = core::figures_digitise_task_name(&folder);
-        let list = match literarthur_core::figures::load(&text, Some(&key)) {
+        let list = match merlit_core::figures::load(&text, Some(&key)) {
             Ok(list) => list,
             Err(errors) => {
                 results.push(Generated::skipped(name, format!("{PAPERS_DIR}/{folder}/figures.yaml is invalid ({})", errors.join("; "))));
                 continue;
             }
         };
-        let todo: Vec<_> = literarthur_core::figures::undigitised(&list)
+        let todo: Vec<_> = merlit_core::figures::undigitised(&list)
             .into_iter()
             .map(|(f, panel)| (f.id.clone(), panel.map(String::from), f.name.clone(), f.page, f.kind.clone(), f.hint.clone()))
             .collect();
@@ -471,7 +473,7 @@ pub fn figures_digitise(root: &Path, papers: &[String], out: &mut dyn Write) -> 
             continue;
         }
         let allowed = core::figures_digitise_allowed(&folder);
-        let done = ["literarthur check".to_string()];
+        let done = ["merlit check".to_string()];
         let body = core::figures_digitise_body(&folder, &key, &name, &todo);
         results.push(make_task(root, &mut known, &name, &Fields { paper: &folder, allowed: &allowed, done: &done, ocr_pages: 0, web: &[] }, &body)?);
     }
@@ -479,7 +481,7 @@ pub fn figures_digitise(root: &Path, papers: &[String], out: &mut dyn Write) -> 
     Ok(())
 }
 
-/// `literarthur tasks backfill`: one queued task per paper a synthesis question needs that has no
+/// `merlit tasks backfill`: one queued task per paper a synthesis question needs that has no
 /// records.yaml. `source` is a synthesis page (its question, and the papers it cites plus `papers`)
 /// or the question itself (then `papers` names the papers). Exit code 2 on a bad call.
 pub fn backfill(root: &Path, source: &str, papers: &[String], out: &mut dyn Write) -> Result<u8, Fault> {

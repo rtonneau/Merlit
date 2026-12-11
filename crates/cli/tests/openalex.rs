@@ -1,4 +1,4 @@
-//! `literarthur openalex test`, ported from tests/test_openalex.py (same test names without
+//! `merlit openalex test`, ported from tests/test_openalex.py (same test names without
 //! `test_`): a queued fake transport (never the network or the real keyring), and the debug binary
 //! against a local mock server (`the_binary_asks_the_mock_server`).
 
@@ -8,9 +8,9 @@ use std::collections::HashMap;
 use std::process::Command;
 use std::sync::Arc;
 
-use literarthur_cli::apikeys::{spec, FileVault, Keys, Vault};
-use literarthur_cli::openalex::{self, API_ROOT};
-use literarthur_cli::pyjson::Value;
+use merlit_cli::apikeys::{spec, FileVault, Keys, Vault};
+use merlit_cli::openalex::{self, API_ROOT};
+use merlit_cli::pyjson::Value;
 use mock_http::{canned, ok, serve, status, Queue};
 
 const KEY: &str = "s3cret-OA-key";
@@ -90,7 +90,7 @@ fn other_failures_are_failed_with_the_key_redacted() {
 }
 
 fn keys(env: &[(&str, &str)], keyring: Option<&str>) -> Keys {
-    let dir = std::env::temp_dir().join(format!("literarthur-openalex-keys-{}-{}", std::process::id(), keyring.unwrap_or("none")));
+    let dir = std::env::temp_dir().join(format!("merlit-openalex-keys-{}-{}", std::process::id(), keyring.unwrap_or("none")));
     let _ = std::fs::remove_dir_all(&dir);
     let vault = FileVault::new(dir.join("k.json"));
     if let Some(k) = keyring {
@@ -117,14 +117,14 @@ fn the_cli_prints_json_and_exits_0_or_text_and_exits_by_ok() {
 #[cfg(debug_assertions)]
 #[test]
 fn the_binary_asks_the_mock_server() {
-    let dir = std::env::temp_dir().join(format!("literarthur-openalex-bin-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("merlit-openalex-bin-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let server = serve(vec![canned(200, &[], RATE)]);
-    let out = Command::new(env!("CARGO_BIN_EXE_literarthur"))
+    let out = Command::new(env!("CARGO_BIN_EXE_merlit"))
         .args(["openalex", "test"])
-        .env("LITERARTHUR_TEST_KEYRING", dir.join("k.json"))
-        .env("LITERARTHUR_OPENALEX_API", &server.root)
+        .env("MERLIT_TEST_KEYRING", dir.join("k.json"))
+        .env("MERLIT_OPENALEX_API", &server.root)
         .env("OPENALEX_API_KEY", KEY)
         .output()
         .unwrap();
@@ -135,5 +135,5 @@ fn the_binary_asks_the_mock_server() {
     );
     let got = server.received.lock().unwrap()[0].clone();
     assert_eq!(got.line, format!("GET /rate-limit?api_key={KEY} HTTP/1.1"));
-    assert_eq!(got.header("user-agent"), Some("literarthur/0.1"));
+    assert_eq!(got.header("user-agent"), Some("merlit/0.1"));
 }

@@ -63,7 +63,6 @@ interface Reply {
 
 interface TabOptions {
   focused?: boolean;
-  readOnly?: boolean;
   reply?: (url: string) => Reply;
   onCommand?: StartLinkOptions['onCommand'];
   onWrites?: StartLinkOptions['onWrites'];
@@ -72,7 +71,7 @@ interface TabOptions {
 }
 
 /** A tab: its fake browser, the channels it opened, the requests it sent and its states. */
-function tab({ focused = false, readOnly = false, reply = () => ({ status: 204, body: null }), onCommand, onWrites, onConfirm, onConfirmEnded }: TabOptions = {}) {
+function tab({ focused = false, reply = () => ({ status: 204, body: null }), onCommand, onWrites, onConfirm, onConfirmEnded }: TabOptions = {}) {
   const channels: FakeChannel[] = [];
   const window = target({});
   const t = {
@@ -127,7 +126,6 @@ function tab({ focused = false, readOnly = false, reply = () => ({ status: 204, 
     },
   };
   t.link = startLink({
-    readOnly,
     EventSource: FakeEventSource as unknown as StartLinkOptions['EventSource'] & object,
     fetch: (url: string, options: RequestInit = {}) => {
       t.requests.push({ url, method: options.method, headers: options.headers ?? {}, body: options.body as string | undefined });
@@ -186,18 +184,6 @@ function releasedTab(server: FakeServer, options: TabOptions = {}) {
     },
   });
 }
-
-test('a read-only (Mobile) page opens no channel and sends nothing', async () => {
-  const t = tab({ readOnly: true, focused: true });
-  assert.equal(t.channels.length, 0);
-  t.focus();
-  await t.link.pause();
-  await t.link.resume();
-  t.link.stop();
-  assert.equal(t.channels.length, 0);
-  empty(t.requests);
-  empty(t.states);
-});
 
 test('the tab opens a channel, takes its id and reports focus with it', async () => {
   const t = tab();
@@ -887,13 +873,4 @@ test('a refused answer rejects with the reason and the status', async () => {
   const t = confirming({ reply: () => ({ status: 409, body: { error: 'this Confirm request has ended: expired' } }) });
   t.last().send('confirm', asked('c-1'));
   await assert.rejects(t.link.accept(t.shown[0]), (e: LinkError) => e.status === 409 && /ended: expired/.test(e.message));
-});
-
-test('the Mobile Dashboard shows and answers no Confirm request', async () => {
-  const t = tab({ readOnly: true, onConfirm: () => assert.fail('shown') });
-  await assert.rejects(t.link.accept(asked('c-1')));
-  await assert.rejects(t.link.reject(asked('c-1')));
-  await assert.rejects(t.link.read('c-1'));
-  empty(t.requests);
-  assert.equal(t.channels.length, 0);
 });

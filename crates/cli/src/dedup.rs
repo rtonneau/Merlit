@@ -1,13 +1,13 @@
-//! `literarthur dedup records|match-text|match-identity|stored-copies`: the duplicate checks of the
-//! base (rules: `literarthur_core::dedup`), as JSON for outside callers; `literarthur ingest scan` and
-//! `literarthur ocr` call the same functions in-process. Every answer is one JSON line.
+//! `merlit dedup records|match-text|match-identity|stored-copies`: the duplicate checks of the
+//! base (rules: `merlit_core::dedup`), as JSON for outside callers; `merlit ingest scan` and
+//! `merlit ocr` call the same functions in-process. Every answer is one JSON line.
 //!
 //! - `records [--papers DIR]`: the cards of the base as `[{key, folder, title, doi}]`.
 //! - `match-text`: standard input `{"pages": [...], "records": [...]}` (the text of a PDF's first
 //!   pages, page 1 first); answers `{"first_doi", "hits"}`.
 //! - `match-identity`: standard input `{"doi", "titles": [...], "records": [...]}`; answers `{"hits"}`.
-//! - `stored-copies --store DIR PDF...`: `{pdf: paper folder}` for the PDFs with a byte-identical
-//!   file in the PDF store (only stored files of the same size are read).
+//! - `stored-copies PDF...`: `{pdf: paper folder}` for the PDFs with a byte-identical file in the
+//!   `papers/<folder>/not_to_use/` of the Data root (only stored files of the same size are read).
 //!
 //! A hit is a record plus `reason` and `description` (the line the scan prints). The text layer of a
 //! PDF is read by `crate::pdftext` (the core has no PDF reader).
@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use literarthur_core::dedup::{self, Record};
+use merlit_core::dedup::{self, Record};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
@@ -120,16 +120,16 @@ pub(crate) fn io_message(e: &std::io::Error) -> String {
     text.split(" (os error").next().unwrap_or(&text).trim_end_matches('.').to_string()
 }
 
-/// `{pdf: paper folder}` for the PDFs with a byte-identical file in the PDF store. Only stored
-/// files of the same size are read, so OneDrive downloads no other file.
-pub fn stored_copies(pdfs: &[PathBuf], store: &Path) -> Result<Value, String> {
+/// `{pdf: paper folder}` for the PDFs with a byte-identical file in a paper's `not_to_use/` under
+/// `root`. Only stored files of the same size are read.
+pub fn stored_copies(pdfs: &[PathBuf], root: &Path) -> Result<Value, String> {
     let mut sizes: HashMap<u64, Vec<&PathBuf>> = HashMap::new();
     for pdf in pdfs {
         let size = std::fs::metadata(pdf).map_err(|e| io_message(&e))?.len();
         sizes.entry(size).or_default().push(pdf);
     }
     let mut kept: Vec<PathBuf> = Vec::new();
-    if let Ok(papers) = std::fs::read_dir(store.join(PAPERS_DIR)) {
+    if let Ok(papers) = std::fs::read_dir(root.join(PAPERS_DIR)) {
         for folder in papers.filter_map(|e| e.ok()).map(|e| e.path().join("not_to_use")) {
             let Ok(files) = std::fs::read_dir(&folder) else { continue };
             kept.extend(files.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| {

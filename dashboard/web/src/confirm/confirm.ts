@@ -12,7 +12,7 @@
 // - one accept per request; only an answer that never reached the server allows another.
 // Escape does nothing. A rejection runs nothing, so it needs only the armed button.
 
-import type { BatchStarted, Confirm, IngestStarted, Published } from '../generated/api.js';
+import type { BatchStarted, Confirm, IngestStarted } from '../generated/api.js';
 
 /** How long after the panel appears (or the window comes back) its buttons take a click. */
 export const ARM_MS = 1500;
@@ -110,8 +110,6 @@ const merging = (request: ConfirmRequest): boolean =>
 /** The panel's title for a request. */
 export function title(request: ConfirmRequest): string {
   switch (request.action) {
-    case 'publish':
-      return 'Publish';
     case 'ingest':
       return 'Start an Ingest run';
     case 'batch':
@@ -134,8 +132,6 @@ export function title(request: ConfirmRequest): string {
 /** The label of the accept button: what it does. */
 export function acceptLabel(request: ConfirmRequest): string {
   switch (request.action) {
-    case 'publish':
-      return 'Publish';
     case 'ingest':
       return 'Start the Ingest run';
     case 'batch':
@@ -161,10 +157,6 @@ const plural = (n: number, one: string): string => `${String(n)} ${one}${n === 1
 export function doneText(request: ConfirmRequest): string {
   const r: Done | undefined = request.result ?? undefined;
   switch (request.action) {
-    case 'publish': {
-      const p = r as Published | undefined;
-      return `Published ${p?.subject ? `${String(p.commit)}: ${p.subject}` : 'the local commits'} (${plural(p?.pushed ?? 0, 'commit')} pushed).`;
-    }
     case 'ingest':
       return `The Ingest run started; its status is in ${String((r as IngestStarted | undefined)?.status)}.`;
     case 'batch': {

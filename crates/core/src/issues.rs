@@ -26,7 +26,7 @@ pub struct Issue {
     pub paper: String,
     /// The `task:` frontmatter line: the task that raised the issue.
     pub raised_by: Option<String>,
-    /// The task `literarthur tasks generate` made for this issue (by its name), when its file exists.
+    /// The task `merlit tasks generate` made for this issue (by its name), when its file exists.
     /// Filled by `list` and `get`; `parse_issue` leaves it None.
     pub task: Option<IssueTask>,
     /// `error` (the default when the field is absent) or `warning`.
@@ -210,7 +210,7 @@ pub fn issue_file(src: &dyn FileSource, id: &str) -> Option<String> {
 
 // ---- The task made for an issue ---------------------------------------------
 
-/// The slug of an issue title (what `literarthur issue file` names the file by, and the former Python `slugify`): lower case, runs of anything but `a-z0-9`
+/// The slug of an issue title (what `merlit issue file` names the file by, and the former Python `slugify`): lower case, runs of anything but `a-z0-9`
 /// become one `-`, cut to 60 characters, no `-` at either end; `issue` when nothing is left.
 pub fn slugify(title: &str) -> String {
     let mut slug = String::new();
@@ -265,12 +265,12 @@ pub(crate) fn sha1_hex(data: &[u8]) -> String {
     h.iter().map(|x| format!("{x:08x}")).collect()
 }
 
-/// `short_hash(name)` of `literarthur tasks` (formerly tools/base/tasks.py) for one part: the first 6 hex digits of its SHA-1.
+/// `short_hash(name)` of `merlit tasks` (formerly tools/base/tasks.py) for one part: the first 6 hex digits of its SHA-1.
 pub(crate) fn short_hash(name: &str) -> String {
     sha1_hex(name.as_bytes())[..6].to_string()
 }
 
-/// The name `literarthur tasks generate` gives the task of an issue (`issue_task_name`):
+/// The name `merlit tasks generate` gives the task of an issue (`issue_task_name`):
 /// `issue-<slugify(stem)>-<short_hash(file name)>`; `id` is the file name without `.md`.
 pub fn issue_task_name(id: &str) -> String {
     format!("issue-{}-{}", slugify(id), short_hash(&format!("{id}.md")))
