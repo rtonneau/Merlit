@@ -45,18 +45,18 @@ struct Args {
     /// Port to listen on (127.0.0.1 only).
     #[arg(long, default_value_t = 7878)]
     port: u16,
-    /// Repository root (default: current directory).
-    #[arg(long)]
-    root: Option<PathBuf>,
-    /// Command Start runs from the repository root, split on white space; `--ocr-cap N --date D`
+    /// The Data root (default: LITERARTHUR_DATA, else data_root of the User config).
+    #[arg(long, alias = "root")]
+    data: Option<PathBuf>,
+    /// Command Start runs from the Data root, split on white space; `--ocr-cap N --date D`
     /// is appended. Default: the CLI's launcher.
     #[arg(long, default_value = "literarthur tasks run")]
     launcher: String,
-    /// Command "Add papers" runs from the repository root, split on white space; `run <status>
+    /// Command "Add papers" runs from the Data root, split on white space; `run <status>
     /// --budget B` is appended. Default: the CLI's ingest launcher (`literarthur ingest`).
     #[arg(long, default_value = "literarthur ingest")]
     ingest_launcher: String,
-    /// Command "Make task" and "Tasks from decided issues" run from the repository root, split on
+    /// Command "Make task" and "Tasks from decided issues" run from the Data root, split on
     /// white space; `--issue issues/<id>.md` or `--issues` is appended. Default: the CLI's generator.
     #[arg(long, default_value = "literarthur tasks generate")]
     generator: String,
@@ -1259,6 +1259,9 @@ async fn get_settings(State(st): State<AppState>) -> Response {
 
 fn settings_view(st: &AppState, s: &settings::Settings) -> dto::SettingsView {
     dto::SettingsView {
+        config_data_root: literarthur_cli::dataroot::config_data_root().ok().flatten().map(|p| p.display().to_string()),
+        config_file: literarthur_cli::dataroot::config_path().map(|p| p.display().to_string()).unwrap_or_default(),
+        data_root: st.root.display().to_string(),
         default_pdfcraft: settings::DEFAULT_PDFCRAFT.into(),
         error: None,
         file: format!("{}/{}/{}", settings::ENV_DIR, st.machine, settings::FILE_NAME),
@@ -1289,6 +1292,33 @@ async fn save_settings(State(st): State<AppState>, Json(body): Json<settings::Se
         .and_then(|_| settings::load(&st.root, &st.machine))
     {
         Ok(s) => dto::sorted(&settings_view(&st, &s)).into_response(),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct DataRootBody {
+    path: String,
+}
+
+/// Name the Data root in the User config, as `literarthur settings set-data` does; refused (422) when
+/// it is not a folder. It applies when the Dashboard restarts (this server keeps its own root).
+async fn save_data_root(State(st): State<AppState>, Json(body): Json<DataRootBody>) -> Response {
+    let path = PathBuf::from(body.path.trim());
+    let settings_now = || settings::load(&st.root, &st.machine).map(|s| settings_view(&st, &s));
+    if !path.is_dir() {
+        let mut v = match settings_now() {
+            Ok(v) => v,
+            Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e),
+        };
+        let msg = format!("{} is not a folder", path.display());
+        v.problems.insert("data_root".into(), msg.clone());
+        v.error = Some(msg);
+        return (StatusCode::UNPROCESSABLE_ENTITY, dto::sorted(&v)).into_response();
+    }
+    let _guard = st.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+    match literarthur_cli::dataroot::set_data_root(&path).and_then(|_| settings_now()) {
+        Ok(v) => dto::sorted(&v).into_response(),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
 }
@@ -1476,6 +1506,7 @@ fn router(
         .route("/api/ingest/status", get(ingest_status))
         .route("/api/pdf/{folder}", get(get_pdf))
         .route("/api/settings", get(get_settings).put(save_settings))
+        .route("/api/settings/data-root", put(save_data_root))
         .route("/api/keys", get(list_keys))
         .route("/api/keys/{name}", put(set_key).delete(clear_key))
         .route("/api/crossref", get(crossref_status))
@@ -1514,9 +1545,10 @@ pub fn strip_verbatim(path: &Path) -> PathBuf {
 #[tokio::main]
 async fn main() {
     let args = Args::parse();
-    let root = args
-        .root
-        .unwrap_or_else(|| std::env::current_dir().expect("current dir"));
+    let root = literarthur_cli::dataroot::resolve(args.data.as_deref()).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(2);
+    });
     let root = canonicalize(&root).unwrap_or(root);
     // Loopback only: no option for another host.
     let addr = SocketAddr::from(([127, 0, 0, 1], args.port));
@@ -1525,7 +1557,7 @@ async fn main() {
         std::process::exit(1);
     });
     println!(
-        "LiterArthur dashboard on http://{addr} (root {})",
+        "LiterArthur dashboard on http://{addr} (Data root {})",
         root.display()
     );
     // Index the base, then keep the index current while the server runs.
@@ -1557,6 +1589,7 @@ async fn main() {
 
 #[cfg(test)]
 mod tests {
+    use literarthur_cli::ingest::{state_dir as dash_dir, state_file as dash_file};
     use super::*;
     use axum::{body::Body, http::Request};
     use http_body_util::BodyExt;
@@ -1782,6 +1815,41 @@ mod tests {
         assert_eq!(s.default_ocr_cap, Some(3));
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&store);
+    }
+
+    #[tokio::test]
+    async fn the_settings_view_shows_the_data_root_and_can_change_it() {
+        let root = fixture("api-data-root");
+        let next = tmp("api-data-root-next");
+        // the User config of this test is its own, not the shared one (this is the only test that reads or writes it)
+        std::env::set_var(literarthur_cli::dataroot::CONFIG_DIR_ENV, tmp("api-data-root-config"));
+        let r = || app_with(root.clone(), None);
+        let put = |p: &str| {
+            Request::put("/api/settings/data-root")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "path": p }).to_string()))
+                .unwrap()
+        };
+        let (st, body, _) = call(r(), Request::get("/api/settings").body(Body::empty()).unwrap()).await;
+        assert_eq!(st, StatusCode::OK);
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["data_root"], root.display().to_string());
+        assert!(v["config_file"].as_str().unwrap().ends_with("config.toml"));
+        // not a folder: refused, the User config unchanged
+        let before = literarthur_cli::dataroot::config_data_root().unwrap();
+        let missing = next.join("nope");
+        let (st, body, _) = call(r(), put(&missing.display().to_string())).await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{}", String::from_utf8_lossy(&body));
+        assert_eq!(literarthur_cli::dataroot::config_data_root().unwrap(), before);
+        // a folder: written to the User config, shown back; this server keeps its root
+        let (st, body, _) = call(r(), put(&next.display().to_string())).await;
+        assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["config_data_root"], next.display().to_string());
+        assert_eq!(v["data_root"], root.display().to_string());
+        assert_eq!(literarthur_cli::dataroot::config_data_root().unwrap(), Some(next.clone()));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&next);
     }
 
     #[tokio::test]
@@ -2152,8 +2220,8 @@ tags: [flash]
     #[tokio::test]
     async fn card_meta_save_is_refused_while_an_ingest_run_is_live() {
         let root = meta_fixture("meta-lock");
-        std::fs::create_dir_all(root.join(".scratch/dashboard")).unwrap();
-        std::fs::write(root.join(".scratch/dashboard/ingest.lock"), "").unwrap();
+        std::fs::create_dir_all(dash_dir(&root)).unwrap();
+        std::fs::write(dash_file(&root, "ingest.lock"), "").unwrap();
         let (st, _, _) = call(app(root.clone()), put_meta(json!({ "tags": ["flash"] }))).await;
         assert_eq!(st, StatusCode::CONFLICT);
         let _ = std::fs::remove_dir_all(&root);
@@ -2395,8 +2463,8 @@ flash = \"only\"
     #[tokio::test]
     async fn tag_edits_are_refused_while_an_ingest_run_is_live() {
         let root = tags_fixture("tags-lock");
-        std::fs::create_dir_all(root.join(".scratch/dashboard")).unwrap();
-        std::fs::write(root.join(".scratch/dashboard/ingest.lock"), "").unwrap();
+        std::fs::create_dir_all(dash_dir(&root)).unwrap();
+        std::fs::write(dash_file(&root, "ingest.lock"), "").unwrap();
         let before = read(&root, "tags.toml");
         let (st, _, _) = call(app(root.clone()), tag_req("DELETE", "/api/tags/flash", None)).await;
         assert_eq!(st, StatusCode::CONFLICT);
@@ -2802,15 +2870,15 @@ flash = \"only\"
     async fn author_edits_are_refused_while_an_ingest_run_is_live_or_authors_toml_is_malformed() {
         let root = authors_fixture("authors-lock");
         std::fs::write(root.join("authors.toml"), "[\"Third A.\"]\nemail = \"t@x.org\"\n").unwrap();
-        std::fs::create_dir_all(root.join(".scratch/dashboard")).unwrap();
-        std::fs::write(root.join(".scratch/dashboard/ingest.lock"), "").unwrap();
+        std::fs::create_dir_all(dash_dir(&root)).unwrap();
+        std::fs::write(dash_file(&root, "ingest.lock"), "").unwrap();
         let before = snapshot(&root);
         let (st, _) = send(&root, "PUT", "/api/authors/Third%20A.", Some(json!({ "email": "n@x.org" }))).await;
         assert_eq!(st, StatusCode::CONFLICT);
         let (st, _) = send(&root, "DELETE", "/api/authors/Ghost%20G.", None).await;
         assert_eq!(st, StatusCode::CONFLICT);
         assert_eq!(snapshot(&root), before);
-        std::fs::remove_file(root.join(".scratch/dashboard/ingest.lock")).unwrap();
+        std::fs::remove_file(dash_file(&root, "ingest.lock")).unwrap();
         for bad in ["[\"Third A.\"]\nemail = 3\n", "[\"Third A.\"]\nphone = \"1\"\n", "not toml [", "\"Third A.\" = \"x\"\n"] {
             std::fs::write(root.join("authors.toml"), bad).unwrap();
             let (st, v) = send(&root, "PUT", "/api/authors/Third%20A.", Some(json!({ "email": "n@x.org" }))).await;
@@ -2913,10 +2981,10 @@ flash = \"only\"
     #[tokio::test]
     async fn an_agent_scan_or_a_scan_without_expiry_removes_no_old_upload() {
         let root = fixture("ingest-no-expiry");
-        std::fs::create_dir_all(root.join(".scratch/dashboard")).unwrap();
+        std::fs::create_dir_all(dash_dir(&root)).unwrap();
         std::fs::write(root.join("papers/old.pdf"), "%PDF-1.7 x").unwrap();
         std::fs::write(
-            root.join(".scratch/dashboard/uploads.json"),
+            dash_file(&root, "uploads.json"),
             r#"{"uploads": [{"pdf": "papers/old.pdf", "uploaded": "2000-01-01T00:00:00"}]}"#,
         )
         .unwrap();
@@ -2947,7 +3015,7 @@ flash = \"only\"
         let v: Value = serde_json::from_slice(&b).unwrap();
         assert_eq!(st, StatusCode::OK, "{v}");
         assert_eq!((v["saved"].clone(), v["errors"].clone()), (json!(["papers/up.pdf"]), json!([])));
-        let record: Value = serde_json::from_slice(&std::fs::read(root.join(".scratch/dashboard/uploads.json")).unwrap()).unwrap();
+        let record: Value = serde_json::from_slice(&std::fs::read(dash_file(&root, "uploads.json")).unwrap()).unwrap();
         assert_eq!(record["uploads"][0]["pdf"], "papers/up.pdf");
         // a path that is not a Loose PDF is refused and nothing moves
         for bad in ["papers/../x.pdf", "papers/2099_T_p/card.md", "papers/2099_T_p/2099_T_p.lite.md", "papers/nope.pdf"] {
@@ -2962,7 +3030,7 @@ flash = \"only\"
         assert_eq!(st, StatusCode::OK, "{v}");
         assert_eq!(v["removed"], "papers/up.pdf");
         assert!(!root.join("papers/up.pdf").exists());
-        let record: Value = serde_json::from_slice(&std::fs::read(root.join(".scratch/dashboard/uploads.json")).unwrap()).unwrap();
+        let record: Value = serde_json::from_slice(&std::fs::read(dash_file(&root, "uploads.json")).unwrap()).unwrap();
         assert_eq!(record["uploads"], json!([]));
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -3147,7 +3215,7 @@ flash = \"only\"
     }
 
     fn wait_for_log(root: &std::path::Path, needle: &str) -> String {
-        let log = root.join(format!(".scratch/dashboard/batch-{}.log", today()));
+        let log = dash_file(&root, &format!("batch-{}.log", today()));
         for _ in 0..600 {
             if let Ok(t) = std::fs::read_to_string(&log) {
                 if t.contains(needle) {
@@ -3187,7 +3255,7 @@ flash = \"only\"
         assert_eq!(st, StatusCode::OK);
         let v: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(v["selection"], json!(["c", "a"]));
-        let file = std::fs::read_to_string(root.join(".scratch/dashboard/selection.json")).unwrap();
+        let file = std::fs::read_to_string(dash_file(&root, "selection.json")).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&file).unwrap(), json!({ "tasks": ["c", "a"] }));
         assert_eq!(get_json(r(), "/api/tasks").await["selection"], json!(["c", "a"]));
 
@@ -3222,7 +3290,7 @@ flash = \"only\"
         let v: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(v["tasks"], json!(["a", "c", "e"]));
         assert_eq!(v["date"], today());
-        assert_eq!(v["log"], format!(".scratch/dashboard/batch-{}.log", today()));
+        assert_eq!(v["log"], dash_file(&root, &format!("batch-{}.log", today())).to_string_lossy().as_ref());
 
         // one new commit, with the three task files and nothing else
         assert_ne!(git_in(&root, &["rev-parse", "HEAD"]), before);
@@ -3245,7 +3313,7 @@ flash = \"only\"
         assert!(!status.contains("tasks/"), "{status}");
 
         // the Selection is cleared, on disk too
-        let file = std::fs::read_to_string(root.join(".scratch/dashboard/selection.json")).unwrap();
+        let file = std::fs::read_to_string(dash_file(&root, "selection.json")).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&file).unwrap(), json!({ "tasks": [] }));
 
         // the launcher got the batch date and the OCR cap, and ran from the repository root
@@ -3277,8 +3345,8 @@ flash = \"only\"
         assert!(msg.contains("running") && msg.contains('b'), "{msg}");
         assert_eq!(git_in(&root, &["rev-parse", "HEAD"]), before);
         assert!(std::fs::read_to_string(root.join("tasks/a.md")).unwrap().contains("status: failed"));
-        assert_eq!(git_in(&root, &["status", "--porcelain"]), "?? .scratch/");
-        assert!(!root.join(format!(".scratch/dashboard/batch-{}.log", today())).exists());
+        assert_eq!(git_in(&root, &["status", "--porcelain"]), "");
+        assert!(!dash_file(&root, &format!("batch-{}.log", today())).exists());
         // the Selection is kept, so the user can untick b and start again
         assert_eq!(get_json(r(), "/api/tasks").await["selection"], json!(["a", "b"]));
         let _ = std::fs::remove_dir_all(&root);
@@ -3302,7 +3370,7 @@ flash = \"only\"
         assert_eq!(std::fs::read_to_string(root.join("tasks/a.md")).unwrap(), a_before);
         // the never-committed file is untracked again, not left staged
         assert!(git_in(&root, &["status", "--porcelain", "tasks/e.md"]).starts_with("??"));
-        assert!(!root.join(format!(".scratch/dashboard/batch-{}.log", today())).exists());
+        assert!(!dash_file(&root, &format!("batch-{}.log", today())).exists());
         assert_eq!(get_json(r(), "/api/tasks").await["selection"], json!(["a", "e"]));
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -3326,14 +3394,14 @@ flash = \"only\"
     async fn start_refuses_a_task_running_in_a_batch_worktree() {
         let root = task_repo("api-tasks-worktree");
         // the runner writes `running` only in the batch worktree; here the main copy says `failed`
-        let wt = root.join(".scratch/worktrees/batch-2020-01-01/tasks");
+        let wt = literarthur_cli::tasks::run::worktrees_dir(&root).join("batch-2020-01-01/tasks");
         std::fs::create_dir_all(&wt).unwrap();
         std::fs::write(wt.join("a.md"), task_doc("running", "P_a", 0)).unwrap();
         // a finished batch and the logs folder do not count
-        let done = root.join(".scratch/worktrees/batch-2019-12-31/tasks");
+        let done = literarthur_cli::tasks::run::worktrees_dir(&root).join("batch-2019-12-31/tasks");
         std::fs::create_dir_all(&done).unwrap();
         std::fs::write(done.join("c.md"), task_doc("done", "P_c", 0)).unwrap();
-        let logs = root.join(".scratch/worktrees/batch-2020-01-01-logs/tasks");
+        let logs = literarthur_cli::tasks::run::worktrees_dir(&root).join("batch-2020-01-01-logs/tasks");
         std::fs::create_dir_all(&logs).unwrap();
         std::fs::write(logs.join("c.md"), task_doc("running", "P_c", 0)).unwrap();
         let r = || app_with_launcher(root.clone(), None, stub_launcher("api-tasks-worktree-stub"));
@@ -3397,14 +3465,14 @@ flash = \"only\"
         assert_eq!(git_in(&root, &["rev-parse", "HEAD"]), head);
         assert_eq!(std::fs::read_to_string(root.join("tasks/a.md")).unwrap(), edited);
         assert!(git_in(&root, &["status", "--porcelain", "tasks/a.md"]).starts_with("M "));
-        assert!(!root.join(format!(".scratch/dashboard/batch-{}.log", today())).exists());
+        assert!(!dash_file(&root, &format!("batch-{}.log", today())).exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]
     async fn the_batch_log_is_appended_not_truncated() {
         let root = task_repo("api-tasks-append");
-        let dir = root.join(".scratch/dashboard");
+        let dir = dash_dir(&root);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(format!("batch-{}.log", today())), "earlier run\n").unwrap();
         let r = || app_with_launcher(root.clone(), None, stub_launcher("api-tasks-append-stub"));
@@ -3647,7 +3715,7 @@ flash = \"only\"
         let (st, _, _) = call(r(), evil).await;
         assert_eq!(st, StatusCode::FORBIDDEN);
         assert_eq!(git_in(&root, &["rev-parse", "HEAD"]), head);
-        assert!(!root.join(format!(".scratch/dashboard/batch-{}.log", today())).exists());
+        assert!(!dash_file(&root, &format!("batch-{}.log", today())).exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 

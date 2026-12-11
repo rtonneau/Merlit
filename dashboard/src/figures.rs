@@ -257,7 +257,7 @@ mod tests {
 
     /// Calibrate Figure `slug` of the Working project and trace three points, as the window would.
     fn digitise(root: &Path, slug: &str) {
-        let (mut file, mut p) = ProjectFile::open(&root.join(cli::WORKING_DIR).join(format!("{FOLDER}.digiplot"))).unwrap();
+        let (mut file, mut p) = ProjectFile::open(&cli::working_dir(&root).join(format!("{FOLDER}.digiplot"))).unwrap();
         let f = p.figures.iter_mut().find(|f| f.slug == slug).unwrap();
         for (slot, px, py, value) in [(X1, 10.0, 70.0, 0.0), (X2, 110.0, 70.0, 10.0), (Y1, 10.0, 70.0, 0.0), (Y2, 10.0, 10.0, 6.0)] {
             f.calibration.set_point(slot, CalibrationPoint { px, py, value }).unwrap();

@@ -341,6 +341,12 @@ pub struct IssueWritten {
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(tsify::Tsify))]
 pub struct SettingsView {
+    /// The User config file (`literarthur settings set-data` writes it).
+    pub config_file: String,
+    /// `data_root` of the User config; None when it names none.
+    pub config_data_root: Option<String>,
+    /// The Data root this server runs on (`--data` or `LITERARTHUR_DATA` may override the config).
+    pub data_root: String,
     pub default_pdfcraft: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,

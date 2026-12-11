@@ -22,8 +22,8 @@
 //! expects. Requests go straight to the loopback address: no proxy from the environment, and a
 //! redirect is reported, never followed. A refusal of the server (paused, no tab, needs a Confirm
 //! request, ...) is returned as an error result with the server's own reason. With the server down
-//! every tool says how to start it (naming the repository: `--root`, else the one this binary was
-//! built from).
+//! every tool says how to start it (naming the checkout this binary was built from and the Data root:
+//! `--data`, else `LITERARTHUR_DATA`, else the User config).
 //!
 //! What the tools may do is limited by the server (dashboard/src/link.rs, `agent_rule`); the bridge
 //! offers no tool for settings, API keys, uploading or removing PDFs, or answering a Confirm request.
@@ -91,8 +91,7 @@ pub fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
     p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_else(|| "a panic".into())
 }
 
-/// The repository the start hint names when `--root` is not given: the one this binary was built from
-/// (dashboard_mcp.py named the repository it lived in).
+/// The software checkout this binary was built from, which the start hint names.
 pub fn built_repo() -> PathBuf {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     manifest.parent().and_then(|p| p.parent()).map(PathBuf::from).unwrap_or(manifest)
@@ -244,9 +243,10 @@ impl Server {
     }
 }
 
-/// `literarthur mcp`: serves stdin and stdout until stdin ends. `repo` is the repository the start
-/// hint names.
-pub fn serve(repo: PathBuf) {
+/// `literarthur mcp`: serves stdin and stdout until stdin ends. `repo` is the Data root of the semantic tools (None: they
+/// answer the missing-root error) and the start
+/// hint.
+pub fn serve(repo: Option<PathBuf>) {
     // A value that is not Unicode is a URL like any other, and refused (a lone surrogate or byte is
     // read as U+FFFD, which no part of an accepted URL can hold); only an absent variable means the
     // default.

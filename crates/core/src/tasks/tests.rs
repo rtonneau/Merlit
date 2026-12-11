@@ -227,7 +227,6 @@ fn short_hashes_and_names_are_tasks_pys() {
     assert_eq!(short_hash(&["a", "b"]), &sha1_hex(b"a\0b")[..6]);
     assert_eq!(ingest_paper("Some Paper, 2024"), "Some_Paper_2024");
     assert_eq!(ingest_paper("  ,  "), "new_paper");
-    assert_eq!(pdf_relpath("x y.pdf"), "../../../papers/x y.pdf");
     assert!(ingest_task_name("Some Paper, 2024", "Some Paper, 2024.pdf").starts_with("ingest-some-paper-2024-"));
 }
 

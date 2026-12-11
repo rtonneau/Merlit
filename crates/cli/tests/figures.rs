@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use digiplot_core::{Figure, Project, ProjectFile, RecordType, Source};
-use literarthur_cli::figures::{prepare, WORKING_DIR};
+use literarthur_cli::figures::{prepare, working_dir};
 
 const FOLDER: &str = "2099_Testauthor_synthetic_paper";
 const KEY: &str = "Testauthor_2099";
@@ -110,7 +110,7 @@ fn env(name: &str, with_pdf: bool) -> Env {
 }
 
 fn open(e: &Env) -> (ProjectFile, Project) {
-    ProjectFile::open(&e.repo.join(WORKING_DIR).join(format!("{FOLDER}.digiplot"))).unwrap()
+    ProjectFile::open(&working_dir(&e.repo).join(format!("{FOLDER}.digiplot"))).unwrap()
 }
 
 fn figure<'a>(p: &'a Project, slug: &str) -> &'a Figure {
@@ -148,7 +148,7 @@ fn prepare_builds_one_figure_per_panel_with_crops_and_metadata() {
     let m = &si.metadata;
     assert_eq!((m.source, m.page, m.record_type), (Some(Source::Si), Some(1), Some(RecordType::Rate)));
     // the image copies are on disk
-    assert!(e.repo.join(WORKING_DIR).join(format!("{FOLDER}.digiplot")).join("figures").join("img-0-a").join("image.png").is_file());
+    assert!(working_dir(&e.repo).join(format!("{FOLDER}.digiplot")).join("figures").join("img-0-a").join("image.png").is_file());
     let _ = std::fs::remove_dir_all(e.base);
 }
 
@@ -212,7 +212,7 @@ fn open_needs_digiplot_exe_then_launches_through_the_seam() {
     // unset: the error names the setting, and nothing is prepared
     let err = open(&e.repo, MACHINE, KEY, &[], &mut { none }).unwrap_err();
     assert!(err.contains("digiplot_exe is not set"), "{err}");
-    assert!(!e.repo.join(WORKING_DIR).exists());
+    assert!(!working_dir(&e.repo).exists());
     // set to a missing file
     let settings = e.repo.join("env").join(MACHINE).join("settings.toml");
     let base = std::fs::read_to_string(&settings).unwrap();
@@ -313,7 +313,7 @@ impl Repo {
 
     /// Edit the saved Working project, as the digiplot window does.
     fn work(&self, edit: impl FnOnce(&mut Project)) {
-        let (mut file, mut p) = ProjectFile::open(&self.root.join(WORKING_DIR).join(format!("{FOLDER}.digiplot"))).unwrap();
+        let (mut file, mut p) = ProjectFile::open(&working_dir(&self.root).join(format!("{FOLDER}.digiplot"))).unwrap();
         edit(&mut p);
         file.save_checked(&p).unwrap();
     }
@@ -602,7 +602,7 @@ fn an_import_the_figure_cannot_make_is_refused_and_writes_nothing() {
     assert!(refused(ImportArgs { x: Some("tumour volume".into()), ..args("img-0", Some("b")) }).contains("one of dose, dose_rate"));
     assert!(nothing());
     // no Working project at all
-    std::fs::remove_dir_all(r.root.join(WORKING_DIR)).unwrap();
+    std::fs::remove_dir_all(working_dir(&r.root)).unwrap();
     assert!(refused(args("img-0", Some("a"))).contains("run `literarthur figures prepare"));
 }
 
@@ -631,7 +631,7 @@ fn prepare_seeds_a_digitised_figure_from_its_stored_files() {
     let image = std::fs::read(r.paper().join("digitised").join("fig-1-a.png")).unwrap();
 
     // a new Working project: the digitised Figure comes back with its Calibration, Points and metadata
-    std::fs::remove_dir_all(r.root.join(WORKING_DIR)).unwrap();
+    std::fs::remove_dir_all(working_dir(&r.root)).unwrap();
     let done = prepare(&r.root, MACHINE, KEY, &[]).unwrap();
     assert_eq!((done.added.len(), done.seeded.clone()), (3, vec!["img-0-a".to_string()]));
     assert!(done.report().contains("seeded 1 figure(s) from their earlier Digitisation: img-0-a"));
@@ -640,13 +640,13 @@ fn prepare_seeds_a_digitised_figure_from_its_stored_files() {
     assert!(back.calibration.is_complete());
     assert_eq!((&back.calibration, &back.datasets, &back.metadata), (&was.calibration, &was.datasets, &was.metadata));
     assert_eq!(back.metadata.note.as_deref(), Some("read off to 2 %"));
-    assert_eq!(std::fs::read(r.root.join(WORKING_DIR).join(format!("{FOLDER}.digiplot")).join("figures").join("img-0-a").join("image.png")).unwrap(), image);
+    assert_eq!(std::fs::read(working_dir(&r.root).join(format!("{FOLDER}.digiplot")).join("figures").join("img-0-a").join("image.png")).unwrap(), image);
     // the others are new Figures (no Calibration), with the metadata of their entry
     assert!(!figure(&p, "img-0-b").calibration.is_complete());
     assert_eq!(figure(&p, "img-1").metadata.page, Some(2));
 
     // into an existing Working project too
-    std::fs::remove_dir_all(r.root.join(WORKING_DIR)).unwrap();
+    std::fs::remove_dir_all(working_dir(&r.root)).unwrap();
     prepare(&r.root, MACHINE, KEY, &["img-1".to_string()]).unwrap();
     let done = prepare(&r.root, MACHINE, KEY, &[]).unwrap();
     assert_eq!((done.added, done.seeded), (vec!["img-0-a".to_string(), "img-0-b".to_string()], vec!["img-0-a".to_string()]));
@@ -659,7 +659,7 @@ fn prepare_seeds_a_digitised_figure_from_its_stored_files() {
 #[test]
 fn prepare_reseeds_a_blank_figure_made_before_its_digitisation_and_keeps_any_work() {
     let r = Repo::new("reseed");
-    let working = r.root.join(WORKING_DIR).join(format!("{FOLDER}.digiplot"));
+    let working = working_dir(&r.root).join(format!("{FOLDER}.digiplot"));
     // the Working project as another checkout made it, before the Digitisation was in the list
     let blank = r.root.join("blank.digiplot");
     copy_dir(&working, &blank);

@@ -54,6 +54,11 @@ fn report(stats: &RefreshStats, err: &mut dyn Write) {
     );
 }
 
+/// The Vector cache file: `cache/semantic/vectors.sqlite` in the state folder of the Data root.
+pub fn cache_path(root: &Path) -> std::path::PathBuf {
+    crate::dataroot::state_path(root, "cache/semantic/vectors.sqlite")
+}
+
 /// `literarthur embed [--full]`.
 pub fn embed(root: &Path, full: bool, _out: &mut dyn Write, err: &mut dyn Write) -> Result<(), String> {
     // The first build of the whole base takes minutes on CPU (about 10 texts per second).
@@ -64,7 +69,7 @@ pub fn embed(root: &Path, full: bool, _out: &mut dyn Write, err: &mut dyn Write)
 /// Open the cache, refresh (or rebuild) it, report on `err`; the embedder and the cache come back.
 fn refreshed(root: &Path, full: bool, err: &mut dyn Write) -> Result<(Cache, Box<dyn Embedder>), String> {
     let embedder = embedder()?;
-    let mut cache = Cache::open_in_root(root).map_err(|e| e.to_string())?;
+    let mut cache = Cache::open(&cache_path(root)).map_err(|e| e.to_string())?;
     let src = DiskSource::new(root);
     let stats = if full { cache.rebuild(&src, embedder.as_ref()) } else { cache.refresh(&src, embedder.as_ref()) }.map_err(|e| e.to_string())?;
     report(&stats, err);

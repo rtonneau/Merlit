@@ -2,7 +2,7 @@
 //!
 //! It reads the tasks committed at HEAD (none queued: it stops there), creates branch
 //! `batch/<date>` (date defaults to today) in its own git worktree,
-//! ROOT/.scratch/worktrees/batch-<date> (`.scratch/` is gitignored), so the user's checkout is
+//! `worktrees/batch-<date>` in the state folder of the Data root (`dataroot::state_path`), so the user's checkout is
 //! untouched, and runs the worktree's `queued` tasks in file-name order, each as a separate
 //! `claude -p` process whose prompt is the task body. Per task: status `running` then `done`
 //! (written in the worktree's task file), INDEX.md, library.bib and the records database
@@ -64,9 +64,14 @@ fn clock() -> String {
     chrono::Local::now().format("%H:%M:%S").to_string()
 }
 
+/// The folder of the batch worktrees, in the state folder of the Data root.
+pub fn worktrees_dir(root: &Path) -> PathBuf {
+    crate::dataroot::state_path(root, "worktrees")
+}
+
 /// The worktree of the batch of `date`.
 pub fn worktree(root: &Path, date: &str) -> PathBuf {
-    root.join(".scratch").join("worktrees").join(format!("batch-{date}"))
+    worktrees_dir(root).join(format!("batch-{date}"))
 }
 
 // ---- git ------------------------------------------------------------------------
@@ -91,10 +96,6 @@ fn committed_tasks(root: &Path) -> Result<Vec<(String, String)>, Fault> {
 
 pub(crate) fn branch_exists(root: &Path, branch: &str) -> Result<bool, Fault> {
     Ok(git(root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")], false)?.ok())
-}
-
-fn is_ignored(root: &Path, rel: &str) -> Result<bool, Fault> {
-    Ok(git(root, &["check-ignore", "-q", rel], false)?.ok())
 }
 
 /// [`Hooks::commit_all`]'s default: `git add -A`, `git commit -q [--no-verify] -m`, the short hash.
@@ -453,14 +454,9 @@ pub fn run(root: &Path, o: &Options, hooks: &mut dyn Hooks, out: &mut dyn Write)
         return Ok(0);
     }
     let branch = format!("{BATCH_PREFIX}{date}");
-    let rel = format!("{}/batch-{date}", core::WORKTREES_DIR);
     let wt = worktree(root, &date);
     if branch_exists(root, &branch)? || wt.exists() {
-        let _ = writeln!(out, "error: {branch} or {rel} already exists; pick another --date or remove them");
-        return Ok(1);
-    }
-    if !is_ignored(root, &rel)? {
-        let _ = writeln!(out, "error: {rel} is not gitignored; add `.scratch/` to .gitignore first");
+        let _ = writeln!(out, "error: {branch} or {} already exists; pick another --date or remove them", wt.display());
         return Ok(1);
     }
     // an absent command would fail every task after its agent ran

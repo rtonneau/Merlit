@@ -8,7 +8,7 @@
   3. cargo build --release (embeds web/dist in target/release/literarthur-dashboard.exe).
   4. cargo install --path crates/cli (the `literarthur` command, on PATH via ~/.cargo/bin), then
      `literarthur install-hooks` (the pre-commit hook that runs `literarthur check`).
-  5. (optional, -Run) start the built binary with --root <repo>.
+  5. (optional, -Run) start the built binary (the Data root comes from LITERARTHUR_DATA or the User config).
 
   Start batches from the built binary, not `cargo run` (see README, Task stack).
 
@@ -65,6 +65,6 @@ try {
 
     if ($Run) {
         Write-Host "==> Starting on http://127.0.0.1:$Port (Ctrl+C to stop)" -ForegroundColor Cyan
-        & $exe --port $Port --root $repo
+        & $exe --port $Port
     }
 } finally { Pop-Location }

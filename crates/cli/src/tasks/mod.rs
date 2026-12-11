@@ -4,7 +4,7 @@
 //!
 //! - `list` prints every task: name, status, OCR pages, paper.
 //! - `run` makes a batch ([`run::run`]): branch `batch/<date>` in its own git worktree,
-//!   ROOT/.scratch/worktrees/batch-<date>, from the tasks committed at HEAD; each `queued` task runs
+//!   `worktrees/batch-<date>` in the state folder of the Data root, from the tasks committed at HEAD; each `queued` task runs
 //!   as a separate `claude -p` process and ends in one commit with a `Task: tasks/<name>.md`
 //!   trailer, checked by the guardrail; then tasks/reports/<date>.md.
 //! - `accept DATE [TASK ...]` merges the batch branch (or cherry-picks the named tasks' commits) and

@@ -30,7 +30,7 @@ pub trait Biblio {
     }
 }
 
-/// The real Crossref client of the repository (its cache in `.scratch/cache/crossref/`), built on
+/// The real Crossref client of the repository (its cache in `cache/crossref/` of the state folder), built on
 /// first use so that a run that asks nothing reads no settings.
 pub struct Crossref {
     ctx: crossref::Context,

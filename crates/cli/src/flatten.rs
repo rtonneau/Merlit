@@ -404,7 +404,7 @@ fn write_manifest(path: &Path, moves: &[Done]) -> Result<(), Fail> {
 }
 
 fn default_manifest(root: &Path) -> PathBuf {
-    root.join(".scratch").join(format!("flatten-manifest-{}.json", chrono::Utc::now().format("%Y%m%dT%H%M%SZ")))
+    crate::dataroot::state_path(root, &format!("flatten-manifest-{}.json", chrono::Utc::now().format("%Y%m%dT%H%M%SZ")))
 }
 
 fn do_flatten(o: &Options, mover: &Mover, out: &mut dyn FnMut(&str)) -> Result<(), Fail> {

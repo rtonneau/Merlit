@@ -15,8 +15,6 @@ use serde::{Deserialize, Serialize};
 use literarthur_core::frontmatter::{self, Value};
 use crate::issues::safe_name;
 
-/// Folder (under the repository root) the Dashboard keeps its own files in; gitignored.
-const STATE_DIR: &str = ".scratch/dashboard";
 const SELECTION_FILE: &str = "selection.json";
 /// Most bytes of a batch log the Tasks view receives.
 pub const LOG_TAIL_BYTES: u64 = 64 * 1024;
@@ -68,9 +66,9 @@ pub fn parse_task(name: &str, doc: &str) -> Result<Task, String> {
     })
 }
 
-/// The batch worktrees (`.scratch/worktrees/batch-<date>/`) whose `tasks/<name>.md` says `running`.
+/// The batch worktrees (`worktrees/batch-<date>/` in the state folder) whose `tasks/<name>.md` says `running`.
 pub fn running_in_batches(root: &Path, name: &str) -> Vec<String> {
-    let Ok(entries) = fs::read_dir(root.join(".scratch/worktrees")) else {
+    let Ok(entries) = fs::read_dir(literarthur_cli::tasks::run::worktrees_dir(root)) else {
         return vec![];
     };
     let mut found: Vec<String> = entries
@@ -130,7 +128,7 @@ pub fn list(root: &Path) -> TaskList {
 // ---- Selection -------------------------------------------------------------
 
 fn state_dir(root: &Path) -> PathBuf {
-    root.join(STATE_DIR)
+    literarthur_cli::ingest::state_dir(root)
 }
 
 /// Temp file, then rename: a reader never sees half a file.
@@ -162,7 +160,7 @@ pub fn selection(root: &Path) -> Vec<String> {
 
 fn save_selection(root: &Path, names: &[String]) -> Result<(), String> {
     let dir = state_dir(root);
-    fs::create_dir_all(&dir).map_err(|e| format!("cannot create {STATE_DIR}: {e}"))?;
+    fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     let text = serde_json::to_string_pretty(&SelectionFile { tasks: names.to_vec() })
         .map_err(|e| e.to_string())?;
     write_atomic(&dir.join(SELECTION_FILE), format!("{text}\n").as_bytes())
@@ -175,7 +173,7 @@ pub enum SelectionError {
     Io(String),
 }
 
-/// Save the Selection to `.scratch/dashboard/selection.json`. Every name must be a
+/// Save the Selection to `selection.json` in the Dashboard's state folder. Every name must be a
 /// task file; duplicates are dropped, the order kept.
 pub fn set_selection(root: &Path, names: &[String]) -> Result<Vec<String>, SelectionError> {
     let known: Vec<String> = task_files(root).into_iter().map(|(n, _)| n).collect();
@@ -335,6 +333,7 @@ pub fn run_generator(root: &Path, launcher: &Launcher, extra: &[String]) -> Resu
         .args(extra)
         .current_dir(root)
         .stdin(Stdio::null());
+    literarthur_cli::dataroot::pin_data_and_state(&mut cmd, root);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -483,7 +482,7 @@ fn put_back(originals: &[(PathBuf, String)]) {
 /// not on PATH or is another build of `literarthur` ([`checked_launcher`]). Otherwise sets
 /// `status: queued` in each selected file, commits those files only
 /// (`git commit -- <paths>`: other changes stay out), spawns the launcher (by its resolved path) detached with stdout
-/// and stderr appended to `.scratch/dashboard/batch-<date>.log` and clears the Selection. When
+/// and stderr appended to `batch-<date>.log` in the Dashboard state folder and clears the Selection. When
 /// the commit fails, the files are put back as they were and the Selection is kept.
 pub fn start(
     root: &Path,
@@ -566,8 +565,8 @@ pub fn start(
         }
     };
 
-    let log = format!("{STATE_DIR}/batch-{date}.log");
-    let (child, warning) = spawn_detached(root, launcher, date, ocr_cap, &root.join(&log))
+    let log = literarthur_cli::ingest::state_file(root, &format!("batch-{date}.log"));
+    let (child, warning) = spawn_detached(root, launcher, date, ocr_cap, &log)
         .map_err(|e| StartError::Io(format!("the tasks are queued and committed, but the launcher did not start: {e}")))?;
     let mut warnings: Vec<String> = warning.into_iter().collect();
     *last = Some(child);
@@ -578,7 +577,7 @@ pub fn start(
         tasks: names,
         commit,
         date: date.to_string(),
-        log,
+        log: log.to_string_lossy().into_owned(),
         warnings,
     })
 }
@@ -607,10 +606,11 @@ pub fn check_batch_free(root: &Path, date: &str) -> Result<(), StartError> {
     let exists = git(root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")])
         .map(|o| o.status.success())
         .map_err(StartError::Io)?;
-    let worktree = format!(".scratch/worktrees/batch-{date}");
-    if exists || root.join(&worktree).exists() {
+    let worktree = literarthur_cli::tasks::run::worktree(root, date);
+    if exists || worktree.exists() {
         return Err(StartError::Conflict(format!(
-            "{branch} or {worktree} already exists: a batch of {date} was started; wait for it to be reviewed or remove them"
+            "{branch} or {} already exists: a batch of {date} was started; wait for it to be reviewed or remove them",
+            worktree.display()
         )));
     }
     Ok(())
@@ -658,6 +658,7 @@ fn launcher_command(root: &Path, program: &str, args: &[String], log: &fs::File)
         .stdin(Stdio::null())
         .stdout(Stdio::from(out))
         .stderr(Stdio::from(err));
+    literarthur_cli::dataroot::pin_data_and_state(&mut cmd, root);
     Ok(cmd)
 }
 
@@ -835,23 +836,6 @@ pub fn batch_preview(root: &Path, date: &str, ocr_cap: u32) -> Result<BatchPrevi
     let rels: Vec<String> = names.iter().map(|n| format!("tasks/{n}.md")).collect();
     check_unstaged(root, &rels)?;
     check_batch_free(root, date)?;
-    let worktree = format!(".scratch/worktrees/batch-{date}");
-    // As the launcher asks (`git check-ignore` takes no pathspec magic, so not through `git`).
-    let ignored = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["check-ignore", "-q", &worktree])
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| StartError::Io(format!("cannot run git: {e}")))?;
-    if ignored.status.code() == Some(128) {
-        return Err(StartError::Io(format!("git check-ignore failed: {}", git_text(&ignored))));
-    }
-    if !ignored.status.success() {
-        return Err(StartError::Conflict(format!(
-            "the batch launcher would refuse to run: {worktree} is not gitignored; add `.scratch/` to .gitignore first"
-        )));
-    }
     let text_of = |out: std::process::Output, what: &str| -> Result<String, StartError> {
         if !out.status.success() {
             return Err(StartError::Io(format!("{what}: {}", git_text(&out))));
@@ -965,7 +949,7 @@ pub struct LogTail {
     pub truncated: bool,
 }
 
-/// The newest `.scratch/dashboard/batch-<date>.log`, or None when there is none.
+/// The newest `batch-<date>.log` of the Dashboard state folder, or None when there is none.
 pub fn latest_log(root: &Path) -> Option<LogTail> {
     let dir = state_dir(root);
     let (date, path) = fs::read_dir(&dir)
@@ -993,7 +977,7 @@ pub fn latest_log(root: &Path) -> Option<LogTail> {
         }
     }
     Some(LogTail {
-        file: format!("{STATE_DIR}/batch-{date}.log"),
+        file: literarthur_cli::ingest::state_file(root, &format!("batch-{date}.log")).to_string_lossy().into_owned(),
         date,
         text,
         size,
@@ -1171,7 +1155,7 @@ mod tests {
         for name in ["latin", "inv", "cr", "dup"] {
             assert!(shown.iter().any(|t| t.0 == name && t.2 == Some(INVALID_SKIP)), "{name}");
         }
-        let _ = Command::new("git").arg("-C").arg(&root).args(["worktree", "remove", "--force", &format!(".scratch/worktrees/batch-{date}")]).output();
+        let _ = Command::new("git").arg("-C").arg(&root).args(["worktree", "remove", "--force", &literarthur_cli::tasks::run::worktree(&root, &date).to_string_lossy()]).output();
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1322,7 +1306,7 @@ mod tests {
         assert_eq!(head(), before);
         assert_eq!(selection(&root), ["a"]);
         assert!(slot.lock().unwrap().is_none());
-        assert!(!root.join(".scratch/dashboard/batch-2099-01-02.log").exists());
+        assert!(!literarthur_cli::ingest::state_file(&root, "batch-2099-01-02.log").exists());
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1412,7 +1396,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("tasks-log-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         assert!(latest_log(&root).is_none());
-        let dir = root.join(STATE_DIR);
+        let dir = state_dir(&root);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("batch-2026-11-23.log"), "old\n").unwrap();
         fs::write(dir.join("selection.json"), "{}").unwrap();
@@ -1421,7 +1405,7 @@ mod tests {
         fs::write(dir.join("batch-2026-11-24.log"), &big).unwrap();
         let t = latest_log(&root).unwrap();
         assert_eq!(t.date, "2026-11-24");
-        assert_eq!(t.file, ".scratch/dashboard/batch-2026-11-24.log");
+        assert_eq!(t.file, literarthur_cli::ingest::state_file(&root, "batch-2026-11-24.log").to_string_lossy());
         assert!(t.truncated);
         assert_eq!(t.size, big.len() as u64);
         assert!(t.text.len() as u64 <= LOG_TAIL_BYTES);

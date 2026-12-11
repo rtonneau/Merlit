@@ -7,7 +7,7 @@
 //!   summary and tags, and one per Key finding ([`passages::card_texts`]);
 //! - **Passage**: a window of about 200 words of a `.lite.md` or `.si.lite.md`, inside one page
 //!   ([`passages::paper_passages`]);
-//! - **Vector cache**: the gitignored per-machine SQLite store of both kinds of vector, keyed by
+//! - **Vector cache**: the per-machine SQLite store of both kinds of vector, keyed by
 //!   model and text hash ([`cache::Cache`]);
 //! - **Semantic search**, **Hybrid search**, **Related papers**: the rankings of [`rank`]; the first
 //!   two can be reranked by a cross-encoder ([`rerank::Reranker`]).
@@ -17,7 +17,7 @@
 //!
 //! ```ignore
 //! let src = DiskSource::new(root);
-//! let mut cache = Cache::open_in_root(root)?;
+//! let mut cache = Cache::open(&path)?;                     // a file in the state folder
 //! cache.refresh(&src, &embedder)?;                       // incremental
 //! let vectors = cache.load(embedder.model_id(), embedder.revision())?;
 //! let result = rank::semantic_search(&vectors, &embedder, "oxygen depletion", 10)?;

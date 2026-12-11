@@ -84,7 +84,7 @@ impl Semantic {
             *model = Some(loaded);
         }
         let embedder: &dyn Embedder = model.as_deref().ok_or_else(|| Failure::Unavailable("no model".into()))?;
-        let mut cache = Cache::open_in_root(root).map_err(cache_error)?;
+        let mut cache = Cache::open(&literarthur_cli::semantic::cache_path(root)).map_err(cache_error)?;
         if self.stale.swap(false, Ordering::SeqCst) {
             let refreshed = (|| {
                 if papers_in(root) > COLD_BUILD_MAX_PAPERS {

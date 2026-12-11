@@ -25,11 +25,11 @@ validation). Skills and mcp-hub (`literarthur mcp`) call `literarthur` from `PAT
 ## Run
 
 ```bash
-cargo run -p literarthur-dashboard -- --root .            # http://127.0.0.1:7878
-cargo run -p literarthur-dashboard -- --port 8000 --root <path-to-repo>
+cargo run -p literarthur-dashboard -- --data <path-to-data-root>            # http://127.0.0.1:7878
+cargo run -p literarthur-dashboard -- --port 8000 --data <path-to-data-root>
 ```
 
-`--port` defaults to 7878; `--root` defaults to the current directory.
+`--port` defaults to 7878; `--data` (alias `--root`) defaults to `LITERARTHUR_DATA`, else `data_root` of the User config.
 `GET /api/health` returns `{"status":"ok","root":"..."}`.
 
 ## Library and paper view
@@ -190,14 +190,14 @@ so that run changes nothing; it is kept so both generated files are always rebui
 
 The **Add papers** panel (opened by the nav's **Add papers** button, shown above the Library, **Close** hides it) scans for loose `papers/*.pdf` and supplements (PDFs inside a paper folder),
 uploads PDFs from the browser (several at once, as new papers or as the supplement of a paper), and starts an
-Ingest run on the ticked rows: the server writes `.scratch/dashboard/ingest-<stamp>.json` and launches
+Ingest run on the ticked rows: the server writes `dashboard/ingest-<stamp>.json` (in the state folder) and launches
 `literarthur ingest run <status> --budget <ingest_budget_usd>` detached (`--ingest-launcher` overrides the
 command), which runs one headless `/ingest-papers` agent per PDF, then index, bib, db and check once. Nothing is
 committed. A run is refused while another run or a Batch started from this server is live, or while
-`.scratch/dashboard/ingest.lock` exists; a Batch is refused while a run is live.
+`dashboard/ingest.lock` (state folder) exists; a Batch is refused while a run is live.
 
 Every row has a bin icon: after a confirm, the PDF goes to the OS Recycle Bin (restorable from Explorer). Every upload is
-kept in the Upload record, `.scratch/dashboard/uploads.json` (`{"uploads": [{"pdf", "uploaded"}]}`, local time), and
+kept in the Upload record, `dashboard/uploads.json` (state folder) (`{"uploads": [{"pdf", "uploaded"}]}`, local time), and
 each scan the user asks for first moves the recorded uploads older than 30 days that are still loose to the Recycle Bin,
 and names them (an agent's scan, and a reload after an agent's action, never do).
 A PDF copied into `papers/` by hand is in no record and is never removed automatically; a PDF queued or processing in
@@ -315,7 +315,7 @@ The Semantic view (desktop only; the Mobile Dashboard has no model) searches by 
 a query box, a Semantic/Hybrid switch, a Rerank toggle (on by default), results grouped by paper with their best passages
 (a passage opens the paper at its page), and a Related-papers lookup. The server loads
 `BAAI/bge-small-en-v1.5` (candle) on the first request and refreshes the
-Vector cache (`.scratch/cache/semantic/vectors.sqlite`, gitignored, ADR 0011) after the file
+Vector cache (`cache/semantic/vectors.sqlite` of the state folder, ADR 0011) after the file
 watcher sees a card or `.lite.md` change. A machine with no vectors yet is refused with a
 pointer to `literarthur embed` (the first build takes about 10 minutes).
 Reranking reorders the top 30 papers with the cross-encoder `cross-encoder/ms-marco-MiniLM-L-6-v2`
@@ -333,16 +333,16 @@ cache is not available. `/api/search` is unchanged.
 ## Task stack
 
 The Tasks view lists `tasks/*.md` (status, paper, OCR pages), keeps the tasks you tick as the
-Selection in `.scratch/dashboard/selection.json` (gitignored), and starts a batch with the CLI's own
+Selection in `dashboard/selection.json` of the state folder, and starts a batch with the CLI's own
 launcher: the Dashboard never runs a batch itself.
 
 Start refuses when nothing is selected, when the batch this server started last is still alive, when a
-selected task is `running` (in this checkout, or in a batch worktree `.scratch/worktrees/batch-<date>/tasks/`:
+selected task is `running` (in this checkout, or in a batch worktree `worktrees/batch-<date>/tasks/` of the state folder:
 the runner writes `running` only there), when a selected task file has staged changes, or when `batch/<today>`
 or its worktree already exists. Otherwise it sets `status: queued` in the selected files, commits those files only
 (`git commit -- <paths>`, so other changes in the tree stay out; a new task file is added first; git runs with
 `--literal-pathspecs`), spawns `literarthur tasks run --ocr-cap N --date <today>` detached with stdout
-and stderr appended to `.scratch/dashboard/batch-<date>.log`, and clears the Selection. If the commit fails (the
+and stderr appended to `dashboard/batch-<date>.log` of the state folder, and clears the Selection. If the commit fails (the
 pre-commit hook, say) the files are put back as they were, the Selection is kept and the git message is shown.
 `N` is the OCR page cap typed in the view (default 0: tasks that declare OCR pages are skipped by the launcher, no
 Mistral credits are spent).

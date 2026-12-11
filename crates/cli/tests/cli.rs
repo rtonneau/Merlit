@@ -42,20 +42,32 @@ fn ok(o: &Output) -> String {
     text(&o.stdout)
 }
 
-// CLI part of the settings: the former `python tools/base/settings.py` printed the path and every key.
+/// The "Machine settings:" block of `literarthur settings`: its path, then one line per key.
+fn machine_block(out: &str) -> Vec<String> {
+    let at = out.lines().position(|l| l.starts_with("Machine settings: ")).expect("a Machine settings line");
+    out.lines().skip(at).map(String::from).collect()
+}
+
+// `literarthur settings`: the User config path, the Data root, the state dirs, then the machine settings path and every key.
 #[test]
-fn settings_prints_the_path_and_every_key() {
+fn settings_prints_the_paths_and_every_key() {
     let root = tmp("settings");
-    let out = bin().arg("--root").arg(&root).args(["settings", "--machine", "pc"]).output().unwrap();
+    let (cfg, state) = (tmp("settings-cfg"), tmp("settings-state"));
+    let run = |machine: &str| bin().arg("--data").arg(&root).args(["settings", "--machine", machine]).env("LITERARTHUR_CONFIG_DIR", &cfg).env("LITERARTHUR_STATE_DIR", &state).output().unwrap();
+    let out = ok(&run("pc"));
     let want_path = root.join("env").join("PC").join("settings.toml");
-    assert_eq!(ok(&out), format!("{}\n", want_path.display()));
+    assert!(out.contains(&format!("User config: {}\n", cfg.join("config.toml").display())), "{out}");
+    assert!(out.contains(&format!("Data root: {}\n", root.display())), "{out}");
+    assert!(out.contains(&format!("State dir: {}\n", state.display())), "{out}");
+    assert_eq!(machine_block(&out), [format!("Machine settings: {}", want_path.display())]);
 
     std::fs::create_dir_all(want_path.parent().unwrap()).unwrap();
     std::fs::write(&want_path, "pdf_store = 'D:/Store/LiterArthur'\ndefault_ocr_cap = 0\n").unwrap();
-    let out = bin().arg("--root").arg(&root).args(["settings", "--machine", "PC"]).output().unwrap();
-    let lines: Vec<String> = ok(&out).lines().map(String::from).collect();
-    assert_eq!(lines[1..], ["  pdf_store = \"D:/Store/LiterArthur\"", "  default_ocr_cap = 0"]);
-    let _ = std::fs::remove_dir_all(&root);
+    let block = machine_block(&ok(&run("PC")));
+    assert_eq!(block[1..], ["  pdf_store = \"D:/Store/LiterArthur\"", "  default_ocr_cap = 0"]);
+    for d in [&root, &cfg, &state] {
+        let _ = std::fs::remove_dir_all(d);
+    }
 }
 
 #[test]
@@ -64,28 +76,43 @@ fn settings_with_a_broken_file_fails_with_its_path() {
     let dir = root.join("env").join("PC");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("settings.toml"), "pdf_store = [").unwrap();
-    let out = bin().arg("--root").arg(&root).args(["settings", "--machine", "PC"]).output().unwrap();
+    let out = bin().arg("--data").arg(&root).args(["settings", "--machine", "PC"]).output().unwrap();
     assert_eq!(out.status.code(), Some(1));
     assert!(text(&out.stderr).contains("cannot read"));
     let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
-fn the_root_is_found_from_the_working_directory() {
-    let root = tmp("find-root");
-    std::fs::create_dir_all(root.join("papers")).unwrap();
-    std::fs::write(root.join("tags.toml"), "[tags]\n").unwrap();
-    std::fs::create_dir_all(root.join("papers").join("x")).unwrap();
-    let out = bin().current_dir(root.join("papers").join("x")).args(["settings", "--machine", "PC"]).output().unwrap();
-    assert!(ok(&out).starts_with(&root.canonicalize().unwrap().display().to_string().replace(r"\\?\", "")), "{out:?}");
-    let lost = tmp("lost");
-    let out = bin().current_dir(&lost).args(["settings"]).output().unwrap();
-    // A temp dir outside any repository: a clear error naming --root.
-    if out.status.code() == Some(1) {
-        assert!(text(&out.stderr).contains("--root"));
+fn the_data_root_comes_from_the_flag_else_the_env_var_else_the_user_config() {
+    let (cfg, state) = (tmp("order-cfg"), tmp("order-state"));
+    let (from_config, from_env, from_flag) = (tmp("order-config-root"), tmp("order-env-root"), tmp("order-flag-root"));
+    let cmd = |env_root: Option<&Path>, flag: Option<&Path>, args: &[&str]| {
+        let mut c = bin();
+        c.env("LITERARTHUR_CONFIG_DIR", &cfg).env("LITERARTHUR_STATE_DIR", &state).env_remove("LITERARTHUR_DATA");
+        if let Some(r) = env_root {
+            c.env("LITERARTHUR_DATA", r);
+        }
+        if let Some(f) = flag {
+            c.arg("--data").arg(f);
+        }
+        c.args(args).output().unwrap()
+    };
+    let shown = |o: &Output| text(&o.stdout).lines().find(|l| l.starts_with("Data root: ")).unwrap_or_default().to_string();
+    // nothing names a Data root: the error names the three ways
+    let out = cmd(None, None, &["settings"]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = text(&out.stderr);
+    assert!(err.contains("--data") && err.contains("LITERARTHUR_DATA") && err.contains("settings set-data"), "{err}");
+    // set-data writes the User config, and nothing needs a Data root for it
+    let out = cmd(None, None, &["settings", "set-data", &from_config.to_string_lossy()]);
+    assert!(ok(&out).contains("data_root"));
+    assert!(std::fs::read_to_string(cfg.join("config.toml")).unwrap().contains("data_root"));
+    assert_eq!(shown(&cmd(None, None, &["settings"])), format!("Data root: {}", from_config.display()));
+    assert_eq!(shown(&cmd(Some(&from_env), None, &["settings"])), format!("Data root: {}", from_env.display()));
+    assert_eq!(shown(&cmd(Some(&from_env), Some(&from_flag), &["settings"])), format!("Data root: {}", from_flag.display()));
+    for d in [&cfg, &state, &from_config, &from_env, &from_flag] {
+        let _ = std::fs::remove_dir_all(d);
     }
-    let _ = std::fs::remove_dir_all(&root);
-    let _ = std::fs::remove_dir_all(&lost);
 }
 
 // test_file_issue_writes_open_issue, with its check.issue_errors part: `literarthur check` accepts the file.

@@ -20,8 +20,6 @@ pub const ISSUES_DIR: &str = "issues";
 pub const PAPERS_DIR: &str = "papers";
 pub const SYNTHESIS_DIR: &str = "synthesis";
 pub const REPORTS_DIR: &str = "reports";
-/// Where `run` puts the batch worktrees (gitignored).
-pub const WORKTREES_DIR: &str = ".scratch/worktrees";
 pub const BATCH_PREFIX: &str = "batch/";
 /// Seconds per task.
 pub const DEFAULT_TIMEOUT: u64 = 3600;
@@ -674,22 +672,14 @@ pub fn unsafe_pdf_name(name: &str) -> bool {
     name.contains(['"', '%', '\r', '\n'])
 }
 
-/// The path of a loose PDF of the user's `papers/`, from the batch worktree.
-pub fn pdf_relpath(pdf_name: &str) -> String {
-    let ups = WORKTREES_DIR.split('/').count() + 1;
-    let mut parts = vec![".."; ups];
-    parts.extend([PAPERS_DIR, pdf_name]);
-    parts.join("/")
-}
-
 /// The body of an ingestion task.
 pub fn ingestion_body(pdf_name: &str, relpath: &str) -> String {
     format!(
         "Ingest one new paper into this knowledge base: the PDF `{pdf_name}`, dropped loose in the user's `papers/`.
 Follow `{INGEST_SKILL}` (and AGENTS.md), with these changes because you run unattended in a batch worktree:
 
-- The PDF is not in this worktree (PDFs are gitignored). It is in the user's checkout, three folders up from
-  here: `{relpath}`. Step 1 (the scan) and step 2 (go / no-go) are done: the user queued this task and set the
+- The PDF is not in this worktree (PDFs are gitignored). It is in the user's checkout, at the absolute path
+  `{relpath}`. Step 1 (the scan) and step 2 (go / no-go) are done: the user queued this task and set the
   OCR page budget. Convert only this PDF.
 - Step 3: run `literarthur ocr \"{relpath}\" -o papers --dry-run` first, then the same command
   without `--dry-run`. `-o papers` writes `papers/<Year>_<Author>_<keywords>/` here, in the worktree; the command
@@ -996,14 +986,13 @@ pub fn figures_digitise_body(folder: &str, key: &str, task: &str, figures: &[(St
             format!("  - `{id}`{panel}: {name}, PDF page {page}, {kind}, record type hint {hint}\n")
         })
         .collect();
-    let project = format!(".scratch/digiplot/{folder}.digiplot");
     format!(
         "Digitise the figures of one paper, `{PAPERS_DIR}/{folder}/` (key `{key}`), that have no Digitisation yet:\n\n{list}\n\
          Follow AGENTS.md, section Records, and digiplot's `docs/mcp.md` (Agent workflow):\n\n\
-         - Run `literarthur figures prepare {folder}`: it builds the Working project `{project}`, one digiplot Figure per \
+         - Run `literarthur figures prepare {folder}`: it builds the Working project `{folder}.digiplot` (it prints the absolute path), one digiplot Figure per \
          tagged image (per panel) whose slug is the image id (`img-3`, `img-3-a`), its metadata pre-filled.\n\
-         - Use the digiplot MCP tools (server `digiplot`, Headless mode) on that project: `open_project` (the absolute path of \
-         `{project}` under the worktree root), `list_figures`, then for each figure above, passing `figure` (the slug) in every call: \
+         - Use the digiplot MCP tools (server `digiplot`, Headless mode) on that project: `open_project` (the absolute path that command printed), \
+         `list_figures`, then for each figure above, passing `figure` (the slug) in every call: \
          `view`, `detect_axes`, `set_calibration` (tick values read from the axis labels only), `image_colours`, `add_dataset` \
          per curve, `auto_trace` or `add_points`, `view` again to check the points, `set_metadata`. Every change is saved at once; \
          do not call `export`.\n\

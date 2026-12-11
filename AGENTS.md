@@ -57,7 +57,7 @@ find it). The check reads only the repository, never the PDF store.
 see Issues), `literarthur page` (a PDF page, see Reading a question), `literarthur review extract|resolve|search`
 (the draft-review helper, see Reviewing a draft), `literarthur flatten` (the one-time topic-folder flattening of the repo and the PDF store; `--help`), `literarthur dedup records|match-text|match-identity|stored-copies` (the duplicate checks, answering JSON), `literarthur ocr`, `literarthur trim-md` and `literarthur ingest scan|new|run|mark|store|duplicate` (the converter and the ingest, see Adding papers), `literarthur build db|migrate` (the records database and the `records.yaml` schema upgrades, see Records), `literarthur build index|bib` (`INDEX.md` and `library.bib` from the cards, see Writing into the base), `literarthur build lite` (a paper's `.lite.md` from its OCR response and `corrections.yaml`, see Page markers and Writing into the base), `literarthur authors fetch|dump|validate` (see Authors), `literarthur digitise` (see Records), `literarthur figures list|tag|prepare|open|import|tasks` (the digiplot link, see Figures), `literarthur records validate|parse` (a `records.yaml` checked, or read as JSON; see Records), `literarthur check` (the base check, see Layout), `literarthur tasks list|generate|backfill|run|accept|reject` (the task runner and its batches, see `tasks/README.md`), `literarthur embed [--full]`, `literarthur semantic <query> [--hybrid]` and `literarthur related <Key>` (Semantic search, see Reading a question), `literarthur mcp` (the Dashboard link's MCP server, see Dashboard link) and `literarthur install-hooks [--force]` (the git pre-commit hook). Install it once per
 machine with `dashboard/install.ps1` (it runs `cargo install --path crates/cli`), which puts it on
-`PATH`; commands find the repository from the working directory, or from `--root <path>`. A caller
+`PATH`; commands take the Data root from `--data <path>`, else `LITERARTHUR_DATA`, else `data_root` of the User config (`literarthur settings set-data <path>`; ADR 0016); per-machine state (caches, Working projects, Ingest run files, batch worktrees) lives under `LITERARTHUR_STATE_DIR`, else `%LOCALAPPDATA%\literarthur`, keyed by Data root. `cargo run` and the tests point both at `.scratch/dev-env/` (`.cargo/config.toml`). A caller
 that cannot find the command stops with an error naming that step: the pre-commit hook looks at
 `$LITERARTHUR_BIN`, then `PATH`, then `target/release|debug` of this repository; a batch
 (`literarthur tasks run`) gives its agents and `done` commands its own binary, as `$LITERARTHUR_BIN`
@@ -132,7 +132,7 @@ Read in this order, stopping when the question is answered:
    Semantic search runs the Hugging Face model `BAAI/bge-small-en-v1.5` in
    the `literarthur` binary (candle). Its vectors (several per card: the title with summary and tags, then one per Key finding, a paper ranking by 0.7 times
    its head vector's similarity plus 0.3 times its best finding's;
-   one per ~200-word window of each page) live in the gitignored Vector cache `.scratch/cache/semantic/vectors.sqlite`,
+   one per ~200-word window of each page) live in the Vector cache `cache/semantic/vectors.sqlite` of the state folder,
    refreshed incrementally before each query; the first build of a machine is
    `literarthur embed` (about 10 minutes on CPU). The top 30 papers are then reordered by a cross-encoder
    (`cross-encoder/ms-marco-MiniLM-L-6-v2`, fused with the earlier order by reciprocal rank fusion): on by default,
@@ -335,7 +335,7 @@ validate, write and rebuild `records.sql` and `records.sqlite`:
   [--panels a,b] [--source si]`: tag a quantitative plot (calibrated axes, data marks); `--hint` is the record type its
   y axis could feed. `literarthur figures tag <paper> --screened` records that every figure of the paper was looked at
   (also when none is tagged).
-- `literarthur figures prepare <paper> [<id>...]`: the Working project `.scratch/digiplot/<folder>.digiplot/`
+- `literarthur figures prepare <paper> [<id>...]`: the Working project `digiplot/<folder>.digiplot/` in the state folder
   (gitignored), one digiplot Figure per tagged image or panel: a 300 dpi crop of the PDF page, metadata pre-filled.
   `literarthur figures open` also starts the digiplot window on it (`digiplot_exe` of the machine settings).
 - Digitise in digiplot: the user in its window, or an agent through digiplot-mcp in Headless mode on the Working
@@ -447,7 +447,7 @@ one per paper. Format and rules: the `crates/core/src/authors.rs` docs (`literar
   Crossref API key (header `crossref-api-key: Bearer <key>`), else the free Polite pool with a Contact
   e-mail (no account; `crossref_mailto` in the machine settings, ADR 0006, or the `CROSSREF_MAILTO`
   environment variable), else Public. All three serve the same metadata; Plus is never required. A
-  rejected key (HTTP 401) warns once and falls back. Answers are cached 30 days in `.scratch/cache/crossref/`.
+  rejected key (HTTP 401) warns once and falls back. Answers are cached 30 days in `cache/crossref/` of the state folder.
   `literarthur crossref status` shows the pool, `literarthur crossref test` checks it against Crossref's
   `x-api-pool` header.
 - The Dashboard Authors view edits entries, renames or merges names (rewriting the cards'

@@ -205,14 +205,16 @@ fn cli_outside_repo() {
     }
 }
 
-// test_cli_default_root_is_repo: with no --root the base is the repository's (found from the working directory)
+// test_cli_default_root_is_repo: with no --data the base is the one LITERARTHUR_DATA names (an empty one here)
 #[test]
-fn cli_default_root_is_repo() {
+fn cli_default_root_is_the_env_data_root() {
     let env = env("default-root");
+    let empty = env.base.join("empty-data-root");
+    std::fs::create_dir_all(&empty).unwrap();
     let o = Command::new(env!("CARGO_BIN_EXE_literarthur"))
         .args(["review", "resolve"])
         .arg(&env.draft)
-        .current_dir(repo_root())
+        .env("LITERARTHUR_DATA", &empty)
         .output()
         .unwrap();
     let data = json_of(&o);

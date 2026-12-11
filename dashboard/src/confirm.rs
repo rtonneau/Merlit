@@ -1723,10 +1723,6 @@ mod tests {
         git(&bed.root, &["add", "tasks/t1.md"]);
         refused_with("staged changes in tasks/t1.md", StatusCode::UNPROCESSABLE_ENTITY).await;
         git(&bed.root, &["reset", "-q", "--", "tasks/t1.md"]);
-        // the launcher refuses a worktree folder git does not ignore
-        commit(&bed, ".gitignore", ".stubs/\n");
-        refused_with("not gitignored", StatusCode::CONFLICT).await;
-        commit(&bed, ".gitignore", ".scratch/\n.stubs/\n");
         ask_ok(&bed, json!({ "action": "batch" })).await;
     }
 

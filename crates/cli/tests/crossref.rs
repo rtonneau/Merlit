@@ -357,7 +357,7 @@ fn no_cache_bypasses_it() {
     let mut c = make(&root, &k, &q, &FakeClock::new(), false).0;
     c.work(DOI, true).unwrap();
     c.work(DOI, true).unwrap();
-    assert!(q.count() == 2 && !root.join(".scratch").exists());
+    assert!(q.count() == 2 && !crossref::cache_dir(&root).exists());
     let q = Queue::new(vec![ok(&work(DOI), &[]), ok(&work(DOI), &[])]);
     let mut c = client(&root, &k, &q);
     c.work(DOI, false).unwrap();
@@ -394,11 +394,11 @@ fn the_connection_test_never_uses_the_cache() {
     let mut c = client(&root, &keys(&root, None, &[]), &q);
     c.test();
     c.test();
-    assert!(q.count() == 2 && !root.join(".scratch").exists());
+    assert!(q.count() == 2 && !crossref::cache_dir(&root).exists());
 }
 
 /// An entry as the former tools/base/crossref.py wrote it (sha256 of "<accept>\n<url>", compact JSON with a
-/// float time stamp) is a cache hit: the two share `.scratch/cache/crossref/`.
+/// float time stamp) is a cache hit: the two share the cache folder.
 #[test]
 fn a_cache_entry_written_by_crossref_py_is_read() {
     let root = tmp("pyentry");
@@ -581,12 +581,12 @@ fn cli_work_is_trimmed_unless_full() {
             "URL": format!("https://doi.org/{DOI}"), "type": "journal-article"})
     );
     assert!(r.out.starts_with("{\n  \"DOI\": \"10.1000/xyz(1)\",\n  \"title\": \"A title\",\n  \"authors\": [\n    {\n      \"family\": \"Cui\""));
-    assert!(root.join(".scratch/cache/crossref").is_dir()); // the cache is on by default
+    assert!(crossref::cache_dir(&root).is_dir()); // the cache is on by default
     let root = tmp("cliworkfull");
     let cmd = Command::Work { doi: DOI.into(), full: true };
     let (r, _) = run_cli(&root, keys(&root, None, &[]), MACHINE, cmd, false, vec![ok(&work(DOI), &[])]);
     assert!(r.code == 0 && json(&r.out)["reference"].as_array().unwrap().len() == 50);
-    assert!(!root.join(".scratch").exists()); // --no-cache
+    assert!(!crossref::cache_dir(&root).exists()); // --no-cache
 }
 
 #[test]

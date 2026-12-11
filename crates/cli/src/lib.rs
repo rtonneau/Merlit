@@ -12,6 +12,7 @@ pub mod authors;
 pub mod build;
 pub mod check;
 pub mod crossref;
+pub mod dataroot;
 pub mod dedup;
 pub mod digitise;
 pub mod figures;
@@ -34,18 +35,7 @@ pub mod source;
 pub mod spawn;
 pub mod tasks;
 
-use std::path::{Path, PathBuf};
-
 /// The version `literarthur --version` prints after `literarthur `: the package version and the
 /// build id of the sources (`build.rs`). The Dashboard links this library and runs the installed
 /// `literarthur` for its batches: it refuses one whose `--version` is another build.
 pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (build ", env!("LITERARTHUR_BUILD_ID"), ")");
-
-/// The repository root: the nearest ancestor of `start` (itself included) that holds `papers/`
-/// and `tags.toml`. None outside a LiterArthur checkout.
-pub fn find_root(start: &Path) -> Option<PathBuf> {
-    start
-        .ancestors()
-        .find(|d| d.join("papers").is_dir() && d.join("tags.toml").is_file())
-        .map(Path::to_path_buf)
-}

@@ -41,8 +41,8 @@ pub struct Tool {
 pub struct Bridge {
     pub target: Option<Target>,
     pub url_error: Option<String>,
-    /// The repository the start hint names, and the root of the semantic tools (ADR 0012).
-    pub repo: PathBuf,
+    /// The Data root, None when none is set: the root of the semantic tools (ADR 0012), which then answer the missing-root error, and what the start hint names.
+    pub repo: Option<PathBuf>,
     pub tools: Vec<Tool>,
     /// The embedding model of the semantic tools, loaded on their first call (`semantic.rs`).
     pub(super) semantic: super::semantic::Model,
@@ -140,7 +140,8 @@ fn refused<T>(msg: String) -> R<T> {
 impl Bridge {
     /// A bridge to the server `url` (LITERARTHUR_DASHBOARD_URL; None or empty: the default), whose
     /// start hint names `repo`.
-    pub fn new(url: Option<&str>, repo: PathBuf) -> Bridge {
+    pub fn new(url: Option<&str>, repo: impl Into<Option<PathBuf>>) -> Bridge {
+        let repo = repo.into();
         let (target, url_error) = match configured_target(url) {
             Ok(t) => (Some(t), None),
             Err(e) => (None, Some(e)),
@@ -148,6 +149,11 @@ impl Bridge {
         let mut b = Bridge { target, url_error, repo, tools: Vec::new(), semantic: Default::default() };
         b.define();
         b
+    }
+
+    /// The Data root of the semantic tools; refused with the missing-root error when none is set.
+    pub fn root(&self) -> R<&std::path::Path> {
+        self.repo.as_deref().ok_or_else(|| Fail::Refused(crate::dataroot::missing_hint()))
     }
 
     // -- plumbing

@@ -149,6 +149,15 @@ struct Repo {
     root: PathBuf,
 }
 
+impl Drop for Repo {
+    fn drop(&mut self) {
+        // its batch worktrees live in the state folder, not under the temp dir
+        if let Ok(state) = literarthur_cli::dataroot::state_root(&self.root) {
+            let _ = std::fs::remove_dir_all(state);
+        }
+    }
+}
+
 impl std::ops::Deref for Repo {
     type Target = Path;
     fn deref(&self) -> &Path {
@@ -181,7 +190,7 @@ fn repo() -> Repo {
 }
 
 fn worktree(root: &Path) -> PathBuf {
-    root.join(".scratch").join("worktrees").join(format!("batch-{DATE}"))
+    run::worktree(root, DATE)
 }
 
 /// `literarthur check` errors, minus the fixture's synthetic ocr.json, which is only exempt under tests/fixture/.
@@ -631,20 +640,17 @@ fn existing_batch_branch_is_refused() {
     calls.borrow_mut().clear();
     let (rc, out) = run_batch(&repo, &options(0, DATE), &mut fake);
     assert_eq!(rc, 1);
-    assert!(out.starts_with(&format!("error: batch/{DATE} or .scratch/worktrees/batch-{DATE} already exists")), "{out}");
+    assert!(out.starts_with(&format!("error: batch/{DATE} or {} already exists", worktree(&repo).display())), "{out}");
     assert!(calls.borrow().is_empty());
 }
 
 #[test]
-fn worktree_must_be_gitignored() {
+fn the_worktree_is_in_the_state_folder_so_no_gitignore_is_needed() {
     let repo = repo();
     write(&repo, ".gitignore", "");
-    let (mut fake, calls) = agent();
-    let (rc, out) = run_batch(&repo, &options(0, DATE), &mut fake);
-    assert_eq!(rc, 1);
-    assert!(out.contains("is not gitignored"));
-    assert!(calls.borrow().is_empty());
-    assert_eq!(g(&repo, &["branch", "--list", &format!("batch/{DATE}")]), "");
+    let (mut fake, _calls) = agent();
+    assert_eq!(run_at(&repo, &mut fake), 0);
+    assert!(worktree(&repo).is_dir() && !worktree(&repo).starts_with(&repo.root) && !repo.join(".scratch").exists());
 }
 
 #[test]
@@ -1976,7 +1982,7 @@ fn generate_makes_one_ingestion_task_per_loose_pdf() {
     let (fm, body) = task_fields(&repo, name);
     assert_eq!((&fm["ocr_pages"], &fm["status"], &fm["allowed"]), (&text("3"), &text("queued"), &list(&["papers/**"])));
     assert_eq!((&fm["web"], &fm["paper"]), (&list(&["api.crossref.org", "doi.org"]), &text("Some_Paper_2024")));
-    assert!(body.contains(".claude/skills/ingest-papers/SKILL.md") && body.contains("\"../../../papers/Some Paper, 2024.pdf\" -o papers"));
+    assert!(body.contains(".claude/skills/ingest-papers/SKILL.md") && body.contains(&format!("\"{}\" -o papers", repo.join("papers/Some Paper, 2024.pdf").to_string_lossy().replace('\\', "/"))));
     assert!(body.contains("PDF store") && body.contains("outside this worktree"));
     assert!(task_file_errors(&repo).is_empty());
     let rules = allowed_tools(&task_of(&repo, name));

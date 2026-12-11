@@ -1104,6 +1104,18 @@ export interface IssueWritten {
  * `GET /api/settings` and `PUT /api/settings`; a refused save (422) adds `error`.
  */
 export interface SettingsView {
+    /**
+     * The User config file (`literarthur settings set-data` writes it).
+     */
+    config_file: string;
+    /**
+     * `data_root` of the User config; None when it names none.
+     */
+    config_data_root: string | null;
+    /**
+     * The Data root this server runs on (`--data` or `LITERARTHUR_DATA` may override the config).
+     */
+    data_root: string;
     default_pdfcraft: string;
     error?: string;
     file: string;

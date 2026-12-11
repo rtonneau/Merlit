@@ -214,13 +214,16 @@ impl Split {
     }
 }
 
-/// What the start hint says: how to start the Dashboard server (from the repository at `repo`).
-pub fn start_hint(repo: &Path, target_url: &str) -> String {
+/// What the start hint says: how to start the Dashboard server, from the software checkout this
+/// binary was built from, on the Data root `data` (None: none is set yet).
+pub fn start_hint(data: Option<&Path>, target_url: &str) -> String {
+    let data = data.map_or_else(|| "<Data root>".to_string(), |d| d.display().to_string());
     format!(
         "Ask the user to start the Dashboard server: in {} run `./dashboard/install.ps1 -Run` (Windows), or \
-         `cd dashboard` then `cargo run -- --root ..` (add `--port N` for another port, and set {URL_ENV} to \
+         `cd dashboard` then `cargo run -- --data {}` (add `--port N` for another port, and set {URL_ENV} to \
          match). Screen tools and Confirm requests also need the Dashboard open in a browser at {target_url}.",
-        repo.display()
+        super::built_repo().display(),
+        data
     )
 }
 
@@ -267,8 +270,8 @@ pub fn api(parts: &[&str], query: &[(&str, String)]) -> String {
 /// The HTTP client of one request at a time to the Dashboard server.
 pub struct Client {
     pub target: Target,
-    /// The repository the start hint names.
-    pub repo: PathBuf,
+    /// The Data root the start hint names.
+    pub repo: Option<PathBuf>,
     /// The largest answer read, in bytes.
     pub body_max: usize,
 }
@@ -308,7 +311,8 @@ struct Answer {
 }
 
 impl Client {
-    pub fn new(target: Target, repo: PathBuf) -> Client {
+    pub fn new(target: Target, repo: impl Into<Option<PathBuf>>) -> Client {
+        let repo = repo.into();
         Client { target, repo, body_max: BODY_MAX }
     }
 
@@ -322,7 +326,7 @@ impl Client {
                 "The Dashboard server is not running at {} ({}). {}",
                 t.url,
                 strerror(&e),
-                start_hint(&self.repo, &t.url)
+                start_hint(self.repo.as_deref(), &t.url)
             ))
         })?;
         let wait = Some(Duration::from_secs(timeout.max(1)));

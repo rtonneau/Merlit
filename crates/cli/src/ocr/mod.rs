@@ -152,7 +152,7 @@ pub struct Args {
     /// Do not look references up on Crossref (no references.bib)
     #[arg(long)]
     pub no_resolve: bool,
-    /// Ask Crossref again instead of reusing its answers cached in .scratch/cache/crossref/
+    /// Ask Crossref again instead of reusing its answers cached in the state folder (cache/crossref/)
     #[arg(long)]
     pub no_cache: bool,
     /// Rebuild from a saved OCR response instead of calling Mistral (default PATH: DIR/assets/ocr.json; an explicit PATH needs a single PDF)

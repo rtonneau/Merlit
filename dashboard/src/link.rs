@@ -2051,7 +2051,8 @@ pub(crate) mod tests {
         put("issues/open.md", "---\nstatus: open\npaper: 2099_T_p\n---\n# Open\n\nSee PDF p. 1.\n");
         put("issues/decided.md", "---\nstatus: decided\npaper: 2099_T_p\n---\n# Decided\n\n## Decision\n\nDo it.\n");
         put("tasks/t1.md", "---\nstatus: done\npaper: 2099_T_p\n---\nbody\n");
-        put(".scratch/dashboard/selection.json", "{\"tasks\": [\"t1\"]}\n");
+        std::fs::create_dir_all(literarthur_cli::ingest::state_dir(&root)).unwrap();
+        std::fs::write(literarthur_cli::ingest::state_file(&root, "selection.json"), "{\"tasks\": [\"t1\"]}\n").unwrap();
         for script in ["apikeys", "crossref", "openalex"] {
             put(
                 &format!("tools/base/{script}.py"),
@@ -2219,6 +2220,7 @@ pub(crate) mod tests {
             get("/api/pdf/{folder}", "/api/pdf/2099_T_p", Read(503)),
             get("/api/settings", "/api/settings", Closed(SETTINGS_REASON)),
             row("PUT", "/api/settings", "/api/settings", Some(json!({ "theme": "dark" })), Closed(SETTINGS_REASON)),
+            row("PUT", "/api/settings/data-root", "/api/settings/data-root", Some(json!({ "path": "x" })), Closed(SETTINGS_REASON)),
             get("/api/keys", "/api/keys", Closed(SETTINGS_REASON)),
             row("PUT", "/api/keys/{name}", "/api/keys/openalex", Some(json!({ "value": "k" })), Closed(SETTINGS_REASON)),
             row("DELETE", "/api/keys/{name}", "/api/keys/crossref", None, Closed(SETTINGS_REASON)),

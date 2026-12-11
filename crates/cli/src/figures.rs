@@ -1,5 +1,5 @@
 //! `literarthur figures prepare <folder|Key> [<id>...]`: the Working project of a paper, the digiplot
-//! Project folder `.scratch/digiplot/<folder>.digiplot/` (ADR 0014) that the digiplot window opens.
+//! Project folder `digiplot/<folder>.digiplot/` in the state folder (ADR 0014) that the digiplot window opens.
 //!
 //! It holds one digiplot Figure per tagged image of the paper's `figures.yaml` (one per panel when
 //! the entry lists `panels`, named `<name> <panel>`), in the file's order. The Figure's slug, and so
@@ -61,8 +61,12 @@ use crate::digitise::{checked_text, load_doc, paper_by_key, paper_pages};
 use crate::source::DiskSource;
 use crate::{page, settings};
 
-/// The Working projects, under the repository root (gitignored with `.scratch/`).
-pub const WORKING_DIR: &str = ".scratch/digiplot";
+/// The Working projects: `digiplot/` in the state folder of the Data root (`working_dir`).
+pub const WORKING_DIR: &str = "digiplot";
+
+pub fn working_dir(root: &Path) -> PathBuf {
+    crate::dataroot::state_path(root, WORKING_DIR)
+}
 /// The resolution of the crops.
 const DPI: f32 = 300.0;
 /// The resolution of a PDF's user space.
@@ -350,7 +354,7 @@ pub fn prepare(root: &Path, machine: &str, paper: &str, ids: &[String]) -> Resul
         return Err(format!("{} lists no figure", paper_file(root, &folder, FIGURES_NAME).display()));
     }
 
-    let parent = root.join(WORKING_DIR);
+    let parent = working_dir(root);
     let project_dir = parent.join(format!("{folder}.digiplot"));
     let existing = if project_dir.is_dir() { Some(ProjectFile::open(&project_dir).map_err(io)?) } else { None };
     let has = |slug: &str| existing.as_ref().is_some_and(|(_, p)| p.figures.iter().any(|f| f.slug == slug));
@@ -665,7 +669,7 @@ pub fn import(root: &Path, a: &ImportArgs) -> Result<Imported, String> {
     let shown = format!("Figure {} ({})", entry.slug, entry.name);
 
     // The saved Figure of the Working project.
-    let project_dir = root.join(WORKING_DIR).join(format!("{folder}.digiplot"));
+    let project_dir = working_dir(root).join(format!("{folder}.digiplot"));
     if !project_dir.is_dir() {
         return Err(format!("no Working project {}: run `literarthur figures prepare {}` first", project_dir.display(), a.paper));
     }
@@ -874,7 +878,7 @@ pub fn read_list(root: &Path, paper: &str) -> Result<Option<FigureList>, String>
 /// The slugs of the Figures of the paper's Working project that can be imported: a complete
 /// Calibration and at least one point. Empty when there is no Working project or it cannot be read.
 pub fn ready_slugs(root: &Path, folder: &str) -> std::collections::BTreeSet<String> {
-    let dir = root.join(WORKING_DIR).join(format!("{folder}.digiplot"));
+    let dir = working_dir(root).join(format!("{folder}.digiplot"));
     let Ok((_, project)) = ProjectFile::open(&dir) else { return Default::default() };
     project.figures.iter().filter(|f| f.calibration.is_complete() && f.datasets.iter().any(|d| !d.points.is_empty())).map(|f| f.slug.clone()).collect()
 }

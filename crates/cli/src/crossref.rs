@@ -27,7 +27,7 @@
 //!   from the x-rate-limit-interval and x-rate-limit-limit headers of the last response of the same
 //!   kind (DOI lookup or query); before the first, the public limits (5/s for a DOI lookup, 1/s for
 //!   a query);
-//! - cache: 2xx answers are kept 30 days in `.scratch/cache/crossref/` (gitignored), one
+//! - cache: 2xx answers are kept 30 days in `cache/crossref/` of the state folder of the Data root, one
 //!   `<sha256 of "<accept>\n<url>">.json` file each, keyed by the URL without `mailto` and by the
 //!   Accept header; `--no-cache` bypasses it. The files are those the former `tools/base/crossref.py`
 //!   wrote, so its cache is still read.
@@ -76,9 +76,9 @@ pub const MAX_WAIT: f64 = 60.0;
 pub const EXIT_NOT_FOUND: u8 = 3;
 pub const SEARCH_SELECT: &str = "DOI,title,issued,author,container-title";
 
-/// The cache folder under the repository root.
+/// The cache folder, in the state folder of the Data root.
 pub fn cache_dir(root: &Path) -> PathBuf {
-    root.join(".scratch").join("cache").join("crossref")
+    crate::dataroot::state_path(root, "cache/crossref")
 }
 
 /// The pool a client asks.

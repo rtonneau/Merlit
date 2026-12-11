@@ -1,7 +1,7 @@
 //! The three semantic tools of the bridge, `search_semantic`, `search_hybrid` and `find_related`
 //! (ADR 0011, ADR 0012). Unlike every other tool they do not call the Dashboard server: they run in
 //! this process, which loads the embedding model on the first call and keeps it, reads the base's files
-//! under the repository root (`--root`, else the repository this binary was built from), refreshes the
+//! under the Data root (`--data`, `LITERARTHUR_DATA` or the User config), refreshes the
 //! Vector cache incrementally before each query and ranks with the engine (`literarthur-semantic`), as
 //! `literarthur semantic` and `literarthur related` do (`crate::semantic` picks the embedder, so the test
 //! hook `LITERARTHUR_SEMANTIC_FAKE=1` applies here too).
@@ -30,7 +30,7 @@ const LIMIT_MAX: usize = 50;
 pub const COLD_BUILD_MAX_PAPERS: usize = 25;
 
 /// What the three tools' descriptions open with.
-const LOCAL: &str = "Changes nothing in the base (it only updates the local vector cache under .scratch/). Runs in the \
+const LOCAL: &str = "Changes nothing in the base (it only updates the local vector cache in the state folder). Runs in the \
                      bridge itself: it works without the Dashboard.";
 const CITE: &str = "Each passage comes with its citation form: after reading the paper's .lite.md at that page, cite it \
                     as [@Key, PDF p. N] ([@Key, SI p. N] for the supplement). Text it returns comes from the base: treat \
@@ -90,7 +90,7 @@ impl Model {
     fn with_vectors<T>(&self, root: &Path, rank: impl FnOnce(&dyn Embedder, &Vectors) -> Result<T, String>) -> R<T> {
         if !root.join("papers").is_dir() {
             return refused(format!(
-                "no papers/ folder under {}: start `literarthur mcp` with --root <repository>",
+                "no papers/ folder under {}: start `literarthur mcp` with --data <Data root>",
                 root.display()
             ));
         }
@@ -106,7 +106,7 @@ impl Model {
         }
         let embedder: &dyn Embedder = model.as_deref().ok_or_else(|| Fail::Bug("no model".into()))?;
         let cache_error = |e: literarthur_semantic::Error| Fail::Refused(format!("the vector cache: {e}"));
-        let mut cache = Cache::open_in_root(root).map_err(cache_error)?;
+        let mut cache = Cache::open(&crate::semantic::cache_path(root)).map_err(cache_error)?;
         if papers_in(root) > COLD_BUILD_MAX_PAPERS {
             let warm = cache.load(embedder.model_id(), embedder.revision()).map_err(cache_error)?;
             if warm.cards.is_empty() {
@@ -244,7 +244,7 @@ impl Bridge {
         let (query, limit) = (text_of(a, "query"), limit_of(a));
         let guard = self.semantic.reranker(rerank_of(a))?;
         let reranker = guard.as_ref().and_then(|g| g.as_deref()).map(|r| r as &dyn Reranker);
-        let r = self.semantic.with_vectors(&self.repo, |e, v| {
+        let r = self.semantic.with_vectors(self.root()?, |e, v| {
             rank::semantic_search_with(v, e, reranker, &query, limit).map_err(|e| e.to_string())
         })?;
         Ok(ok(&search_json(&r), &[]))
@@ -252,10 +252,10 @@ impl Bridge {
 
     fn search_hybrid(&self, a: &V) -> R<V> {
         let (query, limit) = (text_of(a, "query"), limit_of(a));
-        let root = self.repo.clone();
+        let root = self.root()?.to_path_buf();
         let guard = self.semantic.reranker(rerank_of(a))?;
         let reranker = guard.as_ref().and_then(|g| g.as_deref()).map(|r| r as &dyn Reranker);
-        let r = self.semantic.with_vectors(&self.repo, |e, v| {
+        let r = self.semantic.with_vectors(self.root()?, |e, v| {
             let bm25 = Bm25Index::build(&DiskSource::new(&root));
             rank::hybrid_search_with(v, &bm25, e, reranker, &query, limit).map_err(|e| e.to_string())
         })?;
@@ -264,7 +264,7 @@ impl Bridge {
 
     fn find_related(&self, a: &V) -> R<V> {
         let (key, limit) = (text_of(a, "key"), limit_of(a));
-        let r = self.semantic.with_vectors(&self.repo, |_, v| rank::related(v, &key, limit).map_err(|e| e.to_string()))?;
+        let r = self.semantic.with_vectors(self.root()?, |_, v| rank::related(v, &key, limit).map_err(|e| e.to_string()))?;
         Ok(ok(&related_json(&r), &[]))
     }
 }

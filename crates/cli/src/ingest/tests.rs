@@ -123,7 +123,7 @@ fn a_run_records_done_duplicate_and_failed() {
     assert_eq!(fake.finals, 1);
     assert_eq!(data.get("pid"), Some(&Value::Int(std::process::id() as i128)));
     assert!(!lock_path(tmp.path()).exists());
-    let log = std::fs::read_to_string(tmp.path().join(STATE_DIR).join("ingest-t.log")).unwrap();
+    let log = std::fs::read_to_string(state_file(tmp.path(), "ingest-t.log")).unwrap();
     assert!(log.contains(" papers/a.pdf\n") && log.starts_with("\n== "), "{log}");
 }
 
@@ -189,7 +189,7 @@ fn the_agent_command_is_scoped() {
     let allowed = at("--allowedTools");
     assert!(allowed.contains("Bash(literarthur ingest mark *)") && allowed.contains("Edit(papers/**)"));
     assert!(job.body.contains("papers/a.pdf") && job.body.contains("index 0"));
-    assert!(job.body.contains("`literarthur ingest mark .scratch/dashboard/ingest-t.json 0 --state ... --step ...`"), "{}", job.body);
+    assert!(job.body.contains("ingest-t.json 0 --state ... --step ...`") && job.body.contains("literarthur ingest mark "), "{}", job.body);
     let rules: Vec<&str> = allowed.split(',').collect();
     for name in ["work", "search", "bibtex"] {
         assert!(rules.contains(&format!("Bash(literarthur crossref {name} *)").as_str()));
@@ -203,7 +203,7 @@ fn the_agent_command_is_scoped() {
 // test_the_skill_runs_crossref_as_the_rules_allow (and the new commands)
 #[test]
 fn the_skill_runs_its_commands_as_the_rules_allow() {
-    let root = crate::find_root(Path::new(env!("CARGO_MANIFEST_DIR"))).expect("the repository");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("the repository");
     let skill = std::fs::read_to_string(root.join(SKILL)).unwrap();
     let prefixes: Vec<&str> = BASH_RULES.iter().filter(|r| r.contains("literarthur crossref")).map(|r| &r["Bash(".len()..r.len() - "*)".len()]).collect();
     assert_eq!(prefixes.len(), 3);
@@ -238,7 +238,7 @@ fn store_never_overwrites_and_duplicate_moves_out() {
     assert!(d.join("not_to_use").join("2024_New_a.pdf").is_file());
     assert_eq!(store(tmp.path(), "2024_New_a", false, None).unwrap_err(), "no pdf_store in this machine's settings");
     assert_eq!(store(tmp.path(), "2024_New_a", true, Some(&store_root)).unwrap(), vec!["nothing to store".to_string()]);
-    assert_eq!(duplicate(tmp.path(), "2024_New_a").unwrap(), tmp.path().join(".scratch").join("duplicates").join("2024_New_a"));
+    assert_eq!(duplicate(tmp.path(), "2024_New_a").unwrap(), crate::dataroot::state_path(tmp.path(), DUPLICATES_DIR).join("2024_New_a"));
     assert!(!d.exists());
     assert_eq!(duplicate(tmp.path(), "2024_New_a").unwrap_err(), "no paper folder 2024_New_a");
 }

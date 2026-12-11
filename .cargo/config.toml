@@ -1,0 +1,5 @@
+# Tests and `cargo run` keep the User config and the state dir in the gitignored scratch folder, never in
+# the user's real ones (ADR 0016). A variable already set in the shell wins (`force` is false).
+[env]
+LITERARTHUR_CONFIG_DIR = { value = ".scratch/dev-env/config", relative = true }
+LITERARTHUR_STATE_DIR = { value = ".scratch/dev-env/state", relative = true }

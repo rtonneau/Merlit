@@ -221,7 +221,8 @@ fn pdf_task(root: &Path, known: &mut Known, pdf: &Path) -> Result<Generated, Fau
     if pages < 1 {
         return Ok(Generated::skipped(name, format!("cannot count the pages of {file_name}")));
     }
-    let relpath = core::pdf_relpath(&file_name);
+    // the batch worktree is outside the Data root: the agent gets the absolute path
+    let relpath = root.join(PAPERS_DIR).join(&file_name).to_string_lossy().replace('\\', "/");
     let paper = core::ingest_paper(pdf_stem);
     // the new folder's name is known only after the OCR
     let allowed = [format!("{PAPERS_DIR}/**")];

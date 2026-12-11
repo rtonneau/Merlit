@@ -76,6 +76,7 @@
 
   function fill(v: SettingsView) {
     view = v;
+    dataRootInput = v.config_data_root ?? '';
     form = {
       pdf_store: v.settings.pdf_store ?? '',
       pdfcraft_exe: v.settings.pdfcraft_exe ?? '',
@@ -247,6 +248,28 @@
     }
   }
 
+  // The Data root, named in the User config (`literarthur settings set-data`); a server keeps its own root until it restarts.
+  let dataRootInput = $state('');
+  let dataRootBusy = $state(false);
+  let dataRootError = $state('');
+  let dataRootSaved = $state(false);
+
+  async function saveDataRoot() {
+    dataRootBusy = true;
+    dataRootError = '';
+    dataRootSaved = false;
+    try {
+      const d = await keyCall<SettingsView>('PUT', '/api/settings/data-root', { path: dataRootInput });
+      view = d;
+      dataRootInput = d.config_data_root ?? '';
+      dataRootSaved = true;
+    } catch (e) {
+      dataRootError = errorText(e);
+    } finally {
+      dataRootBusy = false;
+    }
+  }
+
   function typedAndNotSaved() {
     if (!view) return false;
     const savedMailto = crossref?.mailto_source === 'settings' ? crossref.mailto : '';
@@ -254,6 +277,8 @@
       saving ||
       mailtoBusy ||
       !!keyBusy ||
+      dataRootBusy ||
+      dataRootInput.trim() !== (view.config_data_root ?? '') ||
       JSON.stringify(form) !== filled ||
       Object.values(keyInput).some((v) => (v ?? '').trim()) ||
       (!!crossref && mailtoInput.trim() !== savedMailto)
@@ -298,9 +323,22 @@
   <div class="card max-w-3xl p-6">
     <p class="mb-5 text-slate-600 dark:text-slate-300">
       Settings of this desktop, <strong>{view.machine}</strong>, saved in <code>{view.file}</code>
-      (one tracked file per machine; saving does not commit it). Every tool reads them.
+      (one file per machine in the Data root). Every tool reads them.
     </p>
     <div class="flex flex-col gap-5">
+      <div class="flex flex-col gap-1.5">
+        <span class="font-medium text-slate-800 dark:text-slate-100">Data root</span>
+        <small>
+          The folder that holds the base, named in the User config <code>{view.config_file}</code>. This server runs on
+          <code>{view.data_root}</code>; a change applies when the Dashboard restarts.
+        </small>
+        <div class="flex gap-2">
+          <input type="text" class="w-full font-mono" bind:value={dataRootInput} placeholder="folder of the base" />
+          <button class="btn shrink-0" disabled={dataRootBusy || !dataRootInput.trim()} onclick={saveDataRoot}>Set</button>
+        </div>
+        {#if dataRootError}<p class="err">{dataRootError}</p>{/if}
+        {#if dataRootSaved}<small>Saved in the User config.</small>{/if}
+      </div>
       <div class="flex flex-col gap-1.5">
         <span class="font-medium text-slate-800 dark:text-slate-100">PDF store</span>
         <input type="text" class="w-full font-mono" bind:value={form.pdf_store} placeholder="folder that holds papers/&lt;folder&gt;/not_to_use/*.pdf" />

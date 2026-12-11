@@ -123,7 +123,7 @@ same first author, means the paper is already present; a likely but doubtful cas
 edition, preprint against published) is the user's decision. A citekey that is already taken
 is a reason to compare the two papers before adding a suffix.
 Already present → the PDF is a duplicate: move its new folder out of the base,
-to `.scratch/duplicates/<folder>/` (gitignored, outside the check), with its PDF
+to `duplicates/<folder>/` in the state folder (outside the Data root and the check), with its PDF
 still inside; put nothing in the PDF store and write no card. List both folders
 in the report for the user to decide; delete nothing.
 
@@ -338,7 +338,7 @@ differences:
   name, pass `--folder <folder>` too. On a failure you cannot get past, run
   `mark ... --state failed --error "<one line>"` and stop.
 - **Duplicate** (step 4): `literarthur ingest duplicate <folder>` moves the new folder
-  to `.scratch/duplicates/`; then `mark ... --state duplicate --error "duplicate of <existing folder>"`
+  to `duplicates/` in the state folder; then `mark ... --state duplicate --error "duplicate of <existing folder>"`
   and stop.
 - **Store** (steps 5 and 9.2): `literarthur ingest store <folder>` (`--si` for a
   supplement) moves the PDF and copies the OCR JSON, never overwriting; its output names any

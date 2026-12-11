@@ -1,9 +1,9 @@
 //! `literarthur`: the command-line tool of the LiterArthur knowledge base.
 //!
 //! Install it once per machine with `cargo install --path crates/cli` (`dashboard/install.ps1`
-//! does it) so that `literarthur` is on `PATH`. Every command takes the repository root from
-//! `--root`, else the nearest ancestor of the working directory that holds `papers/` and
-//! `tags.toml`.
+//! does it) so that `literarthur` is on `PATH`. Every command takes the Data root from `--data`,
+//! else `LITERARTHUR_DATA`, else `data_root` in the User config (`literarthur settings set-data
+//! <path>` writes it); see `literarthur_cli::dataroot`.
 
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -11,25 +11,27 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 use literarthur_cli::apikeys::{self, Keys};
-use literarthur_cli::{authors, build, check, crossref, dedup, digitise, figures, find_root, flatten, hooks, ingest, issue, mcp, net, ocr, openalex, page, records, review, semantic, settings};
+use literarthur_cli::{authors, build, check, crossref, dataroot, dedup, digitise, figures, flatten, hooks, ingest, issue, mcp, net, ocr, openalex, page, records, review, semantic, settings};
 
 #[derive(Parser)]
 #[command(name = "literarthur", version = literarthur_cli::VERSION, about = "The LiterArthur knowledge-base tool")]
 struct Cli {
-    /// The repository root (default: found from the working directory)
-    #[arg(long, global = true)]
-    root: Option<PathBuf>,
+    /// The Data root, the folder that holds the base (default: LITERARTHUR_DATA, else data_root of the User config; see `settings`)
+    #[arg(long, global = true, alias = "root")]
+    data: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
 
 #[derive(Subcommand)]
 enum Command {
-    /// Print this machine's settings file path and its values
+    /// Print the User config path, the Data root, the state dir and this machine's settings (`settings set-data <path>` names the Data root)
     Settings {
         /// The machine whose settings to read (default: this computer, upper-cased)
         #[arg(long)]
         machine: Option<String>,
+        #[command(subcommand)]
+        action: Option<SettingsCommand>,
     },
     /// Issues for the user (issues/README.md)
     Issue {
@@ -181,14 +183,23 @@ enum Command {
     /// the user's open Dashboard tab, search and read the base, and change it through the Dashboard
     /// server, Publish and runs only after the user's click. LITERARTHUR_DASHBOARD_URL gives the server
     /// (default http://127.0.0.1:7878; only http://127.0.0.1:<port> or http://localhost:<port>).
-    /// --root only names the repository in the hint given when the server is down (default: the
-    /// repository this binary was built from).
+    /// The semantic tools read the Data root (--data, LITERARTHUR_DATA or the User config); the hint
+    /// given when the server is down names it.
     Mcp,
     /// Install the git pre-commit hook that runs the base check
     InstallHooks {
         /// Replace a pre-commit hook this command did not write
         #[arg(long)]
         force: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum SettingsCommand {
+    /// Write data_root in the User config: the Data root of every command that gets no --data and no LITERARTHUR_DATA
+    SetData {
+        /// The Data root folder
+        path: PathBuf,
     },
 }
 
@@ -269,7 +280,7 @@ enum IngestCommand {
         #[arg(long)]
         si: bool,
     },
-    /// Move a duplicate's new folder out of the base, to .scratch/duplicates/
+    /// Move a duplicate's new folder out of the base, to `duplicates/` in the state folder
     Duplicate { folder: String },
 }
 
@@ -458,7 +469,7 @@ enum FiguresCommand {
         #[arg(long, value_name = "KEY")]
         paper: Vec<String>,
     },
-    /// Build or complete .scratch/digiplot/<folder>.digiplot/: one Figure per tagged image (per panel) of figures.yaml, a 300 dpi crop of the PDF page with its metadata pre-filled; only missing Figures are added
+    /// Build or complete digiplot/<folder>.digiplot/ in the state folder (see `settings`): one Figure per tagged image (per panel) of figures.yaml, a 300 dpi crop of the PDF page with its metadata pre-filled; only missing Figures are added
     Prepare {
         /// The paper folder under papers/, or its card key
         paper: String,
@@ -625,7 +636,7 @@ struct FlattenArgs {
     /// Leave the PDF store alone
     #[arg(long)]
     skip_store: bool,
-    /// Where to write the move manifest (default: <root>/.scratch/flatten-manifest-<time>.json)
+    /// Where to write the move manifest (default: flatten-manifest-<time>.json in the state folder)
     #[arg(long)]
     manifest: Option<PathBuf>,
     /// The topic folders to flatten
@@ -792,13 +803,7 @@ struct FileArgs {
 }
 
 fn root_of(cli: &Cli) -> Result<PathBuf, String> {
-    if let Some(r) = &cli.root {
-        return Ok(r.clone());
-    }
-    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    find_root(&cwd).ok_or_else(|| {
-        format!("{} is not inside a LiterArthur repository (no papers/ and tags.toml above it); use --root", cwd.display())
-    })
+    dataroot::resolve(cli.data.as_deref())
 }
 
 fn body_of(a: &FileArgs) -> Result<String, String> {
@@ -841,17 +846,9 @@ fn stdin_text() -> Result<String, Failure> {
     Ok(s)
 }
 
-/// `flatten` runs on a base that has no `papers/` yet: the root is `--root`, else the nearest
-/// ancestor with a `tags.toml`.
+/// `flatten` runs on a base that has no `papers/` yet: its root is the Data root as any command's.
 fn flatten_root(cli: &Cli) -> Result<PathBuf, Failure> {
-    if let Some(r) = &cli.root {
-        return Ok(r.clone());
-    }
-    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    cwd.ancestors()
-        .find(|d| d.join("tags.toml").is_file())
-        .map(std::path::Path::to_path_buf)
-        .ok_or_else(|| format!("{} is not inside a LiterArthur repository (no tags.toml above it); use --root", cwd.display()).into())
+    root_of(cli).map_err(Failure::from)
 }
 
 fn run_flatten(cli: &Cli, a: &FlattenArgs) -> Result<(), Failure> {
@@ -998,11 +995,22 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         println!("{}", review::extract(&draft_text(draft)?).dump());
         return Ok(());
     }
+    // `settings set-data` needs no Data root: it is how one is named.
+    if let Command::Settings { action: Some(SettingsCommand::SetData { path }), .. } = &cli.command {
+        let written = dataroot::set_data_root(path)?;
+        println!("data_root = {} (in {})", written.display(), dataroot::config_path()?.display());
+        return Ok(());
+    }
     let root = root_of(cli)?;
     match &cli.command {
-        Command::Settings { machine } => {
+        Command::Settings { machine, .. } => {
             let machine = machine.as_ref().map(|m| m.trim().to_uppercase()).unwrap_or_else(settings::machine_name);
-            print!("{}", settings::report(&root, &machine)?);
+            let report = settings::report(&root, &machine)?;
+            println!("User config: {}", dataroot::config_path()?.display());
+            println!("Data root: {}", root.display());
+            println!("State dir: {}", dataroot::state_dir()?.display());
+            println!("State of this Data root: {}", dataroot::state_root(&root)?.display());
+            print!("Machine settings: {report}");
         }
         Command::Issue { action: IssueCommand::File(a) } => {
             let body = body_of(a)?;
@@ -1126,7 +1134,7 @@ fn main() -> ExitCode {
             };
             // as build.py: a folder given as papers/<folder> names the root, unless --root does
             let parent = folder.as_ref().and_then(|f| f.parent()).filter(|p| p.file_name().is_some_and(|n| n == "papers"));
-            let root = match (&cli.root, parent) {
+            let root = match (&cli.data, parent) {
                 (None, Some(papers)) => Ok(papers.parent().map(PathBuf::from).unwrap_or_default()),
                 _ => root_of(&cli),
             };
@@ -1167,7 +1175,9 @@ fn main() -> ExitCode {
         Command::Ingest { action } => Some(root_of(&cli).map(|root| run_ingest(&root, action)).map_err(Failure::from)),
         Command::Tasks { action } => Some(root_of(&cli).map(|root| run_tasks(&root, action)).map_err(Failure::from)),
         Command::Mcp => {
-            let repo = cli.root.as_deref().map_or_else(mcp::built_repo, |r| std::path::absolute(r).unwrap_or_else(|_| r.to_path_buf()));
+            // the Data root of the semantic tools; with none set the bridge still starts and they say so,
+            // and the cause (no root, or an unreadable or malformed User config) goes to stderr
+            let repo = root_of(&cli).map_err(|e| eprintln!("literarthur mcp: {e}")).ok();
             mcp::serve(repo);
             Some(Ok(0))
         }

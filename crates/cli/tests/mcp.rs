@@ -382,6 +382,8 @@ impl Proc {
         }
         cmd.arg("mcp").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         cmd.current_dir(std::env::temp_dir());
+        // never the user's real Data root from the shell
+        cmd.env_remove("LITERARTHUR_DATA");
         for k in ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"] {
             cmd.env_remove(k);
         }
@@ -1604,7 +1606,7 @@ fn the_semantic_tools_work_with_the_dashboard_down_and_make_no_request_to_it() {
         assert_eq!(keys, vec![OTHER.to_string()], "the paper itself is left out");
     }
     assert_eq!(f.count(), 0, "the semantic tools must not call the Dashboard: {:?}", f.requests());
-    assert!(base.root.join(".scratch/cache/semantic/vectors.sqlite").is_file(), "the cache is built under the root");
+    assert!(literarthur_cli::semantic::cache_path(&base.root).is_file(), "the cache is built under the root");
 }
 
 #[test]
@@ -1635,7 +1637,7 @@ fn semantic_failures_are_tool_errors_that_say_what_to_do() {
     for n in 0..30 {
         add_paper(&base.root, &format!("2090_Filler{n}_x"), &format!("Filler{n}_2090"), "Filler", "Filler text.");
     }
-    let _ = std::fs::remove_dir_all(base.root.join(".scratch"));
+    let _ = std::fs::remove_dir_all(literarthur_cli::semantic::cache_path(&base.root).parent().unwrap());
     let mut b = base.bridge();
     let r = b.call("search_hybrid", js(serde_json::json!({"query": "filler"})));
     assert!(is_error(&r) && text(&r).contains("literarthur embed"), "{}", text(&r));
@@ -1654,6 +1656,18 @@ fn semantic_failures_are_tool_errors_that_say_what_to_do() {
 }
 
 #[test]
+fn with_no_data_root_the_bridge_starts_and_the_semantic_tools_say_so() {
+    let cfg = std::env::temp_dir().join(format!("literarthur-mcp-noconfig-{}", std::process::id()));
+    let url = format!("http://127.0.0.1:{}", free_port());
+    let cfg_s = cfg.to_string_lossy().into_owned();
+    let mut b = Proc::start_in(Some(url.as_ref()), &[("LITERARTHUR_SEMANTIC_FAKE", "1"), ("LITERARTHUR_CONFIG_DIR", cfg_s.as_str())], None);
+    b.init("2025-06-18");
+    let r = b.call("search_semantic", j(r#"{"query": "x"}"#));
+    assert!(is_error(&r) && text(&r).contains("--data") && text(&r).contains("settings set-data"), "{}", text(&r));
+    assert!(b.alive());
+}
+
+#[test]
 fn a_root_without_papers_is_refused_by_the_semantic_tools() {
     let dir = std::env::temp_dir().join(format!("literarthur-mcp-semantic-noroot-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -1661,7 +1675,7 @@ fn a_root_without_papers_is_refused_by_the_semantic_tools() {
     let mut b = Proc::start_in(Some(url.as_ref()), &[("LITERARTHUR_SEMANTIC_FAKE", "1")], Some(&dir));
     b.init("2025-06-18");
     let r = b.call("search_semantic", j(r#"{"query": "x"}"#));
-    assert!(is_error(&r) && text(&r).contains("papers/") && text(&r).contains("--root"), "{}", text(&r));
+    assert!(is_error(&r) && text(&r).contains("papers/") && text(&r).contains("--data"), "{}", text(&r));
     drop(b);
     let _ = std::fs::remove_dir_all(&dir);
 }

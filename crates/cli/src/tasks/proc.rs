@@ -110,8 +110,10 @@ pub fn git(cwd: &Path, args: &[&str], check: bool) -> Result<Out, Fault> {
 
 /// The environment of an agent or `done` command in a task worktree: no .pyc written there, and
 /// `exe` (the `literarthur` of the batch; a worktree has no target/ of its own) as LITERARTHUR_BIN
-/// and its folder first on PATH, so `literarthur ...` finds it.
-fn worktree_env(cmd: &mut Command, exe: &Path) {
+/// and its folder first on PATH, so `literarthur ...` finds it; `worktree` is their Data root (LITERARTHUR_DATA).
+fn worktree_env(cmd: &mut Command, exe: &Path, worktree: &Path) {
+    // the worktree is the base these commands read and write, not the Data root of the config
+    crate::dataroot::pin_data_and_state(cmd, worktree);
     cmd.env("PYTHONDONTWRITEBYTECODE", "1");
     let exe = std::fs::canonicalize(exe).map(|p| crate::check::resolved_root(&p)).unwrap_or_else(|_| exe.to_path_buf());
     cmd.env("LITERARTHUR_BIN", &exe);
@@ -224,7 +226,7 @@ pub fn run_agent(command: &[String], body: &str, cwd: &Path, timeout: u64, log: 
         let err = out.try_clone()?;
         let mut cmd = Command::new(&claude);
         cmd.args(&command[1..]).stdin(Stdio::piped()).stdout(out).stderr(err).current_dir(cwd);
-        worktree_env(&mut cmd, exe);
+        worktree_env(&mut cmd, exe, cwd);
         own_group(&mut cmd);
         cmd.spawn()
     })();
@@ -267,7 +269,7 @@ pub fn run_shell(command: &str, cwd: &Path, timeout: u64, exe: &Path) -> Result<
         let err = out.try_clone().map_err(|e| (126, format!("could not start: {e}")))?;
         let mut cmd = shell(command);
         cmd.current_dir(cwd).stdin(Stdio::null()).stdout(out).stderr(err);
-        worktree_env(&mut cmd, exe);
+        worktree_env(&mut cmd, exe, cwd);
         own_group(&mut cmd);
         cmd.spawn().map_err(|e| (126, format!("could not start: {e}")))
     })();

@@ -11,7 +11,7 @@
 //! literarthur ingest duplicate FOLDER                           move a duplicate out of the base
 //! ```
 //!
-//! A status file (`.scratch/dashboard/ingest-<stamp>.json`) is the run's selection and its
+//! A status file (`dashboard/ingest-<stamp>.json` in the state folder of the Data root, `dataroot::state_path`) is the run's selection and its
 //! progress, one entry per PDF:
 //!
 //! ```text
@@ -27,11 +27,11 @@
 //! The agent reports its steps with `mark`; when it ends, an entry still `processing` becomes `done`
 //! if its folder has a card.md, else `failed` (with the agent's exit code and output tail). After
 //! the last entry it runs `literarthur build index`, `bib`, `db` and `check` once and records the
-//! result in `final`. Nothing is committed. One run at a time: `.scratch/dashboard/ingest.lock`
+//! result in `final`. Nothing is committed. One run at a time: `dashboard/ingest.lock` there
 //! holds the launcher's PID; a lock whose process is gone is taken over.
 //!
 //! `store` is step 5 of the skill (move the PDF to the PDF store, copy ocr.json, never overwrite)
-//! and `duplicate` moves a duplicate's new folder to `.scratch/duplicates/`, so the headless agent
+//! and `duplicate` moves a duplicate's new folder to `duplicates/` there, so the headless agent
 //! needs no general shell.
 //!
 //! The scan lists the loose PDFs (every *.pdf directly in papers/, or the TARGETs) with their page
@@ -56,9 +56,10 @@ use literarthur_core::dedup as core_dedup;
 use crate::pyjson::Value;
 
 pub const PAPERS_DIR: &str = "papers";
-pub const STATE_DIR: &str = ".scratch/dashboard";
+/// The Ingest run files (status, log, lock) and the Dashboard's own files, under the state folder of the Data root.
+pub const STATE_DIR: &str = "dashboard";
 pub const LOCK_NAME: &str = "ingest.lock";
-pub const DUPLICATES_DIR: &str = ".scratch/duplicates";
+pub const DUPLICATES_DIR: &str = "duplicates";
 pub const STATES: [&str; 5] = ["queued", "processing", "done", "duplicate", "failed"];
 /// US dollars per PDF (claude --max-budget-usd).
 pub const DEFAULT_BUDGET: f64 = 3.0;
@@ -209,12 +210,12 @@ pub fn new_status(root: &Path, pdfs: &[String], budget: f64, stamp: Option<&str>
     let entries = pdfs.iter().map(|p| entry_for(root, p)).collect::<Result<Vec<_>, _>>()?;
     let now = chrono::Local::now();
     let stamp = stamp.map(str::to_string).unwrap_or_else(|| now.format("%Y%m%d-%H%M%S").to_string());
-    let path = root.join(STATE_DIR).join(format!("ingest-{stamp}.json"));
+    let path = state_file(root, &format!("ingest-{stamp}.json"));
     let data = Value::obj([
         ("started", Value::str(now.format("%Y-%m-%dT%H:%M:%S").to_string())),
         ("pid", Value::Null),
         ("budget", Value::Float(budget)),
-        ("log", Value::str(format!("{STATE_DIR}/ingest-{stamp}.log"))),
+        ("log", Value::str(state_file(root, &format!("ingest-{stamp}.log")).to_string_lossy().into_owned())),
         ("entries", Value::Arr(entries)),
         ("final", Value::Null),
     ]);
@@ -320,8 +321,18 @@ impl Drop for KillOnDrop<'_> {
     }
 }
 
+/// The Dashboard's folder in the state folder of the Data root: Ingest run files, the lock, the
+/// Selection, batch logs, the Upload record.
+pub fn state_dir(root: &Path) -> PathBuf {
+    crate::dataroot::state_path(root, STATE_DIR)
+}
+
+pub fn state_file(root: &Path, name: &str) -> PathBuf {
+    state_dir(root).join(name)
+}
+
 fn lock_path(root: &Path) -> PathBuf {
-    root.join(STATE_DIR).join(LOCK_NAME)
+    state_file(root, LOCK_NAME)
 }
 
 /// Write the lock with our PID; the PID of a live holder instead when there is one.
@@ -460,6 +471,7 @@ impl Agents for Claude {
             let args = agent_command(&exe.to_string_lossy(), budget);
             let mut cmd = Command::new(&args[0]);
             cmd.args(&args[1..]).stdin(Stdio::piped()).stdout(out).stderr(err).current_dir(root);
+            crate::dataroot::pin_data_and_state(&mut cmd, root);
             // the agent's `literarthur` is this binary
             if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
                 let path = std::env::var_os("PATH").unwrap_or_default();
@@ -574,9 +586,8 @@ pub fn run(root: &Path, status: &Path, budget: f64, claude: &str, timeout: u64, 
         data.set("pid", Value::Int(std::process::id() as i128));
         data.set("budget", Value::Float(budget));
         let stem = status.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let log_rel = data.get("log").filter(|l| l.truthy()).map(|l| l.to_string()).unwrap_or_else(|| format!("{STATE_DIR}/{stem}.log"));
-        let log = crate::ocr::join_rel(root, &log_rel);
-        data.set("log", Value::str(log.strip_prefix(root).map(posix).unwrap_or(log_rel)));
+        let log = data.get("log").filter(|l| l.truthy()).map(|l| PathBuf::from(l.to_string())).unwrap_or_else(|| state_file(root, &format!("{stem}.log")));
+        data.set("log", Value::str(log.to_string_lossy().into_owned()));
         write_json(status, &data)?;
         for i in 0..entries(&data)?.len() {
             let entry = entries(&read_json(status)?)?[i].clone();
@@ -674,7 +685,7 @@ pub fn store(root: &Path, folder: &str, si: bool, pdf_store: Option<&Path>) -> R
     Ok(lines)
 }
 
-/// Move a duplicate's new folder to `.scratch/duplicates/`; its new path.
+/// Move a duplicate's new folder to `duplicates/` of the state folder; its new path.
 pub fn duplicate(root: &Path, folder: &str) -> Result<PathBuf, String> {
     if !plain_folder(folder) {
         return Err(not_plain(folder));
@@ -683,7 +694,7 @@ pub fn duplicate(root: &Path, folder: &str) -> Result<PathBuf, String> {
     if !src.is_dir() {
         return Err(format!("no paper folder {folder}"));
     }
-    let dest = crate::ocr::join_rel(root, DUPLICATES_DIR).join(folder);
+    let dest = crate::dataroot::state_path(root, DUPLICATES_DIR).join(folder);
     if dest.exists() {
         return Err(format!("{} exists", posix(dest.strip_prefix(root).unwrap_or(&dest))));
     }
