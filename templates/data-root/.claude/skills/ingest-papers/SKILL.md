@@ -19,6 +19,12 @@ entry of the card's `tags:`, not a folder. Cards have no `topic:` field.
 paths. No argument → every loose `papers/*.pdf`. Every later step works only on
 the targets.
 
+An *outside PDF* is a target that is not under `papers/` (e.g. in Downloads). The converter
+writes its output next to the PDF it is given, so an outside PDF is never converted where it
+is: once selected (step 2), it is **copied** (not moved) into `papers/` and the copy is converted
+(step 3). The original stays untouched until the user decides, at the very end (step 12),
+whether to delete it. Keep the list of outside originals and the name of their copies for that step.
+
 A *supplement* (SI) is a PDF sitting directly in an existing paper folder
 (`papers/<folder>/x.pdf`). It is converted into that folder (the SI
 shares the paper's folder and key) as `<folder>.si.lite.md` plus
@@ -51,16 +57,33 @@ loose PDFs. A match shows as `DUPLICATE?` in the note column, and the checks tha
 run are listed under the table. It is a likely duplicate, not a proof: an identical file is
 certain; for a DOI or title match, read the card and page 1 before saying so.
 
-Show the user the table as printed, the backfill list, and any notes
-(`DUPLICATE?`, path too long, over 50 MiB, unknown page count), with the "Not checked"
-lines. Nothing found → say so and stop.
+**Identify every row before anything is paid for.** The scan's checks read the PDF's text layer,
+which a scanned or oddly encoded PDF may lack, and they do not search by title words or author.
+Converting a paper only to find in step 4 that it was already in the base wastes credits and
+leaves a folder to clean up, so run the full duplicate check of step 4 now, on page 1 of each
+PDF, at no OCR cost:
+
+1. Read page 1 of the PDF itself (Claude: `Read` with `pages: "1"`; else a text or image render of
+   page 1). Note the DOI, the title, the first author and the year.
+2. No DOI on page 1 → `merlit crossref search "<title>"` (accept only an exact title match).
+3. Search the `doi:` and `title:` lines of `papers/*/card.md` and `library.bib` exactly as step 4
+   says (same DOI, or same title by the same first author → duplicate; a preprint, another edition
+   or a doubtful match → the user's call).
+4. Mark each row: `new`, `DUPLICATE of <folder>` (with the reason) or `doubtful: <why>`. A row
+   whose page 1 cannot be read (no text, image only) is marked `not identified`; the converter's
+   duplicate guard (step 3) still checks it on pages 1-3 before the full conversion.
+
+Show the user the table as printed, with your identification column added, the backfill list,
+and any notes (`DUPLICATE?`, path too long, over 50 MiB, unknown page count), with the
+"Not checked" lines. Nothing found → say so and stop.
 
 ## 2. Go / no-go
 
 Ask the user (Claude: `AskUserQuestion`) one question with these choices:
 
 - **Go: all**: convert every PDF in the table (give the total pages and USD). Rows
-  flagged `DUPLICATE?` are left out unless the user asks for them (give the totals without them).
+  flagged `DUPLICATE?` by the scan or marked `DUPLICATE of` in step 1 are left out unless the
+  user asks for them (give the totals without them).
 - **Select**: the user names the row numbers to convert (via Other / free text).
 - **Backfill only**: no conversion; cards and indexes for the backfill list.
 - **No-go**: stop, nothing written.
@@ -83,6 +106,9 @@ check fails, stop and ask the user to store it themselves with
 
 Convert only the selected rows, passing each PDF by its path:
 
+0. Outside PDFs (not under `papers/`): copy each one into `papers/` under its own file name
+   (`cp`, never `mv`), and from here on pass the copy's path, never the original's. Copy only the
+   selected rows, so no stray copy is left for a row the user left out.
 1. Rows noted "path over 260 chars": `merlit ocr` cannot open them. Rename the
    file in place to its first ~60 characters (keep `.pdf`); `merlit ocr`
    renames it to `<Year>_<Author>_<keywords>` afterwards anyway.
@@ -103,6 +129,10 @@ edition); never add it on your own judgment.
 Done when every selected PDF is either converted, stopped as a duplicate or listed as failed.
 
 ## 4. Identify and deduplicate
+
+For a converted paper this repeats the check of step 1 on the OCR text: it confirms the
+identification made from page 1 and catches the rows marked `not identified` there. A backfilled
+paper had no step 1, so this is its only check.
 
 For each new or backfilled paper, find its DOI: first in `assets/ocr.json` /
 the first page of the `.lite.md`, else from Crossref by title with
@@ -305,6 +335,24 @@ reports for each duplicate it stopped, next to the
 estimate from step 1. Then list OCR caveats found, any new tags added and the
 check result.
 
+## 12. The outside originals
+
+Only when step 3 copied outside PDFs. Each converted copy now sits in
+`papers/<folder>/not_to_use/` under a new name, so the original outside the Data root is a
+second copy of the same file. Whether to keep it is the user's call, so delete nothing unasked:
+
+1. Confirm the copies: `merlit dedup stored-copies "<original>" ...` names, for each original, the
+   paper folder holding a byte-identical PDF. Only an original it lists may be offered for
+   deletion; one it does not list (a failed or duplicate row, a copy that was changed) is reported
+   and kept.
+2. Ask the user (Claude: `AskUserQuestion`) one question that names each original by its full path
+   and the paper folder that holds its copy, with the choices **Delete the originals** and
+   **Keep them** (with more than one original, let the user pick which via Other / free text).
+3. Delete exactly the originals the user chose, then say which were deleted and which kept.
+
+A failed row leaves its copy loose in `papers/`; say so in the report, so the user can retry it or
+remove the copy (the original is still where it was).
+
 ## Headless (Dashboard)
 
 The Dashboard starts an *Ingest run* (`merlit ingest run <status file>`): one
@@ -335,5 +383,7 @@ differences:
   card and file an open issue the same way, naming the tag and why the paper needs it.
 - **Skip `merlit build db` and step 8**: the launcher runs index, bib, db and check once after the
   last PDF. Do run `merlit check` to see your own card's errors and fix them.
+- **No outside originals** (step 12): the Dashboard's PDFs are already in `papers/`; never delete a
+  file outside the Data root.
 - **No report** (step 11): when the card, `records.yaml` and the figure tags (ending in `--screened`) are written, stop; the launcher marks
   the entry `done` when its folder holds a `card.md`.
