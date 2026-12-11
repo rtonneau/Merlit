@@ -131,11 +131,11 @@ _Avoid_: author profile, author metadata
 A Dashboard lookup of a paper's DOI on OpenAlex and Crossref that proposes ORCID, affiliation and full name for its Author entries; nothing is written until the user accepts the proposals.
 _Avoid_: sync, import
 
-**Mobile Dashboard**:
+**Mobile Dashboard** (removed, ADR 0018):
 The installable, read-only, offline web app (PWA) for reading the base on an Android phone: the Dashboard's Library, Paper and Issues views over a Snapshot, with no PDFs and no writes; its app code is served by the Raspberry Pi on the tailnet.
 _Avoid_: PWA, Reader, phone app
 
-**Snapshot**:
+**Snapshot** (removed, ADR 0018):
 The Mobile Dashboard's on-phone copy of the tracked files of `main` at one commit, downloaded from the GitHub API and updated by Sync with only the files that changed.
 _Avoid_: cache, offline copy, mirror
 
@@ -168,7 +168,7 @@ An action an agent asks for over the Dashboard link that runs only when the user
 _Avoid_: approval, permission prompt
 
 **Core crate**:
-The Rust crate holding the base's domain logic (cards, frontmatter, authors, tags, citations, issues, records, search, page markers) with no file-system or network access of its own: it reads through a file source, and the Dashboard server, the `literarthur` CLI and the Mobile Dashboard (as WebAssembly) all call it.
+The Rust crate holding the base's domain logic (cards, frontmatter, authors, tags, citations, issues, records, search, page markers) with no file-system or network access of its own: it reads through a file source, and the Dashboard server and the `literarthur` CLI both call it.
 _Avoid_: shared lib, engine, read core (that was the JS port)
 
 **Semantic search**:
