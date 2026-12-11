@@ -1,12 +1,44 @@
-# Merlit — Turning literature into knowledge.
+<p align="center">
+  <img src="assets/branding/banner.png" alt="Merlit — Turning literature into knowledge" width="100%">
+</p>
 
-Merlit turns scientific papers into a knowledge base that people and AI agents can search, cite and
-check. It converts PDFs to Markdown with the Mistral OCR API, keeps one summary card per paper, records the
+<p align="center">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-8A3B21?style=flat-square"></a>
+  <img alt="Version 0.4.0" src="https://img.shields.io/badge/version-0.4.0-4A1520?style=flat-square">
+  <img alt="Rust" src="https://img.shields.io/badge/Rust-stable-1F2633?style=flat-square&logo=rust&logoColor=white">
+  <img alt="Svelte + Vite" src="https://img.shields.io/badge/Svelte-Vite-C7A348?style=flat-square&logo=svelte&logoColor=white">
+  <img alt="OCR: Mistral" src="https://img.shields.io/badge/OCR-Mistral-2F4A3A?style=flat-square">
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#set-up-a-data-root">Data root</a> ·
+  <a href="#dashboard">Dashboard</a> ·
+  <a href="#development">Development</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
+
+---
+
+**Merlit turns scientific papers into a knowledge base that people and AI agents can search, cite and
+check.**
+
+It converts PDFs to Markdown with the Mistral OCR API, keeps one summary card per paper, records the
 numbers a paper reports (rate constants, G-values, beam parameters) as structured records traced to a PDF
 page, and answers questions with citations through term and semantic search.
 
-This repository holds the software only: the `merlit` command, the Dashboard and the crates behind them.
-The papers themselves live in a **Data root**, a plain folder outside git.
+| | |
+|---|---|
+| 📄 **PDF → Markdown** | Mistral OCR turns each paper into searchable Markdown, with page markers. |
+| 🗂️ **One card per paper** | A summary card with tags and authors, edited by hand or by an agent. |
+| 🔢 **Traced numbers** | Rate constants, G-values, beam parameters kept as records, each tied to a PDF page. |
+| 🔎 **Search that cites** | Term and semantic search (BGE embeddings, reranker, BM25), with citations. |
+| ✅ **Checked base** | `merlit check` finds broken cards, tags, records and synthesis citations. |
+| 🧙 **Agent-ready** | The Data root carries the instructions and skills for coding agents, plus an MCP server. |
+
+> [!NOTE]
+> This repository holds the software only: the `merlit` command, the Dashboard and the crates behind them.
+> The papers themselves live in a **Data root**, a plain folder outside git.
 
 ## Install
 
@@ -19,13 +51,17 @@ npm. On Windows, from the repository root:
 
 It builds the Dashboard front end and the server, and installs the `merlit` command with
 `cargo install --path crates/cli --locked --force` (into `~/.cargo/bin`, which must be on `PATH`).
-On another system, run the same steps by hand:
+
+<details>
+<summary>On another system, run the same steps by hand</summary>
 
 ```bash
 cd dashboard/web && npm install && npm run build
 cd ../.. && cargo build --release -p merlit-dashboard
 cargo install --path crates/cli --locked --force
 ```
+
+</details>
 
 Check the install with `merlit --version`.
 
@@ -43,8 +79,10 @@ Windows), so every command finds the folder afterwards. To use another folder fo
 `--data <path>`, or set `MERLIT_DATA`. `merlit settings` prints the folder and the settings in use.
 
 `merlit data update` rewrites the template files of an existing Data root after you update Merlit.
-Start your coding agent in the Data root to ingest papers, answer questions or review a draft: the
-instructions it needs are there.
+
+> [!TIP]
+> Start your coding agent in the Data root to ingest papers, answer questions or review a draft: the
+> instructions it needs are there.
 
 ## Dashboard
 
@@ -59,13 +97,24 @@ cargo run --release -p merlit-dashboard -- --data <path-to-data-root>    # http:
 
 ## Development
 
-`AGENTS.md` describes the layout, the conventions and the test commands:
+[`AGENTS.md`](AGENTS.md) describes the layout, the conventions and the test commands:
 
 ```bash
 cargo test --workspace
 cd dashboard/web && npm install && npm run build && npm test && npm run typecheck
 ```
 
+| Crate | Role |
+|---|---|
+| `crates/core` | Pure library: parsers, rules and the check. No disk, network or async code. |
+| `crates/cli` | The `merlit` binary and the file-system and network modules. |
+| `crates/semantic` | Semantic search: embeddings, reranker, BM25, the Vector cache. |
+| `dashboard/` | The axum server and its Svelte + Vite front end. |
+
 ## License
 
 [MIT](LICENSE), copyright Romain Tonneau.
+
+<p align="center">
+  <img src="assets/branding/logo.png" alt="Merlit mascot" width="96">
+</p>

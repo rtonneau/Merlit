@@ -7,7 +7,7 @@ All notable changes to this project. Versions follow [semantic versioning](https
 - The software is renamed Merlit. The command is `merlit`, the crates are `merlit-core`, `merlit-cli`, `merlit-semantic` and `merlit-dashboard`, the Dashboard front end is `merlit-dashboard-web`, and the MCP server is `merlit`.
 - The environment variables are now `MERLIT_DATA`, `MERLIT_SOURCE_DATA`, `MERLIT_BIN`, `MERLIT_CONFIG_DIR`, `MERLIT_STATE_DIR`, `MERLIT_DASHBOARD_URL` and the rest of the set (the old prefix is gone).
 - The User config and the state folder are `%APPDATA%\merlit` and `%LOCALAPPDATA%\merlit`; a Data root is marked by `.merlit-data.toml`.
-- The repository is MIT-licensed and has a README.
+- The repository is MIT-licensed and has a README, with the Merlit banner, badges and a feature overview (`assets/branding/`).
 - After upgrading: API keys saved in the OS keyring under the old name are not found; enter them again with `merlit apikeys set openalex|crossref`. Set the Data root again (`merlit settings set-data <path>`), since the old config folder is not read. Run `merlit build index`, `build bib`, `build db` and `authors dump` once on the Data root: the generated files now name `merlit` in their headers.
 
 ## 0.4.0 (2026-12-05)
