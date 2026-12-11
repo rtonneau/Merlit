@@ -45,7 +45,7 @@ use literarthur_cli::tasks::changes::{self, ChangeSet};
 use literarthur_cli::tasks::{self, accept, generate, proc, run, Fault, Hooks, Refusal};
 use literarthur_core::check::Failure;
 use literarthur_core::frontmatter::{self, Value};
-use literarthur_core::tasks::{allowed_tools, records_task_name, Task, CROSSREF_RULES, NEW_DONE, OCR_RULE};
+use literarthur_core::tasks::{allowed_tools, records_task_name, Task, CROSSREF_RULES, OCR_RULE};
 
 const PAPER: &str = "2099_Testauthor_synthetic_paper";
 const DATE: &str = "2026-03-04";
@@ -88,25 +88,6 @@ fn with_status(status: &str) -> String {
 
 fn with_done(done: &str) -> String {
     task_text(0, "queued", "Write a note.", done)
-}
-
-/// `git -C root args`, which must succeed: its output, stripped. Only the `check --new` tests use
-/// git (that check reads git revisions; it is replaced in a later ticket).
-fn g(root: &Path, args: &[&str]) -> String {
-    let out = Command::new("git").arg("-C").arg(root).args(args).output().unwrap();
-    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
-}
-
-/// Make `root` a git repository holding what it holds now (for the `check --new` tests).
-fn git_init(root: &Path) {
-    write(root, ".gitattributes", "* text=auto eol=lf\n");
-    g(root, &["init", "-q", "-b", "main"]);
-    for (k, v) in [("user.name", "t"), ("user.email", "t@example.com"), ("core.autocrlf", "false")] {
-        g(root, &["config", k, v]);
-    }
-    g(root, &["add", "-A"]);
-    g(root, &["commit", "-q", "-m", "init"]);
 }
 
 fn copy_dir(from: &Path, to: &Path) {
@@ -2313,7 +2294,8 @@ fn generated_done_commands_check_only_their_paper() {
     for v in done.values_mut() {
         v.sort_by_key(|x| format!("{x:?}"));
     }
-    assert_eq!(done["ingest"], [list(&["literarthur check --new=HEAD~1"])]); // the folder is unknown before the OCR
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    assert_eq!(done["ingest"], [list(&[&format!("literarthur check --added-since {today}")])]); // the folder is unknown before the OCR
     assert_eq!(done["fix"], [list(&[&format!("literarthur check --paper {PAPER}")])]);
     let mut want = vec![list(&[&format!("literarthur check --paper {PAPER}")]), list(&["literarthur check --paper 2099_Renamed_paper"])];
     want.sort_by_key(|x| format!("{x:?}"));
@@ -2418,84 +2400,54 @@ fn two_unrelated_mechanical_kinds_in_one_paper_cannot_block_each_other() {
     assert_eq!(set_of(&repo, &name).status, "done", "{}", report_of(&repo));
 }
 
-// ---- literarthur check --new (it reads git revisions: these tests make their Data root a git repository) ----
+// ---- literarthur check --added-since ----
 
-/// A second paper folder, absent from HEAD (a copy of the fixture paper under another name).
-fn add_paper_folder(repo: &Path) -> &'static str {
+/// A second paper folder, added on `added` (a copy of the fixture paper under another name).
+fn add_paper_folder(repo: &Path, added: &str) -> &'static str {
     let name = "2099_Newauthor_added_paper";
     copy_dir(&repo.join(GEN_PAPER), &repo.join("papers").join(name));
     let folder = repo.join("papers").join(name);
     std::fs::rename(folder.join(format!("{PAPER}.lite.md")), folder.join(format!("{name}.lite.md"))).unwrap();
+    let card = folder.join("card.md");
+    let text = read(&card);
+    let old = text.lines().find(|l| l.starts_with("added:")).unwrap().to_string();
+    std::fs::write(&card, text.replacen(&old, &format!("added: {added}"), 1)).unwrap();
     name
 }
 
 #[test]
-fn check_new_without_a_new_folder_fails() {
+fn check_added_since_without_a_new_paper_fails() {
     let repo = repo();
-    git_init(&repo);
-    let (rc, out) = run_check(&repo, &["--new"]);
-    assert!(rc == 1 && out.contains("no paper folder is new"));
-    assert_eq!(run_check(&repo, &["--new=HEAD"]).0, 1);
+    let (rc, out) = run_check(&repo, &["--added-since", "2999-01-01"]);
+    assert!(rc == 1 && out.contains("no paper was added since 2999-01-01"), "{out}");
 }
 
 #[test]
-fn check_new_reports_only_the_folders_absent_from_the_revision() {
+fn check_added_since_reports_only_the_papers_added_on_or_after_the_date() {
     let repo = repo();
-    git_init(&repo);
-    let new = add_paper_folder(&repo);
+    let new = add_paper_folder(&repo, "2098-05-05");
     edit_card(&repo, "doi: 10.0000/fixture.2099.001\n", ""); // the old paper fails; it is not new
     let new_card = repo.join("papers").join(new).join("card.md");
     std::fs::write(&new_card, read(&new_card).replacen("year: 2099\n", "", 1)).unwrap();
-    let (rc, out) = run_check(&repo, &["--new"]);
-    assert!(rc == 1 && out.contains("missing field 'year'") && out.contains(new));
+    let (rc, out) = run_check(&repo, &["--added-since", "2098-05-05"]);
+    assert!(rc == 1 && out.contains("missing field 'year'") && out.contains(new), "{out}");
     assert!(!out.contains("missing field 'doi'") && out.contains("1 problem(s) in 1 papers"), "{out}"); // the old paper's failure is not reported
     let (rc, full) = run_check(&repo, &[]);
     assert!(rc == 1 && full.contains("missing field 'doi'") && full.contains("missing field 'year'")); // default output: both
+    assert_eq!(run_check(&repo, &["--added-since", "2098-05-05", "--paper", PAPER]).0, 2); // the two cannot be combined
+    assert_eq!(run_check(&repo, &["--added-since", "yesterday"]).0, 2);
 }
 
 #[test]
-fn check_new_revision_names_the_parent_of_a_committed_paper() {
-    let repo = repo();
-    git_init(&repo);
-    add_paper_folder(&repo);
-    g(&repo, &["add", "-A"]);
-    g(&repo, &["commit", "-q", "-m", "added"]);
-    assert_eq!(run_check(&repo, &["--new"]).0, 1); // nothing is new since HEAD
-    let (_, out) = run_check(&repo, &["--new=HEAD~1"]);
-    assert!(!out.contains("no paper folder is new")); // the committed folder is the new one since HEAD~1
-    assert_eq!(run_check(&repo, &["--new=HEAD~1", "--paper", PAPER]).0, 2); // the two cannot be combined
-    assert_eq!(run_check(&repo, &["--new=no-such-rev"]).0, 2);
-}
-
-#[test]
-fn the_ingestion_done_command_is_the_new_gate() {
+fn the_ingestion_done_command_is_the_added_since_gate() {
     let repo = repo();
     std::fs::write(repo.join("papers/x.pdf"), b"/Type /Page").unwrap();
     let created = generated(&repo, &[])["created"].clone();
     assert_eq!(created.len(), 1);
     let (fm, body) = task_fields(&repo, &created[0]);
-    assert_eq!(NEW_DONE, "literarthur check --new=HEAD~1");
-    assert_eq!(fm["done"], list(&[NEW_DONE]));
-    assert!(body.contains("literarthur check --new") && !body.contains("literarthur check`"));
-}
-
-#[test]
-fn check_new_ignores_a_folder_left_with_only_ignored_files() {
-    let repo = repo();
-    git_init(&repo);
-    add_paper_folder(&repo);
-    g(&repo, &["add", "-A"]);
-    g(&repo, &["commit", "-q", "-m", "added"]);
-    let leftover = repo.join("papers").join("2024_X_leftover");
-    std::fs::create_dir_all(leftover.join("not_to_use")).unwrap();
-    std::fs::write(leftover.join("not_to_use").join("x.pdf"), b"%PDF").unwrap(); // ignored, as a rejected ingestion leaves it
-    let exclude = repo.join(".git").join("info").join("exclude");
-    std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
-    let before = std::fs::read_to_string(&exclude).unwrap_or_default();
-    std::fs::write(&exclude, before + "\n*.pdf\n").unwrap();
-    assert_eq!(g(&repo, &["status", "--porcelain", "--", "papers/2024_X_leftover"]), "");
-    let (_, out) = run_check(&repo, &["--new=HEAD~1"]);
-    assert!(!out.contains("2024_X_leftover") && !out.contains("no paper folder is new"));
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    assert_eq!(fm["done"], list(&[&format!("literarthur check --added-since {today}")]));
+    assert!(body.contains(&format!("literarthur check --added-since {today}")) && !body.contains("literarthur check`"));
 }
 
 // ---- backfill: records for a synthesis question -----------------------------------------------

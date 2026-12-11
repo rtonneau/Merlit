@@ -151,7 +151,6 @@ macro_rules! needs_confirm {
         concat!($what, " needs a Confirm request: it runs only after the user confirms it in the Dashboard")
     };
 }
-pub const PUBLISH_REASON: &str = needs_confirm!("Publish");
 pub const INGEST_REASON: &str = needs_confirm!("starting an Ingest run");
 pub const BATCH_REASON: &str = needs_confirm!("starting a Batch");
 pub const RULING_REASON: &str = needs_confirm!("a Ruling");
@@ -257,7 +256,7 @@ pub struct Confirm {
     /// What the action answered, once done; null otherwise.
     #[cfg_attr(
         test,
-        tsify(type = "Published | IngestStarted | BatchStarted | IssueWritten | TagsWritten | AuthorsWritten | null")
+        tsify(type = "IngestStarted | BatchStarted | IssueWritten | TagsWritten | AuthorsWritten | null")
     )]
     pub result: Value,
     /// Ms since 1970.
@@ -269,7 +268,7 @@ pub struct Confirm {
     #[cfg_attr(
         test,
         tsify(
-            type = "PublishPreview | IngestPreview | BatchPreview | RulingPreview | DonePreview | TagRenamePreview | TagRemovePreview | AuthorRenamePreview"
+            type = "IngestPreview | BatchPreview | RulingPreview | DonePreview | TagRenamePreview | TagRemovePreview | AuthorRenamePreview"
         )
     )]
     pub preview: Value,
@@ -1105,7 +1104,6 @@ fn agent_rule(method: &Method, route: Option<&str>) -> AgentRule {
             | "/api/issues/{id}"
             | "/api/tasks"
             | "/api/tasks/log"
-            | "/api/publish"
             | "/api/ingest/scan"
             | "/api/ingest/status",
         ) => Read,
@@ -1136,7 +1134,6 @@ fn agent_rule(method: &Method, route: Option<&str>) -> AgentRule {
             | "/api/link/confirm/{id}/reject",
         ) => OwnRules,
 
-        ("POST", "/api/publish") => Closed(PUBLISH_REASON),
         ("POST", "/api/papers/{folder}/figures/open" | "/api/papers/{folder}/figures/import") => Closed(FIGURE_BUTTON_REASON),
         ("POST", "/api/papers/{folder}/figures/verify") => Closed(VERIFY_REASON),
         ("POST", "/api/ingest/start") => Closed(INGEST_REASON),
@@ -2061,19 +2058,6 @@ pub(crate) mod tests {
         }
         put("tools/generate.py", "print('exists t1')\n");
         crate::cardmeta::stub_build(&root, |_, _, _| 0);
-        for args in [
-            &["init", "-q", "-b", "main"][..],
-            &["config", "user.name", "T"],
-            &["config", "user.email", "t@example.org"],
-            &["config", "commit.gpgsign", "false"],
-            &["config", "core.autocrlf", "false"],
-            &["config", "core.hooksPath", "no-hooks"],
-            &["add", "-A"],
-            &["commit", "-q", "-m", "init"],
-        ] {
-            let out = std::process::Command::new("git").arg("-C").arg(&root).args(args).output().unwrap();
-            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-        }
         root
     }
 
@@ -2214,8 +2198,6 @@ pub(crate) mod tests {
             get("/api/tasks/review/file", "/api/tasks/review/file?date=2020-01-01&task=a&path=x", Closed(NOT_OPEN_REASON)),
             row("POST", "/api/tasks/review/accept", "/api/tasks/review/accept", Some(json!({ "date": "2020-01-01" })), Closed(NOT_OPEN_REASON)),
             row("POST", "/api/tasks/review/reject", "/api/tasks/review/reject", Some(json!({ "date": "2020-01-01" })), Closed(NOT_OPEN_REASON)),
-            get("/api/publish", "/api/publish", Read(200)),
-            row("POST", "/api/publish", "/api/publish", None, Closed(PUBLISH_REASON)),
             get("/api/ingest/scan", "/api/ingest/scan", Read(200)),
             row("POST", "/api/ingest/upload", "/api/ingest/upload", None, Closed(PDF_FILES_REASON)),
             row("POST", "/api/ingest/remove", "/api/ingest/remove", Some(json!({ "pdf": "papers/loose.pdf" })), Closed(PDF_FILES_REASON)),
@@ -2242,7 +2224,7 @@ pub(crate) mod tests {
             row("POST", "/api/link/pause", "/api/link/pause", None, TabOnly),
             row("POST", "/api/link/resume", "/api/link/resume", None, TabOnly),
             // with no tab, a Confirm request is refused before anything is read
-            row("POST", "/api/link/confirm", "/api/link/confirm", Some(json!({ "action": "publish" })), OfLink(409)),
+            row("POST", "/api/link/confirm", "/api/link/confirm", Some(json!({ "action": "batch" })), OfLink(409)),
             get("/api/link/confirm/{id}", "/api/link/confirm/none", OfLink(404)),
             row("POST", "/api/link/confirm/{id}/accept", "/api/link/confirm/x/accept", Some(json!({ "tab": "x" })), TabOnly),
             row("POST", "/api/link/confirm/{id}/reject", "/api/link/confirm/x/reject", Some(json!({ "tab": "x" })), TabOnly),
@@ -2395,7 +2377,7 @@ pub(crate) mod tests {
         let app = app_on(&root);
         let refusals = [
             NOT_OPEN_REASON, SETTINGS_REASON, PDF_FILES_REASON, AUTHOR_REMOVAL_REASON, BULK_TASKS_REASON,
-            FIGURE_BUTTON_REASON, VERIFY_REASON, PUBLISH_REASON, INGEST_REASON, BATCH_REASON, RULING_REASON, MARK_DONE_REASON, TAG_RENAME_REASON,
+            FIGURE_BUTTON_REASON, VERIFY_REASON, INGEST_REASON, BATCH_REASON, RULING_REASON, MARK_DONE_REASON, TAG_RENAME_REASON,
             TAG_REMOVAL_REASON, AUTHOR_RENAME_REASON, TAB_ONLY_REASON,
         ];
         for r in every_route() {
@@ -2429,7 +2411,7 @@ pub(crate) mod tests {
             }
         }
         for reason in [
-            PUBLISH_REASON, INGEST_REASON, BATCH_REASON, RULING_REASON, MARK_DONE_REASON, TAG_RENAME_REASON,
+            INGEST_REASON, BATCH_REASON, RULING_REASON, MARK_DONE_REASON, TAG_RENAME_REASON,
             TAG_REMOVAL_REASON, AUTHOR_RENAME_REASON,
         ] {
             assert!(reason.contains("Confirm request"), "{reason}");

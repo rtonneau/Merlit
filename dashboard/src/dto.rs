@@ -47,26 +47,6 @@ pub struct IssuePreview {
     pub title: String,
 }
 
-/// A changed file of a Publish preview.
-#[derive(Debug, Serialize)]
-#[cfg_attr(test, derive(tsify::Tsify))]
-pub struct PublishFile {
-    /// `added`, `changed` or `deleted`.
-    pub change: String,
-    pub path: String,
-}
-
-/// Preview of `publish`.
-#[derive(Debug, Serialize)]
-#[cfg_attr(test, derive(tsify::Tsify))]
-pub struct PublishPreview {
-    pub ahead: usize,
-    pub branch: String,
-    pub files: Vec<PublishFile>,
-    pub message: Option<String>,
-    pub subject: Option<String>,
-}
-
 /// A PDF of an Ingest preview.
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(tsify::Tsify))]
@@ -271,16 +251,6 @@ pub struct FolderOpened {
     pub opened: String,
 }
 
-/// `GET /api/publish`: what Publish would do, and whether a run or a Batch is live.
-#[derive(Debug, Serialize)]
-#[cfg_attr(test, derive(tsify::Tsify))]
-pub struct PublishStatus {
-    pub ahead: usize,
-    pub branch: String,
-    pub busy: bool,
-    pub files: usize,
-}
-
 /// An entry of the "Open with" menu.
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(tsify::Tsify))]
@@ -449,13 +419,10 @@ mod typegen {
             <crate::tasks::ReviewBatch as Tsify>::DECL,
             <crate::tasks::BatchReview as Tsify>::DECL,
             <crate::tasks::ReviewDiff as Tsify>::DECL,
-            <crate::publish::Published as Tsify>::DECL,
             <crate::ingest::IngestStarted as Tsify>::DECL,
             <crate::settings::Viewer as Tsify>::DECL,
             <crate::settings::Settings as Tsify>::DECL,
             <super::IssuePreview as Tsify>::DECL,
-            <super::PublishFile as Tsify>::DECL,
-            <super::PublishPreview as Tsify>::DECL,
             <super::IngestPdf as Tsify>::DECL,
             <super::IngestPreview as Tsify>::DECL,
             <crate::tasks::BatchTask as Tsify>::DECL,
@@ -485,7 +452,6 @@ mod typegen {
             <super::FigureView as Tsify>::DECL,
             <super::FiguresView as Tsify>::DECL,
             <super::FigureDone as Tsify>::DECL,
-            <super::PublishStatus as Tsify>::DECL,
             <super::ViewerChoice as Tsify>::DECL,
             <super::ViewerList as Tsify>::DECL,
             <crate::tasks::LockHolder as Tsify>::DECL,
@@ -680,22 +646,6 @@ mod preview_bytes {
                 tag: "t".into(),
             }),
             json!({ "tag": "t", "cards": [] }),
-        );
-        same(
-            to_value(&PublishPreview {
-                ahead: 2,
-                branch: "main".into(),
-                files: vec![PublishFile {
-                    change: "added".into(),
-                    path: "p".into(),
-                }],
-                message: Some("s\nbody".into()),
-                subject: Some("s".into()),
-            }),
-            json!({
-                "branch": "main", "ahead": 2, "subject": "s", "message": "s\nbody",
-                "files": [{ "path": "p", "change": "added" }],
-            }),
         );
         same(
             to_value(&IngestPreview {

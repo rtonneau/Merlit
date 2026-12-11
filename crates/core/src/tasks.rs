@@ -34,8 +34,7 @@ pub const SETTLED: [&str; 2] = ["accepted", "rejected"];
 /// what it must not settle itself.
 pub const ISSUE_GLOB: &str = "issues/*.md";
 pub const READ_TOOLS: [&str; 3] = ["Read", "Glob", "Grep"];
-/// Explicit Bash rules, never a wildcard: `literarthur install-hooks`
-/// rewrites the shared git hook, `literarthur tasks` would launch a batch, `literarthur
+/// Explicit Bash rules, never a wildcard: `literarthur tasks` would launch a batch, `literarthur
 /// build lite` rewrites papers, and a bare `*` would let `..` leave the folder. `literarthur build
 /// index|bib` get no argument: `--root` could write INDEX.md elsewhere.
 pub const BASH_RULES: [&str; 5] = [
@@ -66,8 +65,10 @@ pub const CROSSREF_RULES: [&str; 3] = [
 pub const DB_FILES: [&str; 2] = ["records.sql", "records.sqlite"];
 /// Generated from the cards.
 pub const GENERATED: [&str; 2] = ["INDEX.md", "library.bib"];
-/// The `done` command of an ingestion task, run on the candidate commit: the papers absent from its parent.
-pub const NEW_DONE: &str = "literarthur check --new=HEAD~1";
+/// The `done` command of an ingestion task generated on `date`: the check of the papers added since that day.
+pub fn new_done(date: &str) -> String {
+    format!("literarthur check --added-since {date}")
+}
 pub const INGEST_SKILL: &str = ".claude/skills/ingest-papers/SKILL.md";
 /// The check failure kinds an agent can repair from the base itself.
 pub const MECHANICAL: [&str; 3] = [crate::check::KIND_CARD_FIELD, crate::check::KIND_STALE_TAG, crate::check::KIND_CORRECTION_STALE];
@@ -667,7 +668,7 @@ pub fn unsafe_pdf_name(name: &str) -> bool {
 }
 
 /// The body of an ingestion task.
-pub fn ingestion_body(pdf_name: &str, relpath: &str) -> String {
+pub fn ingestion_body(pdf_name: &str, relpath: &str, date: &str) -> String {
     format!(
         "Ingest one new paper into this knowledge base: the PDF `{pdf_name}`, dropped loose in the Data root's `papers/`.
 Follow `{INGEST_SKILL}` (and AGENTS.md), with these changes because you run unattended in a batch, in a Staging copy of the Data root:
@@ -690,8 +691,8 @@ Follow `{INGEST_SKILL}` (and AGENTS.md), with these changes because you run unat
   tag the list lacks, file an issue. When the Primary tag (the first tag) is genuinely doubtful, file an issue instead of asking.
 - Step 7 (records): write `records.yaml` as the skill says, unverified. Do not run `literarthur build db`: you may not, and the
   launcher rebuilds `records.sql` and `records.sqlite` itself.
-- Step 8: run `literarthur build index` and `literarthur build bib`, then `literarthur check --new`
-  until it prints OK. It checks only the paper folder you added, so a failure elsewhere in the base is not yours to fix.
+- Step 8: run `literarthur build index` and `literarthur build bib`, then `literarthur check --added-since {date}`
+  until it prints OK. It checks only the papers added since {date}, so a failure elsewhere in the base is not yours to fix.
 - Step 9 (the report): skip it. Say nothing but what the launcher needs: the folder you wrote and any issue filed.
 "
     )

@@ -11,7 +11,7 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 use literarthur_cli::apikeys::{self, Keys};
-use literarthur_cli::{authors, build, check, crossref, dataroot, dedup, digitise, figures, hooks, ingest, issue, mcp, net, ocr, openalex, page, records, review, semantic, settings};
+use literarthur_cli::{authors, build, check, crossref, dataroot, dedup, digitise, figures, ingest, issue, mcp, net, ocr, openalex, page, records, review, semantic, settings};
 
 #[derive(Parser)]
 #[command(name = "literarthur", version = literarthur_cli::VERSION, about = "The LiterArthur knowledge-base tool")]
@@ -136,9 +136,9 @@ enum Command {
         /// Report only the errors of this paper folder (or card key)
         #[arg(long, value_name = "FOLDER|KEY", num_args = 0..=1, default_missing_value = check::NO_VALUE)]
         paper: Option<String>,
-        /// Report only the errors of the paper folders absent from git revision REV (default HEAD)
-        #[arg(long, value_name = "REV", num_args = 0..=1, require_equals = true, default_missing_value = "HEAD")]
-        new: Option<String>,
+        /// Report only the errors of the papers whose card `added:` date is on or after DATE (YYYY-MM-DD)
+        #[arg(long, value_name = "DATE")]
+        added_since: Option<String>,
         /// Print the result as one JSON object: {"papers": N, "errors": [{"message", "paper", "kind"}], "warnings": [...]}
         #[arg(long)]
         json: bool,
@@ -179,17 +179,11 @@ enum Command {
     },
     /// The Dashboard link's MCP server on stdin and stdout (mcp-hub starts it): tools that see and move
     /// the user's open Dashboard tab, search and read the base, and change it through the Dashboard
-    /// server, Publish and runs only after the user's click. LITERARTHUR_DASHBOARD_URL gives the server
+    /// server, runs only after the user's click. LITERARTHUR_DASHBOARD_URL gives the server
     /// (default http://127.0.0.1:7878; only http://127.0.0.1:<port> or http://localhost:<port>).
     /// The semantic tools read the Data root (--data, LITERARTHUR_DATA or the User config); the hint
     /// given when the server is down names it.
     Mcp,
-    /// Install the git pre-commit hook that runs the base check
-    InstallHooks {
-        /// Replace a pre-commit hook this command did not write
-        #[arg(long)]
-        force: bool,
-    },
 }
 
 #[derive(Subcommand)]
@@ -1060,7 +1054,6 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         | Command::Mcp => {
             unreachable!("handled in main")
         }
-        Command::InstallHooks { force } => println!("installed {}", hooks::install(&root, *force)?.display()),
     }
     Ok(())
 }
@@ -1097,8 +1090,8 @@ fn main() -> ExitCode {
             }
         })),
         Command::Digitise(a) => Some(root_of(&cli).map_err(Failure::from).map(|root| run_digitise(&root, a))),
-        Command::Check { paper, new, json } => Some(root_of(&cli).map_err(Failure::from).map(|root| {
-            let options = check::Options { paper: paper.clone(), new: new.clone(), json: *json };
+        Command::Check { paper, added_since, json } => Some(root_of(&cli).map_err(Failure::from).map(|root| {
+            let options = check::Options { paper: paper.clone(), added_since: added_since.clone(), json: *json };
             check::run(&root, &options, &mut std::io::stdout().lock())
         })),
         Command::Records { action: RecordsCommand::Validate { files } } => Some(Ok(records::run_validate(files, &mut std::io::stdout().lock()))),

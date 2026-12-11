@@ -8,8 +8,8 @@ use crate::source::MemSource;
 struct NoEnv;
 
 impl Env for NoEnv {
-    fn tracked_files(&self) -> Vec<String> {
-        Vec::new()
+    fn machine_name(&self) -> String {
+        "PC1".into()
     }
 
     fn fresh_records_sql(&self) -> Option<String> {
@@ -118,22 +118,22 @@ fn messages_use_the_separator_of_the_paths() {
 }
 
 #[test]
-fn tracked_pdfs_and_ocr_responses_are_errors() {
-    struct Tracked;
-    impl Env for Tracked {
-        fn tracked_files(&self) -> Vec<String> {
-            ["papers/a/not_to_use/a.pdf", "papers/a/assets/ocr.json", "tests/fixture/papers/b/assets/ocr.json", "notes/x.md"].map(String::from).to_vec()
-        }
-        fn fresh_records_sql(&self) -> Option<String> {
-            None
-        }
-        fn sqlite_dump(&self, _: &[u8]) -> Result<String, String> {
-            Err(String::new())
-        }
-    }
-    let tracked: Vec<Failure> = check(&base(), &Tracked, &paths()).errors.into_iter().filter(|f| f.kind == "tracked").collect();
-    assert_eq!(tracked.len(), 2, "{tracked:?}");
-    assert!(tracked[0].message.contains("a.pdf") && tracked[1].message.contains("papers/a/assets/ocr.json"), "{tracked:?}");
+fn onedrive_conflict_copies_are_errors_but_hyphenated_names_are_not() {
+    let mut src = base();
+    src.insert("env/LAB2/settings.toml", "")
+        .insert("env/LAB-PC-01/settings.toml", "")
+        .insert("notes/a.md", "x")
+        .insert("notes/a-PC1.md", "x")
+        .insert("notes/a-lab2-3.md", "x")
+        .insert("notes/b-PC1.md", "x") // no b.md: not a copy
+        .insert("notes/d.md", "x")
+        .insert("notes/d-LAB-PC-01.md", "x")
+        .insert("notes/d-LAB-PC-01-2.md", "x")
+        .insert("papers/2020_Doe_x/digitised/fig.json", "{}")
+        .insert("papers/2020_Doe_x/digitised/fig-35.json", "{}");
+    let errors: Vec<String> = check(&src, &NoEnv, &paths()).errors.into_iter().filter(|f| f.kind == "conflict").map(|f| f.message).collect();
+    assert_eq!(errors, ["/base/notes/a-PC1.md: OneDrive conflict copy of a.md", "/base/notes/a-lab2-3.md: OneDrive conflict copy of a.md",
+            "/base/notes/d-LAB-PC-01-2.md: OneDrive conflict copy of d.md", "/base/notes/d-LAB-PC-01.md: OneDrive conflict copy of d.md"], "{errors:?}");
 }
 
 #[test]

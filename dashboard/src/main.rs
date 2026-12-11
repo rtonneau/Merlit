@@ -9,7 +9,6 @@ mod ingest;
 mod issues;
 mod link;
 mod papers;
-mod publish;
 mod search;
 mod semantic;
 mod settings;
@@ -357,52 +356,6 @@ async fn save_selection(State(st): State<AppState>, Json(body): Json<SelectionBo
         Ok(Err(tasks::SelectionError::Io(m))) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
-}
-
-/// An Ingest run or a Batch this server started is live: Publish waits for it.
-fn publish_busy(st: &AppState) -> bool {
-    ingest::is_live(&st.root, &st.ingest) || tasks::slot_alive(&st.batch)
-}
-
-/// What Publish would do: `{branch, files, ahead, busy}` (see `publish::pending`).
-async fn publish_status(State(st): State<AppState>) -> Response {
-    let busy = publish_busy(&st);
-    let root = st.root.clone();
-    match tokio::task::spawn_blocking(move || publish::pending(&root)).await {
-        Ok(Ok(p)) => {
-            dto::sorted(&dto::PublishStatus { ahead: p.ahead, branch: p.branch, busy, files: p.files }).into_response()
-        }
-        Ok(Err(publish::PublishError::Invalid(m) | publish::PublishError::Conflict(m))) => {
-            error(StatusCode::INTERNAL_SERVER_ERROR, m)
-        }
-        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-    }
-}
-
-pub(crate) const PUBLISH_BUSY: &str = "an Ingest run or a Batch is live; publish when it ends";
-
-/// The answer to a refused or failed Publish (or to its preview).
-fn publish_error(e: publish::PublishError) -> Response {
-    match e {
-        publish::PublishError::Invalid(m) => error(StatusCode::UNPROCESSABLE_ENTITY, m),
-        publish::PublishError::Conflict(m) => error(StatusCode::CONFLICT, m),
-    }
-}
-
-/// Publish (the write lock held: see `locked`).
-fn publish_locked(st: &AppState) -> Response {
-    if publish_busy(st) {
-        return error(StatusCode::CONFLICT, PUBLISH_BUSY);
-    }
-    match publish::publish(&st.root) {
-        Ok(p) => Json(p).into_response(),
-        Err(e) => publish_error(e),
-    }
-}
-
-/// Commit the base content and push it to origin/main (see `publish::publish`).
-async fn publish_now(State(st): State<AppState>) -> Response {
-    locked(st, publish_locked).await
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -1544,7 +1497,6 @@ fn router(
         .route("/api/tasks/review/accept", post(accept_review))
         .route("/api/tasks/review/reject", post(reject_review))
         .route("/api/tasks/log", get(batch_log))
-        .route("/api/publish", get(publish_status).post(publish_now))
         .route("/api/ingest/scan", get(ingest_scan))
         .route(
             "/api/ingest/upload",
@@ -2112,17 +2064,11 @@ tags: [flash]
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    fn git_in(root: &std::path::Path, args: &[&str]) -> String {
-        let out = std::process::Command::new("git").arg("-C").arg(root).args(args).output().unwrap();
-        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-        String::from_utf8_lossy(&out.stdout).trim().to_string()
-    }
-
     fn task_doc(status: &str, paper: &str, ocr: u32) -> String {
         format!("---\nstatus: {status}\npaper: {paper}\nallowed: [notes/*.md]\ndone: [literarthur check]\nocr_pages: {ocr}\n---\nDo it.\n")
     }
 
-    /// A temp git repo: tasks a (failed), b (running), c (done), all committed, plus a README.
+    /// A temp git repo: tasks a (failed), b (running), c (done), plus a README.
     /// A Data root with three tasks (a failed, b running, c done) and an unrelated file.
     fn task_repo(name: &str) -> PathBuf {
         let root = tmp(name);
@@ -3576,7 +3522,7 @@ flash = \"only\"
         (res.0, v)
     }
 
-    /// `fixture` (one open issue) plus a decided issue, in a git repo with a `tasks/` folder.
+    /// `fixture` (one open issue) plus a decided issue, with a `tasks/` folder.
     fn issue_task_repo(name: &str) -> PathBuf {
         let root = fixture(name);
         std::fs::create_dir_all(root.join("tasks")).unwrap();
@@ -3586,12 +3532,6 @@ flash = \"only\"
             "---\nstatus: decided\npaper: 2099_T_p\n---\n# Y\n\nBody.\n\n## Decision\n\n**Ruling (user, 2026-01-03):** fix it\n",
         )
         .unwrap();
-        git_in(&root, &["init", "-q"]);
-        for (k, v) in [("user.name", "T"), ("user.email", "t@example.org"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")] {
-            git_in(&root, &["config", k, v]);
-        }
-        git_in(&root, &["add", "-A"]);
-        git_in(&root, &["commit", "-q", "-m", "init"]);
         root
     }
 
@@ -3637,8 +3577,6 @@ flash = \"only\"
             assert_eq!(st, StatusCode::NOT_FOUND, "{id}");
         }
         assert_eq!(std::fs::read_to_string(dir.join("args.log")).unwrap().lines().count(), runs);
-        // nothing was committed
-        assert_eq!(git_in(&root, &["rev-list", "--count", "HEAD"]), "1");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -3671,7 +3609,6 @@ flash = \"only\"
         assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
         assert!(v["error"].as_str().unwrap().contains("error: boom"), "{v}");
         assert_eq!(tasks::selection(&root), ["issue-new-111111", "old"]);
-        assert_eq!(git_in(&root, &["rev-list", "--count", "HEAD"]), "1");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -3679,7 +3616,6 @@ flash = \"only\"
     async fn mark_done_changes_only_the_status_of_a_decided_issue() {
         let root = issue_task_repo("api-mark-done");
         let r = || app(root.clone());
-        let head = git_in(&root, &["rev-parse", "HEAD"]);
         let before = std::fs::read_to_string(root.join("issues/2026-01-02_y.md")).unwrap();
         let (st, v) = json_of(call(r(), post_empty("/api/issues/2026-01-02_y/done")).await).await;
         assert_eq!(st, StatusCode::OK, "{v}");
@@ -3687,10 +3623,6 @@ flash = \"only\"
         assert_eq!(v["issue"]["decision"], "**Ruling (user, 2026-01-03):** fix it");
         let after = std::fs::read_to_string(root.join("issues/2026-01-02_y.md")).unwrap();
         assert_eq!(after, before.replacen("status: decided", "status: done", 1));
-        // the working tree changed that one file; nothing is staged or committed
-        assert_eq!(git_in(&root, &["rev-parse", "HEAD"]), head);
-        assert_eq!(git_in(&root, &["diff", "--name-only"]), "issues/2026-01-02_y.md");
-        assert_eq!(git_in(&root, &["diff", "--cached", "--name-only"]), "");
         // done, open and unknown issues are refused (409, 409, 404) and unchanged
         let open = std::fs::read_to_string(root.join("issues/2026-01-01_x.md")).unwrap();
         for (id, want) in [("2026-01-02_y", StatusCode::CONFLICT), ("2026-01-01_x", StatusCode::CONFLICT), ("nope", StatusCode::NOT_FOUND), ("README", StatusCode::NOT_FOUND)] {
@@ -3699,7 +3631,6 @@ flash = \"only\"
         }
         assert_eq!(std::fs::read_to_string(root.join("issues/2026-01-02_y.md")).unwrap(), after);
         assert_eq!(std::fs::read_to_string(root.join("issues/2026-01-01_x.md")).unwrap(), open);
-        assert_eq!(git_in(&root, &["rev-parse", "HEAD"]), head);
         let _ = std::fs::remove_dir_all(&root);
     }
 

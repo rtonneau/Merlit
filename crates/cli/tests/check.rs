@@ -115,7 +115,7 @@
 //! - test_a_paper_without_corrections_is_not_checked → `a_paper_without_corrections_is_not_checked`
 //!
 //! The other cases of those files were ported earlier (build_bib_index.rs, build_lite.rs,
-//! migrate.rs, records_db.rs and the core's records.rs, records_db.rs, authors.rs); `--new` and the
+//! migrate.rs, records_db.rs and the core's records.rs, records_db.rs, authors.rs); `--added-since` and the
 //! `--paper` output are tested through the batch launcher in tests/tasks.rs.
 
 use std::path::{Path, PathBuf};
@@ -1459,7 +1459,7 @@ fn a_paper_without_corrections_is_not_checked() {
 // ---- the JSON output ------------------------------------------------------------------------
 
 /// `--json` gives the papers, the errors with their paper and kind, and the warnings, with the
-/// text output's exit codes; `--paper` and `--new` filter it as they filter the text.
+/// text output's exit codes; `--paper` and `--added-since` filter it as they filter the text.
 #[test]
 fn json_output_carries_paper_and_kind() {
     let base = Base::new("json");

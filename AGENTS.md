@@ -16,8 +16,7 @@ no cross-listing.
 
 The base is browsed with the Dashboard (`dashboard/`, local), and read on a phone with the
 read-only Mobile Dashboard, built and served by the Pi; both are documented in `dashboard/README.md`.
-Dashboard writes stay uncommitted until the user clicks **Publish**, which commits the base content
-(papers, issues, generated files, tag and author lists; never code or `env/`) and pushes it to `origin/main`.
+The base content lives in the Data root, outside git; the Dashboard writes there directly.
 
 ## Layout
 
@@ -45,21 +44,19 @@ records.sql                   the same database as sorted SQL text (generated)
 ```
 
 `literarthur check` validates this layout, every card and every synthesis page (`--paper <folder|Key>`
-keeps one paper's errors, `--new[=REV]` those of the paper folders absent from git revision REV, `--json`
-prints each error with its paper and kind). A git pre-commit hook runs it before each commit; install it
-once per clone with `literarthur install-hooks` (the hook says how to install the command when it cannot
-find it). The check reads only the repository, never a PDF.
+keeps one paper's errors, `--added-since YYYY-MM-DD` those of the papers whose card `added:` is on or after the date, `--json`
+prints each error with its paper and kind). It also reports an OneDrive conflict copy (`<stem>-<NAME>[-N].<ext>`
+next to `<stem>.<ext>`). The check reads only the Data root, never a PDF.
 
 ## The `literarthur` command
 
 `literarthur` (Rust, `crates/cli`) has replaced the Python tools (none is left). Its commands:
 `literarthur settings` (print the machine settings), `literarthur issue file` (file an open issue,
 see Issues), `literarthur page` (a PDF page, see Reading a question), `literarthur review extract|resolve|search`
-(the draft-review helper, see Reviewing a draft), `literarthur dedup records|match-text|match-identity|stored-copies` (the duplicate checks, answering JSON), `literarthur ocr`, `literarthur trim-md` and `literarthur ingest scan|new|run|mark|duplicate` (the converter and the ingest, see Adding papers), `literarthur build db|migrate` (the records database and the `records.yaml` schema upgrades, see Records), `literarthur build index|bib` (`INDEX.md` and `library.bib` from the cards, see Writing into the base), `literarthur build lite` (a paper's `.lite.md` from its OCR response and `corrections.yaml`, see Page markers and Writing into the base), `literarthur authors fetch|dump|validate` (see Authors), `literarthur digitise` (see Records), `literarthur figures list|tag|prepare|open|import|tasks` (the digiplot link, see Figures), `literarthur records validate|parse` (a `records.yaml` checked, or read as JSON; see Records), `literarthur check` (the base check, see Layout), `literarthur tasks list|generate|backfill|run|accept|reject` (the task runner and its batches, see `tasks/README.md`), `literarthur embed [--full]`, `literarthur semantic <query> [--hybrid]` and `literarthur related <Key>` (Semantic search, see Reading a question), `literarthur mcp` (the Dashboard link's MCP server, see Dashboard link) and `literarthur install-hooks [--force]` (the git pre-commit hook). Install it once per
+(the draft-review helper, see Reviewing a draft), `literarthur dedup records|match-text|match-identity|stored-copies` (the duplicate checks, answering JSON), `literarthur ocr`, `literarthur trim-md` and `literarthur ingest scan|new|run|mark|duplicate` (the converter and the ingest, see Adding papers), `literarthur build db|migrate` (the records database and the `records.yaml` schema upgrades, see Records), `literarthur build index|bib` (`INDEX.md` and `library.bib` from the cards, see Writing into the base), `literarthur build lite` (a paper's `.lite.md` from its OCR response and `corrections.yaml`, see Page markers and Writing into the base), `literarthur authors fetch|dump|validate` (see Authors), `literarthur digitise` (see Records), `literarthur figures list|tag|prepare|open|import|tasks` (the digiplot link, see Figures), `literarthur records validate|parse` (a `records.yaml` checked, or read as JSON; see Records), `literarthur check` (the base check, see Layout), `literarthur tasks list|generate|backfill|run|accept|reject` (the task runner and its batches, see `tasks/README.md`), `literarthur embed [--full]`, `literarthur semantic <query> [--hybrid]` and `literarthur related <Key>` (Semantic search, see Reading a question), and `literarthur mcp` (the Dashboard link's MCP server, see Dashboard link). Install it once per
 machine with `dashboard/install.ps1` (it runs `cargo install --path crates/cli`), which puts it on
 `PATH`; commands take the Data root from `--data <path>`, else `LITERARTHUR_DATA`, else `data_root` of the User config (`literarthur settings set-data <path>`; ADR 0016); per-machine state (caches, Working projects, Ingest run files, the Staging copies and Change sets of batches) lives under `LITERARTHUR_STATE_DIR`, else `%LOCALAPPDATA%\literarthur`, keyed by Data root. `cargo run` and the tests point both at `.scratch/dev-env/` (`.cargo/config.toml`). A caller
-that cannot find the command stops with an error naming that step: the pre-commit hook looks at
-`$LITERARTHUR_BIN`, then `PATH`, then `target/release|debug` of this repository; a batch
+that cannot find the command stops with an error naming that step: a batch
 (`literarthur tasks run`) gives its agents and `done` commands its own binary, as `$LITERARTHUR_BIN`
 and first on `PATH`, and works in a Staging copy of the Data root (a copy without the PDFs and the
 `ocr.json` files, ADR 0017): their working directory and `$LITERARTHUR_DATA` are that copy, and

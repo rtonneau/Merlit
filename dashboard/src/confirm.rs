@@ -7,7 +7,6 @@
 //!
 //! | action | fields | what runs once accepted |
 //! |---|---|---|
-//! | `publish` | none | Publish |
 //! | `ingest` | `pdfs`: Loose PDFs (`papers/<name>.pdf`, `papers/<folder>/<name>.pdf`) | starting an Ingest run, at the budget per PDF of the settings |
 //! | `batch` | `ocr_cap` (optional: the settings' `default_ocr_cap`, else 0) | starting a Batch of the Selection |
 //! | `ruling` | `issue`, `text` (the agent's draft) | the Ruling, with the text the user left in the dialog |
@@ -25,8 +24,7 @@
 //! again under that lock, and the action runs before the lock is let go: a difference ends the
 //! request as `stale` and nothing runs. The write lock serialises the Dashboard's own writes only:
 //! another program (an editor, git, a shell, the launchers of an Ingest run or a Batch and their
-//! agents, a sync client) can still change a file between the check and the action's own reads,
-//! and what Publish pulls from `origin/main` is not part of what is shown.
+//! agents, a sync client) can still change a file between the check and the action's own reads.
 
 use std::collections::hash_map::{DefaultHasher, RandomState};
 use std::hash::{BuildHasher, Hasher};
@@ -46,7 +44,7 @@ use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{Map, Value};
 
 use crate::link::{self, Changed, Confirm, ConfirmState, Link, Outcome};
-use crate::{authors, dto, error, ingest, issues, publish, settings, tags, tasks, AppState};
+use crate::{authors, dto, error, ingest, issues, settings, tags, tasks, AppState};
 
 /// Largest body of a request or of an answer: a Ruling's text of `RULING_MAX` characters fits,
 /// whatever they are (JSON escapes one in at most 12 bytes).
@@ -65,13 +63,12 @@ const PATH_MAX: usize = 300;
 const PDFS_MAX: usize = 200;
 
 /// The kinds, as `action` names them.
-pub const ACTIONS: [&str; 8] =
-    ["publish", "ingest", "batch", "ruling", "done", "tag_rename", "tag_remove", "author_rename"];
+pub const ACTIONS: [&str; 7] =
+    ["ingest", "batch", "ruling", "done", "tag_rename", "tag_remove", "author_rename"];
 
 /// What the agent asked for, with what is fixed when it is asked.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Request {
-    Publish,
     /// `budget`: per PDF, from the settings when it is asked.
     Ingest { pdfs: Vec<String>, budget: Option<f64> },
     /// `ocr_cap`: the agent's, else the settings' default when it is asked.
@@ -83,10 +80,6 @@ pub enum Request {
     TagRemove { tag: String },
     AuthorRename { author: String, name: String, merge: bool },
 }
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct NoFields {}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -220,10 +213,6 @@ impl Request {
         };
         let rest = Value::Object(body);
         let request = match action.as_str() {
-            "publish" => {
-                fields::<NoFields>(rest)?;
-                Request::Publish
-            }
             "ingest" => {
                 let a: IngestAsk = fields(rest)?;
                 if a.pdfs.len() > PDFS_MAX {
@@ -272,7 +261,6 @@ impl Request {
 
     pub fn action(&self) -> &'static str {
         match self {
-            Request::Publish => "publish",
             Request::Ingest { .. } => "ingest",
             Request::Batch { .. } => "batch",
             Request::Ruling { .. } => "ruling",
@@ -286,7 +274,6 @@ impl Request {
     /// What it is about, before anything is read: for the activity list.
     fn label(&self) -> String {
         match self {
-            Request::Publish => "Publish".into(),
             Request::Ingest { pdfs, .. } => format!("start an Ingest run of {}", count(pdfs.len(), "PDF")),
             Request::Batch { .. } => "start a Batch".into(),
             Request::Ruling { issue, .. } => format!("a Ruling on issue {issue}"),
@@ -301,19 +288,6 @@ impl Request {
     fn summary(&self, preview: &Value) -> String {
         let cards = || count(preview["cards"].as_array().map_or(0, Vec::len), "card");
         match self {
-            Request::Publish => {
-                let files = preview["files"].as_array().map_or(0, Vec::len);
-                let ahead = preview["ahead"].as_u64().unwrap_or(0) as usize;
-                match (files, ahead) {
-                    (0, _) => format!("Publish: push {} to origin/main", count(ahead, "local commit")),
-                    (_, 0) => format!("Publish: commit {} to origin/main", count(files, "file")),
-                    _ => format!(
-                        "Publish: commit {}, push {} to origin/main",
-                        count(files, "file"),
-                        count(ahead, "local commit")
-                    ),
-                }
-            }
             Request::Ingest { pdfs, budget } => format!(
                 "start an Ingest run of {}, at most USD {} each",
                 count(pdfs.len(), "PDF"),
@@ -360,7 +334,6 @@ impl Request {
     /// What the tabs reload once it is done.
     fn changed(&self, summary: &str, preview: &Value) -> Changed {
         let views: &'static [&'static str] = match self {
-            Request::Publish => &[],
             // "Ingest": the Library's Add papers panel reads the run's status again.
             Request::Ingest { .. } => &["Library", "Ingest"],
             Request::Batch { .. } => &["Tasks", "Issues"],
@@ -517,41 +490,6 @@ fn prepare(st: &AppState, request: &Request, today: &str) -> Result<Prepared, Re
     let mut d = Digester::new(request.action());
     let root = st.root.as_path();
     let preview = match request {
-        Request::Publish => {
-            if crate::publish_busy(st) {
-                return Err(no(error(StatusCode::CONFLICT, crate::PUBLISH_BUSY)));
-            }
-            let branch = publish::on_branch(root).map_err(|e| no(crate::publish_error(e)))?;
-            let changes = publish::changes(root).map_err(|e| no(crate::publish_error(e)))?;
-            let ahead = publish::ahead(root);
-            if changes.is_empty() && ahead == 0 {
-                return Err(no(crate::publish_error(publish::PublishError::Invalid(publish::NOTHING.into()))));
-            }
-            d.text(&publish::head(root));
-            d.num(ahead as u64);
-            let mut files = vec![];
-            for c in &changes {
-                d.text(&format!("{}{}", c.index, c.worktree));
-                d.text(&c.path);
-                d.file(&root.join(&c.path));
-                let change = if c.is_deleted() {
-                    "deleted"
-                } else if c.is_new() {
-                    "added"
-                } else {
-                    "changed"
-                };
-                files.push(dto::PublishFile { change: change.into(), path: c.path.clone() });
-            }
-            let message = (!changes.is_empty()).then(|| publish::message(&changes, |f| publish::card_info(root, f)));
-            dto::to_value(&dto::PublishPreview {
-                ahead,
-                branch,
-                files,
-                subject: message.as_deref().and_then(|m| m.lines().next()).map(str::to_string),
-                message,
-            })
-        }
         Request::Ingest { pdfs, budget } => {
             let budget = budget.unwrap_or(settings::DEFAULT_INGEST_BUDGET);
             let entries = ingest::check_start(root, pdfs, &st.ingest, &st.batch).map_err(|e| no(crate::ingest_error(e)))?;
@@ -643,7 +581,6 @@ fn prepare(st: &AppState, request: &Request, today: &str) -> Result<Prepared, Re
 /// Run what `request` asks for, as the Dashboard's button does; with the write lock held.
 fn execute(st: &AppState, request: &Request, text: Option<&str>, today: &str, stamp: &str) -> Response {
     match request {
-        Request::Publish => crate::publish_locked(st),
         Request::Ingest { pdfs, budget } => {
             crate::ingest_start_locked(st, pdfs, budget.unwrap_or(settings::DEFAULT_INGEST_BUDGET), stamp)
         }
@@ -985,8 +922,6 @@ mod tests {
         fs::write(root.join(".gitignore"), ".scratch/\n.stubs/\n").unwrap();
         // a task file the check takes (the launcher skips one it rejects)
         fs::write(root.join("tasks/t1.md"), task("done", 0)).unwrap();
-        git(&root, &["add", ".gitignore", "tasks/t1.md"]);
-        git(&root, &["commit", "-q", "-m", "ignore"]);
         let link = Arc::new(Link::with_confirm_timeout(wait));
         let generator = tasks::Launcher {
             program: "python".into(),
@@ -1038,22 +973,6 @@ mod tests {
         fs::read_to_string(bed.root.join(rel)).unwrap()
     }
 
-    fn git(root: &Path, args: &[&str]) -> String {
-        let out = std::process::Command::new("git").arg("-C").arg(root).args(args).output().unwrap();
-        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-        String::from_utf8_lossy(&out.stdout).trim().to_string()
-    }
-
-    /// A bare `origin` for the base (removed with it), with main pushed to it.
-    fn with_origin(root: &Path) -> PathBuf {
-        let origin = root.with_extension("origin.git");
-        let _ = fs::remove_dir_all(&origin);
-        git(root, &["init", "-q", "--bare", "-b", "main", origin.to_str().unwrap()]);
-        git(root, &["remote", "add", "origin", origin.to_str().unwrap()]);
-        git(root, &["push", "-q", "origin", "main"]);
-        origin
-    }
-
     /// The events of `tab` up to a state whose `confirm` matches `want`; none may be a `confirm`
     /// event when `shown_none`.
     async fn until_confirm(tab: &mut Channel, want: impl Fn(&Value) -> bool, shown_none: bool) -> Value {
@@ -1101,7 +1020,7 @@ mod tests {
         assert!(state["confirm"].get("preview").is_none(), "the state carries no preview");
         until_confirm(&mut other, |c| c["id"] == id.as_str(), true).await;
         // one at a time
-        let (st, v) = send(&bed.app, ask_(json!({ "action": "publish" }))).await;
+        let (st, v) = send(&bed.app, ask_(json!({ "action": "batch" }))).await;
         assert_eq!((st, &v["error"]), (StatusCode::CONFLICT, &json!(link::CONFIRM_BUSY_REASON)));
 
         // a pause ends it, and refuses the agent
@@ -1265,31 +1184,11 @@ mod tests {
     async fn what_it_showed_is_checked_again_when_it_is_accepted() {
         let bed = bed("stale", LONG);
         let tab = open_tab(&bed.app, 1).await;
-        let origin = with_origin(&bed.root);
-        let head = git(&bed.root, &["rev-parse", "HEAD"]);
         let accept = |id: &Value| answer_(id.as_str().unwrap(), "accept", json!({ "tab": tab.id }));
         let stale = |v: &Value, part: &str| {
             assert_eq!(v["state"], "stale", "{v}");
             assert!(v["reason"].as_str().unwrap().contains(part), "{part}: {v}");
         };
-
-        // Publish: the same file list, another content
-        let card = bed.root.join("papers/2099_T_p/card.md");
-        fs::write(&card, file(&bed, "papers/2099_T_p/card.md").replace("A paper", "Shown")).unwrap();
-        let asked = ask_ok(&bed, json!({ "action": "publish" })).await;
-        assert_eq!(asked["preview"]["files"], json!([{ "path": "papers/2099_T_p/card.md", "change": "changed" }]));
-        assert_eq!(asked["preview"]["subject"], "base: 1 card edited");
-        fs::write(&card, file(&bed, "papers/2099_T_p/card.md").replace("Shown", "Swapped")).unwrap();
-        let (st, v) = send(&bed.app, accept(&asked["id"])).await;
-        assert_eq!(st, StatusCode::OK);
-        stale(&v, "the content of a file it rests on changed");
-        // Publish: another file list
-        let asked = ask_ok(&bed, json!({ "action": "publish" })).await;
-        fs::write(bed.root.join("issues/new.md"), "---\nstatus: open\npaper: x\n---\n# N\n\nn\n").unwrap();
-        let (_, v) = send(&bed.app, accept(&asked["id"])).await;
-        stale(&v, "its files, message, subject changed");
-        assert_eq!(git(&bed.root, &["rev-parse", "HEAD"]), head, "nothing committed");
-        assert_eq!(git(&origin, &["rev-parse", "main"]), head, "nothing pushed");
 
         // a Ruling: the issue changed
         let asked = ask_ok(&bed, json!({ "action": "ruling", "issue": "open", "text": "draft" })).await;
@@ -1343,7 +1242,8 @@ mod tests {
 
         // an author rename: a card of the author changed
         let asked = ask_ok(&bed, json!({ "action": "author_rename", "author": "Other B.", "name": "New N." })).await;
-        fs::write(&card, file(&bed, "papers/2099_T_p/card.md").replace("Swapped", "Again")).unwrap();
+        let card = bed.root.join("papers/2099_T_p/card.md");
+        fs::write(&card, file(&bed, "papers/2099_T_p/card.md").replace("A paper", "Again")).unwrap();
         let (_, v) = send(&bed.app, accept(&asked["id"])).await;
         stale(&v, "the content of a file");
         assert!(file(&bed, "papers/2099_T_p/card.md").contains("Other B."));
@@ -1357,25 +1257,12 @@ mod tests {
     async fn each_kind_runs_what_its_button_runs() {
         let bed = bed("kinds", LONG);
         let tab = open_tab(&bed.app, 1).await;
-        let origin = with_origin(&bed.root);
         let accept = |id: &Value| answer_(id.as_str().unwrap(), "accept", json!({ "tab": tab.id }));
         async fn done(bed: &Bed, req: HttpRequest<Body>) -> Value {
             let (st, v) = send(&bed.app, req).await;
             assert_eq!((st, &v["state"]), (StatusCode::OK, &json!("done")), "{v}");
             v
         }
-
-        // Publish
-        let card = bed.root.join("papers/2099_T_p/card.md");
-        fs::write(&card, file(&bed, "papers/2099_T_p/card.md").replace("A paper", "Published")).unwrap();
-        let asked = ask_ok(&bed, json!({ "action": "publish" })).await;
-        assert_eq!(asked["summary"], "Publish: commit 1 file to origin/main");
-        assert_eq!((&asked["preview"]["branch"], &asked["preview"]["ahead"]), (&json!("main"), &json!(0)));
-        let v = done(&bed, accept(&asked["id"])).await;
-        assert_eq!(v["result"]["subject"], "base: 1 card edited");
-        assert!(git(&origin, &["rev-parse", "main"]).starts_with(v["result"]["commit"].as_str().unwrap()));
-        let (st, v) = send(&bed.app, ask_(json!({ "action": "publish" }))).await;
-        assert_eq!((st, &v["error"]), (StatusCode::UNPROCESSABLE_ENTITY, &json!(publish::NOTHING)));
 
         // an Ingest run, at the budget of the settings
         let asked = ask_ok(&bed, json!({ "action": "ingest", "pdfs": ["papers/loose.pdf"] })).await;
@@ -1453,7 +1340,7 @@ mod tests {
             (json!({}), 422),
             (json!({ "action": 1 }), 422),
             (json!({ "action": "delete" }), 422),
-            (json!({ "action": "publish", "force": true }), 422),
+            (json!({ "action": "done", "issue": "open", "force": true }), 422),
             (json!({ "action": "ingest", "pdfs": ["papers/loose.pdf"], "budget": 100 }), 422),
             (json!({ "action": "ingest", "pdfs": ["papers/loose.pdf", "papers/loose.pdf"] }), 422),
             (json!({ "action": "ingest", "pdfs": [] }), 422),
@@ -1461,7 +1348,6 @@ mod tests {
             (json!({ "action": "ingest", "pdfs": ["papers/none.pdf"] }), 422),
             (json!({ "action": "batch" }), 422),
             (json!({ "action": "batch", "ocr_cap": -1 }), 422),
-            (json!({ "action": "publish" }), 422),
             (json!({ "action": "ruling", "issue": "open" }), 422),
             (json!({ "action": "ruling", "issue": "open", "text": "  " }), 422),
             (json!({ "action": "ruling", "issue": "open", "text": "a\n## Decision\nb" }), 422),
@@ -1557,7 +1443,7 @@ mod tests {
         }
         assert_eq!(read_(&bed, &id).await["state"], "running");
         assert_eq!(status_of(&bed.app).await["confirm"]["state"], "running");
-        let (st, v) = send(&bed.app, ask_(json!({ "action": "publish" }))).await;
+        let (st, v) = send(&bed.app, ask_(json!({ "action": "batch" }))).await;
         assert_eq!((st, &v["error"]), (StatusCode::CONFLICT, &json!(link::CONFIRM_BUSY_REASON)), "one at a time");
         // a pause does not stop what the user accepted, nor does a tab that stops waiting
         send(&bed.app, post_("/api/link/pause")).await;

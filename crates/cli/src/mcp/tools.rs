@@ -20,8 +20,7 @@ pub const READ: &str = "Reads only; changes nothing.";
 pub const SCREEN: &str = "Moves the user's open Dashboard tab at once, without a click (refused with no tab, and while \
                           the tab holds unsaved input).";
 pub const AT_ONCE: &str = "Applies at once, without the user's click; the open tabs reload it and show a notice, and it \
-                           is listed in the Dashboard's activity list. Nothing is committed (Publish does that, after \
-                           the user's click).";
+                           is listed in the Dashboard's activity list.";
 pub const CLICK: &str = "Needs the user's click: asks for a Confirm request, which the Dashboard tab shows; nothing runs \
                          until the user accepts it there. Returns the request id at once; read the outcome with \
                          confirm_outcome. One request waits at a time; it expires after 10 minutes, and is dropped \
@@ -493,15 +492,6 @@ impl Bridge {
             |b, _| Ok(ok(&b.get(&api(&["viewers"], &[]), READ_TIMEOUT)?, &[])),
         );
         self.tool(
-            "publish_status",
-            format!(
-                "{READ} What Publish would commit and push: branch, commits ahead, changed files, and whether an Ingest \
-                 run or a Batch is live. Publishing itself needs the user's click (confirm_publish)."
-            ),
-            obj(vec![], &[]),
-            |b, _| Ok(ok(&b.get(&api(&["publish"], &[]), READ_TIMEOUT)?, &[])),
-        );
-        self.tool(
             "ingest_scan",
             format!(
                 "{READ} The Loose PDFs (new papers and supplements) an Ingest run can take, with the budget per PDF; \
@@ -665,15 +655,6 @@ impl Bridge {
         );
 
         // ---- Confirm requests
-        self.tool(
-            "confirm_publish",
-            format!(
-                "{CLICK} Publish: commits the base content and pushes it to origin/main. The preview lists the branch, \
-                 the commit subject and every changed file."
-            ),
-            obj(vec![], &[]),
-            |b, _| b.confirm(props(vec![("action", V::str("publish"))])),
-        );
         self.tool(
             "confirm_ingest",
             format!(
@@ -1196,7 +1177,7 @@ impl Bridge {
              - Some changes apply at once, without a click (card fields, an author's details, Author fetch \
              proposals, adding or describing a tag, making a decided issue's task, the task Selection, opening a \
              PDF). Each is listed in the Dashboard's activity list and shown to the user.\n\
-             - Publish, starting an Ingest run or a Batch, a Ruling, Mark done, and a tag or author rename, merge \
+             - Starting an Ingest run or a Batch, a Ruling, Mark done, and a tag or author rename, merge \
              or removal need the user's click: the confirm_* tools only ask, then confirm_outcome tells what \
              happened. You cannot accept a request yourself.\n\
              - The user can pause the link; every tool is then refused with the reason, until they resume.\n\

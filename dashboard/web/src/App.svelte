@@ -11,7 +11,6 @@
   import { loadAuthorInfo } from './authorInfo.svelte.js';
   import { applyTheme } from './theme.js';
   import { oneUse } from './oneUse.js';
-  import { publishButton, type PublishStatus } from './publish.js';
   import { ConfirmDialog, LinkBadge, type FilterRequest, type LibraryFilter, type OpenRequest } from './shared/index.js';
   import type { ConfirmRequest } from './confirm/index.js';
   import { INITIAL, startLink, type Link, type LinkChange, type LinkState } from './link/index.js';
@@ -31,10 +30,6 @@
   let filterRequest = $state<FilterRequest | null>(null); // { tag } or { author }, plus a counter n: the Library shows that filter only
   let openRequest = $state<OpenRequest | null>(null); // { folder } plus a counter n: the Library opens that paper
   let filterCount = 0;
-  let publish = $state<PublishStatus | null>(null); // GET /api/publish: { branch, files, ahead, busy } or null
-  let publishing = $state(false);
-  let published = $state<{ ok: boolean; text: string } | null>(null); // { ok, text }: the last Publish result, shown under the header
-  let pub = $derived(publishButton(publish, publishing));
   let linkState = $state.raw<LinkState>(INITIAL); // the Dashboard link (src/link)
   // Set when the App mounts, before any control that uses it shows.
   let link: Link | null = null;
@@ -127,11 +122,6 @@
       issues = null;
     }
     try {
-      publish = await json<PublishStatus>('/api/publish');
-    } catch {
-      publish = null;
-    }
-    try {
       const d = await json<TaskListing>('/api/tasks');
       queued = d.tasks.filter((t) => t.status === 'queued').length;
     } catch {
@@ -184,27 +174,6 @@
     filterRequest = null;
     openRequest = null;
     switchTo(view);
-    void refreshCounts();
-  }
-
-  // Commit the base content and push it to origin/main; show the commit subject or git's error.
-  async function doPublish() {
-    publishing = true;
-    published = null;
-    try {
-      const r = await fetch('/api/publish', { method: 'POST' });
-      // A success carries commit, subject and pushed; a failure its error.
-      const d = (await r.json().catch(() => ({}))) as { commit: string; subject?: string; pushed: number; error?: string };
-      if (r.ok) {
-        const what = d.subject ? `${d.commit}: ${d.subject}` : 'local commits';
-        published = { ok: true, text: `Published ${what} (${String(d.pushed)} commit(s) pushed)` };
-      } else {
-        published = { ok: false, text: d.error ?? 'HTTP ' + String(r.status) };
-      }
-    } catch (e) {
-      published = { ok: false, text: String(e) };
-    }
-    publishing = false;
     void refreshCounts();
   }
 
@@ -275,13 +244,6 @@
       {#if !readOnly}
         <LinkBadge link={linkState} onpause={() => (link as Link).pause()} onresume={() => (link as Link).resume()} />
       {/if}
-      <button
-        class="{tab} {pub.disabled
-          ? 'cursor-not-allowed text-slate-400 dark:text-slate-500'
-          : 'bg-indigo-600 text-white hover:bg-indigo-500'}"
-        title={pub.title}
-        disabled={pub.disabled}
-        onclick={doPublish}>{pub.label}</button>
       <small class="hidden truncate font-mono lg:block" title={root}>{root}</small>
       <button
         class="grid size-9 place-items-center rounded-lg {current === 'Settings'
@@ -296,15 +258,6 @@
         </svg>
       </button>
     </div>
-    {#if published}
-      <div
-        class="mx-auto flex max-w-[110rem] items-start gap-3 px-6 pb-3 text-sm {published.ok
-          ? 'text-emerald-700 dark:text-emerald-400'
-          : 'text-rose-700 dark:text-rose-400'}">
-        <pre class="flex-1 whitespace-pre-wrap font-sans">{published.text}</pre>
-        <button class="text-slate-500 hover:text-slate-800 dark:hover:text-slate-200" aria-label="Dismiss" onclick={() => (published = null)}>✕</button>
-      </div>
-    {/if}
     {#if notes.length || outdated}
       <div role="status" class="mx-auto flex max-w-[110rem] items-start gap-3 px-6 pb-3 text-sm">
         <div class="min-w-0 flex-1">

@@ -85,7 +85,7 @@ and starts `digiplot_exe` on it (`literarthur figures open`). **Import** (a read
 panel's Digitisation, method `manual`, by `user` (`literarthur figures import`; a guarded re-import is refused with
 its reasons). **Overlay** shows the Digitisation's Overlay and moves the PDF pane to the Figure's page, so the two can
 be compared; **Mark verified**, next to the Overlay, sets `verified: {date}` on the block and `verified: {date, page}`
-on each of its records, then rebuilds `records.sql` and `records.sqlite`. Nothing is committed (Publish does it).
+on each of its records, then rebuilds `records.sql` and `records.sqlite`. Nothing is committed (the Data root is outside git).
 
 - `GET /api/papers/<folder>/figures` (`screened`, `figures`: `id`, `name`, `kind`, `hint`, `page`, `source`, `parts`: per
   panel `status` (`tagged`, `ready`, `digitised`, `verified`), `ready`, `digitisation`); 422 when `figures.yaml` is invalid.
@@ -394,29 +394,6 @@ DNS-rebinding name or a cross-site request.
 - `--launcher "<program> [args]"` (default `literarthur tasks run`, run from the repository root,
   split on white space) replaces the command; the tests use a stub and never start a real batch.
 
-## Publish
-
-The header's **Publish (N)** button commits the base content and pushes it to `origin/main`, so the Mobile
-Dashboard's Sync sees it. `N` counts the changed or untracked files under `papers/`, `issues/`, `synthesis/`,
-`notes/`, `tasks/`, `INDEX.md`, `library.bib`, `records.sql`, `records.sqlite`, `tags.toml` and `authors.toml`
-(`GET /api/publish` returns `{branch, files, ahead, busy}`); `↑M` shows local commits `origin/main` lacks.
-The button is disabled when there is nothing to publish, while an Ingest run or a Batch is live, and when the
-checkout is not on `main`.
-
-One click (`POST /api/publish`) adds and commits those paths only (`git commit -- <paths>`: code, `env/`, lockfiles
-and files staged outside the scope stay out) with a generated message: the subject is
-`ingest: N papers (Key1, Key2, …)` when papers were added (a new `card.md`), else `base: <counts>` such as
-`base: 3 cards edited, 1 issue`; the body lists the added papers with their titles, then the edited cards, updated
-papers, issues, tasks, synthesis pages, notes, tags and authors. Then `git pull --rebase --autostash origin main`
-and `git push origin main`, with the machine's own git identity and credentials.
-
-- The pre-commit hook (`literarthur check`) runs as for any commit; when it fails nothing is committed, the paths Publish
-  staged are unstaged again and the hook's output is shown.
-- A rebase conflict (two machines rewrote `INDEX.md`, say) is aborted: the local commit is kept and git's message
-  is shown; resolve it by hand (`git pull --rebase`, then `literarthur build index`, `bib` or `db` for a
-  generated file).
-- A failed push keeps the commit; the button then shows `↑1`, and the next Publish only pushes.
-
 ## Dashboard link (agents)
 
 The Dashboard link lets an agent see and move the user's open Dashboard tab, search and read the base, and change it
@@ -452,11 +429,11 @@ releases its channel and takes one again when it is focused or when one is free.
 | Group | Tools | What happens |
 | --- | --- | --- |
 | Link and screen state | `link_status`, `screen_read` (view, open paper and pages, filters, search, open issue, unsaved input, text highlighted in the paper view) | reads only |
-| Search and read | `search`, `list_papers`, `read_card`, `read_page`, `read_text`, `list_issues`, `read_issue`, `list_tasks`, `list_tags`, `list_authors`, `list_viewers`, `publish_status`, `ingest_scan`, `ingest_status` | reads only; no tab needed |
+| Search and read | `search`, `list_papers`, `read_card`, `read_page`, `read_text`, `list_issues`, `read_issue`, `list_tasks`, `list_tags`, `list_authors`, `list_viewers`, `ingest_scan`, `ingest_status` | reads only; no tab needed |
 | Semantic search | `search_semantic`, `search_hybrid`, `find_related` | reads only; run in the MCP process itself, so they work without the Dashboard (ADR 0012) |
 | Screen | `screen_view`, `screen_filter`, `screen_search`, `screen_open_paper`, `screen_open_issue`, `screen_refresh` | moves the target tab at once |
 | Apply at once | `edit_card`, `edit_author`, `fetch_author_details` (asks OpenAlex and Crossref, writes nothing), `save_author_proposals`, `add_tag`, `describe_tag`, `make_issue_task`, `select_tasks`, `open_pdf` | runs without a click |
-| Confirm requests | `confirm_publish`, `confirm_ingest`, `confirm_batch`, `confirm_ruling`, `confirm_mark_done`, `confirm_tag_rename`, `confirm_tag_remove`, `confirm_author_rename` | runs only after the user's click |
+| Confirm requests | `confirm_ingest`, `confirm_batch`, `confirm_ruling`, `confirm_mark_done`, `confirm_tag_rename`, `confirm_tag_remove`, `confirm_author_rename` | runs only after the user's click |
 | Outcome | `confirm_outcome` | reads a Confirm request's state and result |
 
 No tool reads or changes the settings or API keys, uploads or removes a PDF, deletes an Author entry, makes the tasks
@@ -471,7 +448,7 @@ nothing committed. Each one is listed in the activity list. After a success the 
 changed. A view that holds unsaved input is not loaded again: the notice says it is out of date and offers **Reload**.
 
 **Confirm requests.** One waits or runs at a time, and asking needs a target tab. That tab shows a panel with what will
-run: for Publish the branch, commit subject and files; for an Ingest run the PDFs and the budget; for a Batch every
+run: for an Ingest run the PDFs and the budget; for a Batch every
 task the launcher would run (the Selection and the tasks already queued) and the OCR page cap; for a tag or
 author change the cards it changes; for a Ruling the issue and the agent's draft, which the user may edit; for Mark
 done the issue and its decision. Accepting runs the code of the Dashboard's own button, once. It takes a **mouse (or
@@ -490,7 +467,6 @@ already running still returns its answer, and a Confirm action the user has alre
 
 ### Other limits
 
-- What Publish's `git pull --rebase` takes in from `origin/main` is not shown in the Confirm panel.
 - The check that nothing changed since a Confirm request was asked holds off the Dashboard's own writes only. It cannot
   exclude that another program (an editor, git, a shell, a sync client, an Ingest run's or a Batch's agents) changes a
   file in the milliseconds between the check and the action. An Ingest run or a Batch also reads its files later, as it
@@ -500,7 +476,7 @@ already running still returns its answer, and a Confirm action the user has alre
 
 Every route is behind the Host / Origin guard (see Task stack). For a request with the agent header the server denies
 by default. Open to it are the GET routes that change nothing (health, papers, their files and figures, PDFs, search, authors,
-tags, viewers, issues, tasks, Publish status, ingest scan and status), the writes behind the apply-at-once tools, and
+tags, viewers, issues, tasks, ingest scan and status), the writes behind the apply-at-once tools, and
 the agent routes below. The rest answers 403 with the reason (a protected action names the Confirm request it needs; a
 rename through `PUT /api/tags/{name}`, or a rename or merge through `PUT /api/authors/{name}`, is refused too). While
 paused an agent gets 423, and the tab-only routes still answer it 403. Errors are `{"error": "<reason>"}` (a body the
@@ -514,7 +490,7 @@ Agent routes:
   "args": {...}}`: `{tab, result}`; 409 refused, 423 paused (for any caller), 502 the tab failed or closed, 504 no
   answer in time.
 - `GET /api/link/screen`: `{tab, screen}`, with the same errors.
-- `POST /api/link/confirm` with `{"action": "publish" | "ingest" | "batch" | "ruling" | "done" | "tag_rename" |
+- `POST /api/link/confirm` with `{"action": "ingest" | "batch" | "ruling" | "done" | "tag_rename" |
   "tag_remove" | "author_rename", ...}`: the request, `pending`, with its `preview`.
 - `GET /api/link/confirm/{id}`: the request now; `state` is `pending`, `running`, `done` (with `result`), `failed`,
   `rejected`, `expired`, `stale` or `cancelled` (with `reason`).
@@ -770,7 +746,7 @@ and key order stay as they were. The views import these types (`import type { Pa
 '../generated/api.js'`); a view that needs fewer fields derives its type with `Pick` / `Partial` from the
 generated one (`screen/screen.ts`, `link/link.ts`, `confirm/confirm.ts`), never a copy of the shape. The
 `preview` and `result` of a Confirm request are generated too: `confirm.rs` builds each preview from one struct
-per action (`dto::PublishPreview`, `IngestPreview`, `BatchPreview`, `RulingPreview`, `DonePreview`,
+per action (`dto::IngestPreview`, `BatchPreview`, `RulingPreview`, `DonePreview`,
 `TagRenamePreview`, `TagRemovePreview`, `AuthorRenamePreview`) through `dto::to_value`, which gives the same
 sorted `Value` the old `json!` did (`dto::preview_bytes` tests it), and `Confirm['result']` is the union of the
 written / started answers. `ConfirmDialog.svelte` and `confirm/confirm.ts` only narrow those unions by action.

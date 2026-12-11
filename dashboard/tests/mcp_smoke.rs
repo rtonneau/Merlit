@@ -168,7 +168,7 @@ fn smoke_against_a_real_dashboard_server() {
     for (tool, args) in [
         ("screen_read", "{}"),
         ("screen_view", r#"{"view": "Issues"}"#),
-        ("confirm_publish", "{}"),
+        ("confirm_batch", "{}"),
         ("confirm_mark_done", r#"{"issue": "example_issue"}"#),
     ] {
         let r = call(&b, tool, j(args));

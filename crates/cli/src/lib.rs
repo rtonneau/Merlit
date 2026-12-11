@@ -16,7 +16,6 @@ pub mod dataroot;
 pub mod dedup;
 pub mod digitise;
 pub mod figures;
-pub mod hooks;
 pub mod ingest;
 pub mod issue;
 pub mod lock;

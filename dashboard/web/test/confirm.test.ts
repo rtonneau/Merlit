@@ -132,7 +132,7 @@ test('no accept is taken shortly before the request expires', () => {
 });
 
 test('the panel names what it does and how it ended', () => {
-  assert.equal(title(req({ action: 'publish' })), 'Publish');
+  assert.equal(title(req({ action: 'ingest' })), 'Start an Ingest run');
   assert.equal(title(req({ action: 'author_rename', preview: { author: 'A', name: 'B', merge: null, cards: [] } })), 'Rename an author');
   assert.equal(title(req({ action: 'author_rename', preview: { author: 'A', name: 'B', merge: { from: 'A', into: 'B', can_merge: true, conflicts: [], fields: [], cards: [] }, cards: [] } })), 'Merge two authors');
   assert.equal(acceptLabel(req({ action: 'ruling' })), 'Save this Ruling');
@@ -141,8 +141,6 @@ test('the panel names what it does and how it ended', () => {
   assert.equal(outcome(req({ state: 'running' })), null);
   assert.deepEqual(outcome(req({ state: 'stale', reason: 'its files changed' })), { ok: false, text: 'Not run: it changed: its files changed' });
   assert.deepEqual(outcome(req({ state: 'rejected', reason: '' })), { ok: false, text: 'Rejected.' });
-  const published = req({ action: 'publish', state: 'done', result: { commit: 'abc1234', subject: 'base: 1 issue', pushed: 1 } });
-  assert.deepEqual(outcome(published), { ok: true, text: 'Published abc1234: base: 1 issue (1 commit pushed).' });
   assert.equal(doneText(req({ action: 'tag_rename', result: { tags: [], changed: [{ key: 'A_1', folder: 'f' }, { key: 'B_2', folder: 'g' }] } })), 'Done: 2 cards rewritten. Nothing is committed.');
   assert.equal(countdown(61500, 1000), '1:01');
   assert.equal(countdown(0, 1000), '0:00');

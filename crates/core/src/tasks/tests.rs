@@ -102,7 +102,6 @@ fn bash_rules_exclude_dangerous_scripts() {
     for command in [
         "literarthur flatten",
         "literarthur flatten --reverse m.json",
-        "literarthur install-hooks --force",
         "literarthur tasks run --ocr-cap 5",
         "literarthur build lite --all",
         "literarthur build lite --force 2099_Testauthor_synthetic_paper",

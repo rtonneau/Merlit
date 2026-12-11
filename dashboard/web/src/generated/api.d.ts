@@ -596,21 +596,6 @@ export interface ReviewDiff {
     after: string | null;
 }
 
-export interface Published {
-    /**
-     * Short hash of the new commit; None when there was nothing to commit and only a push.
-     */
-    commit: string | null;
-    /**
-     * The commit subject; None with no new commit.
-     */
-    subject: string | null;
-    /**
-     * Commits pushed.
-     */
-    pushed: number;
-}
-
 export interface IngestStarted {
     /**
      * The status file, relative to the root.
@@ -674,28 +659,6 @@ export interface IssuePreview {
     severity: string;
     status: string;
     title: string;
-}
-
-/**
- * A changed file of a Publish preview.
- */
-export interface PublishFile {
-    /**
-     * `added`, `changed` or `deleted`.
-     */
-    change: string;
-    path: string;
-}
-
-/**
- * Preview of `publish`.
- */
-export interface PublishPreview {
-    ahead: number;
-    branch: string;
-    files: PublishFile[];
-    message: string | null;
-    subject: string | null;
 }
 
 /**
@@ -883,7 +846,7 @@ export interface Confirm {
     /**
      * What the action answered, once done; null otherwise.
      */
-    result: Published | IngestStarted | BatchStarted | IssueWritten | TagsWritten | AuthorsWritten | null;
+    result: IngestStarted | BatchStarted | IssueWritten | TagsWritten | AuthorsWritten | null;
     /**
      * Ms since 1970.
      */
@@ -896,7 +859,7 @@ export interface Confirm {
     /**
      * What the tab shows (confirm.rs).
      */
-    preview: PublishPreview | IngestPreview | BatchPreview | RulingPreview | DonePreview | TagRenamePreview | TagRemovePreview | AuthorRenamePreview;
+    preview: IngestPreview | BatchPreview | RulingPreview | DonePreview | TagRenamePreview | TagRemovePreview | AuthorRenamePreview;
 }
 
 /**
@@ -1096,16 +1059,6 @@ export interface FiguresView {
  */
 export interface FigureDone {
     message: string;
-}
-
-/**
- * `GET /api/publish`: what Publish would do, and whether a run or a Batch is live.
- */
-export interface PublishStatus {
-    ahead: number;
-    branch: string;
-    busy: boolean;
-    files: number;
 }
 
 /**

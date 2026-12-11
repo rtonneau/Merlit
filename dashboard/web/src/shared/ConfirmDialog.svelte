@@ -10,7 +10,7 @@
   // `accept(request, text)`, `reject(request)`, `read(id)`: the link module's. `onclose()`: dismiss.
   import { untrack } from 'svelte';
   import { ARM_MS, MARGIN_MS, acceptGuard, acceptLabel, countdown, draftStats, outcome, size, statusClass, title, visible, type ConfirmRequest } from '../confirm/index.js';
-  import type { AuthorRenamePreview, BatchPreview, DonePreview, IngestPreview, PublishPreview, RulingPreview, TagRemovePreview, TagRenamePreview } from '../generated/api.js';
+  import type { AuthorRenamePreview, BatchPreview, DonePreview, IngestPreview, RulingPreview, TagRemovePreview, TagRenamePreview } from '../generated/api.js';
   import { errorMessage } from './errors.js';
 
   interface Props {
@@ -164,18 +164,7 @@
   </div>
 
   <div class="min-h-0 flex-1 overflow-y-auto px-4 py-3" data-confirm-body>
-    {#if shown.action === 'publish'}
-      {@const p = shown.preview as PublishPreview}
-      <p>Commits on <code>{v(p.branch)}</code> and pushes to <code>origin/main</code>.{#if p.ahead > 0} It also pushes {p.ahead} local commit(s).{/if}</p>
-      {#if p.subject !== null}<p class="mt-1">Commit message: <span class="font-medium">{v(p.subject)}</span></p>{/if}
-      {#if p.files.length}
-        <ul class="mt-2 max-h-64 list-none overflow-y-auto rounded-md border border-slate-200 pl-0 font-mono text-xs dark:border-slate-700">
-          {#each p.files as f, i (i)}
-            <li class="flex gap-2 px-2 py-0.5"><span class="w-14 shrink-0 text-slate-500">{v(f.change)}</span><span class="break-all">{v(f.path)}</span></li>
-          {/each}
-        </ul>
-      {/if}
-    {:else if shown.action === 'ingest'}
+    {#if shown.action === 'ingest'}
       {@const p = shown.preview as IngestPreview}
       <ul class="list-none space-y-1 pl-0">
         {#each p.pdfs as pdf, i (i)}

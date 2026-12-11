@@ -16,7 +16,7 @@ use literarthur_core::frontmatter::{self, py_get, Value};
 use literarthur_core::issues::issue_task_name;
 use literarthur_core::pytext::{repr_str, split};
 use literarthur_core::tasks::{
-    self as core, check_paper_done, generated_text, Generated, ISSUES_DIR, MECHANICAL, NEW_DONE, PAPERS_DIR, SKIPPED_KINDS, SYNTHESIS_DIR, TASKS_DIR,
+    self as core, check_paper_done, generated_text, Generated, ISSUES_DIR, MECHANICAL, PAPERS_DIR, SKIPPED_KINDS, SYNTHESIS_DIR, TASKS_DIR,
 };
 
 use super::{load_tasks, md_files, os_error, read_text, stem, Fault, Hooks, Refusal};
@@ -227,8 +227,9 @@ fn pdf_task(root: &Path, known: &mut Known, pdf: &Path) -> Result<Generated, Fau
     // the new folder's name is known only after the OCR
     let allowed = [format!("{PAPERS_DIR}/**")];
     let web = ["api.crossref.org".to_string(), "doi.org".to_string()];
-    let fields = Fields { paper: &paper, allowed: &allowed, done: &[NEW_DONE.to_string()], ocr_pages: pages as u64, web: &web };
-    make_task(root, known, &name, &fields, &core::ingestion_body(&file_name, &relpath))
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let fields = Fields { paper: &paper, allowed: &allowed, done: &[core::new_done(&today)], ocr_pages: pages as u64, web: &web };
+    make_task(root, known, &name, &fields, &core::ingestion_body(&file_name, &relpath, &today))
 }
 
 /// The loose PDFs of papers/, sorted.

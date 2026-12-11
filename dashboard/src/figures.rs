@@ -2,7 +2,7 @@
 //! the three buttons that act on it. The work is `literarthur_cli::figures` (the commands'
 //! own code): `open` (prepare the Working project and start digiplot), `import` (method manual,
 //! by the user) and `verify` (Mark verified). Each button writes through the write lock and
-//! leaves the files uncommitted, as every Dashboard write does; Publish commits them.
+//! leaves the files uncommitted, as every Dashboard write does.
 //!
 //! The three buttons are the user's: the agent gate (`link.rs`) closes their routes, and Mark
 //! verified in particular has no Confirm request, because the user's own comparison of the Overlay
