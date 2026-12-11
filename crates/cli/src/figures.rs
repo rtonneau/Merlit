@@ -14,8 +14,11 @@
 //! page, source, figure name and, when the hint names a record type, that type.
 //!
 //! Re-running adds only the missing Figures. An existing Figure, which the user may have edited in
-//! digiplot, is never read back or rewritten, and the save is digiplot's checked one: when the
-//! folder changed since it was read (the window saved meanwhile), nothing is written.
+//! digiplot, is never rewritten, and the save is digiplot's checked one: when the folder changed
+//! since it was read (the window saved meanwhile), nothing is written. The one exception is a
+//! blank Figure (no Calibration point and no Point: nobody worked on it) whose entry now has a
+//! `digitised` block, as when the Working project was made before that Digitisation reached this
+//! checkout: it is replaced by the seed below, image included.
 //! A missing Figure whose entry already has a `digitised` block (for its panel) is not made from
 //! the page but seeded from the block's `figure.json` and crop image under `digitised/`, so
 //! re-opening shows the earlier Calibration and Points. `prepare` writes nothing into `papers/`.
@@ -78,6 +81,9 @@ pub struct Prepared {
     pub kept: Vec<String>,
     /// Slugs of the added Figures that were seeded from an earlier Digitisation.
     pub seeded: Vec<String>,
+    /// Slugs of the blank Figures already there (no Calibration point, no Point) that were
+    /// replaced by their earlier Digitisation.
+    pub reseeded: Vec<String>,
     /// The Figures asked for as (slug, name), in order, whether added or kept.
     pub wanted: Vec<(String, String)>,
     /// Images that fell back to the OCR image, and why.
@@ -90,6 +96,10 @@ impl Prepared {
         out.push_str(&format!("added {} figure(s): {}\n", self.added.len(), self.added.join(", ")));
         if !self.seeded.is_empty() {
             out.push_str(&format!("seeded {} figure(s) from their earlier Digitisation: {}\n", self.seeded.len(), self.seeded.join(", ")));
+        }
+        if !self.reseeded.is_empty() {
+            out.push_str(&format!("reseeded {} blank figure(s) from their earlier Digitisation: {}
+", self.reseeded.len(), self.reseeded.join(", ")));
         }
         if !self.kept.is_empty() {
             out.push_str(&format!("kept {} figure(s) already there: {}\n", self.kept.len(), self.kept.join(", ")));
@@ -288,6 +298,12 @@ fn with_seed(made: Figure, seed: Option<&Seed>) -> Figure {
     }
 }
 
+/// Whether nobody worked on the Figure: no Calibration point and no Point.
+fn is_blank(f: &Figure) -> bool {
+    let c = &f.calibration;
+    [c.x1, c.x2, c.y1, c.y2].iter().all(Option::is_none) && f.datasets.iter().all(|d| d.points.is_empty())
+}
+
 /// Set the metadata of the added Figure at `index`: the earlier one of the seed, else the entry's.
 fn set_metadata(project: &mut Project, index: usize, key: &str, e: &Entry, seed: Option<&Seed>) {
     // add_figure copied the Shared metadata over the Figure's: set the Figure's after it.
@@ -295,6 +311,11 @@ fn set_metadata(project: &mut Project, index: usize, key: &str, e: &Entry, seed:
         Some(s) => project.figures[index].metadata = s.figure.metadata.clone(),
         None => fill(&mut project.figures[index], key, e),
     }
+}
+
+/// Why prepare wrote nothing: the Working project `folder` changed since it was read.
+fn changed(folder: &Path) -> String {
+    format!("{} changed since it was read (is the digiplot window open and saved?); nothing was written, run prepare again", folder.display())
 }
 
 fn io(e: IoError) -> String {
@@ -337,12 +358,25 @@ pub fn prepare(root: &Path, machine: &str, paper: &str, ids: &[String]) -> Resul
     let mut done = Prepared { folder: project_dir.clone(), ..Prepared::default() };
     done.wanted = wanted.iter().map(|e| (e.slug.clone(), e.name.clone())).collect();
     let (kept, todo): (Vec<&Entry>, Vec<&Entry>) = wanted.iter().partition(|e| has(&e.slug));
-    done.kept = kept.iter().map(|e| e.slug.clone()).collect();
-    if todo.is_empty() {
+    let digitised = paper_file(root, &folder, core::DIGITISED_DIR);
+    // A blank Figure already there whose entry has a Digitisation is replaced by it.
+    let mut reseeds: Vec<(&Entry, Seed)> = Vec::new();
+    if let Some((_, p)) = &existing {
+        for e in &kept {
+            let blank = p.figures.iter().find(|f| f.slug == e.slug).is_some_and(is_blank);
+            if let (true, Some(block)) = (blank, block_of(&figures, e)) {
+                match read_seed(&digitised, block) {
+                    Ok(seed) => reseeds.push((e, seed)),
+                    Err(why) => done.warnings.push(format!("{}: {why}; keeping the blank Figure", e.slug)),
+                }
+            }
+        }
+    }
+    done.kept = kept.iter().filter(|e| !reseeds.iter().any(|(r, _)| r.slug == e.slug)).map(|e| e.slug.clone()).collect();
+    if todo.is_empty() && reseeds.is_empty() {
         return Ok(done);
     }
     // A Figure already digitised starts from that work, the others from a crop of the page.
-    let digitised = paper_file(root, &folder, core::DIGITISED_DIR);
     let mut seeds: HashMap<String, Seed> = HashMap::new();
     for e in &todo {
         if let Some(block) = block_of(&figures, e) {
@@ -381,7 +415,29 @@ pub fn prepare(root: &Path, machine: &str, paper: &str, ids: &[String]) -> Resul
         }
         Some((mut file, mut project)) => {
             let mut made: Vec<Figure> = Vec::new();
+            // Image files this run wrote over (path, earlier bytes), restored on failure; and the
+            // earlier image files a reseed no longer names, removed on success.
+            let mut overwritten: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
+            let mut stale: Vec<PathBuf> = Vec::new();
             let result = (|| -> Result<(), String> {
+                // Checked before the reseeds write their images, not only by the save.
+                if file.changed_on_disk().map_err(io)? {
+                    return Err(changed(file.folder()));
+                }
+                for (e, seed) in &reseeds {
+                    let index = project.figures.iter().position(|f| f.slug == e.slug).expect("a kept Figure is in the project");
+                    let folder = file.figure_folder(&project.figures[index]);
+                    let (image_file, width, height) = checked_image_bytes(&seed.image, Path::new(&e.id)).map_err(io)?;
+                    let path = folder.join(image_file);
+                    overwritten.push((path.clone(), fs::read(&path).ok()));
+                    fs::write(&path, &seed.image).map_err(|er| format!("cannot write {}: {er}", path.display()))?;
+                    let old = folder.join(&project.figures[index].image_file);
+                    if old != path {
+                        stale.push(old);
+                    }
+                    let blank = Figure { slug: e.slug.clone(), image_file: image_file.into(), image_width: width, image_height: height, ..Figure::default() };
+                    project.figures[index] = with_seed(blank, Some(seed));
+                }
                 for e in &todo {
                     let image = decode_image_bytes(picture(e), Path::new(&e.id)).map_err(io)?.to_rgba8();
                     let figure = with_seed(file.new_figure_from_image(&project, &image, &e.slug).map_err(io)?, seeds.get(&e.slug));
@@ -390,10 +446,7 @@ pub fn prepare(root: &Path, machine: &str, paper: &str, ids: &[String]) -> Resul
                     set_metadata(&mut project, index, &key, e, seeds.get(&e.slug));
                 }
                 file.save_checked(&project).map_err(|er| match er {
-                    IoError::ChangedOnDisk(f) => format!(
-                        "{} changed since it was read (is the digiplot window open and saved?); nothing was written, run prepare again",
-                        f.display()
-                    ),
+                    IoError::ChangedOnDisk(f) => changed(&f),
                     other => other.to_string(),
                 })
             })();
@@ -402,11 +455,21 @@ pub fn prepare(root: &Path, machine: &str, paper: &str, ids: &[String]) -> Resul
                 for f in &made {
                     let _ = std::fs::remove_dir_all(f.folder(file.folder()));
                 }
+                for (path, bytes) in overwritten.iter().rev() {
+                    let _ = match bytes {
+                        Some(b) => fs::write(path, b),
+                        None => fs::remove_file(path),
+                    };
+                }
                 return Err(e);
+            }
+            for path in &stale {
+                let _ = fs::remove_file(path);
             }
         }
     }
     done.added = todo.iter().map(|e| e.slug.clone()).collect();
+    done.reseeded = reseeds.iter().map(|(e, _)| e.slug.clone()).collect();
     Ok(done)
 }
 

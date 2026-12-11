@@ -656,6 +656,47 @@ fn prepare_seeds_a_digitised_figure_from_its_stored_files() {
     assert_eq!((back.image_width, back.image_height), (was.image_width, was.image_height));
 }
 
+#[test]
+fn prepare_reseeds_a_blank_figure_made_before_its_digitisation_and_keeps_any_work() {
+    let r = Repo::new("reseed");
+    let working = r.root.join(WORKING_DIR).join(format!("{FOLDER}.digiplot"));
+    // the Working project as another checkout made it, before the Digitisation was in the list
+    let blank = r.root.join("blank.digiplot");
+    copy_dir(&working, &blank);
+    r.digitise("img-0-a", &POINTS);
+    r.work(|p| p.figures.iter_mut().find(|f| f.slug == "img-0-a").unwrap().metadata.note = Some("read off to 2 %".into()));
+    import(&r.root, &args("img-0", Some("a"))).unwrap();
+    let was = figure(&open(&Env { base: r.root.clone(), repo: r.root.clone() }).1, "img-0-a").clone();
+    let image = std::fs::read(r.paper().join("digitised").join("fig-1-a.png")).unwrap();
+    let restore_blank = || {
+        std::fs::remove_dir_all(&working).unwrap();
+        copy_dir(&blank, &working);
+    };
+
+    // a blank Figure (no Calibration point, no Point) is replaced by the stored Digitisation
+    restore_blank();
+    let done = prepare(&r.root, MACHINE, KEY, &[]).unwrap();
+    assert!(done.added.is_empty(), "{:?}", done.added);
+    assert_eq!(done.reseeded, ["img-0-a"]);
+    assert!(done.report().contains("reseeded 1 blank figure(s) from their earlier Digitisation: img-0-a"), "{}", done.report());
+    let (_, p) = open(&Env { base: r.root.clone(), repo: r.root.clone() });
+    let back = figure(&p, "img-0-a");
+    assert_eq!((&back.calibration, &back.datasets, &back.metadata), (&was.calibration, &was.datasets, &was.metadata));
+    assert_eq!((back.image_width, back.image_height), (was.image_width, was.image_height));
+    assert_eq!(std::fs::read(working.join("figures").join("img-0-a").join(&back.image_file)).unwrap(), image);
+    assert_eq!(p.figures.iter().map(|f| f.slug.as_str()).collect::<Vec<_>>(), ["img-0-a", "img-0-b", "img-1"]);
+    // a second run has nothing left to do
+    let again = prepare(&r.root, MACHINE, KEY, &[]).unwrap();
+    assert!(again.reseeded.is_empty() && again.added.is_empty());
+
+    // a Figure with any work on it (here a Calibration alone) is never replaced
+    restore_blank();
+    r.work(|p| calibrate(p.figures.iter_mut().find(|f| f.slug == "img-0-a").unwrap()));
+    let done = prepare(&r.root, MACHINE, KEY, &[]).unwrap();
+    assert!(done.reseeded.is_empty());
+    assert!(figure(&open(&Env { base: r.root.clone(), repo: r.root.clone() }).1, "img-0-a").datasets.is_empty());
+}
+
 // ---- list and tag ----
 
 const TAG_OCR: &str = r##"{"pages": [
