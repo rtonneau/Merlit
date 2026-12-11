@@ -19,6 +19,7 @@ pub mod figures;
 pub mod hooks;
 pub mod ingest;
 pub mod issue;
+pub mod lock;
 pub mod mcp;
 pub mod net;
 pub mod ocr;

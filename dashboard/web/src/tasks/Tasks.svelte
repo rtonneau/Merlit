@@ -24,6 +24,7 @@
 
   let tasks = $state<Task[]>([]);
   let errors = $state<TaskListing['errors']>([]);
+  let lock = $state<TaskListing['lock']>(null);
   let selection = $state<string[]>([]); // task names, saved on the server at every tick
   let loading = $state(true);
   let failure = $state('');
@@ -73,6 +74,7 @@
       const d = await api<TaskListing>('/api/tasks');
       tasks = d.tasks;
       errors = d.errors;
+      lock = d.lock;
       if (!during && saves === sent) selection = d.selection;
       failure = '';
     } catch (e) {
@@ -252,6 +254,12 @@
 {:else}
   <div class="layout">
     <section class="card p-4">
+      {#if lock}
+        <p class="warn">
+          The Data root is locked by {lock.machine}: a {lock.kind} run started {lock.started}.
+          Start is refused while that run is live; a lock left by a dead run of this machine is taken over (<code>literarthur tasks unlock --force</code> for another machine's lock whose run is gone).
+        </p>
+      {/if}
       {#if errors.length}
         <div class="err">
           <strong>{errors.length} task file(s) could not be read:</strong>

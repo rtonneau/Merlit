@@ -496,6 +496,10 @@ impl Agents for Claude {
                     agent.armed = false;
                     return Ok(status.code().unwrap_or(1));
                 }
+                if crate::tasks::proc::interrupted() {
+                    agent.kill();
+                    return Ok(130);
+                }
                 if Instant::now() >= deadline {
                     agent.kill();
                     let mut f = OpenOptions::new().append(true).open(log)?;
@@ -574,6 +578,14 @@ fn settle(root: &Path, entry: &mut Value, rc: i32, tail: &str) {
 
 /// Run the queued entries of a status file; the exit code (1 when another run is live).
 pub fn run(root: &Path, status: &Path, budget: f64, claude: &str, timeout: u64, agents: &mut dyn Agents, out: &mut dyn Write) -> Result<u8, String> {
+    // the Data root's cross-desktop lock, then the per-machine one below
+    let data_lock = match crate::lock::take(root, "ingest") {
+        Ok(g) => g,
+        Err(why) => {
+            let _ = writeln!(out, "error: {why}");
+            return Ok(1);
+        }
+    };
     if let Some(held) = take_lock(root, &|pid| agents.alive(pid))? {
         let _ = writeln!(out, "error: an ingest run is live (process {held})");
         return Ok(1);
@@ -599,6 +611,9 @@ pub fn run(root: &Path, status: &Path, budget: f64, claude: &str, timeout: u64, 
             let _ = write!(f, "\n== {} {}\n", chrono::Local::now().format("%Y-%m-%dT%H:%M:%S"), text_of(&entry, "pdf"));
             drop(f);
             let (rc, tail) = agents.run_agent(&Job::new(root, status, i, &entry), root, &log, claude, budget, timeout);
+            if crate::tasks::proc::interrupted() {
+                return Err("interrupted".into());
+            }
             let mut data = read_json(status)?;
             settle(root, &mut entries_mut(&mut data)?[i], rc, &tail);
             write_json(status, &data)?;
@@ -615,6 +630,7 @@ pub fn run(root: &Path, status: &Path, budget: f64, claude: &str, timeout: u64, 
         Ok(0)
     })();
     release_lock(root);
+    drop(data_lock);
     result
 }
 

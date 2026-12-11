@@ -332,7 +332,7 @@ async fn list_tasks(State(st): State<AppState>) -> Json<Value> {
     let (list, selection) = tokio::task::spawn_blocking(move || (tasks::list(&root), tasks::selection(&root)))
         .await
         .unwrap_or_default();
-    dto::sorted(&dto::TaskListing { errors: list.errors, selection, tasks: list.tasks })
+    dto::sorted(&dto::TaskListing { errors: list.errors, lock: list.lock, selection, tasks: list.tasks })
 }
 
 #[derive(serde::Deserialize)]

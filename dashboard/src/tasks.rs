@@ -43,11 +43,48 @@ pub struct TaskError {
     pub error: String,
 }
 
+/// The holder of the Data root's `.lock`: a Batch or an Ingest run, here or on another desktop.
+#[cfg_attr(test, derive(tsify::Tsify))]
+#[derive(Debug, Serialize, PartialEq)]
+pub struct LockHolder {
+    pub machine: String,
+    /// `batch` or `ingest`.
+    pub kind: String,
+    pub started: String,
+    pub pid: i64,
+}
+
+/// The lock holder of the Data root; None when it is free (or the file cannot be read).
+pub fn lock_holder(root: &Path) -> Option<LockHolder> {
+    literarthur_cli::lock::read(root)
+        .ok()
+        .flatten()
+        .map(|h| LockHolder { machine: h.machine, kind: h.kind, started: h.started, pid: h.pid })
+}
+
+/// Start's refusal while the Data root is locked by a run (it may be on another desktop). A lock of
+/// this machine whose process is gone counts as free: the launcher reclaims it with a warning.
+pub fn check_unlocked(root: &Path) -> Result<(), String> {
+    check_unlocked_as(root, &literarthur_cli::settings::machine_name(), &literarthur_cli::ingest::pid_alive)
+}
+
+pub fn check_unlocked_as(root: &Path, machine: &str, alive: &dyn Fn(i64) -> bool) -> Result<(), String> {
+    use literarthur_cli::lock;
+    match lock::read(root) {
+        Ok(None) => Ok(()),
+        Ok(Some(h)) if lock::is_stale(&h, machine, alive) => Ok(()),
+        Ok(Some(h)) => Err(lock::refusal(&h)),
+        Err(e) => Err(format!("{e}; if no run is live, run `literarthur tasks unlock --force`")),
+    }
+}
+
 #[cfg_attr(test, derive(tsify::Tsify))]
 #[derive(Debug, Serialize, Default)]
 pub struct TaskList {
     pub tasks: Vec<Task>,
     pub errors: Vec<TaskError>,
+    /// Who holds the Data root lock, if anyone.
+    pub lock: Option<LockHolder>,
 }
 
 pub fn parse_task(name: &str, doc: &str) -> Result<Task, String> {
@@ -110,7 +147,7 @@ fn task_files(root: &Path) -> Vec<(String, PathBuf)> {
 
 /// Scan `<root>/tasks/*.md` (README.md excluded), in file-name order.
 pub fn list(root: &Path) -> TaskList {
-    let mut out = TaskList::default();
+    let mut out = TaskList { lock: lock_holder(root), ..TaskList::default() };
     for (name, path) in task_files(root) {
         match fs::read(&path) {
             Err(e) => out.errors.push(TaskError {
@@ -526,6 +563,7 @@ pub fn start(
         return Err(StartError::Invalid(running_refusal(&running)));
     }
     check_batch_free(root, date)?;
+    check_unlocked(root).map_err(StartError::Conflict)?;
     // the runner that will be started, resolved and checked before anything is written
     let launcher = &checked_launcher(launcher).map_err(StartError::Invalid)?;
 
@@ -1357,6 +1395,42 @@ mod tests {
         let other = checked_launcher(&Launcher { program: other, args: vec!["--version".into()] }).unwrap();
         assert!(Path::new(&other.program).is_absolute() && other.args == ["--version"]);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    const LOCK_TEXT: &str = "machine = \"{M}\"\nkind = \"ingest\"\nstarted = \"2026-12-11T09:00:00\"\npid = 4242\n";
+
+    #[test]
+    fn a_lock_of_this_machine_with_a_dead_pid_is_free_for_start_but_not_another_machines() {
+        let root = std::env::temp_dir().join(format!("literarthur-lock-free-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        assert!(check_unlocked_as(&root, "PC-A", &|_| true).is_ok());
+        fs::write(root.join(".lock"), LOCK_TEXT.replace("{M}", "PC-A")).unwrap();
+        assert!(check_unlocked_as(&root, "PC-A", &|_| false).is_ok());
+        assert!(check_unlocked_as(&root, "PC-A", &|_| true).unwrap_err().contains("PC-A"));
+        assert!(check_unlocked_as(&root, "PC-B", &|_| false).unwrap_err().contains("PC-A"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn start_is_refused_while_the_data_root_is_locked() {
+        let root = std::env::temp_dir().join(format!("literarthur-lock-start-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("tasks")).unwrap();
+        let text = "---\nstatus: failed\npaper: P\nallowed: [notes/*.md]\ndone: [true]\nocr_pages: 0\n---\nDo it.\n";
+        fs::write(root.join("tasks/a.md"), text).unwrap();
+        fs::write(root.join(".lock"), LOCK_TEXT.replace("{M}", "OTHER-DESKTOP")).unwrap();
+        set_selection(&root, &["a".to_string()]).unwrap();
+        let slot = Mutex::new(None);
+        match start(&root, &run_launcher(&root.join("none")), "2099-01-03", 0, &slot) {
+            Err(StartError::Conflict(m)) => assert!(m.contains("OTHER-DESKTOP") && m.contains("ingest"), "{m}"),
+            Err(_) => panic!("refused, but not as a lock Conflict"),
+            Ok(_) => panic!("started"),
+        }
+        assert_eq!(fs::read_to_string(root.join("tasks/a.md")).unwrap(), text);
+        assert_eq!(selection(&root), ["a"]);
+        assert_eq!(lock_holder(&root).unwrap().machine, "OTHER-DESKTOP");
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

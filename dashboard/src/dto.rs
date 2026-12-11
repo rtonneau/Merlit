@@ -20,7 +20,7 @@ use serde_json::Value;
 
 use crate::authors::MergePreview;
 use crate::settings::Settings;
-use crate::tasks::{Generated, LogTail, Task, TaskError};
+use crate::tasks::{Generated, LockHolder, LogTail, Task, TaskError};
 use literarthur_core::issues::Issue;
 
 /// An answer as the Dashboard has always written it: through a `serde_json::Value`, whose maps sort
@@ -303,6 +303,8 @@ pub struct ViewerList {
 #[cfg_attr(test, derive(tsify::Tsify))]
 pub struct TaskListing {
     pub errors: Vec<TaskError>,
+    /// Who holds the Data root lock, null when it is free.
+    pub lock: Option<LockHolder>,
     pub selection: Vec<String>,
     pub tasks: Vec<Task>,
 }
@@ -486,6 +488,7 @@ mod typegen {
             <super::PublishStatus as Tsify>::DECL,
             <super::ViewerChoice as Tsify>::DECL,
             <super::ViewerList as Tsify>::DECL,
+            <crate::tasks::LockHolder as Tsify>::DECL,
             <super::TaskListing as Tsify>::DECL,
             <super::SelectionSaved as Tsify>::DECL,
             <super::GeneratedTasks as Tsify>::DECL,

@@ -186,6 +186,7 @@ pub fn check_start(root: &Path, pdfs: &[String], ingest: &BatchSlot, batch: &Bat
             lock.display()
         )));
     }
+    tasks::check_unlocked(root).map_err(IngestError::Conflict)?;
     pdfs.iter().map(|p| entry(root, p)).collect()
 }
 
@@ -262,6 +263,12 @@ fn tail(path: &Path) -> String {
 /// queued or processing in a run that is not live is shown as `interrupted`.
 /// `live`: the launcher this server started runs, or (none started here) the lock file exists.
 pub fn status(root: &Path, ingest: &BatchSlot) -> Value {
+    let mut v = run_status(root, ingest);
+    v["lock"] = json!(tasks::lock_holder(root));
+    v
+}
+
+fn run_status(root: &Path, ingest: &BatchSlot) -> Value {
     let Some(path) = latest(root) else { return json!({ "run": null }) };
     let mut run: Value = match fs::read(&path).map(|b| serde_json::from_slice::<Value>(&b)) {
         Ok(Ok(v)) => v,
@@ -499,7 +506,25 @@ mod tests {
         let child = Command::new("python").args(["-c", "import time; time.sleep(3)"]).spawn().unwrap();
         *batch.lock().unwrap() = Some(child);
         assert!(matches!(start(&root, &l, &pdfs, 3.0, &ingest, &batch, "a"), Err(IngestError::Conflict(_))));
-        assert_eq!(status(&root, &ingest), json!({ "run": null }));
+        assert_eq!(status(&root, &ingest), json!({ "run": null, "lock": null }));
+    }
+
+    #[test]
+    fn the_data_root_lock_refuses_start_and_shows_in_the_status() {
+        let root = tmp("data-lock");
+        fs::write(root.join("papers/a.pdf"), b"%PDF").unwrap();
+        let (ingest, batch) = (Mutex::new(None), Mutex::new(None));
+        let pdfs = vec!["papers/a.pdf".to_string()];
+        fs::write(
+            root.join(".lock"),
+            "machine = \"OTHER\"\nkind = \"batch\"\nstarted = \"2026-12-11T09:00:00\"\npid = 7\n",
+        )
+        .unwrap();
+        let Err(IngestError::Conflict(why)) = start(&root, &stub(&root), &pdfs, 3.0, &ingest, &batch, "a") else {
+            panic!("start must be refused")
+        };
+        assert!(why.contains("OTHER") && why.contains("batch"), "{why}");
+        assert_eq!(status(&root, &ingest)["lock"]["machine"], "OTHER");
     }
 
     fn at(text: &str) -> chrono::NaiveDateTime {

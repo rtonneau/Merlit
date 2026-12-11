@@ -310,6 +310,12 @@ enum TasksCommand {
         /// Task names (default: the whole batch)
         tasks: Vec<String>,
     },
+    /// Remove the Data root lock (`.lock`) after printing it; another machine's lock needs --force
+    Unlock {
+        /// Remove a lock held by another machine, or by a live process here
+        #[arg(long)]
+        force: bool,
+    },
     /// Run the queued tasks in a Staging copy of the Data root; each task ends in a Change set to accept or reject
     Run {
         /// Most OCR pages this batch may spend
@@ -350,6 +356,7 @@ fn run_tasks(root: &std::path::Path, action: &TasksCommand) -> u8 {
         TasksCommand::Backfill { source, paper } => tasks::generate::backfill(root, source, paper, out).map_err(Refusal::from),
         TasksCommand::Accept { date, tasks: names } => tasks::accept::accept(root, date, names, &mut system, out),
         TasksCommand::Reject { date, tasks: names } => tasks::accept::reject(root, date, names, out),
+        TasksCommand::Unlock { force } => literarthur_cli::lock::unlock(root, *force, out).map_err(Refusal::User),
         TasksCommand::Run { ocr_cap, date, timeout, budget, .. } => {
             tasks::proc::install_interrupt_handler();
             // the log's first line names the runner, so a batch run by a stale install shows it
@@ -390,6 +397,7 @@ fn run_ingest(root: &std::path::Path, action: &IngestCommand) -> u8 {
             if *budget <= 0.0 {
                 Err("--budget must be > 0".into())
             } else {
+                literarthur_cli::tasks::proc::install_interrupt_handler();
                 ingest::run(root, &rooted(status), *budget, claude, *timeout, &mut ingest::Claude, out)
             }
         }

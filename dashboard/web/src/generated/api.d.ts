@@ -1126,10 +1126,27 @@ export interface ViewerList {
 }
 
 /**
+ * The holder of the Data root's `.lock`: a Batch or an Ingest run, here or on another desktop.
+ */
+export interface LockHolder {
+    machine: string;
+    /**
+     * `batch` or `ingest`.
+     */
+    kind: string;
+    started: string;
+    pid: number;
+}
+
+/**
  * `GET /api/tasks`.
  */
 export interface TaskListing {
     errors: TaskError[];
+    /**
+     * Who holds the Data root lock, null when it is free.
+     */
+    lock: LockHolder | null;
     selection: string[];
     tasks: Task[];
 }

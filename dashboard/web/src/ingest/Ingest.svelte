@@ -61,6 +61,8 @@
     } | null;
     file?: string;
     live: boolean;
+    /** The Data root lock (a Batch or an Ingest run, here or on another desktop), null when free. */
+    lock?: { machine: string; kind: string; started: string; pid: number } | null;
     log?: string | null;
   }
 
@@ -314,6 +316,12 @@
         {/if}
         <button class="btn ml-auto" onclick={() => (open = false)}>Close</button>
       </div>
+      {#if status?.lock}
+        <p class="warn">
+          The Data root is locked by {status.lock.machine}: a {status.lock.kind} run started {status.lock.started}.
+          A new run is refused while that run is live; a lock left by a dead run of this machine is taken over (<code>literarthur tasks unlock --force</code> for another machine's lock whose run is gone).
+        </p>
+      {/if}
       <div class="flex flex-wrap items-center gap-3">
         <button class="btn" onclick={() => rescan()} disabled={scanning}>{scanning ? 'Scanning...' : 'Scan papers/'}</button>
         <label class="flex items-center gap-2 text-sm">

@@ -429,6 +429,14 @@ pub fn run(root: &Path, o: &Options, hooks: &mut dyn Hooks, out: &mut dyn Write)
         );
         return Ok(1);
     }
+    // the Data root's lock, never the Staging copy's: held until the batch ends, also on error or Ctrl-C
+    let _lock = match crate::lock::take(root, "batch") {
+        Ok(g) => g,
+        Err(why) => {
+            let _ = writeln!(out, "error: {why}");
+            return Ok(1);
+        }
+    };
     progress(out, &format!("batch {date}: copying the Data root into the Staging copy {}", changes::staging_dir(root, &date).display()));
     let result = changes::make_staging(root, &date).and_then(|(staging, base)| run_batch(root, &staging, &base, &date, o, hooks, out));
     // the copy and its mirror are only the batch's working area: the Change sets hold its result

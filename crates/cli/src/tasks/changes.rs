@@ -169,7 +169,8 @@ fn copy_tree(from: &Path, to: &Path, skip: &dyn Fn(&str) -> bool) -> Result<(), 
 /// Make the Staging copy of `root` (and the mirror of it) for the batch of `date`.
 pub fn make_staging(root: &Path, date: &str) -> Result<(PathBuf, PathBuf), Fault> {
     let (staging, base) = (staging_dir(root, date), base_dir(root, date));
-    copy_tree(root, &staging, &excluded)?;
+    // the lock belongs to the Data root, not to its copy
+    copy_tree(root, &staging, &|rel| rel == crate::lock::LOCK_FILE || excluded(rel))?;
     copy_tree(&staging, &base, &|_| false)?;
     Ok((staging, base))
 }
