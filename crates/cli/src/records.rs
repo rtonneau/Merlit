@@ -1,14 +1,14 @@
-//! `literarthur records validate FILE...` and `literarthur records parse [FILE|-]`: a paper's
+//! `merlit records validate FILE...` and `merlit records parse [FILE|-]`: a paper's
 //! `records.yaml` checked against the schema, or parsed for a script (the batch launcher compares
 //! the verified records of a candidate commit with its parent's). Formerly `tools/base/records.py`
 //! (its command line and `parse_records`); the parser and the schema are the core's
-//! (`literarthur_core::records`).
+//! (`merlit_core::records`).
 
 use std::io::{Read, Write};
 use std::path::Path;
 
-use literarthur_core::pytext::{float_repr, json_str};
-use literarthur_core::records::{self, Scalar, Value};
+use merlit_core::pytext::{float_repr, json_str};
+use merlit_core::records::{self, Scalar, Value};
 
 /// A file as UTF-8 text; Err is why it does not read.
 fn read_text(path: &Path) -> Result<String, String> {
@@ -23,7 +23,7 @@ fn read_text(path: &Path) -> Result<String, String> {
 }
 
 /// records.py's command line: every file parsed and validated against the schema (without the card
-/// key and the page markers, which `literarthur check` adds); an `ERROR <file>: <error>` line per
+/// key and the page markers, which `merlit check` adds); an `ERROR <file>: <error>` line per
 /// error, nothing for a valid file. Exit 1 when a file has an error, else 0.
 pub fn run_validate(files: &[std::path::PathBuf], out: &mut dyn Write) -> u8 {
     let mut status = 0;
@@ -86,7 +86,7 @@ pub fn parse_json(text: &str) -> String {
     format!("{{\"errors\": [{}], \"schema_version\": {version}, \"records\": [{}]}}", errors.join(", "), recs.join(", "))
 }
 
-/// `literarthur records parse [FILE|-]`: [`parse_json`] of the file (standard input for `-`), exit 0;
+/// `merlit records parse [FILE|-]`: [`parse_json`] of the file (standard input for `-`), exit 0;
 /// a file that does not read is an `error:` line on `err`, exit 1.
 pub fn run_parse(path: &Path, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     match read_text(path) {
@@ -122,7 +122,7 @@ mod tests {
 
     #[test]
     fn validate_prints_one_line_per_error_and_nothing_for_a_valid_file() {
-        let dir = std::env::temp_dir().join(format!("literarthur-records-validate-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("merlit-records-validate-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let good = dir.join("good.yaml");
         std::fs::write(&good, "schema_version: 2\nrecords: []\n").unwrap();

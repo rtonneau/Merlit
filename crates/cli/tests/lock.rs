@@ -3,10 +3,10 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use literarthur_cli::lock::{self, Holder};
+use merlit_cli::lock::{self, Holder};
 
 fn temp_root(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("literarthur-lock-{name}-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("merlit-lock-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
@@ -80,7 +80,7 @@ fn tasks_unlock_force_removes_the_lock_from_the_command_line() {
     let root = temp_root("cli");
     write_holder(&root, "OTHER-DESKTOP");
     let run = |args: &[&str]| {
-        let o = Command::new(env!("CARGO_BIN_EXE_literarthur")).arg("--root").arg(&root).args(["tasks", "unlock"]).args(args).output().unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_merlit")).arg("--root").arg(&root).args(["tasks", "unlock"]).args(args).output().unwrap();
         (o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned())
     };
     let (code, out) = run(&[]);
@@ -97,7 +97,7 @@ fn a_batch_refuses_while_the_lock_is_held() {
     std::fs::create_dir_all(root.join("tasks")).unwrap();
     std::fs::write(root.join("tasks/t.md"), "---\nstatus: queued\n---\nbody\n").unwrap();
     write_holder(&root, "OTHER-DESKTOP");
-    let o = Command::new(env!("CARGO_BIN_EXE_literarthur")).arg("--root").arg(&root).args(["tasks", "run"]).output().unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_merlit")).arg("--root").arg(&root).args(["tasks", "run"]).output().unwrap();
     let out = String::from_utf8_lossy(&o.stdout);
     assert_eq!(o.status.code(), Some(1), "{out}");
     assert!(out.contains("OTHER-DESKTOP") && out.contains("ingest"), "{out}");

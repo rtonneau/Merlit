@@ -1,4 +1,4 @@
-//! `literarthur data migrate`: move the base of an old checkout into a Data root (ADR 0016).
+//! `merlit data migrate`: move the base of an old checkout into a Data root (ADR 0016).
 //!
 //! The old layout: the base at the root of a git checkout (the data paths, [`DATA_PATHS`]), its PDFs
 //! and a backup of each `ocr.json` in the PDF store (`pdf_store` of `env/<MACHINE>/settings.toml`,
@@ -56,7 +56,7 @@ const INGEST_LOCK: &str = "ingest.lock";
 /// The most lines of git output a refusal quotes.
 const MAX_LINES: usize = 10;
 
-/// The options of `literarthur data migrate`.
+/// The options of `merlit data migrate`.
 #[derive(Debug, Clone, Default)]
 pub struct Options {
     /// `--from-repo`: the old checkout.
@@ -540,7 +540,7 @@ fn delete_sources(plan: &Plan, checkout: &Path, store: &Path, out: &mut dyn Writ
     Ok(())
 }
 
-/// `literarthur data migrate`: see the module docs. Err (exit 1) for a refusal, a failed copy, a
+/// `merlit data migrate`: see the module docs. Err (exit 1) for a refusal, a failed copy, a
 /// failed verification or a source changed before the deletion; a failed verification deletes nothing.
 pub fn run(o: &Options, out: &mut dyn Write) -> Result<(), String> {
     let abs = |p: &Path| std::path::absolute(p).map_err(|e| format!("cannot make {} absolute: {e}", p.display()));
@@ -636,7 +636,7 @@ mod tests {
     /// A checkout (a card, a tag list, settings), a PDF store (one PDF) and a target with the plan
     /// copied and verified, in a fresh temp folder: (folder, plan).
     fn copied(name: &str) -> (PathBuf, Plan) {
-        let dir = std::env::temp_dir().join(format!("literarthur-migrate-unit-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("merlit-migrate-unit-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         put(&dir.join("co/papers/P/card.md"), "a card\n");
         put(&dir.join("co/tags.toml"), "[tags]\n");

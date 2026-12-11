@@ -28,7 +28,7 @@ pub fn set_interrupted(on: bool) {
     INTERRUPTED.store(on, Ordering::SeqCst);
 }
 
-/// Catch Ctrl-C instead of dying at once, so a batch can kill its agent before it stops (`literarthur tasks run` installs it).
+/// Catch Ctrl-C instead of dying at once, so a batch can kill its agent before it stops (`merlit tasks run` installs it).
 pub fn install_interrupt_handler() {
     #[cfg(windows)]
     {
@@ -59,17 +59,17 @@ pub fn install_interrupt_handler() {
 }
 
 /// The environment of an agent or `done` command of a batch: no .pyc written, `exe` (the
-/// `literarthur` of the batch) as LITERARTHUR_BIN and its folder first on PATH, so `literarthur ...`
-/// finds it. The Data root of these commands is the Staging copy `staging` (LITERARTHUR_DATA); the
+/// `merlit` of the batch) as MERLIT_BIN and its folder first on PATH, so `merlit ...`
+/// finds it. The Data root of these commands is the Staging copy `staging` (MERLIT_DATA); the
 /// PDFs and OCR responses it leaves out are read from `source`, the Data root it was made from
-/// (LITERARTHUR_SOURCE_DATA).
+/// (MERLIT_SOURCE_DATA).
 fn batch_env(cmd: &mut Command, exe: &Path, staging: &Path, source: &Path) {
     // the Staging copy is the base these commands read and write, not the Data root of the config
     crate::dataroot::pin_data_and_state(cmd, staging);
     cmd.env(crate::dataroot::SOURCE_DATA_ENV, std::path::absolute(source).unwrap_or_else(|_| source.to_path_buf()));
     cmd.env("PYTHONDONTWRITEBYTECODE", "1");
     let exe = std::fs::canonicalize(exe).map(|p| crate::check::resolved_root(&p)).unwrap_or_else(|_| exe.to_path_buf());
-    cmd.env("LITERARTHUR_BIN", &exe);
+    cmd.env("MERLIT_BIN", &exe);
     if let Some(dir) = exe.parent() {
         let path = std::env::var_os("PATH").unwrap_or_default();
         let joined = std::env::join_paths(std::iter::once(dir.to_path_buf()).chain(std::env::split_paths(&path))).unwrap_or(path);
@@ -216,7 +216,7 @@ static TEMP: AtomicU64 = AtomicU64::new(0);
 /// a `timed out after N s` line) and on Ctrl-C ([`Fault::Interrupted`]).
 pub fn run_shell(command: &str, cwd: &Path, source: &Path, timeout: u64, exe: &Path) -> Result<(i32, String), Fault> {
     let n = TEMP.fetch_add(1, Ordering::SeqCst);
-    let path: PathBuf = std::env::temp_dir().join(format!("literarthur-done-{}-{n}.out", std::process::id()));
+    let path: PathBuf = std::env::temp_dir().join(format!("merlit-done-{}-{n}.out", std::process::id()));
     let result = (|| {
         let out = std::fs::File::create(&path).map_err(|e| (126, format!("could not start: {e}")))?;
         let err = out.try_clone().map_err(|e| (126, format!("could not start: {e}")))?;

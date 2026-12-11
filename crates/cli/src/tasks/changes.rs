@@ -2,7 +2,7 @@
 //!
 //! `run` copies the Data root into `<state>/staging/<date>/`, outside OneDrive: every file but the
 //! PDFs and OCR responses ([`excluded`]), which the tools read from the Data root instead
-//! (`LITERARTHUR_SOURCE_DATA`). Next to it it keeps an untouched mirror, `<date>.base`, which is
+//! (`MERLIT_SOURCE_DATA`). Next to it it keeps an untouched mirror, `<date>.base`, which is
 //! what the Staging copy was when the running task started. After each task the files that differ
 //! from the mirror are the task's **Change set**, kept in `<state>/batches/<date>/<task>/`:
 //!
@@ -25,7 +25,7 @@ use std::path::{Component, Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use literarthur_core::tasks::{glob_match, valid_date, DB_FILES, GENERATED};
+use merlit_core::tasks::{glob_match, valid_date, DB_FILES, GENERATED};
 
 use super::{os_error, Fault};
 

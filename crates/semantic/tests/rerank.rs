@@ -38,10 +38,10 @@
 //! The checkpoint holds `bert.pooler.dense` and `classifier` (both loaded: the score is the
 //! classifier of the tanh-pooled first token). The test is `#[ignore]`: it needs the model in the HF
 //! cache (downloaded on first use, about 90 MB) and is slow in a debug build. Run it with
-//! `cargo test -p literarthur-semantic --release -- --ignored rerank`.
+//! `cargo test -p merlit-semantic --release -- --ignored rerank`.
 
-use literarthur_semantic::rerank::{MODEL_ID, REVISION};
-use literarthur_semantic::{CrossEncoder, Reranker};
+use merlit_semantic::rerank::{MODEL_ID, REVISION};
+use merlit_semantic::{CrossEncoder, Reranker};
 
 #[test]
 #[ignore = "needs the model in the Hugging Face cache; run with --release -- --ignored rerank"]

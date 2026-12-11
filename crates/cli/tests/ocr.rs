@@ -1,4 +1,4 @@
-//! `literarthur ocr` end to end on temp copies of tests/fixture, with no Mistral call: a loose PDF
+//! `merlit ocr` end to end on temp copies of tests/fixture, with no Mistral call: a loose PDF
 //! converted from the fixture's saved OCR response (`--from-json`), the card, INDEX.md and
 //! library.bib built, the check passing; and the supplement (`--si`) cases. Ported from
 //! tests/test_ingest.py (mistral-ocr.py and scan.py are gone).
@@ -75,7 +75,7 @@ struct Base(PathBuf);
 
 impl Base {
     fn new(name: &str) -> Base {
-        let dir = std::env::temp_dir().join(format!("literarthur-ocr-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("merlit-ocr-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         copy_dir(&fixture(), &dir.join("base"));
         Base(dir)
@@ -111,15 +111,15 @@ impl Drop for Base {
 
 /// The command in the temp base, as a machine with no settings and no Mistral key in the environment;
 /// the API root is a closed local port, so no call can reach the real API even with a stored key.
-fn literarthur(root: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_literarthur"))
+fn merlit(root: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_merlit"))
         .args(["--root", root.to_str().unwrap()])
         .args(args)
         .current_dir(root)
         .env("COMPUTERNAME", "OCRTEST")
         .env("HOSTNAME", "OCRTEST")
         .env_remove("MISTRAL_API_KEY")
-        .env("LITERARTHUR_MISTRAL_API", "http://127.0.0.1:9")
+        .env("MERLIT_MISTRAL_API", "http://127.0.0.1:9")
         .output()
         .unwrap()
 }
@@ -139,7 +139,7 @@ fn markers(text: &str) -> Vec<String> {
 /// The converter on a loose papers/<NEW>.pdf from the saved response.
 fn convert(root: &Path) -> PathBuf {
     let pdf = root.join("papers").join(format!("{NEW}.pdf"));
-    let out = literarthur(root, &["ocr", pdf.to_str().unwrap(), "--from-json", saved_ocr().to_str().unwrap(), "--no-rename", "--no-resolve", "--no-color"]);
+    let out = merlit(root, &["ocr", pdf.to_str().unwrap(), "--from-json", saved_ocr().to_str().unwrap(), "--no-rename", "--no-resolve", "--no-color"]);
     assert_eq!(code(&out), 0, "{}", String::from_utf8_lossy(&out.stderr));
     root.join("papers").join(NEW)
 }
@@ -148,21 +148,21 @@ fn convert_si(root: &Path, pdf: &Path, extra: &[&str]) -> Output {
     let mut args = vec!["ocr", "--si", pdf.to_str().unwrap()];
     args.extend_from_slice(extra);
     args.push("--no-color");
-    literarthur(root, &args)
+    merlit(root, &args)
 }
 
-/// `literarthur check --json`: (the error messages, the number of papers).
+/// `merlit check --json`: (the error messages, the number of papers).
 fn check(root: &Path) -> (Vec<String>, u64) {
-    let out = literarthur(root, &["check", "--json"]);
+    let out = merlit(root, &["check", "--json"]);
     assert!([0, 1].contains(&code(&out)), "{}", String::from_utf8_lossy(&out.stderr));
     let found: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     let errors = found["errors"].as_array().unwrap().iter().map(|e| e["message"].as_str().unwrap().to_string()).collect();
     (errors, found["papers"].as_u64().unwrap())
 }
 
-/// The stdout of `literarthur build lite <folder>`.
+/// The stdout of `merlit build lite <folder>`.
 fn build_lite(root: &Path, folder: &str) -> String {
-    let out = literarthur(root, &["build", "lite", folder]);
+    let out = merlit(root, &["build", "lite", folder]);
     assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
     String::from_utf8(out.stdout).unwrap()
 }
@@ -183,7 +183,7 @@ fn an_ingested_paper_passes_the_check() {
     let folder = convert(&root);
     std::fs::write(folder.join("card.md"), CARD).unwrap();
     for kind in ["index", "bib"] {
-        let out = literarthur(&root, &["build", kind]);
+        let out = merlit(&root, &["build", kind]);
         assert_eq!(code(&out), 0, "{}", String::from_utf8_lossy(&out.stderr));
     }
     assert_eq!(check(&root), (vec![], 2));
@@ -214,7 +214,7 @@ fn si_from_json_matches_build_lite() {
     assert_eq!(markers(&si), ["1", "2"]);
     assert_eq!(std::fs::read(folder.join(format!("{PAPER}.lite.md"))).unwrap(), main_before);
     assert!(folder.join("assets").join("ocr.json").is_file());
-    // exactly what `literarthur build lite` rebuilds (the fixture's SI correction aside: it would apply it)
+    // exactly what `merlit build lite` rebuilds (the fixture's SI correction aside: it would apply it)
     std::fs::remove_file(folder.join("corrections.yaml")).unwrap();
     assert!(build_lite(&root, PAPER).contains(&format!("unchanged {PAPER} (SI)\n")));
     assert_eq!(text(&folder.join(format!("{PAPER}.si.lite.md"))), si);
@@ -296,7 +296,7 @@ fn si_figures_get_the_si_prefix_and_match_build_lite() {
     assert_eq!(links, ["assets/si-img-0.jpeg"]);
     assert_eq!(std::fs::read(folder.join("assets").join("si-img-0.jpeg")).unwrap(), b"SI FIGURE");
     assert_eq!(std::fs::read(&main_figure).unwrap(), b"MAIN FIGURE");
-    // the saved response keeps Mistral's own ids; `literarthur build lite` reproduces the converter's text
+    // the saved response keeps Mistral's own ids; `merlit build lite` reproduces the converter's text
     let kept: serde_json::Value = serde_json::from_str(&text(&folder.join("assets").join("ocr.si.json"))).unwrap();
     assert_eq!(kept, doc);
     assert!(build_lite(&root, PAPER).contains(&format!("unchanged {PAPER} (SI)\n")));
@@ -315,7 +315,7 @@ fn ingest_duplicate_refuses_a_folder_outside_papers() {
     let base = Base::new("plain");
     let root = base.root();
     for args in [["ingest", "duplicate", "../papers"], ["ingest", "duplicate", "a/b"]] {
-        let out = literarthur(&root, &args);
+        let out = merlit(&root, &args);
         assert_eq!(code(&out), 2, "{args:?}");
         assert!(String::from_utf8_lossy(&out.stdout).contains("not a paper folder name"), "{args:?}");
     }
@@ -323,7 +323,7 @@ fn ingest_duplicate_refuses_a_folder_outside_papers() {
 }
 
 // A batch's Staging copy leaves `ocr.json` out: a PDF dropped again beside a folder it was converted
-// into is "already converted" there too (the source Data root, `LITERARTHUR_SOURCE_DATA`, has the
+// into is "already converted" there too (the source Data root, `MERLIT_SOURCE_DATA`, has the
 // response, read only), not an "Output exists" refusal.
 #[test]
 fn already_converted_reads_the_ocr_response_of_the_source_data_root() {
@@ -336,17 +336,17 @@ fn already_converted_reads_the_ocr_response_of_the_source_data_root() {
     let pdf = copy.join("papers").join(format!("{NEW}.pdf"));
     std::fs::write(&pdf, b"%PDF-1.4\n").unwrap();
     let run = |from_source: bool| {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_literarthur"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_merlit"));
         // as a batch's commands run: the Data root is the copy, named by the environment
         cmd.args(["ocr", pdf.to_str().unwrap(), "--no-color"])
-            .env("LITERARTHUR_DATA", &copy)
+            .env("MERLIT_DATA", &copy)
             .current_dir(&copy)
             .env("COMPUTERNAME", "OCRTEST")
             .env_remove("MISTRAL_API_KEY")
-            .env("LITERARTHUR_MISTRAL_API", "http://127.0.0.1:9")
-            .env_remove("LITERARTHUR_SOURCE_DATA");
+            .env("MERLIT_MISTRAL_API", "http://127.0.0.1:9")
+            .env_remove("MERLIT_SOURCE_DATA");
         if from_source {
-            cmd.env("LITERARTHUR_SOURCE_DATA", &source);
+            cmd.env("MERLIT_SOURCE_DATA", &source);
         }
         let out = cmd.output().unwrap();
         format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))

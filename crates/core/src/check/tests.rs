@@ -121,19 +121,19 @@ fn messages_use_the_separator_of_the_paths() {
 fn onedrive_conflict_copies_are_errors_but_hyphenated_names_are_not() {
     let mut src = base();
     src.insert("env/LAB2/settings.toml", "")
-        .insert("env/LAB-PC-01/settings.toml", "")
+        .insert("env/LAB-21-19/settings.toml", "")
         .insert("notes/a.md", "x")
         .insert("notes/a-PC1.md", "x")
         .insert("notes/a-lab2-3.md", "x")
         .insert("notes/b-PC1.md", "x") // no b.md: not a copy
         .insert("notes/d.md", "x")
-        .insert("notes/d-LAB-PC-01.md", "x")
-        .insert("notes/d-LAB-PC-01-2.md", "x")
+        .insert("notes/d-LAB-21-19.md", "x")
+        .insert("notes/d-LAB-21-19-2.md", "x")
         .insert("papers/2020_Doe_x/digitised/fig.json", "{}")
         .insert("papers/2020_Doe_x/digitised/fig-35.json", "{}");
     let errors: Vec<String> = check(&src, &NoEnv, &paths()).errors.into_iter().filter(|f| f.kind == "conflict").map(|f| f.message).collect();
     assert_eq!(errors, ["/base/notes/a-PC1.md: OneDrive conflict copy of a.md", "/base/notes/a-lab2-3.md: OneDrive conflict copy of a.md",
-            "/base/notes/d-LAB-PC-01-2.md: OneDrive conflict copy of d.md", "/base/notes/d-LAB-PC-01.md: OneDrive conflict copy of d.md"], "{errors:?}");
+            "/base/notes/d-LAB-21-19-2.md: OneDrive conflict copy of d.md", "/base/notes/d-LAB-21-19.md: OneDrive conflict copy of d.md"], "{errors:?}");
 }
 
 #[test]

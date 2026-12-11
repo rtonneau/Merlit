@@ -13,7 +13,7 @@
   /** What `PUT /api/settings` answers: the view, or an error body (`{error}`, with the view's problems on a refusal). */
   type SaveAnswer = Partial<SettingsView>;
 
-  /** An API key's state (`literarthur apikeys status`); never its value. */
+  /** An API key's state (`merlit apikeys status`); never its value. */
   interface KeyInfo {
     label: string;
     env: string;
@@ -22,7 +22,7 @@
   }
   type KeyMap = Partial<Record<string, KeyInfo>>;
 
-  /** The Crossref access (`literarthur crossref status --json`). */
+  /** The Crossref access (`merlit crossref status --json`). */
   interface Crossref {
     mode: string;
     label: string;
@@ -35,7 +35,7 @@
     warnings?: string[] | null;
   }
 
-  /** The Crossref connection test (`literarthur crossref test --json`). */
+  /** The Crossref connection test (`merlit crossref test --json`). */
   interface CrossrefTest {
     ok: boolean;
     message: string;
@@ -45,7 +45,7 @@
     concurrency?: string | null;
   }
 
-  /** The OpenAlex connection test (`literarthur openalex test --json`). */
+  /** The OpenAlex connection test (`merlit openalex test --json`). */
   interface OpenAlexTest {
     ok: boolean;
     state: string;
@@ -98,7 +98,7 @@
       .catch((e: unknown) => (failure = errorText(e)));
   });
 
-  // API keys (ADR 0005): kept in the OS keyring by `literarthur apikeys`; the server never sends a value.
+  // API keys (ADR 0005): kept in the OS keyring by `merlit apikeys`; the server never sends a value.
   let keys = $state<KeyMap | null>(null); // { name: { label, env, set, source } }
   let keysFailure = $state('');
   let keyInput = $state<Partial<Record<string, string>>>({});
@@ -142,7 +142,7 @@
     }
   }
 
-  // Crossref access (`literarthur crossref`): the pool is Metadata Plus with the API key, else Polite with a
+  // Crossref access (`merlit crossref`): the pool is Metadata Plus with the API key, else Polite with a
   // Contact e-mail (crossref_mailto in the machine settings, ADR 0006), else Public.
   const POOL_TEXT: Partial<Record<string, string>> = {
     plus: 'Metadata Plus: the paid API key is sent with each request.',
@@ -189,7 +189,7 @@
     }
   }
 
-  // OpenAlex (`literarthur openalex`): whether the API key is set and accepted.
+  // OpenAlex (`merlit openalex`): whether the API key is set and accepted.
   let oaReport = $state<OpenAlexTest | null>(null); // { ok, state, key_set, key_source, status, budget_usd, remaining_usd, resets_at, message }
   let oaError = $state('');
 
@@ -245,7 +245,7 @@
     }
   }
 
-  // The Data root, named in the User config (`literarthur settings set-data`); a server keeps its own root until it restarts.
+  // The Data root, named in the User config (`merlit settings set-data`); a server keeps its own root until it restarts.
   let dataRootInput = $state('');
   let dataRootBusy = $state(false);
   let dataRootError = $state('');
@@ -348,7 +348,7 @@
       </div>
       <div class="flex flex-col gap-1.5">
         <span class="font-medium text-slate-800 dark:text-slate-100">digiplot executable</span>
-        <small>Started by <code>literarthur figures open</code> on a paper's figures.</small>
+        <small>Started by <code>merlit figures open</code> on a paper's figures.</small>
         <input type="text" class="w-full font-mono" bind:value={form.digiplot_exe} placeholder="path to digiplot.exe" />
         {#if view.problems.digiplot_exe}<p class="err">{view.problems.digiplot_exe}</p>{/if}
       </div>

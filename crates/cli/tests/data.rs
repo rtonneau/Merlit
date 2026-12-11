@@ -1,4 +1,4 @@
-//! `literarthur data init|update` and the templates they install (ADR 0016): a new Data root passes
+//! `merlit data init|update` and the templates they install (ADR 0016): a new Data root passes
 //! `check`; `update` rewrites only the template files; every command the templates name exists; a
 //! paper converted from the fixture's saved OCR response in a fresh Data root passes `check`.
 //!
@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use literarthur_cli::data::{MARKER, TEMPLATES};
+use merlit_cli::data::{MARKER, TEMPLATES};
 
 const PAPER: &str = "2099_Testauthor_synthetic_paper";
 const NEW: &str = "2098_Newauthor_ingested_paper";
@@ -36,7 +36,7 @@ struct Sandbox(PathBuf);
 
 impl Sandbox {
     fn new(name: &str) -> Sandbox {
-        let dir = std::env::temp_dir().join(format!("literarthur-data-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("merlit-data-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Sandbox(dir)
@@ -52,14 +52,14 @@ impl Sandbox {
 
     /// The command with the isolated config and state dirs, in the sandbox, with no Data root given.
     fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_literarthur"))
+        Command::new(env!("CARGO_BIN_EXE_merlit"))
             .args(args)
             .current_dir(&self.0)
-            .env("LITERARTHUR_CONFIG_DIR", self.config())
-            .env("LITERARTHUR_STATE_DIR", self.0.join("state"))
-            .env_remove("LITERARTHUR_DATA")
+            .env("MERLIT_CONFIG_DIR", self.config())
+            .env("MERLIT_STATE_DIR", self.0.join("state"))
+            .env_remove("MERLIT_DATA")
             .env_remove("MISTRAL_API_KEY")
-            .env("LITERARTHUR_MISTRAL_API", "http://127.0.0.1:9")
+            .env("MERLIT_MISTRAL_API", "http://127.0.0.1:9")
             .env("COMPUTERNAME", "DATATEST")
             .env("HOSTNAME", "DATATEST")
             .output()
@@ -189,12 +189,12 @@ fn update_refuses_a_folder_with_no_marker() {
     assert!(!sb.root().join("AGENTS.md").exists(), "nothing is written to a folder with no marker");
 }
 
-/// The names under `Commands:` of `literarthur <path> --help`.
+/// The names under `Commands:` of `merlit <path> --help`.
 fn subcommands(sb: &Sandbox, path: &[&str]) -> Vec<String> {
     let mut args = path.to_vec();
     args.push("--help");
     let out = sb.run(&args);
-    assert!(out.status.success(), "`literarthur {}` does not exist", path.join(" "));
+    assert!(out.status.success(), "`merlit {}` does not exist", path.join(" "));
     let text = stdout(&out);
     let mut names = Vec::new();
     let mut inside = false;
@@ -230,20 +230,20 @@ fn code_lines(text: &str) -> Vec<String> {
 #[test]
 fn every_command_the_templates_name_exists() {
     let sb = Sandbox::new("commands");
-    let re = regex::Regex::new(r"literarthur ([a-z][a-z-]*)(?: ([a-z][a-z-]*(?:\|[a-z][a-z-]*)*))?").unwrap();
+    let re = regex::Regex::new(r"merlit ([a-z][a-z-]*)(?: ([a-z][a-z-]*(?:\|[a-z][a-z-]*)*))?").unwrap();
     let top = subcommands(&sb, &[]);
     let mut seen = 0;
     for (rel, text) in TEMPLATES {
         for line in code_lines(text) {
             for m in re.captures_iter(&line) {
                 let first = &m[1];
-                assert!(top.iter().any(|t| t == first), "{rel}: `literarthur {first}` is not a command ({line})");
+                assert!(top.iter().any(|t| t == first), "{rel}: `merlit {first}` is not a command ({line})");
                 seen += 1;
                 let Some(second) = m.get(2) else { continue };
                 let known = subcommands(&sb, &[first]);
                 // a command with no subcommands takes the word as an argument
                 for name in second.as_str().split('|').filter(|_| !known.is_empty()) {
-                    assert!(known.iter().any(|k| k == name), "{rel}: `literarthur {first} {name}` is not a command ({line})");
+                    assert!(known.iter().any(|k| k == name), "{rel}: `merlit {first} {name}` is not a command ({line})");
                     seen += 1;
                 }
             }
@@ -252,7 +252,7 @@ fn every_command_the_templates_name_exists() {
     assert!(seen > 100, "the templates name {seen} commands: the pattern lost its hold");
     // the commands of this ticket are named
     let all: String = TEMPLATES.iter().map(|(_, t)| *t).collect();
-    assert!(all.contains("literarthur data init|update") && all.contains("tasks accept|reject"));
+    assert!(all.contains("merlit data init|update") && all.contains("tasks accept|reject"));
 }
 
 #[test]

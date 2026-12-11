@@ -110,7 +110,7 @@ pub fn task_errors(src: &dyn FileSource, paths: &Paths) -> Vec<Failure> {
 
 /// The errors of one task file whose text (universal newlines, as `read_text` gives it) is `text`,
 /// each `<f>: <problem>`: the rules of [`task_errors`], which the batch launcher applies to skip an
-/// invalid task (`literarthur tasks run`) and the Dashboard to tell which task it would skip.
+/// invalid task (`merlit tasks run`) and the Dashboard to tell which task it would skip.
 pub fn task_text_errors(f: &str, text: &str) -> Vec<String> {
     let mut errors = Vec::new();
     match frontmatter::parse_check(text) {

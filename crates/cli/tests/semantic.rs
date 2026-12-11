@@ -1,5 +1,5 @@
-//! `literarthur embed|semantic|related` end to end on a temp copy of tests/fixture plus a second
-//! paper, with the fake embedder (the hidden hook `LITERARTHUR_SEMANTIC_FAKE=1`): no model needed.
+//! `merlit embed|semantic|related` end to end on a temp copy of tests/fixture plus a second
+//! paper, with the fake embedder (the hidden hook `MERLIT_SEMANTIC_FAKE=1`): no model needed.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -39,7 +39,7 @@ impl Drop for Env {
 }
 
 fn env(name: &str) -> Env {
-    let base = std::env::temp_dir().join(format!("literarthur-semantic-it-{name}-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("merlit-semantic-it-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let root = base.join("base");
     copy_dir(&repo_root().join("tests").join("fixture"), &root);
@@ -61,11 +61,11 @@ fn env(name: &str) -> Env {
 }
 
 fn run(env: &Env, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_literarthur"))
+    Command::new(env!("CARGO_BIN_EXE_merlit"))
         .arg("--root")
         .arg(&env.root)
         .args(args)
-        .env("LITERARTHUR_SEMANTIC_FAKE", "1")
+        .env("MERLIT_SEMANTIC_FAKE", "1")
         .output()
         .unwrap()
 }

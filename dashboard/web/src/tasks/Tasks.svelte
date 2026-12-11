@@ -257,7 +257,7 @@
       {#if lock}
         <p class="warn">
           The Data root is locked by {lock.machine}: a {lock.kind} run started {lock.started}.
-          Start is refused while that run is live; a lock left by a dead run of this machine is taken over (<code>literarthur tasks unlock --force</code> for another machine's lock whose run is gone).
+          Start is refused while that run is live; a lock left by a dead run of this machine is taken over (<code>merlit tasks unlock --force</code> for another machine's lock whose run is gone).
         </p>
       {/if}
       {#if errors.length}

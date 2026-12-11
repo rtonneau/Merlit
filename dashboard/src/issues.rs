@@ -1,19 +1,19 @@
 //! Issue queue, server side: the PDF path of a paper, and saving a ruling. The issues, the
 //! passage an issue cites and the task made for it are read by the core
-//! (`literarthur_core::issues`) through a `DiskSource`. Format: issues/README.md. A ruling flips
+//! (`merlit_core::issues`) through a `DiskSource`. Format: issues/README.md. A ruling flips
 //! `status: open` to `decided` and appends a `## Decision` section; Mark done flips `decided` to
 //! `done`; nothing else in the file changes, and nothing is committed.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use literarthur_core::frontmatter::{self, Value};
-use literarthur_core::issues::{self as core_issues, split_decision, DECISION_HEADING};
+use merlit_core::frontmatter::{self, Value};
+use merlit_core::issues::{self as core_issues, split_decision, DECISION_HEADING};
 
 use crate::source::DiskSource;
 
 // The core's, re-exported for the server modules that check names and read issues.
-pub use literarthur_core::issues::{parse_issue, safe_name, Issue};
+pub use merlit_core::issues::{parse_issue, safe_name, Issue};
 
 #[derive(Debug, PartialEq)]
 pub enum RulingError {
@@ -46,7 +46,7 @@ pub fn pdf_path_of(root: &Path, folder: &str, si: bool) -> Result<PathBuf, (u16,
     if !root.join("papers").join(folder).is_dir() {
         return Err((404, format!("no such paper folder: {folder}")));
     }
-    let stem = literarthur_core::papers::lite_path(&DiskSource::new(root), folder)
+    let stem = merlit_core::papers::lite_path(&DiskSource::new(root), folder)
         .map(|p| p.rsplit('/').next().unwrap_or_default().trim_end_matches(".lite.md").to_string())
         .unwrap_or_else(|| folder.to_string());
     let stem = if si { format!("{folder}.si") } else { stem };
@@ -239,8 +239,8 @@ mod tests {
 
     const OPEN: &str = "---\nstatus: open\npaper: 2099_T_p\ntask: t1\n---\n# Short title\n\nSee PDF p. 2, Table 3.\n";
 
-    fn repo_root() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
+    fn fixture_root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("tests/fixture")
     }
 
     fn tmp(name: &str) -> PathBuf {
@@ -251,8 +251,8 @@ mod tests {
     }
 
     #[test]
-    fn lists_real_issues_without_readme() {
-        let root = repo_root();
+    fn lists_fixture_issues_without_readme() {
+        let root = fixture_root();
         let n = fs::read_dir(root.join("issues"))
             .unwrap()
             .flatten()

@@ -62,7 +62,7 @@ impl Drop for Guard {
 /// The refusal of a start while `h` holds the lock.
 pub fn refusal(h: &Holder) -> String {
     format!(
-        "the Data root is locked by {}; wait for it to end, or if it is gone run `literarthur tasks unlock --force`",
+        "the Data root is locked by {}; wait for it to end, or if it is gone run `merlit tasks unlock --force`",
         h.describe()
     )
 }
@@ -102,7 +102,7 @@ pub fn take_as(root: &Path, kind: &str, machine: &str, alive: &dyn Fn(i64) -> bo
             match linked {
                 Ok(()) => return Ok(Guard { path: p.clone(), holder: holder.clone() }),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    let held = read(root).map_err(|e| format!("{e}; if no run is live, run `literarthur tasks unlock --force`"))?;
+                    let held = read(root).map_err(|e| format!("{e}; if no run is live, run `merlit tasks unlock --force`"))?;
                     let Some(held) = held else { continue };
                     if is_stale(&held, machine, alive) {
                         let _ = writeln!(warn, "warning: reclaiming the stale lock of {}", held.describe());
@@ -152,7 +152,7 @@ pub fn unlock_as(root: &Path, force: bool, machine: &str, alive: &dyn Fn(i64) ->
         }
     }
     if !force && !held.as_ref().is_some_and(|h| is_stale(h, machine, alive)) {
-        let _ = writeln!(out, "error: not removed; if that run is gone, run `literarthur tasks unlock --force`");
+        let _ = writeln!(out, "error: not removed; if that run is gone, run `merlit tasks unlock --force`");
         return Ok(1);
     }
     std::fs::remove_file(&p).map_err(|e| format!("cannot remove {}: {e}", p.display()))?;

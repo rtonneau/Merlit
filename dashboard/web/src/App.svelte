@@ -197,7 +197,7 @@
     <div class="mx-auto flex max-w-[110rem] items-center gap-6 px-6 py-3">
       <div class="flex items-center gap-2">
         <span class="grid size-8 place-items-center rounded-lg bg-indigo-600 font-bold text-white">L</span>
-        <strong class="text-base text-slate-900 dark:text-slate-100">LiterArthur</strong>
+        <strong class="text-base text-slate-900 dark:text-slate-100">Merlit</strong>
       </div>
       <nav class="flex flex-1 items-center gap-1">
         <button

@@ -1,13 +1,13 @@
-//! `literarthur ingest`: Ingest runs, the Dashboard's way to convert and index PDFs (glossary:
+//! `merlit ingest`: Ingest runs, the Dashboard's way to convert and index PDFs (glossary:
 //! Ingest run), and the scan of the PDFs to ingest (the port of tools/base/ingest.py and of the
 //! ingest-papers skill's scan.py).
 //!
 //! ```text
-//! literarthur ingest scan [TARGET ...] [--rate USD] [--json]   list the PDFs to ingest, with costs
-//! literarthur ingest new PDF [PDF ...] [--budget USD]           write a status file, print its path
-//! literarthur ingest run STATUS [--budget USD] [--claude EXE] [--timeout S]
-//! literarthur ingest mark STATUS INDEX [--state S] [--step T] [--folder F] [--error E]
-//! literarthur ingest duplicate FOLDER                           move a duplicate out of the base
+//! merlit ingest scan [TARGET ...] [--rate USD] [--json]   list the PDFs to ingest, with costs
+//! merlit ingest new PDF [PDF ...] [--budget USD]           write a status file, print its path
+//! merlit ingest run STATUS [--budget USD] [--claude EXE] [--timeout S]
+//! merlit ingest mark STATUS INDEX [--state S] [--step T] [--folder F] [--error E]
+//! merlit ingest duplicate FOLDER                           move a duplicate out of the base
 //! ```
 //!
 //! A status file (`dashboard/ingest-<stamp>.json` in the state folder of the Data root, `dataroot::state_path`) is the run's selection and its
@@ -25,7 +25,7 @@
 //! ingest-papers skill (section "Headless (Dashboard)") on that PDF alone, with a USD budget each.
 //! The agent reports its steps with `mark`; when it ends, an entry still `processing` becomes `done`
 //! if its folder has a card.md, else `failed` (with the agent's exit code and output tail). After
-//! the last entry it runs `literarthur build index`, `bib`, `db` and `check` once and records the
+//! the last entry it runs `merlit build index`, `bib`, `db` and `check` once and records the
 //! result in `final`. Nothing is committed. One run at a time: `dashboard/ingest.lock` there
 //! holds the launcher's PID; a lock whose process is gone is taken over.
 //!
@@ -49,7 +49,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use literarthur_core::dedup as core_dedup;
+use merlit_core::dedup as core_dedup;
 
 use crate::pyjson::Value;
 
@@ -63,31 +63,31 @@ pub const STATES: [&str; 5] = ["queued", "processing", "done", "duplicate", "fai
 pub const DEFAULT_BUDGET: f64 = 3.0;
 /// Seconds per PDF.
 pub const DEFAULT_TIMEOUT: u64 = 3600;
-/// `literarthur <args>`, in this order, after the last entry.
+/// `merlit <args>`, in this order, after the last entry.
 pub const FINAL_STEPS: [&[&str]; 4] = [&["build", "index"], &["build", "bib"], &["build", "db"], &["check"]];
 
 pub const SKILL: &str = ".claude/skills/ingest-papers/SKILL.md";
-pub const INGEST: &str = "literarthur ingest";
+pub const INGEST: &str = "merlit ingest";
 pub const READ_TOOLS: [&str; 3] = ["Read", "Glob", "Grep"];
 /// The shell commands of the headless agent; Crossref through the shared client, never WebFetch.
 pub const BASH_RULES: [&str; 14] = [
-    "Bash(literarthur ingest scan)",
-    "Bash(literarthur ingest scan *)",
-    "Bash(literarthur ocr *)",
-    "Bash(literarthur settings)",
-    "Bash(literarthur page *)",
-    "Bash(literarthur check)",
-    "Bash(literarthur check *)",
-    "Bash(literarthur ingest mark *)",
-    "Bash(literarthur ingest duplicate *)",
-    "Bash(literarthur crossref work *)",
-    "Bash(literarthur crossref search *)",
-    "Bash(literarthur crossref bibtex *)",
-    "Bash(literarthur figures list *)",
-    "Bash(literarthur figures tag *)",
+    "Bash(merlit ingest scan)",
+    "Bash(merlit ingest scan *)",
+    "Bash(merlit ocr *)",
+    "Bash(merlit settings)",
+    "Bash(merlit page *)",
+    "Bash(merlit check)",
+    "Bash(merlit check *)",
+    "Bash(merlit ingest mark *)",
+    "Bash(merlit ingest duplicate *)",
+    "Bash(merlit crossref work *)",
+    "Bash(merlit crossref search *)",
+    "Bash(merlit crossref bibtex *)",
+    "Bash(merlit figures list *)",
+    "Bash(merlit figures tag *)",
 ];
 pub const EDIT_GLOBS: [&str; 2] = ["papers/**", "issues/*.md"];
-/// Only for a DOI Crossref does not know (`literarthur crossref` exits 3).
+/// Only for a DOI Crossref does not know (`merlit crossref` exits 3).
 pub const WEB_DOMAINS: [&str; 1] = ["doi.org"];
 
 /// USD per 1000 pages, Mistral pricing page, 2026-11.
@@ -444,7 +444,7 @@ pub fn which(name: &str) -> Option<PathBuf> {
 pub trait Agents {
     /// (exit code, output tail) of one agent, its output appended to `log`.
     fn run_agent(&mut self, job: &Job, root: &Path, log: &Path, claude: &str, budget: f64, timeout: u64) -> (i32, String);
-    /// `literarthur build index|bib|db` and `check`: `{ok, output}`.
+    /// `merlit build index|bib|db` and `check`: `{ok, output}`.
     fn final_steps(&mut self, root: &Path) -> Value;
     /// Whether the process holding the lock runs.
     fn alive(&self, pid: i64) -> bool {
@@ -469,7 +469,7 @@ impl Agents for Claude {
             let mut cmd = Command::new(&args[0]);
             cmd.args(&args[1..]).stdin(Stdio::piped()).stdout(out).stderr(err).current_dir(root);
             crate::dataroot::pin_data_and_state(&mut cmd, root);
-            // the agent's `literarthur` is this binary
+            // the agent's `merlit` is this binary
             if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
                 let path = std::env::var_os("PATH").unwrap_or_default();
                 let joined = std::env::join_paths(std::iter::once(dir).chain(std::env::split_paths(&path))).unwrap_or(path);
@@ -526,16 +526,16 @@ impl Agents for Claude {
         let exe = match std::env::current_exe() {
             Ok(e) => e,
             Err(e) => {
-                return Value::obj([("ok", Value::Bool(false)), ("output", Value::str(format!("$ literarthur build index\n{}", io_text(&e))))]);
+                return Value::obj([("ok", Value::Bool(false)), ("output", Value::str(format!("$ merlit build index\n{}", io_text(&e))))]);
             }
         };
         let (mut out, mut ok) = (Vec::new(), true);
         for step in FINAL_STEPS {
-            let shown = format!("literarthur {}", step.join(" "));
+            let shown = format!("merlit {}", step.join(" "));
             match Command::new(&exe).arg("--root").arg(root).args(step).current_dir(root).output() {
                 Ok(r) => {
                     let text = String::from_utf8_lossy(&r.stdout).into_owned() + &String::from_utf8_lossy(&r.stderr);
-                    let text = literarthur_core::pytext::strip(&text);
+                    let text = merlit_core::pytext::strip(&text);
                     let chars: Vec<char> = text.chars().collect();
                     let tail: String = chars[chars.len().saturating_sub(1500)..].iter().collect();
                     let code = r.status.code().unwrap_or(1);
@@ -567,7 +567,7 @@ fn settle(root: &Path, entry: &mut Value, rc: i32, tail: &str) {
     } else {
         entry.set("state", Value::str("failed"));
         if !entry.get("error").is_some_and(Value::truthy) {
-            let tail = literarthur_core::pytext::strip(tail);
+            let tail = merlit_core::pytext::strip(tail);
             let chars: Vec<char> = tail.chars().collect();
             let last: String = chars[chars.len().saturating_sub(300)..].iter().collect();
             let error = if tail.is_empty() { format!("agent exit {rc}") } else { format!("agent exit {rc}: {last}") };
@@ -808,7 +808,7 @@ fn describe(pdf: &Path) -> (Option<usize>, u64, String) {
     let size = std::fs::metadata(pdf).map(|m| m.len()).unwrap_or(0);
     let mut note = String::new();
     if pdf.to_string_lossy().chars().count() >= 260 {
-        note = "path over 260 chars: shorten the file name before literarthur ocr".into();
+        note = "path over 260 chars: shorten the file name before merlit ocr".into();
     }
     if size > MAX_BYTES {
         note = "over 50 MiB: Mistral will refuse it".into();
@@ -904,7 +904,7 @@ pub fn scan_json(root: &Path, targets: &[String], rate: f64, warn: &mut dyn Writ
     ])
 }
 
-/// `literarthur ingest scan`: the tables, or the JSON object with `json`.
+/// `merlit ingest scan`: the tables, or the JSON object with `json`.
 pub fn scan(root: &Path, targets: &[String], rate: f64, json: bool, out: &mut dyn Write, warn: &mut dyn Write) {
     if json {
         let _ = writeln!(out, "{}", scan_json(root, targets, rate, warn).dumps());

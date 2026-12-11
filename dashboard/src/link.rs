@@ -29,7 +29,7 @@
 //!   bad arguments), 423 (paused), 502 (the tab failed or closed) or 504 (no answer in time). A
 //!   body that is not of the shape above gets 400, 413, 415 or 422.
 //!
-//! **Agent requests.** An agent marks its requests with the header `X-LiterArthur-Agent: 1` (any
+//! **Agent requests.** An agent marks its requests with the header `X-Merlit-Agent: 1` (any
 //! value counts). This is not a security boundary: it only limits what the link's tools can do.
 //! `agent_gate` covers every route of the app and denies by default: `agent_rule` lists what is
 //! open, by method and by the route the router matched, so a route added later is closed to agents
@@ -80,7 +80,7 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot};
 
 /// The header that marks a request as an agent's.
-pub const AGENT_HEADER: &str = "x-literarthur-agent";
+pub const AGENT_HEADER: &str = "x-merlit-agent";
 /// An agent counts as connected this long after its last request.
 pub const AGENT_RECENT: Duration = Duration::from_secs(5 * 60);
 /// Entries the activity list keeps; the oldest go first.
@@ -1414,7 +1414,7 @@ pub(crate) mod tests {
     }
 
     fn agent(builder: Builder) -> Request<Body> {
-        builder.header("X-LiterArthur-Agent", "1").body(Body::empty()).unwrap()
+        builder.header("X-Merlit-Agent", "1").body(Body::empty()).unwrap()
     }
 
     fn focus_(id: &str, at: u64) -> Request<Body> {
@@ -2009,7 +2009,7 @@ pub(crate) mod tests {
 
     // ---- What an agent may do ----
 
-    /// A `literarthur build` step that writes `tools/base/started`, then waits (at most 30 s) for
+    /// A `merlit build` step that writes `tools/base/started`, then waits (at most 30 s) for
     /// `tools/base/go` and does nothing.
     pub(crate) fn waiting_build(root: &std::path::Path, _: &[String], _: &mut dyn std::io::Write) -> u8 {
         let here = root.join("tools/base");
@@ -2024,9 +2024,9 @@ pub(crate) mod tests {
 
     /// A base on which the Dashboard's writes work, in git, with a stand-in for every script the
     /// server runs (those that would reach the OS keyring or an outside service only leave a `.ran`
-    /// file) and for the `literarthur build` steps index and bib, which do nothing.
+    /// file) and for the `merlit build` steps index and bib, which do nothing.
     pub(crate) fn base(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("literarthur-link-{name}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("merlit-link-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let put = |rel: &str, text: &str| {
             let path = root.join(rel);
@@ -2048,8 +2048,8 @@ pub(crate) mod tests {
         put("issues/open.md", "---\nstatus: open\npaper: 2099_T_p\n---\n# Open\n\nSee PDF p. 1.\n");
         put("issues/decided.md", "---\nstatus: decided\npaper: 2099_T_p\n---\n# Decided\n\n## Decision\n\nDo it.\n");
         put("tasks/t1.md", "---\nstatus: done\npaper: 2099_T_p\n---\nbody\n");
-        std::fs::create_dir_all(literarthur_cli::ingest::state_dir(&root)).unwrap();
-        std::fs::write(literarthur_cli::ingest::state_file(&root, "selection.json"), "{\"tasks\": [\"t1\"]}\n").unwrap();
+        std::fs::create_dir_all(merlit_cli::ingest::state_dir(&root)).unwrap();
+        std::fs::write(merlit_cli::ingest::state_file(&root, "selection.json"), "{\"tasks\": [\"t1\"]}\n").unwrap();
         for script in ["apikeys", "crossref", "openalex"] {
             put(
                 &format!("tools/base/{script}.py"),
@@ -2096,7 +2096,7 @@ pub(crate) mod tests {
             builder = builder.header(header::CONTENT_TYPE, content_type);
         }
         if by_agent {
-            builder = builder.header("X-LiterArthur-Agent", "1");
+            builder = builder.header("X-Merlit-Agent", "1");
         }
         builder.body(Body::from(body.to_string())).unwrap()
     }

@@ -1,4 +1,4 @@
-//! `literarthur authors fetch|dump|validate`, ported from tests/test_authors_fetch.py: proposals from
+//! `merlit authors fetch|dump|validate`, ported from tests/test_authors_fetch.py: proposals from
 //! OpenAlex and Crossref with recorded JSON (tests/fixture/api) and a fake transport keyed by URL;
 //! never the network or the real keyring. The binary runs against local mock servers.
 //!
@@ -18,11 +18,11 @@ use std::process::{Command as Process, Output, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use literarthur_cli::apikeys::{spec, FileVault, Keys, Vault};
-use literarthur_cli::authors::{self, Fetched, Services};
-use literarthur_cli::crossref::{self, Access, Client, Context, Mode};
-use literarthur_cli::net::{Request, Response, Transport};
-use literarthur_cli::openalex;
+use merlit_cli::apikeys::{spec, FileVault, Keys, Vault};
+use merlit_cli::authors::{self, Fetched, Services};
+use merlit_cli::crossref::{self, Access, Client, Context, Mode};
+use merlit_cli::net::{Request, Response, Transport};
+use merlit_cli::openalex;
 use mock_http::{canned, serve, FakeClock};
 use serde_json::{json, Value};
 
@@ -35,7 +35,7 @@ const CHAPPUIS_DOI: &str = "10.1038/s41598-024-76769-0";
 const MACHINE: &str = "TESTPC";
 
 fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("literarthur-authors-{name}-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("merlit-authors-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(d.join("papers")).unwrap();
     std::fs::write(d.join("tags.toml"), "[tags]\nflash = \"x\"\n").unwrap();
@@ -608,13 +608,6 @@ ERROR authors.toml: 'A B.': email 'x' is not of the form local@domain.tld\n2 aut
 #[test]
 fn dump_rewrites_the_layout_and_leaves_a_canonical_file_alone() {
     let root = tmp("dump");
-    // the committed file is already canonical: no change
-    let committed = std::fs::read(repo().join("authors.toml")).unwrap();
-    std::fs::write(root.join("authors.toml"), &committed).unwrap();
-    let mut out = Vec::new();
-    assert_eq!(authors::run_dump(&root, &mut out), 0);
-    assert!(String::from_utf8(out).unwrap().starts_with("unchanged authors.toml"));
-    assert_eq!(std::fs::read(root.join("authors.toml")).unwrap(), committed);
     // a hand-written file: sorted, fields in order, empty fields and entries dropped, header added
     std::fs::write(
         root.join("authors.toml"),
@@ -626,9 +619,15 @@ fn dump_rewrites_the_layout_and_leaves_a_canonical_file_alone() {
     assert_eq!(String::from_utf8(out).unwrap(), "wrote authors.toml (2 author(s))\n");
     let text = std::fs::read_to_string(root.join("authors.toml")).unwrap();
     assert_eq!(
-        text.strip_prefix(literarthur_core::authors::HEADER).unwrap(),
+        text.strip_prefix(merlit_core::authors::HEADER).unwrap(),
         "\n[\"Cui J.\"]\nfull_name = \"Cui, \\\"J\\\"\"\n\n[\"Roe R.\"]\norcid = \"0000-0002-1825-0097\"\nemail = \"r@example.org\"\n"
     );
+    // the file just written is canonical: a second dump changes nothing
+    let written = std::fs::read(root.join("authors.toml")).unwrap();
+    let mut out = Vec::new();
+    assert_eq!(authors::run_dump(&root, &mut out), 0);
+    assert!(String::from_utf8(out).unwrap().starts_with("unchanged authors.toml"));
+    assert_eq!(std::fs::read(root.join("authors.toml")).unwrap(), written);
     // a malformed file is left alone; a missing one is not created
     std::fs::write(root.join("authors.toml"), "[x\n").unwrap();
     let mut out = Vec::new();
@@ -653,11 +652,11 @@ fn the_openalex_key_goes_in_its_url_and_the_crossref_key_in_its_header() {
         docs.urls(),
         [format!("{OA}{CHAPPUIS_DOI}?api_key=oa%2Fkey%2B1"), format!("{CR}{CHAPPUIS_DOI}?mailto=me%2Bx%40example.org")]
     );
-    assert_eq!(docs.header(0, "user-agent").as_deref(), Some("literarthur/0.1"));
+    assert_eq!(docs.header(0, "user-agent").as_deref(), Some("merlit/0.1"));
     assert_eq!(docs.header(0, "accept").as_deref(), Some("application/json"));
     assert_eq!(docs.header(1, "crossref-api-key").as_deref(), Some("Bearer cr-key-2"));
     assert_eq!(docs.header(1, "crossref-plus-api-token"), None);
-    assert_eq!(docs.header(1, "user-agent").as_deref(), Some("LiterArthur/0.1 (mailto:me+x@example.org)"));
+    assert_eq!(docs.header(1, "user-agent").as_deref(), Some("Merlit/0.1 (mailto:me+x@example.org)"));
     assert!(!result["proposals"].as_array().unwrap().is_empty()); // the documents were still read
 }
 
@@ -676,7 +675,7 @@ fn without_keys_requests_are_unchanged() {
     let docs = chappuis(&root);
     fetch(&root, &docs);
     assert_eq!(docs.urls(), [format!("{OA}{CHAPPUIS_DOI}"), format!("{CR}{CHAPPUIS_DOI}")]);
-    assert_eq!(docs.header(1, "user-agent").as_deref(), Some("LiterArthur/0.1"));
+    assert_eq!(docs.header(1, "user-agent").as_deref(), Some("Merlit/0.1"));
 }
 
 #[test]
@@ -755,13 +754,13 @@ fn fetch_command_no_cache() {
 // ---- the binary ----
 
 fn bin(root: &Path, openalex_api: &str, crossref_api: &str, args: &[&str]) -> Output {
-    Process::new(env!("CARGO_BIN_EXE_literarthur"))
+    Process::new(env!("CARGO_BIN_EXE_merlit"))
         .arg("--root")
         .arg(root)
         .args(args)
-        .env("LITERARTHUR_TEST_KEYRING", root.join("test-keyring.json"))
-        .env("LITERARTHUR_OPENALEX_API", openalex_api)
-        .env("LITERARTHUR_CROSSREF_API", crossref_api)
+        .env("MERLIT_TEST_KEYRING", root.join("test-keyring.json"))
+        .env("MERLIT_OPENALEX_API", openalex_api)
+        .env("MERLIT_CROSSREF_API", crossref_api)
         .env("COMPUTERNAME", MACHINE)
         .env_remove("OPENALEX_API_KEY")
         .env_remove("CROSSREF_MAILTO")
@@ -795,7 +794,7 @@ fn the_binary_fetches_from_the_mock_servers_with_the_shared_client() {
     assert_eq!(v["proposals"][0]["proposed"], ORCID_B);
     let oa_got = openalex.received.lock().unwrap()[0].clone();
     assert_eq!(oa_got.line, format!("GET /works/doi:{CHAPPUIS_DOI}?api_key=fake-oa-key HTTP/1.1"));
-    assert_eq!(oa_got.header("user-agent"), Some("literarthur/0.1"));
+    assert_eq!(oa_got.header("user-agent"), Some("merlit/0.1"));
     let cr_got = crossref.received.lock().unwrap()[0].clone();
     assert_eq!(cr_got.line, format!("GET /works/{CHAPPUIS_DOI}?mailto=me%2Bx%40example.org HTTP/1.1"));
     assert!(!crossref::cache_dir(&root).exists(), "--no-cache");

@@ -1,4 +1,4 @@
-//! Semantic search of the base (ADR 0011): the engine behind `literarthur embed|semantic|related`,
+//! Semantic search of the base (ADR 0011): the engine behind `merlit embed|semantic|related`,
 //! the MCP semantic tools and the Dashboard's Semantic view. Not used by the core or wasm crates.
 //!
 //! Vocabulary (`.work/GLOSSARY.md`):
@@ -28,7 +28,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use literarthur_core::FileSource;
+use merlit_core::FileSource;
 
 pub mod bge;
 pub mod bm25;

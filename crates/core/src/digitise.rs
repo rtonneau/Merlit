@@ -3,8 +3,8 @@
 //! A WPD export is read into points per dataset ([`read_points`]); [`append_points`] turns them
 //! into records appended to a plain `records.yaml` document (written by the canonical writer
 //! `records::dump`); [`digitised_errors`] checks the digitised records of a paper (those with a
-//! `figure`) against their files under `digitised/`. The command (`literarthur digitise`) does the
-//! file I/O around them; `literarthur check` runs [`digitised_errors`] on every paper (the
+//! `figure`) against their files under `digitised/`. The command (`merlit digitise`) does the
+//! file I/O around them; `merlit check` runs [`digitised_errors`] on every paper (the
 //! `records` kind).
 //!
 //! A record's number is never reused: [`append_points`] numbers a new record above the highest of

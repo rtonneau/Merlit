@@ -2,7 +2,7 @@
 //!
 //! MACHINE is the computer name upper-cased (`COMPUTERNAME`, else `HOSTNAME`). The file is read
 //! on every request, so an edit (from the Settings view or by hand) applies without a restart.
-//! Writing it never commits. The Dashboard server and the `literarthur settings` command share
+//! Writing it never commits. The Dashboard server and the `merlit settings` command share
 //! this module.
 
 use std::path::{Path, PathBuf};
@@ -20,13 +20,13 @@ pub struct Settings {
     /// PdfCraft's desktop executable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pdfcraft_exe: Option<String>,
-    /// digiplot's desktop executable (`literarthur figures open`).
+    /// digiplot's desktop executable (`merlit figures open`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub digiplot_exe: Option<String>,
     /// The Tasks view's OCR page cap pre-fill.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_ocr_cap: Option<u32>,
-    /// US dollars an Ingest run's agent may spend per PDF (`literarthur ingest run --budget`); absent: 3.
+    /// US dollars an Ingest run's agent may spend per PDF (`merlit ingest run --budget`); absent: 3.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ingest_budget_usd: Option<f64>,
     /// The Dashboard colour theme: "system" | "light" | "dark"; absent means "system".
@@ -39,7 +39,7 @@ pub struct Settings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_viewer: Option<String>,
     /// The Contact e-mail sent to Crossref as `mailto` for its free Polite pool (ADR 0006); not a secret.
-    /// `CROSSREF_MAILTO` overrides it (read by the shared Crossref client, `literarthur crossref`).
+    /// `CROSSREF_MAILTO` overrides it (read by the shared Crossref client, `merlit crossref`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crossref_mailto: Option<String>,
 }
@@ -108,7 +108,7 @@ pub fn load(root: &Path, machine: &str) -> Result<Settings, String> {
 }
 
 /// Every key of the file, in file order, unknown keys included; empty when the file does not
-/// exist. What `literarthur settings` prints.
+/// exist. What `merlit settings` prints.
 pub fn load_table(root: &Path, machine: &str) -> Result<toml::Table, String> {
     let p = path(root, machine);
     match std::fs::read_to_string(&p) {
@@ -121,7 +121,7 @@ pub fn load_table(root: &Path, machine: &str) -> Result<toml::Table, String> {
 /// A key the file may still hold, ignored since the PDFs moved into the Data root (ADR 0016), and its warning.
 pub const RETIRED_KEY: (&str, &str) = ("pdf_store", "pdf_store is no longer used: PDFs live in the Data root");
 
-/// The text `literarthur settings` prints: the file's path, then one `  key = value` line per key,
+/// The text `merlit settings` prints: the file's path, then one `  key = value` line per key,
 /// then the warning of a leftover retired key.
 pub fn report(root: &Path, machine: &str) -> Result<String, String> {
     let table = load_table(root, machine)?;
@@ -169,7 +169,7 @@ mod tests {
     use super::*;
 
     fn tmp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("literarthur-cli-settings-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("merlit-cli-settings-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d

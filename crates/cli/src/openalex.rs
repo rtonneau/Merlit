@@ -1,6 +1,6 @@
-//! `literarthur openalex test [--json]`: is the OpenAlex API key set, and does OpenAlex accept it?
+//! `merlit openalex test [--json]`: is the OpenAlex API key set, and does OpenAlex accept it?
 //!
-//! The key is `literarthur apikeys` name `openalex` (the OPENALEX_API_KEY environment variable,
+//! The key is `merlit apikeys` name `openalex` (the OPENALEX_API_KEY environment variable,
 //! else the OS keyring; ADR 0005), sent as the `api_key` query parameter, as the Authors fetch does.
 //! `test` sends one uncached GET, never retried:
 //!
@@ -29,9 +29,9 @@ use crate::pyjson::Value;
 
 pub const API_ROOT: &str = "https://api.openalex.org";
 /// Debug builds only: another API root (the integration tests' mock server).
-pub const API_ENV: &str = "LITERARTHUR_OPENALEX_API";
+pub const API_ENV: &str = "MERLIT_OPENALEX_API";
 /// The same generic User-Agent as the Authors fetch.
-pub const USER_AGENT: &str = "literarthur/0.1";
+pub const USER_AGENT: &str = "merlit/0.1";
 pub const TIMEOUT: Duration = Duration::from_secs(20);
 
 fn redact(text: &str, key: &str) -> String {
@@ -54,7 +54,7 @@ fn number(value: Option<&Value>) -> Option<f64> {
 }
 
 fn header_number(value: Option<&str>) -> Option<f64> {
-    literarthur_core::pytext::strip(value?).parse::<f64>().ok()
+    merlit_core::pytext::strip(value?).parse::<f64>().ok()
 }
 
 /// `USD 0.9999` style: at most 4 decimals, trailing zeros dropped.

@@ -319,7 +319,7 @@
       {#if status?.lock}
         <p class="warn">
           The Data root is locked by {status.lock.machine}: a {status.lock.kind} run started {status.lock.started}.
-          A new run is refused while that run is live; a lock left by a dead run of this machine is taken over (<code>literarthur tasks unlock --force</code> for another machine's lock whose run is gone).
+          A new run is refused while that run is live; a lock left by a dead run of this machine is taken over (<code>merlit tasks unlock --force</code> for another machine's lock whose run is gone).
         </p>
       {/if}
       <div class="flex flex-wrap items-center gap-3">

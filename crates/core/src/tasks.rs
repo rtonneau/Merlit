@@ -1,8 +1,8 @@
-//! The pure side of `literarthur tasks` (formerly `tools/base/tasks.py`; format: tasks/README.md):
+//! The pure side of `merlit tasks` (formerly `tools/base/tasks.py`; format: tasks/README.md):
 //! how a task file reads, the permission rules and the `claude -p` command line of a task, the
 //! guardrail's path rules, the batch plan (which queued task runs, which is skipped and why), the
 //! report and the texts the generator writes (task files, issue titles and bodies). The command
-//! itself (the Staging copy, the Change sets, the agents, the files) is `literarthur_cli::tasks`.
+//! itself (the Staging copy, the Change sets, the agents, the files) is `merlit_cli::tasks`.
 //!
 //! Every text here is byte for byte what tasks.py wrote, and every reading is its reading.
 
@@ -34,15 +34,15 @@ pub const SETTLED: [&str; 2] = ["accepted", "rejected"];
 /// what it must not settle itself.
 pub const ISSUE_GLOB: &str = "issues/*.md";
 pub const READ_TOOLS: [&str; 3] = ["Read", "Glob", "Grep"];
-/// Explicit Bash rules, never a wildcard: `literarthur tasks` would launch a batch, `literarthur
-/// build lite` rewrites papers, and a bare `*` would let `..` leave the folder. `literarthur build
+/// Explicit Bash rules, never a wildcard: `merlit tasks` would launch a batch, `merlit
+/// build lite` rewrites papers, and a bare `*` would let `..` leave the folder. `merlit build
 /// index|bib` get no argument: `--root` could write INDEX.md elsewhere.
 pub const BASH_RULES: [&str; 5] = [
-    "Bash(literarthur check)",
-    "Bash(literarthur check *)",
-    "Bash(literarthur build index)",
-    "Bash(literarthur build bib)",
-    "Bash(literarthur page *)",
+    "Bash(merlit check)",
+    "Bash(merlit check *)",
+    "Bash(merlit build index)",
+    "Bash(merlit build bib)",
+    "Bash(merlit page *)",
 ];
 /// The MCP server name of digiplot, and the permission rule that allows all its tools (digitising tasks).
 pub const DIGIPLOT_MCP_SERVER: &str = "digiplot";
@@ -50,37 +50,37 @@ pub const DIGIPLOT_MCP_RULE: &str = "mcp__digiplot__*";
 /// The `allowed` glob of a paper's digitised files, below `papers/<folder>/`.
 pub const DIGITISED_GLOB: &str = "digitised/*";
 /// Only for tasks with `ocr_pages` > 0.
-pub const OCR_RULE: &str = "Bash(literarthur ocr *)";
-/// Crossref is reached through `literarthur crossref` (the shared client: Contact e-mail, Metadata
+pub const OCR_RULE: &str = "Bash(merlit ocr *)";
+/// Crossref is reached through `merlit crossref` (the shared client: Contact e-mail, Metadata
 /// Plus key, backoff, cache), never by WebFetch: a `web` entry naming one of these domains grants
 /// [`CROSSREF_RULES`] instead.
 pub const CROSSREF_DOMAINS: [&str; 2] = ["api.crossref.org", "crossref.org"];
-pub const CROSSREF_CLI: &str = "literarthur crossref";
+pub const CROSSREF_CLI: &str = "merlit crossref";
 pub const CROSSREF_RULES: [&str; 3] = [
-    "Bash(literarthur crossref work *)",
-    "Bash(literarthur crossref search *)",
-    "Bash(literarthur crossref bibtex *)",
+    "Bash(merlit crossref work *)",
+    "Bash(merlit crossref search *)",
+    "Bash(merlit crossref bibtex *)",
 ];
-/// Generated from the records.yaml files (`literarthur build db`).
+/// Generated from the records.yaml files (`merlit build db`).
 pub const DB_FILES: [&str; 2] = ["records.sql", "records.sqlite"];
 /// Generated from the cards.
 pub const GENERATED: [&str; 2] = ["INDEX.md", "library.bib"];
 /// The `done` command of an ingestion task generated on `date`: the check of the papers added since that day.
 pub fn new_done(date: &str) -> String {
-    format!("literarthur check --added-since {date}")
+    format!("merlit check --added-since {date}")
 }
 pub const INGEST_SKILL: &str = ".claude/skills/ingest-papers/SKILL.md";
 /// The check failure kinds an agent can repair from the base itself.
 pub const MECHANICAL: [&str; 3] = [crate::check::KIND_CARD_FIELD, crate::check::KIND_STALE_TAG, crate::check::KIND_CORRECTION_STALE];
 /// INDEX.md / library.bib out of date: every task and `accept` regenerates them.
 pub const SKIPPED_KINDS: [&str; 1] = ["generated"];
-/// What the install step is, in the messages of a `literarthur` that cannot run.
-pub const INSTALL_HINT: &str = "run dashboard/install.ps1 (it runs `cargo install --path crates/cli`), or set LITERARTHUR_BIN";
+/// What the install step is, in the messages of a `merlit` that cannot run.
+pub const INSTALL_HINT: &str = "run dashboard/install.ps1 (it runs `cargo install --path crates/cli`), or set MERLIT_BIN";
 
 // ---- a task file ---------------------------------------------------------------
 
 /// A parsed `tasks/<name>.md`, read as tasks.py's `Task` read it: `read_text` (universal newlines),
-/// the frontmatter reader of `literarthur check` (no frontmatter: no field), the body after it,
+/// the frontmatter reader of `merlit check` (no frontmatter: no field), the body after it,
 /// stripped.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Task {
@@ -162,7 +162,7 @@ fn shown(v: Option<&Value>) -> String {
     }
 }
 
-/// The errors `literarthur check` finds in one task file (`f`: its path as the message names it;
+/// The errors `merlit check` finds in one task file (`f`: its path as the message names it;
 /// `raw`: its text), the rules `run` applies to skip an invalid task before it starts. One more rule
 /// than the check's (and than tasks.py's): the launcher must be able to set the status it reads,
 /// see [`status_rewrite_error`].
@@ -249,21 +249,21 @@ pub fn allowed_tools(task: &Task) -> Vec<String> {
     let paper = task.paper();
     if plain_folder(paper) && allowed.contains(&format!("{PAPERS_DIR}/{paper}/{paper}.lite.md")) {
         // that one paper's text: no `--all`, `--force`, `--root`
-        rules.push(format!("Bash(literarthur build lite {paper})"));
+        rules.push(format!("Bash(merlit build lite {paper})"));
     }
     if plain_folder(paper) && allowed.contains(&format!("{PAPERS_DIR}/{paper}/records.yaml")) {
         // read-only
-        rules.push(format!("Bash(literarthur records validate {PAPERS_DIR}/{paper}/records.yaml)"));
+        rules.push(format!("Bash(merlit records validate {PAPERS_DIR}/{paper}/records.yaml)"));
     }
     if plain_folder(paper) && allowed.contains(&format!("{PAPERS_DIR}/{paper}/figures.yaml")) {
         // that one paper's figures: list and tag, or (a digitising task) list, prepare and import
         let verbs: &[&str] = if digitises(task) { &["list", "prepare", "import"] } else { &["list", "tag"] };
-        rules.extend(verbs.iter().map(|verb| format!("Bash(literarthur figures {verb} {paper} *)")));
-        rules.push(format!("Bash(literarthur figures list {paper})"));
+        rules.extend(verbs.iter().map(|verb| format!("Bash(merlit figures {verb} {paper} *)")));
+        rules.push(format!("Bash(merlit figures list {paper})"));
         if digitises(task) {
-            rules.push(format!("Bash(literarthur figures prepare {paper})"));
+            rules.push(format!("Bash(merlit figures prepare {paper})"));
             rules.push(DIGIPLOT_MCP_RULE.into());
-            rules.push("Bash(literarthur issue file *)".into());
+            rules.push("Bash(merlit issue file *)".into());
         }
     }
     // Edit(glob) covers every file-writing tool (Write included); a Write(glob) rule is ignored by claude.
@@ -291,7 +291,7 @@ pub fn agent_command(task: &Task, claude: &str, budget: f64, issue_day: &str) ->
          The only shell commands allowed are these patterns, run as written from the root of this Staging copy: \
          {}. Any other shell command is denied. A denial refuses that one \
          command only: the shell is still available, so run the allowed ones, and always run \
-         literarthur check before you finish. \
+         merlit check before you finish. \
          If you cannot finish, stop and file an issue instead of guessing: write it by hand with the \
          Write tool as issues/{issue_day}_SLUG.md (SLUG: lowercase words joined by hyphens; add -2 \
          if the name exists), with the frontmatter status: open, paper: {{task.paper}}, \
@@ -461,7 +461,7 @@ impl Skip {
     /// The note of the report row.
     pub fn note(&self) -> String {
         match self {
-            Skip::Invalid => "skipped: invalid task file (run literarthur check)".into(),
+            Skip::Invalid => "skipped: invalid task file (run merlit check)".into(),
             Skip::Pending { batch } => format!("skipped: its Change set of batch {batch} waits to be accepted or rejected"),
             Skip::Cap { spent, pages, cap } => format!("skipped: {spent} + {pages} OCR pages would pass the cap of {cap}"),
         }
@@ -529,7 +529,7 @@ pub fn report_text(date: &str, ocr_cap: u64, spent: u64, rows: &[Row]) -> String
         format!("# Batch {date}"),
         String::new(),
         format!("- OCR pages: {spent} spent, cap {ocr_cap} (declared `ocr_pages`, not measured)"),
-        format!("- Review: the Dashboard's Tasks view, or `literarthur tasks accept {date} [TASK...]` / `literarthur tasks reject {date} [TASK...]`"),
+        format!("- Review: the Dashboard's Tasks view, or `merlit tasks accept {date} [TASK...]` / `merlit tasks reject {date} [TASK...]`"),
         String::new(),
         "| Task | Paper | Status | OCR pages (declared) | Files | Note |".into(),
         "|---|---|---|---|---|---|".into(),
@@ -577,13 +577,13 @@ pub fn short_hash(parts: &[&str]) -> String {
     sha1_hex(parts.join("\0").as_bytes())[..6].to_string()
 }
 
-/// The `done` command of a task about one paper: `literarthur check` limited to that folder. The
+/// The `done` command of a task about one paper: `merlit check` limited to that folder. The
 /// command goes through the shell, so a folder name is accepted only when it is plain; Err is why.
 pub fn check_paper_done(folder: &str) -> Result<String, String> {
     if !plain_folder(folder) {
         return Err(format!("the folder name {} is not plain (only letters, digits, `_`, `.`, `-`)", pytext::repr_str(folder)));
     }
-    Ok(format!("literarthur check --paper {folder}"))
+    Ok(format!("merlit check --paper {folder}"))
 }
 
 /// `[^,\[\]\r\n#]+`: a value the flat frontmatter reader reads back as written.
@@ -676,7 +676,7 @@ Follow `{INGEST_SKILL}` (and AGENTS.md), with these changes because you run unat
 - The PDF is in this Staging copy, at
   `{relpath}`. Step 1 (the scan) and step 2 (go / no-go) are done: the user queued this task and set the
   OCR page budget. Convert only this PDF.
-- Step 3: run `literarthur ocr \"{relpath}\" -o papers --dry-run` first, then the same command
+- Step 3: run `merlit ocr \"{relpath}\" -o papers --dry-run` first, then the same command
   without `--dry-run`. `-o papers` writes `papers/<Year>_<Author>_<keywords>/` here, in the Staging copy; the command
   also moves the PDF into that folder's `not_to_use/`. Never pass `--force`. Never read or print the API key.
 - Step 4 (DOI, duplicates): look the DOI up with `{CROSSREF_CLI} work <DOI>` (which also gives volume, issue,
@@ -689,9 +689,9 @@ Follow `{INGEST_SKILL}` (and AGENTS.md), with these changes because you run unat
   (both are in your Change set); nothing is moved.
 - Step 6: write `card.md`. Use only the tags of `tags.toml` and never edit AGENTS.md: when the paper needs a
   tag the list lacks, file an issue. When the Primary tag (the first tag) is genuinely doubtful, file an issue instead of asking.
-- Step 7 (records): write `records.yaml` as the skill says, unverified. Do not run `literarthur build db`: you may not, and the
+- Step 7 (records): write `records.yaml` as the skill says, unverified. Do not run `merlit build db`: you may not, and the
   launcher rebuilds `records.sql` and `records.sqlite` itself.
-- Step 8: run `literarthur build index` and `literarthur build bib`, then `literarthur check --added-since {date}`
+- Step 8: run `merlit build index` and `merlit build bib`, then `merlit check --added-since {date}`
   until it prints OK. It checks only the papers added since {date}, so a failure elsewhere in the base is not yours to fix.
 - Step 9 (the report): skip it. Say nothing but what the launcher needs: the folder you wrote and any issue filed.
 "
@@ -711,7 +711,7 @@ pub fn issue_todo(verb: &str, target: &str, base: &str, folder: &str) -> (Vec<St
             ),
         ),
         "ruling" => (
-            // the two texts only so that `literarthur build lite` may rewrite them after a corrections.yaml change
+            // the two texts only so that `merlit build lite` may rewrite them after a corrections.yaml change
             vec![
                 format!("{base}/card.md"),
                 format!("{base}/corrections.yaml"),
@@ -722,7 +722,7 @@ pub fn issue_todo(verb: &str, target: &str, base: &str, folder: &str) -> (Vec<St
             format!(
                 "The ruling is the text of the issue's `## Decision` section, in the user's own words. Carry it out \
                  by editing only the paper's `card.md`, `corrections.yaml` and `records.yaml`. Never edit a `.lite.md` \
-                 by hand: after a `corrections.yaml` change run `literarthur build lite {folder}`, which \
+                 by hand: after a `corrections.yaml` change run `merlit build lite {folder}`, which \
                  rewrites it. If the ruling needs anything else (another file, a tag added to tags.toml, a \
                  synthesis page, a folder rename), or you cannot tell what it asks, change nothing and file an issue \
                  that says why."
@@ -733,7 +733,7 @@ pub fn issue_todo(verb: &str, target: &str, base: &str, folder: &str) -> (Vec<St
             format!(
                 "Rename the folder `{base}` to `{PAPERS_DIR}/{target}`: the paper's files keep their relative \
                  paths, and `{folder}.lite.md` becomes `{target}.lite.md`, and a supplement's `{folder}.si.lite.md` \
-                 becomes `{target}.si.lite.md` (`literarthur check` wants both named after their folder). Leave the card's `key:` as it is. You have no tool to delete or move a file: \
+                 becomes `{target}.si.lite.md` (`merlit check` wants both named after their folder). Leave the card's `key:` as it is. You have no tool to delete or move a file: \
                  if you cannot finish the rename, stop and file an issue instead of leaving two folders."
             ),
         ),
@@ -770,7 +770,7 @@ fn fix_step(kind: &str, card: &str, lite: &str, folder: &str, tags: &str) -> Str
         ),
         _ => format!(
             "The paper's `corrections.yaml` is valid but its `.lite.md` does not carry the corrections. Run \
-             `literarthur build lite {folder}` (from the root of this Staging copy); it rewrites \
+             `merlit build lite {folder}` (from the root of this Staging copy); it rewrites \
              `{lite}` (and the supplement's `.si.lite.md`, when the paper has one). When it reports a difference and writes nothing, the text was edited by hand or the correction \
              no longer matches: stop and file an issue; never edit the `.lite.md` or `corrections.yaml` yourself."
         ),
@@ -810,7 +810,7 @@ pub fn fix_task(paper: &str, kinds: &BTreeMap<String, Vec<String>>, tags: &[(Str
     let listing = messages.iter().map(|m| format!("- {m}")).collect::<Vec<_>>().join("\n");
     let what = if messages.len() == 1 { "a problem" } else { "problems" };
     let body = format!(
-        "`literarthur check` reports {what} with the paper `{paper}` that can be fixed from the base itself:\n\n{listing}\n\n{steps}\n\n\
+        "`merlit check` reports {what} with the paper `{paper}` that can be fixed from the base itself:\n\n{listing}\n\n{steps}\n\n\
          Write only the allowed paths. Run `{done}` when done: it must print OK.\n"
     );
     Ok((name, allowed, vec![done], body))
@@ -823,7 +823,7 @@ pub fn check_issue(paper: Option<&str>, kind: &str, messages: &[String], note: &
     let title = format!("Check failure: {kind}{} ({})", paper.map(|p| format!(" in {p}")).unwrap_or_default(), short_hash(&parts));
     let listing = messages.iter().map(|m| format!("- {m}")).collect::<Vec<_>>().join("\n");
     let note = if note.is_empty() { String::new() } else { format!("\n\n{note}") };
-    let body = format!("`literarthur check` reports a failure ({kind}) that no agent can repair from the base alone:\n\n{listing}{note}\n\nThe user rules on it.");
+    let body = format!("`merlit check` reports a failure ({kind}) that no agent can repair from the base alone:\n\n{listing}{note}\n\nThe user rules on it.");
     (title, body)
 }
 
@@ -832,7 +832,7 @@ pub fn check_issue(paper: Option<&str>, kind: &str, messages: &[String], note: &
 pub fn unsafe_folder_issue(source: &str, reason: &str) -> (String, String) {
     let title = format!("Cannot generate a task for {source} ({})", short_hash(&[source, reason]));
     let body = format!(
-        "`literarthur tasks generate` made no task for {source}: {reason}. A task's `done` command runs through the \
+        "`merlit tasks generate` made no task for {source}: {reason}. A task's `done` command runs through the \
          shell, so it is built only for folder names of letters, digits, `_`, `.` and `-`. Rename the folder \
          (it needs a task or your own hands), then run `generate` again."
     );
@@ -911,7 +911,7 @@ pub fn records_task_name(folder: &str) -> String {
 /// The `done` commands of a records task: the file exists and parses, and the paper checks. Err:
 /// the folder name is not plain.
 pub fn records_done(folder: &str) -> Result<Vec<String>, String> {
-    Ok(vec![format!("literarthur records validate {PAPERS_DIR}/{folder}/records.yaml"), check_paper_done(folder)?])
+    Ok(vec![format!("merlit records validate {PAPERS_DIR}/{folder}/records.yaml"), check_paper_done(folder)?])
 }
 
 /// The body of a records task: `page` is the synthesis page the question comes from ("" for none).
@@ -928,8 +928,8 @@ pub fn records_body(folder: &str, key: &str, question: &str, page: &str, done: &
          only interactively, after a PDF check. When the OCR of a value looks garbled, leave that record out and file an issue \
          (`issues/README.md`).\n\
          - Write only `{PAPERS_DIR}/{folder}/records.yaml`. The launcher rebuilds `records.sql` and \
-         `records.sqlite`; do not run `literarthur build db`.\n\
-         - Run `literarthur records validate {PAPERS_DIR}/{folder}/records.yaml` and `{done}` until both are \
+         `records.sqlite`; do not run `merlit build db`.\n\
+         - Run `merlit records validate {PAPERS_DIR}/{folder}/records.yaml` and `{done}` until both are \
          clean. When the paper holds nothing for the question, write `schema_version: 2` and `records: []`.\n"
     )
 }
@@ -949,13 +949,13 @@ pub fn figures_tag_body(folder: &str, key: &str) -> String {
     format!(
         "Tag the figures of one paper, `{PAPERS_DIR}/{folder}/` (key `{key}`), which has not been screened yet. \
          Follow the step \"Tag figures\" of `{INGEST_SKILL}`:\n\n\
-         - Run `literarthur figures list {folder}`. For each image, Read `{PAPERS_DIR}/{folder}/assets/<id>` and its caption.\n\
+         - Run `merlit figures list {folder}`. For each image, Read `{PAPERS_DIR}/{folder}/assets/<id>` and its caption.\n\
          - Tag a figure with calibrated axes and data marks (line, scatter, bar); not a schematic, photo, map or diagram: \
-         `literarthur figures tag {folder} <id> --name \"Fig. 3\" --kind line|scatter|bar|other --hint gvalue|rate|beam|amount|none \
+         `merlit figures tag {folder} <id> --name \"Fig. 3\" --kind line|scatter|bar|other --hint gvalue|rate|beam|amount|none \
          [--panels a,c] [--source si]`. The hint is the record type the y axis could feed, else `none`.\n\
          - Never extract data from a figure and never edit `figures.yaml` by hand; `figures tag` validates, writes and rebuilds \
          `records.sql` and `records.sqlite`.\n\
-         - End with `literarthur figures tag {folder} --screened` (also when no figure was tagged), then run `literarthur check` \
+         - End with `merlit figures tag {folder} --screened` (also when no figure was tagged), then run `merlit check` \
          until it is clean.\n"
     )
 }
@@ -983,7 +983,7 @@ pub fn figures_digitise_body(folder: &str, key: &str, task: &str, figures: &[(St
     format!(
         "Digitise the figures of one paper, `{PAPERS_DIR}/{folder}/` (key `{key}`), that have no Digitisation yet:\n\n{list}\n\
          Follow AGENTS.md, section Records, and digiplot's `docs/mcp.md` (Agent workflow):\n\n\
-         - Run `literarthur figures prepare {folder}`: it builds the Working project `{folder}.digiplot` (it prints the absolute path), one digiplot Figure per \
+         - Run `merlit figures prepare {folder}`: it builds the Working project `{folder}.digiplot` (it prints the absolute path), one digiplot Figure per \
          tagged image (per panel) whose slug is the image id (`img-3`, `img-3-a`), its metadata pre-filled.\n\
          - Use the digiplot MCP tools (server `digiplot`, Headless mode) on that project: `open_project` (the absolute path that command printed), \
          `list_figures`, then for each figure above, passing `figure` (the slug) in every call: \
@@ -993,11 +993,11 @@ pub fn figures_digitise_body(folder: &str, key: &str, task: &str, figures: &[(St
          - Name each dataset as its record text: the species (gvalue, amount), the reaction (rate) or the particle (beam). \
          Set `x_condition`, `x_unit` and `y_unit` in `set_metadata` from the axis labels and the caption (`record_type` is \
          pre-filled from the hint; correct it when the y axis is another quantity), and a `note` with the read-off uncertainty.\n\
-         - Import each figure: `literarthur figures import {folder} <id> [--panel P] --method auto --by agent`.\n\
+         - Import each figure: `merlit figures import {folder} <id> [--panel P] --method auto --by agent`.\n\
          - Never set `verified` (a human compares the Overlay with the page later) and never edit `figures.yaml` or `records.yaml` \
          by hand. For a figure you cannot calibrate (unreadable ticks, no axes, a figure that holds no data), do not import it: file an \
-         Issue with `literarthur issue file --paper {folder} --task {task} --title \"...\" --body \"...\"`.\n\
-         - Write only the files this task allows. End with `literarthur check` until it is clean.\n"
+         Issue with `merlit issue file --paper {folder} --task {task} --title \"...\" --body \"...\"`.\n\
+         - Write only the files this task allows. End with `merlit check` until it is clean.\n"
     )
 }
 

@@ -1,4 +1,4 @@
-//! `literarthur check`: the base check (the core's `literarthur_core::check`, formerly
+//! `merlit check`: the base check (the core's `merlit_core::check`, formerly
 //! `tools/base/check.py`) on the repository on disk, with the records database at hand.
 //!
 //! Output, as check.py printed it: a `WARNING <warning>` line per warning (only without `--paper`
@@ -16,9 +16,9 @@ use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use literarthur_core::check::{self, Env, Failure, Paths, PAPERS_DIR};
-use literarthur_core::frontmatter;
-use literarthur_core::source::FileSource;
+use merlit_core::check::{self, Env, Failure, Paths, PAPERS_DIR};
+use merlit_core::frontmatter;
+use merlit_core::source::FileSource;
 
 use crate::build::db;
 use crate::source::DiskSource;
@@ -26,7 +26,7 @@ use crate::source::DiskSource;
 /// The value clap gives `--paper` written without one (check.py's own message is printed then).
 pub const NO_VALUE: &str = "\u{0}";
 
-/// The options of `literarthur check`.
+/// The options of `merlit check`.
 #[derive(Debug, Clone, Default)]
 pub struct Options {
     /// `--paper FOLDER|KEY`
@@ -113,7 +113,7 @@ pub fn json_text(papers: usize, errors: &[Failure], warnings: &[String]) -> Stri
     serde_json::json!({ "papers": papers, "errors": errors, "warnings": warnings }).to_string()
 }
 
-/// `literarthur check`: prints as check.py did and returns its exit code (0 clean, 1 errors, 2 a
+/// `merlit check`: prints as check.py did and returns its exit code (0 clean, 1 errors, 2 a
 /// bad option value).
 pub fn run(root: &Path, o: &Options, out: &mut dyn Write) -> u8 {
     if o.added_since.is_some() && o.paper.is_some() {

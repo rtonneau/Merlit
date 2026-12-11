@@ -1,7 +1,7 @@
 //! Card metadata editor: read the editable frontmatter fields of a `card.md`,
-//! validate a change the way `literarthur check` does, rewrite only the lines
+//! validate a change the way `merlit check` does, rewrite only the lines
 //! of the changed fields, then rebuild `INDEX.md` and `library.bib` with
-//! `literarthur build` (the changed bib fields win, `bib --card-wins`). On any failure
+//! `merlit build` (the changed bib fields win, `bib --card-wins`). On any failure
 //! the card, INDEX.md and library.bib are put back. Nothing is committed.
 
 use std::collections::BTreeMap;
@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde_json::Value as Json;
 
-use literarthur_core::frontmatter::{self, Value};
+use merlit_core::frontmatter::{self, Value};
 
 /// check.py `REQUIRED`, without `key` (read-only here). A card has no `topic:`: its first tag is the
 /// Primary tag (ADR 0007).
@@ -22,7 +22,7 @@ pub const FIELDS: [&str; 13] = [
     "pages", "publisher", "url",
 ];
 const LISTS: [&str; 2] = ["authors", "tags"];
-/// Card field -> library.bib field, for the fields `literarthur build bib --card-wins` takes.
+/// Card field -> library.bib field, for the fields `merlit build bib --card-wins` takes.
 const BIB: [(&str, &str); 10] = [
     ("title", "title"),
     ("authors", "author"),
@@ -78,7 +78,7 @@ fn card_path(root: &Path, folder: &str) -> Option<PathBuf> {
 
 /// Allowed tag names, in the order of `tags.toml`.
 pub fn allowed_tags(root: &Path) -> Vec<String> {
-    literarthur_core::tags::load(&crate::source::DiskSource::new(root)).into_iter().map(|(name, _)| name).collect()
+    merlit_core::tags::load(&crate::source::DiskSource::new(root)).into_iter().map(|(name, _)| name).collect()
 }
 
 fn as_json(v: Option<&Value>, list: bool) -> Json {
@@ -156,7 +156,7 @@ fn is_empty(v: &Value) -> bool {
     }
 }
 
-/// Problems with one field's new value, as `literarthur check` would report them.
+/// Problems with one field's new value, as `merlit check` would report them.
 fn check_field(name: &str, v: &Value, tags_ok: &[String]) -> Option<String> {
     if is_empty(v) {
         return REQUIRED.contains(&name).then(|| "required".to_string());
@@ -308,20 +308,20 @@ fn key_warning(key: &str, fm: &frontmatter::Frontmatter) -> Option<String> {
     (!problems.is_empty()).then(|| format!("The key {key} no longer matches the card: {}. The key was not changed.", problems.join("; ")))
 }
 
-/// The `db` step: the code of `literarthur build db` (`literarthur_cli::build::db::run`), which
+/// The `db` step: the code of `merlit build db` (`merlit_cli::build::db::run`), which
 /// prints what it did to the writer and returns the command's exit code.
 pub type DbStep = fn(&Path, &mut dyn std::io::Write) -> u8;
 
-/// A `literarthur build` step given its arguments after `build` (`index`, `bib [--card-wins KEY
-/// FIELDS]`): `literarthur_cli::build::run_step`, which prints what it did (its errors too) to the
+/// A `merlit build` step given its arguments after `build` (`index`, `bib [--card-wins KEY
+/// FIELDS]`): `merlit_cli::build::run_step`, which prints what it did (its errors too) to the
 /// writer and returns the command's exit code.
 pub type StepFn = fn(&Path, &[String], &mut dyn std::io::Write) -> u8;
 
-/// How the rebuild is run: every step is `literarthur build <step>`, run in-process.
+/// How the rebuild is run: every step is `merlit build <step>`, run in-process.
 pub struct Builder {
-    /// `literarthur_cli::build::run_step`; a test may put a stand-in here.
+    /// `merlit_cli::build::run_step`; a test may put a stand-in here.
     pub build: StepFn,
-    /// `literarthur_cli::build::db::run`; a test may put a stand-in here.
+    /// `merlit_cli::build::db::run`; a test may put a stand-in here.
     pub db: DbStep,
 }
 
@@ -332,16 +332,16 @@ impl Default for Builder {
 }
 
 impl Builder {
-    /// A builder running the steps of `literarthur build` in-process.
+    /// A builder running the steps of `merlit build` in-process.
     pub fn new() -> Self {
-        Self { build: literarthur_cli::build::run_step, db: literarthur_cli::build::db::run }
+        Self { build: merlit_cli::build::run_step, db: merlit_cli::build::db::run }
     }
 
     fn run(&self, root: &Path, args: &[String]) -> Result<(), String> {
         if args == ["db"] {
-            return in_process("literarthur build db", root, |root, out| (self.db)(root, out));
+            return in_process("merlit build db", root, |root, out| (self.db)(root, out));
         }
-        in_process(&format!("literarthur build {}", args.join(" ")), root, |root, out| (self.build)(root, args, out))
+        in_process(&format!("merlit build {}", args.join(" ")), root, |root, out| (self.build)(root, args, out))
     }
 }
 
@@ -371,7 +371,7 @@ fn in_process(what: &str, root: &Path, step: impl FnOnce(&Path, &mut Vec<u8>) ->
 #[cfg(test)]
 static STUBS: std::sync::Mutex<Vec<(PathBuf, StepFn)>> = std::sync::Mutex::new(Vec::new());
 
-/// Make the server's builder for `root` run `step` instead of `literarthur build` (tests only).
+/// Make the server's builder for `root` run `step` instead of `merlit build` (tests only).
 #[cfg(test)]
 pub fn stub_build(root: &Path, step: StepFn) {
     let mut stubs = STUBS.lock().unwrap_or_else(|e| e.into_inner());
@@ -391,7 +391,7 @@ pub fn builder_for(root: &Path) -> Builder {
     builder
 }
 
-/// Write `files`, then run `literarthur build index` and `literarthur build <bib_args>`, then `literarthur build db`
+/// Write `files`, then run `merlit build index` and `merlit build <bib_args>`, then `merlit build db`
 /// when `with_db` (the authors tables of records.sql and records.sqlite read the cards and library.bib).
 /// On any failure every file in `files`, INDEX.md, library.bib, records.sql and records.sqlite are
 /// put back (a file that did not exist is removed).
@@ -410,7 +410,7 @@ pub fn write_and_rebuild(
     write_and_run(root, builder, files, &steps)
 }
 
-/// Write `files`, then run each of `steps` in order: `literarthur build <step...>`, in-process.
+/// Write `files`, then run each of `steps` in order: `merlit build <step...>`, in-process.
 /// On any failure every
 /// file in `files`, INDEX.md, library.bib, records.sql and records.sqlite are put back (a file that
 /// did not exist is removed). Nothing is committed. The Err text says so.
@@ -539,7 +539,7 @@ mod tests {
 
     #[test]
     fn a_panicking_db_step_is_an_error_and_puts_the_files_back() {
-        let root = std::env::temp_dir().join(format!("literarthur-cardmeta-panic-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("merlit-cardmeta-panic-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("records.sql"), "before").unwrap();
@@ -547,7 +547,7 @@ mod tests {
         let builder = Builder { db: panicking_db, ..Builder::new() };
         let files = [(root.join("card.md"), b"new".to_vec()), (root.join("added.md"), b"x".to_vec())];
         let err = write_and_run(&root, &builder, &files, &[vec!["db".into()]]).unwrap_err();
-        assert!(err.contains("literarthur build db failed: internal error (boom). half way"), "{err}");
+        assert!(err.contains("merlit build db failed: internal error (boom). half way"), "{err}");
         assert!(err.ends_with("were put back."), "{err}");
         assert_eq!(fs::read_to_string(root.join("records.sql")).unwrap(), "before");
         assert_eq!(fs::read_to_string(root.join("card.md")).unwrap(), "old");
@@ -619,7 +619,7 @@ mod tests {
 
     #[test]
     fn reads_allowed_tags_from_tags_toml() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("tests/fixture");
         let tags = allowed_tags(&root);
         assert!(tags.contains(&"flash".to_string()) && tags.contains(&"thesis".to_string()));
         assert!(!tags.iter().any(|t| t.contains('.')));

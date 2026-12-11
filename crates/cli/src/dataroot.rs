@@ -1,32 +1,32 @@
 //! Where the base is (the Data root), where the machine keeps its own state (the state dir), and
 //! the User config that names the Data root (ADR 0016).
 //!
-//! The Data root comes from `--data <path>`, else the environment variable `LITERARTHUR_DATA`,
+//! The Data root comes from `--data <path>`, else the environment variable `MERLIT_DATA`,
 //! else `data_root` in the User config, `<config dir>/config.toml`. The config dir is
-//! `LITERARTHUR_CONFIG_DIR`, else `%APPDATA%\literarthur`, else the XDG config dir. Nothing walks
+//! `MERLIT_CONFIG_DIR`, else `%APPDATA%\merlit`, else the XDG config dir. Nothing walks
 //! up from the working directory: a tool with none of the three stops with an error that names
 //! them.
 //!
 //! Per-machine state (the Vector cache, the Crossref cache, the digiplot Working projects, Ingest
 //! run status, the Selection, the Upload record, batch scratch, the Dashboard's logs) is not data:
-//! it lives under the state dir, `LITERARTHUR_STATE_DIR`, else `%LOCALAPPDATA%\literarthur`, else
+//! it lives under the state dir, `MERLIT_STATE_DIR`, else `%LOCALAPPDATA%\merlit`, else
 //! the XDG state dir. [`state_path`] is the one function that names a state path; it keeps one
 //! sub-folder per Data root, so a test or a fixture base never shares state with the real one.
 
 use std::path::{Path, PathBuf};
 
-pub const DATA_ENV: &str = "LITERARTHUR_DATA";
-pub const CONFIG_DIR_ENV: &str = "LITERARTHUR_CONFIG_DIR";
-pub const STATE_DIR_ENV: &str = "LITERARTHUR_STATE_DIR";
+pub const DATA_ENV: &str = "MERLIT_DATA";
+pub const CONFIG_DIR_ENV: &str = "MERLIT_CONFIG_DIR";
+pub const STATE_DIR_ENV: &str = "MERLIT_STATE_DIR";
 /// Set for the agents and `done` commands of a Batch: the Data root its Staging copy was made from.
-pub const SOURCE_DATA_ENV: &str = "LITERARTHUR_SOURCE_DATA";
+pub const SOURCE_DATA_ENV: &str = "MERLIT_SOURCE_DATA";
 pub const CONFIG_FILE: &str = "config.toml";
-const APP_DIR: &str = "literarthur";
+const APP_DIR: &str = "merlit";
 
 /// The error of a tool that finds no Data root.
 pub fn missing_hint() -> String {
     format!(
-        "no Data root: give --data <path>, set {DATA_ENV}, or run `literarthur settings set-data <path>` \
+        "no Data root: give --data <path>, set {DATA_ENV}, or run `merlit settings set-data <path>` \
          (it writes data_root in the User config)"
     )
 }
@@ -37,7 +37,7 @@ fn var(name: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// `<dir>/literarthur` of the first set variable of `names`, else `$HOME/<fallback>/literarthur`.
+/// `<dir>/merlit` of the first set variable of `names`, else `$HOME/<fallback>/merlit`.
 fn base_dir(names: &[&str], fallback: &str) -> Result<PathBuf, String> {
     let dir = names
         .iter()
@@ -87,7 +87,7 @@ pub fn config_data_root() -> Result<Option<PathBuf>, String> {
         .map(PathBuf::from))
 }
 
-/// The Data root, as an absolute path: `flag` (`--data`), else `LITERARTHUR_DATA`, else the User config.
+/// The Data root, as an absolute path: `flag` (`--data`), else `MERLIT_DATA`, else the User config.
 pub fn resolve(flag: Option<&Path>) -> Result<PathBuf, String> {
     let found = match flag.filter(|p| !p.as_os_str().is_empty()) {
         Some(p) => p.to_path_buf(),
@@ -138,7 +138,7 @@ pub fn state_dir() -> Result<PathBuf, String> {
 }
 
 /// Give a child process (which may change directory) this process's absolute Data root variable
-/// and state dir, so a relative `LITERARTHUR_STATE_DIR` means the same folder to it.
+/// and state dir, so a relative `MERLIT_STATE_DIR` means the same folder to it.
 pub fn pin_data_and_state(cmd: &mut std::process::Command, root: &Path) {
     cmd.env(
         DATA_ENV,
@@ -149,7 +149,7 @@ pub fn pin_data_and_state(cmd: &mut std::process::Command, root: &Path) {
     }
 }
 
-/// The Data root a Batch's Staging copy was made from (`LITERARTHUR_SOURCE_DATA`), where the PDFs
+/// The Data root a Batch's Staging copy was made from (`MERLIT_SOURCE_DATA`), where the PDFs
 /// and `ocr.json` files the copy leaves out are read; None outside a Batch.
 pub fn source_data() -> Option<PathBuf> {
     var(SOURCE_DATA_ENV)
@@ -222,7 +222,7 @@ mod tests {
     // config dir is set here, the only test that reads it.
     #[test]
     fn data_root_resolution_order_and_state_paths() {
-        let tmp = std::env::temp_dir().join(format!("literarthur-dataroot-{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("merlit-dataroot-{}", std::process::id()));
         let cfg = tmp.join("cfg");
         std::env::set_var(CONFIG_DIR_ENV, &cfg);
         std::env::remove_var(DATA_ENV);

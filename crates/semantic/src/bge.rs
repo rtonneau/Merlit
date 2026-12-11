@@ -199,7 +199,7 @@ mod tests {
 
     #[test]
     fn absent_model_and_no_network_names_the_model_and_the_cache() {
-        let dir = std::env::temp_dir().join(format!("literarthur-bge-empty-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("merlit-bge-empty-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         // Port 1 of the loopback: nothing listens, the connection is refused at once.

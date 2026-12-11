@@ -32,10 +32,10 @@
 //!
 //! The test is `#[ignore]`: it needs the model in the HF cache (downloaded on first use, about 130 MB)
 //! and is slow in a debug build. Run it with
-//! `cargo test -p literarthur-semantic --release -- --ignored bge`.
+//! `cargo test -p merlit-semantic --release -- --ignored bge`.
 
-use literarthur_semantic::bge::{DIMENSIONS, MODEL_ID, QUERY_PREFIX, REVISION};
-use literarthur_semantic::{Bge, Embedder};
+use merlit_semantic::bge::{DIMENSIONS, MODEL_ID, QUERY_PREFIX, REVISION};
+use merlit_semantic::{Bge, Embedder};
 
 fn cosine(a: &[f32], b: &[f32]) -> f64 {
     let dot: f64 = a.iter().zip(b).map(|(x, y)| f64::from(*x) * f64::from(*y)).sum();

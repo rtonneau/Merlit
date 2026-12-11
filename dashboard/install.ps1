@@ -1,13 +1,13 @@
 <#
 .SYNOPSIS
-  Install or update the LiterArthur dashboard: build the front end, then the release binary.
+  Install or update the Merlit dashboard: build the front end, then the release binary.
 
 .DESCRIPTION
   1. (optional, -Pull) git pull --ff-only in the repository.
   2. npm install + npm run build in dashboard/web (writes web/dist).
-  3. cargo build --release (embeds web/dist in target/release/literarthur-dashboard.exe).
-  4. cargo install --path crates/cli (the `literarthur` command, on PATH via ~/.cargo/bin).
-  5. (optional, -Run) start the built binary (the Data root comes from LITERARTHUR_DATA or the User config).
+  3. cargo build --release (embeds web/dist in target/release/merlit-dashboard.exe).
+  4. cargo install --path crates/cli (the `merlit` command, on PATH via ~/.cargo/bin).
+  5. (optional, -Run) start the built binary (the Data root comes from MERLIT_DATA or the User config).
 
   Start batches from the built binary, not `cargo run` (see README, Task stack).
 
@@ -27,7 +27,7 @@ $ErrorActionPreference = 'Stop'
 $dashboard = $PSScriptRoot
 $repo = Split-Path $dashboard -Parent
 $web = Join-Path $dashboard 'web'
-$exe = Join-Path $repo 'target/release/literarthur-dashboard.exe'
+$exe = Join-Path $repo 'target/release/merlit-dashboard.exe'
 
 function Invoke-Step([string]$Label, [scriptblock]$Body) {
     Write-Host "==> $Label" -ForegroundColor Cyan
@@ -51,9 +51,9 @@ try {
         Invoke-Step 'npm run build' { npm run build }
     } finally { Pop-Location }
 
-    Invoke-Step 'cargo build --release' { cargo build --release -p literarthur-dashboard }
+    Invoke-Step 'cargo build --release' { cargo build --release -p merlit-dashboard }
 
-    Invoke-Step 'cargo install literarthur' { cargo install --path crates/cli --locked --force }
+    Invoke-Step 'cargo install merlit' { cargo install --path crates/cli --locked --force }
 
     Write-Host "Built: $exe" -ForegroundColor Green
 

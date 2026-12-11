@@ -1,6 +1,6 @@
-//! Tests of `literarthur mcp`, the Dashboard link's MCP bridge (formerly tests/test_dashboard_mcp.py).
+//! Tests of `merlit mcp`, the Dashboard link's MCP bridge (formerly tests/test_dashboard_mcp.py).
 //!
-//! The bridge runs as a subprocess (`CARGO_BIN_EXE_literarthur mcp`) driven over stdio, against a fake
+//! The bridge runs as a subprocess (`CARGO_BIN_EXE_merlit mcp`) driven over stdio, against a fake
 //! Dashboard server (a `TcpListener` on a free loopback port). The smoke test against a real Dashboard
 //! server is `dashboard/tests/mcp_smoke.rs` (it needs that package's binary). No test reaches the
 //! user's Dashboard on port 7878, the network, a viewer, a Batch or an Ingest run.
@@ -40,11 +40,11 @@ use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use literarthur_cli::mcp::http::{parse_url, Client};
-use literarthur_cli::mcp::render::char_len;
-use literarthur_cli::mcp::tools::{AT_ONCE, CLICK, DATA_NOTE, READ, SCREEN};
-use literarthur_cli::mcp::{self, Bridge, Fail, Server};
-use literarthur_cli::pyjson::Value as V;
+use merlit_cli::mcp::http::{parse_url, Client};
+use merlit_cli::mcp::render::char_len;
+use merlit_cli::mcp::tools::{AT_ONCE, CLICK, DATA_NOTE, READ, SCREEN};
+use merlit_cli::mcp::{self, Bridge, Fail, Server};
+use merlit_cli::pyjson::Value as V;
 
 const FOLDER: &str = "2099_Testauthor_synthetic_paper";
 const KEY: &str = "Testauthor_2099";
@@ -373,16 +373,16 @@ impl Proc {
         Proc::start_in(url, extra_env, None)
     }
 
-    /// `literarthur [--root <root>] mcp`.
+    /// `merlit [--root <root>] mcp`.
     fn start_in(url: Option<&std::ffi::OsStr>, extra_env: &[(&str, &str)], root: Option<&std::path::Path>) -> Proc {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_literarthur"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_merlit"));
         if let Some(root) = root {
             cmd.arg("--root").arg(root);
         }
         cmd.arg("mcp").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         cmd.current_dir(std::env::temp_dir());
         // never the user's real Data root from the shell
-        cmd.env_remove("LITERARTHUR_DATA");
+        cmd.env_remove("MERLIT_DATA");
         for k in ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"] {
             cmd.env_remove(k);
         }
@@ -761,7 +761,7 @@ fn every_tool_calls_its_route_with_the_agent_header_and_nothing_forbidden() {
         assert_eq!((last.method.as_str(), last.path.as_str()), (method, path.as_str()), "{name} {}", last.raw);
     }
     for req in f.requests() {
-        assert_eq!(req.headers.get("x-literarthur-agent").map(String::as_str), Some("1"), "{}", req.raw);
+        assert_eq!(req.headers.get("x-merlit-agent").map(String::as_str), Some("1"), "{}", req.raw);
         assert_eq!(req.headers.get("host"), Some(&format!("127.0.0.1:{}", f.port)));
         assert!(["GET", "POST", "PUT"].contains(&req.method.as_str()), "{}", req.raw);
         assert!(!FORBIDDEN_PREFIXES.iter().any(|p| req.path.starts_with(p)), "{}", req.raw);
@@ -1532,7 +1532,7 @@ struct Base {
 
 impl Base {
     fn new(name: &str) -> Base {
-        let dir = std::env::temp_dir().join(format!("literarthur-mcp-semantic-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("merlit-mcp-semantic-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let root = dir.join("base");
         copy_dir(&repo().join("tests").join("fixture"), &root);
@@ -1549,7 +1549,7 @@ impl Base {
     /// The bridge on this base, with the fake embedder and a Dashboard URL that nobody listens on.
     fn bridge(&self) -> Proc {
         let url = format!("http://127.0.0.1:{}", free_port());
-        let mut b = Proc::start_in(Some(url.as_ref()), &[("LITERARTHUR_SEMANTIC_FAKE", "1")], Some(&self.root));
+        let mut b = Proc::start_in(Some(url.as_ref()), &[("MERLIT_SEMANTIC_FAKE", "1")], Some(&self.root));
         b.init("2025-06-18");
         b
     }
@@ -1569,7 +1569,7 @@ fn keys_of(result: &V) -> Vec<String> {
 fn the_semantic_tools_work_with_the_dashboard_down_and_make_no_request_to_it() {
     let f = fake();
     let base = Base::new("down");
-    let mut b = Proc::start_in(Some(f.url.as_ref()), &[("LITERARTHUR_SEMANTIC_FAKE", "1")], Some(&base.root));
+    let mut b = Proc::start_in(Some(f.url.as_ref()), &[("MERLIT_SEMANTIC_FAKE", "1")], Some(&base.root));
     b.init("2025-06-18");
     let mut down = base.bridge(); // its Dashboard is not there at all
     for p in [&mut b, &mut down] {
@@ -1598,7 +1598,7 @@ fn the_semantic_tools_work_with_the_dashboard_down_and_make_no_request_to_it() {
         assert_eq!(keys, vec![OTHER.to_string()], "the paper itself is left out");
     }
     assert_eq!(f.count(), 0, "the semantic tools must not call the Dashboard: {:?}", f.requests());
-    assert!(literarthur_cli::semantic::cache_path(&base.root).is_file(), "the cache is built under the root");
+    assert!(merlit_cli::semantic::cache_path(&base.root).is_file(), "the cache is built under the root");
 }
 
 #[test]
@@ -1629,17 +1629,17 @@ fn semantic_failures_are_tool_errors_that_say_what_to_do() {
     for n in 0..30 {
         add_paper(&base.root, &format!("2090_Filler{n}_x"), &format!("Filler{n}_2090"), "Filler", "Filler text.");
     }
-    let _ = std::fs::remove_dir_all(literarthur_cli::semantic::cache_path(&base.root).parent().unwrap());
+    let _ = std::fs::remove_dir_all(merlit_cli::semantic::cache_path(&base.root).parent().unwrap());
     let mut b = base.bridge();
     let r = b.call("search_hybrid", js(serde_json::json!({"query": "filler"})));
-    assert!(is_error(&r) && text(&r).contains("literarthur embed"), "{}", text(&r));
+    assert!(is_error(&r) && text(&r).contains("merlit embed"), "{}", text(&r));
     assert!(b.alive());
-    // after `literarthur embed` has built it, the same call runs
-    let embed = Command::new(env!("CARGO_BIN_EXE_literarthur"))
+    // after `merlit embed` has built it, the same call runs
+    let embed = Command::new(env!("CARGO_BIN_EXE_merlit"))
         .arg("--root")
         .arg(&base.root)
         .arg("embed")
-        .env("LITERARTHUR_SEMANTIC_FAKE", "1")
+        .env("MERLIT_SEMANTIC_FAKE", "1")
         .output()
         .unwrap();
     assert!(embed.status.success(), "{}", String::from_utf8_lossy(&embed.stderr));
@@ -1649,10 +1649,10 @@ fn semantic_failures_are_tool_errors_that_say_what_to_do() {
 
 #[test]
 fn with_no_data_root_the_bridge_starts_and_the_semantic_tools_say_so() {
-    let cfg = std::env::temp_dir().join(format!("literarthur-mcp-noconfig-{}", std::process::id()));
+    let cfg = std::env::temp_dir().join(format!("merlit-mcp-noconfig-{}", std::process::id()));
     let url = format!("http://127.0.0.1:{}", free_port());
     let cfg_s = cfg.to_string_lossy().into_owned();
-    let mut b = Proc::start_in(Some(url.as_ref()), &[("LITERARTHUR_SEMANTIC_FAKE", "1"), ("LITERARTHUR_CONFIG_DIR", cfg_s.as_str())], None);
+    let mut b = Proc::start_in(Some(url.as_ref()), &[("MERLIT_SEMANTIC_FAKE", "1"), ("MERLIT_CONFIG_DIR", cfg_s.as_str())], None);
     b.init("2025-06-18");
     let r = b.call("search_semantic", j(r#"{"query": "x"}"#));
     assert!(is_error(&r) && text(&r).contains("--data") && text(&r).contains("settings set-data"), "{}", text(&r));
@@ -1661,10 +1661,10 @@ fn with_no_data_root_the_bridge_starts_and_the_semantic_tools_say_so() {
 
 #[test]
 fn a_root_without_papers_is_refused_by_the_semantic_tools() {
-    let dir = std::env::temp_dir().join(format!("literarthur-mcp-semantic-noroot-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("merlit-mcp-semantic-noroot-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let url = format!("http://127.0.0.1:{}", free_port());
-    let mut b = Proc::start_in(Some(url.as_ref()), &[("LITERARTHUR_SEMANTIC_FAKE", "1")], Some(&dir));
+    let mut b = Proc::start_in(Some(url.as_ref()), &[("MERLIT_SEMANTIC_FAKE", "1")], Some(&dir));
     b.init("2025-06-18");
     let r = b.call("search_semantic", j(r#"{"query": "x"}"#));
     assert!(is_error(&r) && text(&r).contains("papers/") && text(&r).contains("--data"), "{}", text(&r));

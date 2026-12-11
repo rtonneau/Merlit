@@ -1,4 +1,4 @@
-//! `literarthur digitise` and the digitised-records part of `literarthur check` on temp copies of
+//! `merlit digitise` and the digitised-records part of `merlit check` on temp copies of
 //! tests/fixture, ported from tests/test_digitise.py (the reader and checker cases are unit tests of
 //! the core, crates/core/src/digitise.rs).
 
@@ -32,7 +32,7 @@ struct Base {
 
 impl Base {
     fn new(name: &str) -> Base {
-        let root = std::env::temp_dir().join(format!("literarthur-digitise-{name}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("merlit-digitise-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         copy_dir(&repo().join("tests").join("fixture"), &root);
         Base { root }
@@ -51,13 +51,13 @@ impl Base {
     }
 
     fn digitise(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_literarthur")).arg("--root").arg(&self.root).arg("digitise").args(args).output().unwrap()
+        Command::new(env!("CARGO_BIN_EXE_merlit")).arg("--root").arg(&self.root).arg("digitise").args(args).output().unwrap()
     }
 
-    /// `literarthur check --json --paper FOLDER`: its exit code and the messages of its records errors
+    /// `merlit check --json --paper FOLDER`: its exit code and the messages of its records errors
     /// (formerly `digitise-check`).
     fn check(&self) -> (i32, Vec<String>) {
-        let o = Command::new(env!("CARGO_BIN_EXE_literarthur")).arg("--root").arg(&self.root).args(["check", "--json", "--paper", FOLDER]).output().unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_merlit")).arg("--root").arg(&self.root).args(["check", "--json", "--paper", FOLDER]).output().unwrap();
         let found: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap_or_else(|_| panic!("{}", text(&o.stdout)));
         let errors = found["errors"].as_array().unwrap();
         assert!(errors.iter().all(|e| e["kind"] == "records"), "{errors:?}");
@@ -114,7 +114,7 @@ fn import_appends_canonical_unverified_records() {
     assert!(o.status.success(), "{}", text(&o.stderr));
     assert!(text(&o.stdout).starts_with("added 4 record(s), skipped 0 already present; none is verified"), "{}", text(&o.stdout));
     let text = base.records();
-    let (doc, errors) = literarthur_core::records::parse(&text);
+    let (doc, errors) = merlit_core::records::parse(&text);
     assert!(errors.is_empty(), "{errors:?}");
     let ids: Vec<&str> = doc.records().iter().filter_map(|r| r.id()).collect();
     assert_eq!(ids, (1..=4).map(|n| format!("{KEY}#gvalue-{n}")).collect::<Vec<_>>());
@@ -127,7 +127,7 @@ fn import_appends_canonical_unverified_records() {
     assert_eq!(std::fs::read(base.paper().join("digitised").join("fig-1.json")).unwrap(), std::fs::read(wpd()).unwrap());
     // canonical: the writer gives the same text back
     let plain = doc.plain();
-    assert_eq!(literarthur_core::records::dump(&plain).unwrap(), text);
+    assert_eq!(merlit_core::records::dump(&plain).unwrap(), text);
     assert_eq!(base.check(), (0, vec![]));
 }
 
@@ -338,5 +338,5 @@ fn schema_1_records_are_refused_with_the_migrate_hint() {
     base.write(&format!("papers/{FOLDER}/records.yaml"), "schema_version: 1\nrecords: []\n");
     let o = run(&base, &gvalue(&wpd(), &[]));
     assert_eq!(o.status.code(), Some(1));
-    assert!(text(&o.stderr).contains("records.yaml is schema 1: run `literarthur build migrate` first"), "{}", text(&o.stderr));
+    assert!(text(&o.stderr).contains("records.yaml is schema 1: run `merlit build migrate` first"), "{}", text(&o.stderr));
 }

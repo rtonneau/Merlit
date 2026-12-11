@@ -1,9 +1,9 @@
-//! `literarthur build lite` and the corrections part of `literarthur check` on temp copies of
+//! `merlit build lite` and the corrections part of `merlit check` on temp copies of
 //! tests/fixture, ported from the rebuild, command and corrections-check cases of tests/test_lite.py
 //! and tests/test_corrections.py (build.py `lite` and check.py are gone). A Python
 //! `rebuild_lite(root, FOLDER, ...)` call is [`rebuild`] here (the library function the command runs
 //! per text), `build.main(["lite", ...])` is the command, and the corrections part of
-//! `check.check(root)` is the core's `correction_errors` (what `literarthur check` runs per paper).
+//! `check.check(root)` is the core's `correction_errors` (what `merlit check` runs per paper).
 //!
 //! Python test (at the ticket base) → Rust test here:
 //! - test_lite.py test_fixture_lite_equals_a_rebuild_from_its_ocr_json → `fixture_lite_equals_a_rebuild_from_its_ocr_json`
@@ -56,13 +56,13 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use literarthur_cli::build::lite;
-use literarthur_cli::check::{paths_of, resolved_root};
-use literarthur_cli::source::DiskSource;
-use literarthur_core::check::{correction_errors, KIND_CORRECTION, KIND_CORRECTION_STALE};
-use literarthur_core::corrections;
-use literarthur_core::lite::Status;
-use literarthur_core::mdtrim::strip_markers;
+use merlit_cli::build::lite;
+use merlit_cli::check::{paths_of, resolved_root};
+use merlit_cli::source::DiskSource;
+use merlit_core::check::{correction_errors, KIND_CORRECTION, KIND_CORRECTION_STALE};
+use merlit_core::corrections;
+use merlit_core::lite::Status;
+use merlit_core::mdtrim::strip_markers;
 
 const FOLDER: &str = "2099_Testauthor_synthetic_paper";
 const CORRECTED: &str = "<!-- page 1 -->\n\n# Synthetic paper\n\n<!-- page 2 -->\n\nBody text of the synthetic fixture paper.\n";
@@ -103,7 +103,7 @@ fn copy_dir(from: &Path, to: &Path) {
 
 /// A temp copy of the fixture base .
 fn base(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("literarthur-lite-{name}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("merlit-lite-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     copy_dir(&fixture(), &dir.join("base"));
     dir.join("base")
@@ -157,7 +157,7 @@ fn rebuild_si(root: &Path) -> Status {
 /// build.py `corrected_lite(root, FOLDER, si=si)`: the states of the corrections applied to the raw
 /// rebuild (states[0] the raw text, the last one the result).
 fn corrected(root: &Path, si: bool) -> Vec<String> {
-    let ocr = paper(root).join("assets").join(literarthur_core::lite::ocr_name(si));
+    let ocr = paper(root).join("assets").join(merlit_core::lite::ocr_name(si));
     let (raw, _) = lite::raw_lite(&ocr, si).unwrap();
     let all = lite::load_corrections(root, FOLDER).unwrap().unwrap();
     let (states, problems) = corrections::apply(&raw, &corrections::of_source(&all, si));
@@ -165,7 +165,7 @@ fn corrected(root: &Path, si: bool) -> Vec<String> {
     states
 }
 
-/// The corrections errors of the paper as `literarthur check` reports them: (kind, message).
+/// The corrections errors of the paper as `merlit check` reports them: (kind, message).
 fn check(root: &Path) -> Vec<(&'static str, String)> {
     let root = resolved_root(root);
     correction_errors(&DiskSource::new(&root), &paths_of(&root), FOLDER).into_iter().map(|f| (f.kind, f.message)).collect()
@@ -176,10 +176,10 @@ fn messages(root: &Path) -> Vec<String> {
 }
 
 fn run(root: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_literarthur")).env("COMPUTERNAME", MACHINE).arg("--root").arg(root).args(args).output().unwrap()
+    Command::new(env!("CARGO_BIN_EXE_merlit")).env("COMPUTERNAME", MACHINE).arg("--root").arg(root).args(args).output().unwrap()
 }
 
-/// The exit code and the standard output of `literarthur --root <root> build lite <args>`.
+/// The exit code and the standard output of `merlit --root <root> build lite <args>`.
 fn lite_command(root: &Path, args: &[&str]) -> (i32, String) {
     let out = run(root, &[&["build", "lite"], args].concat());
     assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -434,7 +434,7 @@ fn check_fails_when_the_lite_text_lacks_the_corrections() {
     write(&lite_path(&root), &raw());
     let found = check(&root);
     assert!(
-        found.iter().any(|(k, e)| *k == KIND_CORRECTION_STALE && e.contains("differs from a rebuild") && e.contains(&format!("`literarthur build lite {FOLDER}`"))),
+        found.iter().any(|(k, e)| *k == KIND_CORRECTION_STALE && e.contains("differs from a rebuild") && e.contains(&format!("`merlit build lite {FOLDER}`"))),
         "{found:?}"
     );
 }
@@ -648,7 +648,7 @@ fn the_si_heuristic_runs_without_ocr_si_json() {
 fn a_folder_path_names_the_root_and_the_arguments_are_checked() {
     let root = base("args");
     write(&lite_path(&root), &strip_markers(CORRECTED));
-    let out = Command::new(env!("CARGO_BIN_EXE_literarthur"))
+    let out = Command::new(env!("CARGO_BIN_EXE_merlit"))
         .env("COMPUTERNAME", MACHINE)
         .current_dir(std::env::temp_dir())
         .args(["build", "lite"])
@@ -664,7 +664,7 @@ fn a_folder_path_names_the_root_and_the_arguments_are_checked() {
     }
 }
 
-/// `literarthur check --json` gives each finding with its paper and kind (exit 1), and no error on
+/// `merlit check --json` gives each finding with its paper and kind (exit 1), and no error on
 /// the fixture (exit 0); formerly `corrections-check`'s JSON list of [kind, message].
 #[test]
 fn check_json_gives_the_kind_and_message_of_a_correction_finding() {
@@ -681,7 +681,7 @@ fn check_json_gives_the_kind_and_message_of_a_correction_finding() {
         got["errors"],
         serde_json::json!([{
             "message": format!(
-                "{}: differs from a rebuild with corrections.yaml; run `literarthur build lite {FOLDER}` (add --force when it reports a difference, e.g. after retracting a correction)",
+                "{}: differs from a rebuild with corrections.yaml; run `merlit build lite {FOLDER}` (add --force when it reports a difference, e.g. after retracting a correction)",
                 lite.display()
             ),
             "paper": FOLDER,
@@ -702,12 +702,12 @@ fn staging_copy(root: &Path) -> PathBuf {
     copy
 }
 
-/// `literarthur --root <root> <args>` with `LITERARTHUR_SOURCE_DATA` set to `source`, or unset.
+/// `merlit --root <root> <args>` with `MERLIT_SOURCE_DATA` set to `source`, or unset.
 fn run_from(root: &Path, source: Option<&Path>, args: &[&str]) -> Output {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_literarthur"));
-    cmd.env("COMPUTERNAME", MACHINE).env_remove("LITERARTHUR_SOURCE_DATA").arg("--root").arg(root).args(args);
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_merlit"));
+    cmd.env("COMPUTERNAME", MACHINE).env_remove("MERLIT_SOURCE_DATA").arg("--root").arg(root).args(args);
     if let Some(s) = source {
-        cmd.env("LITERARTHUR_SOURCE_DATA", s);
+        cmd.env("MERLIT_SOURCE_DATA", s);
     }
     cmd.output().unwrap()
 }

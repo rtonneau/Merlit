@@ -10,9 +10,9 @@ Checks a draft's `[@Key]` citations against the papers they cite, proposes citat
 for unsupported sentences, verifies the records the draft uses against the PDF, and
 drafts related-work text from the base. Citation forms, record schema, issues and
 note names are defined in `AGENTS.md`, `synthesis/README.md` and `issues/README.md`;
-follow them exactly. Commands find the Data root from `--data <path>`, else `LITERARTHUR_DATA`, else the User
-config, never from the working directory: run `literarthur settings` first and confirm that the Data
-root it prints is this folder; otherwise pass `--data <this folder>` to every command or set `LITERARTHUR_DATA`.
+follow them exactly. Commands find the Data root from `--data <path>`, else `MERLIT_DATA`, else the User
+config, never from the working directory: run `merlit settings` first and confirm that the Data
+root it prints is this folder; otherwise pass `--data <this folder>` to every command or set `MERLIT_DATA`.
 
 **Target** is the argument (Claude: `$ARGUMENTS`): one Markdown path, inside or
 outside the Data root. No argument → ask for it. A missing file → stop.
@@ -23,13 +23,13 @@ its prose, accept a proposal, or convert units.
 ## 1. Resolve the citations
 
 ```
-literarthur review resolve <draft.md> > <temp folder>/review-resolve.json
+merlit review resolve <draft.md> > <temp folder>/review-resolve.json
 ```
 
 (Write it to the OS temp folder, never into the Data root.) Each entry has `raw`, `key`,
 `record`, `suffix`, `line`, `sentence`, plus `folder`, `card`, `page`, `page_text`,
 `record_data` (value, unit, conditions, `verified`) and `errors` (malformed
-citation, unknown key, unknown record, missing page). Details: `literarthur review --help`. A citation with `errors` is a mismatch (step 3); fix
+citation, unknown key, unknown record, missing page). Details: `merlit review --help`. A citation with `errors` is a mismatch (step 3); fix
 nothing in the draft for it.
 
 ## 2. Judge each claim
@@ -64,7 +64,7 @@ supports it: mismatch. Do not edit the draft for the suggestion.
 
 **Record that matches.** Verify on use, never from OCR text alone:
 
-1. `literarthur page <Key> <page> --png` prints the PDF path, the page and
+1. `merlit page <Key> <page> --png` prints the PDF path, the page and
    a PNG path. The PDF missing →
    stop verifying, leave the record unverified, say so in the report.
 2. Read the PNG (Claude: Read the image). Compare value, unit and conditions with
@@ -77,12 +77,12 @@ supports it: mismatch. Do not edit the draft for the suggestion.
    Already `verified` → leave it.
 4. It disagrees with the PDF → set no `verified`, change no value, file an issue
    (below) naming the record.
-5. After the last record, once: `literarthur build db`.
+5. After the last record, once: `merlit build db`.
 
 **Each mismatch** gets one open issue, one per mismatch (never one per review):
 
 ```
-literarthur issue file --paper <Key> --title "<short title>" --body-file -   # body on standard input
+merlit issue file --paper <Key> --title "<short title>" --body-file -   # body on standard input
 ```
 
 `paper` is the card key. `title` names the claim in a few words. The `body` gives
@@ -99,7 +99,7 @@ citation and need one (not definitions, the draft's own results, or its
 reasoning). For each:
 
 1. Pick 2 to 5 distinctive terms (species, quantity, method, condition values).
-2. `literarthur review search <terms...> [--limit N]` returns candidate
+2. `merlit review search <terms...> [--limit N]` returns candidate
    `records` (from the papers' `records.yaml`) and `cards`, ranked by terms matched.
    A term that starts with `-` follows `--`.
 3. Read the best candidates' card lines and `.lite.md` page; choose the paper only
@@ -110,13 +110,13 @@ reasoning). For each:
    only when a record holds the stated value. Insert nothing else.
 
 The user accepts a proposal by deleting `, proposed`. Warn in the report that
-`literarthur check` rejects `, proposed` in a draft under `synthesis/`, until accepted.
+`merlit check` rejects `, proposed` in a draft under `synthesis/`, until accepted.
 
 ## 5. Related-work draft
 
 Draft a related-work passage on the draft's subject, only from the base:
 
-- numbers from records: `literarthur review search <terms...>` lists
+- numbers from records: `merlit review search <terms...>` lists
   records with their `verified` state (re-read it after step 3). Cite
   `[@Key#type-N]` when verified, `[@Key#type-N, unverified]` when not.
 - framing from cards and `synthesis/` pages: `[@Key, card]`, `[@Key, PDF p. N]`.
@@ -145,7 +145,7 @@ name without extension. Sections, in this order:
 Cite in the report with `[@Key]` forms too. Then finish with:
 
 ```
-literarthur check
+merlit check
 ```
 
 Fix every error it reports that your edits caused (a `records.yaml`, a stale

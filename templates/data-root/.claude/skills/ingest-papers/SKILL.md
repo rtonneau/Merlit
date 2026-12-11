@@ -28,19 +28,19 @@ converted, and the card says so (section 10).
 
 ## 1. Analyse the job
 
-Commands find the Data root from `--data <path>`, else `LITERARTHUR_DATA`, else the User config, never
-from the working directory. Run `literarthur settings` first and confirm that the Data root it prints is
-this folder; otherwise pass `--data <this folder>` to every command or set `LITERARTHUR_DATA`:
+Commands find the Data root from `--data <path>`, else `MERLIT_DATA`, else the User config, never
+from the working directory. Run `merlit settings` first and confirm that the Data root it prints is
+this folder; otherwise pass `--data <this folder>` to every command or set `MERLIT_DATA`:
 
 ```
-literarthur ingest scan [<pdf> ...] [--rate USD_PER_1000_PAGES]
+merlit ingest scan [<pdf> ...] [--rate USD_PER_1000_PAGES]
 ```
 
 It prints the backfill list, then a numbered table (folder, PDF, pages, size, estimated USD, note) and
 the total for the loose papers, then a second table, "Supplements (SI target)", for the PDFs
 found inside paper folders, with its own pages, cost and total. The two lists are separate:
 a supplement row is never converted as a paper. Mistral bills OCR per processed page; the default rate is the
-`--rate` default of `literarthur ingest scan --help` (taken from https://mistral.ai/pricing/api/). Pass
+`--rate` default of `merlit ingest scan --help` (taken from https://mistral.ai/pricing/api/). Pass
 `--rate` when the user gives another price, and state the rate used.
 
 The backfill list needs no OCR (steps 4, 6, 7 and 8 only).
@@ -70,7 +70,7 @@ the chosen rows, pages and USD in one line before running step 3.
 
 ## 3. Convert
 
-The converter is `literarthur ocr` (`literarthur ocr --help`), run from the
+The converter is `merlit ocr` (`merlit ocr --help`), run from the
 Data root; do not use a `mistral-ocr` command found on PATH, which is
 the user's general-purpose version and may differ.
 
@@ -83,11 +83,11 @@ check fails, stop and ask the user to store it themselves with
 
 Convert only the selected rows, passing each PDF by its path:
 
-1. Rows noted "path over 260 chars": `literarthur ocr` cannot open them. Rename the
-   file in place to its first ~60 characters (keep `.pdf`); `literarthur ocr`
+1. Rows noted "path over 260 chars": `merlit ocr` cannot open them. Rename the
+   file in place to its first ~60 characters (keep `.pdf`); `merlit ocr`
    renames it to `<Year>_<Author>_<keywords>` afterwards anyway.
-2. `literarthur ocr "<pdf>" ["<pdf>" ...] --dry-run`: check the proposed names.
-3. `literarthur ocr "<pdf>" ["<pdf>" ...]`: converts, renames, writes
+2. `merlit ocr "<pdf>" ["<pdf>" ...] --dry-run`: check the proposed names.
+3. `merlit ocr "<pdf>" ["<pdf>" ...]`: converts, renames, writes
    `papers/<stem>/` with `<stem>.lite.md` (page markers `<!-- page N -->`),
    `assets/` (incl. `ocr.json`) and `not_to_use/` (the PDF and full `.md`).
 4. Read the final table. Note every failed PDF and its error for the report;
@@ -106,10 +106,10 @@ Done when every selected PDF is either converted, stopped as a duplicate or list
 
 For each new or backfilled paper, find its DOI: first in `assets/ocr.json` /
 the first page of the `.lite.md`, else from Crossref by title with
-`literarthur crossref search "<title>"` (3 candidates as JSON; accept only
-an exact title match). `literarthur crossref work <DOI>` gives its
+`merlit crossref search "<title>"` (3 candidates as JSON; accept only
+an exact title match). `merlit crossref work <DOI>` gives its
 journal, volume, issue, pages, publisher and URL, and
-`literarthur crossref bibtex <DOI>` its BibTeX; both are only a source
+`merlit crossref bibtex <DOI>` its BibTeX; both are only a source
 for the card's frontmatter (step 6), never pasted into `library.bib`. The command
 is the base's one Crossref client (this machine's Contact e-mail or Metadata Plus
 key, backoff, 30-day cache). When it exits 3 the DOI is not on Crossref (a DataCite
@@ -137,7 +137,7 @@ the card.
 ## 5. Tidy the PDF
 
 Skip duplicates (step 4). For each new paper folder: the full `<stem>.md`
-belongs in `not_to_use/` (`literarthur ocr` puts it there; move it
+belongs in `not_to_use/` (`merlit ocr` puts it there; move it
 when it is still loose). Leave `.lite.md` and `assets/` where they are. The converted PDF
 stays in `papers/<folder>/not_to_use/` and `ocr.json` in `assets/`: nothing is moved or
 copied elsewhere. The only loose PDFs left in `papers/` are the failed ones and those the
@@ -218,14 +218,14 @@ a value is garbled, leave the record out and list it under the card's `## OCR ca
 that reports no extractable numbers gets `schema_version: 2` and `records: []`.
 
 Then rebuild the database (`records.sql` and `records.sqlite`) so
-`literarthur check` finds it current:
+`merlit check` finds it current:
 
 ```
-literarthur build db
+merlit build db
 ```
 
 A synthesis question that needs records for papers already in the base is handled without this
-skill: `literarthur tasks backfill <synthesis page>` queues one extraction task per
+skill: `merlit tasks backfill <synthesis page>` queues one extraction task per
 paper that lacks a `records.yaml` (`tasks/README.md`, "Backfilling records").
 
 ## 7b. Tag figures
@@ -234,7 +234,7 @@ Mark which images of the paper are plots a person could later digitise. You tag;
 never extract data from a figure.
 
 ```
-literarthur figures list <folder>
+merlit figures list <folder>
 ```
 
 It prints each OCR image (main text and SI): id, page, size, caption and current tag. For each
@@ -246,13 +246,13 @@ image, Read `papers/<folder>/assets/<id>` and its caption, then decide:
 - `--panels a,c` lists the panels worth digitising when the image holds several plots.
 
 ```
-literarthur figures tag <folder> <id> --name "Fig. 3" --kind line|scatter|bar|other --hint gvalue|rate|beam|amount|none [--panels a,c] [--source si]
+merlit figures tag <folder> <id> --name "Fig. 3" --kind line|scatter|bar|other --hint gvalue|rate|beam|amount|none [--panels a,c] [--source si]
 ```
 
 `<id>` is `img-N` (`si-img-N` for the supplement). The command validates, writes `figures.yaml` and
 rebuilds `records.sql` and `records.sqlite` itself; never edit `figures.yaml` by hand. End with
-`literarthur figures tag <folder> --screened`, also when no figure was tagged: it records that the
-paper's figures were looked at (`literarthur figures tasks --tag` queues the papers that were not).
+`merlit figures tag <folder> --screened`, also when no figure was tagged: it records that the
+paper's figures were looked at (`merlit figures tasks --tag` queues the papers that were not).
 
 ## 8. Rebuild INDEX.md and library.bib, then check
 
@@ -260,30 +260,30 @@ paper's figures were looked at (`literarthur figures tasks --tag` queues the pap
 to them by hand:
 
 ```
-literarthur build index
-literarthur build bib
-literarthur build db
-literarthur check
+merlit build index
+merlit build bib
+merlit build db
+merlit check
 ```
 
-`literarthur build bib` writes a new paper's entry from its card (title, authors,
+`merlit build bib` writes a new paper's entry from its card (title, authors,
 journal, year, doi and the optional volume, number, pages, publisher, url) and
 keeps the fields already in `library.bib` that cards lack. Fix every error the check reports (a card
 missing a section, a tag not in `tags.toml`, a `.lite.md` without page
 markers) and re-run until it prints `OK`.
 
-`literarthur build db` runs here, after `bib`, because the authors tables read the cards and library.bib.
+`merlit build db` runs here, after `bib`, because the authors tables read the cards and library.bib.
 
 ## 9. Supplements (SI)
 
 For each selected supplement row (PDF at `papers/<folder>/<x>.pdf`; the folder already has its
 card and `<folder>.lite.md`):
 
-1. `literarthur ocr --si "<pdf>" --dry-run`, then without `--dry-run` to
+1. `merlit ocr --si "<pdf>" --dry-run`, then without `--dry-run` to
    convert. It writes `<folder>.si.lite.md` (page markers = the SI PDF's page index) and
    `assets/ocr.si.json` in that folder; it never renames the folder or touches the main text,
    and moves the PDF to `papers/<folder>/not_to_use/<folder>.si.pdf`. Rebuild for free with
-   `--from-json --force`. The text is what `literarthur build lite <folder>` rebuilds.
+   `--from-json --force`. The text is what `merlit build lite <folder>` rebuilds.
 2. Add one line to the card's `## OCR caveats` section: `SI in base: <folder>.si.lite.md
    (page markers are SI PDF pages; cite as SI p. N).`
 3. Records drawn from the SI carry `source: si` (`AGENTS.md`, Records).
@@ -307,7 +307,7 @@ check result.
 
 ## Headless (Dashboard)
 
-The Dashboard starts an *Ingest run* (`literarthur ingest run <status file>`): one
+The Dashboard starts an *Ingest run* (`merlit ingest run <status file>`): one
 unattended agent per PDF, given the status file, its entry index and that one PDF, in the Data
 root, which the run holds with its lock until the last PDF is done. Nobody can
 answer a question. Follow steps 3 to 7b (step 9 for a supplement) for that PDF only, with these
@@ -316,15 +316,15 @@ differences:
 - **No analysis, no go / no-go** (steps 1, 2): the entry is the user's selection; convert it.
   Never pass `--allow-duplicate`. When the converter exits 3 (duplicate guard), no folder
   exists: run `mark ... --state duplicate --error "duplicate of <folder it names>"` and stop.
-- **Report each step** with `literarthur ingest mark <status> <index> --step "<what>"`:
+- **Report each step** with `merlit ingest mark <status> <index> --step "<what>"`:
   at least `ocr`, `identify`, `card`, `records`, `figures`. Once the folder exists under its final
   name, pass `--folder <folder>` too. On a failure you cannot get past, run
   `mark ... --state failed --error "<one line>"` and stop.
-- **Duplicate** (step 4): `literarthur ingest duplicate <folder>` moves the new folder
+- **Duplicate** (step 4): `merlit ingest duplicate <folder>` moves the new folder
   to `duplicates/` in the state folder; then `mark ... --state duplicate --error "duplicate of <existing folder>"`
   and stop.
-- **DOI, BibTeX** (step 4): run `literarthur crossref search "<title>"`,
-  `literarthur crossref work <DOI>` and `literarthur crossref bibtex <DOI>` as
+- **DOI, BibTeX** (step 4): run `merlit crossref search "<title>"`,
+  `merlit crossref work <DOI>` and `merlit crossref bibtex <DOI>` as
   written (the allowed rules); WebFetch reaches only `https://doi.org/<DOI>`, for a DOI the command
   reports not on Crossref (exit 3). curl is not available.
 - **Doubtful Primary tag** (step 6): put the more likely tag first, write the card, and file an open
@@ -333,7 +333,7 @@ differences:
   The user's ruling can then be a `primary: <tag>` line.
 - **A tag not in `tags.toml`**: do not add it (an Ingest run may not edit `tags.toml`); leave it off the
   card and file an open issue the same way, naming the tag and why the paper needs it.
-- **Skip `literarthur build db` and step 8**: the launcher runs index, bib, db and check once after the
-  last PDF. Do run `literarthur check` to see your own card's errors and fix them.
+- **Skip `merlit build db` and step 8**: the launcher runs index, bib, db and check once after the
+  last PDF. Do run `merlit check` to see your own card's errors and fix them.
 - **No report** (step 11): when the card, `records.yaml` and the figure tags (ending in `--screened`) are written, stop; the launcher marks
   the entry `done` when its folder holds a `card.md`.

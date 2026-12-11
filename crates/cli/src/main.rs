@@ -1,22 +1,22 @@
-//! `literarthur`: the command-line tool of the LiterArthur knowledge base.
+//! `merlit`: the command-line tool of the Merlit knowledge base.
 //!
 //! Install it once per machine with `cargo install --path crates/cli` (`dashboard/install.ps1`
-//! does it) so that `literarthur` is on `PATH`. Every command takes the Data root from `--data`,
-//! else `LITERARTHUR_DATA`, else `data_root` in the User config (`literarthur settings set-data
-//! <path>` writes it); see `literarthur_cli::dataroot`.
+//! does it) so that `merlit` is on `PATH`. Every command takes the Data root from `--data`,
+//! else `MERLIT_DATA`, else `data_root` in the User config (`merlit settings set-data
+//! <path>` writes it); see `merlit_cli::dataroot`.
 
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
-use literarthur_cli::apikeys::{self, Keys};
-use literarthur_cli::{authors, build, check, crossref, data, dataroot, dedup, digitise, figures, ingest, issue, mcp, net, ocr, openalex, page, records, review, semantic, settings};
+use merlit_cli::apikeys::{self, Keys};
+use merlit_cli::{authors, build, check, crossref, data, dataroot, dedup, digitise, figures, ingest, issue, mcp, net, ocr, openalex, page, records, review, semantic, settings};
 
 #[derive(Parser)]
-#[command(name = "literarthur", version = literarthur_cli::VERSION, about = "The LiterArthur knowledge-base tool")]
+#[command(name = "merlit", version = merlit_cli::VERSION, about = "The Merlit knowledge-base tool")]
 struct Cli {
-    /// The Data root, the folder that holds the base (default: LITERARTHUR_DATA, else data_root of the User config; see `settings`)
+    /// The Data root, the folder that holds the base (default: MERLIT_DATA, else data_root of the User config; see `settings`)
     #[arg(long, global = true, alias = "root")]
     data: Option<PathBuf>,
     #[command(subcommand)]
@@ -184,9 +184,9 @@ enum Command {
     },
     /// The Dashboard link's MCP server on stdin and stdout (mcp-hub starts it): tools that see and move
     /// the user's open Dashboard tab, search and read the base, and change it through the Dashboard
-    /// server, runs only after the user's click. LITERARTHUR_DASHBOARD_URL gives the server
+    /// server, runs only after the user's click. MERLIT_DASHBOARD_URL gives the server
     /// (default http://127.0.0.1:7878; only http://127.0.0.1:<port> or http://localhost:<port>).
-    /// The semantic tools read the Data root (--data, LITERARTHUR_DATA or the User config); the hint
+    /// The semantic tools read the Data root (--data, MERLIT_DATA or the User config); the hint
     /// given when the server is down names it.
     Mcp,
 }
@@ -199,7 +199,7 @@ enum DataCommand {
         /// The new Data root folder
         path: PathBuf,
     },
-    /// Rewrite the template files of the Data root (the one with a .data-root.toml marker) that differ from this build's, and list them
+    /// Rewrite the template files of the Data root (the one with a .merlit-data.toml marker) that differ from this build's, and list them
     Update,
     /// Copy an old checkout's data paths and its PDF store into a Data root with the templates, verify (SHA-256 of every
     /// file, every target file readable, `check`), and only then write data_root in the User config. Refused with
@@ -232,7 +232,7 @@ enum DataCommand {
 
 #[derive(Subcommand)]
 enum SettingsCommand {
-    /// Write data_root in the User config: the Data root of every command that gets no --data and no LITERARTHUR_DATA
+    /// Write data_root in the User config: the Data root of every command that gets no --data and no MERLIT_DATA
     SetData {
         /// The Data root folder
         path: PathBuf,
@@ -317,7 +317,7 @@ enum IngestCommand {
 enum TasksCommand {
     /// List tasks
     List,
-    /// Create queued tasks (and open issues) from decided issues, loose PDFs and `literarthur check` failures
+    /// Create queued tasks (and open issues) from decided issues, loose PDFs and `merlit check` failures
     Generate {
         /// From the decided issues only
         #[arg(long, conflicts_with = "issue")]
@@ -363,10 +363,10 @@ enum TasksCommand {
         #[arg(long)]
         date: Option<String>,
         /// Seconds allowed per task
-        #[arg(long, default_value_t = literarthur_core::tasks::DEFAULT_TIMEOUT)]
+        #[arg(long, default_value_t = merlit_core::tasks::DEFAULT_TIMEOUT)]
         timeout: u64,
         /// Most API dollars one task may spend
-        #[arg(long = "max-budget-usd", default_value_t = literarthur_core::tasks::DEFAULT_BUDGET, allow_negative_numbers = true)]
+        #[arg(long = "max-budget-usd", default_value_t = merlit_core::tasks::DEFAULT_BUDGET, allow_negative_numbers = true)]
         budget: f64,
         /// The agent program looked up on PATH
         #[arg(long, default_value = "claude", hide = true)]
@@ -374,19 +374,19 @@ enum TasksCommand {
     },
 }
 
-/// `literarthur tasks`: prints as tasks.py did. A refusal is `error: ...` on stdout and exit 1;
+/// `merlit tasks`: prints as tasks.py did. A refusal is `error: ...` on stdout and exit 1;
 /// an unexpected failure is reported on stderr (exit 1); a Ctrl-C during `run` exits 130.
 fn run_tasks(root: &std::path::Path, action: &TasksCommand) -> u8 {
-    use literarthur_cli::tasks::{self, Refusal};
+    use merlit_cli::tasks::{self, Refusal};
     // the root as Python's `Path(root)` shows it (separators normalised: `D:/x` prints as `D:\x` on Windows)
     let root: &std::path::Path = &root.components().collect::<PathBuf>();
     let out = &mut std::io::stdout().lock();
-    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("literarthur"));
+    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("merlit"));
     let claude = match action {
         TasksCommand::Run { claude, .. } => claude.clone(),
         _ => "claude".into(),
     };
-    let digiplot_exe = literarthur_cli::settings::load(root, &literarthur_cli::settings::machine_name()).ok().and_then(|s| s.digiplot_exe());
+    let digiplot_exe = merlit_cli::settings::load(root, &merlit_cli::settings::machine_name()).ok().and_then(|s| s.digiplot_exe());
     let mut system = tasks::System { exe, claude, digiplot_exe };
     let result: Result<u8, Refusal> = match action {
         TasksCommand::List => Ok(tasks::list(root, out)),
@@ -394,11 +394,11 @@ fn run_tasks(root: &std::path::Path, action: &TasksCommand) -> u8 {
         TasksCommand::Backfill { source, paper } => tasks::generate::backfill(root, source, paper, out).map_err(Refusal::from),
         TasksCommand::Accept { date, tasks: names } => tasks::accept::accept(root, date, names, &mut system, out),
         TasksCommand::Reject { date, tasks: names } => tasks::accept::reject(root, date, names, out),
-        TasksCommand::Unlock { force } => literarthur_cli::lock::unlock(root, *force, out).map_err(Refusal::User),
+        TasksCommand::Unlock { force } => merlit_cli::lock::unlock(root, *force, out).map_err(Refusal::User),
         TasksCommand::Run { ocr_cap, date, timeout, budget, .. } => {
             tasks::proc::install_interrupt_handler();
             // the log's first line names the runner, so a batch run by a stale install shows it
-            let _ = writeln!(out, "literarthur {} ({})", literarthur_cli::VERSION, system.exe.display());
+            let _ = writeln!(out, "merlit {} ({})", merlit_cli::VERSION, system.exe.display());
             let options = tasks::run::Options { ocr_cap: *ocr_cap, date: date.clone(), timeout: *timeout, budget: *budget };
             tasks::run::run(root, &options, &mut system, out).map_err(Refusal::from)
         }
@@ -410,7 +410,7 @@ fn posix(p: &std::path::Path) -> String {
     p.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/")
 }
 
-/// `literarthur ingest`: errors print `error: ...` on stdout, exit 1, as ingest.py did.
+/// `merlit ingest`: errors print `error: ...` on stdout, exit 1, as ingest.py did.
 fn run_ingest(root: &std::path::Path, action: &IngestCommand) -> u8 {
     let root = &ocr::resolve(root);
     let out = &mut std::io::stdout().lock();
@@ -435,7 +435,7 @@ fn run_ingest(root: &std::path::Path, action: &IngestCommand) -> u8 {
             if *budget <= 0.0 {
                 Err("--budget must be > 0".into())
             } else {
-                literarthur_cli::tasks::proc::install_interrupt_handler();
+                merlit_cli::tasks::proc::install_interrupt_handler();
                 ingest::run(root, &rooted(status), *budget, claude, *timeout, &mut ingest::Claude, out)
             }
         }
@@ -474,16 +474,16 @@ enum FiguresCommand {
         /// The figure's name, e.g. "Fig. 3"
         #[arg(long, requires = "id")]
         name: Option<String>,
-        #[arg(long, requires = "id", value_parser = literarthur_core::figures::KINDS)]
+        #[arg(long, requires = "id", value_parser = merlit_core::figures::KINDS)]
         kind: Option<String>,
         /// The record type the y axis could feed, else none
-        #[arg(long, requires = "id", value_parser = literarthur_core::figures::HINTS)]
+        #[arg(long, requires = "id", value_parser = merlit_core::figures::HINTS)]
         hint: Option<String>,
         /// Panel labels, comma separated
         #[arg(long, requires = "id", value_delimiter = ',')]
         panels: Option<Vec<String>>,
         /// The text the image belongs to
-        #[arg(long, requires = "id", value_parser = literarthur_core::records::SOURCES)]
+        #[arg(long, requires = "id", value_parser = merlit_core::records::SOURCES)]
         source: Option<String>,
         /// Set `screened` to today: every figure of the paper was looked at (also with none tagged)
         #[arg(long)]
@@ -524,7 +524,7 @@ enum FiguresCommand {
         /// The panel, for a figure whose entry lists panels
         #[arg(long)]
         panel: Option<String>,
-        #[arg(long, default_value = "manual", value_parser = literarthur_core::figures::METHODS)]
+        #[arg(long, default_value = "manual", value_parser = merlit_core::figures::METHODS)]
         method: String,
         /// Who digitised it (default: agent for --method auto, else user)
         #[arg(long)]
@@ -555,10 +555,10 @@ struct DigitiseArgs {
     #[arg(long)]
     page: i64,
     /// The record type; y is `g` (gvalue), `k` (rate), `energy` (beam) or `amount`
-    #[arg(long = "type", value_parser = literarthur_core::digitise::TYPES)]
+    #[arg(long = "type", value_parser = merlit_core::digitise::TYPES)]
     kind: String,
     /// The condition holding the x value
-    #[arg(long = "x", value_parser = literarthur_core::records::CONDITIONS)]
+    #[arg(long = "x", value_parser = merlit_core::records::CONDITIONS)]
     x_name: String,
     #[arg(long)]
     x_unit: String,
@@ -567,7 +567,7 @@ struct DigitiseArgs {
     /// Figure name, e.g. 'Fig. 35' (default: the file's stem)
     #[arg(long)]
     figure: Option<String>,
-    #[arg(long, default_value = "main", value_parser = literarthur_core::records::SOURCES)]
+    #[arg(long, default_value = "main", value_parser = merlit_core::records::SOURCES)]
     source: String,
     /// Import only this dataset (repeatable; default all)
     #[arg(long = "dataset")]
@@ -591,7 +591,7 @@ struct DigitiseArgs {
 
 #[derive(Subcommand)]
 enum RecordsCommand {
-    /// Check records.yaml files against the schema (no card key or page check: `literarthur check` adds them); prints `ERROR <file>: <error>` lines (exit 1 when there are some)
+    /// Check records.yaml files against the schema (no card key or page check: `merlit check` adds them); prints `ERROR <file>: <error>` lines (exit 1 when there are some)
     Validate {
         #[arg(required = true, value_name = "FILE")]
         files: Vec<PathBuf>,
@@ -869,7 +869,7 @@ fn run_apikeys(action: &ApikeysCommand) -> u8 {
         ApikeysCommand::Status { json: false } => Ok(keys.status_text()),
         ApikeysCommand::Set { name } => {
             #[cfg(target_os = "linux")]
-            eprintln!("literarthur: warning: on Linux the key is kept in the kernel keyring (keyutils), which is lost at reboot; prefer the environment variable");
+            eprintln!("merlit: warning: on Linux the key is kept in the kernel keyring (keyutils), which is lost at reboot; prefer the environment variable");
             key_value().and_then(|v| keys.store(name, &v)).and_then(|()| keys.status_of(name)).map(|st| st.dumps() + "\n")
         }
         ApikeysCommand::Clear { name } => keys.clear(name).and_then(|()| keys.status_of(name)).map(|st| st.dumps() + "\n"),
@@ -1061,9 +1061,9 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         Command::Figures { action: FiguresCommand::Tasks { paper, digitise, .. } } => {
             let out = &mut std::io::stdout().lock();
             let made = if *digitise {
-                literarthur_cli::tasks::generate::figures_digitise(&root, paper, out)
+                merlit_cli::tasks::generate::figures_digitise(&root, paper, out)
             } else {
-                literarthur_cli::tasks::generate::figures_tag(&root, paper, out)
+                merlit_cli::tasks::generate::figures_tag(&root, paper, out)
             };
             made.map_err(|f| format!("{f:?}"))?;
         }
@@ -1075,7 +1075,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             print!("{}", prepared.report());
         }
         Command::Figures { action: FiguresCommand::Open { paper, ids } } => {
-            let opened = figures::open(&root, &settings::machine_name(), paper, ids, &mut |exe, args| literarthur_cli::spawn::gui(exe, args))?;
+            let opened = figures::open(&root, &settings::machine_name(), paper, ids, &mut |exe, args| merlit_cli::spawn::gui(exe, args))?;
             for w in &opened.prepared.warnings {
                 eprintln!("warning: {w}");
             }
@@ -1154,7 +1154,7 @@ fn main() -> ExitCode {
                     build::bib::run(&root, wins.as_ref().map(|(k, f)| (*k, f.as_slice())), out, &mut std::io::stderr().lock())
                 }
                 BuildCommand::Db => build::db::run(&root, out),
-                BuildCommand::Migrate => build::migrate::run(&root, literarthur_core::records::MIGRATIONS, literarthur_core::records::SCHEMA_VERSION, out),
+                BuildCommand::Migrate => build::migrate::run(&root, merlit_core::records::MIGRATIONS, merlit_core::records::SCHEMA_VERSION, out),
                 BuildCommand::Lite { .. } => unreachable!("handled above"),
             }
         })),
@@ -1182,7 +1182,7 @@ fn main() -> ExitCode {
         Command::Mcp => {
             // the Data root of the semantic tools; with none set the bridge still starts and they say so,
             // and the cause (no root, or an unreadable or malformed User config) goes to stderr
-            let repo = root_of(&cli).map_err(|e| eprintln!("literarthur mcp: {e}")).ok();
+            let repo = root_of(&cli).map_err(|e| eprintln!("merlit mcp: {e}")).ok();
             mcp::serve(repo);
             Some(Ok(0))
         }
@@ -1197,7 +1197,7 @@ fn main() -> ExitCode {
         return match code {
             Ok(c) => ExitCode::from(c),
             Err(e) => {
-                eprintln!("literarthur: {}", e.message);
+                eprintln!("merlit: {}", e.message);
                 ExitCode::from(e.code)
             }
         };
@@ -1205,7 +1205,7 @@ fn main() -> ExitCode {
     match run(&cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("literarthur: {}", e.message);
+            eprintln!("merlit: {}", e.message);
             ExitCode::from(e.code)
         }
     }

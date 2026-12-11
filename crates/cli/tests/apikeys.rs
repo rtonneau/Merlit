@@ -1,4 +1,4 @@
-//! `literarthur apikeys` end to end, on a keyring file (`LITERARTHUR_TEST_KEYRING`, honoured by the
+//! `merlit apikeys` end to end, on a keyring file (`MERLIT_TEST_KEYRING`, honoured by the
 //! debug binary only): never the real keyring. The lookup rules (environment, own entry, Python
 //! entry) are tested in `crates/cli/src/apikeys.rs`, ported from tests/test_apikeys.py:
 //! test_env_wins_over_keyring → env_wins_over_keyring, test_keyring_fallback_and_absent →
@@ -14,21 +14,21 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-use literarthur_cli::apikeys::{spec, FileVault, Vault};
+use merlit_cli::apikeys::{spec, FileVault, Vault};
 use serde_json::{json, Value};
 
 fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("literarthur-apikeys-{name}-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("merlit-apikeys-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
 }
 
 fn bin(dir: &Path, args: &[&str], stdin: &str) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_literarthur"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_merlit"))
         .args(args)
         .current_dir(dir)
-        .env("LITERARTHUR_TEST_KEYRING", dir.join("keyring.json"))
+        .env("MERLIT_TEST_KEYRING", dir.join("keyring.json"))
         .env_remove("OPENALEX_API_KEY")
         .env_remove("CROSSREF_PLUS_TOKEN")
         .stdin(Stdio::piped())

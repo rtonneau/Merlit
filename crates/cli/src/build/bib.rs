@@ -1,15 +1,15 @@
-//! `literarthur build bib [--card-wins KEY FIELDS]`: `library.bib` from the cards, keeping the
+//! `merlit build bib [--card-wins KEY FIELDS]`: `library.bib` from the cards, keeping the
 //! fields of the current file the cards lack, as `build.py bib` wrote it (the merge rule and the
-//! text are the core's, `literarthur_core::bib`). Prints `wrote library.bib`.
+//! text are the core's, `merlit_core::bib`). Prints `wrote library.bib`.
 
 use std::io::Write;
 use std::path::Path;
 
-use literarthur_core::bib;
+use merlit_core::bib;
 
 /// `FIELDS` of `--card-wins KEY FIELDS`: comma-separated, each stripped, empty ones dropped.
 pub fn split_fields(fields: &str) -> Vec<String> {
-    fields.split(',').map(literarthur_core::pytext::strip).filter(|f| !f.is_empty()).map(str::to_string).collect()
+    fields.split(',').map(merlit_core::pytext::strip).filter(|f| !f.is_empty()).map(str::to_string).collect()
 }
 
 /// Write `root/library.bib`; prints `wrote library.bib` (exit 0). A bad `card_wins`, or a card or

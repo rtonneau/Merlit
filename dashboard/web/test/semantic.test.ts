@@ -55,7 +55,7 @@ test('related papers show the similarity to 2 decimals', () => {
 });
 
 test('a failed request shows the server text, else the status', async () => {
-  assert.equal(await failureText({ status: 503, json: () => Promise.resolve({ error: 'run `literarthur embed`' }) }), 'run `literarthur embed`');
+  assert.equal(await failureText({ status: 503, json: () => Promise.resolve({ error: 'run `merlit embed`' }) }), 'run `merlit embed`');
   assert.equal(await failureText({ status: 502, json: () => Promise.reject(new Error('x')) }), 'HTTP 502');
 });
 

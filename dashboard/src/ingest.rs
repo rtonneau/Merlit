@@ -1,8 +1,8 @@
-//! Ingest runs (glossary): the Library's "Add papers". The scan is `literarthur ingest scan --json`,
-//! run in-process (`literarthur_cli::ingest::scan_json`); an upload saves PDFs loose in `papers/` (or
+//! Ingest runs (glossary): the Library's "Add papers". The scan is `merlit ingest scan --json`,
+//! run in-process (`merlit_cli::ingest::scan_json`); an upload saves PDFs loose in `papers/` (or
 //! in a paper folder, as its supplement); Start writes the run's status file
 //! (`dashboard/ingest-<stamp>.json` in the state folder of the Data root, format: the docs of `crates/cli/src/ingest.rs`) and
-//! launches `literarthur ingest run` detached. The Dashboard never ingests
+//! launches `merlit ingest run` detached. The Dashboard never ingests
 //! itself: it reads the status file the launcher and its agents update.
 //!
 //! Loose PDFs (glossary) can be removed: the bin of a scan row sends one to the OS Recycle Bin
@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use literarthur_cli::ingest::{state_dir, state_file};
+use merlit_cli::ingest::{state_dir, state_file};
 use crate::issues::safe_name;
 use crate::tasks::{self, BatchSlot, Launcher};
 
@@ -50,12 +50,12 @@ pub const REMOVER: Remover = recycle;
 #[cfg(test)]
 pub const REMOVER: Remover = test_bin;
 
-/// The test remover: moves the file into `literarthur-test-bin-<pid>` under the temp directory.
+/// The test remover: moves the file into `merlit-test-bin-<pid>` under the temp directory.
 #[cfg(test)]
 pub fn test_bin(path: &Path) -> Result<(), String> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static N: AtomicUsize = AtomicUsize::new(0);
-    let bin = std::env::temp_dir().join(format!("literarthur-test-bin-{}", std::process::id()));
+    let bin = std::env::temp_dir().join(format!("merlit-test-bin-{}", std::process::id()));
     fs::create_dir_all(&bin).map_err(|e| e.to_string())?;
     let name = format!("{}-{}", N.fetch_add(1, Ordering::Relaxed), path.file_name().unwrap().to_string_lossy());
     fs::rename(path, bin.join(name)).map_err(|e| e.to_string())
@@ -70,11 +70,11 @@ pub enum IngestError {
     Io(String),
 }
 
-/// The scan table, as `literarthur ingest scan --json` prints it (run in-process): the loose PDFs
+/// The scan table, as `merlit ingest scan --json` prints it (run in-process): the loose PDFs
 /// and supplements with page counts, cost and duplicate checks against the base and the stored PDFs.
 pub fn scan(root: &Path) -> Value {
-    let rate = literarthur_cli::ingest::DEFAULT_RATE;
-    literarthur_cli::ingest::scan_json(root, &[], rate, &mut std::io::sink()).to_serde()
+    let rate = merlit_cli::ingest::DEFAULT_RATE;
+    merlit_cli::ingest::scan_json(root, &[], rate, &mut std::io::sink()).to_serde()
 }
 
 /// A file name kept to letters, digits, `.`, `-`, `_` and spaces, ending in `.pdf`.
@@ -128,7 +128,7 @@ pub fn save_upload(root: &Path, name: &str, bytes: &[u8], supplement_of: Option<
 }
 
 /// Is `pdf` shaped like a Loose PDF: `papers/<name>.pdf` or `papers/<folder>/<name>.pdf`, each part
-/// a safe name (same rules as `entry_for` of `literarthur ingest`)?
+/// a safe name (same rules as `entry_for` of `merlit ingest`)?
 fn loose_shape(pdf: &str) -> bool {
     let parts: Vec<&str> = pdf.split('/').collect();
     parts.first() == Some(&"papers")
@@ -148,7 +148,7 @@ fn check_loose(root: &Path, pdf: &str) -> Result<(), IngestError> {
     Ok(())
 }
 
-/// One queued entry for a chosen PDF (same rules as `entry_for` of `literarthur ingest`).
+/// One queued entry for a chosen PDF (same rules as `entry_for` of `merlit ingest`).
 fn entry(root: &Path, pdf: &str) -> Result<Value, IngestError> {
     check_loose(root, pdf)?;
     let parts: Vec<&str> = pdf.split('/').collect();
@@ -424,7 +424,7 @@ mod tests {
     use std::sync::Mutex;
 
     fn tmp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("literarthur-ingest-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("merlit-ingest-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(d.join("papers/2020_Old_paper")).unwrap();
         fs::write(d.join("papers/2020_Old_paper/card.md"), "---\nkey: Old_2020\n---\n").unwrap();

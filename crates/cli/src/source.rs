@@ -1,5 +1,5 @@
 //! The [`FileSource`] of the disk: the repository under its root, for the core's readers (the
-//! `literarthur` commands and the Dashboard server, which re-exports it).
+//! `merlit` commands and the Dashboard server, which re-exports it).
 //!
 //! A core path (`papers/<folder>/card.md`) becomes the root joined with each `/`-separated part,
 //! the same `root.join("papers").join(folder).join("card.md")` the server built before the core
@@ -19,7 +19,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use literarthur_core::FileSource;
+use merlit_core::FileSource;
 
 /// The base on disk under `root`.
 #[derive(Debug, Clone, Copy)]
@@ -42,7 +42,7 @@ impl<'a> DiskSource<'a> {
     /// The disk path of the OCR response `path` in the source Data root, when there is one and `path` names one.
     fn ocr_fallback(&self, path: &str) -> Option<PathBuf> {
         let from = self.ocr_from?;
-        literarthur_core::tasks::glob_match("papers/*/assets/ocr*.json", path).then(|| DiskSource::new(from).path(path))
+        merlit_core::tasks::glob_match("papers/*/assets/ocr*.json", path).then(|| DiskSource::new(from).path(path))
     }
 
     /// The disk path of the core path `rel` (`""` is the root).

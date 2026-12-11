@@ -137,7 +137,7 @@ fn refused<T>(msg: String) -> R<T> {
 }
 
 impl Bridge {
-    /// A bridge to the server `url` (LITERARTHUR_DASHBOARD_URL; None or empty: the default), whose
+    /// A bridge to the server `url` (MERLIT_DASHBOARD_URL; None or empty: the default), whose
     /// start hint names `repo`.
     pub fn new(url: Option<&str>, repo: impl Into<Option<PathBuf>>) -> Bridge {
         let repo = repo.into();
@@ -612,7 +612,7 @@ impl Bridge {
         self.tool(
             "make_issue_task",
             format!(
-                "{AT_ONCE} Makes the task of one decided issue (literarthur tasks generate) and adds it to the Selection; an \
+                "{AT_ONCE} Makes the task of one decided issue (merlit tasks generate) and adds it to the Selection; an \
                  undecided issue is skipped. Starting the Batch needs the user's click (confirm_batch)."
             ),
             obj(vec![("issue", issue())], &["issue"]),
@@ -1171,7 +1171,7 @@ impl Bridge {
             None => format!("({URL_ENV} is invalid)"),
         };
         format!(
-            "LiterArthur Dashboard link ({place}). These tools see and move the user's open Dashboard tab, search and \
+            "Merlit Dashboard link ({place}). These tools see and move the user's open Dashboard tab, search and \
              read the knowledge base, and change it through the Dashboard server.\n\
              - Reads change nothing. Screen tools move the user's tab at once; they need an open tab.\n\
              - Some changes apply at once, without a click (card fields, an author's details, Author fetch \

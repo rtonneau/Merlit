@@ -17,8 +17,8 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
-use literarthur_core::papers;
-use literarthur_core::FileSource;
+use merlit_core::papers;
+use merlit_core::FileSource;
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 use sha2::{Digest, Sha256};
 
@@ -453,7 +453,7 @@ fn embed_all(embedder: &dyn Embedder, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
 mod tests {
     use super::*;
     use crate::fake::{FakeEmbedder, MODEL_ID, REVISION};
-    use literarthur_core::MemSource;
+    use merlit_core::MemSource;
     use std::path::PathBuf;
 
     fn cache_file(root: &Path) -> PathBuf {
@@ -544,7 +544,7 @@ S.
 
     #[test]
     fn a_cache_of_the_old_schema_is_discarded_and_rebuilt() {
-        let root = std::env::temp_dir().join(format!("literarthur-semantic-schema-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("merlit-semantic-schema-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let (src, e) = (base(), FakeEmbedder::new());
         {
@@ -581,7 +581,7 @@ Finding.");
 
     #[test]
     fn a_cache_of_schema_2_keeps_its_vectors_and_only_gains_the_card_texts() {
-        let root = std::env::temp_dir().join(format!("literarthur-semantic-schema2-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("merlit-semantic-schema2-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let (src, e) = (base(), FakeEmbedder::new());
         {
@@ -703,7 +703,7 @@ Finding.");
 
     #[test]
     fn the_cache_file_is_created_under_the_root_and_reopened() {
-        let root = std::env::temp_dir().join(format!("literarthur-semantic-cache-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("merlit-semantic-cache-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let (src, e) = (base(), FakeEmbedder::new());
         {

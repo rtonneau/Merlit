@@ -1,11 +1,11 @@
-//! `literarthur data init|update|migrate`: make a Data root, refresh its template files, or move an
+//! `merlit data init|update|migrate`: make a Data root, refresh its template files, or move an
 //! old checkout's base into one (ADR 0016).
 //!
 //! The content agents' instructions are templates of the software repository
 //! (`templates/data-root/`), embedded here: [`TEMPLATES`] lists them with their path in a Data root.
 //! `init` makes a new Data root (the templates, `papers/`, `notes/`, `env/`, an empty `tags.toml` and
 //! `authors.toml`, the generated files) and names it in the User config. `update` rewrites only the
-//! template files of an existing Data root, found by its marker `.data-root.toml`, and lists what
+//! template files of an existing Data root, found by its marker `.merlit-data.toml`, and lists what
 //! changed; any other file is left alone. `migrate` ([`migrate`]) copies the data paths
 //! ([`paths::DATA_PATHS`]) of an old checkout and its PDF store into a Data root.
 
@@ -18,13 +18,13 @@ pub mod migrate;
 pub mod paths;
 
 /// The marker of a Data root: its presence names a folder as one, its `format` the layout.
-pub const MARKER: &str = ".data-root.toml";
+pub const MARKER: &str = ".merlit-data.toml";
 /// The marker format this build writes and reads.
 pub const FORMAT: i64 = 1;
 
 /// The template files: (path in the Data root, text). The test `templates_lists_every_file` keeps the list whole.
 pub const TEMPLATES: [(&str, &str); 8] = [
-    (MARKER, include_str!("../../../templates/data-root/.data-root.toml")),
+    (MARKER, include_str!("../../../templates/data-root/.merlit-data.toml")),
     ("AGENTS.md", include_str!("../../../templates/data-root/AGENTS.md")),
     ("CLAUDE.md", include_str!("../../../templates/data-root/CLAUDE.md")),
     ("tasks/README.md", include_str!("../../../templates/data-root/tasks/README.md")),
@@ -45,7 +45,7 @@ const TAGS_TOML: &str = "# The tag list: one `name = \"description\"` per tag. C
 const AUTHORS_TOML: &str = "# Author details: one [\"Surname I.\"] table per author, the name as the cards write it.
 # Fields (all optional): full_name, orcid, orcid_source, affiliation, affiliation_source, email.
 # *_source is crossref, openalex or manual. Edit here or in the Dashboard Authors view;
-# `literarthur build db` copies full_name, orcid, affiliation and email into records.sql.
+# `merlit build db` copies full_name, orcid, affiliation and email into records.sql.
 ";
 
 /// What [`install_templates`] did to one template file.
@@ -81,7 +81,7 @@ fn marker_format(root: &Path) -> Result<i64, String> {
     let path = root.join(MARKER);
     let text = std::fs::read_to_string(&path).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
-            format!("{} is not a Data root: it has no {MARKER} (`literarthur data init <path>` makes one)", root.display())
+            format!("{} is not a Data root: it has no {MARKER} (`merlit data init <path>` makes one)", root.display())
         } else {
             format!("cannot read {}: {e}", path.display())
         }
@@ -93,12 +93,12 @@ fn marker_format(root: &Path) -> Result<i64, String> {
         .ok_or_else(|| format!("{} has no integer `format`", path.display()))
 }
 
-/// `literarthur data init <path>`: make the Data root `path` (a missing or empty folder), build its
+/// `merlit data init <path>`: make the Data root `path` (a missing or empty folder), build its
 /// generated files and name it in the User config. Prints each file it created.
 pub fn init(path: &Path, out: &mut dyn Write) -> Result<(), String> {
     let root = std::path::absolute(path).map_err(|e| format!("cannot make {} absolute: {e}", path.display()))?;
     if root.join(MARKER).exists() {
-        return Err(format!("{} is already a Data root (`literarthur data update` refreshes its template files)", root.display()));
+        return Err(format!("{} is already a Data root (`merlit data update` refreshes its template files)", root.display()));
     }
     if root.exists() && std::fs::read_dir(&root).map_err(|e| format!("cannot read {}: {e}", root.display()))?.next().is_some() {
         return Err(format!("{} is not empty: `data init` makes a new Data root in a missing or empty folder", root.display()));
@@ -135,13 +135,13 @@ pub fn init(path: &Path, out: &mut dyn Write) -> Result<(), String> {
     Ok(())
 }
 
-/// `literarthur data update`: rewrite the template files of the Data root `root` that differ from
+/// `merlit data update`: rewrite the template files of the Data root `root` that differ from
 /// the embedded ones, and list them. No other file is touched.
 pub fn update(root: &Path, out: &mut dyn Write) -> Result<(), String> {
     let format = marker_format(root)?;
     if format != FORMAT {
         return Err(format!(
-            "{} has format {format}, this build reads format {FORMAT}: install the newer `literarthur` to update it",
+            "{} has format {format}, this build reads format {FORMAT}: install the newer `merlit` to update it",
             root.join(MARKER).display()
         ));
     }

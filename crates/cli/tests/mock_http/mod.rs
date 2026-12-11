@@ -9,7 +9,7 @@ use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use literarthur_cli::net::{Clock, Request, Response, Transport};
+use merlit_cli::net::{Clock, Request, Response, Transport};
 
 /// A 200 answer with `body` and `headers`.
 pub fn ok(body: &str, headers: &[(&str, &str)]) -> Result<Response, String> {

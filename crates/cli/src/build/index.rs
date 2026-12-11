@@ -1,10 +1,10 @@
-//! `literarthur build index`: `INDEX.md` from the cards, as `build.py index` wrote it (the text is
-//! the core's, `literarthur_core::index`). Prints `wrote INDEX.md`.
+//! `merlit build index`: `INDEX.md` from the cards, as `build.py index` wrote it (the text is
+//! the core's, `merlit_core::index`). Prints `wrote INDEX.md`.
 
 use std::io::Write;
 use std::path::Path;
 
-use literarthur_core::index;
+use merlit_core::index;
 
 /// Write `root/INDEX.md`; prints `wrote INDEX.md` (exit 0), or the error on `err` (exit 1).
 pub fn run(root: &Path, out: &mut dyn Write, err: &mut dyn Write) -> u8 {

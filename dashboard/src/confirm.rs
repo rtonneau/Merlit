@@ -1466,7 +1466,7 @@ mod tests {
     /// A task file the check takes.
     fn task(status: &str, pages: u32) -> String {
         format!(
-            "---\nstatus: {status}\npaper: 2099_T_p\nallowed: [notes/*.md]\ndone: [literarthur check]\nocr_pages: {pages}\n---\nbody\n"
+            "---\nstatus: {status}\npaper: 2099_T_p\nallowed: [notes/*.md]\ndone: [merlit check]\nocr_pages: {pages}\n---\nbody\n"
         )
     }
 
@@ -1582,7 +1582,7 @@ mod tests {
         refused_with("tasks/t1.md would not read as queued", StatusCode::UNPROCESSABLE_ENTITY).await;
         fs::write(bed.root.join("tasks/t1.md"), &t1).unwrap();
         // the batch of today was started already: its Staging copy is there
-        let staging = literarthur_cli::tasks::changes::staging_dir(&bed.root, &chrono::Local::now().format("%Y-%m-%d").to_string());
+        let staging = merlit_cli::tasks::changes::staging_dir(&bed.root, &chrono::Local::now().format("%Y-%m-%d").to_string());
         fs::create_dir_all(&staging).unwrap();
         refused_with("already exists", StatusCode::CONFLICT).await;
         fs::remove_dir_all(&staging).unwrap();
@@ -1676,7 +1676,7 @@ mod tests {
         assert_eq!(of_parts(&[b"ab", b"c"]), of_parts(&[b"ab", b"c"]));
         assert_ne!(of_parts(&[b"ab", b"c"]), of_parts(&[b"a", b"bc"]));
         assert_ne!(of_parts(&[b"abc"]), of_parts(&[b"abd"]));
-        let dir = std::env::temp_dir().join(format!("literarthur-digest-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("merlit-digest-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("f.bin");
         let of_file = |path: &Path| {

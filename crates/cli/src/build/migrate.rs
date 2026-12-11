@@ -1,13 +1,13 @@
-//! `literarthur build migrate`: upgrade every `records.yaml` below the current schema
+//! `merlit build migrate`: upgrade every `records.yaml` below the current schema
 //! (build.py `migrate`, ported). Each file goes through the registered steps
-//! (`literarthur_core::records::MIGRATIONS`) and is rewritten canonically, so its comments are
+//! (`merlit_core::records::MIGRATIONS`) and is rewritten canonically, so its comments are
 //! lost; a file migrated to the current schema must then pass the schema checks. Nothing is
 //! written when one file fails.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use literarthur_core::records::{self, Step};
+use merlit_core::records::{self, Step};
 
 use super::{card_folders, card_key, load_records, paper_file};
 

@@ -4,17 +4,17 @@
 //! one lock for its whole run, so requests wait on the same instance and two never refresh the
 //! Vector cache at once. The file watcher (`search.rs`) raises the stale flag when a `card.md` or a
 //! `.lite.md` changes; the next request then refreshes the cache incrementally. Like the MCP tools
-//! (`literarthur_cli::mcp::semantic`), a first build of a large base is refused: it takes minutes,
-//! so the answer points to `literarthur embed`. The embedder is picked by `literarthur_cli::semantic`
-//! (the test hook `LITERARTHUR_SEMANTIC_FAKE=1` applies); tests give their own factory.
+//! (`merlit_cli::mcp::semantic`), a first build of a large base is refused: it takes minutes,
+//! so the answer points to `merlit embed`. The embedder is picked by `merlit_cli::semantic`
+//! (the test hook `MERLIT_SEMANTIC_FAKE=1` applies); tests give their own factory.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use literarthur_cli::mcp::semantic::COLD_BUILD_MAX_PAPERS;
-use literarthur_semantic::rank::{self, RelatedResult, SemanticResult};
-use literarthur_semantic::{Bm25Index, Cache, DiskSource, Embedder, Error, Reranker};
+use merlit_cli::mcp::semantic::COLD_BUILD_MAX_PAPERS;
+use merlit_semantic::rank::{self, RelatedResult, SemanticResult};
+use merlit_semantic::{Bm25Index, Cache, DiskSource, Embedder, Error, Reranker};
 
 /// How a request failed: the status and the message the handler sends.
 #[derive(Debug, PartialEq)]
@@ -57,7 +57,7 @@ impl Semantic {
     /// The stale flag is shared with the search index, whose watcher raises it.
     #[cfg(not(test))]
     pub fn new(stale: Arc<AtomicBool>) -> Semantic {
-        Semantic::with_factory(stale, Box::new(literarthur_cli::semantic::embedder), Box::new(literarthur_cli::semantic::reranker))
+        Semantic::with_factory(stale, Box::new(merlit_cli::semantic::embedder), Box::new(merlit_cli::semantic::reranker))
     }
 
     pub fn with_factory(stale: Arc<AtomicBool>, factory: Factory, reranker_factory: RerankFactory) -> Semantic {
@@ -68,7 +68,7 @@ impl Semantic {
     fn with_vectors<T>(
         &self,
         root: &Path,
-        rank: impl FnOnce(&dyn Embedder, &literarthur_semantic::Vectors) -> Result<T, Error>,
+        rank: impl FnOnce(&dyn Embedder, &merlit_semantic::Vectors) -> Result<T, Error>,
     ) -> Result<T, Failure> {
         if !root.join("papers").is_dir() {
             return Err(Failure::Unavailable(format!("no papers/ folder under {}", root.display())));
@@ -77,14 +77,14 @@ impl Semantic {
         if model.is_none() {
             let loaded = (self.factory)().map_err(|e| {
                 Failure::Unavailable(format!(
-                    "cannot load the embedding model: {e}. Run `literarthur embed` once in a terminal: it downloads the \
+                    "cannot load the embedding model: {e}. Run `merlit embed` once in a terminal: it downloads the \
                      model and builds the vector cache."
                 ))
             })?;
             *model = Some(loaded);
         }
         let embedder: &dyn Embedder = model.as_deref().ok_or_else(|| Failure::Unavailable("no model".into()))?;
-        let mut cache = Cache::open(&literarthur_cli::semantic::cache_path(root)).map_err(cache_error)?;
+        let mut cache = Cache::open(&merlit_cli::semantic::cache_path(root)).map_err(cache_error)?;
         if self.stale.swap(false, Ordering::SeqCst) {
             let refreshed = (|| {
                 if papers_in(root) > COLD_BUILD_MAX_PAPERS {
@@ -92,7 +92,7 @@ impl Semantic {
                     if warm.cards.is_empty() {
                         return Err(Failure::Unavailable(format!(
                             "the vector cache has no vectors yet and the base holds {} papers: a first build takes \
-                             several minutes. Run `literarthur embed` in a terminal (it can be left to finish), then \
+                             several minutes. Run `merlit embed` in a terminal (it can be left to finish), then \
                              try again.",
                             papers_in(root)
                         )));
@@ -148,7 +148,7 @@ impl Semantic {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use literarthur_semantic::fake::FakeEmbedder;
+    use merlit_semantic::fake::FakeEmbedder;
 
     fn tmp(name: &str) -> std::path::PathBuf {
         let p = std::env::temp_dir().join(format!("semantic-{name}-{}", std::process::id()));
@@ -176,7 +176,7 @@ mod tests {
         Semantic::with_factory(
             stale.clone(),
             Box::new(|| Ok(Box::new(FakeEmbedder::new()))),
-            Box::new(|| Ok(Box::new(literarthur_semantic::rerank::fake::FakeReranker::new()))),
+            Box::new(|| Ok(Box::new(merlit_semantic::rerank::fake::FakeReranker::new()))),
         )
     }
 
@@ -207,7 +207,7 @@ mod tests {
             Box::new(|| Ok(Box::new(FakeEmbedder::new()))),
             Box::new(move || {
                 l.fetch_add(1, Ordering::SeqCst);
-                Ok(Box::new(literarthur_semantic::rerank::fake::FakeReranker::new()))
+                Ok(Box::new(merlit_semantic::rerank::fake::FakeReranker::new()))
             }),
         );
         let plain = s.search(&root, "oxygen depletion", false, 5, false).unwrap();
@@ -266,10 +266,10 @@ mod tests {
                     Ok(Box::new(FakeEmbedder::new()))
                 }
             }),
-            Box::new(|| Ok(Box::new(literarthur_semantic::rerank::fake::FakeReranker::new()))),
+            Box::new(|| Ok(Box::new(merlit_semantic::rerank::fake::FakeReranker::new()))),
         );
         match s.search(&root, "oxygen", false, 3, false) {
-            Err(Failure::Unavailable(m)) => assert!(m.contains("no network") && m.contains("literarthur embed"), "{m}"),
+            Err(Failure::Unavailable(m)) => assert!(m.contains("no network") && m.contains("merlit embed"), "{m}"),
             other => panic!("{other:?}"),
         }
         assert!(s.search(&root, "oxygen", false, 3, false).is_ok());
@@ -285,7 +285,7 @@ mod tests {
         let stale = Arc::new(AtomicBool::new(true));
         let s = fake(&stale);
         match s.search(&root, "title", false, 3, false) {
-            Err(Failure::Unavailable(m)) => assert!(m.contains("literarthur embed"), "{m}"),
+            Err(Failure::Unavailable(m)) => assert!(m.contains("merlit embed"), "{m}"),
             other => panic!("{other:?}"),
         }
         assert!(stale.load(Ordering::SeqCst), "the next request retries");

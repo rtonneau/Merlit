@@ -1,10 +1,10 @@
-//! `literarthur tasks run`: a batch of the queued tasks, in a Staging copy of the Data root.
+//! `merlit tasks run`: a batch of the queued tasks, in a Staging copy of the Data root.
 //!
 //! It reads the tasks of the Data root (none queued: it stops there; Start marks tasks `queued` in
 //! the Data root itself), copies the Data root into a Staging copy in the state folder
 //! ([`changes::make_staging`]) and runs the copy's `queued` tasks in file-name order, each as a
 //! separate `claude -p` process whose prompt is the task body and whose working directory is the
-//! copy (`LITERARTHUR_DATA` is the copy, `LITERARTHUR_SOURCE_DATA` the Data root). The Data root is
+//! copy (`MERLIT_DATA` is the copy, `MERLIT_SOURCE_DATA` the Data root). The Data root is
 //! not written while the batch runs. Per task: status `running` (in the copy's task file, for the
 //! Dashboard), INDEX.md, library.bib and the records database regenerated, the guardrail, then one
 //! Change set ([`changes`]) of what the task changed. A task whose `ocr_pages` would take the running
@@ -16,7 +16,7 @@
 //! Guardrail, on the files a task changed: every changed path must match the task's `allowed` globs
 //! (or be a generated file or a new issues/*.md); no record may become (or change while)
 //! `verified`; then each `done` command must exit 0 and leave the copy as it found it, and
-//! `literarthur check` must find no error that was not there before the agent ran. Any failure puts
+//! `merlit check` must find no error that was not there before the agent ran. Any failure puts
 //! the copy back as it was, marks the task `failed` with the reason in the report, and files an
 //! issue (the Change set of a failed task is that issue). An agent that files an issue and changes
 //! no content is recorded `failed` (stopped by agent), its issue kept. The batch ends with its
@@ -28,11 +28,11 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use literarthur_core::check::Failure;
-use literarthur_core::frontmatter::py_get;
-use literarthur_core::pytext::{repr_str, splitlines, strip};
-use literarthur_core::records::{self, Scalar, Value};
-use literarthur_core::tasks::{
+use merlit_core::check::Failure;
+use merlit_core::frontmatter::py_get;
+use merlit_core::pytext::{repr_str, splitlines, strip};
+use merlit_core::records::{self, Scalar, Value};
+use merlit_core::tasks::{
     self as core, first_five, one_line, plan, report_text, stopped_by_agent, stray_paths, valid_date, Queued, Row, Task, DB_FILES, GENERATED,
     INSTALL_HINT, PAPERS_DIR, TASKS_DIR,
 };
@@ -67,10 +67,10 @@ fn clock() -> String {
     chrono::Local::now().format("%H:%M:%S").to_string()
 }
 
-/// [`Hooks::regenerate`]'s default: INDEX.md and library.bib from the cards (`literarthur build
-/// index`, `bib`), and records.sql and records.sqlite from the records.yaml files (`literarthur
+/// [`Hooks::regenerate`]'s default: INDEX.md and library.bib from the cards (`merlit build
+/// index`, `bib`), and records.sql and records.sqlite from the records.yaml files (`merlit
 /// build db`) once the base has any; a records.yaml that does not validate leaves the database
-/// alone (`literarthur check` reports it): the warning that says so is returned. RuntimeError when
+/// alone (`merlit check` reports it): the warning that says so is returned. RuntimeError when
 /// index or bib fails.
 pub fn default_regenerate(root: &Path) -> Result<Option<String>, Fault> {
     for kind in ["index", "bib"] {
@@ -82,7 +82,7 @@ pub fn default_regenerate(root: &Path) -> Result<Option<String>, Fault> {
         };
         if rc != 0 {
             out.extend(err);
-            return Err(Fault::runtime(format!("literarthur build {kind} failed (exit {rc}): {}", strip(&String::from_utf8_lossy(&out)))));
+            return Err(Fault::runtime(format!("merlit build {kind} failed (exit {rc}): {}", strip(&String::from_utf8_lossy(&out)))));
         }
     }
     let has_records = std::fs::read_dir(root.join(PAPERS_DIR)).map(|rd| rd.flatten().any(|e| e.path().join("records.yaml").is_file())).unwrap_or(false);
@@ -91,7 +91,7 @@ pub fn default_regenerate(root: &Path) -> Result<Option<String>, Fault> {
         let rc = crate::build::db::run(root, &mut out);
         let said = strip(&String::from_utf8_lossy(&out)).to_string();
         if rc != 0 && rc != 1 {
-            return Err(Fault::runtime(format!("literarthur build db failed (exit {rc}): {said}")));
+            return Err(Fault::runtime(format!("merlit build db failed (exit {rc}): {said}")));
         }
         if rc == 1 {
             return Ok(Some(format!("the records database was left as it was: {}", one_line(&said, 200))));
@@ -133,7 +133,7 @@ impl PartialEq for Field {
 fn scalar_text(s: &Scalar) -> String {
     match s {
         Scalar::Text(t) | Scalar::Int(t) => t.clone(),
-        Scalar::Float(f) => literarthur_core::pytext::float_repr(*f),
+        Scalar::Float(f) => merlit_core::pytext::float_repr(*f),
     }
 }
 
@@ -170,7 +170,7 @@ fn newly_verified(b: &Batch, changes: &[FileChange]) -> Result<Vec<String>, Faul
         if c.kind == "removed" || !(parts.len() == 3 && parts[0] == PAPERS_DIR && !parts[1].is_empty() && parts[2] == "records.yaml") {
             continue;
         }
-        let text = |dir: &Path| std::fs::read(dir.join(&c.path)).ok().map(|bytes| literarthur_core::pytext::universal_newlines(&String::from_utf8_lossy(&bytes)));
+        let text = |dir: &Path| std::fs::read(dir.join(&c.path)).ok().map(|bytes| merlit_core::pytext::universal_newlines(&String::from_utf8_lossy(&bytes)));
         let known = text(b.base).map(|t| verified_records(&t)).unwrap_or_default();
         let after = verified_records(&text(b.staging).unwrap_or_default());
         let mut ids: Vec<String> = after.into_iter().filter(|(id, rec)| known.get(id) != Some(rec)).map(|(id, _)| id).collect();
@@ -180,7 +180,7 @@ fn newly_verified(b: &Batch, changes: &[FileChange]) -> Result<Vec<String>, Faul
     Ok(found)
 }
 
-/// A reason when `literarthur check` finds errors in the Staging copy, else "". With a `baseline`
+/// A reason when `merlit check` finds errors in the Staging copy, else "". With a `baseline`
 /// (the messages it reported before the agent ran), only the errors that are not in it count.
 fn check_failure(hooks: &mut dyn Hooks, b: &Batch, baseline: Option<&[String]>) -> Result<String, Fault> {
     let errors: Vec<Failure> = hooks.check_errors(b.staging, Some(b.root))?.into_iter().filter(|e| baseline.is_none_or(|m| !m.contains(&e.message))).collect();
@@ -190,7 +190,7 @@ fn check_failure(hooks: &mut dyn Hooks, b: &Batch, baseline: Option<&[String]>) 
     let (resolved, given) = (crate::check::resolved_root(b.staging).to_string_lossy().into_owned(), b.staging.to_string_lossy().into_owned());
     let first = errors.iter().take(3).map(|e| one_line(&e.message.replace(&resolved, ".").replace(&given, "."), 120)).collect::<Vec<_>>().join("; ");
     let new = if baseline.is_some() { "new errors" } else { "errors" };
-    Ok(format!("literarthur check failed ({} {new}): {first}", errors.len()))
+    Ok(format!("merlit check failed ({} {new}): {first}", errors.len()))
 }
 
 /// Run the guardrail on what the task changed (`changes`; `now`: the Staging copy's snapshot with
@@ -281,7 +281,7 @@ fn fail_task(task: &Task, b: &Batch, snap: &mut BTreeMap<String, String>, seq: u
 }
 
 /// Run `f`, turning a panic in it into a runtime fault, as the old subprocess path saw a crashed
-/// `literarthur` as a failed command. The panic message is still printed to stderr (the log).
+/// `merlit` as a failed command. The panic message is still printed to stderr (the log).
 fn unpanicked<T>(what: &str, f: impl FnOnce() -> Result<T, Fault>) -> Result<T, Fault> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|payload| {
         let message = payload
@@ -354,7 +354,7 @@ fn run_task(hooks: &mut dyn Hooks, task: &Task, b: &Batch, snap: &mut BTreeMap<S
     let (rc, output) = ran?;
     if rc != 0 {
         let out = strip(&output);
-        let last = if out.is_empty() { "no output".to_string() } else { literarthur_core::pytext::head(splitlines(out).last().copied().unwrap_or(""), 120) };
+        let last = if out.is_empty() { "no output".to_string() } else { merlit_core::pytext::head(splitlines(out).last().copied().unwrap_or(""), 120) };
         discard_changes(b, snap)?;
         return fail_task(task, b, snap, seq, format!("agent exited {rc}: {last}"), None);
     }
@@ -387,7 +387,7 @@ fn progress(out: &mut dyn Write, line: &str) {
 
 // ---- the batch --------------------------------------------------------------------
 
-/// `literarthur tasks run`: prints as tasks.py did and returns its exit code (0, 1 a refusal, 2 a
+/// `merlit tasks run`: prints as tasks.py did and returns its exit code (0, 1 a refusal, 2 a
 /// bad option value). Err: a Ctrl-C ([`Fault::Interrupted`]), or a step outside any task that failed.
 pub fn run(root: &Path, o: &Options, hooks: &mut dyn Hooks, out: &mut dyn Write) -> Result<u8, Fault> {
     let date = o.date.clone().unwrap_or_else(today);
@@ -424,7 +424,7 @@ pub fn run(root: &Path, o: &Options, hooks: &mut dyn Hooks, out: &mut dyn Write)
     if !hooks.exe().is_file() {
         let _ = writeln!(
             out,
-            "error: the `literarthur` command cannot run the checks a batch needs: {} is not a program ({INSTALL_HINT})",
+            "error: the `merlit` command cannot run the checks a batch needs: {} is not a program ({INSTALL_HINT})",
             hooks.exe().display()
         );
         return Ok(1);
@@ -507,7 +507,7 @@ fn run_batch(root: &Path, staging: &Path, base: &Path, date: &str, o: &Options, 
     std::fs::write(&report, report_text(date, cap, spent, &rows)).map_err(os_error)?;
     progress(out, &format!("{} batch finished in {}: {}", clock(), core::duration(started.elapsed().as_secs_f64()), core::summary(&rows)));
     let _ = writeln!(out, "batch {date}: Change sets in {}; report {}", changes::batch_dir(root, date).display(), report.display());
-    let _ = writeln!(out, "review them in the Dashboard's Tasks view, or run `literarthur tasks accept {date} [TASK...]` / `literarthur tasks reject {date} [TASK...]`");
+    let _ = writeln!(out, "review them in the Dashboard's Tasks view, or run `merlit tasks accept {date} [TASK...]` / `merlit tasks reject {date} [TASK...]`");
     Ok(0)
 }
 

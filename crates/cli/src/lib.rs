@@ -1,11 +1,11 @@
-//! The file-system and network side of the `literarthur` command: machine settings, issue files,
+//! The file-system and network side of the `merlit` command: machine settings, issue files,
 //! the git hook, the base check on disk (`check`, with git and the records database), `records.yaml`
 //! validation and parsing (`records`), the WebPlotDigitizer import (`digitise`), the digiplot Working project of a paper's figures (`figures`), the generated files (`build`: INDEX.md, library.bib, the records database and the
 //! records.yaml migration; the database is built with a bundled SQLite), authors.toml (`authors`), the disk reader of the core's files
 //! (`source`), the converter (`ocr`: PDFs through the Mistral OCR API to paper folders), the Ingest runs and their
 //! scan (`ingest`), the PDF text layer (`pdftext`), the task runner and its batches (`tasks`, formerly tasks.py), the Dashboard link's MCP bridge (`mcp`, formerly dashboard_mcp.py), and the outside services (the OS keyring for API keys, Crossref, OpenAlex; HTTP in
 //! `net`). The Dashboard server links this library, so the settings are parsed and the services
-//! asked in one place. The core (`literarthur-core`) stays pure and never comes here.
+//! asked in one place. The core (`merlit-core`) stays pure and never comes here.
 
 pub mod apikeys;
 pub mod authors;
@@ -35,7 +35,7 @@ pub mod source;
 pub mod spawn;
 pub mod tasks;
 
-/// The version `literarthur --version` prints after `literarthur `: the package version and the
+/// The version `merlit --version` prints after `merlit `: the package version and the
 /// build id of the sources (`build.rs`). The Dashboard links this library and runs the installed
-/// `literarthur` for its batches: it refuses one whose `--version` is another build.
-pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (build ", env!("LITERARTHUR_BUILD_ID"), ")");
+/// `merlit` for its batches: it refuses one whose `--version` is another build.
+pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (build ", env!("MERLIT_BUILD_ID"), ")");

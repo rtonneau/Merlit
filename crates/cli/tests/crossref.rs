@@ -1,4 +1,4 @@
-//! `literarthur crossref`: the shared Crossref client, ported from tests/test_crossref.py. A queued
+//! `merlit crossref`: the shared Crossref client, ported from tests/test_crossref.py. A queued
 //! fake transport, a fake clock and a file standing in for the keyring (never the network or the
 //! real keyring); the binary runs against a local mock server (`mock_http::serve`).
 //!
@@ -15,9 +15,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command as Process, Output, Stdio};
 use std::sync::{Arc, Mutex};
 
-use literarthur_cli::apikeys::{spec, FileVault, Keys, Vault};
-use literarthur_cli::crossref::{self, Client, Command, Context, ErrorKind};
-use literarthur_cli::pyjson::Value;
+use merlit_cli::apikeys::{spec, FileVault, Keys, Vault};
+use merlit_cli::crossref::{self, Client, Command, Context, ErrorKind};
+use merlit_cli::pyjson::Value;
 use mock_http::{canned, ok, serve, status, FakeClock, Queue};
 
 const MACHINE: &str = "TESTPC";
@@ -25,7 +25,7 @@ const DOI: &str = "10.1000/xyz(1)";
 const DAY: f64 = 24.0 * 3600.0;
 
 fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("literarthur-crossref-{name}-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("merlit-crossref-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
@@ -179,7 +179,7 @@ fn public_requests_carry_no_mailto_and_no_key() {
     let q = Queue::new(vec![ok(&work(DOI), &[])]);
     client(&root, &keys(&root, None, &[]), &q).work(DOI, true).unwrap();
     assert_eq!(q.urls(), ["https://api.crossref.org/works/10.1000/xyz(1)"]);
-    assert_eq!(q.header(0, "user-agent").as_deref(), Some("LiterArthur/0.1"));
+    assert_eq!(q.header(0, "user-agent").as_deref(), Some("Merlit/0.1"));
     assert!(q.header(0, "crossref-api-key").is_none() && q.header(0, "crossref-plus-api-token").is_none());
 }
 
@@ -195,7 +195,7 @@ fn mailto_is_url_encoded_on_every_request() {
     assert_eq!(urls[0], "https://api.crossref.org/works/10.1000/xyz(1)?mailto=a%2Bb%40x.org");
     assert!(urls[1].starts_with("https://api.crossref.org/works?query.bibliographic=Radiolysis+of+water+%26+PFAS&rows=2"));
     assert!(urls[1].ends_with("&mailto=a%2Bb%40x.org"));
-    assert_eq!(q.header(0, "user-agent").as_deref(), Some("LiterArthur/0.1 (mailto:a+b@x.org)"));
+    assert_eq!(q.header(0, "user-agent").as_deref(), Some("Merlit/0.1 (mailto:a+b@x.org)"));
 }
 
 #[test]
@@ -507,7 +507,7 @@ struct Ran {
     err: String,
 }
 
-fn run_cli(root: &Path, k: Keys, machine: &str, command: Command, cache: bool, answers: Vec<Result<literarthur_cli::net::Response, String>>) -> (Ran, Arc<Queue>) {
+fn run_cli(root: &Path, k: Keys, machine: &str, command: Command, cache: bool, answers: Vec<Result<merlit_cli::net::Response, String>>) -> (Ran, Arc<Queue>) {
     let q = Queue::new(answers);
     let ctx = Context {
         root: root.to_path_buf(),
@@ -663,12 +663,12 @@ fn base(name: &str) -> PathBuf {
 
 /// The binary on `root`, with a keyring file, no key or mailto variables, and the mock server.
 fn bin(root: &Path, api: &str, args: &[&str]) -> Output {
-    Process::new(env!("CARGO_BIN_EXE_literarthur"))
+    Process::new(env!("CARGO_BIN_EXE_merlit"))
         .arg("--root")
         .arg(root)
         .args(args)
-        .env("LITERARTHUR_TEST_KEYRING", root.join("test-keyring.json"))
-        .env("LITERARTHUR_CROSSREF_API", api)
+        .env("MERLIT_TEST_KEYRING", root.join("test-keyring.json"))
+        .env("MERLIT_CROSSREF_API", api)
         .env("COMPUTERNAME", MACHINE)
         .env_remove("CROSSREF_MAILTO")
         .env_remove("CROSSREF_PLUS_TOKEN")
@@ -690,7 +690,7 @@ fn the_binary_asks_the_mock_server_with_the_documented_headers() {
     let got = server.received.lock().unwrap()[0].clone();
     assert_eq!(got.line, "GET /works/10.1000/xyz(1)?mailto=a%2Bb%40x.org HTTP/1.1");
     assert_eq!(got.header("crossref-api-key"), Some("Bearer fake-plus-key"));
-    assert_eq!(got.header("user-agent"), Some("LiterArthur/0.1 (mailto:a+b@x.org)"));
+    assert_eq!(got.header("user-agent"), Some("Merlit/0.1 (mailto:a+b@x.org)"));
     assert_eq!(got.header("accept"), Some("application/json"));
 }
 

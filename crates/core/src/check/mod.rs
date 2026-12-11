@@ -1,4 +1,4 @@
-//! The base check (`literarthur check`, formerly `tools/base/check.py`): validates the paper
+//! The base check (`merlit check`, formerly `tools/base/check.py`): validates the paper
 //! folders and the other files of the base, reading them through a [`FileSource`].
 //!
 //! The layout is flat: every sub-folder of `papers/` is one paper folder. A card has no `topic:`
@@ -22,7 +22,7 @@
 //!
 //! [`check`] returns every error as a [`Failure`]: its message (what check.py printed), the paper
 //! folder it concerns (None when it is not about one paper) and its kind (what failed; the
-//! `KIND_*` names are the mechanical ones `literarthur tasks generate` repairs). Messages name files by
+//! `KIND_*` names are the mechanical ones `merlit tasks generate` repairs). Messages name files by
 //! their path under the root as [`Paths`] spells them (check.py's resolved paths).
 //!
 //! What needs more than the files, git and the SQLite database, comes from an [`Env`].
@@ -207,7 +207,7 @@ pub fn load_tag_table(src: &dyn FileSource, paths: &Paths) -> Result<Vec<String>
         .and_then(|t| universal_newlines(&t).parse::<toml::Table>().map_err(|e| e.message().to_string()))
         .map_err(|e| format!("{f}: not valid TOML ({e})"))?;
     let table = match text.get("tags").and_then(toml::Value::as_table) {
-        // an empty table is valid: a new Data root (`literarthur data init`) has no tag yet
+        // an empty table is valid: a new Data root (`merlit data init`) has no tag yet
         Some(t) => t,
         None => return Err(format!("{f}: needs a [tags] table")),
     };

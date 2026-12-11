@@ -1,14 +1,14 @@
 //! The duplicate guard (mistral-ocr.py's "duplicate guard" section): in a papers/ folder that holds
 //! cards, a full conversion OCRs the first [`PROBE_PAGES`] pages only, compares the paper's own DOI
-//! and its titles with the cards (the rules of `literarthur dedup`), and its text with the
+//! and its titles with the cards (the rules of `merlit dedup`), and its text with the
 //! converted folders that have no card yet. A match stops the conversion there.
 
 use std::collections::HashSet;
 use std::path::Path;
 
-use literarthur_core::dedup::{self as core_dedup, Record};
-use literarthur_core::lite::ref_heading;
-use literarthur_core::pytext;
+use merlit_core::dedup::{self as core_dedup, Record};
+use merlit_core::lite::ref_heading;
+use merlit_core::pytext;
 
 use super::bib::Biblio;
 use super::naming::{find_doi, first_page_text, heading_re, ocr_identity, paper_identity, words};

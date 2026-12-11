@@ -1,4 +1,4 @@
-//! `literarthur figures prepare <folder|Key> [<id>...]`: the Working project of a paper, the digiplot
+//! `merlit figures prepare <folder|Key> [<id>...]`: the Working project of a paper, the digiplot
 //! Project folder `digiplot/<folder>.digiplot/` in the state folder (ADR 0014) that the digiplot window opens.
 //!
 //! It holds one digiplot Figure per tagged image of the paper's `figures.yaml` (one per panel when
@@ -23,13 +23,13 @@
 //! the page but seeded from the block's `figure.json` and crop image under `digitised/`, so
 //! re-opening shows the earlier Calibration and Points. `prepare` writes nothing into `papers/`.
 //!
-//! `literarthur figures import <folder|Key> <id> [--panel P]` (see [`import`]) is the way back: it
+//! `merlit figures import <folder|Key> <id> [--panel P]` (see [`import`]) is the way back: it
 //! reads the saved Figure from the Working project, makes its Export (the WebPlotDigitizer JSON
-//! subset `literarthur digitise` reads) and Overlay with digiplot-core, and stores them in
+//! subset `merlit digitise` reads) and Overlay with digiplot-core, and stores them in
 //! `papers/<folder>/digitised/` with the Figure's `figure.json` and crop image, all named after
 //! the Export (`<export>.json`, `<export>.overlay.png`, `<export>.figure.json`,
 //! `<export>.<png|jpg>`). When the Figure's metadata names a record type, the points become
-//! unverified records in records.yaml (through the code of `literarthur digitise`), and a
+//! unverified records in records.yaml (through the code of `merlit digitise`), and a
 //! `digitised` block of figures.yaml records the Digitisation: method, who, the digiplot version,
 //! the date, the axes, the files and the record IDs. Then records.sql and records.sqlite are
 //! rebuilt. A repeated import of the same points changes nothing; a changed one replaces the block
@@ -50,9 +50,9 @@ use digiplot_core::{
     IoError, Metadata, Project, ProjectFile, RecordType, Source,
 };
 use hayro::hayro_syntax::Pdf;
-use literarthur_core::figures::{self as list, Axis, Digitisation, FigureList, FIGURES_NAME};
-use literarthur_core::records::{self, plain_get, PlainDoc, PlainRecord, Value as RecordValue};
-use literarthur_core::{citation_ref, digitise as core, FileSource};
+use merlit_core::figures::{self as list, Axis, Digitisation, FigureList, FIGURES_NAME};
+use merlit_core::records::{self, plain_get, PlainDoc, PlainRecord, Value as RecordValue};
+use merlit_core::{citation_ref, digitise as core, FileSource};
 use serde_json::Value;
 
 use crate::build::lite::ocr_json_path;
@@ -226,7 +226,7 @@ impl Side {
         let pdf = page::find_pdf(root, key, si).and_then(|(_, path)| page::open_pdf(&path));
         let ocr = (|| {
             let path = ocr_json_path(root, folder, si)
-                .ok_or_else(|| format!("no {} for {folder}", literarthur_core::lite::ocr_name(si)))?;
+                .ok_or_else(|| format!("no {} for {folder}", merlit_core::lite::ocr_name(si)))?;
             let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
             serde_json::from_str(&text).map_err(|e| format!("{}: not valid JSON ({e})", path.display()))
         })();
@@ -262,7 +262,7 @@ fn images(root: &Path, folder: &str, key: &str, todo: &[&Entry], warnings: &mut 
     Ok(out)
 }
 
-/// The metadata digiplot hands back to `literarthur digitise`, pre-filled from the entry.
+/// The metadata digiplot hands back to `merlit digitise`, pre-filled from the entry.
 fn fill(figure: &mut Figure, key: &str, e: &Entry) {
     figure.metadata = Metadata {
         paper: Some(key.to_string()),
@@ -623,7 +623,7 @@ fn cited_in_synthesis(root: &Path, ids: &[String]) -> BTreeMap<String, Vec<Strin
     out
 }
 
-/// The base on disk with some files of one paper added or replaced: what `literarthur check`
+/// The base on disk with some files of one paper added or replaced: what `merlit check`
 /// would read once they are written.
 struct Staged<'a> {
     disk: DiskSource<'a>,
@@ -670,11 +670,11 @@ pub fn import(root: &Path, a: &ImportArgs) -> Result<Imported, String> {
     // The saved Figure of the Working project.
     let project_dir = working_dir(root).join(format!("{folder}.digiplot"));
     if !project_dir.is_dir() {
-        return Err(format!("no Working project {}: run `literarthur figures prepare {}` first", project_dir.display(), a.paper));
+        return Err(format!("no Working project {}: run `merlit figures prepare {}` first", project_dir.display(), a.paper));
     }
     let (file, project) = ProjectFile::open(&project_dir).map_err(io)?;
     let Some(fig) = project.figures.iter().find(|f| f.slug == entry.slug) else {
-        return Err(format!("the Working project has no {shown}: run `literarthur figures prepare {} {}` first", a.paper, a.id));
+        return Err(format!("the Working project has no {shown}: run `merlit figures prepare {} {}` first", a.paper, a.id));
     };
     let saved = "set it in digiplot and save the project";
     if !fig.calibration.is_complete() {
@@ -763,7 +763,7 @@ pub fn import(root: &Path, a: &ImportArgs) -> Result<Imported, String> {
             let blockers = list::retire_blockers(o, &doc, &cited_in_synthesis(root, &old_ids));
             if !blockers.is_empty() {
                 return Err(format!(
-                    "{shown}: its earlier Digitisation cannot be replaced:\n  {}\n(--force replaces it anyway: the records are retired, and a synthesis page that cites one fails `literarthur check`)",
+                    "{shown}: its earlier Digitisation cannot be replaced:\n  {}\n(--force replaces it anyway: the records are retired, and a synthesis page that cites one fails `merlit check`)",
                     blockers.join("\n  ")
                 ));
             }
@@ -935,7 +935,7 @@ pub struct Listed {
 fn paper_images(root: &Path, folder: &str) -> Vec<list::ImageInfo> {
     let mut out = Vec::new();
     for si in [false, true] {
-        let text = fs::read_to_string(paper_file(root, folder, &literarthur_core::lite::lite_name(folder, si))).ok();
+        let text = fs::read_to_string(paper_file(root, folder, &merlit_core::lite::lite_name(folder, si))).ok();
         let from_text = text.map(|t| list::lite_images(&t, si)).unwrap_or_default();
         let ocr = ocr_json_path(root, folder, si)
             .and_then(|p| fs::read_to_string(p).ok())
@@ -1038,7 +1038,7 @@ pub fn tag(root: &Path, a: &TagArgs) -> Result<String, String> {
         let found = paper_images(root, &folder)
             .into_iter()
             .find(|i| i.id == id && a.source.as_deref().is_none_or(|s| (s == "si") == i.si))
-            .ok_or_else(|| format!("{folder} has no image {id:?}{}: `literarthur figures list {}` shows them", a.source.as_ref().map_or(String::new(), |s| format!(" in its {s} text")), a.paper))?;
+            .ok_or_else(|| format!("{folder} has no image {id:?}{}: `merlit figures list {}` shows them", a.source.as_ref().map_or(String::new(), |s| format!(" in its {s} text")), a.paper))?;
         let source = if found.si { "si" } else { "main" }.to_string();
         let entry = figures.figures.iter_mut().find(|f| f.id == id);
         match entry {

@@ -1,4 +1,4 @@
-//! `literarthur page` end to end, ported one for one from tests/test_page.py: a synthetic repo and
+//! `merlit page` end to end, ported one for one from tests/test_page.py: a synthetic repo and
 //! paper folder in a temp directory, the binary run with `--root` and a private temp directory.
 
 use std::path::PathBuf;
@@ -40,7 +40,7 @@ fn pdf(pages: usize) -> Vec<u8> {
 
 /// (fake repo root, the same root again, private temp dir) with a 3-page PDF for KEY.
 fn env(name: &str) -> Env {
-    let base = std::env::temp_dir().join(format!("literarthur-page-it-{name}-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("merlit-page-it-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let repo = base.join("repo");
     std::fs::create_dir_all(repo.join("papers").join(FOLDER)).unwrap();
@@ -55,7 +55,7 @@ fn env(name: &str) -> Env {
 }
 
 fn page(e: &Env, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_literarthur"))
+    Command::new(env!("CARGO_BIN_EXE_merlit"))
         .arg("--root")
         .arg(&e.repo)
         .arg("page")
@@ -188,7 +188,7 @@ fn si_png_name_differs_from_the_main_one() {
     done(e);
 }
 
-// A batch's Staging copy leaves the PDFs out: `LITERARTHUR_SOURCE_DATA` names the Data root it was
+// A batch's Staging copy leaves the PDFs out: `MERLIT_SOURCE_DATA` names the Data root it was
 // made from, and the page tool reads the PDF there (never writing to it).
 #[test]
 fn a_staging_copy_without_the_pdf_reads_the_source_data_root() {
@@ -197,10 +197,10 @@ fn a_staging_copy_without_the_pdf_reads_the_source_data_root() {
     std::fs::create_dir_all(copy.join("papers").join(FOLDER)).unwrap();
     std::fs::copy(e.repo.join("papers").join(FOLDER).join("card.md"), copy.join("papers").join(FOLDER).join("card.md")).unwrap();
     let run = |source: Option<&PathBuf>, args: &[&str]| {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_literarthur"));
-        cmd.arg("--root").arg(&copy).arg("page").args(args).env("COMPUTERNAME", MACHINE).env("TMP", &e.tmp).env("TEMP", &e.tmp).env("TMPDIR", &e.tmp).env_remove("LITERARTHUR_SOURCE_DATA");
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_merlit"));
+        cmd.arg("--root").arg(&copy).arg("page").args(args).env("COMPUTERNAME", MACHINE).env("TMP", &e.tmp).env("TEMP", &e.tmp).env("TMPDIR", &e.tmp).env_remove("MERLIT_SOURCE_DATA");
         if let Some(s) = source {
-            cmd.env("LITERARTHUR_SOURCE_DATA", s);
+            cmd.env("MERLIT_SOURCE_DATA", s);
         }
         cmd.output().unwrap()
     };

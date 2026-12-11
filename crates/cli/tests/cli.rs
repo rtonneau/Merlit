@@ -1,16 +1,16 @@
-//! The `literarthur` binary end to end: settings, issue file.
-//! `CARGO_BIN_EXE_literarthur` is the binary cargo built for this test run.
+//! The `merlit` binary end to end: settings, issue file.
+//! `CARGO_BIN_EXE_merlit` is the binary cargo built for this test run.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 fn bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_literarthur"))
+    Command::new(env!("CARGO_BIN_EXE_merlit"))
 }
 
 fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("literarthur-cli-it-{name}-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("merlit-cli-it-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
@@ -42,18 +42,18 @@ fn ok(o: &Output) -> String {
     text(&o.stdout)
 }
 
-/// The "Machine settings:" block of `literarthur settings`: its path, then one line per key.
+/// The "Machine settings:" block of `merlit settings`: its path, then one line per key.
 fn machine_block(out: &str) -> Vec<String> {
     let at = out.lines().position(|l| l.starts_with("Machine settings: ")).expect("a Machine settings line");
     out.lines().skip(at).map(String::from).collect()
 }
 
-// `literarthur settings`: the User config path, the Data root, the state dirs, then the machine settings path and every key.
+// `merlit settings`: the User config path, the Data root, the state dirs, then the machine settings path and every key.
 #[test]
 fn settings_prints_the_paths_and_every_key() {
     let root = tmp("settings");
     let (cfg, state) = (tmp("settings-cfg"), tmp("settings-state"));
-    let run = |machine: &str| bin().arg("--data").arg(&root).args(["settings", "--machine", machine]).env("LITERARTHUR_CONFIG_DIR", &cfg).env("LITERARTHUR_STATE_DIR", &state).output().unwrap();
+    let run = |machine: &str| bin().arg("--data").arg(&root).args(["settings", "--machine", machine]).env("MERLIT_CONFIG_DIR", &cfg).env("MERLIT_STATE_DIR", &state).output().unwrap();
     let out = ok(&run("pc"));
     let want_path = root.join("env").join("PC").join("settings.toml");
     assert!(out.contains(&format!("User config: {}\n", cfg.join("config.toml").display())), "{out}");
@@ -62,10 +62,10 @@ fn settings_prints_the_paths_and_every_key() {
     assert_eq!(machine_block(&out), [format!("Machine settings: {}", want_path.display())]);
 
     std::fs::create_dir_all(want_path.parent().unwrap()).unwrap();
-    let (key, warning) = literarthur_cli::settings::RETIRED_KEY;
-    std::fs::write(&want_path, format!("{key} = 'D:/Store/LiterArthur'\ndefault_ocr_cap = 0\n")).unwrap();
+    let (key, warning) = merlit_cli::settings::RETIRED_KEY;
+    std::fs::write(&want_path, format!("{key} = 'D:/Store/Merlit'\ndefault_ocr_cap = 0\n")).unwrap();
     let block = machine_block(&ok(&run("PC")));
-    assert_eq!(block[1..], [format!("  {key} = \"D:/Store/LiterArthur\""), "  default_ocr_cap = 0".to_string(), format!("warning: {warning}")]);
+    assert_eq!(block[1..], [format!("  {key} = \"D:/Store/Merlit\""), "  default_ocr_cap = 0".to_string(), format!("warning: {warning}")]);
     for d in [&root, &cfg, &state] {
         let _ = std::fs::remove_dir_all(d);
     }
@@ -89,9 +89,9 @@ fn the_data_root_comes_from_the_flag_else_the_env_var_else_the_user_config() {
     let (from_config, from_env, from_flag) = (tmp("order-config-root"), tmp("order-env-root"), tmp("order-flag-root"));
     let cmd = |env_root: Option<&Path>, flag: Option<&Path>, args: &[&str]| {
         let mut c = bin();
-        c.env("LITERARTHUR_CONFIG_DIR", &cfg).env("LITERARTHUR_STATE_DIR", &state).env_remove("LITERARTHUR_DATA");
+        c.env("MERLIT_CONFIG_DIR", &cfg).env("MERLIT_STATE_DIR", &state).env_remove("MERLIT_DATA");
         if let Some(r) = env_root {
-            c.env("LITERARTHUR_DATA", r);
+            c.env("MERLIT_DATA", r);
         }
         if let Some(f) = flag {
             c.arg("--data").arg(f);
@@ -103,7 +103,7 @@ fn the_data_root_comes_from_the_flag_else_the_env_var_else_the_user_config() {
     let out = cmd(None, None, &["settings"]);
     assert_eq!(out.status.code(), Some(1));
     let err = text(&out.stderr);
-    assert!(err.contains("--data") && err.contains("LITERARTHUR_DATA") && err.contains("settings set-data"), "{err}");
+    assert!(err.contains("--data") && err.contains("MERLIT_DATA") && err.contains("settings set-data"), "{err}");
     // set-data writes the User config, and nothing needs a Data root for it
     let out = cmd(None, None, &["settings", "set-data", &from_config.to_string_lossy()]);
     assert!(ok(&out).contains("data_root"));
@@ -116,7 +116,7 @@ fn the_data_root_comes_from_the_flag_else_the_env_var_else_the_user_config() {
     }
 }
 
-// test_file_issue_writes_open_issue, with its check.issue_errors part: `literarthur check` accepts the file.
+// test_file_issue_writes_open_issue, with its check.issue_errors part: `merlit check` accepts the file.
 #[test]
 fn issue_file_writes_an_issue_the_base_check_accepts() {
     let repo = repo_root();

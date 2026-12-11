@@ -1,4 +1,4 @@
-//! The Core crate of LiterArthur: the base's domain logic (cards, frontmatter, authors, tags,
+//! The Core crate of Merlit: the base's domain logic (cards, frontmatter, authors, tags,
 //! citations, issues, search), with no file-system or network access of its own. It reads the
 //! base through a [`FileSource`]: the Dashboard server gives it the disk, the tests (and the
 //! WebAssembly build) a [`MemSource`]. Nothing here writes: the server's write sides (tag and
@@ -31,7 +31,7 @@
 //!   `bib_text`);
 //! - [`issues`]: `list`, `get` and `context` (the issue queue and the passage an issue cites);
 //! - [`tasks`]: the task file (`Task::parse`, `task_errors`), the agent's command and allowed rules
-//!   (`agent_command`, `allowed_tools`) and the texts `literarthur tasks` writes;
+//!   (`agent_command`, `allowed_tools`) and the texts `merlit tasks` writes;
 //! - [`search::SearchIndex`]: the full-text index (`build`, `update_path`, `search`).
 
 pub mod api;

@@ -419,7 +419,7 @@ mod tests {
     use crate::cache::{CardVector, Cache, PassageVector};
     use crate::fake::{FakeEmbedder, MODEL_ID, REVISION};
     use crate::rerank::fake::FakeReranker;
-    use literarthur_core::MemSource;
+    use merlit_core::MemSource;
 
     fn card(key: &str, title: &str, summary: &str) -> String {
         format!("---\nkey: {key}\ntitle: \"{title}\"\ntags: [flash]\n---\n\n## One-line summary\n{summary}\n\n## Key findings\n- {summary}\n")

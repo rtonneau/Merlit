@@ -21,7 +21,7 @@
   type Form = Record<Field, string>;
   type SortCol = 'name' | 'full_name' | 'orcid' | 'affiliation' | 'count';
 
-  /** A proposal of a Fetch (`literarthur authors fetch`). */
+  /** A proposal of a Fetch (`merlit authors fetch`). */
   interface Proposal {
     name: string;
     field: string;

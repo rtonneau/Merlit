@@ -39,32 +39,32 @@ use source::DiskSource;
 struct Assets;
 
 #[derive(Parser)]
-#[command(about = "Local dashboard for the LiterArthur knowledge base")]
+#[command(about = "Local dashboard for the Merlit knowledge base")]
 struct Args {
     /// Port to listen on (127.0.0.1 only).
     #[arg(long, default_value_t = 7878)]
     port: u16,
-    /// The Data root (default: LITERARTHUR_DATA, else data_root of the User config).
+    /// The Data root (default: MERLIT_DATA, else data_root of the User config).
     #[arg(long, alias = "root")]
     data: Option<PathBuf>,
     /// Command Start runs from the Data root, split on white space; `--ocr-cap N --date D`
     /// is appended. Default: the CLI's launcher.
-    #[arg(long, default_value = "literarthur tasks run")]
+    #[arg(long, default_value = "merlit tasks run")]
     launcher: String,
     /// Command "Add papers" runs from the Data root, split on white space; `run <status>
-    /// --budget B` is appended. Default: the CLI's ingest launcher (`literarthur ingest`).
-    #[arg(long, default_value = "literarthur ingest")]
+    /// --budget B` is appended. Default: the CLI's ingest launcher (`merlit ingest`).
+    #[arg(long, default_value = "merlit ingest")]
     ingest_launcher: String,
     /// Command "Make task" and "Tasks from decided issues" run from the Data root, split on
     /// white space; `--issue issues/<id>.md` or `--issues` is appended. Default: the CLI's generator.
-    #[arg(long, default_value = "literarthur tasks generate")]
+    #[arg(long, default_value = "merlit tasks generate")]
     generator: String,
 }
 
 /// The Ingest run launcher the tests' app uses (never started by them).
 #[cfg(test)]
 fn ingest_cli() -> tasks::Launcher {
-    tasks::Launcher { program: "literarthur".into(), args: vec!["ingest".into()] }
+    tasks::Launcher { program: "merlit".into(), args: vec!["ingest".into()] }
 }
 
 #[derive(Clone)]
@@ -76,13 +76,13 @@ struct AppState {
     search: Arc<search::SearchIndex>,
     /// The embedding model and the Vector cache of the semantic search (loaded by the first request).
     semantic: Arc<semantic::Semantic>,
-    /// What Start runs (`literarthur tasks run`; a stub in tests).
+    /// What Start runs (`merlit tasks run`; a stub in tests).
     launcher: Arc<tasks::Launcher>,
     /// The launcher this server started last: a second Start is refused while it is alive.
     batch: Arc<tasks::BatchSlot>,
-    /// What "Make task" runs (`literarthur tasks generate`; a stub in tests).
+    /// What "Make task" runs (`merlit tasks generate`; a stub in tests).
     generator: Arc<tasks::Launcher>,
-    /// What "Add papers" runs (`literarthur ingest`; `run <status> --budget B` is appended).
+    /// What "Add papers" runs (`merlit ingest`; `run <status> --budget B` is appended).
     ingest_launcher: Arc<tasks::Launcher>,
     /// The Ingest run launcher this server started last.
     ingest: Arc<tasks::BatchSlot>,
@@ -91,13 +91,13 @@ struct AppState {
     /// How a Loose PDF is removed: the OS Recycle Bin (a folder under the temp directory in tests).
     remover: ingest::Remover,
     /// The API keys (the OS keyring and the environment; a keyring file in tests).
-    keys: literarthur_cli::apikeys::Keys,
+    keys: merlit_cli::apikeys::Keys,
     /// The network of the Settings view's tests (canned answers in tests).
     net: settings::NetFactory,
 }
 
 fn error(status: StatusCode, msg: impl Into<String>) -> Response {
-    (status, dto::sorted(&literarthur_core::api::ApiError { error: msg.into() })).into_response()
+    (status, dto::sorted(&merlit_core::api::ApiError { error: msg.into() })).into_response()
 }
 
 /// Run `op` with the write lock held, in a blocking thread.
@@ -118,9 +118,9 @@ async fn health(State(st): State<AppState>) -> Json<Value> {
     dto::sorted(&dto::Health { root: st.root.display().to_string(), status: "ok".into() })
 }
 
-async fn list_papers(State(st): State<AppState>) -> Json<literarthur_core::papers::Library> {
+async fn list_papers(State(st): State<AppState>) -> Json<merlit_core::papers::Library> {
     let root = st.root.clone();
-    let lib = tokio::task::spawn_blocking(move || literarthur_core::papers::scan(&DiskSource::new(&root)))
+    let lib = tokio::task::spawn_blocking(move || merlit_core::papers::scan(&DiskSource::new(&root)))
         .await
         .unwrap_or_default();
     Json(lib)
@@ -208,9 +208,9 @@ async fn related_papers(
     }
 }
 
-async fn list_issues(State(st): State<AppState>) -> Json<literarthur_core::issues::IssueList> {
+async fn list_issues(State(st): State<AppState>) -> Json<merlit_core::issues::IssueList> {
     let root = st.root.clone();
-    let list = tokio::task::spawn_blocking(move || literarthur_core::issues::list(&DiskSource::new(&root)))
+    let list = tokio::task::spawn_blocking(move || merlit_core::issues::list(&DiskSource::new(&root)))
         .await
         .unwrap_or_default();
     Json(list)
@@ -221,15 +221,15 @@ async fn get_issue(State(st): State<AppState>, UrlPath(id): UrlPath<String>) -> 
     let root = st.root.clone();
     let found = tokio::task::spawn_blocking(move || {
         let src = DiskSource::new(&root);
-        literarthur_core::issues::get(&src, &id).map(|i| {
-            let ctx = literarthur_core::issues::context(&src, &i);
+        merlit_core::issues::get(&src, &id).map(|i| {
+            let ctx = merlit_core::issues::context(&src, &i);
             (i, ctx)
         })
     })
     .await
     .unwrap_or(None);
     match found {
-        Some((issue, context)) => dto::sorted(&literarthur_core::api::IssueDetail { context, issue }).into_response(),
+        Some((issue, context)) => dto::sorted(&merlit_core::api::IssueDetail { context, issue }).into_response(),
         None => error(StatusCode::NOT_FOUND, "no such issue"),
     }
 }
@@ -305,12 +305,12 @@ async fn generate_tasks(st: AppState, args: Vec<String>) -> Response {
     }
 }
 
-/// Make the task of one issue (`literarthur tasks generate --issue issues/<id>.md`).
+/// Make the task of one issue (`merlit tasks generate --issue issues/<id>.md`).
 async fn make_issue_task(State(st): State<AppState>, UrlPath(id): UrlPath<String>) -> Response {
     let root = st.root.clone();
     let known = {
         let id = id.clone();
-        tokio::task::spawn_blocking(move || literarthur_core::issues::exists(&DiskSource::new(&root), &id))
+        tokio::task::spawn_blocking(move || merlit_core::issues::exists(&DiskSource::new(&root), &id))
             .await
             .unwrap_or(false)
     };
@@ -320,7 +320,7 @@ async fn make_issue_task(State(st): State<AppState>, UrlPath(id): UrlPath<String
     generate_tasks(st, vec!["--issue".into(), format!("issues/{id}.md")]).await
 }
 
-/// Make the tasks of every decided issue (`literarthur tasks generate --issues`).
+/// Make the tasks of every decided issue (`merlit tasks generate --issues`).
 async fn make_issue_tasks(State(st): State<AppState>) -> Response {
     generate_tasks(st, vec!["--issues".into()]).await
 }
@@ -443,12 +443,12 @@ fn settle_locked(st: &AppState, accept: bool, body: &SettleBody) -> Response {
     }
 }
 
-/// Copy Change sets into the Data root (`literarthur tasks accept`).
+/// Copy Change sets into the Data root (`merlit tasks accept`).
 async fn accept_review(State(st): State<AppState>, Json(body): Json<SettleBody>) -> Response {
     locked(st, move |st| settle_locked(st, true, &body)).await
 }
 
-/// Drop Change sets (`literarthur tasks reject`).
+/// Drop Change sets (`merlit tasks reject`).
 async fn reject_review(State(st): State<AppState>, Json(body): Json<SettleBody>) -> Response {
     locked(st, move |st| settle_locked(st, false, &body)).await
 }
@@ -663,8 +663,8 @@ async fn save_paper_meta(
 /// The Author entries of the base, each with its full name, paper count and papers.
 async fn list_authors(State(st): State<AppState>) -> Response {
     let root = st.root.clone();
-    match tokio::task::spawn_blocking(move || literarthur_core::authors::list(&DiskSource::new(&root))).await {
-        Ok(authors) => dto::sorted(&literarthur_core::api::AuthorList { authors }).into_response(),
+    match tokio::task::spawn_blocking(move || merlit_core::authors::list(&DiskSource::new(&root))).await {
+        Ok(authors) => dto::sorted(&merlit_core::api::AuthorList { authors }).into_response(),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
@@ -720,7 +720,7 @@ async fn author_write(
     locked(st, move |st| author_locked(st, op)).await
 }
 
-/// The rebuild of an edit: `literarthur build` in-process (a stand-in in some tests).
+/// The rebuild of an edit: `merlit build` in-process (a stand-in in some tests).
 fn builder_of(st: &AppState) -> cardmeta::Builder {
     cardmeta::builder_for(&st.root)
 }
@@ -750,7 +750,7 @@ struct FetchBody {
     author: Option<String>,
 }
 
-/// The proposals of `literarthur authors fetch --json` (OpenAlex and Crossref; writes nothing),
+/// The proposals of `merlit authors fetch --json` (OpenAlex and Crossref; writes nothing),
 /// computed in-process with the server's keys and network.
 async fn fetch_authors(State(st): State<AppState>, body: axum::body::Bytes) -> Response {
     let body: FetchBody = if body.iter().all(u8::is_ascii_whitespace) {
@@ -767,15 +767,15 @@ async fn fetch_authors(State(st): State<AppState>, body: axum::body::Bytes) -> R
         let ctx = crossref_context(&st);
         let (openalex_key, _) = st.keys.lookup("openalex").unwrap_or_default();
         let mut client = ctx.client(Box::new(|_| {}));
-        let mut services = literarthur_cli::authors::Services {
+        let mut services = merlit_cli::authors::Services {
             openalex: ctx.transport.as_ref(),
-            openalex_root: literarthur_cli::openalex::API_ROOT,
+            openalex_root: merlit_cli::openalex::API_ROOT,
             openalex_key: &openalex_key,
             crossref: &mut client,
         };
-        literarthur_cli::authors::fetch_details(&st.root, author.as_deref(), &mut services)
+        merlit_cli::authors::fetch_details(&st.root, author.as_deref(), &mut services)
             .map(|r| r.to_value().to_serde())
-            .map_err(|e| format!("literarthur authors fetch failed: ERROR {e}"))
+            .map_err(|e| format!("merlit authors fetch failed: ERROR {e}"))
     })
     .await;
     match res {
@@ -798,17 +798,17 @@ async fn accept_authors(State(st): State<AppState>, Json(body): Json<AcceptBody>
     link::noted(res, note)
 }
 
-// ---- API keys (ADR 0005): kept by `literarthur_cli::apikeys` in the OS keyring, never sent back ----
+// ---- API keys (ADR 0005): kept by `merlit_cli::apikeys` in the OS keyring, never sent back ----
 
-/// The keys `literarthur apikeys` knows; any other name is a 404.
-const API_KEYS: [&str; 2] = [literarthur_cli::apikeys::KEYS[0].name, literarthur_cli::apikeys::KEYS[1].name];
+/// The keys `merlit apikeys` knows; any other name is a 404.
+const API_KEYS: [&str; 2] = [merlit_cli::apikeys::KEYS[0].name, merlit_cli::apikeys::KEYS[1].name];
 
 /// Run `op` (keyring and network calls) in a blocking thread and answer its JSON; an error text
 /// never holds `secret`.
 async fn external_json(
     st: AppState,
     secret: Option<String>,
-    op: impl FnOnce(&AppState) -> Result<literarthur_cli::pyjson::Value, String> + Send + 'static,
+    op: impl FnOnce(&AppState) -> Result<merlit_cli::pyjson::Value, String> + Send + 'static,
 ) -> Response {
     let res = tokio::task::spawn_blocking(move || op(&st)).await;
     let redact = |m: String| match secret.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -862,23 +862,23 @@ async fn clear_key(State(st): State<AppState>, UrlPath(name): UrlPath<String>) -
     .await
 }
 
-// ---- Crossref (`literarthur_cli::crossref` owns the pool rule; ADR 0005, ADR 0006) ----
+// ---- Crossref (`merlit_cli::crossref` owns the pool rule; ADR 0005, ADR 0006) ----
 
 /// The Crossref context of this app: its root, the settings file it edits, its keys and network.
-fn crossref_context(st: &AppState) -> literarthur_cli::crossref::Context {
-    literarthur_cli::crossref::Context {
+fn crossref_context(st: &AppState) -> merlit_cli::crossref::Context {
+    merlit_cli::crossref::Context {
         root: st.root.as_ref().clone(),
         machine: st.machine.to_string(),
         keys: st.keys.clone(),
         transport: (st.net)(),
-        clock: Arc::new(literarthur_cli::net::SystemClock::default()),
-        api_root: literarthur_cli::crossref::API_ROOT.into(),
+        clock: Arc::new(merlit_cli::net::SystemClock::default()),
+        api_root: merlit_cli::crossref::API_ROOT.into(),
         cache: true,
     }
 }
 
 /// The Crossref status: `{mode, label, mailto, mailto_source, mailto_env, key_set, key_source,
-/// key_env, warnings}` (`literarthur crossref status --json`; never the key).
+/// key_env, warnings}` (`merlit crossref status --json`; never the key).
 async fn crossref_status_json(st: AppState) -> Response {
     external_json(st, None, |st| Ok(crossref_context(st).access(&mut |_| {}).status())).await
 }
@@ -918,17 +918,17 @@ async fn set_crossref_mailto(State(st): State<AppState>, Json(body): Json<Mailto
 }
 
 /// One uncached request to Crossref: the pool it answers from (`x-api-pool`) against the expected one
-/// (`literarthur crossref test --json`).
+/// (`merlit crossref test --json`).
 async fn crossref_test(State(st): State<AppState>) -> Response {
     external_json(st, None, |st| Ok(crossref_context(st).client(Box::new(|_| {})).test())).await
 }
 
 /// One uncached request to OpenAlex: whether the API key is set and accepted, with its daily budget
-/// (`literarthur openalex test --json`; never the key).
+/// (`merlit openalex test --json`; never the key).
 async fn openalex_test(State(st): State<AppState>) -> Response {
     external_json(st, None, |st| {
         let (key, source) = st.keys.lookup("openalex")?;
-        Ok(literarthur_cli::openalex::test(&key, source, (st.net)().as_ref(), literarthur_cli::openalex::API_ROOT))
+        Ok(merlit_cli::openalex::test(&key, source, (st.net)().as_ref(), merlit_cli::openalex::API_ROOT))
     })
     .await
 }
@@ -936,8 +936,8 @@ async fn openalex_test(State(st): State<AppState>) -> Response {
 /// The tag list with, for each tag, its description and the cards that use it.
 async fn list_tags(State(st): State<AppState>) -> Response {
     let root = st.root.clone();
-    match tokio::task::spawn_blocking(move || literarthur_core::tags::list(&DiskSource::new(&root))).await {
-        Ok(tags) => dto::sorted(&literarthur_core::api::TagList { tags }).into_response(),
+    match tokio::task::spawn_blocking(move || merlit_core::tags::list(&DiskSource::new(&root))).await {
+        Ok(tags) => dto::sorted(&merlit_core::api::TagList { tags }).into_response(),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
@@ -1020,7 +1020,7 @@ async fn remove_tag(State(st): State<AppState>, UrlPath(name): UrlPath<String>) 
 /// One paper: card, text files and their page markers.
 async fn get_paper(State(st): State<AppState>, UrlPath(folder): UrlPath<String>) -> Response {
     let root = st.root.clone();
-    match tokio::task::spawn_blocking(move || literarthur_core::papers::detail(&DiskSource::new(&root), &folder)).await {
+    match tokio::task::spawn_blocking(move || merlit_core::papers::detail(&DiskSource::new(&root), &folder)).await {
         Ok(Some(Ok(d))) => Json(d).into_response(),
         Ok(Some(Err(e))) => error(StatusCode::UNPROCESSABLE_ENTITY, format!("cannot read the card: {e}")),
         Ok(None) => error(StatusCode::NOT_FOUND, "no such paper"),
@@ -1042,9 +1042,9 @@ async fn get_paper_page(
     axum::extract::Query(p): axum::extract::Query<PageParams>,
 ) -> Response {
     let root = st.root.clone();
-    let page = move || literarthur_core::papers::page(&DiskSource::new(&root), &folder, p.si, p.page);
+    let page = move || merlit_core::papers::page(&DiskSource::new(&root), &folder, p.si, p.page);
     match tokio::task::spawn_blocking(page).await {
-        Ok(Some(text)) => dto::sorted(&literarthur_core::api::PageText { page: p.page, si: p.si, text }).into_response(),
+        Ok(Some(text)) => dto::sorted(&merlit_core::api::PageText { page: p.page, si: p.si, text }).into_response(),
         Ok(None) => error(StatusCode::NOT_FOUND, format!("no text for page {}", p.page)),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
@@ -1058,8 +1058,8 @@ async fn get_paper_text(
 ) -> Response {
     let root = st.root.clone();
     let si = q.si;
-    match tokio::task::spawn_blocking(move || literarthur_core::papers::full_text(&DiskSource::new(&root), &folder, si)).await {
-        Ok(Some((file, text))) => dto::sorted(&literarthur_core::api::FullText { file, si, text }).into_response(),
+    match tokio::task::spawn_blocking(move || merlit_core::papers::full_text(&DiskSource::new(&root), &folder, si)).await {
+        Ok(Some((file, text))) => dto::sorted(&merlit_core::api::FullText { file, si, text }).into_response(),
         Ok(None) => error(StatusCode::NOT_FOUND, "no such text"),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
@@ -1263,8 +1263,8 @@ async fn get_settings(State(st): State<AppState>) -> Response {
 
 fn settings_view(st: &AppState, s: &settings::Settings) -> dto::SettingsView {
     dto::SettingsView {
-        config_data_root: literarthur_cli::dataroot::config_data_root().ok().flatten().map(|p| p.display().to_string()),
-        config_file: literarthur_cli::dataroot::config_path().map(|p| p.display().to_string()).unwrap_or_default(),
+        config_data_root: merlit_cli::dataroot::config_data_root().ok().flatten().map(|p| p.display().to_string()),
+        config_file: merlit_cli::dataroot::config_path().map(|p| p.display().to_string()).unwrap_or_default(),
         data_root: st.root.display().to_string(),
         default_pdfcraft: settings::DEFAULT_PDFCRAFT.into(),
         error: None,
@@ -1305,7 +1305,7 @@ struct DataRootBody {
     path: String,
 }
 
-/// Name the Data root in the User config, as `literarthur settings set-data` does; refused (422) when
+/// Name the Data root in the User config, as `merlit settings set-data` does; refused (422) when
 /// it is not a folder. It applies when the Dashboard restarts (this server keeps its own root).
 async fn save_data_root(State(st): State<AppState>, Json(body): Json<DataRootBody>) -> Response {
     let path = PathBuf::from(body.path.trim());
@@ -1321,7 +1321,7 @@ async fn save_data_root(State(st): State<AppState>, Json(body): Json<DataRootBod
         return (StatusCode::UNPROCESSABLE_ENTITY, dto::sorted(&v)).into_response();
     }
     let _guard = st.write_lock.lock().unwrap_or_else(|e| e.into_inner());
-    match literarthur_cli::dataroot::set_data_root(&path).and_then(|_| settings_now()) {
+    match merlit_cli::dataroot::set_data_root(&path).and_then(|_| settings_now()) {
         Ok(v) => dto::sorted(&v).into_response(),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
@@ -1346,7 +1346,7 @@ fn app_with(root: PathBuf) -> Router {
     app_with_launcher(root, tasks::Launcher::default_cli())
 }
 
-/// Tests give Start a stub command; none ever runs the real `literarthur tasks run`.
+/// Tests give Start a stub command; none ever runs the real `merlit tasks run`.
 #[cfg(test)]
 fn app_with_launcher(root: PathBuf, launcher: tasks::Launcher) -> Router {
     app_with_generator(root, launcher, tasks::Launcher::default_generator())
@@ -1423,8 +1423,8 @@ fn semantic_of(index: &search::SearchIndex) -> semantic::Semantic {
     #[cfg(test)]
     return semantic::Semantic::with_factory(
         index.semantic_stale(),
-        Box::new(|| Ok(Box::new(literarthur_semantic::fake::FakeEmbedder::new()))),
-        Box::new(|| Ok(Box::new(literarthur_semantic::rerank::fake::FakeReranker::new()))),
+        Box::new(|| Ok(Box::new(merlit_semantic::fake::FakeEmbedder::new()))),
+        Box::new(|| Ok(Box::new(merlit_semantic::rerank::fake::FakeReranker::new()))),
     );
     #[cfg(not(test))]
     semantic::Semantic::new(index.semantic_stale())
@@ -1546,7 +1546,7 @@ pub fn strip_verbatim(path: &Path) -> PathBuf {
 #[tokio::main]
 async fn main() {
     let args = Args::parse();
-    let root = literarthur_cli::dataroot::resolve(args.data.as_deref()).unwrap_or_else(|e| {
+    let root = merlit_cli::dataroot::resolve(args.data.as_deref()).unwrap_or_else(|e| {
         eprintln!("{e}");
         std::process::exit(2);
     });
@@ -1558,7 +1558,7 @@ async fn main() {
         std::process::exit(1);
     });
     println!(
-        "LiterArthur dashboard on http://{addr} (Data root {})",
+        "Merlit dashboard on http://{addr} (Data root {})",
         root.display()
     );
     // Index the base, then keep the index current while the server runs.
@@ -1590,7 +1590,7 @@ async fn main() {
 
 #[cfg(test)]
 mod tests {
-    use literarthur_cli::ingest::{state_dir as dash_dir, state_file as dash_file};
+    use merlit_cli::ingest::{state_dir as dash_dir, state_file as dash_file};
     use super::*;
     use axum::{body::Body, http::Request};
     use http_body_util::BodyExt;
@@ -1621,10 +1621,7 @@ mod tests {
 
     #[tokio::test]
     async fn papers_endpoint_lists_cards() {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .to_path_buf();
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("tests/fixture");
         let n = std::fs::read_dir(root.join("papers"))
             .unwrap()
             .flatten()
@@ -1788,7 +1785,7 @@ mod tests {
         assert_eq!(st, StatusCode::OK);
         let v: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(v["machine"], TEST_MACHINE);
-        assert!(v["settings"].get(literarthur_cli::settings::RETIRED_KEY.0).is_none());
+        assert!(v["settings"].get(merlit_cli::settings::RETIRED_KEY.0).is_none());
         let put = |b: Value| {
             Request::put("/api/settings")
                 .header("content-type", "application/json")
@@ -1800,7 +1797,7 @@ mod tests {
         assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
         assert!(!settings::path(&root, TEST_MACHINE).exists());
         // a leftover retired key is ignored and not written back
-        let retired = literarthur_cli::settings::RETIRED_KEY.0;
+        let retired = merlit_cli::settings::RETIRED_KEY.0;
         let (st, body, _) = call(r(), put(json!({ retired: "E:/old", "default_ocr_cap": 3 }))).await;
         assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
         let s = settings::load(&root, TEST_MACHINE).unwrap();
@@ -1814,7 +1811,7 @@ mod tests {
         let root = fixture("api-data-root");
         let next = tmp("api-data-root-next");
         // the User config of this test is its own, not the shared one (this is the only test that reads or writes it)
-        std::env::set_var(literarthur_cli::dataroot::CONFIG_DIR_ENV, tmp("api-data-root-config"));
+        std::env::set_var(merlit_cli::dataroot::CONFIG_DIR_ENV, tmp("api-data-root-config"));
         let r = || app_with(root.clone());
         let put = |p: &str| {
             Request::put("/api/settings/data-root")
@@ -1828,18 +1825,18 @@ mod tests {
         assert_eq!(v["data_root"], root.display().to_string());
         assert!(v["config_file"].as_str().unwrap().ends_with("config.toml"));
         // not a folder: refused, the User config unchanged
-        let before = literarthur_cli::dataroot::config_data_root().unwrap();
+        let before = merlit_cli::dataroot::config_data_root().unwrap();
         let missing = next.join("nope");
         let (st, body, _) = call(r(), put(&missing.display().to_string())).await;
         assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{}", String::from_utf8_lossy(&body));
-        assert_eq!(literarthur_cli::dataroot::config_data_root().unwrap(), before);
+        assert_eq!(merlit_cli::dataroot::config_data_root().unwrap(), before);
         // a folder: written to the User config, shown back; this server keeps its root
         let (st, body, _) = call(r(), put(&next.display().to_string())).await;
         assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
         let v: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(v["config_data_root"], next.display().to_string());
         assert_eq!(v["data_root"], root.display().to_string());
-        assert_eq!(literarthur_cli::dataroot::config_data_root().unwrap(), Some(next.clone()));
+        assert_eq!(merlit_cli::dataroot::config_data_root().unwrap(), Some(next.clone()));
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&next);
     }
@@ -2023,14 +2020,14 @@ tags: [flash]
     #[tokio::test]
     async fn semantic_endpoint_refuses_a_cold_large_base_with_a_503() {
         let root = fixture("api-semantic-cold");
-        for i in 0..=literarthur_cli::mcp::semantic::COLD_BUILD_MAX_PAPERS {
+        for i in 0..=merlit_cli::mcp::semantic::COLD_BUILD_MAX_PAPERS {
             add_paper(&root, &format!("2099_P{i}_x"), &format!("P{i}_2099"), "Title", "Text.");
         }
         let app = app_with(root.clone());
         let (st, body, _) = call(app, Request::get("/api/semantic?q=title").body(Body::empty()).unwrap()).await;
         assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
         let v: Value = serde_json::from_slice(&body).unwrap();
-        assert!(v["error"].as_str().unwrap().contains("literarthur embed"));
+        assert!(v["error"].as_str().unwrap().contains("merlit embed"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -2065,7 +2062,7 @@ tags: [flash]
     }
 
     fn task_doc(status: &str, paper: &str, ocr: u32) -> String {
-        format!("---\nstatus: {status}\npaper: {paper}\nallowed: [notes/*.md]\ndone: [literarthur check]\nocr_pages: {ocr}\n---\nDo it.\n")
+        format!("---\nstatus: {status}\npaper: {paper}\nallowed: [notes/*.md]\ndone: [merlit check]\nocr_pages: {ocr}\n---\nDo it.\n")
     }
 
     /// A temp git repo: tasks a (failed), b (running), c (done), plus a README.
@@ -2081,7 +2078,7 @@ tags: [flash]
         root
     }
 
-    /// A stand-in for `literarthur tasks run`: prints its arguments and its directory, waits, prints again.
+    /// A stand-in for `merlit tasks run`: prints its arguments and its directory, waits, prints again.
     fn stub_launcher(name: &str) -> tasks::Launcher {
         stub_launcher_for(name, 4)
     }
@@ -2113,7 +2110,7 @@ tags: [flash]
         }
     }
 
-    /// A `literarthur build` step that fails (exit 3) and writes nothing.
+    /// A `merlit build` step that fails (exit 3) and writes nothing.
     fn failing_build(_: &Path, _: &[String], _: &mut dyn std::io::Write) -> u8 {
         3
     }
@@ -2126,9 +2123,9 @@ tags: [flash]
         root
     }
 
-    /// `literarthur check` on a temp base, in-process: whether it passes, and its errors.
+    /// `merlit check` on a temp base, in-process: whether it passes, and its errors.
     fn base_check(root: &Path) -> (bool, String) {
-        let report = literarthur_cli::check::check(root);
+        let report = merlit_cli::check::check(root);
         (report.errors.is_empty(), report.errors.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("\n"))
     }
 
@@ -2453,13 +2450,13 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// A rename done through the API leaves a base that `literarthur check` accepts (run on the temp copy).
+    /// A rename done through the API leaves a base that `merlit check` accepts (run on the temp copy).
     #[tokio::test]
     async fn check_passes_after_a_rename() {
         let root = tags_fixture("tags-check");
         let check = base_check;
         for what in ["index", "bib"] {
-            assert_eq!(literarthur_cli::build::run_step(&root, &[what.to_string()], &mut Vec::new()), 0, "literarthur build {what}");
+            assert_eq!(merlit_cli::build::run_step(&root, &[what.to_string()], &mut Vec::new()), 0, "merlit build {what}");
         }
         let (ok, text) = check(&root);
         assert!(ok, "the check fails on the fixture before the rename: {text}");
@@ -2509,14 +2506,14 @@ flash = \"only\"
     const ORCID_A: &str = "0000-0002-1825-0097";
     const ORCID_B: &str = "0000-0002-1694-233X";
 
-    /// A `literarthur build` step that logs its sub-command to `<root>/build-calls.log`, then runs.
+    /// A `merlit build` step that logs its sub-command to `<root>/build-calls.log`, then runs.
     fn logging_build(root: &Path, args: &[String], out: &mut dyn std::io::Write) -> u8 {
         let mut log = std::fs::OpenOptions::new().create(true).append(true).open(root.join("build-calls.log")).unwrap();
         std::io::Write::write_all(&mut log, format!("{}\n", args[0]).as_bytes()).unwrap();
-        literarthur_cli::build::run_step(root, args, out)
+        merlit_cli::build::run_step(root, args, out)
     }
 
-    /// Make the server's `literarthur build` steps (not `db`) log their sub-command; the log's path.
+    /// Make the server's `merlit build` steps (not `db`) log their sub-command; the log's path.
     fn log_build_calls(root: &Path) -> PathBuf {
         cardmeta::stub_build(root, logging_build);
         root.join("build-calls.log")
@@ -2565,7 +2562,7 @@ flash = \"only\"
         assert_eq!((a["affiliation"].as_str(), a["affiliation_source"].as_str()), (Some("Univ. Test, FR"), Some("manual")));
         assert_eq!((a["email"].as_str(), a["full_name"].as_str(), a["used"].as_bool()), (Some("t@x.org"), Some("Testauthor, Alice"), Some(true)));
         assert_eq!(v["changed"], json!([]));
-        // only `db` runs (`literarthur build db`): no index or bib step, records.sql is written
+        // only `db` runs (`merlit build db`): no index or bib step, records.sql is written
         assert!(calls(&log).is_empty());
         let toml = read(&root, "authors.toml");
         assert!(toml.ends_with(&format!(
@@ -2818,7 +2815,7 @@ flash = \"only\"
         )
         .unwrap();
         // a database to put back
-        assert_eq!(literarthur_cli::build::db::run(&root, &mut Vec::new()), 0);
+        assert_eq!(merlit_cli::build::db::run(&root, &mut Vec::new()), 0);
         let before = snapshot(&root);
         assert!(before[6].is_some() && before[7].is_some());
         // the failing step is the last one (`db`), after the cards and authors.toml were written:
@@ -2871,7 +2868,7 @@ flash = \"only\"
 
     #[tokio::test]
     async fn api_keys_are_kept_in_the_keyring_and_never_sent_back() {
-        use literarthur_cli::apikeys::{spec, FileVault, Vault};
+        use merlit_cli::apikeys::{spec, FileVault, Vault};
         let root = authors_fixture("api-keys");
         // the test build keeps keys in this file, never in the OS keyring
         let vault = FileVault::new(root.join(".scratch/test-keyring.json"));
@@ -3033,11 +3030,11 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// The fetch runs in-process (`literarthur authors fetch --json`) on the server's keys and network
+    /// The fetch runs in-process (`merlit authors fetch --json`) on the server's keys and network
     /// (canned answers in tests: `settings::test_net`): OpenAlex and Crossref know only the work of
     /// the first card.
     #[tokio::test]
-    async fn fetch_returns_the_proposals_of_literarthur_authors_fetch() {
+    async fn fetch_returns_the_proposals_of_merlit_authors_fetch() {
         let root = authors_fixture("authors-fetch");
         let (st, v) = send(&root, "POST", "/api/authors/fetch", None).await;
         assert_eq!(st, StatusCode::OK, "{v}");
@@ -3146,9 +3143,9 @@ flash = \"only\"
     async fn check_passes_after_author_saves_renames_merges_and_deletes() {
         let root = authors_fixture("authors-check");
         for what in ["index", "bib"] {
-            assert_eq!(literarthur_cli::build::run_step(&root, &[what.to_string()], &mut Vec::new()), 0, "literarthur build {what}");
+            assert_eq!(merlit_cli::build::run_step(&root, &[what.to_string()], &mut Vec::new()), 0, "merlit build {what}");
         }
-        assert_eq!(literarthur_cli::build::db::run(&root, &mut Vec::new()), 0, "literarthur build db");
+        assert_eq!(merlit_cli::build::db::run(&root, &mut Vec::new()), 0, "merlit build db");
         let check = || base_check(&root);
         let (ok, text) = check();
         assert!(ok, "the check fails on the fixture before the edits: {text}");
@@ -3345,7 +3342,7 @@ flash = \"only\"
     async fn start_refuses_when_the_batch_of_the_day_exists() {
         let root = task_repo("api-tasks-exists");
         // a batch of today whose Staging copy is still there (it runs, or died)
-        std::fs::create_dir_all(literarthur_cli::tasks::changes::staging_dir(&root, &today())).unwrap();
+        std::fs::create_dir_all(merlit_cli::tasks::changes::staging_dir(&root, &today())).unwrap();
         let r = || app_with_launcher(root.clone(), stub_launcher("api-tasks-exists-stub"));
         call(r(), put_selection(&["a"])).await;
         let (st, body, _) = call(r(), start_req(json!({}))).await;
@@ -3353,8 +3350,8 @@ flash = \"only\"
         assert!(String::from_utf8_lossy(&body).contains("already exists"));
         assert!(std::fs::read_to_string(root.join("tasks/a.md")).unwrap().contains("status: failed"));
         // the mirror of a dead run alone is enough, and the refusal names it
-        std::fs::remove_dir_all(literarthur_cli::tasks::changes::staging_dir(&root, &today())).unwrap();
-        let mirror = literarthur_cli::tasks::changes::base_dir(&root, &today());
+        std::fs::remove_dir_all(merlit_cli::tasks::changes::staging_dir(&root, &today())).unwrap();
+        let mirror = merlit_cli::tasks::changes::base_dir(&root, &today());
         std::fs::create_dir_all(&mirror).unwrap();
         let (st, body, _) = call(r(), start_req(json!({}))).await;
         assert_eq!(st, StatusCode::CONFLICT);
@@ -3368,14 +3365,14 @@ flash = \"only\"
     async fn start_refuses_a_task_running_in_a_staging_copy() {
         let root = task_repo("api-tasks-staging");
         // the runner writes `running` only in the Staging copy; here the Data root says `failed`
-        let wt = literarthur_cli::tasks::changes::staging_root(&root).join("2020-01-01/tasks");
+        let wt = merlit_cli::tasks::changes::staging_root(&root).join("2020-01-01/tasks");
         std::fs::create_dir_all(&wt).unwrap();
         std::fs::write(wt.join("a.md"), task_doc("running", "P_a", 0)).unwrap();
         // a finished batch and the logs folder do not count
-        let done = literarthur_cli::tasks::changes::staging_root(&root).join("2019-12-31/tasks");
+        let done = merlit_cli::tasks::changes::staging_root(&root).join("2019-12-31/tasks");
         std::fs::create_dir_all(&done).unwrap();
         std::fs::write(done.join("c.md"), task_doc("done", "P_c", 0)).unwrap();
-        let logs = literarthur_cli::tasks::changes::staging_root(&root).join("2020-01-01-logs/tasks");
+        let logs = merlit_cli::tasks::changes::staging_root(&root).join("2020-01-01-logs/tasks");
         std::fs::create_dir_all(&logs).unwrap();
         std::fs::write(logs.join("c.md"), task_doc("running", "P_c", 0)).unwrap();
         let r = || app_with_launcher(root.clone(), stub_launcher("api-tasks-staging-stub"));
@@ -3468,7 +3465,7 @@ flash = \"only\"
         let listed = get_json(r(), "/api/tasks").await;
         assert_eq!(listed["tasks"][0]["status"], "rejected");
         assert_eq!(listed["tasks"][1]["status"], "accepted");
-        let _ = std::fs::remove_dir_all(literarthur_cli::dataroot::state_root(&root).unwrap());
+        let _ = std::fs::remove_dir_all(merlit_cli::dataroot::state_root(&root).unwrap());
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -3488,7 +3485,7 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// A stand-in for `literarthur tasks generate`: logs its arguments to `args.log` (beside the script),
+    /// A stand-in for `merlit tasks generate`: logs its arguments to `args.log` (beside the script),
     /// creates `tasks/<name>.md` in its working directory for each `created <name>` line of
     /// `out.txt`, prints `out.txt` and exits with the number in `code.txt` (0 when absent).
     /// Returns the launcher and the folder holding those files.
@@ -3538,7 +3535,7 @@ flash = \"only\"
     #[tokio::test]
     async fn make_task_runs_the_generator_on_one_issue_and_selects_the_task() {
         let root = issue_task_repo("api-make-task");
-        let name = literarthur_core::issues::issue_task_name("2026-01-02_y");
+        let name = merlit_core::issues::issue_task_name("2026-01-02_y");
         let (generator, dir) = stub_generator("api-make-task-stub", &format!("created {name}\ngenerated 1 task(s), filed 0 issue(s); commit the new tasks before `run`\n"));
         let r = || app_with_generator(root.clone(), tasks::Launcher::default_cli(), generator.clone());
         let (st, v) = json_of(call(r(), post_empty("/api/issues/2026-01-02_y/task")).await).await;

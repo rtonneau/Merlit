@@ -2,7 +2,7 @@
 
 This folder is a **Data root**: a base of scientific papers converted from PDF to Markdown
 (Mistral OCR), used to answer questions, write text, extract simulation inputs, and compare
-studies. It holds only content; the software that reads and writes it (the `literarthur`
+studies. It holds only content; the software that reads and writes it (the `merlit`
 command and the Dashboard) lives elsewhere. Work here as a content agent: read the base, write
 the files listed in "Writing into the base", and never edit code.
 
@@ -15,7 +15,7 @@ Other subjects come in as tags (for example `geant4-dna` for Geant4-DNA method p
 
 The layout is flat: every paper has one folder, `papers/<folder>/`, whatever its
 subject. A paper's subject is its **Primary tag**: the first entry of the `tags:` list
-of its `card.md`. Cards have no `topic:` field, and `literarthur check` rejects one.
+of its `card.md`. Cards have no `topic:` field, and `merlit check` rejects one.
 A paper relevant to other subjects carries their tags after the Primary tag; there is
 no cross-listing.
 
@@ -24,33 +24,33 @@ no cross-listing.
 - **No git.** The Data root is a plain folder that OneDrive (or another sync tool) shares between
   machines. Never run git here, and never look for history: there is none beyond the sync
   tool's file versions. There is no Publish step either; a file you write is saved as soon as it is written.
-- **Where it is.** Every `literarthur` command finds the Data root from `--data <path>`, else the
-  environment variable `LITERARTHUR_DATA`, else `data_root` of the User config (written by
-  `literarthur data init` or `literarthur settings set-data <path>`). **The working directory is
+- **Where it is.** Every `merlit` command finds the Data root from `--data <path>`, else the
+  environment variable `MERLIT_DATA`, else `data_root` of the User config (written by
+  `merlit data init` or `merlit settings set-data <path>`). **The working directory is
   ignored**: starting in this folder does not make it the Data root, so a command run here writes
-  wherever the User config points. Before you write anything, run `literarthur settings` and
+  wherever the User config points. Before you write anything, run `merlit settings` and
   confirm that the Data root it prints is this folder; if it is not, pass `--data <this folder>` to
-  every command or set `LITERARTHUR_DATA` to it. `literarthur settings` also prints the machine
-  settings in use. The marker file `.data-root.toml` (`format = 1`) names a folder as a Data root.
+  every command or set `MERLIT_DATA` to it. `merlit settings` also prints the machine
+  settings in use. The marker file `.merlit-data.toml` (`format = 1`) names a folder as a Data root.
 - **Per-machine state is not here.** Caches (the Vector cache, the Crossref cache), the digiplot
   Working projects, Ingest run status files, the Selection, duplicates set aside and the Staging
   copies and Change sets of batches live in the machine's state folder, outside the Data root
-  (`literarthur settings` prints it). Never put such files in the Data root.
-- **The lock.** A Batch (`literarthur tasks run`) or an Ingest run takes the file `.lock` here, so two
+  (`merlit settings` prints it). Never put such files in the Data root.
+- **The lock.** A Batch (`merlit tasks run`) or an Ingest run takes the file `.lock` here, so two
   machines never run one at once. A second start refuses and names the holder. Never create, edit or
-  delete `.lock` yourself; `literarthur tasks unlock [--force]` removes a stale one, and only the user decides that.
+  delete `.lock` yourself; `merlit tasks unlock [--force]` removes a stale one, and only the user decides that.
 - **Conflict copies.** When two machines edit one file before the sync catches up, OneDrive keeps
-  both: `<stem>-<MACHINE>[-N].<ext>` next to `<stem>.<ext>`. `literarthur check` reports every such copy
+  both: `<stem>-<MACHINE>[-N].<ext>` next to `<stem>.<ext>`. `merlit check` reports every such copy
   whose `<MACHINE>` is this machine or a machine with an `env/<MACHINE>/` folder as an error. Do not merge or delete one yourself: tell the user, or file an issue.
-- **Template files.** `AGENTS.md`, `CLAUDE.md`, `.data-root.toml`, `tasks/README.md`, `issues/README.md`,
+- **Template files.** `AGENTS.md`, `CLAUDE.md`, `.merlit-data.toml`, `tasks/README.md`, `issues/README.md`,
   `synthesis/README.md` and `.claude/skills/*/SKILL.md` come from the software and are rewritten by
-  `literarthur data update`. Do not edit them: a change made here is lost at the next update.
+  `merlit data update`. Do not edit them: a change made here is lost at the next update.
   File an issue for a rule that needs changing.
 
 ## Layout
 
 ```
-.data-root.toml               the marker of a Data root (format = 1)
+.merlit-data.toml             the marker of a Data root (format = 1)
 AGENTS.md, CLAUDE.md          these instructions (template files)
 .claude/skills/               the skills ingest-papers and review-draft (template files)
 .lock                         present only while a Batch or an Ingest run holds the Data root
@@ -70,8 +70,8 @@ notes/                        dated drafts and comparisons written by agents
 synthesis/                    living pages, one per research question (see Synthesis pages)
 tasks/                        agent task files (frontmatter + prompt); format in tasks/README.md
 issues/                       problems agents file for the user to rule on; format in issues/README.md
-eval/                         optional: semantic-questions.yaml, the questions `literarthur semantic-eval` scores
-env/<MACHINE>/settings.toml   the machine settings of each desktop (see The `literarthur` command)
+eval/                         optional: semantic-questions.yaml, the questions `merlit semantic-eval` scores
+env/<MACHINE>/settings.toml   the machine settings of each desktop (see The `merlit` command)
 tags.toml                     the tag list (see Tags)
 library.bib                   BibTeX of the papers in this base, one entry per paper
 authors.toml                  author details: full name, ORCID, affiliation, e-mail (see Authors)
@@ -79,39 +79,39 @@ records.sqlite                all records.yaml as a SQLite database (generated, 
 records.sql                   the same database as sorted SQL text (generated)
 ```
 
-`literarthur check` validates this layout, every card and every synthesis page (`--paper <folder|Key>`
+`merlit check` validates this layout, every card and every synthesis page (`--paper <folder|Key>`
 keeps one paper's errors, `--added-since YYYY-MM-DD` those of the papers whose card `added:` is on or after the date, `--json`
 prints each error with its paper and kind). It also reports an OneDrive conflict copy (`<stem>-<NAME>[-N].<ext>`
 next to `<stem>.<ext>`). The check reads only the Data root, never a PDF.
 
-## The `literarthur` command
+## The `merlit` command
 
-`literarthur` is the one command that reads and writes the base. Its commands:
-`literarthur settings` (print the User config, the Data root, the state folder and the machine settings; `settings set-data <path>` names the Data root),
-`literarthur data init|update` (create a Data root, or refresh its template files),
-`literarthur issue file` (file an open issue, see Issues), `literarthur page` (a PDF page, see Reading a question),
-`literarthur review extract|resolve|search` (the draft-review helper, see Reviewing a draft),
-`literarthur dedup records|match-text|match-identity|stored-copies` (the duplicate checks, answering JSON),
-`literarthur ocr`, `literarthur trim-md` and `literarthur ingest scan|new|run|mark|duplicate` (the converter and the ingest, see Adding papers),
-`literarthur build db|migrate` (the records database and the `records.yaml` schema upgrades, see Records),
-`literarthur build index|bib` (`INDEX.md` and `library.bib` from the cards, see Writing into the base),
-`literarthur build lite` (a paper's `.lite.md` from its OCR response and `corrections.yaml`, see Page markers and Writing into the base),
-`literarthur authors fetch|dump|validate` (see Authors), `literarthur digitise` (see Records),
-`literarthur figures list|tag|prepare|open|import|tasks` (the digiplot link, see Figures),
-`literarthur records validate|parse` (a `records.yaml` checked, or read as JSON; see Records),
-`literarthur check` (the base check, see Layout),
-`literarthur tasks list|generate|backfill|run|accept|reject|unlock` (the task runner and its batches, see `tasks/README.md`),
-`literarthur embed [--full]`, `literarthur semantic <query> [--hybrid]` and `literarthur related <Key>` (Semantic search, see Reading a question),
-`literarthur apikeys`, `literarthur crossref` and `literarthur openalex` (outside services, see Authors),
-and `literarthur mcp` (the Dashboard link's MCP server, see Dashboard link). `literarthur <command> --help` gives the options of each.
+`merlit` is the one command that reads and writes the base. Its commands:
+`merlit settings` (print the User config, the Data root, the state folder and the machine settings; `settings set-data <path>` names the Data root),
+`merlit data init|update` (create a Data root, or refresh its template files),
+`merlit issue file` (file an open issue, see Issues), `merlit page` (a PDF page, see Reading a question),
+`merlit review extract|resolve|search` (the draft-review helper, see Reviewing a draft),
+`merlit dedup records|match-text|match-identity|stored-copies` (the duplicate checks, answering JSON),
+`merlit ocr`, `merlit trim-md` and `merlit ingest scan|new|run|mark|duplicate` (the converter and the ingest, see Adding papers),
+`merlit build db|migrate` (the records database and the `records.yaml` schema upgrades, see Records),
+`merlit build index|bib` (`INDEX.md` and `library.bib` from the cards, see Writing into the base),
+`merlit build lite` (a paper's `.lite.md` from its OCR response and `corrections.yaml`, see Page markers and Writing into the base),
+`merlit authors fetch|dump|validate` (see Authors), `merlit digitise` (see Records),
+`merlit figures list|tag|prepare|open|import|tasks` (the digiplot link, see Figures),
+`merlit records validate|parse` (a `records.yaml` checked, or read as JSON; see Records),
+`merlit check` (the base check, see Layout),
+`merlit tasks list|generate|backfill|run|accept|reject|unlock` (the task runner and its batches, see `tasks/README.md`),
+`merlit embed [--full]`, `merlit semantic <query> [--hybrid]` and `merlit related <Key>` (Semantic search, see Reading a question),
+`merlit apikeys`, `merlit crossref` and `merlit openalex` (outside services, see Authors),
+and `merlit mcp` (the Dashboard link's MCP server, see Dashboard link). `merlit <command> --help` gives the options of each.
 
 Commands take the Data root as described in "The Data root". A caller that cannot find the command stops with an
 error that names the install step (see the software's README).
 
-A batch (`literarthur tasks run`) gives its agents and `done` commands its own binary, as `$LITERARTHUR_BIN`
+A batch (`merlit tasks run`) gives its agents and `done` commands its own binary, as `$MERLIT_BIN`
 and first on `PATH`, and works in a Staging copy of the Data root (a copy without the PDFs and the
-`ocr.json` files): their working directory and `$LITERARTHUR_DATA` are that copy, and
-`$LITERARTHUR_SOURCE_DATA` is the Data root it was made from, where `page`, `build lite`, `figures
+`ocr.json` files): their working directory and `$MERLIT_DATA` are that copy, and
+`$MERLIT_SOURCE_DATA` is the Data root it was made from, where `page`, `build lite`, `figures
 prepare` and the correction check of `check` read a PDF or an `ocr.json` the copy lacks (never writing
 there). Each task ends in a Change set, accepted or rejected with `tasks accept|reject` or in the
 Dashboard's Batch review (see `tasks/README.md`).
@@ -138,7 +138,7 @@ the page held only furniture or was cut as back matter. A page's text runs from
 its marker to the next one; a marker with no text after it (followed directly
 by the next marker, or at the end of the file) is a page whose text was all cut
 as back matter. Cite a page as
-"PDF p. N". `literarthur check` fails when a `.lite.md` has no marker, a
+"PDF p. N". `merlit check` fails when a `.lite.md` has no marker, a
 malformed one, or markers that do not strictly increase.
 
 A paper's supplement (SI) is a second text in the same folder, `<folder>.si.lite.md`,
@@ -147,7 +147,7 @@ with its own markers: `N` is then the page index in the **SI PDF**, not the main
 check apply to it. Cite an SI page as "SI p. N". A paper with no SI has no such file.
 
 Markers are part of the generated text: rebuild them with
-`literarthur build lite <folder>` (or `--all`), which re-runs the converter's own pipeline on
+`merlit build lite <folder>` (or `--all`), which re-runs the converter's own pipeline on
 `assets/ocr.json` (`assets/ocr.si.json` for the SI), then applies the paper's `corrections.yaml`.
 It writes a paper only when the rebuilt text equals the current one apart from the markers and the
 corrections, and reports the difference otherwise. When the paper has a supplement,
@@ -166,9 +166,9 @@ puts it, in `not_to_use/`. A new PDF waits loose in `papers/` until it is conver
 Read in this order, stopping when the question is answered:
 
 1. `INDEX.md`: pick candidate papers by title and tags (the first tag is the paper's subject).
-   When the right terms are unknown, also run `literarthur semantic "<question>"` (add
+   When the right terms are unknown, also run `merlit semantic "<question>"` (add
    `--hybrid` to mix in term matching; MCP: `search_semantic`, `search_hybrid`) or
-   `literarthur related <Key>` (MCP: `find_related`) for candidate papers and passages.
+   `merlit related <Key>` (MCP: `find_related`) for candidate papers and passages.
 2. Their `card.md`: confirm relevance, locate the section that holds the answer.
 3. The `.lite.md`, at that section. Grep across `papers/*/*.lite.md` for terms the
    cards do not cover (a species, a rate constant, a dose-per-pulse value). A semantic
@@ -176,22 +176,22 @@ Read in this order, stopping when the question is answered:
    citing it; a passage is a lead, not a source.
 
    Semantic search runs the Hugging Face model `BAAI/bge-small-en-v1.5` in
-   the `literarthur` binary (candle). Its vectors (several per card: the title with summary and tags, then one per Key finding, a paper ranking by 0.7 times
+   the `merlit` binary (candle). Its vectors (several per card: the title with summary and tags, then one per Key finding, a paper ranking by 0.7 times
    its head vector's similarity plus 0.3 times its best finding's;
    one per ~200-word window of each page) live in the Vector cache `cache/semantic/vectors.sqlite` of the state folder,
    refreshed incrementally before each query; the first build of a machine is
-   `literarthur embed` (about 10 minutes on CPU). The top 30 papers are then reordered by a cross-encoder
+   `merlit embed` (about 10 minutes on CPU). The top 30 papers are then reordered by a cross-encoder
    (`cross-encoder/ms-marco-MiniLM-L-6-v2`, fused with the earlier order by reciprocal rank fusion): on by default,
    about 2.5 s per query on CPU against about 40 ms without; `--no-rerank` (MCP: `rerank: false`) turns it off,
-   `related` is never reranked. `literarthur semantic-eval [--hybrid] [--json]` scores both orders on
+   `related` is never reranked. `merlit semantic-eval [--hybrid] [--json]` scores both orders on
    `eval/semantic-questions.yaml` (recall@5, recall@10, MRR).
 4. The PDF, only to verify an OCR-garbled equation, table or figure value. It is in
    the paper folder: `papers/<folder>/not_to_use/<stem>.pdf`.
-   `literarthur page <Key> <page> [--png]` prints that path and the PDF page
+   `merlit page <Key> <page> [--png]` prints that path and the PDF page
    index (1-based, as in the page markers); `--png` also renders the page to a PNG in the
    OS temp directory and prints its path (rendered by the command itself, pure Rust).
    For the supplement, the file is `not_to_use/<stem>.si.pdf` and the command takes
-   `--si` (`literarthur page <Key> <page> --si`): the page is then an SI PDF page index, as in
+   `--si` (`merlit page <Key> <page> --si`): the page is then an SI PDF page index, as in
    the markers of `<folder>.si.lite.md`.
 
 `assets/references.md` / `references.bib` hold a paper's *cited* works (its
@@ -200,8 +200,8 @@ bibliography), not the paper itself; use them to follow a citation trail.
 ## Dashboard link
 
 When the user asks about what is on their screen, to be shown something in the Dashboard, or
-for a Dashboard action, use the Dashboard's MCP tools (`literarthur mcp`; server
-`literarthur` in mcp-hub) and start with `link_status`; otherwise read the files as above.
+for a Dashboard action, use the Dashboard's MCP tools (`merlit mcp`; server
+`merlit` in mcp-hub) and start with `link_status`; otherwise read the files as above.
 Writes over the link follow the same rules as editing files (Writing into the base, Records,
 Issues, Tags, Authors). Some apply at once, so make them only when the task calls for them; the
 server rebuilds the generated files. A `confirm_*` tool only asks: nothing
@@ -228,20 +228,20 @@ another way. The Dashboard's own documentation is in the software repository.
 
 Agents write only these: `card.md` (including its `## Known issues` section),
 a paper's `corrections.yaml` and `records.yaml`, its `figures.yaml` (only through
-`literarthur figures tag` and `literarthur figures import`, see Figures), its `digitised/` folder (only through
-`literarthur figures import` or `literarthur digitise`, see Records), `authors.toml` (see Authors), `notes/`,
+`merlit figures tag` and `merlit figures import`, see Figures), its `digitised/` folder (only through
+`merlit figures import` or `merlit digitise`, see Records), `authors.toml` (see Authors), `notes/`,
 `synthesis/` pages and new files in `issues/` and `tasks/` (see their READMEs).
 `INDEX.md` and `library.bib` are generated from the cards: never edit them by
-hand. After changing a card, run `literarthur build index` and
-`literarthur build bib`; `literarthur check` fails when either
-file differs from a fresh build. `literarthur build bib` keeps the fields already in
+hand. After changing a card, run `merlit build index` and
+`merlit build bib`; `merlit check` fails when either
+file differs from a fresh build. `merlit build bib` keeps the fields already in
 `library.bib` that cards lack (full author names, volume, pages, url, ...). A
 new paper's entry comes from its card alone, so put `volume`, `number`, `pages`,
 `publisher` and `url` in the card's frontmatter when they are known.
 
 Converted text (`*.md`, `*.lite.md`) and `assets/` (including `ocr.json` and `ocr.si.json`) are never
 edited by hand. A `.lite.md` (and the `.si.lite.md`) changes only through
-`literarthur build lite`, which re-applies the paper's `corrections.yaml`.
+`merlit build lite`, which re-applies the paper's `corrections.yaml`.
 
 - **OCR error** (the PDF says one thing, the text another): once confirmed against
   the PDF, record it in the paper's `corrections.yaml` as `wrong`, `right` and the
@@ -257,9 +257,9 @@ edited by hand. A `.lite.md` (and the `.si.lite.md`) changes only through
   ```
 
   A `wrong` text not found on its page, or found more than once there (lengthen it with
-  context until it matches once), makes `literarthur build lite` fail; `literarthur check` reports
+  context until it matches once), makes `merlit build lite` fail; `merlit check` reports
   the same when the paper has its `assets/ocr.json` (`ocr.si.json` for an SI entry; inside a Batch's
-  Staging copy it reads the one of `$LITERARTHUR_SOURCE_DATA`); without one it runs a heuristic on
+  Staging copy it reads the one of `$MERLIT_SOURCE_DATA`); without one it runs a heuristic on
   the text that cannot see ambiguity.
   Write the text in single quotes when it holds a backslash or LaTeX
   (`'\alpha'`): in double quotes `"\t"` becomes a TAB and `"\n"` a line break. A
@@ -267,7 +267,7 @@ edited by hand. A `.lite.md` (and the `.si.lite.md`) changes only through
   New entries may go anywhere in the list; an entry applies to the text the
   entries before it produced.
 - **Retracting or editing a correction** (remove an entry, fix a typo in `right`):
-  change `corrections.yaml`, then run `literarthur build lite --force
+  change `corrections.yaml`, then run `merlit build lite --force
   <folder>`. Without `--force` the rebuild refuses, because the text no longer
   matches the corrections it was built with. `--force` prints the diff first;
   read it, it must show only that correction.
@@ -286,19 +286,19 @@ updated as the base grows (`notes/` keeps dated drafts). Agents write it; format
 forms and rules are in `synthesis/README.md`. In short, cite with `[@Key#type-N]` (a record),
 `[@Key, PDF p. N]` (the paper's text) or `[@Key, card]`; a record without `verified` must be
 cited as `[@Key#type-N, unverified]` so the mark is visible where the number is used. Cite only
-what the base contains. `literarthur check` fails on a citation to a missing record or page, or on a
+what the base contains. `merlit check` fails on a citation to a missing record or page, or on a
 missing or wrong unverified mark. When a paper or record changes, update the pages citing it.
 
 ## Reviewing a draft
 
 `/review-draft <path.md>` (`.claude/skills/review-draft/SKILL.md`) checks any Markdown draft against the
-base. It resolves each `[@...]` citation with `literarthur review resolve|search`, judges the
+base. It resolves each `[@...]` citation with `merlit review resolve|search`, judges the
 claim against its source, files one open issue per mismatch, sets `verified` on a record only after
-reading the PDF page render (then `literarthur build db`), and writes a report to
+reading the PDF page render (then `merlit build db`), and writes a report to
 `notes/YYYY-MM-DD_<tag>_review-<draft-stem>.md` with a cited related-work draft.
 For a sentence that needs a source it inserts `[@Key, proposed]` (or `[@Key#type-N, proposed]`) into the
 draft. `, proposed` is a suggestion, not a citation: the user accepts it by deleting `, proposed`, and
-`literarthur check` rejects it in `synthesis/` pages until then.
+`merlit check` rejects it in `synthesis/` pages until then.
 
 ## Records
 
@@ -354,7 +354,7 @@ value holds).
 
 The rules in detail:
 
-- Top level: `schema_version: 2` and `records:` (a list). A v1 file is refused; `literarthur build migrate`
+- Top level: `schema_version: 2` and `records:` (a list). A v1 file is refused; `merlit build migrate`
   upgrades every `records.yaml` to the current version (and rewrites it canonically: comments are lost).
 - Five types: `rate` (reaction `A + B -> C` + rate constant `k`), `gvalue` (species + `g`),
   `beam` (particle, optional `energy`), `amount` (species + `amount`: a mass, concentration or
@@ -367,16 +367,16 @@ The rules in detail:
   digitised record: one point read off a curve of that figure, `file` the name of a .json or .csv file in the
   paper's `digitised/` folder; the x value goes in a condition (`dose`, `time`, `dpp`, ...), the
   read-off uncertainty in `note`.
-- Digitised records come from digiplot (see Figures: `literarthur figures import`) or, the older route,
+- Digitised records come from digiplot (see Figures: `merlit figures import`) or, the older route,
   from WebPlotDigitizer: the user digitises a curve in WebPlotDigitizer and exports the project as JSON
   (File > Export JSON, with the axes calibrated; preferred) or the datasets as CSV (then also keep the WPD
-  project file, the calibration evidence, next to it). `literarthur digitise <folder> <figure.json|.csv> --page N
+  project file, the calibration evidence, next to it). `merlit digitise <folder> <figure.json|.csv> --page N
   --type gvalue|rate|beam|amount --x <condition> --x-unit U --y-unit U [--figure "Fig. 35"] [--source si] [--dataset NAME]
   [--species|--reaction|--particle TEXT] [--note TEXT] [--snap-x X]...` copies the export to `papers/<folder>/digitised/<figure>.json|.csv`
   (never edited by hand) and appends one record per curve point (next free IDs, `figure`, x in the
   named condition, y in the type's quantity, no `verified`); it refuses a file without axis calibration, repeating
   an import adds nothing, and `--snap-x 0` records at 0 a point the calibration put
-  near it (within 1 % of the x range, noted in `note`). `literarthur check` fails a
+  near it (within 1 % of the x range, noted in `note`). `merlit check` fails a
   digitised record whose file is missing under `digitised/` or holds no point with the record's value and x
   condition (relative tolerance 1e-6 on the value; x the same or within 1 % of the file's x range). For a digitised record `verified` means
   a human compared the WPD calibration overlay (axis points, then the curve) with the figure on the PDF page
@@ -389,17 +389,17 @@ The rules in detail:
   the PDF; absent means an unverified OCR extraction. Never set it from the OCR text alone.
   A batch task never sets or changes it: the guardrail fails the task that does.
 - An ID is never reused: a retired record keeps its number, a new one takes the next.
-  `literarthur check` cannot see history, so keep to this when editing; it only rejects duplicates
+  `merlit check` cannot see history, so keep to this when editing; it only rejects duplicates
   and malformed records.
 - A value the authors printed wrong is recorded as printed and flagged in `note` and the
   card's `## Known issues`, as for any paper error.
 
-`literarthur check` validates every `records.yaml` (schema, version, IDs, pages) and every `figures.yaml`;
-`literarthur records validate <path>` checks one file alone (schema and IDs, not pages).
+`merlit check` validates every `records.yaml` (schema, version, IDs, pages) and every `figures.yaml`;
+`merlit records validate <path>` checks one file alone (schema and IDs, not pages).
 
 `records.sqlite` and `records.sql` at the root of the Data root are generated from all the
 `records.yaml` files: never edit them by hand. After changing a `records.yaml`, run
-`literarthur build db`. Tables: `records` (one row per record:
+`merlit build db`. Tables: `records` (one row per record:
 `id`, `paper` = card key, `type`, `num`, `page`, `source` (`main` or `si`), `figure_name` and
 `figure_file` (NULL unless digitised), the type's text field (`reaction`, `species`,
 `particle` or `statement`), `verified_date`, `verified_page`, `note`), `quantities` (the
@@ -415,13 +415,13 @@ figure: `paper`, `id`, `source`, `page`, `name`, `kind`, `panels` = the panel na
 the list's `screened` date or NULL) and `digitisations` (one row per `digitised` block: `paper`, `figure_id`, `position` =
 1-based block order, `panel`, `export`, `method`, `by`, `tool`, `date`, `x_quantity`, `x_unit`, `y_quantity`, `y_unit`,
 `note`, `verified_date` = the block's `verified`); an invalid `figures.yaml` stops `build db`. Because `build db` also reads the cards and library.bib, re-run it after a card's
-authors change, after `literarthur build bib`, after an `authors.toml` change or after a `figures.yaml` change. Rows are sorted by paper, type, number (authors by name,
+authors change, after `merlit build bib`, after an `authors.toml` change or after a `figures.yaml` change. Rows are sorted by paper, type, number (authors by name,
 paper_authors by paper, position; figures by paper, id; digitisations by paper, figure_id, position); there are no
 timestamps, so two runs write the same bytes. Query
 the database with, for example,
 `sqlite3 records.sqlite "SELECT r.id, q.value, q.unit FROM records r JOIN quantities q ON q.record_id = r.id WHERE r.reaction LIKE '%O2%'"`.
 The papers of an author: `sqlite3 records.sqlite "SELECT p.paper, p.position FROM paper_authors p WHERE p.author = 'Cui J.'"`.
-`literarthur check` fails when `records.sql` differs from a fresh dump, or when the content of
+`merlit check` fails when `records.sql` differs from a fresh dump, or when the content of
 `records.sqlite` does (its header bytes depend on the SQLite version, so it is compared through
 the same dump, not byte for byte).
 
@@ -431,28 +431,28 @@ the same dump, not byte for byte).
 `si-img-N.jpeg` for the supplement) that are digitisable plots, and holds one `digitised` block per Digitisation of
 each. Agents change it only with these commands, which validate, write and rebuild `records.sql` and `records.sqlite`:
 
-- `literarthur figures list <folder|Key>`: the paper's images with page, size, caption and current tag. Look at each
+- `merlit figures list <folder|Key>`: the paper's images with page, size, caption and current tag. Look at each
   image (and its caption) before tagging.
-- `literarthur figures tag <paper> <id> --name "Fig. 3" --kind line|scatter|bar|other --hint gvalue|rate|beam|amount|none
+- `merlit figures tag <paper> <id> --name "Fig. 3" --kind line|scatter|bar|other --hint gvalue|rate|beam|amount|none
   [--panels a,b] [--source si]`: tag a quantitative plot (calibrated axes, data marks); `--hint` is the record type its
-  y axis could feed. `literarthur figures tag <paper> --screened` records that every figure of the paper was looked at
+  y axis could feed. `merlit figures tag <paper> --screened` records that every figure of the paper was looked at
   (also when none is tagged).
-- `literarthur figures prepare <paper> [<id>...]`: the Working project `digiplot/<folder>.digiplot/` in the state folder,
+- `merlit figures prepare <paper> [<id>...]`: the Working project `digiplot/<folder>.digiplot/` in the state folder,
   one digiplot Figure per tagged image or panel: a 300 dpi crop of the PDF page, metadata pre-filled.
-  `literarthur figures open` also starts the digiplot window on it (`digiplot_exe` of the machine settings).
+  `merlit figures open` also starts the digiplot window on it (`digiplot_exe` of the machine settings).
 - Digitise in digiplot: the user in its window, or an agent through digiplot-mcp in Headless mode on the Working
   project (`open_project`, `list_figures`, then per Figure, always passing `figure`: `view`, `detect_axes`,
   `set_calibration`, `image_colours`, `add_dataset`, `auto_trace` or markers, `set_metadata` with `x_condition`,
   `x_unit`, `y_unit`, `note`; the digiplot repository's `docs/mcp.md`). The dataset names become the records' text
   field (species, reaction, particle).
-- `literarthur figures import <paper> <id> [--panel P] --method auto|manual [--by WHO]`: makes the Export and Overlay
+- `merlit figures import <paper> <id> [--panel P] --method auto|manual [--by WHO]`: makes the Export and Overlay
   from the saved Figure and stores them, with its figure.json and crop, in `digitised/`; appends the points as unverified records when the metadata names a record type,
   and writes the `digitised` block. Check the Overlay (`digitised/<export>.overlay.png`) against the crop yourself.
-- `literarthur figures tasks --tag|--digitise`: queue the tagging or digitising of many papers as tasks (`tasks/README.md`).
+- `merlit figures tasks --tag|--digitise`: queue the tagging or digitising of many papers as tasks (`tasks/README.md`).
 
 `verified` on a Digitisation and its records is set only by the user, with **Mark verified** in the Dashboard's Figures
 tab after comparing the Overlay with the PDF page; an agent never sets it. A digitised record that no block lists (an
-older `literarthur digitise` import) stays valid; `figures import` never adopts it.
+older `merlit digitise` import) stays valid; `figures import` never adopts it.
 
 ## Adding papers
 
@@ -461,34 +461,34 @@ Dashboard's upload. To convert and index them, follow `.claude/skills/ingest-pap
 (Claude: `/ingest-papers [path/to/file.pdf ...]`; default: every loose
 `papers/*.pdf`). The skill converts each PDF to `papers/<folder>/`, leaves the
 PDF in `not_to_use/`, writes the `card.md`
-(tags ordered with the Primary tag first, decided from the title and abstract), runs `literarthur build index` and
-`literarthur build bib`, and ends with `literarthur check`.
+(tags ordered with the Primary tag first, decided from the title and abstract), runs `merlit build index` and
+`merlit build bib`, and ends with `merlit check`.
 Conversion costs Mistral credits, so run it only when the user asks for ingestion.
 Crossref lookups (a DOI from a title, a DOI's metadata or BibTeX) go through
-`literarthur crossref search|work|bibtex`, never WebFetch or curl to api.crossref.org;
+`merlit crossref search|work|bibtex`, never WebFetch or curl to api.crossref.org;
 doi.org is asked only for a DOI the command reports not on Crossref (exit 3).
 
-Conversion commands (`literarthur ocr --help`):
+Conversion commands (`merlit ocr --help`):
 
-- `literarthur ocr <pdf> ...`:
+- `merlit ocr <pdf> ...`:
   PDF → paper folder (`.lite.md` with page markers, `assets/`, `not_to_use/`),
   renamed `<Year>_<Author>_<keywords>`. Run `--dry-run` first. `--from-json --force
   --no-rename` rebuilds a folder from its `assets/ocr.json` with no new OCR; the folder
   it replaces is kept as `<folder>.bak.<stamp>`, and the new one holds only the generated
   files (no card, records or corrections). `--si` converts a supplement into its paper's
   folder. The PDF stays in the paper's `not_to_use/`.
-- `literarthur build lite <folder>` is how a `.lite.md` is rebuilt in this
+- `merlit build lite <folder>` is how a `.lite.md` is rebuilt in this
   base (from `assets/ocr.json`, with page markers and the paper's `corrections.yaml`).
-- `literarthur trim-md <file.md> ...` is a standalone helper, not part of the ingest: it trims an
+- `merlit trim-md <file.md> ...` is a standalone helper, not part of the ingest: it trims an
   existing `.md` and writes `<name>_lite.md` without page markers; do not use its output as a paper's `.lite.md`.
-- `literarthur ingest scan` lists the PDFs to ingest (pages, cost, duplicate checks);
-  `literarthur ingest new|run|mark|duplicate` are the Dashboard's Ingest runs and the steps
+- `merlit ingest scan` lists the PDFs to ingest (pages, cost, duplicate checks);
+  `merlit ingest new|run|mark|duplicate` are the Dashboard's Ingest runs and the steps
   their agents report (the skill's Headless section). An Ingest run takes the Data root lock.
 
 ## Issues
 
 When an agent finds a problem it must not settle itself (an error in the paper,
-a doubtful correction), it files an issue in `issues/` with `literarthur issue file`
+a doubtful correction), it files an issue in `issues/` with `merlit issue file`
 (`--paper`, `--title`, `--body` or `--body-file -`; see `issues/README.md`), always with status `open`. Only the user sets
 `decided`; an agent never does. Over the Dashboard link an agent may draft a Ruling
 as a Confirm request: the user may confirm it in the Dashboard, editing it first if
@@ -523,33 +523,33 @@ and keeps the other tags sorted. A new subject is a new tag: no code change is n
 cards: one `["Surname I."]` table per author, keyed by the name exactly as the cards
 write it, with optional `full_name`, `orcid`, `orcid_source`, `affiliation`, `affiliation_source`
 and `email`. A source is `crossref`, `openalex` or `manual`. Each author has one affiliation, not
-one per paper. `literarthur authors validate` checks the file.
+one per paper. `merlit authors validate` checks the file.
 
 - Agents may add or correct an entry, e.g. an ORCID or e-mail printed on the paper's first page
   (source `manual`). Keep the file's layout (entries sorted by name, fields in the documented
-  order); `literarthur authors dump` rewrites it so. Then run `literarthur build db`.
-- `literarthur check` fails on malformed TOML, an unknown field, a name that is not normalised, an ORCID
+  order); `merlit authors dump` rewrites it so. Then run `merlit build db`.
+- `merlit check` fails on malformed TOML, an unknown field, a name that is not normalised, an ORCID
   with a wrong form or checksum, an unknown source or a malformed e-mail. An entry no card uses
   is only a warning.
-- `literarthur authors fetch [--author NAME] [--json] [--no-cache]` proposes ORCID, affiliation and
+- `merlit authors fetch [--author NAME] [--json] [--no-cache]` proposes ORCID, affiliation and
   full name from OpenAlex and Crossref, looked up by each card's DOI (only the DOI, the API keys and the
   Contact e-mail below are sent). It writes nothing: a Crossref ORCID wins over an OpenAlex one, the affiliation comes from the
   author's most recent paper, and different ORCIDs for one name are reported as a conflict.
   OpenAlex ORCIDs can come from automatic matching, so check one before relying on it.
 - API keys: an OpenAlex API key and a Crossref Metadata Plus API key, both optional, live in the OS
   keyring (or the `OPENALEX_API_KEY` / `CROSSREF_PLUS_TOKEN` environment variables), never in a file of
-  the Data root. Set them in the Dashboard Settings view or with `literarthur apikeys set
+  the Data root. Set them in the Dashboard Settings view or with `merlit apikeys set
   openalex|crossref` (the value is read from stdin; on Linux the keyring entry does not survive a reboot, so prefer the
-  environment variable there); `literarthur apikeys status` shows which are set. Without
-  the OpenAlex key `fetch` warns and asks OpenAlex unauthenticated. `literarthur openalex test`
+  environment variable there); `merlit apikeys status` shows which are set. Without
+  the OpenAlex key `fetch` warns and asks OpenAlex unauthenticated. `merlit openalex test`
   sends one request and says whether the key is set and accepted, with its daily budget.
-- Crossref (every request goes through the shared client of `literarthur crossref`, which `literarthur ocr`
-  and `literarthur authors fetch` use too): its pool is Metadata Plus with the
+- Crossref (every request goes through the shared client of `merlit crossref`, which `merlit ocr`
+  and `merlit authors fetch` use too): its pool is Metadata Plus with the
   Crossref API key (header `crossref-api-key: Bearer <key>`), else the free Polite pool with a Contact
   e-mail (no account; `crossref_mailto` in the machine settings, or the `CROSSREF_MAILTO`
   environment variable), else Public. All three serve the same metadata; Plus is never required. A
   rejected key (HTTP 401) warns once and falls back. Answers are cached 30 days in `cache/crossref/` of the state folder.
-  `literarthur crossref status` shows the pool, `literarthur crossref test` checks it against Crossref's
+  `merlit crossref status` shows the pool, `merlit crossref test` checks it against Crossref's
   `x-api-pool` header.
 - The Dashboard Authors view edits entries, renames or merges names (rewriting the cards'
   `authors:` lines) and reviews fetch proposals before writing them.

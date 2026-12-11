@@ -1,4 +1,4 @@
-//! `literarthur ocr` with a fake Mistral and a fake Crossref, in temporary folders (no network):
+//! `merlit ocr` with a fake Mistral and a fake Crossref, in temporary folders (no network):
 //! the guard tests of tests/test_dedup.py and the naming tests of tests/test_ocr_crossref.py.
 
 use std::cell::RefCell;
@@ -19,7 +19,7 @@ pub(crate) struct Scratch(PathBuf);
 impl Scratch {
     pub(crate) fn new(name: &str) -> Scratch {
         static N: AtomicUsize = AtomicUsize::new(0);
-        let p = std::env::temp_dir().join(format!("literarthur-ocr-{name}-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        let p = std::env::temp_dir().join(format!("merlit-ocr-{name}-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).unwrap();
         Scratch(p)
@@ -136,7 +136,7 @@ fn new_paper() -> Vec<String> {
     v
 }
 
-/// Run `literarthur ocr papers/loose.pdf --no-resolve <flags>` with the fake; (code, calls, stdout+stderr).
+/// Run `merlit ocr papers/loose.pdf --no-resolve <flags>` with the fake; (code, calls, stdout+stderr).
 fn run_fake(root: &Path, markdowns: Vec<String>, flags: &[&str], total: Result<usize, String>) -> (u8, Rc<RefCell<Calls>>, String) {
     let pdf = root.join("papers").join("loose.pdf");
     std::fs::write(&pdf, b"%PDF-1.7 fake").unwrap();
@@ -271,7 +271,7 @@ fn a_failure_after_the_ocr_names_the_from_json_command() {
     assert_eq!(run(&args(&[&p, "--allow-duplicate"]), &mut fake, &mut out, &mut err), 1);
     let (out, err) = (String::from_utf8_lossy(&out), String::from_utf8_lossy(&err));
     assert!(err.contains("Error: OCR response has no pages; nothing was written."), "{err}");
-    assert!(out.contains("Rebuild without a new API call:\n  literarthur ocr \""), "{out}");
+    assert!(out.contains("Rebuild without a new API call:\n  merlit ocr \""), "{out}");
     assert!(names(&tmp.path().join("papers")).iter().any(|n| n.starts_with("loose.ocr-")));
 }
 

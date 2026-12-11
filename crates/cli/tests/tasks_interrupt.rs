@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use literarthur_cli::tasks::{proc, Fault};
+use merlit_cli::tasks::{proc, Fault};
 
 /// A stub `claude` that would run for a minute (a sleeping grandchild on Windows: ping).
 fn sleeper(dir: &Path) -> PathBuf {
@@ -38,7 +38,7 @@ fn run_agent_kills_the_tree_when_waiting_is_interrupted() {
         std::thread::sleep(Duration::from_secs(2));
         proc::set_interrupted(true);
     });
-    let exe = PathBuf::from(env!("CARGO_BIN_EXE_literarthur"));
+    let exe = PathBuf::from(env!("CARGO_BIN_EXE_merlit"));
     let result = proc::run_agent(&command, "Write a note.", &dir, &dir, 120, &dir.join("a.log"), &exe);
     ctrl_c.join().unwrap();
     proc::set_interrupted(false);

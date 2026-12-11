@@ -44,7 +44,7 @@ Every claim cites its source with exactly one of these forms, one source per bra
   text.
 - Citations written inside code spans or fenced blocks are not read.
 
-`literarthur check` reads every page here (not this README) and fails on: a name or
+`merlit check` reads every page here (not this README) and fails on: a name or
 frontmatter off this format, a malformed citation, an unknown card key, a record ID that does not
 exist, an unverified record cited without `, unverified` (or a verified one with it), a PDF
 page with no marker, and an SI page with no marker in the `.si.lite.md` (or a paper with no SI text). It does not judge whether a claim follows from its source.

@@ -1,5 +1,5 @@
-//! `literarthur authors fetch|dump|validate`: authors.toml, the author details of the base
-//! (ADR 0004; the file's reader, rules and writer are the core's, `literarthur_core::authors`).
+//! `merlit authors fetch|dump|validate`: authors.toml, the author details of the base
+//! (ADR 0004; the file's reader, rules and writer are the core's, `merlit_core::authors`).
 //! Ports `tools/base/authors.py`: the same proposals, output and exit codes.
 //!
 //! - `validate` checks authors.toml (the rules of the core's `validate`): an `ERROR <message>` line
@@ -9,7 +9,7 @@
 //!   from OpenAlex and Crossref; it never writes a file. See [`fetch_details`].
 //!
 //! `fetch` asks OpenAlex and Crossref about each card DOI, sending only the DOI, a User-Agent, the
-//! OpenAlex API key and the Crossref access. The OpenAlex key (`literarthur apikeys`, name
+//! OpenAlex API key and the Crossref access. The OpenAlex key (`merlit apikeys`, name
 //! `openalex`) is optional and sent as the `api_key` query parameter; without it a warning goes to
 //! standard error and OpenAlex is asked unauthenticated. Crossref is asked through the shared
 //! client (`crate::crossref`: Metadata Plus with the Crossref API key, else the Polite pool with a
@@ -22,9 +22,9 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use literarthur_core::authors::{self, bare_orcid, card_surname, fold, normalise, Entry};
-use literarthur_core::frontmatter::{py_get, Value as FmValue};
-use literarthur_core::pytext::{self, casefold, repr_str};
+use merlit_core::authors::{self, bare_orcid, card_surname, fold, normalise, Entry};
+use merlit_core::frontmatter::{py_get, Value as FmValue};
+use merlit_core::pytext::{self, casefold, repr_str};
 
 use crate::crossref::{self, ErrorKind, Mode};
 use crate::net::{self, Request, Transport};
@@ -32,7 +32,7 @@ use crate::openalex::{TIMEOUT, USER_AGENT};
 use crate::pyjson::Value;
 
 pub const OPENALEX_WARNING: &str = "WARNING no OpenAlex API key: requests go unauthenticated (set one with \
-`literarthur apikeys set openalex` or in the Dashboard Settings view)";
+`merlit apikeys set openalex` or in the Dashboard Settings view)";
 pub const CROSSREF_PUBLIC_NOTE: &str = "NOTE Crossref is asked through its Public pool: set a Contact e-mail for the free Polite \
 pool, no account needed (Dashboard Settings, External services; or `crossref_mailto` in the machine settings, or the \
 CROSSREF_MAILTO environment variable)";
@@ -232,7 +232,7 @@ fn full_name(card_name: &str, cr: Option<&ApiAuthor>, oa: Option<&ApiAuthor>) ->
 }
 
 /// authors.py `_year`: the digits of the card's year as a number (0 when none).
-fn year(fm: &literarthur_core::frontmatter::Frontmatter) -> u128 {
+fn year(fm: &merlit_core::frontmatter::Frontmatter) -> u128 {
     let digits: String = py_get(fm, "year").chars().filter(char::is_ascii_digit).collect();
     if digits.is_empty() {
         0
@@ -243,7 +243,7 @@ fn year(fm: &literarthur_core::frontmatter::Frontmatter) -> u128 {
 
 /// authors.py `_clean_doi`: the DOI without a `https://doi.org/` or `doi:` prefix; "" for a value
 /// that is only a comment.
-fn clean_doi(fm: &literarthur_core::frontmatter::Frontmatter) -> String {
+fn clean_doi(fm: &merlit_core::frontmatter::Frontmatter) -> String {
     let raw = match fm.get("doi") {
         Some(v) if v.truthy() => v.py_str(),
         _ => String::new(),
@@ -618,7 +618,7 @@ mod tests {
 
     #[test]
     fn dois_lose_their_prefix_and_a_comment_is_none() {
-        let fm = |d: &str| literarthur_core::frontmatter::parse_check(&format!("---\ndoi: {d}\n---\n")).unwrap();
+        let fm = |d: &str| merlit_core::frontmatter::parse_check(&format!("---\ndoi: {d}\n---\n")).unwrap();
         assert_eq!(clean_doi(&fm("HTTPS://DX.DOI.ORG/10.1/x")), "10.1/x");
         assert_eq!(clean_doi(&fm("doi:10.1/x")), "10.1/x");
         assert_eq!(clean_doi(&fm("   # none")), "");

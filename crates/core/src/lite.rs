@@ -1,10 +1,10 @@
 //! The `.lite.md` text of a paper from its raw OCR response (`assets/ocr.json`, or `assets/ocr.si.json`
-//! for its supplement), and the rebuild decision of `literarthur build lite`.
+//! for its supplement), and the rebuild decision of `merlit build lite`.
 //!
 //! [`lite_text`] is the converter's own pipeline, ported from the former `tools/ocr/mistral-ocr.py` (`convert`:
 //! pages joined behind their page markers, figure links pointed at `assets/`, linked tables inlined,
 //! the reference section replaced by a pointer to `assets/references.md`, numeric citations linked
-//! to it) followed by [`crate::mdtrim::trim`]. It gives the text mistral-ocr.py wrote (and `literarthur ocr` writes), byte for byte,
+//! to it) followed by [`crate::mdtrim::trim`]. It gives the text mistral-ocr.py wrote (and `merlit ocr` writes), byte for byte,
 //! so a rebuild reproduces a converted paper. Only the text and the converter's warnings are made
 //! here: the figures and `references.md` are the converter's business.
 //!

@@ -1,8 +1,8 @@
-//! `literarthur build lite`: rebuild a paper's `.lite.md` (and its supplement's `.si.lite.md`) from
+//! `merlit build lite`: rebuild a paper's `.lite.md` (and its supplement's `.si.lite.md`) from
 //! its raw OCR response, then apply its `corrections.yaml`. Ported from `tools/base/build.py lite`;
-//! the text, the corrections and the rebuild decision are the core's (`literarthur_core::{lite,
-//! corrections}`). The check of a paper's corrections is the base check's (`literarthur check`,
-//! `literarthur_core::check`).
+//! the text, the corrections and the rebuild decision are the core's (`merlit_core::{lite,
+//! corrections}`). The check of a paper's corrections is the base check's (`merlit check`,
+//! `merlit_core::check`).
 //!
 //! The OCR response is `papers/<folder>/assets/ocr.json` (`ocr.si.json` for the SI). A paper's SI text is
 //! rebuilt when it has one or an SI OCR response, and reported on its own line (`<folder> (SI)`).
@@ -12,8 +12,8 @@ use std::fs;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
-use literarthur_core::corrections::{self, Correction};
-use literarthur_core::lite::{self, Status};
+use merlit_core::corrections::{self, Correction};
+use merlit_core::lite::{self, Status};
 use serde_json::Value;
 
 /// The paper folder `root/papers/<folder>`, spelt as Python's `Path` spelt it in the messages: `.`
@@ -25,7 +25,7 @@ pub fn paper_dir(root: &Path, folder: &str) -> PathBuf {
 
 /// The folder's `assets/ocr.json` (`assets/ocr.si.json` for the SI); None when it does not exist.
 /// A Batch's Staging copy leaves the file out: it is then read from the source Data root
-/// (`LITERARTHUR_SOURCE_DATA`), never written there.
+/// (`MERLIT_SOURCE_DATA`), never written there.
 pub fn ocr_json_path(root: &Path, folder: &str, si: bool) -> Option<PathBuf> {
     let path = paper_dir(root, folder).join("assets").join(lite::ocr_name(si));
     if path.is_file() {
@@ -94,7 +94,7 @@ pub fn rebuild_lite(root: &Path, folder: &str, force: bool, si: bool) -> Result<
     Ok((done.status, done.details))
 }
 
-/// What `literarthur build lite` rebuilds: one paper folder, or every folder with a card.
+/// What `merlit build lite` rebuilds: one paper folder, or every folder with a card.
 pub enum Target {
     Folder(String),
     All,
@@ -113,7 +113,7 @@ fn all_folders(root: &Path) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// `literarthur build lite`: one line per text (`<status> <folder>[ (SI)]`, then its details
+/// `merlit build lite`: one line per text (`<status> <folder>[ (SI)]`, then its details
 /// indented), then the counts. Exit 1 when a text differs, is skipped or has corrections that do not
 /// apply, or on an error (printed on `err`; the run stops there); 0 otherwise.
 pub fn run(root: &Path, target: &Target, force: bool, out: &mut dyn Write, err: &mut dyn Write) -> u8 {

@@ -1,4 +1,4 @@
-//! `literarthur tasks accept|reject`: settle the Change sets of a batch (ADR 0017).
+//! `merlit tasks accept|reject`: settle the Change sets of a batch (ADR 0017).
 //!
 //! `accept DATE` copies the Change sets of the batch into the Data root, in the batch's order, and
 //! sets each task of them `accepted` (a task that failed keeps `failed`: its Change set is the issue
@@ -15,9 +15,9 @@
 use std::io::Write;
 use std::path::Path;
 
-use literarthur_core::frontmatter::{self, Frontmatter};
-use literarthur_core::tasks::{first_five, one_line, valid_date, SETTLED, TASKS_DIR};
-use literarthur_core::pytext::repr_str;
+use merlit_core::frontmatter::{self, Frontmatter};
+use merlit_core::tasks::{first_five, one_line, valid_date, SETTLED, TASKS_DIR};
+use merlit_core::pytext::repr_str;
 
 use super::changes::{self, ChangeSet};
 use super::{read_text, set_status, Fault, Hooks, Refusal};
@@ -110,11 +110,11 @@ pub fn accept(root: &Path, date: &str, names: &[String], hooks: &mut dyn Hooks, 
         match hooks.regenerate(root) {
             Ok(None) => {}
             // a records.yaml that does not validate: the database stays as it was
-            Ok(Some(why)) => warning = Some(format!("warning: {why}; `literarthur check` names the file, then run `literarthur build db`")),
+            Ok(Some(why)) => warning = Some(format!("warning: {why}; `merlit check` names the file, then run `merlit build db`")),
             Err(Fault::Interrupted) => return Err(Fault::Interrupted.into()),
             Err(e) => {
                 warning = Some(format!(
-                    "warning: could not regenerate INDEX.md, library.bib and the records database ({}); run `literarthur build index`, `build bib` and `build db`",
+                    "warning: could not regenerate INDEX.md, library.bib and the records database ({}); run `merlit build index`, `build bib` and `build db`",
                     one_line(&e.message(), 200)
                 ))
             }

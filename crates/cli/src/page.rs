@@ -1,4 +1,4 @@
-//! `literarthur page KEY PAGE [--si] [--png]`: locate (and optionally render) one page of a
+//! `merlit page KEY PAGE [--si] [--png]`: locate (and optionally render) one page of a
 //! paper's PDF in its `not_to_use/` folder.
 //!
 //! KEY is the paper's key from its card. PAGE is the PDF page index, 1-based: the same
@@ -14,13 +14,13 @@ use hayro::hayro_syntax::Pdf;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::vello_cpu::Pixmap;
 use hayro::{render, PixmapSettings, RenderCache, RenderSettings};
-use literarthur_core::frontmatter::{self, Value};
+use merlit_core::frontmatter::{self, Value};
 
 const PAPERS_DIR: &str = "papers";
-/// 72 dpi * 2: the scale of `literarthur page --png`.
+/// 72 dpi * 2: the scale of `merlit page --png`.
 const RENDER_SCALE: f32 = 2.0;
 
-/// What `literarthur page` prints, line by line.
+/// What `merlit page` prints, line by line.
 pub struct Located {
     pub pdf: PathBuf,
     pub si: bool,
@@ -60,7 +60,7 @@ fn folder_of(root: &Path, key: &str) -> Result<String, String> {
 /// supplement (`*.si.pdf`; the main PDF is the one that is not a `*.si.pdf`).
 ///
 /// A Batch's Staging copy leaves the PDFs out: when `root` has none, the same folder of the source
-/// Data root (`LITERARTHUR_SOURCE_DATA`) is read instead, never written.
+/// Data root (`MERLIT_SOURCE_DATA`) is read instead, never written.
 pub fn find_pdf(root: &Path, key: &str, si: bool) -> Result<(String, PathBuf), String> {
     let folder = folder_of(root, key)?;
     let pdf_dir = root.join(PAPERS_DIR).join(&folder).join("not_to_use");
@@ -95,7 +95,7 @@ pub fn find_pdf(root: &Path, key: &str, si: bool) -> Result<(String, PathBuf), S
 
 fn png_path(key: &str, page: u32, si: bool) -> PathBuf {
     let safe: String = key.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-') { c } else { '_' }).collect();
-    std::env::temp_dir().join(format!("literarthur_{safe}{}_p{page}.png", if si { "_si" } else { "" }))
+    std::env::temp_dir().join(format!("merlit_{safe}{}_p{page}.png", if si { "_si" } else { "" }))
 }
 
 /// Page `page` (1-based) of `pdf` rendered on white at `scale` times its size in points (2.0 is

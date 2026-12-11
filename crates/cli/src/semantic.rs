@@ -1,22 +1,22 @@
-//! `literarthur embed|semantic|related`: the command-line side of the semantic search (ADR 0011).
-//! The engine (`literarthur-semantic`) holds the model, the Vector cache and the rankings; this
+//! `merlit embed|semantic|related`: the command-line side of the semantic search (ADR 0011).
+//! The engine (`merlit-semantic`) holds the model, the Vector cache and the rankings; this
 //! module opens the cache under the repository root, refreshes it and prints a ranking.
 //!
-//! The environment variable `LITERARTHUR_SEMANTIC_FAKE=1` (a test hook, not in `--help`) swaps the
+//! The environment variable `MERLIT_SEMANTIC_FAKE=1` (a test hook, not in `--help`) swaps the
 //! models (the embedder and the reranker) for the deterministic fakes, so the integration tests
 //! need no model download.
 
 use std::io::Write;
 use std::path::Path;
 
-use literarthur_semantic::eval::EvalReport;
-use literarthur_semantic::fake::FakeEmbedder;
-use literarthur_semantic::rank::{self, PassageHit, SemanticResult};
-use literarthur_semantic::rerank::fake::FakeReranker;
-use literarthur_semantic::{Bge, Bm25Index, Cache, CrossEncoder, DiskSource, Embedder, RefreshStats, Reranker};
+use merlit_semantic::eval::EvalReport;
+use merlit_semantic::fake::FakeEmbedder;
+use merlit_semantic::rank::{self, PassageHit, SemanticResult};
+use merlit_semantic::rerank::fake::FakeReranker;
+use merlit_semantic::{Bge, Bm25Index, Cache, CrossEncoder, DiskSource, Embedder, RefreshStats, Reranker};
 
 /// The test hook: when set to `1`, the fake embedder replaces the model.
-pub const FAKE_ENV: &str = "LITERARTHUR_SEMANTIC_FAKE";
+pub const FAKE_ENV: &str = "MERLIT_SEMANTIC_FAKE";
 
 /// Characters of a Passage's text printed after its citation.
 const EXCERPT_CHARS: usize = 160;
@@ -59,7 +59,7 @@ pub fn cache_path(root: &Path) -> std::path::PathBuf {
     crate::dataroot::state_path(root, "cache/semantic/vectors.sqlite")
 }
 
-/// `literarthur embed [--full]`.
+/// `merlit embed [--full]`.
 pub fn embed(root: &Path, full: bool, _out: &mut dyn Write, err: &mut dyn Write) -> Result<(), String> {
     // The first build of the whole base takes minutes on CPU (about 10 texts per second).
     let _ = writeln!(err, "updating the vector cache (a first build of the whole base takes several minutes)...");
@@ -88,8 +88,8 @@ fn excerpt(text: &str) -> String {
 /// `[@Key, PDF p. N]` (`SI p. N` for a supplement page).
 pub fn citation(key: &str, p: &PassageHit) -> String {
     let which = match p.source {
-        literarthur_semantic::Source::Main => "PDF",
-        literarthur_semantic::Source::Si => "SI",
+        merlit_semantic::Source::Main => "PDF",
+        merlit_semantic::Source::Si => "SI",
     };
     format!("[@{key}, {which} p. {}]", p.page)
 }
@@ -117,7 +117,7 @@ fn json_of<T: serde::Serialize>(v: &T) -> Result<String, String> {
     serde_json::to_string_pretty(v).map_err(|e| e.to_string())
 }
 
-/// `literarthur semantic <query> [--hybrid] [--limit N] [--no-rerank] [--json]`: the top candidates
+/// `merlit semantic <query> [--hybrid] [--limit N] [--no-rerank] [--json]`: the top candidates
 /// are reranked by the cross-encoder (on by default) unless `rerank` is false.
 #[allow(clippy::too_many_arguments)]
 pub fn search(
@@ -148,7 +148,7 @@ pub fn search(
     }
 }
 
-/// `literarthur related <Key> [--limit N] [--json]`.
+/// `merlit related <Key> [--limit N] [--json]`.
 pub fn related(root: &Path, key: &str, limit: usize, json: bool, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), String> {
     let (cache, embedder) = refreshed(root, false, err)?;
     let vectors = cache.load(embedder.model_id(), embedder.revision()).map_err(|e| e.to_string())?;
@@ -165,18 +165,18 @@ pub fn related(root: &Path, key: &str, limit: usize, json: bool, out: &mut dyn W
     Ok(())
 }
 
-/// `literarthur semantic-eval [--file PATH] [--hybrid] [--no-rerank] [--json]`: recall@5, recall@10,
+/// `merlit semantic-eval [--file PATH] [--hybrid] [--no-rerank] [--json]`: recall@5, recall@10,
 /// MRR and the mean time of a search, for the question set, without and then with reranking (just
 /// without under `--no-rerank`), with each question's rank. Fails when an expected Key is not in
 /// the base.
 pub fn eval(root: &Path, file: &Path, hybrid: bool, rerank: bool, json: bool, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), String> {
     let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let questions = literarthur_semantic::eval::parse_questions(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+    let questions = merlit_semantic::eval::parse_questions(&text).map_err(|e| format!("{}: {e}", file.display()))?;
     let (cache, embedder) = refreshed(root, false, err)?;
     let vectors = cache.load(embedder.model_id(), embedder.revision()).map_err(|e| e.to_string())?;
     let bm25 = hybrid.then(|| Bm25Index::build(&DiskSource::new(root)));
     let run = |reranker: Option<&dyn Reranker>| {
-        literarthur_semantic::eval::evaluate(&vectors, &questions, hybrid, &|q, n| match &bm25 {
+        merlit_semantic::eval::evaluate(&vectors, &questions, hybrid, &|q, n| match &bm25 {
             Some(b) => rank::hybrid_search_with(&vectors, b, embedder.as_ref(), reranker, q, n),
             None => rank::semantic_search_with(&vectors, embedder.as_ref(), reranker, q, n),
         })
@@ -202,7 +202,7 @@ fn print_eval(plain: &EvalReport, reranked: Option<&EvalReport>, out: &mut dyn W
     for (name, r) in std::iter::once(("not reranked", plain)).chain(reranked.map(|r| ("reranked", r))) {
         writeln!(out, "{name:<14}  {:<8.3}  {:<9.3}  {:<5.3}  {:.0}", r.recall_at_5, r.recall_at_10, r.mrr, r.mean_query_ms)?;
     }
-    let rank_of = |q: &literarthur_semantic::eval::QuestionResult| q.rank.map_or("-".to_string(), |x| x.to_string());
+    let rank_of = |q: &merlit_semantic::eval::QuestionResult| q.rank.map_or("-".to_string(), |x| x.to_string());
     for (i, q) in plain.results.iter().enumerate() {
         let after = reranked.map_or(String::new(), |r| format!(" -> {:>3}", rank_of(&r.results[i])));
         writeln!(out, "{:>2}  rank {:>3}{after}  [{}]  {}", i + 1, rank_of(q), q.expected.join(", "), q.question)?;

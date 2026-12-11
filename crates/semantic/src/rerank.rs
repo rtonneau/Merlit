@@ -231,7 +231,7 @@ mod tests {
 
     #[test]
     fn absent_model_and_no_network_names_the_model_and_the_cache() {
-        let dir = std::env::temp_dir().join(format!("literarthur-rerank-empty-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("merlit-rerank-empty-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let result = CrossEncoder::load_with(Cache::new(dir.clone()), Some("http://127.0.0.1:1"));

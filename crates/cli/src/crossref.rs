@@ -1,10 +1,10 @@
-//! `literarthur crossref status|test|work|search|bibtex`: the Crossref REST API client of the base.
+//! `merlit crossref status|test|work|search|bibtex`: the Crossref REST API client of the base.
 //!
 //! Crossref serves the same metadata from three pools, which differ only in their rate limits
 //! (<https://www.crossref.org/documentation/retrieve-metadata/rest-api/access-and-authentication/>):
 //!
 //! ```text
-//! plus     Metadata Plus: the Crossref API key (`literarthur apikeys`, name `crossref`: the
+//! plus     Metadata Plus: the Crossref API key (`merlit apikeys`, name `crossref`: the
 //!          CROSSREF_PLUS_TOKEN environment variable, else the OS keyring; ADR 0005), sent as the
 //!          header `crossref-api-key: Bearer <key>`. Paid and optional.
 //! polite   a Contact e-mail sent as the `mailto` query parameter. Free, no account.
@@ -15,7 +15,7 @@
 //! public. The Contact e-mail is the CROSSREF_MAILTO environment variable, else `crossref_mailto`
 //! in the machine settings file (ADR 0006). An address not shaped local@domain.tld is ignored with
 //! a warning and the next source is tried. When an address is set, every request carries
-//! `mailto=<address>` (in plus mode too) and the User-Agent `LiterArthur/0.1 (mailto:<address>)`.
+//! `mailto=<address>` (in plus mode too) and the User-Agent `Merlit/0.1 (mailto:<address>)`.
 //!
 //! `Client::fetch` sends one GET:
 //! - a 401 while the key is in use prints one warning, drops the key for the rest of the client's
@@ -58,10 +58,10 @@ use crate::settings;
 
 pub const API_ROOT: &str = "https://api.crossref.org";
 /// Debug builds only: another API root (the integration tests' mock server).
-pub const API_ENV: &str = "LITERARTHUR_CROSSREF_API";
-pub const USER_AGENT: &str = "LiterArthur/0.1";
+pub const API_ENV: &str = "MERLIT_CROSSREF_API";
+pub const USER_AGENT: &str = "Merlit/0.1";
 pub const TIMEOUT: Duration = Duration::from_secs(20);
-/// The `literarthur apikeys` name of the Metadata Plus API key.
+/// The `merlit apikeys` name of the Metadata Plus API key.
 pub const KEY_NAME: &str = "crossref";
 /// Sent as `Bearer <key>`.
 pub const KEY_HEADER: &str = "crossref-api-key";
@@ -192,7 +192,7 @@ impl Access {
 
 /// `[^@\s]+@[^@\s]+\.[^@\s]+` as a full match (the shape authors.py checks).
 pub fn is_email(s: &str) -> bool {
-    if s.chars().any(literarthur_core::pytext::is_space) {
+    if s.chars().any(merlit_core::pytext::is_space) {
         return false;
     }
     let Some((local, domain)) = s.split_once('@') else { return false };
@@ -214,7 +214,7 @@ fn mailto_setting(table: &toml::Table) -> String {
         Some(toml::Value::Table(t)) if t.is_empty() => String::new(),
         Some(other) => other.to_string(),
     };
-    literarthur_core::pytext::strip(&text).to_string()
+    merlit_core::pytext::strip(&text).to_string()
 }
 
 /// (address, source) of the Contact e-mail: CROSSREF_MAILTO ("env"), else `crossref_mailto` of the
@@ -222,7 +222,7 @@ fn mailto_setting(table: &toml::Table) -> String {
 /// is reported to `warn` (without repeating it) and the next source is tried.
 pub fn contact_email(root: &Path, machine: &str, keys: &Keys, warn: &mut dyn FnMut(String)) -> (String, Option<&'static str>) {
     let env = keys.var(MAILTO_ENV).unwrap_or_default();
-    let value = literarthur_core::pytext::strip(&env);
+    let value = merlit_core::pytext::strip(&env);
     if !value.is_empty() {
         if is_email(value) {
             return (value.to_string(), Some("env"));
@@ -264,7 +264,7 @@ pub fn access(root: &Path, machine: &str, keys: &Keys, warn: &mut dyn FnMut(Stri
 
 /// `https://doi.org/10.1/x` or `doi:10.1/x` → `10.1/x` (white space trimmed).
 pub fn clean_doi(value: &str) -> String {
-    let s = literarthur_core::pytext::strip(value);
+    let s = merlit_core::pytext::strip(value);
     let lower = s.to_ascii_lowercase();
     for prefix in ["https://dx.doi.org/", "http://dx.doi.org/", "https://doi.org/", "http://doi.org/", "doi:"] {
         if lower.starts_with(prefix) {
@@ -280,7 +280,7 @@ pub fn quote_doi(doi: &str) -> String {
 
 /// `1s` → 1.0, `500ms` → 0.5, `1m` → 60.0; None when unreadable.
 fn interval_seconds(text: &str) -> Option<f64> {
-    let t = literarthur_core::pytext::strip(text);
+    let t = merlit_core::pytext::strip(text);
     let split = t.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(t.len());
     let (number, unit) = t.split_at(split);
     let valid = {
@@ -292,7 +292,7 @@ fn interval_seconds(text: &str) -> Option<f64> {
     if !valid {
         return None;
     }
-    let factor = match literarthur_core::pytext::strip(unit) {
+    let factor = match merlit_core::pytext::strip(unit) {
         "ms" => 0.001,
         "s" | "" => 1.0,
         "m" => 60.0,
@@ -302,12 +302,12 @@ fn interval_seconds(text: &str) -> Option<f64> {
 }
 
 fn header(response: &Response, name: &str) -> Option<String> {
-    response.header(name).map(|v| literarthur_core::pytext::strip(v).to_string())
+    response.header(name).map(|v| merlit_core::pytext::strip(v).to_string())
 }
 
 /// Python's `float(text)` for the header values (None when unreadable).
 fn float(text: &str) -> Option<f64> {
-    literarthur_core::pytext::strip(text).parse::<f64>().ok()
+    merlit_core::pytext::strip(text).parse::<f64>().ok()
 }
 
 // ---- errors ----
@@ -497,7 +497,7 @@ impl Client {
         let label = self.mode().label();
         (self.warn)(format!(
             "WARNING Crossref rejected the Metadata Plus API key (HTTP 401): the rest of this run uses the {label} pool. \
-             Replace or clear the key in the Dashboard (Settings, External services) or with `literarthur apikeys clear crossref`."
+             Replace or clear the key in the Dashboard (Settings, External services) or with `merlit apikeys clear crossref`."
         ));
     }
 
@@ -644,7 +644,7 @@ impl Client {
     pub fn bibtex(&mut self, doi: &str, cache: bool) -> Result<String, Error> {
         let path = format!("/works/{}/transform/application/x-bibtex", quote_doi(doi));
         let body = self.get(&path, &[], "application/x-bibtex", Kind::Single, cache)?;
-        Ok(literarthur_core::pytext::strip(&body).to_string())
+        Ok(merlit_core::pytext::strip(&body).to_string())
     }
 
     /// One uncached GET /works?rows=0 (no retry, no fallback): a report of the pool Crossref answers
@@ -676,7 +676,7 @@ impl Client {
         let mut ok = false;
         if status == Some(200) {
             let pool = last.pool.clone().unwrap_or_default();
-            let got = literarthur_core::pytext::strip(pool.split('-').next().unwrap_or("")).to_lowercase();
+            let got = merlit_core::pytext::strip(pool.split('-').next().unwrap_or("")).to_lowercase();
             if pool.is_empty() {
                 message = "Crossref answered but sent no x-api-pool header".into();
             } else if got == expected.name() {
@@ -793,7 +793,7 @@ pub fn trim_candidate(item: &Value) -> Value {
 
 // ---- the command ----
 
-/// One `literarthur crossref` command.
+/// One `merlit crossref` command.
 #[derive(Debug, Clone)]
 pub enum Command {
     Status { json: bool },

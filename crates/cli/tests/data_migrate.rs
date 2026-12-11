@@ -1,4 +1,4 @@
-//! `literarthur data migrate` (ADR 0016) on a fixture checkout (a temp copy of tests/fixture, made a
+//! `merlit data migrate` (ADR 0016) on a fixture checkout (a temp copy of tests/fixture, made a
 //! git repository and pushed to a bare `origin`) and a fake PDF store, into a temp Data root: each
 //! refusal, the dry run, a verified copy that keeps the sources, deletion only with
 //! `--delete-sources`, and nothing deleted when a planted mismatch fails the verification.
@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use literarthur_cli::data::paths::DATA_PATHS;
-use literarthur_cli::data::{MARKER, TEMPLATES};
+use merlit_cli::data::paths::DATA_PATHS;
+use merlit_cli::data::{MARKER, TEMPLATES};
 
 const PAPER: &str = "2099_Testauthor_synthetic_paper";
 const MACHINE: &str = "MIGTEST";
@@ -96,7 +96,7 @@ struct Fixture(PathBuf);
 
 impl Fixture {
     fn empty(name: &str) -> Fixture {
-        let dir = std::env::temp_dir().join(format!("literarthur-migrate-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("merlit-migrate-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Fixture(dir)
@@ -159,13 +159,13 @@ impl Fixture {
 
     /// The command on this machine name, with the isolated config and state dirs.
     fn run_as(&self, machine: &str, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_literarthur"))
+        Command::new(env!("CARGO_BIN_EXE_merlit"))
             .args(args)
             .current_dir(&self.0)
-            .env("LITERARTHUR_CONFIG_DIR", self.0.join("cfg"))
-            .env("LITERARTHUR_STATE_DIR", self.0.join("state"))
-            .env_remove("LITERARTHUR_DATA")
-            .env_remove("LITERARTHUR_SOURCE_DATA")
+            .env("MERLIT_CONFIG_DIR", self.0.join("cfg"))
+            .env("MERLIT_STATE_DIR", self.0.join("state"))
+            .env_remove("MERLIT_DATA")
+            .env_remove("MERLIT_SOURCE_DATA")
             .env("COMPUTERNAME", machine)
             .env("HOSTNAME", machine)
             .output()

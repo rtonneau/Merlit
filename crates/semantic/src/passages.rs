@@ -8,9 +8,9 @@
 
 use std::collections::BTreeMap;
 
-use literarthur_core::frontmatter;
-use literarthur_core::papers::{self, Paper};
-use literarthur_core::FileSource;
+use merlit_core::frontmatter;
+use merlit_core::papers::{self, Paper};
+use merlit_core::FileSource;
 use serde::Serialize;
 
 /// Words per Passage window.
@@ -95,8 +95,7 @@ fn section_items(body: &str, heading: &str) -> Vec<String> {
 /// starting with the title. A card without a Key findings section has the first text only; one
 /// without a summary has the title (and tags). `Err` when the card does not parse.
 ///
-/// Each text must fit the model's 512 word-pieces (checked on the base by the ignored test
-/// `tests/cards.rs`).
+/// Each text should fit the model's 512 word-pieces.
 pub fn card_texts(folder: &str, doc: &str) -> Result<(Paper, Vec<String>), String> {
     let paper = papers::parse_card(folder, doc)?;
     let (_, body) = frontmatter::parse(doc);
@@ -205,7 +204,7 @@ pub fn paper_passages(src: &dyn FileSource, folder: &str, key: &str) -> Vec<Pass
 #[cfg(test)]
 mod tests {
     use super::*;
-    use literarthur_core::MemSource;
+    use merlit_core::MemSource;
 
     fn numbered(from: usize, n: usize) -> String {
         (from..from + n).map(|i| format!("w{i}")).collect::<Vec<_>>().join(" ")

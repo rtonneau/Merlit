@@ -187,16 +187,16 @@ fn the_agent_command_is_scoped() {
     assert_eq!(at("--max-budget-usd"), "3");
     assert_eq!(at("--permission-mode"), "dontAsk");
     let allowed = at("--allowedTools");
-    assert!(allowed.contains("Bash(literarthur ingest mark *)") && allowed.contains("Edit(papers/**)"));
+    assert!(allowed.contains("Bash(merlit ingest mark *)") && allowed.contains("Edit(papers/**)"));
     assert!(job.body.contains("papers/a.pdf") && job.body.contains("index 0"));
-    assert!(job.body.contains("ingest-t.json 0 --state ... --step ...`") && job.body.contains("literarthur ingest mark "), "{}", job.body);
+    assert!(job.body.contains("ingest-t.json 0 --state ... --step ...`") && job.body.contains("merlit ingest mark "), "{}", job.body);
     let rules: Vec<&str> = allowed.split(',').collect();
     for name in ["work", "search", "bibtex"] {
-        assert!(rules.contains(&format!("Bash(literarthur crossref {name} *)").as_str()));
+        assert!(rules.contains(&format!("Bash(merlit crossref {name} *)").as_str()));
     }
-    assert!(rules.contains(&"Bash(literarthur ocr *)") && !allowed.contains("python"));
+    assert!(rules.contains(&"Bash(merlit ocr *)") && !allowed.contains("python"));
     assert!(rules.contains(&"WebFetch(domain:doi.org)") && !rules.contains(&"WebFetch(domain:api.crossref.org)"));
-    assert!(at("--append-system-prompt").contains("literarthur crossref bibtex *"));
+    assert!(at("--append-system-prompt").contains("merlit crossref bibtex *"));
     assert_eq!(agent_command("claude", 2.5)[agent_command("claude", 2.5).iter().position(|c| c == "--max-budget-usd").unwrap() + 1], "2.5");
 }
 
@@ -205,12 +205,12 @@ fn the_agent_command_is_scoped() {
 fn the_skill_runs_its_commands_as_the_rules_allow() {
     // the skill is a template of the Data root (templates/data-root/), embedded in the binary
     let skill = crate::data::TEMPLATES.iter().find(|(path, _)| *path == SKILL).expect("the skill is a template").1;
-    let prefixes: Vec<&str> = BASH_RULES.iter().filter(|r| r.contains("literarthur crossref")).map(|r| &r["Bash(".len()..r.len() - "*)".len()]).collect();
+    let prefixes: Vec<&str> = BASH_RULES.iter().filter(|r| r.contains("merlit crossref")).map(|r| &r["Bash(".len()..r.len() - "*)".len()]).collect();
     assert_eq!(prefixes.len(), 3);
     for prefix in prefixes {
         assert!(skill.contains(prefix), "{prefix}");
     }
-    for command in ["literarthur ingest scan", "literarthur ocr ", "literarthur ingest mark ", "literarthur ingest duplicate "] {
+    for command in ["merlit ingest scan", "merlit ocr ", "merlit ingest mark ", "merlit ingest duplicate "] {
         assert!(skill.contains(command), "{command}");
     }
     assert!(!skill.contains("api.crossref.org") && !skill.contains("mistral-ocr.py") && !skill.contains("scan.py") && !skill.contains("ingest.py"));

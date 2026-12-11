@@ -1,13 +1,13 @@
-//! `literarthur build db`, ported from tests/test_records_db.py: the database a temp copy of
+//! `merlit build db`, ported from tests/test_records_db.py: the database a temp copy of
 //! tests/fixture gives (rows, child tables, authors tables, sort order, same bytes twice), the
-//! command (writes both files, or nothing on an error) and the committed files of the repository.
+//! command (writes both files, or nothing on an error).
 //! The rows and the SQL text are the core's (crates/core/src/records_db.rs, with the author-name
 //! conflict rule); the check tests of test_records_db.py are in tests/check.rs.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use literarthur_cli::build::db::{self, Database};
+use merlit_cli::build::db::{self, Database};
 use rusqlite::types::Value as Sql;
 use rusqlite::Connection;
 
@@ -75,7 +75,7 @@ fn copy_dir(from: &Path, to: &Path) {
 
 /// A temp copy of tests/fixture (the `root` fixture of the Python tests).
 fn root(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("literarthur-records-db-{name}-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("merlit-records-db-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     copy_dir(&repo_root().join("tests").join("fixture"), &d);
     d
@@ -107,7 +107,7 @@ fn t(s: &str) -> Sql {
 }
 
 fn bin(root: &Path) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_literarthur")).arg("--root").arg(root).args(["build", "db"]).output().unwrap()
+    Command::new(env!("CARGO_BIN_EXE_merlit")).arg("--root").arg(root).args(["build", "db"]).output().unwrap()
 }
 
 fn out(o: &Output) -> String {
@@ -310,20 +310,7 @@ fn the_command_writes_both_files() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-// ---- the repository ---------------------------------------------------------
-
-// test_the_committed_files_are_fresh (read-only: builds in memory, writes nothing)
-#[test]
-fn the_committed_files_are_fresh() {
-    let repo = repo_root();
-    let Database { sql, sqlite } = built(&repo);
-    let committed_sql = std::fs::read(repo.join("records.sql")).unwrap();
-    assert!(committed_sql == sql.as_bytes(), "records.sql differs from a fresh build: run `literarthur build db`");
-    let committed = std::fs::read(repo.join("records.sqlite")).unwrap();
-    assert_eq!(db::sqlite_dump(&committed), Ok(sql), "records.sqlite: content differs from a fresh build");
-    // the bundled SQLite writes the bytes the committed file has
-    assert!(committed == sqlite, "records.sqlite: the bytes differ from a fresh build");
-}
+// ---- the repository files ---------------------------------------------------
 
 // test_gitattributes_marks_the_sqlite_as_binary
 #[test]

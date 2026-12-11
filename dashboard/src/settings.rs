@@ -1,18 +1,18 @@
 //! Machine settings, server side. Reading, writing and the `Settings` type are the CLI crate's
-//! `literarthur_cli::settings` (`env/<MACHINE>/settings.toml`, ADR 0002), shared with the
-//! `literarthur settings` command; what is here is the validation the Settings view needs. The
+//! `merlit_cli::settings` (`env/<MACHINE>/settings.toml`, ADR 0002), shared with the
+//! `merlit settings` command; what is here is the validation the Settings view needs. The
 //! file is read on every request, so an edit (from the Settings view or by hand) applies without a
 //! restart. Writing it never commits.
 
 use std::path::Path;
 
-pub use literarthur_cli::settings::{
+pub use merlit_cli::settings::{
     load, machine_name, save, Settings, DEFAULT_INGEST_BUDGET, DEFAULT_PDFCRAFT, ENV_DIR, FILE_NAME, PDFCRAFT,
     SYSTEM, THEMES,
 };
 // Only the tests build a `Viewer` or ask where the file is.
 #[cfg(test)]
-pub use literarthur_cli::settings::{path, Viewer};
+pub use merlit_cli::settings::{path, Viewer};
 
 /// Problems with the values, as (field, message); empty when all set values are usable.
 pub fn validate(s: &Settings) -> Vec<(&'static str, String)> {
@@ -58,29 +58,29 @@ pub fn validate(s: &Settings) -> Vec<(&'static str, String)> {
     out
 }
 
-// ---- External services (Settings view): API keys, Crossref, OpenAlex (`literarthur_cli`) ----
+// ---- External services (Settings view): API keys, Crossref, OpenAlex (`merlit_cli`) ----
 
 /// A transport for one request handler. The reqwest client is built and dropped in the blocking
 /// thread that uses it (a blocking client must not be dropped inside the async runtime).
-pub type NetFactory = fn() -> std::sync::Arc<dyn literarthur_cli::net::Transport>;
+pub type NetFactory = fn() -> std::sync::Arc<dyn merlit_cli::net::Transport>;
 
 /// The API keys the server reads and writes: the OS keyring and the process environment.
 #[cfg(not(test))]
-pub fn keys(_root: &Path) -> literarthur_cli::apikeys::Keys {
-    literarthur_cli::apikeys::Keys::system()
+pub fn keys(_root: &Path) -> merlit_cli::apikeys::Keys {
+    merlit_cli::apikeys::Keys::system()
 }
 
 /// In tests: a keyring file under the root and no environment, so no test touches the real keyring
 /// or reads the developer's keys.
 #[cfg(test)]
-pub fn keys(root: &Path) -> literarthur_cli::apikeys::Keys {
-    let vault = literarthur_cli::apikeys::FileVault::new(root.join(".scratch").join("test-keyring.json"));
-    literarthur_cli::apikeys::Keys::new(std::sync::Arc::new(vault), std::sync::Arc::new(|_| None))
+pub fn keys(root: &Path) -> merlit_cli::apikeys::Keys {
+    let vault = merlit_cli::apikeys::FileVault::new(root.join(".scratch").join("test-keyring.json"));
+    merlit_cli::apikeys::Keys::new(std::sync::Arc::new(vault), std::sync::Arc::new(|_| None))
 }
 
 #[cfg(not(test))]
-fn https() -> std::sync::Arc<dyn literarthur_cli::net::Transport> {
-    std::sync::Arc::new(literarthur_cli::net::Https::new())
+fn https() -> std::sync::Arc<dyn merlit_cli::net::Transport> {
+    std::sync::Arc::new(merlit_cli::net::Https::new())
 }
 
 /// The network of this build: HTTPS, or in tests canned answers (never the network).
@@ -91,7 +91,7 @@ pub const NET: NetFactory = test_net::factory;
 
 #[cfg(test)]
 pub mod test_net {
-    use literarthur_cli::net::{Request, Response, Transport};
+    use merlit_cli::net::{Request, Response, Transport};
     use std::sync::Arc;
 
     /// Crossref's `/works?rows=0` answers from the pool the request asks for (plus with the key
@@ -154,7 +154,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn tmp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("literarthur-settings-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("merlit-settings-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d

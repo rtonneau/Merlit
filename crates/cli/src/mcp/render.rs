@@ -2,7 +2,7 @@
 //! Python semantics they need (`len` in characters, `repr`, `==`). Every text and limit is
 //! dashboard_mcp.py's.
 
-use literarthur_core::pytext;
+use merlit_core::pytext;
 
 use super::{Fail, R, ERROR_MAX, RESULT_MAX};
 use crate::pyjson::Value as V;

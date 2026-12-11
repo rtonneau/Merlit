@@ -1,8 +1,8 @@
-//! The server's [`FileSource`](literarthur_core::FileSource), [`DiskSource`]: the repository on disk, under its root. It lives
-//! in the CLI library (`literarthur_cli::source`), which the `literarthur` commands share; this
+//! The server's [`FileSource`](merlit_core::FileSource), [`DiskSource`]: the repository on disk, under its root. It lives
+//! in the CLI library (`merlit_cli::source`), which the `merlit` commands share; this
 //! module re-exports it and keeps the tests that compare it with the memory source.
 
-pub use literarthur_cli::source::DiskSource;
+pub use merlit_cli::source::DiskSource;
 
 #[cfg(test)]
 mod tests {
@@ -11,8 +11,8 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::*;
-    use literarthur_core::FileSource;
-    use literarthur_core::{authors, issues, papers, search, tags, MemSource};
+    use merlit_core::FileSource;
+    use merlit_core::{authors, issues, papers, search, tags, MemSource};
     use serde_json::{json, Value};
 
     fn tmp(name: &str) -> PathBuf {

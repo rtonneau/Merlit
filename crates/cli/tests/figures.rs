@@ -1,12 +1,12 @@
-//! `literarthur figures prepare`: the Working project of a synthetic paper (a figures.yaml, an
+//! `merlit figures prepare`: the Working project of a synthetic paper (a figures.yaml, an
 //! ocr.json with image boxes, a small PDF in not_to_use/), read back with digiplot-core; and
-//! `literarthur figures import` (at the end of the file), on a copy of the fixture paper.
+//! `merlit figures import` (at the end of the file), on a copy of the fixture paper.
 
 use std::path::PathBuf;
 use std::process::Command;
 
 use digiplot_core::{Figure, Project, ProjectFile, RecordType, Source};
-use literarthur_cli::figures::{prepare, working_dir};
+use merlit_cli::figures::{prepare, working_dir};
 
 const FOLDER: &str = "2099_Testauthor_synthetic_paper";
 const KEY: &str = "Testauthor_2099";
@@ -83,7 +83,7 @@ struct Env {
 
 /// A repo with the synthetic paper; `with_pdf` also writes the PDFs (main 3 pages, SI 1 page).
 fn env(name: &str, with_pdf: bool) -> Env {
-    let base = std::env::temp_dir().join(format!("literarthur-figures-it-{name}-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("merlit-figures-it-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let repo = base.join("repo");
     let paper = repo.join("papers").join(FOLDER);
@@ -190,7 +190,7 @@ fn rerun_adds_only_missing_figures_and_keeps_edits() {
 fn the_command_prepares_and_refuses_an_unknown_figure() {
     let e = env("cli", true);
     let run = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_literarthur")).arg("--root").arg(&e.repo).args(["figures", "prepare"]).args(args).env("COMPUTERNAME", MACHINE).output().unwrap()
+        Command::new(env!("CARGO_BIN_EXE_merlit")).arg("--root").arg(&e.repo).args(["figures", "prepare"]).args(args).env("COMPUTERNAME", MACHINE).output().unwrap()
     };
     let o = run(&[KEY, "img-1.jpeg"]);
     let out = String::from_utf8_lossy(&o.stdout);
@@ -202,7 +202,7 @@ fn the_command_prepares_and_refuses_an_unknown_figure() {
 
 #[test]
 fn open_needs_digiplot_exe_then_launches_through_the_seam() {
-    use literarthur_cli::figures::open;
+    use merlit_cli::figures::open;
     let e = env("open", true);
     let none = |_: &std::path::Path, _: &[&std::ffi::OsStr]| -> std::io::Result<()> { panic!("must not launch") };
     // unset: the error names the setting, and nothing is prepared
@@ -241,9 +241,9 @@ fn open_needs_digiplot_exe_then_launches_through_the_seam() {
 // its Working project made by `prepare` (the OCR image stands in for the page crop, so no PDF
 // store), and a Figure digitised the way the digiplot window would have saved it.
 
-use literarthur_cli::figures::{import, ImportArgs};
-use literarthur_core::figures as list;
-use literarthur_core::records;
+use merlit_cli::figures::{import, ImportArgs};
+use merlit_core::figures as list;
+use merlit_core::records;
 
 const IMPORT_LIST: &str = r#"schema_version: 1
 figures:
@@ -287,7 +287,7 @@ impl Repo {
     /// The fixture paper with the list above, its two OCR images and the Working project (Figures
     /// `img-0-a`, `img-0-b`, `img-1`, none digitised).
     fn new(name: &str) -> Repo {
-        let root = std::env::temp_dir().join(format!("literarthur-figimport-{name}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("merlit-figimport-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         copy_dir(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().join("tests").join("fixture"), &root);
         let repo = Repo { root };
@@ -331,9 +331,9 @@ impl Repo {
         });
     }
 
-    /// `literarthur check --json`: its exit code and the messages of its errors.
+    /// `merlit check --json`: its exit code and the messages of its errors.
     fn check(&self) -> (i32, Vec<String>) {
-        let o = Command::new(env!("CARGO_BIN_EXE_literarthur")).arg("--root").arg(&self.root).args(["check", "--json"]).output().unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_merlit")).arg("--root").arg(&self.root).args(["check", "--json"]).output().unwrap();
         let found: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&o.stdout)));
         (o.status.code().unwrap(), found["errors"].as_array().unwrap().iter().map(|e| e["message"].as_str().unwrap().to_string()).collect())
     }
@@ -366,7 +366,7 @@ fn import_stores_the_files_the_records_and_the_block() {
     let r = Repo::new("stores");
     r.digitise("img-0-a", &POINTS);
     // through the command, as an agent or the Dashboard would call it
-    let o = Command::new(env!("CARGO_BIN_EXE_literarthur"))
+    let o = Command::new(env!("CARGO_BIN_EXE_merlit"))
         .arg("--root")
         .arg(&r.root)
         .args(["figures", "import", KEY, "img-0.jpeg", "--panel", "a", "--note", "read off to 2 %"])
@@ -381,7 +381,7 @@ fn import_stores_the_files_the_records_and_the_block() {
         assert!(dir.join(f).is_file(), "{f}");
     }
     let export = std::fs::read_to_string(dir.join("fig-1-a.json")).unwrap();
-    let read = literarthur_core::digitise::read_points("fig-1-a.json", &export).unwrap();
+    let read = merlit_core::digitise::read_points("fig-1-a.json", &export).unwrap();
     assert_eq!((read.len(), read[0].0.as_str(), read[0].1.len()), (1, "OH", 3));
     assert!(std::fs::read(dir.join("fig-1-a.overlay.png")).unwrap().starts_with(b"\x89PNG"));
     let stored: Figure = serde_json::from_slice(&std::fs::read(dir.join("fig-1-a.figure.json")).unwrap()).unwrap();
@@ -495,7 +495,7 @@ fn a_verified_or_cited_digitisation_is_not_replaced_without_force() {
 
 #[test]
 fn read_list_and_ready_slugs_tell_what_the_dashboard_shows() {
-    use literarthur_cli::figures::{figure_slug, read_list, ready_slugs};
+    use merlit_cli::figures::{figure_slug, read_list, ready_slugs};
     let r = Repo::new("ready");
     assert_eq!(figure_slug("img-0.jpeg", Some("a")), "img-0-a");
     assert_eq!(figure_slug("si-img-3.jpeg", None), "si-img-3");
@@ -515,7 +515,7 @@ fn read_list_and_ready_slugs_tell_what_the_dashboard_shows() {
 
 #[test]
 fn verify_marks_the_block_and_its_records_and_the_check_passes() {
-    use literarthur_cli::figures::verify;
+    use merlit_cli::figures::verify;
     let r = Repo::new("verify");
     r.digitise("img-0-a", &POINTS);
     assert!(verify(&r.root, KEY, "img-0", Some("a")).unwrap_err().contains("no Digitisation to verify"));
@@ -540,7 +540,7 @@ fn verify_marks_the_block_and_its_records_and_the_check_passes() {
     r.work(|p| p.figures.iter_mut().find(|f| f.slug == "img-0-a").unwrap().move_point(0, 1, 60.0, 30.0).unwrap());
     assert!(import(&r.root, &args("img-0", Some("a"))).unwrap_err().contains("is verified"));
     // the command line cannot verify
-    let o = Command::new(env!("CARGO_BIN_EXE_literarthur")).arg("--root").arg(&r.root).args(["figures", "verify", KEY, "img-0"]).output().unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_merlit")).arg("--root").arg(&r.root).args(["figures", "verify", KEY, "img-0"]).output().unwrap();
     assert!(!o.status.success());
 }
 
@@ -600,7 +600,7 @@ fn an_import_the_figure_cannot_make_is_refused_and_writes_nothing() {
     assert!(nothing());
     // no Working project at all
     std::fs::remove_dir_all(working_dir(&r.root)).unwrap();
-    assert!(refused(args("img-0", Some("a"))).contains("run `literarthur figures prepare"));
+    assert!(refused(args("img-0", Some("a"))).contains("run `merlit figures prepare"));
 }
 
 #[test]
@@ -706,7 +706,7 @@ const TAG_OCR: &str = r##"{"pages": [
 
 /// A copy of the fixture with the OCR images above (no figures.yaml) and the SI image `si-img-0.jpeg`.
 fn tagging(name: &str) -> Repo {
-    let root = std::env::temp_dir().join(format!("literarthur-figtag-{name}-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("merlit-figtag-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     copy_dir(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().join("tests").join("fixture"), &root);
     let repo = Repo { root };
@@ -719,9 +719,9 @@ fn tagging(name: &str) -> Repo {
 }
 
 impl Repo {
-    /// `literarthur figures <args>`: success, stdout and stderr.
+    /// `merlit figures <args>`: success, stdout and stderr.
     fn figures(&self, args: &[&str]) -> (bool, String) {
-        let o = Command::new(env!("CARGO_BIN_EXE_literarthur")).arg("--root").arg(&self.root).arg("figures").args(args).output().unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_merlit")).arg("--root").arg(&self.root).arg("figures").args(args).output().unwrap();
         (o.status.success(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
     }
 }
@@ -800,7 +800,7 @@ fn screened_alone_works_with_no_figure_and_bad_tags_are_refused() {
 }
 
 // A batch's Staging copy leaves the PDFs and OCR responses out: `figures prepare` run there
-// (LITERARTHUR_SOURCE_DATA names the Data root it was made from) reads them from the source.
+// (MERLIT_SOURCE_DATA names the Data root it was made from) reads them from the source.
 #[test]
 fn prepare_in_a_staging_copy_reads_the_pdf_and_ocr_response_from_the_source_data_root() {
     let e = env("source", true);
@@ -816,10 +816,10 @@ fn prepare_in_a_staging_copy_reads_the_pdf_and_ocr_response_from_the_source_data
     }
     std::fs::write(copy.join("tags.toml"), "[tags]\n").unwrap();
     let run = |source: bool| {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_literarthur"));
-        cmd.arg("--root").arg(&copy).args(["figures", "prepare", KEY, "img-1.jpeg"]).env("COMPUTERNAME", MACHINE).env_remove("LITERARTHUR_SOURCE_DATA");
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_merlit"));
+        cmd.arg("--root").arg(&copy).args(["figures", "prepare", KEY, "img-1.jpeg"]).env("COMPUTERNAME", MACHINE).env_remove("MERLIT_SOURCE_DATA");
         if source {
-            cmd.env("LITERARTHUR_SOURCE_DATA", &e.repo);
+            cmd.env("MERLIT_SOURCE_DATA", &e.repo);
         }
         cmd.output().unwrap()
     };

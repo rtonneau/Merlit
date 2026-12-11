@@ -23,7 +23,7 @@ pub fn generated_errors(src: &dyn FileSource, paths: &Paths) -> Vec<Failure> {
     for (name, kind) in [(index::NAME, "index"), (bib::NAME, "bib")] {
         let f = paths.show(name);
         if !src.is_file(name) {
-            out.push(format!("{f}: missing; run `literarthur build {kind}`"));
+            out.push(format!("{f}: missing; run `merlit build {kind}`"));
             continue;
         }
         let current = read_utf8(src, name);
@@ -36,9 +36,9 @@ pub fn generated_errors(src: &dyn FileSource, paths: &Paths) -> Vec<Failure> {
         });
         match fresh {
             Ok(text) if current.as_deref() == Some(text.as_str()) => {}
-            Ok(_) => out.push(format!("{f}: differs from a fresh build; run `literarthur build {kind}`")),
+            Ok(_) => out.push(format!("{f}: differs from a fresh build; run `merlit build {kind}`")),
             // a card that is not UTF-8 (reported by the paper check): no build to compare with
-            Err(e) => out.push(format!("{f}: not checked ({e}); run `literarthur build {kind}`")),
+            Err(e) => out.push(format!("{f}: not checked ({e}); run `merlit build {kind}`")),
         }
     }
     out.into_iter().map(|e| Failure::new(e, None, "generated")).collect()
@@ -58,7 +58,7 @@ pub fn records_db_errors(src: &dyn FileSource, env: &dyn Env, paths: &Paths) -> 
         return Vec::new();
     }
     let Some(sql) = env.fresh_records_sql() else { return Vec::new() };
-    let hint = "run `literarthur build db`";
+    let hint = "run `merlit build db`";
     let (sql_file, db_file) = (paths.show(SQL_NAME), paths.show(DB_NAME));
     let mut out = Vec::new();
     if !src.is_file(SQL_NAME) {

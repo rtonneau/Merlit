@@ -1,6 +1,6 @@
-//! `literarthur tasks`: list and run the tasks in ROOT/tasks/ (format: tasks/README.md), formerly
+//! `merlit tasks`: list and run the tasks in ROOT/tasks/ (format: tasks/README.md), formerly
 //! `tools/base/tasks.py`. The texts, rules and decisions are the core's
-//! (`literarthur_core::tasks`); this module does the process and file work. The data is not in git
+//! (`merlit_core::tasks`); this module does the process and file work. The data is not in git
 //! (ADR 0016), so a batch never touches the Data root while it runs (ADR 0017).
 //!
 //! - `list` prints every task: name, status, OCR pages, paper.
@@ -26,8 +26,8 @@ pub mod run;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use literarthur_core::check::Failure;
-use literarthur_core::tasks::{Task, TASKS_DIR};
+use merlit_core::check::Failure;
+use merlit_core::tasks::{Task, TASKS_DIR};
 
 /// An error as tasks.py raised it: an exception (its Python class name and message, as a failed
 /// task's note shows `<Class>: <message>`), or the user's Ctrl-C.
@@ -57,7 +57,7 @@ impl Fault {
     /// `f"{type(e).__name__}: {str(e)[:limit]}"`.
     pub fn note(&self, limit: usize) -> String {
         match self {
-            Fault::Error { kind, message } => format!("{kind}: {}", literarthur_core::pytext::head(message, limit)),
+            Fault::Error { kind, message } => format!("{kind}: {}", merlit_core::pytext::head(message, limit)),
             Fault::Interrupted => "KeyboardInterrupt: ".into(),
         }
     }
@@ -83,7 +83,7 @@ impl From<Fault> for Refusal {
 /// The steps of a batch that tests replace. Every method but [`Hooks::exe`] has the real behaviour
 /// as its default (also callable as the `default_*` functions of [`run`]).
 pub trait Hooks {
-    /// The `literarthur` the agents and `done` commands run: LITERARTHUR_BIN and first on PATH.
+    /// The `merlit` the agents and `done` commands run: MERLIT_BIN and first on PATH.
     fn exe(&self) -> &Path;
 
     /// The agent program looked up on PATH (`claude`).
@@ -109,7 +109,7 @@ pub trait Hooks {
         None
     }
 
-    /// The errors `literarthur check` finds under `root`; for a Staging copy, `source` is the Data
+    /// The errors `merlit check` finds under `root`; for a Staging copy, `source` is the Data
     /// root it was made from (the OCR responses the copy leaves out are read there).
     fn check_errors(&mut self, root: &Path, source: Option<&Path>) -> Result<Vec<Failure>, Fault> {
         Ok(crate::check::check_from(root, source).errors)
@@ -162,7 +162,7 @@ pub fn digiplot_mcp_exe(digiplot_exe: Option<&Path>) -> Result<PathBuf, String> 
 /// The `claude -p` command of a task. A digitising task also gets `--mcp-config` naming digiplot's
 /// MCP server (the batch agent runs with `--strict-mcp-config`, so it sees none of the user's), written to `mcp_config`.
 pub fn agent_command(task: &Task, claude: &str, budget: f64, issue_day: &str, digiplot_exe: Option<&Path>, mcp_config: &Path) -> Result<Vec<String>, String> {
-    use literarthur_core::tasks as core;
+    use merlit_core::tasks as core;
     let command = core::agent_command(task, claude, budget, issue_day);
     if !core::digitises(task) {
         return Ok(command);
@@ -201,7 +201,7 @@ pub fn stem(name: &str) -> &str {
 
 /// A file read as Python's `read_text` read it (universal newlines); lossy where it was strict.
 pub fn read_text(path: &Path) -> std::io::Result<String> {
-    std::fs::read(path).map(|b| literarthur_core::pytext::universal_newlines(&String::from_utf8_lossy(&b)))
+    std::fs::read(path).map(|b| merlit_core::pytext::universal_newlines(&String::from_utf8_lossy(&b)))
 }
 
 /// Every task of `root` (README.md excluded) in file-name order, with its path.
@@ -221,11 +221,11 @@ pub fn load_tasks(root: &Path) -> Vec<(Task, PathBuf)> {
 pub fn set_status(path: &Path, status: &str) -> Result<(), Fault> {
     let raw = std::fs::read(path).map_err(os_error)?;
     let raw = String::from_utf8(raw).map_err(|e| Fault::error("UnicodeDecodeError", e.to_string()))?;
-    let text = literarthur_core::tasks::set_status_text(&raw, status).map_err(|why| Fault::error("ValueError", format!("{}: {why}", path.display())))?;
+    let text = merlit_core::tasks::set_status_text(&raw, status).map_err(|why| Fault::error("ValueError", format!("{}: {why}", path.display())))?;
     std::fs::write(path, text).map_err(os_error)
 }
 
-/// The exit code of a `literarthur tasks` step, its refusal printed as tasks.py printed it: a
+/// The exit code of a `merlit tasks` step, its refusal printed as tasks.py printed it: a
 /// [`Refusal::User`] is `error: <why>` on `out` and exit 1; another failure is reported on `err`
 /// (exit 1; tasks.py died with a traceback there); a Ctrl-C exits 130.
 pub fn finish(result: Result<u8, Refusal>, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
@@ -236,17 +236,17 @@ pub fn finish(result: Result<u8, Refusal>, out: &mut dyn Write, err: &mut dyn Wr
             1
         }
         Err(Refusal::Fault(Fault::Interrupted)) => {
-            let _ = writeln!(err, "literarthur: interrupted");
+            let _ = writeln!(err, "merlit: interrupted");
             130
         }
         Err(Refusal::Fault(f)) => {
-            let _ = writeln!(err, "literarthur: {}", f.note(usize::MAX));
+            let _ = writeln!(err, "merlit: {}", f.note(usize::MAX));
             1
         }
     }
 }
 
-/// `literarthur tasks list`.
+/// `merlit tasks list`.
 pub fn list(root: &Path, out: &mut dyn Write) -> u8 {
     let tasks = load_tasks(root);
     if tasks.is_empty() {

@@ -1,5 +1,5 @@
 //! Authors of the base, from the cards and `library.bib`, by the rule of the `authors` table of
-//! records.sqlite: [`card_authors`] feeds `literarthur build db` (it ports build.py `card_authors`,
+//! records.sqlite: [`card_authors`] feeds `merlit build db` (it ports build.py `card_authors`,
 //! which `records.build_db` read, exactly):
 //!
 //! - a name is the card's "Surname I." form, trimmed and with inner whitespace collapsed;
@@ -12,7 +12,7 @@
 //! Plus `authors.toml`, the author details (ADR 0004; ported from authors.py): its reader
 //! ([`parse`], [`parse_all`]), its rules ([`validate`], [`check_orcid`], [`check_email`]) and its
 //! canonical writer ([`dump`]). Nothing here writes a file: the server's writes (save, rename,
-//! merge, delete, accept) and `literarthur authors dump` build on [`card_authors`], [`list_with`],
+//! merge, delete, accept) and `merlit authors dump` build on [`card_authors`], [`list_with`],
 //! [`parse`], [`dump`] and [`Entry`]. A server test compares [`list`] with `records.sql`.
 //!
 //! Entry points: [`list`] (every Author entry) and [`load`] (authors.toml).
@@ -337,7 +337,7 @@ fn read_entries(text: &str, keep_empty: bool) -> Result<BTreeMap<String, Entry>,
     Ok(out)
 }
 
-/// The entries of authors.toml; empty when the file is missing or malformed (`literarthur check` says why).
+/// The entries of authors.toml; empty when the file is missing or malformed (`merlit check` says why).
 pub fn load(src: &dyn FileSource) -> BTreeMap<String, Entry> {
     src.read_utf8(FILE).and_then(|t| parse(&t).ok()).unwrap_or_default()
 }
@@ -346,7 +346,7 @@ pub fn load(src: &dyn FileSource) -> BTreeMap<String, Entry> {
 pub const HEADER: &str = "# Author details: one [\"Surname I.\"] table per author, the name as the cards write it.\n\
 # Fields (all optional): full_name, orcid, orcid_source, affiliation, affiliation_source, email.\n\
 # *_source is crossref, openalex or manual. Edit here or in the Dashboard Authors view;\n\
-# `literarthur build db` copies full_name, orcid, affiliation and email into records.sql.\n";
+# `merlit build db` copies full_name, orcid, affiliation and email into records.sql.\n";
 
 /// `*_source`: where a value came from.
 pub const SOURCES: [&str; 3] = ["crossref", "openalex", "manual"];

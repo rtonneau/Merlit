@@ -8,7 +8,7 @@ use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use literarthur_core::pytext;
+use merlit_core::pytext;
 use unicode_normalization::UnicodeNormalization;
 
 use super::render::{cut, py_repr, refusal};
@@ -83,7 +83,7 @@ pub fn parse_url(text: &str) -> Result<Target, String> {
     })
 }
 
-/// The Target of `LITERARTHUR_DASHBOARD_URL` (unset or empty: the default URL).
+/// The Target of `MERLIT_DASHBOARD_URL` (unset or empty: the default URL).
 pub fn configured_target(value: Option<&str>) -> Result<Target, String> {
     parse_url(value.filter(|v| !v.is_empty()).unwrap_or(DEFAULT_URL))
 }

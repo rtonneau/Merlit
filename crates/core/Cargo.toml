@@ -1,11 +1,12 @@
 [package]
-name = "literarthur-core"
+name = "merlit-core"
 version = "0.1.0"
 edition = "2021"
-description = "Domain logic of the LiterArthur knowledge base, with no file-system or network access"
+description = "Domain logic of the Merlit knowledge base, with no file-system or network access"
+license = "MIT"
 
 # Pure: no std::fs, no network, no async runtime. It must build for wasm32-unknown-unknown
-# (`cargo check -p literarthur-core --target wasm32-unknown-unknown`).
+# (`cargo check -p merlit-core --target wasm32-unknown-unknown`).
 [dependencies]
 regex = "1.13.2"
 serde = { version = "1", features = ["derive"] }

@@ -1,4 +1,4 @@
-# LiterArthur dashboard
+# Merlit dashboard
 
 A local web dashboard for the knowledge base: a Rust server (axum) that embeds a
 Svelte + Vite front end in the binary. It listens on 127.0.0.1 only.
@@ -16,20 +16,20 @@ cd ../.. && cargo build                            # workspace root; embeds web/
 
 Build the front end before `cargo build`: the binary embeds `web/dist`.
 
-`install.ps1` also installs the `literarthur` command (`cargo install --path crates/cli --locked --force`,
+`install.ps1` also installs the `merlit` command (`cargo install --path crates/cli --locked --force`,
 into `~/.cargo/bin`, which must be on `PATH`). The server does not run it: it links the CLI crate's
 `settings` module (`crates/cli/src/settings.rs`; `dashboard/src/settings.rs` re-exports it and adds the
-validation). Skills and mcp-hub (`literarthur mcp`) call `literarthur` from `PATH` and stop with an error naming
-`install.ps1` when it is missing. Cargo tests use the binary they built (`CARGO_BIN_EXE_literarthur`).
+validation). Skills and mcp-hub (`merlit mcp`) call `merlit` from `PATH` and stop with an error naming
+`install.ps1` when it is missing. Cargo tests use the binary they built (`CARGO_BIN_EXE_merlit`).
 
 ## Run
 
 ```bash
-cargo run -p literarthur-dashboard -- --data <path-to-data-root>            # http://127.0.0.1:7878
-cargo run -p literarthur-dashboard -- --port 8000 --data <path-to-data-root>
+cargo run -p merlit-dashboard -- --data <path-to-data-root>            # http://127.0.0.1:7878
+cargo run -p merlit-dashboard -- --port 8000 --data <path-to-data-root>
 ```
 
-`--port` defaults to 7878; `--data` (alias `--root`) defaults to `LITERARTHUR_DATA`, else `data_root` of the User config.
+`--port` defaults to 7878; `--data` (alias `--root`) defaults to `MERLIT_DATA`, else `data_root` of the User config.
 `GET /api/health` returns `{"status":"ok","root":"..."}`.
 
 ## Library and paper view
@@ -53,9 +53,9 @@ the machine settings).
 **Edit** on the Card tab edits the card's metadata: every frontmatter field but `key` (shown read only), with
 tag checkboxes from the `tags.toml` list (the first tag is the Primary tag, marked ★; ☆ on another ticked tag makes
 it primary, and the other tags stay sorted after it; cards have no `topic:` field, ADR 0007) and the authors in one comma-separated line, laid out as name | control rows.
-**Save** sends only the changed fields; the server validates them as `literarthur check` does, rewrites only those lines of
-`card.md`, then runs `literarthur build index` and `literarthur build bib --card-wins <key> <changed fields>` (in-process:
-`literarthur_cli::build`), so the edit also wins over
+**Save** sends only the changed fields; the server validates them as `merlit check` does, rewrites only those lines of
+`card.md`, then runs `merlit build index` and `merlit build bib --card-wins <key> <changed fields>` (in-process:
+`merlit_cli::build`), so the edit also wins over
 `library.bib`. Nothing is committed. On any failure the card, `INDEX.md` and `library.bib` are put back. A save is
 refused while an Ingest run is live. When the year or the first author no longer match the key, the save goes
 through with a warning (the key is never renamed).
@@ -81,8 +81,8 @@ The **Figures** tab (desktop only) shows the paper's Figure list (`figures.yaml`
 with its OCR picture and, per panel, how far it has come: *tagged*, *ready to import* (its Figure in the digiplot Working
 project has a Calibration and points), *digitised* (a Digitisation is stored) or *verified*. A paper with no
 `figures.yaml` (or none with a `screened` date) shows "Not screened". **Open in digiplot** prepares the Working project
-and starts `digiplot_exe` on it (`literarthur figures open`). **Import** (a ready panel) stores the saved Figure as the
-panel's Digitisation, method `manual`, by `user` (`literarthur figures import`; a guarded re-import is refused with
+and starts `digiplot_exe` on it (`merlit figures open`). **Import** (a ready panel) stores the saved Figure as the
+panel's Digitisation, method `manual`, by `user` (`merlit figures import`; a guarded re-import is refused with
 its reasons). **Overlay** shows the Digitisation's Overlay and moves the PDF pane to the Figure's page, so the two can
 be compared; **Mark verified**, next to the Overlay, sets `verified: {date}` on the block and `verified: {date, page}`
 on each of its records, then rebuilds `records.sql` and `records.sqlite`. Nothing is committed (the Data root is outside git).
@@ -123,16 +123,16 @@ paper view shows the full name, affiliation and ORCID.
 
 **Edit** on a row opens a side panel (Escape closes it) with Name, Full name, ORCID, Affiliation and E-mail, the
 entry's papers, and Fetch, Save and Delete (Delete only for an unused entry). Save writes `authors.toml` (AGENTS.md,
-Authors) and runs `literarthur build db` (in-process: `literarthur_cli::build::db`); a changed ORCID or affiliation
+Authors) and runs `merlit build db` (in-process: `merlit_cli::build::db`); a changed ORCID or affiliation
 gets the source `manual`. A new Name renames the author: the `authors:` line of every card using it is rewritten, then
-`literarthur build index`, `bib` and `db` run (in-process). Renaming
+`merlit build index`, `bib` and `db` run (in-process). Renaming
 onto a name that exists already shows a merge preview first; the merge keeps the target's non-empty fields and fills
 its empty ones, and is refused when the two have different ORCIDs or e-mails. Every write puts all touched files back
 (cards, `authors.toml`, INDEX.md, library.bib, records.sql, records.sqlite) when the rebuild fails, and nothing is
 committed. A write is refused while an Ingest run is live.
 
-**Fetch** (in the panel) and **Fetch all** (above the table) run `literarthur authors fetch --json` (in-process:
-`literarthur_cli::authors`, with the server's API keys and Contact e-mail), which
+**Fetch** (in the panel) and **Fetch all** (above the table) run `merlit authors fetch --json` (in-process:
+`merlit_cli::authors`, with the server's API keys and Contact e-mail), which
 looks up each card's DOI on OpenAlex and Crossref (only DOIs leave the machine) and proposes ORCID, affiliation and
 full name. A review table lists each proposal (current and proposed value, source, paper) with a checkbox, plus the
 conflicts (one name, different ORCIDs) and the DOIs that failed; only **Accept** writes the checked rows.
@@ -144,7 +144,7 @@ conflicts (one name, different ORCIDs) and the DOIs that failed; only **Accept**
   never merged); the full name is the `authors.toml` one when set, else the bib author "Surname, Given" at the same
   position when the surnames agree (diacritics, case and punctuation ignored); on a conflict the longest wins, then the
   alphabetically first. A Rust test compares the result with the `authors` rows of `records.sql`; the `authors.toml`
-  reader, rules and writer are the core's (`literarthur authors dump` writes the same bytes).
+  reader, rules and writer are the core's (`merlit authors dump` writes the same bytes).
 - `PUT /api/authors/<name>` body `{name?, full_name?, orcid?, affiliation?, email?, merge?}` (a missing field stays,
   `""` clears it): 400 with `problems` per field, 409 with a `merge` preview (`from`, `into`, `can_merge`, `conflicts`,
   `fields`, `cards`) when the new name exists and `merge` is not `true`.
@@ -162,15 +162,15 @@ in the row; **Save** appears once it differs), the number of cards that use it (
 **Add a tag** takes a kebab-case name (the check's `TAG_NAME`, `crates/core/src/tags.rs`) and an optional description; the tag goes at the end of the
 list. **Rename** rewrites the tag in the list (same place) and on every card that uses it; it is refused onto an existing
 tag (no merging). **Remove** first shows the cards it will change, then asks for confirmation; it strips the tag
-from those cards and from the list. It is refused (409, nothing written) when a card has no other tag, because `literarthur check`
+from those cards and from the list. It is refused (409, nothing written) when a card has no other tag, because `merlit check`
 requires every card to have one (the confirmation lists those cards and disables **Remove the tag**), and when it is the
-last tag of the list (`literarthur check` rejects an empty list). Tag badges in the Library table and the paper header show the description as a tooltip.
+last tag of the list (`merlit check` rejects an empty list). Tag badges in the Library table and the paper header show the description as a tooltip.
 
 `tags.toml` is written by one deterministic writer: the header comment kept, `[tags]`, then one `name = "description"`
 line per tag in list order, descriptions escaped as TOML strings. A rename or a removal rewrites only the `tags:` line of
 each affected card (the inline list `[a, b]`, a trailing `# comment` and the line endings kept). Every write then runs
-`literarthur build index` and `literarthur build bib` (in-process); on any failure `tags.toml`, the cards, `INDEX.md` and `library.bib` are put back and the
-error is returned. Nothing is committed. A write is refused while an Ingest run is live. (`literarthur build bib` reads no tag today,
+`merlit build index` and `merlit build bib` (in-process); on any failure `tags.toml`, the cards, `INDEX.md` and `library.bib` are put back and the
+error is returned. Nothing is committed. A write is refused while an Ingest run is live. (`merlit build bib` reads no tag today,
 so that run changes nothing; it is kept so both generated files are always rebuilt.)
 
 - `GET /api/tags` returns `tags`: for each tag `name`, `description`, `count` and `cards` (`key`, `folder`).
@@ -190,7 +190,7 @@ so that run changes nothing; it is kept so both generated files are always rebui
 The **Add papers** panel (opened by the nav's **Add papers** button, shown above the Library, **Close** hides it) scans for loose `papers/*.pdf` and supplements (PDFs inside a paper folder),
 uploads PDFs from the browser (several at once, as new papers or as the supplement of a paper), and starts an
 Ingest run on the ticked rows: the server writes `dashboard/ingest-<stamp>.json` (in the state folder) and launches
-`literarthur ingest run <status> --budget <ingest_budget_usd>` detached (`--ingest-launcher` overrides the
+`merlit ingest run <status> --budget <ingest_budget_usd>` detached (`--ingest-launcher` overrides the
 command), which runs one headless `/ingest-papers` agent per PDF, then index, bib, db and check once. Nothing is
 committed. A run is refused while another run or a Batch started from this server is live, or while
 `dashboard/ingest.lock` (state folder) exists; a Batch is refused while a run is live.
@@ -202,7 +202,7 @@ and names them (an agent's scan, and a reload after an agent's action, never do)
 A PDF copied into `papers/` by hand is in no record and is never removed automatically; a PDF queued or processing in
 the live run is never removed (its bin is disabled).
 
-- `GET /api/ingest/scan` (`literarthur ingest scan --json`, run in-process: `rate`, `papers`, `supplements`, `backfill`; plus `budget`, `expired`: the
+- `GET /api/ingest/scan` (`merlit ingest scan --json`, run in-process: `rate`, `papers`, `supplements`, `backfill`; plus `budget`, `expired`: the
   uploads just sent to the Recycle Bin, and `expire_warnings`; with `?expire=false`, or the agent header, none are sent).
 - `POST /api/ingest/upload`, multipart: an optional `supplement_of` field (a paper folder), then `file` parts; each is
   saved under a cleaned name, never overwriting, and recorded in the Upload record (`saved`: paths, `errors`: `name`,
@@ -223,7 +223,7 @@ cites ("PDF p. N") next to that PDF page (vendored pdf.js in `web/public/pdfjs/`
 saves a ruling: `status: open` becomes `decided` and a `## Decision` section is appended
 (format: `issues/README.md`). Nothing is committed. On a decided issue it shows
 **Make task** (or, once one exists, the name and status of the task made from it) and **Mark done**. Make task
-runs `literarthur tasks generate --issue issues/<id>.md` and adds the task to the Selection (see Task stack). Mark done sets
+runs `merlit tasks generate --issue issues/<id>.md` and adds the task to the Selection (see Task stack). Mark done sets
 `status: decided` to `done` and changes nothing else. Neither commits.
 
 - `GET /api/issues`, `GET /api/issues/<id>` (issue plus passage; `raised_by` = the issue's `task:` line, `task` =
@@ -252,7 +252,7 @@ The Settings view's second card, **External services**, holds what the Authors v
 ingestion send to OpenAlex and Crossref, all of it optional.
 
 API keys: the OpenAlex API key and the Crossref Metadata Plus API key. They are kept in the OS keyring by
-the code behind `literarthur apikeys` (`literarthur_cli::apikeys`, in-process), never in `settings.toml`, which is
+the code behind `merlit apikeys` (`merlit_cli::apikeys`, in-process), never in `settings.toml`, which is
 tracked (ADR 0005). A key the former `tools/base/apikeys.py` stored is still read, and clearing a key removes that
 entry too. The `OPENALEX_API_KEY` or
 `CROSSREF_PLUS_TOKEN` environment variable overrides the keyring, and a key that comes from one is shown read-only.
@@ -263,27 +263,27 @@ The server never returns a key value, and error texts are redacted.
   500 (the message never holds it) and an unknown name is 404.
 - `DELETE /api/keys/{name}`: removes the key from the keyring and returns its status.
 
-Crossref: every Crossref request of the base goes through the shared client (`literarthur crossref`, also used by
-`literarthur ocr` and the authors Fetch), which picks the pool from what is
+Crossref: every Crossref request of the base goes through the shared client (`merlit crossref`, also used by
+`merlit ocr` and the authors Fetch), which picks the pool from what is
 set. With the Metadata Plus key it uses **Metadata Plus** (paid). Otherwise, with a Contact e-mail, it uses **Polite**,
 which is free and needs no account. With neither it uses **Public**. All three serve the same metadata. The Contact
 e-mail is `crossref_mailto` in the machine settings (ADR 0006: tracked, not a secret); the `CROSSREF_MAILTO`
 environment variable overrides it and is then shown read-only. The card shows the pool in use, the e-mail, the Plus
 key control and a **Test connection** button. The routes call the code behind
-`literarthur crossref --root <root> ... --machine <machine>` in-process, so it reads the settings file this server
+`merlit crossref --root <root> ... --machine <machine>` in-process, so it reads the settings file this server
 edits; no response holds the key.
 
-- `GET /api/crossref`: `literarthur crossref status --json`, i.e. `{mode, label, mailto, mailto_source, mailto_env, key_set,
+- `GET /api/crossref`: `merlit crossref status --json`, i.e. `{mode, label, mailto, mailto_source, mailto_env, key_set,
   key_source, key_env, warnings}` (`mode` is `plus`, `polite` or `public`; `mailto_source` is `env`, `settings` or null).
 - `PUT /api/crossref/mailto` with `{"value": "..."}`: saves the Contact e-mail (an empty value removes it) and returns
   the new status. An address not shaped `local@domain.tld` is 422 and nothing is written.
-- `POST /api/crossref/test`: `literarthur crossref test --json`. It sends one uncached request and returns `{mode, expected, pool, ok,
+- `POST /api/crossref/test`: `merlit crossref test --json`. It sends one uncached request and returns `{mode, expected, pool, ok,
   status, rate_limit, interval, concurrency, key_rejected, message}`, where `pool` is Crossref's `x-api-pool` header and
   `ok` means its leading word is the expected pool.
 
 The **Test connection** button also tests OpenAlex, and shows one result line per service:
 
-- `POST /api/openalex/test`: `literarthur openalex test --json`. It sends one uncached request and returns `{ok, state, key_set,
+- `POST /api/openalex/test`: `merlit openalex test --json`. It sends one uncached request and returns `{ok, state, key_set,
   key_source, status, budget_usd, remaining_usd, resets_at, message}`. With a key it asks `/rate-limit`: `state` is
   `accepted` (200, with the key's daily budget) or `rejected` (401). Without one it asks `/works` unauthenticated:
   `no_key`, with the free budget OpenAlex shares among the clients of this IP address. Anything else is `failed`. `ok`
@@ -314,10 +314,10 @@ a query box, a Semantic/Hybrid switch, a Rerank toggle (on by default), results 
 `BAAI/bge-small-en-v1.5` (candle) on the first request and refreshes the
 Vector cache (`cache/semantic/vectors.sqlite` of the state folder, ADR 0011) after the file
 watcher sees a card or `.lite.md` change. A machine with no vectors yet is refused with a
-pointer to `literarthur embed` (the first build takes about 10 minutes).
+pointer to `merlit embed` (the first build takes about 10 minutes).
 Reranking reorders the top 30 papers with the cross-encoder `cross-encoder/ms-marco-MiniLM-L-6-v2`
 (about 2.5 s per query on CPU, against about 40 ms without); Related papers is never reranked.
-`literarthur semantic-eval [--hybrid] [--json]` scores the ranking on `eval/semantic-questions.yaml` (ADR 0013).
+`merlit semantic-eval [--hybrid] [--json]` scores the ranking on `eval/semantic-questions.yaml` (ADR 0013).
 
 - `GET /api/semantic?q=<text>&hybrid=0|1&rerank=0|1&limit=<n>` (default 10, 1–50; `rerank` defaults to 1): papers ranked by
   reciprocal rank fusion of card-vector, best-passage and (hybrid) BM25 term rankings, each
@@ -337,7 +337,7 @@ Start refuses when nothing is selected, when the batch this server started last 
 selected task is `running` (in the Data root, or in a Staging copy `staging/<date>/tasks/` of the state folder:
 the runner writes `running` only there), or when the batch of today still exists (its Staging copy or its mirror `staging/<date>.base`, or Change
 sets not yet accepted or rejected). Otherwise it sets `status: queued` in the selected files of the Data root
-(nothing is committed: the Data root is not in git), spawns `literarthur tasks run --ocr-cap N --date <today>`
+(nothing is committed: the Data root is not in git), spawns `merlit tasks run --ocr-cap N --date <today>`
 detached with stdout and stderr appended to `dashboard/batch-<date>.log` of the state folder, and clears the
 Selection. If the launcher does not start, the files are put back as they were and the Selection is kept.
 `N` is the OCR page cap typed in the view (default 0: tasks that declare OCR pages are skipped by the launcher, no
@@ -348,7 +348,7 @@ responses of the papers, which its tools read from the Data root), and ends in o
 `batches/<date>/<task>/` of the state folder: a `manifest.json` and the `before/` and `after/` files of every
 changed, added or removed path. The Data root is not written while the batch runs. The **Batch review** of the
 Tasks view lists the Change sets with a per-file diff of each path and accepts or rejects them (all of a batch, or
-one task) with the CLI's own code (`literarthur tasks accept|reject`): accept copies a Change set into the Data
+one task) with the CLI's own code (`merlit tasks accept|reject`): accept copies a Change set into the Data
 root and refuses, naming the files, when one changed there since the batch started (INDEX.md, library.bib and the
 records database are regenerated, not compared); reject drops it. A Change set is deleted once accepted or
 rejected. The Change set of a task whose task file was settled elsewhere or is gone cannot be accepted: reject
@@ -359,13 +359,13 @@ The batch keeps running if the server stops. On Windows the launcher gets no con
 (`CREATE_NO_WINDOW`, so its claude children do not open windows), its own process group, and
 `CREATE_BREAKAWAY_FROM_JOB`, to leave the job object of `cargo run`, which kills its children when the server
 stops. If the job forbids breakaway the launcher still starts, Start returns a warning, and the batch will stop
-with the server: **start batches from the built binary** (`target/release/literarthur-dashboard`), not `cargo run`.
-On Linux and macOS the launcher gets a process group of its own. The `literarthur` command must be on `PATH`
+with the server: **start batches from the built binary** (`target/release/merlit-dashboard`), not `cargo run`.
+On Linux and macOS the launcher gets a process group of its own. The `merlit` command must be on `PATH`
 (`dashboard/install.ps1` puts it there), as for Add papers. Start, Make task, Tasks from decided issues and Add
 papers look the program up on `PATH` only (not in the server's own folder, where Windows would look first and
-a stale `target/release/literarthur.exe` may sit) and run it by that path. When it is `literarthur`, its
+a stale `target/release/merlit.exe` may sit) and run it by that path. When it is `merlit`, its
 `--version` must print the version and build id of the CLI this server was built with
-(`literarthur 0.1.0 (build <id>)`, the id a hash of the CLI's and the core's sources): otherwise the action is
+(`merlit 0.1.0 (build <id>)`, the id a hash of the CLI's and the core's sources): otherwise the action is
 refused, before anything is written, with what the installed one says and how to install the matching one
 (`dashboard/install.ps1` installs both from the same sources). A `--launcher` naming another program is only
 looked up.
@@ -384,26 +384,26 @@ DNS-rebinding name or a cross-site request.
   UTF-8 text or larger than 1 MB), `POST /api/tasks/review/accept` and `/reject` with `{"date": "YYYY-MM-DD", "tasks":
   [...]}` (all of the batch's Change sets when `tasks` is empty or absent; `{"message": ...}`, 409 with the CLI's
   refusal, naming the files). All four are closed to agents.
-- `POST /api/tasks/from-issues` (the **Tasks from decided issues** button) runs `literarthur tasks generate --issues`, the
+- `POST /api/tasks/from-issues` (the **Tasks from decided issues** button) runs `merlit tasks generate --issues`, the
   decided issues only, never ingest or fix tasks. It answers `{"results": [{name, outcome, reason?}]}` (outcome
   `created`, `exists`, `skipped` or `issue filed`) and adds each created or existing task to the Selection. It
   queues nothing: Start does. A failing generator gives 500 with its output.
-- `--generator "<program> [args]"` (default `literarthur tasks generate`) replaces that command, as
+- `--generator "<program> [args]"` (default `merlit tasks generate`) replaces that command, as
   `--launcher` does for the batch.
-- `--launcher "<program> [args]"` (default `literarthur tasks run`, run from the repository root,
+- `--launcher "<program> [args]"` (default `merlit tasks run`, run from the repository root,
   split on white space) replaces the command; the tests use a stub and never start a real batch.
 
 ## Dashboard link (agents)
 
 The Dashboard link lets an agent see and move the user's open Dashboard tab, search and read the base, and change it
 through the server ([ADR 0008](../.work/adr/0008-mcp-control-of-dashboard.md)). The agent's side is a stdio MCP server,
-`literarthur mcp` (`crates/cli/src/mcp/`, the `literarthur` command; it replaced `tools/base/dashboard_mcp.py` with the
+`merlit mcp` (`crates/cli/src/mcp/`, the `merlit` command; it replaced `tools/base/dashboard_mcp.py` with the
 same tools, texts and answers), which calls this server and marks every request with the header
-`X-LiterArthur-Agent: 1`. It talks to `http://127.0.0.1:7878`; set `LITERARTHUR_DASHBOARD_URL` for another port (only
+`X-Merlit-Agent: 1`. It talks to `http://127.0.0.1:7878`; set `MERLIT_DASHBOARD_URL` for another port (only
 an `http` URL of `127.0.0.1` or `localhost` with a port is accepted). It is a separate process, so its tools are there
 when the server is not running, and then say how to start it (naming the repository given with `--root`, else the one
-the command was built from). It is registered through the dotfiles MCP manifest: the Hub-served entry `literarthur`
-runs `literarthur mcp`, so the command must be on `PATH` (`./dashboard/install.ps1` installs it). It needs no Python.
+the command was built from). It is registered through the dotfiles MCP manifest: the Hub-served entry `merlit`
+runs `merlit mcp`, so the command must be on `PATH` (`./dashboard/install.ps1` installs it). It needs no Python.
 
 A Dashboard built before the link does not have it: stop the running one, rebuild with `./dashboard/install.ps1` and
 start it again (`-Run` starts it).
@@ -521,7 +521,7 @@ This runs the server's tests and the Core crate's (`crates/core`).
 
 ## Core crate
 
-The read side of the base lives in `crates/core` (`literarthur-core`), a library with no file-system,
+The read side of the base lives in `crates/core` (`merlit-core`), a library with no file-system,
 network or async code of its own. Its modules: `frontmatter`, `strip`,
 `papers` (Library, paper view, pages and texts), `citations`, `issues` (list, issue, cited passage, task
 name), `tags` and `authors` (read and parse), `records` (the `records.yaml` reader, validator, canonical writer
@@ -529,7 +529,7 @@ and migrations) and `records_db` (the rows and SQL text of the records database)
 without a watcher). Each takes a
 `FileSource` (`crates/core/src/source.rs`): read a file, list a folder, is it a file or a folder, by a
 `/`-separated path relative to the repository root. The server's implementation is `DiskSource`
-(`crates/cli/src/source.rs`, shared with the `literarthur` command; `src/source.rs` re-exports it); the core's own `MemSource`, a map of paths to bytes, serves its unit tests, and a server
+(`crates/cli/src/source.rs`, shared with the `merlit` command; `src/source.rs` re-exports it); the core's own `MemSource`, a map of paths to bytes, serves its unit tests, and a server
 test checks that both give the same answers on the golden corpus. The read routes call the core; the
 writes (tag rename, author rename and merge, card edit, rulings), the PDF route, figures and the watcher
 stay in the server and use the core's parsers. The read routes answer with the core's types (a few wrap
@@ -549,7 +549,7 @@ build only (`cfg_attr(test, ...)`), so the shipped binary carries none of it. `d
 committed file differs from a fresh generation. Regenerate after changing a DTO:
 
 ```bash
-GENERATE_API_TYPES=1 cargo test -p literarthur-dashboard generated_api_types
+GENERATE_API_TYPES=1 cargo test -p merlit-dashboard generated_api_types
 ```
 
 and commit the file (LF line ends; no hand edits). A handler that answers with a typed struct goes through
@@ -562,6 +562,6 @@ per action (`dto::IngestPreview`, `BatchPreview`, `RulingPreview`, `DonePreview`
 `TagRenamePreview`, `TagRemovePreview`, `AuthorRenamePreview`) through `dto::to_value`, which gives the same
 sorted `Value` the old `json!` did (`dto::preview_bytes` tests it), and `Confirm['result']` is the union of the
 written / started answers. `ConfirmDialog.svelte` and `confirm/confirm.ts` only narrow those unions by action.
-Not generated, because the Rust side only passes them through as JSON: the Ingest scan and status (`literarthur ingest
+Not generated, because the Rust side only passes them through as JSON: the Ingest scan and status (`merlit ingest
 scan --json` and the status file), the authors Fetch proposals, the API keys, and Crossref and OpenAlex answers (their
 types stay local in `Ingest.svelte`, `Authors.svelte` and `Settings.svelte`).

@@ -1,6 +1,6 @@
-//! `literarthur dedup records|match-text|match-identity|stored-copies`: the duplicate checks of the
-//! base (rules: `literarthur_core::dedup`), as JSON for outside callers; `literarthur ingest scan` and
-//! `literarthur ocr` call the same functions in-process. Every answer is one JSON line.
+//! `merlit dedup records|match-text|match-identity|stored-copies`: the duplicate checks of the
+//! base (rules: `merlit_core::dedup`), as JSON for outside callers; `merlit ingest scan` and
+//! `merlit ocr` call the same functions in-process. Every answer is one JSON line.
 //!
 //! - `records [--papers DIR]`: the cards of the base as `[{key, folder, title, doi}]`.
 //! - `match-text`: standard input `{"pages": [...], "records": [...]}` (the text of a PDF's first
@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use literarthur_core::dedup::{self, Record};
+use merlit_core::dedup::{self, Record};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 

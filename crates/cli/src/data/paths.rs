@@ -1,7 +1,7 @@
 //! The data paths: what of a checkout's root is base content, not code (ADR 0016). The single list
-//! that `literarthur data migrate` copies out of an old checkout (and deletes there with
+//! that `merlit data migrate` copies out of an old checkout (and deletes there with
 //! `--delete-sources`), and that the publication audit forbids at the root of the public
-//! repository; `literarthur data paths` (hidden) prints it.
+//! repository; `merlit data paths` (hidden) prints it.
 
 /// The data paths, relative to the root of an old checkout (a Data root has the same layout). One
 /// ending in `/` is a folder, every file below it; the others are single files. `env/` holds the
