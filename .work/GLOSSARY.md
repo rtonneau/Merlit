@@ -32,11 +32,11 @@ The per-user file `%APPDATA%\merlit\config.toml` naming the machine's Data root;
 _Avoid_: settings (the Machine settings live in the Data root)
 
 **Staging copy**:
-A Batch's local working copy of the Data root, outside OneDrive, where its Tasks write; each Task's changes are kept as a Change set until the user accepts or rejects it.
-_Avoid_: batch branch, sandbox
+A Batch's local working copy of the Data root, in the state folder outside OneDrive, where its Tasks write: every file of the Data root except the PDFs and the `ocr.json` files, which the tools read from the source Data root (`LITERARTHUR_SOURCE_DATA`) and never write. Each Task's agent and `done` commands run in it, with `LITERARTHUR_DATA` set to it; each Task's changes are kept as a Change set, and the copy is removed when the Batch ends.
+_Avoid_: batch branch, sandbox, worktree
 
 **Change set**:
-The files one Task changed in the Staging copy, with their before and after content; accepting copies them into the Data root (refused when a file changed there since), rejecting drops them.
+The files one Task changed in the Staging copy (added, changed or removed), kept in the state folder as a JSON manifest with each path's before-hash and the before and after files, until the user accepts or rejects it, when it is deleted. Accepting copies them into the Data root (refused, naming the files, when one changed there since; INDEX.md, library.bib and the records database are regenerated instead), rejecting drops them (also the Change set of a Task settled elsewhere, which can no longer be accepted). A queued Task whose Change set still waits is not run again by a later Batch. A Change set touching a path outside the Task's `allowed` globs marks the Task `failed`.
 _Avoid_: patch, diff, commit
 
 **Correction**:
@@ -56,8 +56,8 @@ One small, self-contained piece of content work on one paper, stored as a Markdo
 _Avoid_: job, ticket (a ticket belongs to a gps plan)
 
 **Batch**:
-One launcher run: a `batch/<date>` branch holding one commit per task that ran, plus a morning report, held for the user to accept or reject.
-_Avoid_: run, queue
+One launcher run (`literarthur tasks run`, or Start in the Dashboard): the queued Tasks run one after the other in a Staging copy, each ends in a Change set, and a morning report is written from them; the user accepts or rejects each Change set. No branch, no commit.
+_Avoid_: run, queue, batch branch
 
 **Issue**:
 A Markdown file in `issues/` describing a problem or decision about the base; only an issue the user marked `decided` can generate a task.
@@ -76,7 +76,7 @@ A record whose value was read off a figure curve, with digiplot (a Digitisation,
 _Avoid_: estimated value, curve record
 
 **Dashboard**:
-The local web app (Rust backend, Svelte frontend, bound to 127.0.0.1) for viewing and maintaining the base, used by the user and, over the Dashboard link, by an agent; it writes only a Ruling on an Issue and its `done` status, the Tasks it makes from decided Issues (through `tasks.py generate`), the task Selection, on Start the `queued` status of the selected tasks (committed before the Batch), uploaded PDFs (and the Upload record; a Loose PDF it removes goes to the OS Recycle Bin), Ingest runs, card metadata, the Tag list with the `tags:` line of the cards a tag rename or removal touches, Author details in `authors.toml` with the `authors:` line of the cards an author rename touches, the Machine settings, API keys (in the OS keyring) and Publish (base edits rebuild INDEX.md, library.bib or records.sql as needed; only Start and Publish commit).
+The local web app (Rust backend, Svelte frontend, bound to 127.0.0.1) for viewing and maintaining the base, used by the user and, over the Dashboard link, by an agent; it writes only a Ruling on an Issue and its `done` status, the Tasks it makes from decided Issues (through `literarthur tasks generate`), the task Selection, on Start the `queued` status of the selected tasks, the Change sets a Batch left (accepted or rejected in the Batch review), uploaded PDFs (and the Upload record; a Loose PDF it removes goes to the OS Recycle Bin), Ingest runs, card metadata, the Tag list with the `tags:` line of the cards a tag rename or removal touches, Author details in `authors.toml` with the `authors:` line of the cards an author rename touches, the Machine settings, API keys (in the OS keyring) and Publish (base edits rebuild INDEX.md, library.bib or records.sql as needed; only Publish commits).
 _Avoid_: UI, front end, viewer
 
 **Ruling**:
@@ -88,7 +88,7 @@ The Task made from a decided Issue whose Ruling has no `primary:` or `rename:` l
 _Avoid_: generic task, ruling job
 
 **Selection**:
-The set of tasks the user ticked in the Dashboard, kept in a gitignored file under `.scratch/` until Start marks them `queued`, commits them and launches a Batch.
+The set of tasks the user ticked in the Dashboard, kept in a file of the state folder until Start marks them `queued` in the Data root (no commit) and launches a Batch.
 _Avoid_: queue, picked tasks
 
 **Added date**:
