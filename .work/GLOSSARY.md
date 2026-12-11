@@ -19,9 +19,25 @@ _Avoid_: the other words people use for it
 
 ## Language
 
-**PDF store**:
-The OneDrive folder outside git, located by `$LITERARTHUR_PDF_ROOT`, holding each paper's PDF and raw `ocr.json` at the same relative path as in the repo.
-_Avoid_: OneDrive copy, PDF folder
+**Data root**:
+The one OneDrive folder (`Merlit-data`) that holds the whole base outside git: every paper folder with its card, text, assets, `ocr.json` and PDFs, plus issues, tasks, notes, synthesis, the tag list, authors, the generated files, the machine settings and the content agents' instructions. Each machine finds it through `data_root` in its User config.
+_Avoid_: data repo, vault, PDF store (retired: merged into the Data root)
+
+**Software repo**:
+The public git repository `rtonneau/Merlit` (MIT) of the code only (crates, Dashboard, tests with the Fixture papers, tools, the templates of the content agents' instructions); it holds no paper data.
+_Avoid_: LiterArthur repo (ambiguous since the split), code base
+
+**User config**:
+The per-user file `%APPDATA%\merlit\config.toml` naming the machine's Data root; overridden by `--data` or `MERLIT_DATA`.
+_Avoid_: settings (the Machine settings live in the Data root)
+
+**Staging copy**:
+A Batch's local working copy of the Data root, outside OneDrive, where its Tasks write; each Task's changes are kept as a Change set until the user accepts or rejects it.
+_Avoid_: batch branch, sandbox
+
+**Change set**:
+The files one Task changed in the Staging copy, with their before and after content; accepting copies them into the Data root (refused when a file changed there since), rejecting drops them.
+_Avoid_: patch, diff, commit
 
 **Correction**:
 A confirmed OCR conversion error recorded in a paper's `corrections.yaml` as wrong text, right text and PDF page, re-applied to the `.lite.md` on every rebuild.
@@ -84,7 +100,7 @@ The first entry of a card's `tags:` list: the paper's main subject, any tag from
 _Avoid_: topic, category
 
 **Machine settings**:
-The tracked file `env/<COMPUTERNAME>/settings.toml` holding one desktop's PDF store path, PdfCraft executable path, default OCR cap and Contact e-mail; read by every tool, edited in the Dashboard's Settings view.
+The file `<Data root>/env/<COMPUTERNAME>/settings.toml` holding one desktop's PdfCraft executable path, default OCR cap and Contact e-mail; read by every tool, edited in the Dashboard's Settings view.
 _Avoid_: config, env file, environment variable
 
 **Severity**:
