@@ -11,7 +11,7 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 use literarthur_cli::apikeys::{self, Keys};
-use literarthur_cli::{authors, build, check, crossref, dataroot, dedup, digitise, figures, ingest, issue, mcp, net, ocr, openalex, page, records, review, semantic, settings};
+use literarthur_cli::{authors, build, check, crossref, data, dataroot, dedup, digitise, figures, ingest, issue, mcp, net, ocr, openalex, page, records, review, semantic, settings};
 
 #[derive(Parser)]
 #[command(name = "literarthur", version = literarthur_cli::VERSION, about = "The LiterArthur knowledge-base tool")]
@@ -32,6 +32,11 @@ enum Command {
         machine: Option<String>,
         #[command(subcommand)]
         action: Option<SettingsCommand>,
+    },
+    /// Make a Data root, or refresh the template files (AGENTS.md, skills, READMEs) of one
+    Data {
+        #[command(subcommand)]
+        action: DataCommand,
     },
     /// Issues for the user (issues/README.md)
     Issue {
@@ -184,6 +189,18 @@ enum Command {
     /// The semantic tools read the Data root (--data, LITERARTHUR_DATA or the User config); the hint
     /// given when the server is down names it.
     Mcp,
+}
+
+#[derive(Subcommand)]
+enum DataCommand {
+    /// Make a Data root in a missing or empty folder: the template files, papers/, notes/, env/, empty tags.toml and
+    /// authors.toml and the generated files; writes data_root in the User config
+    Init {
+        /// The new Data root folder
+        path: PathBuf,
+    },
+    /// Rewrite the template files of the Data root (the one with a .data-root.toml marker) that differ from this build's, and list them
+    Update,
 }
 
 #[derive(Subcommand)]
@@ -938,6 +955,15 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         println!("data_root = {} (in {})", written.display(), dataroot::config_path()?.display());
         return Ok(());
     }
+    // `data init` makes the Data root; `data update` needs only one, found as for every command.
+    if let Command::Data { action } = &cli.command {
+        let out = &mut std::io::stdout().lock();
+        match action {
+            DataCommand::Init { path } => data::init(path, out)?,
+            DataCommand::Update => data::update(&root_of(cli)?, out)?,
+        }
+        return Ok(());
+    }
     let root = root_of(cli)?;
     match &cli.command {
         Command::Settings { machine, .. } => {
@@ -949,6 +975,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             println!("State of this Data root: {}", dataroot::state_root(&root)?.display());
             print!("Machine settings: {report}");
         }
+        Command::Data { .. } => unreachable!("handled above"),
         Command::Issue { action: IssueCommand::File(a) } => {
             let body = body_of(a)?;
             let new = issue::NewIssue {

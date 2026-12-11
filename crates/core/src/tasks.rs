@@ -687,7 +687,7 @@ Follow `{INGEST_SKILL}` (and AGENTS.md), with these changes because you run unat
   folders; the launcher will then reject the task, which is what is wanted.
 - Step 5 (tidy the PDF) is not yours: leave the PDF in `not_to_use/` and `assets/ocr.json` where they are
   (both are in your Change set); nothing is moved.
-- Step 6: write `card.md`. Use only the tags of the AGENTS.md list and never edit AGENTS.md: when the paper needs a
+- Step 6: write `card.md`. Use only the tags of `tags.toml` and never edit AGENTS.md: when the paper needs a
   tag the list lacks, file an issue. When the Primary tag (the first tag) is genuinely doubtful, file an issue instead of asking.
 - Step 7 (records): write `records.yaml` as the skill says, unverified. Do not run `literarthur build db`: you may not, and the
   launcher rebuilds `records.sql` and `records.sqlite` itself.
@@ -920,8 +920,7 @@ pub fn records_body(folder: &str, key: &str, question: &str, page: &str, done: &
     format!(
         "Extract the records of one paper, `{PAPERS_DIR}/{folder}/` (key `{key}`), which has no `records.yaml` yet. \
          A synthesis question needs its numbers:\n\n> {question}\n\n{where_}\
-         Follow `{INGEST_SKILL}` step 7 and AGENTS.md, section Records (the schema is in the docs of \
-         `crates/core/src/records.rs`):\n\n\
+         Follow `{INGEST_SKILL}` step 7 and AGENTS.md, section Records (the schema and its field table):\n\n\
          - Read `{PAPERS_DIR}/{folder}/card.md` and `{PAPERS_DIR}/{folder}/{folder}.lite.md`. Record the rate \
          constants, G-values, beam parameters and findings that bear on the question, each with the PDF page \
          whose `<!-- page N -->` marker holds it, in the paper's own units, with its conditions.\n\

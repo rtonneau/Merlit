@@ -203,8 +203,8 @@ fn the_agent_command_is_scoped() {
 // test_the_skill_runs_crossref_as_the_rules_allow (and the new commands)
 #[test]
 fn the_skill_runs_its_commands_as_the_rules_allow() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("the repository");
-    let skill = std::fs::read_to_string(root.join(SKILL)).unwrap();
+    // the skill is a template of the Data root (templates/data-root/), embedded in the binary
+    let skill = crate::data::TEMPLATES.iter().find(|(path, _)| *path == SKILL).expect("the skill is a template").1;
     let prefixes: Vec<&str> = BASH_RULES.iter().filter(|r| r.contains("literarthur crossref")).map(|r| &r["Bash(".len()..r.len() - "*)".len()]).collect();
     assert_eq!(prefixes.len(), 3);
     for prefix in prefixes {

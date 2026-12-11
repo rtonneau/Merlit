@@ -10,10 +10,12 @@ Checks a draft's `[@Key]` citations against the papers they cite, proposes citat
 for unsupported sentences, verifies the records the draft uses against the PDF, and
 drafts related-work text from the base. Citation forms, record schema, issues and
 note names are defined in `AGENTS.md`, `synthesis/README.md` and `issues/README.md`;
-follow them exactly. Run every command from the knowledge-base root.
+follow them exactly. Commands find the Data root from `--data <path>`, else `LITERARTHUR_DATA`, else the User
+config, never from the working directory: run `literarthur settings` first and confirm that the Data
+root it prints is this folder; otherwise pass `--data <this folder>` to every command or set `LITERARTHUR_DATA`.
 
 **Target** is the argument (Claude: `$ARGUMENTS`): one Markdown path, inside or
-outside the repository. No argument → ask for it. A missing file → stop.
+outside the Data root. No argument → ask for it. A missing file → stop.
 
 The only edit to the draft is inserting `[@Key, proposed]` (step 4). Never rewrite
 its prose, accept a proposal, or convert units.
@@ -21,14 +23,13 @@ its prose, accept a proposal, or convert units.
 ## 1. Resolve the citations
 
 ```
-literarthur review resolve <draft.md> > .scratch/review-resolve.json
+literarthur review resolve <draft.md> > <temp folder>/review-resolve.json
 ```
 
-(`.scratch/` is gitignored; create it when missing.) Each entry has `raw`, `key`,
+(Write it to the OS temp folder, never into the Data root.) Each entry has `raw`, `key`,
 `record`, `suffix`, `line`, `sentence`, plus `folder`, `card`, `page`, `page_text`,
 `record_data` (value, unit, conditions, `verified`) and `errors` (malformed
-citation, unknown key, unknown record, missing page). Details: the header of
-`crates/cli/src/review.rs` (`literarthur review --help` lists the commands). A citation with `errors` is a mismatch (step 3); fix
+citation, unknown key, unknown record, missing page). Details: `literarthur review --help`. A citation with `errors` is a mismatch (step 3); fix
 nothing in the draft for it.
 
 ## 2. Judge each claim
@@ -127,9 +128,9 @@ in the report only, never into the draft.
 
 ## 6. Report and check
 
-Write `notes/YYYY-MM-DD_<topic>_review-<draft-stem>.md` (create `notes/` when
-missing). `<topic>` is the lowercased `topic:` (`uhdr` or `pfas`) of most cited
-cards; a draft that spans both → `uhdr-pfas`. `<draft-stem>` is the draft's file
+Write `notes/YYYY-MM-DD_<tag>_review-<draft-stem>.md` (create `notes/` when
+missing). `<tag>` is the Primary tag (a tag of `tags.toml`) of most cited
+cards. `<draft-stem>` is the draft's file
 name without extension. Sections, in this order:
 
 1. **Draft**: path, date, counts (citations, match, mismatch, unclear).

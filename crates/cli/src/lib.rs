@@ -12,6 +12,7 @@ pub mod authors;
 pub mod build;
 pub mod check;
 pub mod crossref;
+pub mod data;
 pub mod dataroot;
 pub mod dedup;
 pub mod digitise;

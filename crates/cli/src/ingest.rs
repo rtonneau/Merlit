@@ -86,7 +86,7 @@ pub const BASH_RULES: [&str; 14] = [
     "Bash(literarthur figures list *)",
     "Bash(literarthur figures tag *)",
 ];
-pub const EDIT_GLOBS: [&str; 3] = ["papers/**", "issues/*.md", "AGENTS.md"];
+pub const EDIT_GLOBS: [&str; 2] = ["papers/**", "issues/*.md"];
 /// Only for a DOI Crossref does not know (`literarthur crossref` exits 3).
 pub const WEB_DOMAINS: [&str; 1] = ["doi.org"];
 
@@ -393,10 +393,10 @@ pub fn agent_command(claude: &str, budget: f64) -> Vec<String> {
     rules.extend(WEB_DOMAINS.iter().map(|d| format!("WebFetch(domain:{d})")));
     let commands: Vec<&str> = rules.iter().filter_map(|r| r.strip_prefix("Bash(").and_then(|r| r.strip_suffix(')'))).collect();
     let notes = format!(
-        "You run unattended, started by the Dashboard, in the main checkout. Follow AGENTS.md and {SKILL}. \
+        "You run unattended, started by the Dashboard, in the Data root. Follow AGENTS.md and {SKILL}. \
          Nobody can answer a question: never ask, decide as the Headless section says. \
          Write only files matching: {}. Do not run git. \
-         The only shell commands allowed are these patterns, run as written from the repository root: {}. \
+         The only shell commands allowed are these patterns, run as written from the Data root: {}. \
          Any other shell command is denied.",
         EDIT_GLOBS.join(", "),
         commands.join("; ")

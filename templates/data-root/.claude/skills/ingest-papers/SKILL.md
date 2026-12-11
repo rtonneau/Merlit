@@ -13,14 +13,14 @@ tags are defined in `AGENTS.md`; follow them exactly.
 A *loose PDF* is a `*.pdf` sitting directly in `papers/` (not inside a paper
 folder). A paper folder *needs backfill* when it has a `.lite.md` (or `.md`) but
 no `card.md`. The layout is flat: a paper's subject is its Primary tag, the first
-entry of the card's `tags:` (ADR 0007), not a folder. Cards have no `topic:` field.
+entry of the card's `tags:`, not a folder. Cards have no `topic:` field.
 
 **Targets** come from the argument (Claude: `$ARGUMENTS`): one or more PDF
 paths. No argument → every loose `papers/*.pdf`. Every later step works only on
 the targets.
 
 A *supplement* (SI) is a PDF sitting directly in an existing paper folder
-(`papers/<folder>/x.pdf`). It is converted into that folder (ADR 0001: the SI
+(`papers/<folder>/x.pdf`). It is converted into that folder (the SI
 shares the paper's folder and key) as `<folder>.si.lite.md` plus
 `assets/ocr.si.json`; section "Supplements" below. Only PDFs are converted: for a
 supplement in any other format (Excel, Word, ZIP, video, ...) nothing is
@@ -28,7 +28,9 @@ converted, and the card says so (section 10).
 
 ## 1. Analyse the job
 
-Run from the knowledge-base root:
+Commands find the Data root from `--data <path>`, else `LITERARTHUR_DATA`, else the User config, never
+from the working directory. Run `literarthur settings` first and confirm that the Data root it prints is
+this folder; otherwise pass `--data <this folder>` to every command or set `LITERARTHUR_DATA`:
 
 ```
 literarthur ingest scan [<pdf> ...] [--rate USD_PER_1000_PAGES]
@@ -69,7 +71,7 @@ the chosen rows, pages and USD in one line before running step 3.
 ## 3. Convert
 
 The converter is `literarthur ocr` (`literarthur ocr --help`), run from the
-knowledge-base root; do not use a `mistral-ocr` command found on PATH, which is
+Data root; do not use a `mistral-ocr` command found on PATH, which is
 the user's general-purpose version and may differ.
 
 The API key stays out of the agent's hands: the command reads it itself
@@ -77,7 +79,7 @@ The API key stays out of the agent's hands: the command reads it itself
 `api_key`). Run the command as is; leave the key unread and unprinted. If the key
 check fails, stop and ask the user to store it themselves with
 `python -m keyring set mistral api_key` (hidden prompt; it needs the Python package
-`keyring`, `pip install keyring`, which this repository no longer lists).
+`keyring`, `pip install keyring`).
 
 Convert only the selected rows, passing each PDF by its path:
 
@@ -200,8 +202,7 @@ where the paper is silent) and every finding carries a section reference.
 ## 7. Extract records (unverified)
 
 For each new or backfilled paper, write `papers/<folder>/records.yaml`: the numbers the paper
-reports as structured records (schema v2: `AGENTS.md`, section Records, and the docs of
-`crates/core/src/records.rs`). Read the `.lite.md` and the card's "Numbers worth reusing" and
+reports as structured records (schema v2: `AGENTS.md`, section Records). Read the `.lite.md` and the card's "Numbers worth reusing" and
 "Key findings", then record:
 
 - every rate constant as a `rate` record (reaction `A + B -> C`, `k`),
@@ -216,7 +217,7 @@ against the PDF (then `verified: {date, page}` is added by that check, not here)
 a value is garbled, leave the record out and list it under the card's `## OCR caveats`. A paper
 that reports no extractable numbers gets `schema_version: 2` and `records: []`.
 
-Then, from the knowledge-base root, rebuild the database (`records.sql` and `records.sqlite`) so
+Then rebuild the database (`records.sql` and `records.sqlite`) so
 `literarthur check` finds it current:
 
 ```
@@ -229,8 +230,8 @@ paper that lacks a `records.yaml` (`tasks/README.md`, "Backfilling records").
 
 ## 7b. Tag figures
 
-Mark which images of the paper are plots a person could later digitise (ADR 0015). You tag; you
-never extract data from a figure. From the knowledge-base root:
+Mark which images of the paper are plots a person could later digitise. You tag; you
+never extract data from a figure.
 
 ```
 literarthur figures list <folder>
@@ -256,7 +257,7 @@ paper's figures were looked at (`literarthur figures tasks --tag` queues the pap
 ## 8. Rebuild INDEX.md and library.bib, then check
 
 `INDEX.md` and `library.bib` are generated from the cards; never edit or append
-to them by hand. From the knowledge-base root:
+to them by hand:
 
 ```
 literarthur build index
@@ -268,7 +269,7 @@ literarthur check
 `literarthur build bib` writes a new paper's entry from its card (title, authors,
 journal, year, doi and the optional volume, number, pages, publisher, url) and
 keeps the fields already in `library.bib` that cards lack. Fix every error the check reports (a card
-missing a section, a tag not in the `AGENTS.md` list, a `.lite.md` without page
+missing a section, a tag not in `tags.toml`, a `.lite.md` without page
 markers) and re-run until it prints `OK`.
 
 `literarthur build db` runs here, after `bib`, because the authors tables read the cards and library.bib.
@@ -307,7 +308,8 @@ check result.
 ## Headless (Dashboard)
 
 The Dashboard starts an *Ingest run* (`literarthur ingest run <status file>`): one
-unattended agent per PDF, given the status file, its entry index and that one PDF. Nobody can
+unattended agent per PDF, given the status file, its entry index and that one PDF, in the Data
+root, which the run holds with its lock until the last PDF is done. Nobody can
 answer a question. Follow steps 3 to 7b (step 9 for a supplement) for that PDF only, with these
 differences:
 
@@ -329,6 +331,8 @@ differences:
   issue by writing `issues/<YYYY-MM-DD>_<slug>.md` by hand (format: `issues/README.md`,
   `status: open`, `paper: <Key>`), saying which Primary tag was chosen and why it is doubtful.
   The user's ruling can then be a `primary: <tag>` line.
+- **A tag not in `tags.toml`**: do not add it (an Ingest run may not edit `tags.toml`); leave it off the
+  card and file an open issue the same way, naming the tag and why the paper needs it.
 - **Skip `literarthur build db` and step 8**: the launcher runs index, bib, db and check once after the
   last PDF. Do run `literarthur check` to see your own card's errors and fix them.
 - **No report** (step 11): when the card, `records.yaml` and the figure tags (ending in `--screened`) are written, stop; the launcher marks

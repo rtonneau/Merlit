@@ -150,3 +150,16 @@ fn json_of_a_failure_names_message_paper_and_kind() {
     assert_eq!(serde_json::to_value(&f).unwrap(), serde_json::json!({"message": "m", "paper": "p", "kind": "correction"}));
     assert_eq!(f.to_string(), "m");
 }
+
+#[test]
+fn an_empty_tags_table_is_valid_and_a_missing_one_is_not() {
+    let mut src = MemSource::new();
+    src.insert("tags.toml", "[tags]\n");
+    assert_eq!(load_tag_table(&src, &paths()), Ok(vec![]));
+    src.insert("tags.toml", "# no table\n");
+    assert!(load_tag_table(&src, &paths()).unwrap_err().contains("needs a [tags] table"));
+    // a card tag the empty list lacks is still an error
+    let mut src = base();
+    src.insert("tags.toml", "[tags]\n");
+    assert!(messages(&src).iter().any(|m| m.contains("flash")), "{:?}", messages(&src));
+}

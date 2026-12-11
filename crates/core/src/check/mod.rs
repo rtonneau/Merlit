@@ -193,7 +193,7 @@ pub fn card_folders(src: &dyn FileSource, paths: &Paths) -> Vec<String> {
 }
 
 /// The allowed tag names of `tags.toml`, in file order, or why the list is unusable (check.py
-/// `load_tag_table`: a missing file, malformed TOML, no non-empty `[tags]` table, a name that is
+/// `load_tag_table`: a missing file, malformed TOML, no `[tags]` table, a name that is
 /// not kebab-case or a description that is not a string).
 pub fn load_tag_table(src: &dyn FileSource, paths: &Paths) -> Result<Vec<String>, String> {
     let f = paths.show(crate::tags::FILE);
@@ -207,8 +207,9 @@ pub fn load_tag_table(src: &dyn FileSource, paths: &Paths) -> Result<Vec<String>
         .and_then(|t| universal_newlines(&t).parse::<toml::Table>().map_err(|e| e.message().to_string()))
         .map_err(|e| format!("{f}: not valid TOML ({e})"))?;
     let table = match text.get("tags").and_then(toml::Value::as_table) {
-        Some(t) if !t.is_empty() => t,
-        _ => return Err(format!("{f}: needs a non-empty [tags] table")),
+        // an empty table is valid: a new Data root (`literarthur data init`) has no tag yet
+        Some(t) => t,
+        None => return Err(format!("{f}: needs a [tags] table")),
     };
     for (name, desc) in table {
         if !crate::tags::is_kebab(name) {
