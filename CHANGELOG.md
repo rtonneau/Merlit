@@ -4,6 +4,7 @@ All notable changes to this project. Versions follow [semantic versioning](https
 
 ## Unreleased
 
+- Opening a paper in the Dashboard is about four times faster (about 1 s down to 0.25 s on a base of 98 papers): the "cited by" matching normalises each paper's title once instead of once per reference entry.
 - The software is renamed Merlit. The command is `merlit`, the crates are `merlit-core`, `merlit-cli`, `merlit-semantic` and `merlit-dashboard`, the Dashboard front end is `merlit-dashboard-web`, and the MCP server is `merlit`.
 - The environment variables are now `MERLIT_DATA`, `MERLIT_SOURCE_DATA`, `MERLIT_BIN`, `MERLIT_CONFIG_DIR`, `MERLIT_STATE_DIR`, `MERLIT_DASHBOARD_URL` and the rest of the set (the old prefix is gone).
 - The User config and the state folder are `%APPDATA%\merlit` and `%LOCALAPPDATA%\merlit`; a Data root is marked by `.merlit-data.toml`.

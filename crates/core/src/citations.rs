@@ -30,6 +30,9 @@ pub struct BasePaper {
     pub key: String,
     pub doi: Option<String>,
     pub title: String,
+    /// `title` in its comparison form, computed once: matching compares it with every
+    /// reference entry of the base.
+    pub norm_title: String,
 }
 
 /// One entry of a paper's bibliography.
@@ -232,9 +235,8 @@ fn match_entry<'a>(e: &RefEntry, base: &'a [BasePaper], own_folder: &str) -> Vec
     base.iter()
         .filter(|p| p.folder != own_folder)
         .filter(|p| {
-            let t = normalise_title(&p.title);
-            !t.is_empty()
-                && (e.bib_title.as_deref() == Some(t.as_str()) || (t.len() >= 20 && e.text.contains(&t)))
+            let t = &p.norm_title;
+            !t.is_empty() && (e.bib_title.as_deref() == Some(t.as_str()) || (t.len() >= 20 && e.text.contains(t.as_str())))
         })
         .collect()
 }
@@ -259,7 +261,8 @@ pub fn base_papers(src: &dyn FileSource) -> Vec<BasePaper> {
         let (Some(key), Some(title)) = (text("key"), text("title")) else {
             continue;
         };
-        out.push(BasePaper { folder, key, doi: text("doi").map(|d| normalise_doi(&d)).filter(|d| !d.is_empty()), title });
+        let doi = text("doi").map(|d| normalise_doi(&d)).filter(|d| !d.is_empty());
+        out.push(BasePaper { folder, key, doi, norm_title: normalise_title(&title), title });
     }
     out
 }
@@ -300,7 +303,7 @@ mod tests {
     use super::*;
 
     fn bp(folder: &str, key: &str, doi: Option<&str>, title: &str) -> BasePaper {
-        BasePaper { folder: folder.into(), key: key.into(), doi: doi.map(normalise_doi), title: title.into() }
+        BasePaper { folder: folder.into(), key: key.into(), doi: doi.map(normalise_doi), title: title.into(), norm_title: normalise_title(title) }
     }
 
     const MD: &str = "# References\n\n<a id=\"ref-1\"></a>**[1]** A. B, “Alpha beta,” J., 2020. [doi:10.1021/ACS.est.9b05565](https://doi.org/10.1021/ACS.est.9b05565)\n\n<a id=\"ref-2\"></a>**[2]** C. D, “Some Long Title About Radiolysis,” J., 2021.\n\n<a id=\"ref-3\"></a>**[3]** E. F, “Unrelated,” J., 2019.\n";
