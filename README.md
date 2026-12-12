@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/branding/merlit-banner.svg" alt="Merlit — Turning literature into knowledge" width="100%">
+  <img src="assets/branding/merlit-science-nuclear.svg" alt="Merlit — Turning literature into knowledge" width="100%">
 </p>
 
 <p align="center">
