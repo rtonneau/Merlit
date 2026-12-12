@@ -1,0 +1,52 @@
+{
+  "session_id": "2026-12-12__faster-paper-open-from-library",
+  "feature_name": "faster paper open from library",
+  "scratch_dir": ".scratch/tests/2026-12-12__faster-paper-open-from-library",
+  "created_at": "2026-12-12T14:07:26.736Z",
+  "template_version": 2,
+  "history": [
+    {
+      "at": "2026-12-12T14:07:26.736Z",
+      "event": "session_started",
+      "phase": "grill",
+      "files": [
+        "01-grill/resume.md"
+      ]
+    },
+    {
+      "at": "2026-12-12T14:50:55.286Z",
+      "event": "grill_written",
+      "phase": "plan-not-started",
+      "files": [
+        "01-grill/resume.md"
+      ]
+    },
+    {
+      "at": "2026-12-12T14:51:02.314Z",
+      "event": "changelog_written",
+      "phase": "plan-not-started",
+      "detail": {
+        "bump": "patch"
+      }
+    },
+    {
+      "at": "2026-12-12T14:51:10.679Z",
+      "event": "session_finished",
+      "phase": "finished",
+      "files": [
+        "INDEX.md"
+      ]
+    }
+  ],
+  "start_commit": "5050eb762e9f8f55a411f525f45c327052467689",
+  "current_phase": "finished",
+  "changelog": {
+    "bump": "patch",
+    "floor": "patch",
+    "reason": null,
+    "bullets": 1,
+    "path": ".work/changelog/2026-12-12__faster-paper-open-from-library.md",
+    "written_at": "2026-12-12T14:51:02.310Z"
+  },
+  "finished_at": "2026-12-12T14:51:10.679Z"
+}
