@@ -111,42 +111,6 @@ cd dashboard/web && npm install && npm run build && npm test && npm run typechec
 | `crates/semantic` | Semantic search: embeddings, reranker, BM25, the Vector cache. |
 | `dashboard/` | The axum server and its Svelte + Vite front end. |
 
-## Brand
-
-The brand assets are SVG files in [`assets/branding/`](assets/branding/).
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/merlit-wordmark_for_dark.svg">
-    <img src="assets/branding/merlit-wordmark.svg" alt="Merlit wordmark" width="320">
-  </picture>
-</p>
-
-<p align="center">
-  <img src="assets/branding/merlit-app-icon.svg" alt="App icon" width="96">
-  &nbsp;
-  <img src="assets/branding/merlit-monogram.svg" alt="Monogram" width="96">
-  &nbsp;
-  <img src="assets/branding/merlit-science-nuclear.svg" alt="Science motif" width="96">
-</p>
-
-<p align="center">
-  <img src="assets/branding/merlit-tagline.svg" alt="Tagline" width="480">
-</p>
-
-<p align="center">
-  <img src="assets/branding/merlit-palette.svg" alt="Palette" width="100%">
-</p>
-
-| Asset | Use |
-|---|---|
-| [`merlit-banner.svg`](assets/branding/merlit-banner.svg) | README and page header |
-| [`merlit-logo.svg`](assets/branding/merlit-logo.svg) | Mascot |
-| [`merlit-wordmark.svg`](assets/branding/merlit-wordmark.svg) / [`_for_dark`](assets/branding/merlit-wordmark_for_dark.svg) | Name, on light / dark backgrounds |
-| [`merlit-app-icon.svg`](assets/branding/merlit-app-icon.svg), [`merlit-monogram.svg`](assets/branding/merlit-monogram.svg) | App and favicon marks |
-| [`merlit-palette.svg`](assets/branding/merlit-palette.svg), [`merlit-tagline.svg`](assets/branding/merlit-tagline.svg) | Colours and tagline |
-| [`merlit-ui-examples.svg`](assets/branding/merlit-ui-examples.svg), [`merlit-branding-board.svg`](assets/branding/merlit-branding-board.svg) | UI examples and the full board |
-
 ## License
 
 [MIT](LICENSE), copyright Romain Tonneau.

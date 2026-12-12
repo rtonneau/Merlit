@@ -3,13 +3,40 @@
 /* Class-based dark mode: the `dark` class on <html> (see theme.js and the script in index.html). */
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* Merlit brand palette (assets/branding/merlit-palette.svg): the stock scales the markup uses are
+   remapped, so slate = parchment → midnight, indigo = oxblood, violet = plum, amber = house gold,
+   emerald = forest green. */
+@theme {
+  --font-serif: Georgia, 'Times New Roman', serif;
+  --color-slate-50: #FAF4E4;  --color-slate-100: #F1E6C8; --color-slate-200: #E2D3AE;
+  --color-slate-300: #D9C8A2; --color-slate-400: #A8957C; --color-slate-500: #7B6A58;
+  --color-slate-600: #5E4F41; --color-slate-700: #46393A; --color-slate-800: #2C3240;
+  --color-slate-900: #1F2633; --color-slate-950: #161B25;
+  --color-indigo-50: #F8ECEA; --color-indigo-100: #F0D5D2; --color-indigo-200: #E0ACA6;
+  --color-indigo-300: #D48A80; --color-indigo-400: #B85A50; --color-indigo-500: #8A2E36;
+  --color-indigo-600: #4A1520; --color-indigo-700: #3E111B; --color-indigo-800: #300D15;
+  --color-indigo-900: #240A10; --color-indigo-950: #16060A;
+  --color-violet-50: #F4EEF4; --color-violet-100: #E7DAE7; --color-violet-200: #CFB6CF;
+  --color-violet-300: #B08FB0; --color-violet-400: #8C6A8C; --color-violet-500: #6B4F6B;
+  --color-violet-600: #523C52; --color-violet-700: #3D2B3D; --color-violet-800: #2E202E;
+  --color-violet-900: #211721; --color-violet-950: #140E14;
+  --color-amber-50: #FBF5E3;  --color-amber-100: #F6E3B5; --color-amber-200: #EBD08A;
+  --color-amber-300: #D9AA4E; --color-amber-400: #C7A348; --color-amber-500: #B08A34;
+  --color-amber-600: #8F6E28; --color-amber-700: #70551F; --color-amber-800: #5A3A22;
+  --color-amber-900: #3F2A18; --color-amber-950: #261A0F;
+  --color-emerald-50: #EDF3EF; --color-emerald-100: #D3E3D8; --color-emerald-200: #A9C8B3;
+  --color-emerald-300: #7FAB8C; --color-emerald-400: #578C68; --color-emerald-500: #3E6B4E;
+  --color-emerald-600: #2F4A3A; --color-emerald-700: #263D30; --color-emerald-800: #1D3025;
+  --color-emerald-900: #14221A; --color-emerald-950: #0B140F;
+}
+
 /* Shared look of every view: Tailwind utilities in the markup, these few component classes. */
 @layer base {
   html { @apply bg-slate-50 text-slate-800 antialiased dark:bg-slate-950 dark:text-slate-200; color-scheme: light; }
   html.dark { color-scheme: dark; }
   body { @apply font-sans text-sm; }
-  h1 { @apply text-xl font-semibold text-slate-900 dark:text-slate-100; }
-  h2 { @apply text-base font-semibold text-slate-900 dark:text-slate-100 mt-1 mb-2; }
+  h1 { @apply font-serif text-xl font-semibold text-slate-900 dark:text-slate-100; }
+  h2 { @apply font-serif text-base font-semibold text-slate-900 dark:text-slate-100 mt-1 mb-2; }
   h3 { @apply text-sm font-semibold text-slate-700 dark:text-slate-300 mt-4 mb-1.5 uppercase tracking-wide; }
   code { @apply font-mono text-[0.85em] bg-slate-100 rounded px-1 py-0.5 text-slate-700 dark:bg-slate-800 dark:text-slate-300; }
   small { @apply text-slate-500 dark:text-slate-400; }
@@ -45,8 +72,8 @@
 
 /* Rendered card.md in the paper view. */
 .md { @apply text-[0.9rem] leading-relaxed text-slate-800 dark:text-slate-200; }
-.md h1 { @apply mt-2 mb-3 text-xl font-semibold; }
-.md h2 { @apply mt-5 mb-2 border-b border-slate-200 pb-1 text-base font-semibold dark:border-slate-700; }
+.md h1 { @apply font-serif mt-2 mb-3 text-xl font-semibold; }
+.md h2 { @apply font-serif mt-5 mb-2 border-b border-slate-200 pb-1 text-base font-semibold dark:border-slate-700; }
 .md h3 { @apply mt-4 mb-1 text-sm font-semibold; }
 .md p { @apply my-2; }
 .md ul, .md ol { @apply my-2 pl-5; }

@@ -196,8 +196,8 @@
   <header class="sticky top-0 z-10 border-b border-slate-200 bg-white/85 backdrop-blur dark:border-slate-800 dark:bg-slate-950/85">
     <div class="mx-auto flex max-w-[110rem] items-center gap-6 px-6 py-3">
       <div class="flex items-center gap-2">
-        <span class="grid size-8 place-items-center rounded-lg bg-indigo-600 font-bold text-white">L</span>
-        <strong class="text-base text-slate-900 dark:text-slate-100">Merlit</strong>
+        <img src="/merlit-icon.svg" alt="" class="size-8" />
+        <strong class="font-serif text-lg tracking-wide text-indigo-600 dark:text-amber-300">Merlit</strong>
       </div>
       <nav class="flex flex-1 items-center gap-1">
         <button
