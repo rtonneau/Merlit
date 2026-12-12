@@ -16,7 +16,7 @@
 //!
 //! Entry point: [`base_papers`] once, then [`for_paper`] per paper.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::Serialize;
 
@@ -47,7 +47,7 @@ struct RefEntry {
 }
 
 #[cfg_attr(feature = "ts", derive(tsify::Tsify))]
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Cite {
     pub n: u32,
     pub key: String,
@@ -55,7 +55,7 @@ pub struct Cite {
 }
 
 #[cfg_attr(feature = "ts", derive(tsify::Tsify))]
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct CitedBy {
     pub key: String,
     pub folder: String,
@@ -277,25 +277,70 @@ fn entries_of(src: &dyn FileSource, folder: &str) -> Vec<RefEntry> {
 
 /// The citations of one folder; `base` comes from [`base_papers`].
 pub fn for_paper(src: &dyn FileSource, base: &[BasePaper], folder: &str) -> Citations {
-    let mut c = Citations::default();
-    for e in entries_of(src, folder) {
-        for p in match_entry(&e, base, folder) {
-            c.cites.push(Cite { n: e.n, key: p.key.clone(), folder: p.folder.clone() });
-        }
+    Graph::from_base(src, base.to_vec()).citations(src, folder)
+}
+
+/// The citations of every paper of the base, worked out in one pass: reading every reference
+/// list is what opening a paper costs, so a long-lived reader (the Dashboard) keeps one.
+#[derive(Debug, Clone, Default)]
+pub struct Graph {
+    base: Vec<BasePaper>,
+    cites: BTreeMap<String, Vec<Cite>>,
+    cited_by: BTreeMap<String, Vec<CitedBy>>,
+}
+
+impl Graph {
+    /// The graph of the whole base.
+    pub fn build(src: &dyn FileSource) -> Graph {
+        Graph::from_base(src, base_papers(src))
     }
-    let mut seen = BTreeSet::new();
-    for other in base.iter().filter(|p| p.folder != folder) {
-        for e in entries_of(src, &other.folder) {
-            if match_entry(&e, base, &other.folder).iter().any(|p| p.folder == folder)
-                && seen.insert(other.folder.clone())
-            {
-                c.cited_by.push(CitedBy { key: other.key.clone(), folder: other.folder.clone(), n: e.n });
+
+    fn from_base(src: &dyn FileSource, base: Vec<BasePaper>) -> Graph {
+        let mut g = Graph { base, ..Graph::default() };
+        for citing in &g.base {
+            let mut seen = BTreeSet::new();
+            let mut cites = Vec::new();
+            for e in entries_of(src, &citing.folder) {
+                for p in match_entry(&e, &g.base, &citing.folder) {
+                    cites.push(Cite { n: e.n, key: p.key.clone(), folder: p.folder.clone() });
+                    if seen.insert(p.folder.clone()) {
+                        g.cited_by.entry(p.folder.clone()).or_default().push(CitedBy {
+                            key: citing.key.clone(),
+                            folder: citing.folder.clone(),
+                            n: e.n,
+                        });
+                    }
+                }
             }
+            cites.sort_by(|a, b| (a.n, &a.key).cmp(&(b.n, &b.key)));
+            g.cites.insert(citing.folder.clone(), cites);
         }
+        for v in g.cited_by.values_mut() {
+            v.sort_by(|a, b| a.key.cmp(&b.key));
+        }
+        g
     }
-    c.cites.sort_by(|a, b| (a.n, &a.key).cmp(&(b.n, &b.key)));
-    c.cited_by.sort_by(|a, b| a.key.cmp(&b.key));
-    c
+
+    /// The citations of one folder. A folder outside the base (no usable card) has its own
+    /// reference list matched now; nothing in the base cites it.
+    pub fn citations(&self, src: &dyn FileSource, folder: &str) -> Citations {
+        let cites = match self.cites.get(folder) {
+            Some(c) => c.clone(),
+            None => {
+                let mut c: Vec<Cite> = entries_of(src, folder)
+                    .iter()
+                    .flat_map(|e| {
+                        match_entry(e, &self.base, folder)
+                            .into_iter()
+                            .map(|p| Cite { n: e.n, key: p.key.clone(), folder: p.folder.clone() })
+                    })
+                    .collect();
+                c.sort_by(|a, b| (a.n, &a.key).cmp(&(b.n, &b.key)));
+                c
+            }
+        };
+        Citations { cites, cited_by: self.cited_by.get(folder).cloned().unwrap_or_default() }
+    }
 }
 
 #[cfg(test)]

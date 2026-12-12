@@ -163,6 +163,15 @@ pub fn detail(src: &dyn FileSource, folder: &str) -> Option<Result<Detail, Strin
     if !safe_name(folder) {
         return None;
     }
+    detail_with(src, folder, &crate::citations::Graph::build(src))
+}
+
+/// [`detail`] with the citation graph of the base already built (a reader that keeps one
+/// skips reading every reference list of the base).
+pub fn detail_with(src: &dyn FileSource, folder: &str, graph: &crate::citations::Graph) -> Option<Result<Detail, String>> {
+    if !safe_name(folder) {
+        return None;
+    }
     let card = src.read_text(&format!("papers/{folder}/card.md")).ok()?;
     let paper = match parse_card(folder, &card) {
         Ok(p) => p,
@@ -175,7 +184,6 @@ pub fn detail(src: &dyn FileSource, folder: &str) -> Option<Result<Detail, Strin
     let pages = |p: &Option<String>| {
         p.as_deref().and_then(|p| src.read_text(p).ok()).map(|t| marker_pages(&t)).unwrap_or_default()
     };
-    let base = crate::citations::base_papers(src);
     Some(Ok(Detail {
         paper,
         card: body.trim().to_string(),
@@ -184,7 +192,7 @@ pub fn detail(src: &dyn FileSource, folder: &str) -> Option<Result<Detail, Strin
         si_file: name(&si),
         si_pages: pages(&si),
         references: src.read_text(&format!("papers/{folder}/assets/references.md")).ok(),
-        citations: crate::citations::for_paper(src, &base, folder),
+        citations: graph.citations(src, folder),
     }))
 }
 

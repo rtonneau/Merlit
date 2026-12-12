@@ -1,5 +1,6 @@
 mod authors;
 mod cardmeta;
+mod citegraph;
 mod confirm;
 mod dto;
 mod figures;
@@ -76,6 +77,8 @@ struct AppState {
     search: Arc<search::SearchIndex>,
     /// The embedding model and the Vector cache of the semantic search (loaded by the first request).
     semantic: Arc<semantic::Semantic>,
+    /// The citation graph of the base, built again when a card or a reference list changes.
+    citegraph: Arc<citegraph::CiteGraph>,
     /// What Start runs (`merlit tasks run`; a stub in tests).
     launcher: Arc<tasks::Launcher>,
     /// The launcher this server started last: a second Start is refused while it is alive.
@@ -1020,7 +1023,12 @@ async fn remove_tag(State(st): State<AppState>, UrlPath(name): UrlPath<String>) 
 /// One paper: card, text files and their page markers.
 async fn get_paper(State(st): State<AppState>, UrlPath(folder): UrlPath<String>) -> Response {
     let root = st.root.clone();
-    match tokio::task::spawn_blocking(move || merlit_core::papers::detail(&DiskSource::new(&root), &folder)).await {
+    let graph = st.citegraph.clone();
+    let detail = move || {
+        let g = graph.get(&root);
+        merlit_core::papers::detail_with(&DiskSource::new(&root), &folder, &g)
+    };
+    match tokio::task::spawn_blocking(detail).await {
         Ok(Some(Ok(d))) => Json(d).into_response(),
         Ok(Some(Err(e))) => error(StatusCode::UNPROCESSABLE_ENTITY, format!("cannot read the card: {e}")),
         Ok(None) => error(StatusCode::NOT_FOUND, "no such paper"),
@@ -1446,6 +1454,7 @@ fn router(
         root: Arc::new(root),
         machine: Arc::new(machine),
         semantic: Arc::new(semantic_of(&index)),
+        citegraph: Arc::default(),
         search: index,
         launcher: Arc::new(launcher),
         batch: Arc::new(Mutex::new(None)),
