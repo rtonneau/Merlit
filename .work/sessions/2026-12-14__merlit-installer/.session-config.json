@@ -88,6 +88,30 @@
         "ticket": "01-single-merlit-binary",
         "commit": "6f62c2c"
       }
+    },
+    {
+      "at": "2026-12-14T13:42:51.093Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/02-workspace-version-0-5-0.md",
+        "03-implement/02-workspace-version-0-5-0/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "02-workspace-version-0-5-0"
+      }
+    },
+    {
+      "at": "2026-12-14T13:44:14.852Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/02-workspace-version-0-5-0/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "02-workspace-version-0-5-0",
+        "commit": "c1883c1"
+      }
     }
   ],
   "start_commit": "54b14ca72525fd7e51dffb134c22699b4419a446",
