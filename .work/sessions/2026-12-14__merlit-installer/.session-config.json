@@ -1,0 +1,77 @@
+{
+  "session_id": "2026-12-14__merlit-installer",
+  "feature_name": "merlit-installer",
+  "scratch_dir": ".scratch/tests/2026-12-14__merlit-installer",
+  "created_at": "2026-12-14T13:13:35.037Z",
+  "template_version": 2,
+  "history": [
+    {
+      "at": "2026-12-14T13:13:35.037Z",
+      "event": "session_started",
+      "phase": "grill",
+      "files": [
+        "01-grill/resume.md"
+      ]
+    },
+    {
+      "at": "2026-12-14T13:20:28.412Z",
+      "event": "grill_written",
+      "phase": "plan-not-started",
+      "files": [
+        "01-grill/resume.md"
+      ]
+    },
+    {
+      "at": "2026-12-14T13:20:28.504Z",
+      "event": "plan_started",
+      "phase": "plan",
+      "files": [
+        "02-plan/plan.md"
+      ]
+    },
+    {
+      "at": "2026-12-14T13:28:44.534Z",
+      "event": "auto_started",
+      "phase": "plan",
+      "detail": {
+        "target": "finish",
+        "steps": "write:plan → ship → finish",
+        "shipMode": "delegate"
+      }
+    },
+    {
+      "at": "2026-12-14T13:28:47.338Z",
+      "event": "branch_created",
+      "phase": "plan",
+      "detail": {
+        "branch": "feat/installer-cargo-dist",
+        "base": "docs/graphrag-zero-study"
+      }
+    },
+    {
+      "at": "2026-12-14T13:28:47.362Z",
+      "event": "plan_written",
+      "phase": "ship",
+      "files": [
+        "02-plan/plan.md",
+        "02-plan/tickets/01-single-merlit-binary.md",
+        "02-plan/tickets/02-workspace-version-0-5-0.md",
+        "02-plan/tickets/03-ci-fast-pr-nightly-macos.md",
+        "02-plan/tickets/04-merlit-doctor.md",
+        "02-plan/tickets/05-cargo-dist-release.md",
+        "02-plan/tickets/06-self-update.md"
+      ],
+      "detail": {
+        "tickets": 6
+      }
+    }
+  ],
+  "start_commit": "54b14ca72525fd7e51dffb134c22699b4419a446",
+  "current_phase": "ship",
+  "git": {
+    "branch": "feat/installer-cargo-dist",
+    "base_branch": "docs/graphrag-zero-study",
+    "branch_created_at": "2026-12-14T13:28:47.338Z",
+    "pr_url": null
+  }
+}
