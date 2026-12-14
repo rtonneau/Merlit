@@ -64,6 +64,30 @@
       "detail": {
         "tickets": 6
       }
+    },
+    {
+      "at": "2026-12-14T13:28:50.923Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/01-single-merlit-binary.md",
+        "03-implement/01-single-merlit-binary/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "01-single-merlit-binary"
+      }
+    },
+    {
+      "at": "2026-12-14T13:42:47.343Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/01-single-merlit-binary/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "01-single-merlit-binary",
+        "commit": "6f62c2c"
+      }
     }
   ],
   "start_commit": "54b14ca72525fd7e51dffb134c22699b4419a446",
@@ -73,5 +97,6 @@
     "base_branch": "docs/graphrag-zero-study",
     "branch_created_at": "2026-12-14T13:28:47.338Z",
     "pr_url": null
-  }
+  },
+  "ship_mode": "delegate"
 }
