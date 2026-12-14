@@ -6,7 +6,8 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    # Temporary: feat/installer-cargo-dist lets the session branch prove this file. Remove before merge.
+    branches: [main, feat/installer-cargo-dist]
 
 concurrency:
   group: ci-${{ github.ref }}

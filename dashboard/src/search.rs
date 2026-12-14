@@ -130,16 +130,15 @@ pub fn watch(index: Arc<SearchIndex>) -> notify::Result<Watch> {
             batch.sort();
             batch.dedup();
             for p in batch {
-                // a top-level folder that was missing at startup
-                if let (Some(w), Some(parent)) = (weak.upgrade(), p.parent()) {
-                    if parent == index.root && p.is_dir() {
-                        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                        if name == "papers" || name == "notes" {
-                            let _ = w
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .watch(&p, RecursiveMode::Recursive);
-                        }
+                // a top-level folder that was missing at startup (compared through `rel`: macOS
+                // reports the path resolved, /private/var/... for a root under /var/...)
+                let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if (name == "papers" || name == "notes") && p.is_dir() && index.rel(&p).as_deref() == Some(name) {
+                    if let Some(w) = weak.upgrade() {
+                        let _ = w
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .watch(&p, RecursiveMode::Recursive);
                     }
                 }
                 index.update_path(&p);
