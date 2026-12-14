@@ -160,6 +160,30 @@
         "ticket": "04-merlit-doctor",
         "commit": "6397372"
       }
+    },
+    {
+      "at": "2026-12-14T15:08:30.864Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/05-cargo-dist-release.md",
+        "03-implement/05-cargo-dist-release/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "05-cargo-dist-release"
+      }
+    },
+    {
+      "at": "2026-12-14T15:17:06.245Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/05-cargo-dist-release/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "05-cargo-dist-release",
+        "commit": "e16be3d"
+      }
     }
   ],
   "start_commit": "54b14ca72525fd7e51dffb134c22699b4419a446",
