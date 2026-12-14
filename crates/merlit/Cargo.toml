@@ -1,9 +1,10 @@
 [package]
 name = "merlit"
-version = "0.1.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
 description = "The `merlit` command of the Merlit knowledge base, the Dashboard (`merlit dashboard`) included"
-license = "MIT"
+license.workspace = true
+repository.workspace = true
 publish = false
 
 # The one executable: `merlit`, installed with `cargo install --path crates/merlit` (dashboard/install.ps1

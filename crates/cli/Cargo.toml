@@ -1,9 +1,10 @@
 [package]
 name = "merlit-cli"
-version = "0.1.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
 description = "The file-system and network modules of the `merlit` command, which the Dashboard server shares"
-license = "MIT"
+license.workspace = true
+repository.workspace = true
 publish = false
 
 # A library only: the `merlit` binary is the `merlit` crate (crates/merlit). It holds the file-system
