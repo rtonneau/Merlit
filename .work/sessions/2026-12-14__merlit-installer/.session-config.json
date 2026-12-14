@@ -136,6 +136,30 @@
         "ticket": "03-ci-fast-pr-nightly-macos",
         "commit": "a443e4d"
       }
+    },
+    {
+      "at": "2026-12-14T15:03:27.318Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/04-merlit-doctor.md",
+        "03-implement/04-merlit-doctor/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "04-merlit-doctor"
+      }
+    },
+    {
+      "at": "2026-12-14T15:08:30.061Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/04-merlit-doctor/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "04-merlit-doctor",
+        "commit": "6397372"
+      }
     }
   ],
   "start_commit": "54b14ca72525fd7e51dffb134c22699b4419a446",
