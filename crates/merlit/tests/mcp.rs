@@ -240,6 +240,11 @@ fn serve_one(
     head.push_str("Connection: close\r\n\r\n");
     let mut stream = stream;
     let _ = stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(&data)); // the client may stop reading
+    // A graceful close: end the response, then wait for the client's end. Windows resets a socket
+    // closed with unread input, and the client could see the reset before the whole response.
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+    let _ = std::io::copy(&mut r, &mut std::io::sink());
 }
 
 fn paper_row() -> V {

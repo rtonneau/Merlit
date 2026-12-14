@@ -56,9 +56,13 @@ impl SearchIndex {
     /// spelled otherwise); None outside the root.
     fn rel(&self, path: &Path) -> Option<String> {
         let rel = path.strip_prefix(&self.root).ok().map(Path::to_path_buf).or_else(|| {
-            let p = crate::canonicalize(path).ok()?;
             let r = crate::canonicalize(&self.root).ok()?;
-            p.strip_prefix(r).ok().map(Path::to_path_buf)
+            // a removed path cannot be resolved, but macOS (FSEvents) reports it already resolved
+            // (/private/var/... for a root under /var/...)
+            path.strip_prefix(&r).ok().map(Path::to_path_buf).or_else(|| {
+                let p = crate::canonicalize(path).ok()?;
+                p.strip_prefix(r).ok().map(Path::to_path_buf)
+            })
         })?;
         Some(
             rel.components()

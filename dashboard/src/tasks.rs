@@ -1386,7 +1386,7 @@ mod tests {
         for part in ["another build of merlit", "says `merlit 0.1.0 (build 0000000000000000)`", &cli_version_line(), "install.ps1"] {
             assert!(err.contains(part), "{part}: {err}");
         }
-        assert!(cli_version_line().starts_with("merlit 0.1.0 (build ") && cli_version_line() != "merlit 0.1.0 (build 0000000000000000)");
+        assert!(cli_version_line().starts_with(&format!("merlit {} (build ", env!("CARGO_PKG_VERSION"))) && !cli_version_line().ends_with("(build 0000000000000000)"));
         // no such program
         let err = checked_launcher(&Launcher { program: "no-such-merlit-launcher".into(), args: vec![] }).unwrap_err();
         assert!(err.contains("not a program on PATH") && err.contains("install.ps1"), "{err}");

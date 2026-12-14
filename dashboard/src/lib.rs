@@ -1931,7 +1931,7 @@ doi: {d}
         let exe = if cfg!(windows) {
             PathBuf::from(std::env::var("ComSpec").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into()))
         } else {
-            PathBuf::from("/bin/true")
+            PathBuf::from("/usr/bin/true") // macOS has no /bin/true
         };
         let mut s = settings::load(&root, TEST_MACHINE).unwrap();
         s.viewers = vec![settings::Viewer { name: "Shell".into(), exe: exe.display().to_string() }];

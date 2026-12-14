@@ -2608,7 +2608,7 @@ pub(crate) mod tests {
             std::fs::write(&stub, "@exit /b 0\r\n").unwrap();
             stub
         } else {
-            PathBuf::from("/bin/true")
+            PathBuf::from("/usr/bin/true") // macOS has no /bin/true
         };
         let settings = crate::settings::Settings {
             viewers: vec![crate::settings::Viewer { name: "Stub".into(), exe: viewer.display().to_string() }],

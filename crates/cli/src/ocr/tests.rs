@@ -294,7 +294,9 @@ fn a_batch_reports_each_pdf_and_from_json_path_needs_one() {
         assert!(text.contains("Batch: 0 converted, 2 previewed, 0 failed"), "{text}");
     }
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    assert_eq!(run(&args(&[&pattern, "--from-json", "x.json"]), &mut fake, &mut out, &mut err), 2);
+    // two PDFs (the glob is case-sensitive off Windows, as Python's: `*.pdf` misses b.PDF there)
+    let both = if cfg!(windows) { pattern.clone() } else { papers.join("*.*").to_string_lossy().into_owned() };
+    assert_eq!(run(&args(&[&both, "--from-json", "x.json"]), &mut fake, &mut out, &mut err), 2);
 }
 
 // test_ocr_crossref.py: test_paper_identity_uses_the_client_and_falls_back_to_the_text
