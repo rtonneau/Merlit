@@ -112,6 +112,30 @@
         "ticket": "02-workspace-version-0-5-0",
         "commit": "c1883c1"
       }
+    },
+    {
+      "at": "2026-12-14T13:44:15.273Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/03-ci-fast-pr-nightly-macos.md",
+        "03-implement/03-ci-fast-pr-nightly-macos/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "03-ci-fast-pr-nightly-macos"
+      }
+    },
+    {
+      "at": "2026-12-14T15:03:21.388Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/03-ci-fast-pr-nightly-macos/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "03-ci-fast-pr-nightly-macos",
+        "commit": "a443e4d"
+      }
     }
   ],
   "start_commit": "54b14ca72525fd7e51dffb134c22699b4419a446",
