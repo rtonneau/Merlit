@@ -80,6 +80,9 @@ Windows), so every command finds the folder afterwards. To use another folder fo
 
 `merlit data update` rewrites the template files of an existing Data root after you update Merlit.
 
+To update after `git pull`, run `./dashboard/update.ps1` (or `-Pull` to pull too): it rebuilds, reinstalls
+`merlit` and runs `merlit data update`. Close a running Dashboard or `merlit mcp` first, or pass `-StopRunning`.
+
 > [!TIP]
 > Start your coding agent in the Data root to ingest papers, answer questions or review a draft: the
 > instructions it needs are there.
