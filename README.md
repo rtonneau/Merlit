@@ -42,6 +42,23 @@ page, and answers questions with citations through term and semantic search.
 
 ## Install
 
+Windows (PowerShell):
+
+```powershell
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/rtonneau/Merlit/releases/latest/download/merlit-installer.ps1 | iex"
+```
+
+macOS:
+
+```bash
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/rtonneau/Merlit/releases/latest/download/merlit-installer.sh | sh
+```
+
+Then run `merlit doctor`. [docs/INSTALL.md](docs/INSTALL.md) covers the MSI, the SmartScreen and
+Gatekeeper notes, Claude Code, the API keys and `merlit self-update`.
+
+### Build from source
+
 You need [Rust](https://www.rust-lang.org/tools/install) (stable) and [Node.js](https://nodejs.org/) with
 npm. On Windows, from the repository root:
 

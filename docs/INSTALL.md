@@ -1,0 +1,124 @@
+# Install Merlit
+
+Merlit is one program, `merlit`, with the Dashboard inside (`merlit dashboard`). Each release on
+[GitHub Releases](https://github.com/rtonneau/Merlit/releases) has ready-made builds for Windows (x64) and
+macOS (Intel and Apple silicon). You need neither Rust nor Node.js to install them.
+
+## 1. Install `merlit`
+
+### Windows
+
+In PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/rtonneau/Merlit/releases/latest/download/merlit-installer.ps1 | iex"
+```
+
+### macOS
+
+In Terminal:
+
+```bash
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/rtonneau/Merlit/releases/latest/download/merlit-installer.sh | sh
+```
+
+Both installers put `merlit` in `~/.cargo/bin` (`%USERPROFILE%\.cargo\bin` on Windows) and add that
+folder to your `PATH`. Open a new terminal afterwards, then check:
+
+```bash
+merlit --version
+```
+
+`latest` is the newest full release. To install a pre-release (such as `v0.5.0-rc.1`), replace
+`latest/download` in the command with `download/<tag>`, for example `download/v0.5.0-rc.1`.
+
+### Windows, with the MSI instead
+
+Download `merlit-x86_64-pc-windows-msvc.msi` from the release page and run it. It installs `merlit` in
+`Program Files\merlit\bin`, puts it on `PATH`, and shows up as **merlit** in **Settings > Apps**, where you
+can uninstall it.
+
+> [!NOTE]
+> The MSI is not code-signed, so Windows SmartScreen may show "Windows protected your PC". Click
+> **More info**, then **Run anyway**. The one-line PowerShell installer above does not trigger this.
+
+### The macOS Gatekeeper note
+
+The macOS builds are not notarized. The one-line installer downloads with `curl`, which Gatekeeper does
+not block. If you instead download a `.tar.xz` archive in a browser and macOS refuses to run `merlit`
+("cannot be opened because the developer cannot be verified"), clear the quarantine flag once:
+
+```bash
+xattr -d com.apple.quarantine /path/to/merlit
+```
+
+or allow it in **System Settings > Privacy & Security** (**Open Anyway**).
+
+## 2. Check the setup
+
+```bash
+merlit doctor
+```
+
+It prints one line per check (`ok`, `warn` or `fail`): the `merlit` version and path, the Data root, the
+state folder, the `claude` CLI and the API keys (set or not, never their values). Each line that is not
+`ok` names the command or link that fixes it. Run it again after each step below.
+
+## 3. Make a Data root
+
+The papers, cards and the instructions of the content agents live in a **Data root**, a plain folder
+outside git. Make one in a missing or empty folder:
+
+```bash
+merlit data init <path-to-data-root>
+```
+
+To use a Data root that already exists (for example one synced from another machine):
+
+```bash
+merlit settings set-data <path-to-data-root>
+```
+
+## 4. Install Claude Code
+
+Batches and the content agents (ingesting papers, reviewing drafts) run Claude Code, the `claude`
+command. Follow the [Claude Code setup guide](https://docs.claude.com/en/docs/claude-code/setup), then
+sign in by running `claude` once. `merlit doctor` shows the version it finds.
+
+## 5. Set the API keys
+
+All keys are optional; each one turns on a feature. `merlit apikeys status` shows which are set.
+
+| Key | Used by | How to set it |
+|---|---|---|
+| Mistral API key | `merlit ocr` (PDF to Markdown) | set `MISTRAL_API_KEY`, or store it in the OS keyring with `python -m keyring set mistral api_key` |
+| OpenAlex API key | metadata look-ups | `merlit apikeys set openalex` (prompts for the value), or set `OPENALEX_API_KEY` |
+| Crossref Metadata Plus token | Crossref look-ups | `merlit apikeys set crossref`, or set `CROSSREF_PLUS_TOKEN` |
+
+`merlit apikeys set` keeps the key in the OS keyring (Windows Credential Manager, macOS Keychain), never
+in a file.
+
+## 6. Start the Dashboard
+
+```bash
+merlit dashboard    # http://127.0.0.1:7878
+```
+
+## Update
+
+```bash
+merlit self-update
+```
+
+It replaces `merlit` with the newest release. Running the one-line installer again does the same. After
+an update, `merlit data update` rewrites the template files of your Data root.
+
+## Uninstall
+
+Delete `merlit` (`merlit.exe` on Windows) from `~/.cargo/bin`, or, if you used the MSI, uninstall
+**merlit** from **Settings > Apps**. Your Data root is never touched.
+
+## Build from source
+
+See the [README](../README.md#install): `./dashboard/install.ps1` on Windows, or the two commands it runs
+on another system (Rust stable and Node.js needed).

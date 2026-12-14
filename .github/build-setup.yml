@@ -1,0 +1,12 @@
+# Steps that dist (cargo-dist) inserts in each build job of release.yml, before cargo builds
+# `merlit`: the Dashboard embeds dashboard/web/dist, so the web front end is built first.
+- name: Node.js
+  uses: actions/setup-node@v5
+  with:
+    node-version: 22
+    cache: npm
+    cache-dependency-path: dashboard/web/package-lock.json
+# (dist does not carry `working-directory` into release.yml: cd in the command.)
+- name: Web front end
+  shell: bash
+  run: cd dashboard/web && npm ci && npm run build
