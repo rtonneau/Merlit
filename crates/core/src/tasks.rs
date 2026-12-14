@@ -75,7 +75,7 @@ pub const MECHANICAL: [&str; 3] = [crate::check::KIND_CARD_FIELD, crate::check::
 /// INDEX.md / library.bib out of date: every task and `accept` regenerates them.
 pub const SKIPPED_KINDS: [&str; 1] = ["generated"];
 /// What the install step is, in the messages of a `merlit` that cannot run.
-pub const INSTALL_HINT: &str = "run dashboard/install.ps1 (it runs `cargo install --path crates/cli`), or set MERLIT_BIN";
+pub const INSTALL_HINT: &str = "run dashboard/install.ps1 (it runs `cargo install --path crates/merlit`), or set MERLIT_BIN";
 
 // ---- a task file ---------------------------------------------------------------
 

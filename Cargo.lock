@@ -1933,6 +1933,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "merlit"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "clap",
+ "digiplot-core",
+ "hayro",
+ "merlit-cli",
+ "merlit-core",
+ "merlit-dashboard",
+ "regex",
+ "rpassword",
+ "rusqlite",
+ "serde_json",
+ "sha2",
+ "toml",
+]
+
+[[package]]
 name = "merlit-cli"
 version = "0.1.0"
 dependencies = [

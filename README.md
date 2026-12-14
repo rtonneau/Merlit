@@ -49,16 +49,15 @@ npm. On Windows, from the repository root:
 ./dashboard/install.ps1
 ```
 
-It builds the Dashboard front end and the server, and installs the `merlit` command with
-`cargo install --path crates/cli --locked --force` (into `~/.cargo/bin`, which must be on `PATH`).
+It builds the Dashboard front end, then installs the `merlit` command, the Dashboard included, with
+`cargo install --path crates/merlit --locked --force` (into `~/.cargo/bin`, which must be on `PATH`).
 
 <details>
 <summary>On another system, run the same steps by hand</summary>
 
 ```bash
 cd dashboard/web && npm install && npm run build
-cd ../.. && cargo build --release -p merlit-dashboard
-cargo install --path crates/cli --locked --force
+cd ../.. && cargo install --path crates/merlit --locked --force
 ```
 
 </details>
@@ -90,7 +89,7 @@ The Dashboard is a local web app (bound to 127.0.0.1) to browse the library, rea
 cards and PDFs, edit cards, tags and authors, review issues and run batches of tasks:
 
 ```bash
-cargo run --release -p merlit-dashboard -- --data <path-to-data-root>    # http://127.0.0.1:7878
+merlit dashboard --data <path-to-data-root>    # http://127.0.0.1:7878
 ```
 
 `./dashboard/install.ps1 -Run` builds and starts it in one step. See [dashboard/README.md](dashboard/README.md).

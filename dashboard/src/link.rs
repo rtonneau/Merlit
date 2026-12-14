@@ -2256,7 +2256,7 @@ pub(crate) mod tests {
     /// Every `(method, route)` the app registers, as its source says: `.route("..", get(..)..)`.
     fn registered() -> std::collections::BTreeSet<(String, String)> {
         let mut found = std::collections::BTreeSet::new();
-        for source in [include_str!("main.rs"), include_str!("link.rs"), include_str!("confirm.rs")] {
+        for source in [include_str!("lib.rs"), include_str!("link.rs"), include_str!("confirm.rs")] {
             let code = &source[..source.find("mod tests {").expect("the tests module")];
             for call in code.split(".route(").skip(1) {
                 let mut depth = 1;

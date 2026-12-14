@@ -47,11 +47,11 @@
 //! - test_the_si_heuristic_runs_without_ocr_si_json → `the_si_heuristic_runs_without_ocr_si_json`
 //!
 //! - test_corrections.py test_a_check_that_cannot_run_is_a_failure and
-//!   test_a_paper_without_corrections_is_not_checked → crates/cli/tests/check.rs
+//!   test_a_paper_without_corrections_is_not_checked → crates/merlit/tests/check.rs
 //!
 //! The file-format, apply and mdtrim cases are unit tests of the core (`corrections.rs`,
 //! `mdtrim.rs`, `lite.rs`). The marker and SI-naming cases of test_lite.py are in
-//! crates/cli/tests/check.rs.
+//! crates/merlit/tests/check.rs.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

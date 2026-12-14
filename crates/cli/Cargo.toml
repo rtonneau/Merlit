@@ -2,19 +2,15 @@
 name = "merlit-cli"
 version = "0.1.0"
 edition = "2021"
-description = "The `merlit` command-line tool of the Merlit knowledge base, and the I/O modules the Dashboard server shares"
+description = "The file-system and network modules of the `merlit` command, which the Dashboard server shares"
 license = "MIT"
 publish = false
 
-# Installed with `cargo install --path crates/cli` (dashboard/install.ps1 does it): the `merlit`
-# binary. The library holds the file-system modules (machine settings, issue files, git hook) that
-# the Dashboard server shares; the core stays free of file-system access.
+# A library only: the `merlit` binary is the `merlit` crate (crates/merlit). It holds the file-system
+# modules (machine settings, issue files, git hook) that the command and the Dashboard server share;
+# the core stays free of file-system access.
 [lib]
 name = "merlit_cli"
-
-[[bin]]
-name = "merlit"
-path = "src/main.rs"
 
 [dependencies]
 merlit-core = { path = "../core" }

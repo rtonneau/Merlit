@@ -1,9 +1,10 @@
 //! `merlit`: the command-line tool of the Merlit knowledge base.
 //!
-//! Install it once per machine with `cargo install --path crates/cli` (`dashboard/install.ps1`
+//! Install it once per machine with `cargo install --path crates/merlit` (`dashboard/install.ps1`
 //! does it) so that `merlit` is on `PATH`. Every command takes the Data root from `--data`,
 //! else `MERLIT_DATA`, else `data_root` in the User config (`merlit settings set-data
-//! <path>` writes it); see `merlit_cli::dataroot`.
+//! <path>` writes it); see `merlit_cli::dataroot`. `merlit dashboard` serves the Dashboard
+//! (`merlit_dashboard`); the other commands are in `merlit_cli`.
 
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -189,6 +190,8 @@ enum Command {
     /// The semantic tools read the Data root (--data, MERLIT_DATA or the User config); the hint
     /// given when the server is down names it.
     Mcp,
+    /// Serve the Dashboard on http://127.0.0.1:<port> over the Data root (--data, MERLIT_DATA or the User config)
+    Dashboard(merlit_dashboard::Args),
 }
 
 #[derive(Subcommand)]
@@ -1120,7 +1123,8 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         | Command::TrimMd { .. }
         | Command::Ingest { .. }
         | Command::Tasks { .. }
-        | Command::Mcp => {
+        | Command::Mcp
+        | Command::Dashboard(_) => {
             unreachable!("handled in main")
         }
     }
@@ -1184,6 +1188,10 @@ fn main() -> ExitCode {
             // and the cause (no root, or an unreadable or malformed User config) goes to stderr
             let repo = root_of(&cli).map_err(|e| eprintln!("merlit mcp: {e}")).ok();
             mcp::serve(repo);
+            Some(Ok(0))
+        }
+        Command::Dashboard(a) => {
+            merlit_dashboard::run(cli.data.clone(), a);
             Some(Ok(0))
         }
         Command::Crossref { action } => Some(run_crossref(&cli, action)),

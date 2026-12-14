@@ -275,7 +275,7 @@ impl Launcher {
 
 /// How to put the matching `merlit` on PATH, for the handshake's refusals.
 pub const CLI_INSTALL_HINT: &str =
-    "install the one this dashboard was built with: run dashboard/install.ps1, or `cargo install --path crates/cli --locked --force`";
+    "install the one this dashboard was built with: run dashboard/install.ps1, or `cargo install --path crates/merlit --locked --force`";
 
 /// What `merlit --version` prints for the CLI this server was built with (and links).
 pub fn cli_version_line() -> String {
@@ -283,8 +283,8 @@ pub fn cli_version_line() -> String {
 }
 
 /// `launcher` with its program resolved to an absolute path, looked up on PATH (as `shutil.which`
-/// does: on Windows `Command::new` would look in this server's own folder first, where a stale
-/// `merlit.exe` may sit next to the dashboard's). When the program is `merlit`, it must
+/// does: on Windows `Command::new` would look in this server's own folder first, where the
+/// `merlit.exe` of a `cargo run` sits). When the program is `merlit`, it must
 /// also be the build this server links: its `--version` must print [`cli_version_line`], or the
 /// launcher is refused with an install hint. Another program (a `--launcher` of the user's own)
 /// is only resolved. Nothing is written either way.

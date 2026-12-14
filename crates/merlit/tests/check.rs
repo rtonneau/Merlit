@@ -68,7 +68,7 @@
 //! - test_bad_si_citations[2 cases] → `synthesis_bad_si_citations`
 //! - test_si_citation_in_a_paper_without_si_text → `synthesis_si_citation_in_a_paper_without_si_text`
 //! - test_build.py test_rebuild_is_stable (its check half) → `generated_rebuild_is_stable_and_checks`
-//!   (the build half: crates/cli/tests/build_bib_index.rs `rebuild_is_stable`)
+//!   (the build half: crates/merlit/tests/build_bib_index.rs `rebuild_is_stable`)
 //! - test_check_fails_when_generated_file_is_stale_or_missing[2 cases] → `generated_file_stale_or_missing`
 //! - test_check_fails_when_a_card_changes_without_rebuild → `generated_card_changed_without_rebuild`
 //! - test_records.py test_load_records_none_when_absent and test_check_ignores_a_paper_without_records
