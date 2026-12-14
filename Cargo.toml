@@ -1,3 +1,15 @@
 [workspace]
 resolver = "2"
-members = ["dashboard", "crates/core", "crates/cli", "crates/semantic"]
+members = ["dashboard", "crates/core", "crates/cli", "crates/semantic", "crates/merlit"]
+
+# Shared by every member (`version.workspace = true` and so on): one version for the release.
+[workspace.package]
+version = "0.5.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/rtonneau/Merlit"
+
+# The profile that 'dist' will build with
+[profile.dist]
+inherits = "release"
+lto = "thin"

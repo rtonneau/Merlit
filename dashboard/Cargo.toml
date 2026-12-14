@@ -1,9 +1,10 @@
 [package]
 name = "merlit-dashboard"
-version = "0.1.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
 description = "Local dashboard for the Merlit knowledge base"
-license = "MIT"
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 merlit-core = { path = "../crates/core" }

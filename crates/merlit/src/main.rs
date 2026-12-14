@@ -1,17 +1,20 @@
 //! `merlit`: the command-line tool of the Merlit knowledge base.
 //!
-//! Install it once per machine with `cargo install --path crates/cli` (`dashboard/install.ps1`
+//! Install it once per machine with `cargo install --path crates/merlit` (`dashboard/install.ps1`
 //! does it) so that `merlit` is on `PATH`. Every command takes the Data root from `--data`,
 //! else `MERLIT_DATA`, else `data_root` in the User config (`merlit settings set-data
-//! <path>` writes it); see `merlit_cli::dataroot`.
+//! <path>` writes it); see `merlit_cli::dataroot`. `merlit dashboard` serves the Dashboard
+//! (`merlit_dashboard`); the other commands are in `merlit_cli`.
 
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+mod self_update;
+
 use clap::{Args, Parser, Subcommand};
 use merlit_cli::apikeys::{self, Keys};
-use merlit_cli::{authors, build, check, crossref, data, dataroot, dedup, digitise, figures, ingest, issue, mcp, net, ocr, openalex, page, records, review, semantic, settings};
+use merlit_cli::{authors, build, check, crossref, data, dataroot, dedup, digitise, doctor, figures, ingest, issue, mcp, net, ocr, openalex, page, records, review, semantic, settings};
 
 #[derive(Parser)]
 #[command(name = "merlit", version = merlit_cli::VERSION, about = "The Merlit knowledge-base tool")]
@@ -32,6 +35,14 @@ enum Command {
         machine: Option<String>,
         #[command(subcommand)]
         action: Option<SettingsCommand>,
+    },
+    /// Check this machine's setup (Data root, state dir, claude CLI, API keys): one line per check, with the fix for each that is not ok
+    Doctor,
+    /// Replace this `merlit` with the newest GitHub Release (script-installed copies only; else says how to update)
+    SelfUpdate {
+        /// Only report whether a newer version exists
+        #[arg(long)]
+        check: bool,
     },
     /// Make a Data root, refresh the template files (AGENTS.md, skills, READMEs) of one, or migrate an old checkout into one
     Data {
@@ -189,6 +200,8 @@ enum Command {
     /// The semantic tools read the Data root (--data, MERLIT_DATA or the User config); the hint
     /// given when the server is down names it.
     Mcp,
+    /// Serve the Dashboard on http://127.0.0.1:<port> over the Data root (--data, MERLIT_DATA or the User config)
+    Dashboard(merlit_dashboard::Args),
 }
 
 #[derive(Subcommand)]
@@ -1120,7 +1133,10 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         | Command::TrimMd { .. }
         | Command::Ingest { .. }
         | Command::Tasks { .. }
-        | Command::Mcp => {
+        | Command::Mcp
+        | Command::Doctor
+        | Command::SelfUpdate { .. }
+        | Command::Dashboard(_) => {
             unreachable!("handled in main")
         }
     }
@@ -1184,6 +1200,12 @@ fn main() -> ExitCode {
             // and the cause (no root, or an unreadable or malformed User config) goes to stderr
             let repo = root_of(&cli).map_err(|e| eprintln!("merlit mcp: {e}")).ok();
             mcp::serve(repo);
+            Some(Ok(0))
+        }
+        Command::Doctor => Some(Ok(doctor::run(cli.data.as_deref(), &Keys::system(), &mut std::io::stdout().lock()))),
+        Command::SelfUpdate { check } => Some(Ok(self_update::run(*check, &mut std::io::stdout().lock()))),
+        Command::Dashboard(a) => {
+            merlit_dashboard::run(cli.data.clone(), a);
             Some(Ok(0))
         }
         Command::Crossref { action } => Some(run_crossref(&cli, action)),

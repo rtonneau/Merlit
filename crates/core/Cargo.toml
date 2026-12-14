@@ -1,9 +1,10 @@
 [package]
 name = "merlit-core"
-version = "0.1.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
 description = "Domain logic of the Merlit knowledge base, with no file-system or network access"
-license = "MIT"
+license.workspace = true
+repository.workspace = true
 
 # Pure: no std::fs, no network, no async runtime. It must build for wasm32-unknown-unknown
 # (`cargo check -p merlit-core --target wasm32-unknown-unknown`).

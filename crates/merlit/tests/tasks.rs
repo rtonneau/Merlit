@@ -1347,7 +1347,9 @@ fn files_written_by_done_commands_fail_the_task_and_do_not_leak() {
 #[test]
 fn done_command_pycache_is_not_a_change() {
     let repo = repo();
-    write(&repo, "tasks/a.md", &with_done("mkdir __pycache__ && echo x> __pycache__\\m.pyc"));
+    // cmd takes `\` as a separator; sh would take it as an escape (and write `__pycache__m.pyc`)
+    let sep = if cfg!(windows) { "\\" } else { "/" };
+    write(&repo, "tasks/a.md", &with_done(&format!("mkdir __pycache__ && echo x> __pycache__{sep}m.pyc")));
     run_at(&repo, &mut doing(vec![]));
     assert_eq!(set_of(&repo, "a").status, "done", "{}", report_of(&repo));
 }

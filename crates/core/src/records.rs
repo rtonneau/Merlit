@@ -1190,7 +1190,7 @@ mod tests {
         assert_eq!(doc.find("a#x-1").unwrap().get("n"), Some(&Value::Scalar(Scalar::Int("2".into()))));
     }
 
-    // ---- tests/test_records.py, ported: the validator (the check cases are in crates/cli/tests/check.rs) ----
+    // ---- tests/test_records.py, ported: the validator (the check cases are in crates/merlit/tests/check.rs) ----
 
     const KEY: &str = "Testauthor_2099";
 

@@ -2,7 +2,7 @@
 //!
 //! The bridge runs as a subprocess (`CARGO_BIN_EXE_merlit mcp`) driven over stdio, against a fake
 //! Dashboard server (a `TcpListener` on a free loopback port). The smoke test against a real Dashboard
-//! server is `dashboard/tests/mcp_smoke.rs` (it needs that package's binary). No test reaches the
+//! server is `mcp_smoke.rs` (it runs `merlit dashboard`). No test reaches the
 //! user's Dashboard on port 7878, the network, a viewer, a Batch or an Ingest run.
 //!
 //! Mapping (test_dashboard_mcp.py → here; same names without `test_`):
@@ -27,7 +27,7 @@
 //! - a_slow_answer_says_the_action_may_have_run, an_answer_over_the_byte_limit_is_not_read: in process (`Client`;
 //!   the byte limit is the client's `body_max` field where the Python monkeypatched BODY_MAX).
 //! - render_keeps_small_answers_whole_and_cuts_big_ones: the unit test of the same name in `src/mcp/render.rs`.
-//! - smoke_against_a_real_dashboard_server: `dashboard/tests/mcp_smoke.rs`.
+//! - smoke_against_a_real_dashboard_server: `mcp_smoke.rs`.
 //! - following_next_offset_through_a_list_gives_every_row_once (5 parametrised cases): one test looping over them.
 
 use std::collections::HashMap;
@@ -240,6 +240,11 @@ fn serve_one(
     head.push_str("Connection: close\r\n\r\n");
     let mut stream = stream;
     let _ = stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(&data)); // the client may stop reading
+    // A graceful close: end the response, then wait for the client's end. Windows resets a socket
+    // closed with unread input, and the client could see the reset before the whole response.
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+    let _ = std::io::copy(&mut r, &mut std::io::sink());
 }
 
 fn paper_row() -> V {

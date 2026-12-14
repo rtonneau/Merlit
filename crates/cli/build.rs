@@ -1,5 +1,6 @@
 //! Sets `MERLIT_BUILD_ID`: a hash of the sources the `merlit` binary and the library the
-//! Dashboard links are built from (this crate's and the core's `src/` and `Cargo.toml`). The
+//! Dashboard links are built from (this crate's, the core's and the `merlit` crate's `src/` and
+//! `Cargo.toml`; the last holds the command line, crates/merlit/src/main.rs). The
 //! version alone does not change between builds, so the Dashboard compares this id, through
 //! `merlit --version`, to refuse a stale installed runner (`merlit_cli::VERSION`).
 //! FNV-1a 64 over the files in path order, each as its relative path and its text with CRLF read
@@ -22,8 +23,9 @@ fn files(dir: &Path, out: &mut Vec<PathBuf>) {
 fn main() {
     let here = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"));
     let core = here.join("../core");
+    let merlit = here.join("../merlit");
     let mut paths = Vec::new();
-    for (base, name) in [(&here, "cli"), (&core, "core")] {
+    for (base, name) in [(&here, "cli"), (&core, "core"), (&merlit, "merlit")] {
         println!("cargo:rerun-if-changed={}", base.join("src").display());
         println!("cargo:rerun-if-changed={}", base.join("Cargo.toml").display());
         let mut found = vec![base.join("Cargo.toml")];

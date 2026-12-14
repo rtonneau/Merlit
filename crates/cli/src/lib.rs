@@ -15,6 +15,7 @@ pub mod crossref;
 pub mod data;
 pub mod dataroot;
 pub mod dedup;
+pub mod doctor;
 pub mod digitise;
 pub mod figures;
 pub mod ingest;

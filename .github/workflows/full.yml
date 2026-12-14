@@ -1,0 +1,54 @@
+# The full check: the steps of ci.yml on Windows and macOS. Nightly, by hand, and on a `v*` tag.
+name: Full
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+concurrency:
+  group: full-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # No model download: the semantic commands use the deterministic fakes (crates/cli/src/semantic.rs,
+  # the `fake` feature of merlit-semantic). The model tests are #[ignore]d.
+  MERLIT_SEMANTIC_FAKE: "1"
+  # No OS keyring (no macOS Keychain prompt): a debug `merlit` reads and writes this JSON file
+  # instead (crates/cli/src/apikeys.rs).
+  MERLIT_TEST_KEYRING: ${{ github.workspace }}/.scratch/ci/test-keyring.json
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: dashboard/web/package-lock.json
+      # The Dashboard embeds dashboard/web/dist: build it before cargo.
+      - name: Web front end
+        working-directory: dashboard/web
+        shell: bash
+        run: npm ci && npm run build && npm test
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Rust tests
+        # Temp folders on the checkout's drive (Windows: D:\a\_temp, not C:): the tests' Data roots
+        # live there and the state dir (.cargo/config.toml) is in the checkout, and a folder moves
+        # between them by rename, which cannot cross drives.
+        env:
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+        run: cargo test --workspace --locked --no-fail-fast
