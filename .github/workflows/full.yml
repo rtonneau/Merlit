@@ -7,8 +7,6 @@ on:
   workflow_dispatch:
   push:
     tags: ["v*"]
-    # Temporary: lets the session branch run this workflow before it is on main. Remove before merge.
-    branches: [feat/installer-cargo-dist]
 
 concurrency:
   group: full-${{ github.ref }}
