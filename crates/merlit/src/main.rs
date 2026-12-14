@@ -12,7 +12,7 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 use merlit_cli::apikeys::{self, Keys};
-use merlit_cli::{authors, build, check, crossref, data, dataroot, dedup, digitise, figures, ingest, issue, mcp, net, ocr, openalex, page, records, review, semantic, settings};
+use merlit_cli::{authors, build, check, crossref, data, dataroot, dedup, digitise, doctor, figures, ingest, issue, mcp, net, ocr, openalex, page, records, review, semantic, settings};
 
 #[derive(Parser)]
 #[command(name = "merlit", version = merlit_cli::VERSION, about = "The Merlit knowledge-base tool")]
@@ -34,6 +34,8 @@ enum Command {
         #[command(subcommand)]
         action: Option<SettingsCommand>,
     },
+    /// Check this machine's setup (Data root, state dir, claude CLI, API keys): one line per check, with the fix for each that is not ok
+    Doctor,
     /// Make a Data root, refresh the template files (AGENTS.md, skills, READMEs) of one, or migrate an old checkout into one
     Data {
         #[command(subcommand)]
@@ -1124,6 +1126,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         | Command::Ingest { .. }
         | Command::Tasks { .. }
         | Command::Mcp
+        | Command::Doctor
         | Command::Dashboard(_) => {
             unreachable!("handled in main")
         }
@@ -1190,6 +1193,7 @@ fn main() -> ExitCode {
             mcp::serve(repo);
             Some(Ok(0))
         }
+        Command::Doctor => Some(Ok(doctor::run(cli.data.as_deref(), &Keys::system(), &mut std::io::stdout().lock()))),
         Command::Dashboard(a) => {
             merlit_dashboard::run(cli.data.clone(), a);
             Some(Ok(0))
