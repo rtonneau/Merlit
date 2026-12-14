@@ -99,6 +99,10 @@ impl Fixture {
         let dir = std::env::temp_dir().join(format!("merlit-migrate-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        // The temp dir may be named in another form than its resolved one (macOS: /var is a link to
+        // /private/var; a CI runner's TEMP: the 8.3 name RUNNER~1). A target that does not exist yet
+        // is compared in the form given, so the tests start from the resolved path.
+        let dir = merlit_cli::check::resolved_root(&dir);
         Fixture(dir)
     }
 

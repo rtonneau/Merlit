@@ -47,4 +47,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Rust tests
-        run: cargo test --workspace --locked
+        # Temp folders on the checkout's drive (Windows: D:\a\_temp, not C:): the tests' Data roots
+        # live there and the state dir (.cargo/config.toml) is in the checkout, and a folder moves
+        # between them by rename, which cannot cross drives.
+        env:
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+        run: cargo test --workspace --locked --no-fail-fast
