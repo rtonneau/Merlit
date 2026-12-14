@@ -184,10 +184,34 @@
         "ticket": "05-cargo-dist-release",
         "commit": "e16be3d"
       }
+    },
+    {
+      "at": "2026-12-14T15:17:06.665Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/06-self-update.md",
+        "03-implement/06-self-update/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "06-self-update"
+      }
+    },
+    {
+      "at": "2026-12-14T15:23:57.420Z",
+      "event": "ticket_done",
+      "phase": "finish-pending",
+      "files": [
+        "03-implement/06-self-update/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "06-self-update",
+        "commit": "c583769"
+      }
     }
   ],
   "start_commit": "54b14ca72525fd7e51dffb134c22699b4419a446",
-  "current_phase": "ship",
+  "current_phase": "finish-pending",
   "git": {
     "branch": "feat/installer-cargo-dist",
     "base_branch": "docs/graphrag-zero-study",
