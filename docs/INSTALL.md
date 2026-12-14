@@ -110,8 +110,12 @@ merlit dashboard    # http://127.0.0.1:7878
 merlit self-update
 ```
 
-It replaces `merlit` with the newest release. Running the one-line installer again does the same. After
-an update, `merlit data update` rewrites the template files of your Data root.
+It replaces `merlit` with the newest release; `merlit self-update --check` only says whether there is one.
+This works for a copy put in place by the PowerShell or shell installer (they leave an install receipt).
+With the MSI or a `cargo install` build there is no receipt: the command prints how to update and exits
+0. Then rerun the installer, or install the new MSI, from the
+[Releases page](https://github.com/rtonneau/Merlit/releases). After an update, `merlit data update`
+rewrites the template files of your Data root.
 
 ## Uninstall
 

@@ -10,6 +10,8 @@ use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+mod self_update;
+
 use clap::{Args, Parser, Subcommand};
 use merlit_cli::apikeys::{self, Keys};
 use merlit_cli::{authors, build, check, crossref, data, dataroot, dedup, digitise, doctor, figures, ingest, issue, mcp, net, ocr, openalex, page, records, review, semantic, settings};
@@ -36,6 +38,12 @@ enum Command {
     },
     /// Check this machine's setup (Data root, state dir, claude CLI, API keys): one line per check, with the fix for each that is not ok
     Doctor,
+    /// Replace this `merlit` with the newest GitHub Release (script-installed copies only; else says how to update)
+    SelfUpdate {
+        /// Only report whether a newer version exists
+        #[arg(long)]
+        check: bool,
+    },
     /// Make a Data root, refresh the template files (AGENTS.md, skills, READMEs) of one, or migrate an old checkout into one
     Data {
         #[command(subcommand)]
@@ -1127,6 +1135,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         | Command::Tasks { .. }
         | Command::Mcp
         | Command::Doctor
+        | Command::SelfUpdate { .. }
         | Command::Dashboard(_) => {
             unreachable!("handled in main")
         }
@@ -1194,6 +1203,7 @@ fn main() -> ExitCode {
             Some(Ok(0))
         }
         Command::Doctor => Some(Ok(doctor::run(cli.data.as_deref(), &Keys::system(), &mut std::io::stdout().lock()))),
+        Command::SelfUpdate { check } => Some(Ok(self_update::run(*check, &mut std::io::stdout().lock()))),
         Command::Dashboard(a) => {
             merlit_dashboard::run(cli.data.clone(), a);
             Some(Ok(0))

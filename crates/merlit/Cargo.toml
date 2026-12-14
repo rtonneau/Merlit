@@ -30,6 +30,7 @@ merlit-cli = { path = "../cli" }
 merlit-dashboard = { path = "../../dashboard" }
 clap = { version = "4", features = ["derive"] }
 rpassword = "7"
+axoupdater = { version = "0.10", default-features = false, features = ["github_releases", "blocking"] }
 
 [dev-dependencies]
 serde_json = "1"
