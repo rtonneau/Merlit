@@ -2,7 +2,7 @@
   import { applyTheme } from '../theme.js';
   import { errorText } from '../shared/errors.js';
   import type { SettingsView, Viewer } from '../generated/api.js';
-  import type { Check, ViewControls, Views } from '../screen/index.js';
+  import type { Check, SettingsControls, Views } from '../screen/index.js';
   // This desktop's machine settings, env/<MACHINE>/settings.toml (ADR 0002).
   // views: the registry of the agent's screen commands (src/screen; desktop only).
   interface Props {
@@ -282,9 +282,14 @@
     );
   }
 
-  const controls: ViewControls & { state(): Record<string, never> } = {
+  const controls: SettingsControls & { state(): Record<string, never> } = {
     ready: () => firstLoad as Promise<void>,
     state: () => ({}),
+    // The menu saved the theme: the form and what counts as saved follow, nothing else typed is touched.
+    themed(theme) {
+      form.theme = theme;
+      if (filled) filled = JSON.stringify({ ...(JSON.parse(filled) as Form), theme });
+    },
     unsaved: () => (typedAndNotSaved() ? 'the Settings view has unsaved input' : null),
     // Loads the settings again, unless something typed here is not saved.
     async refresh(check: Check) {

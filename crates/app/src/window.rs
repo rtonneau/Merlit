@@ -8,6 +8,7 @@ use std::sync::mpsc;
 use crate::close;
 use crate::geometry::{self, Placement, Rect, Saved, Screen};
 use crate::links::{self, Decision};
+use crate::menu::{self, Handler, PageState};
 use crate::start::fail;
 
 use merlit_cli::dataroot::state_path;
@@ -45,9 +46,12 @@ pub enum Message {
     Checked(Option<String>),
     /// The user answered that question: true to close.
     Answered(bool),
-    /// Cmd+Q or Quit of the macOS menu: it takes the way of the close button.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    /// Exit or Quit of the menu: it takes the way of the close button.
     Quit,
+    /// A menu item was chosen: its id.
+    Command(String),
+    /// The page says what the menu shows.
+    State(PageState),
 }
 
 pub fn event_loop() -> EventLoop<Message> {
@@ -91,6 +95,8 @@ pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime:
     // Where the page's answer to the close in progress goes.
     let asked: Rc<RefCell<Option<mpsc::Sender<Option<String>>>>> = Rc::default();
     let answers = asked.clone();
+    let proxy = event_loop.create_proxy();
+    let state_to = proxy.clone();
     let webview = WebViewBuilder::new_with_web_context(&mut context)
         .with_url(&url)
         // A link to another site, and a new window (`target="_blank"`), open in the browser: the
@@ -110,9 +116,13 @@ pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime:
             NewWindowResponse::Deny
         })
         .with_ipc_handler(move |message| {
-            let Some(unsaved) = close::page_answer(&message.uri().to_string(), &own, message.body()) else { return };
-            if let Some(to) = answers.borrow().as_ref() {
-                let _ = to.send(unsaved);
+            let from = message.uri().to_string();
+            if let Some(unsaved) = close::page_answer(&from, &own, message.body()) {
+                if let Some(to) = answers.borrow().as_ref() {
+                    let _ = to.send(unsaved);
+                }
+            } else if let Some(state) = menu::page_state(&from, &own, message.body()) {
+                let _ = state_to.send_event(Message::State(state));
             }
         })
         .build(&window)
@@ -127,10 +137,8 @@ pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime:
     let mut changed = false;
     // From the close button until the window closes or the user cancels: another click changes nothing.
     let mut closing = false;
-    let proxy = event_loop.create_proxy();
     // Kept until the loop ends: a dropped menu is gone from the menu bar.
-    #[cfg(target_os = "macos")]
-    let _menu = menu::install(proxy.clone()).map_err(|e| fail(format!("cannot make the menu: {e}")))?;
+    let mut bar = menu::install(proxy.clone(), &window).map_err(|e| fail(format!("cannot make the menu: {e}")))?;
     event_loop.run_return(|event, _, flow| {
         *flow = ControlFlow::Wait;
         match event {
@@ -145,6 +153,23 @@ pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime:
                             normal = Some(Rect { x: pos.x, y: pos.y, w: size.width, h: size.height });
                         }
                     }
+                }
+            }
+            Event::UserEvent(Message::State(state)) => bar.show(state),
+            // A command while a close is asked is dropped.
+            Event::UserEvent(Message::Command(id)) if !closing => {
+                // an item that took its own mark (Theme): put it back as the page says, whatever the command does
+                bar.sync();
+                match menu::command(&id).map(|c| c.handler) {
+                    // an error is no answer; the id is one of the table's
+                    Some(Handler::Page) => {
+                        let _ = webview.evaluate_script(&format!("window.merlitCommand?.({id:?})"));
+                    }
+                    Some(Handler::Window) if id == menu::EXIT => {
+                        let _ = proxy.send_event(Message::Quit);
+                    }
+                    Some(Handler::Window) => menu::open_folder(root),
+                    None => {}
                 }
             }
             Event::UserEvent(Message::Forward) => {
@@ -188,49 +213,4 @@ fn focus_question(window: &tao::window::Window) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetLastActivePopup, SetForegroundWindow};
     // SAFETY: plain calls on this thread's own window; without a question it is the window itself.
     unsafe { SetForegroundWindow(GetLastActivePopup(window.hwnd() as _)) };
-}
-
-/// The standard macOS menu. A WKWebView has no Cmd+C, V, X, A or Z without one, and Cmd+Q does
-/// nothing. Quit is not the system's: it asks the loop to close, as the close button does, so the
-/// question about running work and unsaved input is not skipped.
-#[cfg(target_os = "macos")]
-mod menu {
-    use std::sync::Mutex;
-
-    use muda::accelerator::{Accelerator, Code, Modifiers};
-    use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
-    use tao::event_loop::EventLoopProxy;
-
-    use super::Message;
-
-    pub fn install(proxy: EventLoopProxy<Message>) -> muda::Result<Menu> {
-        let quit = MenuItem::new("Quit Merlit", true, Some(Accelerator::new(Modifiers::META, Code::KeyQ)));
-        let quit_id = quit.id().clone();
-        let app = Submenu::with_items("Merlit", true, &[&quit])?;
-        let edit = Submenu::with_items(
-            "Edit",
-            true,
-            &[
-                &PredefinedMenuItem::undo(None),
-                &PredefinedMenuItem::redo(None),
-                &PredefinedMenuItem::separator(),
-                &PredefinedMenuItem::cut(None),
-                &PredefinedMenuItem::copy(None),
-                &PredefinedMenuItem::paste(None),
-                &PredefinedMenuItem::select_all(None),
-            ],
-        )?;
-        let menu = Menu::with_items(&[&app, &edit])?;
-        // the handler must be Sync, whatever the proxy is
-        let proxy = Mutex::new(proxy);
-        MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
-            if event.id == quit_id {
-                if let Ok(proxy) = proxy.lock() {
-                    let _ = proxy.send_event(Message::Quit);
-                }
-            }
-        }));
-        menu.init_for_nsapp();
-        Ok(menu)
-    }
 }

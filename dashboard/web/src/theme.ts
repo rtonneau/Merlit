@@ -11,6 +11,8 @@ function render(): void {
 
 query.addEventListener('change', render);
 
+const watchers = new Set<(theme: string) => void>();
+
 export function applyTheme(theme: string | null | undefined): void {
   mode = theme === 'light' || theme === 'dark' ? theme : 'system';
   try {
@@ -19,4 +21,12 @@ export function applyTheme(theme: string | null | undefined): void {
     // Storage can be blocked (private mode, quota): the theme still applies for this page.
   }
   render();
+  for (const fn of watchers) fn(mode);
+}
+
+/** Calls `fn` with the theme now and at every `applyTheme`. Returns the function that stops it. */
+export function watchTheme(fn: (theme: string) => void): () => void {
+  watchers.add(fn);
+  fn(mode);
+  return () => watchers.delete(fn);
 }

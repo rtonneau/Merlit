@@ -13,7 +13,7 @@
     Task,
     TaskListing,
   } from '../generated/api.js';
-  import type { Check, ViewControls, Views } from '../screen/index.js';
+  import type { Check, TasksControls, Views } from '../screen/index.js';
 
   // views: the registry of the agent's screen commands (src/screen; desktop only).
   interface Props {
@@ -211,9 +211,11 @@
   }
 
   let firstLoad: Promise<void> | undefined;
-  const controls: ViewControls & { state(): Record<string, never> } = {
+  const controls: TasksControls & { state(): Record<string, never> } = {
     ready: () => firstLoad as Promise<void>,
     state: () => ({}),
+    // The button's own function; it does nothing while one runs, as the button is then disabled.
+    makeFromIssues: () => (making ? Promise.resolve() : makeFromIssues()),
     // The Selection is saved at every tick; nothing here waits to be saved.
     async refresh(check: Check) {
       check();

@@ -10,9 +10,11 @@
   import { Maintenance } from './maintenance/index.js';
   import { loadTagInfo } from './tagInfo.svelte.js';
   import { loadAuthorInfo } from './authorInfo.svelte.js';
-  import { applyTheme } from './theme.js';
+  import { applyTheme, watchTheme } from './theme.js';
   import { oneUse } from './oneUse.js';
-  import { answerClose } from './appWindow.js';
+  import { errorText } from './shared/errors.js';
+  import { answerClose, receiveCommands, sendState } from './appWindow.js';
+  import { createMenuCommands, saveTheme } from './menuCommands.js';
   import { ConfirmDialog, LinkBadge, type FilterRequest, type LibraryFilter, type OpenRequest } from './shared/index.js';
   import type { ConfirmRequest } from './confirm/index.js';
   import { INITIAL, startLink, type Link, type LinkChange, type LinkState } from './link/index.js';
@@ -82,6 +84,42 @@
 
   // The App window (`merlit app`) asks before it closes; nothing in a browser.
   $effect(() => answerClose(() => screen.unsaved() ?? confirmDialog?.unsaved() ?? null));
+
+  // The App window's menu: its commands, and what it shows of the page (the theme in force, the link).
+  let theme = $state('system');
+  $effect(() => watchTheme((t) => (theme = t)));
+  $effect(() => { sendState({ theme, paused: linkState.paused }); });
+
+  // The question of a command that would lose input: { reason, answer }. A newer one declines the older.
+  let leaving = $state<{ reason: string; answer(go: boolean): void } | null>(null);
+  const menu = createMenuCommands({
+    views,
+    view: () => current,
+    go,
+    show,
+    flush: tick,
+    unsaved: () => screen.unsaved(),
+    unsavedAll: () => screen.unsaved() ?? confirmDialog?.unsaved() ?? null,
+    ask: (reason) =>
+      new Promise<boolean>((resolve) => {
+        leaving?.answer(false);
+        leaving = { reason, answer: (go) => { leaving = null; resolve(go); } };
+      }),
+    reload: () => { location.reload(); },
+    async setTheme(t) {
+      await saveTheme(t);
+      applyTheme(t);
+      views.get('settings')?.themed(t);
+    },
+    toggleLink: () => (linkState.paused ? (link as Link).resume() : (link as Link).pause()),
+  });
+  let menuFailure = $state(''); // why the last menu command failed
+  $effect(() =>
+    receiveCommands((id) => {
+      menuFailure = '';
+      menu(id).catch((e: unknown) => { menuFailure = errorText(e); });
+    }),
+  );
 
   // The agent changed the base: say what, and load again what is on screen of it.
   async function agentChanged(writes: LinkChange[], missed: boolean) {
@@ -265,6 +303,12 @@
         </svg>
       </button>
     </div>
+    {#if menuFailure}
+      <div role="alert" class="mx-auto flex max-w-[110rem] items-start gap-3 px-6 pb-3 text-sm">
+        <p class="err min-w-0 flex-1 break-words">The menu command failed: {menuFailure}</p>
+        <button class="text-slate-500 hover:text-slate-800 dark:hover:text-slate-200" aria-label="Dismiss the message" onclick={() => (menuFailure = '')}>✕</button>
+      </div>
+    {/if}
     {#if notes.length || outdated}
       <div role="status" class="mx-auto flex max-w-[110rem] items-start gap-3 px-6 pb-3 text-sm">
         <div class="min-w-0 flex-1">
@@ -303,6 +347,21 @@
       <Settings {views} />
     {/if}
   </main>
+
+  {#if leaving}
+    <!-- showModal: the keyboard stays in the question, and Escape cancels it -->
+    <dialog
+      class="card m-auto max-w-md p-5 backdrop:bg-black/40"
+      aria-label="Unsaved input"
+      {@attach (box: HTMLDialogElement) => { box.showModal(); }}
+      oncancel={() => { leaving?.answer(false); }}>
+      <p class="font-medium">What you typed will be lost: {leaving.reason}.</p>
+      <div class="mt-3 flex gap-2">
+        <button class="btn" onclick={() => { leaving?.answer(false); }}>Cancel</button>
+        <button class="btn btn-primary" onclick={() => { leaving?.answer(true); }}>Discard it</button>
+      </div>
+    </dialog>
+  {/if}
 
   {#if confirmRequest}
     {#key confirmRequest.id}

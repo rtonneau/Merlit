@@ -7,7 +7,7 @@
   import { errorText } from '../shared/errors.js';
   import type { AuthorInfo, AuthorList, AuthorsWritten, FieldProblems, MergePreview, MergeRefused } from '../generated/api.js';
   import type { LibraryFilter } from '../shared/types.js';
-  import type { Check, ViewControls, Views } from '../screen/index.js';
+  import type { Check, AuthorsControls, Views } from '../screen/index.js';
 
   // views: the registry of the agent's screen commands (src/screen; desktop only).
   interface Props {
@@ -292,9 +292,11 @@
     }
   }
 
-  const controls: ViewControls & { state(): Record<string, never> } = {
+  const controls: AuthorsControls & { state(): Record<string, never> } = {
     ready: () => firstLoad as Promise<void>,
     state: () => ({}),
+    // The Fetch all button; it does nothing while it is disabled.
+    fetchAll: () => (busy || fetching !== null ? Promise.resolve() : fetchProposals(null)),
     unsaved() {
       if (current && dirty) return `the author panel of ${current.name} has unsaved changes`;
       // A fetch and its proposals count only while there is a place on screen for them.

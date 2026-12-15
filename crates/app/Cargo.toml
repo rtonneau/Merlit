@@ -23,10 +23,8 @@ wry = { version = "0.58", default-features = false, features = ["os-webview"] }
 tao = { version = "0.38", default-features = false, features = ["rwh_06"] }
 # The question of a close, owned by the window (the same features as merlit-cli's).
 rfd = { version = "0.18", default-features = false }
-
-# The standard macOS menu of the window (Cmd+C, V, X, A, Z and Cmd+Q do nothing in a WKWebView without one).
-# With no default features: those are the GTK menus of Linux.
-[target.'cfg(target_os = "macos")'.dependencies]
+# The menu bar of the window. On macOS it also gives Cmd+C, V, X, A, Z, which do nothing in a
+# WKWebView without it. With no default features: those are the GTK menus of Linux.
 muda = { version = "0.21", default-features = false }
 
 # A second start lets the open window take the foreground (AllowSetForegroundWindow), with the

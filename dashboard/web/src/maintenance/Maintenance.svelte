@@ -4,7 +4,7 @@
   // An error of the check that names a paper opens it in the Library (`onopen`).
   import { errorText } from '../shared/errors.js';
   import type { MaintenanceState } from '../generated/api.js';
-  import type { Check, ViewControls, Views } from '../screen/index.js';
+  import type { Check, MaintenanceControls, Views } from '../screen/index.js';
   import { failureText } from '../semantic/semantic.js';
   import { COMMANDS, INFO, POLL_MS, groupErrors, running, startUrl, statusLine, summary, type CommandName } from './maintenance.js';
 
@@ -59,9 +59,15 @@
     return () => { clearInterval(timer); };
   });
 
-  const controls: ViewControls & { state(): Record<string, never> } = {
+  const controls: MaintenanceControls & { state(): Record<string, never> } = {
     ready: () => firstLoad,
     state: () => ({}),
+    // The Run button: it is disabled while a command runs, so the menu is told why instead.
+    run(c) {
+      const other = running(snap);
+      if (other) refused = `The ${INFO[other].title.toLowerCase()} command is running: wait for it to end.`;
+      else if (!starting) run(c);
+    },
     async refresh(check: Check) {
       check();
       await load();

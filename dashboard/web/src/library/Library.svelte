@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import Paper from '../paper/Paper.svelte';
   import Ingest from '../ingest/Ingest.svelte';
   import { tagTitle } from '../tagInfo.svelte.js';
@@ -15,6 +16,7 @@
   let author = $state('');
   let year = $state('');
   let q = $state('');
+  let searchBox = $state<HTMLInputElement>();
   let open = $state<{ folder: string; page: number; si: boolean; tab?: string } | null>(null); // the paper view
   // home, add: bumped by the top-nav Library and Add papers buttons. filterRequest: { tag } or
   // { author } plus a counter n, from the Authors view.
@@ -207,6 +209,11 @@
     openPaper(to) {
       open = to;
     },
+    async focusSearch() {
+      open = null;
+      await tick();
+      searchBox?.focus();
+    },
     // `ingest: false`: without the Add papers panel (after an agent's change, which adds no PDF).
     async refresh(check: Check, { ingest = true } = {}) {
       const d = await fetchPapers();
@@ -244,6 +251,7 @@
       <svg class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-slate-400 dark:text-slate-500" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M9 3.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11ZM2 9a7 7 0 1 1 12.45 4.39l3.08 3.08a.75.75 0 1 1-1.06 1.06l-3.08-3.08A7 7 0 0 1 2 9Z" clip-rule="evenodd" /></svg>
       <input
         type="search"
+        bind:this={searchBox}
         class="w-full pl-8"
         placeholder="Filter by key, title, tag or author — press Enter to search the full text"
         bind:value={q}

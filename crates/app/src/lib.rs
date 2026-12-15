@@ -14,6 +14,8 @@ mod geometry;
 mod instance;
 mod links;
 #[cfg(any(windows, target_os = "macos"))]
+mod menu;
+#[cfg(any(windows, target_os = "macos"))]
 mod start;
 #[cfg(any(windows, target_os = "macos"))]
 mod window;
