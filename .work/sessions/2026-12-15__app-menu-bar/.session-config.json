@@ -139,6 +139,30 @@
         "ticket": "03-native-menu-bar",
         "commit": "0ef8f28"
       }
+    },
+    {
+      "at": "2026-12-15T21:39:55.038Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/04-shortcuts-zoom-full-screen.md",
+        "03-implement/04-shortcuts-zoom-full-screen/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "04-shortcuts-zoom-full-screen"
+      }
+    },
+    {
+      "at": "2026-12-15T21:53:56.596Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/04-shortcuts-zoom-full-screen/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "04-shortcuts-zoom-full-screen",
+        "commit": "8b6b777"
+      }
     }
   ],
   "start_commit": "f500addcfc13d25b2afda7036d88f01115086970",
