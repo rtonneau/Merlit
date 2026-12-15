@@ -90,6 +90,30 @@
         "ticket": "01-window-without-console",
         "commit": "f144c8a"
       }
+    },
+    {
+      "at": "2026-12-15T16:49:59.092Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/02-window-behaviour.md",
+        "03-implement/02-window-behaviour/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "02-window-behaviour"
+      }
+    },
+    {
+      "at": "2026-12-15T17:01:33.460Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/02-window-behaviour/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "02-window-behaviour",
+        "commit": "04a9409"
+      }
     }
   ],
   "start_commit": "ad7267db7a11e943ebfb57486d1bc96456c578f8",
