@@ -1011,6 +1011,8 @@ fn generated_rebuild_is_stable_and_checks() {
     assert!(base.messages().is_empty(), "{:?}", base.messages());
 }
 
+// scenario: generated-files/Hand edit is reported
+// scenario: generated-files/Missing file is reported
 #[test]
 fn generated_file_stale_or_missing() {
     for name in ["INDEX.md", "library.bib"] {
@@ -1024,6 +1026,7 @@ fn generated_file_stale_or_missing() {
     }
 }
 
+// scenario: generated-files/Card changed without a rebuild is reported
 #[test]
 fn generated_card_changed_without_rebuild() {
     let base = Base::new("generated-card");
@@ -1202,6 +1205,7 @@ fn db_check_needs_nothing_without_records_or_files() {
     assert_eq!(db_errors(&base), Vec::<String>::new());
 }
 
+// scenario: generated-files/Missing records database is reported
 #[test]
 fn db_check_fails_when_the_files_are_missing() {
     let base = Base::new("db-missing");
@@ -1220,6 +1224,7 @@ fn db_check_fails_when_records_sql_differs() {
     assert!(errors.len() == 1 && errors[0].contains("records.sql: differs from a fresh dump"), "{errors:?}");
 }
 
+// scenario: generated-files/Stale records database is reported
 #[test]
 fn db_check_fails_when_a_record_changed_after_the_build() {
     let base = fresh("record-changed");

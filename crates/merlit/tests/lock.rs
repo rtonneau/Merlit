@@ -20,6 +20,7 @@ fn write_holder(root: &std::path::Path, machine: &str) {
     std::fs::write(lock::path(root), toml::to_string(&h).unwrap()).unwrap();
 }
 
+// scenario: data-root/Lock names its holder and is released
 #[test]
 fn take_writes_the_holder_and_drop_releases() {
     let root = temp_root("take");
@@ -31,6 +32,7 @@ fn take_writes_the_holder_and_drop_releases() {
     assert!(!lock::path(&root).exists());
 }
 
+// scenario: data-root/Second start is refused
 #[test]
 fn a_second_start_refuses_and_names_the_holder() {
     let root = temp_root("refuse");
@@ -43,6 +45,8 @@ fn a_second_start_refuses_and_names_the_holder() {
     assert!(lock::path(&root).exists());
 }
 
+// scenario: data-root/Stale lock of this machine is reclaimed
+// scenario: data-root/Lock of another machine is kept
 #[test]
 fn a_stale_lock_of_this_machine_is_reclaimed_with_a_warning_but_not_another_machines() {
     let root = temp_root("stale");
@@ -91,6 +95,7 @@ fn tasks_unlock_force_removes_the_lock_from_the_command_line() {
     assert!(out.contains("OTHER-DESKTOP") && !lock::path(&root).exists());
 }
 
+// scenario: data-root/Batch refuses while locked
 #[test]
 fn a_batch_refuses_while_the_lock_is_held() {
     let root = temp_root("batch");

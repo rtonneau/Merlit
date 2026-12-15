@@ -158,6 +158,7 @@ fn names(dir: &Path) -> Vec<String> {
 }
 
 // test_dedup.py: test_guard_stops_after_three_pages
+// scenario: paper-conversion/Duplicate stops after three pages
 #[test]
 fn the_guard_stops_after_three_pages() {
     let tmp = base("stops");
@@ -175,6 +176,8 @@ fn the_guard_stops_after_three_pages() {
 }
 
 // test_dedup.py: test_guard_converts_the_rest_without_paying_a_page_twice
+// scenario: paper-conversion/New paper pays each page once
+// scenario: paper-conversion/Original PDF is kept
 #[test]
 fn the_guard_converts_the_rest_without_paying_a_page_twice() {
     let tmp = base("rest");
@@ -195,6 +198,7 @@ fn the_guard_converts_the_rest_without_paying_a_page_twice() {
 }
 
 // test_dedup.py: test_guard_short_paper_needs_one_request
+// scenario: paper-conversion/Short paper needs one request
 #[test]
 fn a_short_paper_needs_one_request() {
     let tmp = base("short");
@@ -204,6 +208,7 @@ fn a_short_paper_needs_one_request() {
 }
 
 // test_dedup.py: test_allow_duplicate_converts_in_one_request
+// scenario: paper-conversion/Allowed duplicate converts in one request
 #[test]
 fn allow_duplicate_converts_in_one_request() {
     let tmp = base("allow");
@@ -213,6 +218,7 @@ fn allow_duplicate_converts_in_one_request() {
 }
 
 // test_dedup.py: test_guard_off_when_the_user_picks_pages
+// scenario: paper-conversion/Chosen pages switch the check off
 #[test]
 fn the_guard_is_off_when_the_user_picks_pages() {
     let tmp = base("pages");
@@ -221,6 +227,7 @@ fn the_guard_is_off_when_the_user_picks_pages() {
 }
 
 // test_dedup.py: test_guard_unknown_page_count_warns_and_converts
+// scenario: paper-conversion/Unknown page count only warns
 #[test]
 fn an_unknown_page_count_warns_and_converts() {
     let tmp = base("unknown");
@@ -230,6 +237,8 @@ fn an_unknown_page_count_warns_and_converts() {
     assert!(text.contains("Duplicate check before the full OCR skipped: unreadable PDF (Invalid)."), "{text}");
 }
 
+// scenario: paper-conversion/Second run does nothing
+// scenario: paper-conversion/Dry run writes nothing
 #[test]
 fn a_second_run_does_nothing_and_dry_run_writes_nothing() {
     let tmp = base("again");
@@ -258,6 +267,7 @@ fn a_second_run_does_nothing_and_dry_run_writes_nothing() {
     assert_eq!(calls.borrow().uploads, 0);
 }
 
+// scenario: paper-conversion/Failure after the OCR names the rebuild command
 #[test]
 fn a_failure_after_the_ocr_names_the_from_json_command() {
     let tmp = base("recover");

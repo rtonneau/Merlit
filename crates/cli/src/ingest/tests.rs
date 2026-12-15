@@ -49,6 +49,7 @@ fn states(status: &Path) -> Vec<String> {
 }
 
 // test_new_status_lists_papers_and_supplements
+// scenario: ingest-runs/Papers and supplements are queued
 #[test]
 fn a_new_status_lists_papers_and_supplements() {
     let tmp = repo("new");
@@ -75,6 +76,7 @@ fn a_new_status_lists_papers_and_supplements() {
 }
 
 // test_new_status_refuses_other_files
+// scenario: ingest-runs/Other files are refused
 #[test]
 fn a_new_status_refuses_other_files() {
     let tmp = repo("refuse");
@@ -86,6 +88,8 @@ fn a_new_status_refuses_other_files() {
 }
 
 // test_run_records_done_duplicate_and_failed
+// scenario: ingest-runs/Each PDF ends done, duplicate or failed
+// scenario: ingest-runs/Final steps run once
 #[test]
 fn a_run_records_done_duplicate_and_failed() {
     let tmp = repo("run");
@@ -128,6 +132,8 @@ fn a_run_records_done_duplicate_and_failed() {
 }
 
 // test_run_without_a_done_entry_skips_the_final_steps
+// scenario: ingest-runs/Nothing ingested skips the final steps
+// scenario: ingest-runs/Agent without a card is failed
 #[test]
 fn a_run_without_a_done_entry_skips_the_final_steps() {
     let tmp = repo("nodone");
@@ -140,6 +146,8 @@ fn a_run_without_a_done_entry_skips_the_final_steps() {
 }
 
 // test_a_live_lock_refuses_and_a_stale_one_is_taken
+// scenario: ingest-runs/Live run refuses a second
+// scenario: ingest-runs/Stale lock is taken over
 #[test]
 fn a_live_lock_refuses_and_a_stale_one_is_taken() {
     let tmp = repo("lock");
@@ -175,6 +183,7 @@ fn mark_rejects_a_bad_index_and_state() {
 }
 
 // test_agent_command_is_scoped
+// scenario: ingest-runs/Agent command is scoped
 #[test]
 fn the_agent_command_is_scoped() {
     let tmp = repo("agent");
@@ -217,6 +226,7 @@ fn the_skill_runs_its_commands_as_the_rules_allow() {
 }
 
 // test_duplicate_moves_out
+// scenario: ingest-runs/Duplicate folder moves out
 #[test]
 fn duplicate_moves_out() {
     let tmp = repo("store");
@@ -228,6 +238,7 @@ fn duplicate_moves_out() {
     assert_eq!(duplicate(tmp.path(), "2024_New_a").unwrap_err(), "no paper folder 2024_New_a");
 }
 
+// scenario: ingest-runs/Path-like names are refused
 #[test]
 fn duplicate_takes_only_a_plain_folder_name() {
     for good in ["2024_New_a", "a.b", "x y"] {
@@ -309,6 +320,9 @@ fn add_card(papers: &Path, folder: &str, key: &str, title: &str) {
 }
 
 // test_dedup.py: test_scan_flags_duplicates_against_base_and_each_other
+// scenario: ingest-runs/Duplicate of a card is flagged
+// scenario: ingest-runs/Identical loose PDFs are flagged
+// scenario: ingest-runs/Copy of a stored PDF is flagged
 #[test]
 fn the_scan_flags_duplicates_against_the_base_and_each_other() {
     let tmp = Scratch::new("scandup");
@@ -337,6 +351,7 @@ fn the_scan_flags_duplicates_against_the_base_and_each_other() {
 }
 
 // test_dedup.py: test_scan_says_when_a_check_could_not_run
+// scenario: ingest-runs/Unchecked PDF is reported
 #[test]
 fn the_scan_says_when_a_check_could_not_run() {
     let tmp = Scratch::new("scanno");
@@ -350,6 +365,7 @@ fn the_scan_says_when_a_check_could_not_run() {
 }
 
 // test_ingest.py: test_scan_lists_loose_pdfs_in_papers, test_scan_backfill_lists_folders_without_card
+// scenario: ingest-runs/Loose PDFs and backfill folders are listed
 #[test]
 fn the_scan_lists_loose_pdfs_and_folders_to_backfill() {
     let tmp = Scratch::new("loose");
@@ -370,6 +386,7 @@ fn the_scan_lists_loose_pdfs_and_folders_to_backfill() {
 }
 
 // test_ingest.py: test_scan_lists_si_separately
+// scenario: ingest-runs/Supplements are listed apart
 #[test]
 fn the_scan_lists_supplements_separately() {
     let tmp = Scratch::new("si");

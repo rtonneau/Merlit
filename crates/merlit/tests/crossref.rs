@@ -542,6 +542,7 @@ fn cli_status_json() {
     );
 }
 
+// scenario: data-root/Each machine reads its own file
 #[test]
 fn cli_machine_names_the_settings_file() {
     let root = tmp("climachine");

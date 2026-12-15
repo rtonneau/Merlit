@@ -225,6 +225,7 @@ fn dry_run_says_what_it_would_copy_and_writes_nothing() {
     assert!(!both.status.success() && fx.store().join("papers").is_dir() && fx.co().join("papers").is_dir());
 }
 
+// scenario: data-root/Copy is verified and sources are kept
 #[test]
 fn migrate_copies_verifies_and_keeps_the_sources_without_the_flag() {
     let fx = Fixture::new("copy");
@@ -424,6 +425,7 @@ fn refuses_an_unfinished_ingest_run() {
     fx.refused(&fx.migrate(&[]), "ingest.lock");
 }
 
+// scenario: data-root/Target with other files is refused
 #[test]
 fn refuses_a_target_that_is_neither_empty_nor_a_data_root() {
     let fx = Fixture::new("target");

@@ -107,6 +107,7 @@ fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().to_path_buf()
 }
 
+// scenario: data-root/New Data root passes the check
 #[test]
 fn init_makes_a_data_root_that_passes_the_check() {
     let sb = Sandbox::new("init");
@@ -130,6 +131,8 @@ fn init_makes_a_data_root_that_passes_the_check() {
     assert!(ok(&check).starts_with("OK: 0 papers"), "{}", stdout(&check));
 }
 
+// scenario: data-root/Folder with other files is refused
+// scenario: data-root/Existing Data root is refused
 #[test]
 fn init_refuses_a_folder_that_is_not_empty_or_already_a_data_root() {
     let sb = Sandbox::new("init-refuse");
@@ -144,6 +147,8 @@ fn init_refuses_a_folder_that_is_not_empty_or_already_a_data_root() {
     assert!(!again.status.success() && String::from_utf8_lossy(&again.stderr).contains("already a Data root"));
 }
 
+// scenario: data-root/Changed or missing template is restored
+// scenario: data-root/Nothing to do writes nothing
 #[test]
 fn update_is_idempotent_and_restores_a_changed_or_missing_template() {
     let sb = Sandbox::new("update");
@@ -161,6 +166,7 @@ fn update_is_idempotent_and_restores_a_changed_or_missing_template() {
     assert!(ok(&sb.run(&["data", "update"])).contains("up to date"), "the second update has nothing left to do");
 }
 
+// scenario: data-root/Papers and lists are left alone
 #[test]
 fn update_leaves_the_files_that_are_not_templates_alone() {
     let sb = Sandbox::new("update-alone");
@@ -180,6 +186,7 @@ fn update_leaves_the_files_that_are_not_templates_alone() {
     assert_eq!(before.keys().collect::<Vec<_>>(), after.keys().collect::<Vec<_>>(), "no file added or removed");
 }
 
+// scenario: data-root/Folder without the marker is refused
 #[test]
 fn update_refuses_a_folder_with_no_marker() {
     let sb = Sandbox::new("update-nomarker");

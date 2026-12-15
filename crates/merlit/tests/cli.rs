@@ -83,6 +83,10 @@ fn settings_with_a_broken_file_fails_with_its_path() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+// scenario: data-root/Flag comes first
+// scenario: data-root/Variable comes before the config
+// scenario: data-root/Config is the last resort
+// scenario: data-root/Nothing names a Data root
 #[test]
 fn the_data_root_comes_from_the_flag_else_the_env_var_else_the_user_config() {
     let (cfg, state) = (tmp("order-cfg"), tmp("order-state"));

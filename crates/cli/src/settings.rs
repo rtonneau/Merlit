@@ -175,6 +175,7 @@ mod tests {
         d
     }
 
+    // scenario: data-root/Missing file means defaults
     #[test]
     fn missing_file_is_empty_and_save_round_trips() {
         let root = tmp("roundtrip");
@@ -205,6 +206,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: data-root/Unreadable file is an error
     #[test]
     fn bad_toml_is_an_error() {
         let root = tmp("bad");
