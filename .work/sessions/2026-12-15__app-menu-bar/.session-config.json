@@ -57,6 +57,52 @@
       "detail": {
         "tickets": 7
       }
+    },
+    {
+      "at": "2026-12-15T21:05:09.411Z",
+      "event": "auto_started",
+      "phase": "ship",
+      "detail": {
+        "target": "finish",
+        "steps": "ship → finish",
+        "shipMode": "delegate"
+      }
+    },
+    {
+      "at": "2026-12-15T21:05:09.820Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/01-maintenance-server.md",
+        "03-implement/01-maintenance-server/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "01-maintenance-server"
+      }
+    },
+    {
+      "at": "2026-12-15T21:17:53.737Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/02-maintenance-view.md",
+        "03-implement/02-maintenance-view/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "02-maintenance-view"
+      }
+    },
+    {
+      "at": "2026-12-15T21:18:00.125Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/01-maintenance-server/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "01-maintenance-server",
+        "commit": "e2b2bac"
+      }
     }
   ],
   "start_commit": "f500addcfc13d25b2afda7036d88f01115086970",
@@ -66,5 +112,6 @@
     "base_branch": "main",
     "branch_created_at": "2026-12-15T21:05:05.614Z",
     "pr_url": null
-  }
+  },
+  "ship_mode": "delegate"
 }
