@@ -162,6 +162,30 @@
         "ticket": "04-safe-close",
         "commit": "eabe8a6"
       }
+    },
+    {
+      "at": "2026-12-15T17:28:52.456Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/05-setup-icon.md",
+        "03-implement/05-setup-icon/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "05-setup-icon"
+      }
+    },
+    {
+      "at": "2026-12-15T17:39:16.647Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/05-setup-icon/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "05-setup-icon",
+        "commit": "fcd40a1"
+      }
     }
   ],
   "start_commit": "ad7267db7a11e943ebfb57486d1bc96456c578f8",
