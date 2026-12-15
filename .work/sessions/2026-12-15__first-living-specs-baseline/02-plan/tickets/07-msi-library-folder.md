@@ -12,6 +12,7 @@
 - [ ] By hand, on a PC where the administrator is another account: the setting lands in the profile of the user who started the MSI
 - [ ] The `Full` workflow builds the MSI on Windows and tests the three silent installs; the scenario above is traced there
 - [ ] `docs/INSTALL.md` describes the folder choice and the silent install property
+- [ ] The changed installation spec holds: `installation/MSI install with the defaults`, `installation/PATH can be left out`, `installation/Newer MSI replaces the older`, `installation/Older MSI is refused`, `installation/Uninstall keeps the base`, `installation/Wizard asks for the library folder`, `installation/Folder choice never undoes an interactive install`, `installation/Repair and uninstall do not ask`, `installation/Silent install sets the given folder`, `installation/Silent install with an unusable folder is rolled back`, `installation/Folder given to the wizard is not asked for`
 
 **Files to Touch:**
 - `crates/merlit/wix/main.wxs`

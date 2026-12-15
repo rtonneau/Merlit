@@ -67,3 +67,63 @@ On Windows, `dashboard/update.ps1` SHALL reinstall `merlit` through the install 
 
 - WHEN the script ends
 - THEN it prints the build before and after, says when they are the same, and shows the changelog's lines about upgrading
+
+
+### Requirement: The MSI installs for the machine
+
+The MSI SHALL install `merlit` for all users of a Windows machine, in `Program Files` unless the user chooses another folder, add it to the system `PATH` unless the user leaves that out, and appear among the installed apps. Its wizard SHALL end by asking for the library folder of the user who started it, and a silent install SHALL take that folder from the `MERLITDATA` property only.
+
+#### Scenario: MSI install with the defaults
+
+- WHEN the user runs the MSI and keeps its choices
+- THEN `merlit` is in `Program Files\merlit\bin`, a new terminal finds it, and it is listed among the installed apps
+
+#### Scenario: PATH can be left out
+
+- WHEN the user leaves out the `PATH` part
+- THEN the program is installed and the system `PATH` is unchanged
+
+#### Scenario: Newer MSI replaces the older
+
+- WHEN an MSI of a newer version is run over an installed one
+- THEN the new version replaces the old one
+
+#### Scenario: Older MSI is refused
+
+- WHEN an MSI of an older version is run over a newer one
+- THEN it stops, saying that a newer version is installed
+
+#### Scenario: Uninstall keeps the base
+
+- WHEN the user uninstalls `merlit` from the installed apps
+- THEN the program and its `PATH` entry are removed and the Data root is untouched
+
+#### Scenario: Wizard asks for the library folder
+
+- WHEN the user clicks Finish on the last page of the wizard, after a first install or an upgrade
+- THEN the window of `merlit setup` opens as that user, starting from the folder set now, if any
+
+#### Scenario: Folder choice never undoes an interactive install
+
+- WHEN the user cancels the folder window, or the choice fails
+- THEN `merlit` stays installed and the previous setting is kept
+
+#### Scenario: Repair and uninstall do not ask
+
+- WHEN the MSI repairs, changes or uninstalls `merlit`
+- THEN the library folder is not asked for and its setting is kept
+
+#### Scenario: Silent install sets the given folder
+
+- WHEN the MSI is installed silently with `MERLITDATA` set to the full path of a folder that is missing, empty or already a Data root
+- THEN that folder is the library folder of the installing user, made a Data root if it was not one
+
+#### Scenario: Silent install with an unusable folder is rolled back
+
+- WHEN the MSI is installed silently with `MERLITDATA` set to a folder that setup refuses
+- THEN msiexec exits with 1603, `merlit` is not left installed, the log gives the reason, and the folder and the setting are unchanged
+
+#### Scenario: Folder given to the wizard is not asked for
+
+- WHEN the wizard is started with `MERLITDATA` set
+- THEN Finish uses that folder without asking, and a refused folder leaves `merlit` installed and the setting unchanged

@@ -222,10 +222,58 @@
         "ticket": "06-scripts-guide-and-doctor",
         "commit": "54c5c28"
       }
+    },
+    {
+      "at": "2026-12-15T15:10:57.836Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/07-msi-library-folder.md",
+        "03-implement/07-msi-library-folder/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "07-msi-library-folder"
+      }
+    },
+    {
+      "at": "2026-12-15T15:24:35.872Z",
+      "event": "spec_amended",
+      "phase": "ship",
+      "files": [
+        "01-grill/spec/installation.md"
+      ],
+      "detail": {
+        "capability": "installation",
+        "replaced": true
+      }
+    },
+    {
+      "at": "2026-12-15T15:27:47.027Z",
+      "event": "spec_amended",
+      "phase": "ship",
+      "files": [
+        "01-grill/spec/installation.md"
+      ],
+      "detail": {
+        "capability": "installation",
+        "replaced": true
+      }
+    },
+    {
+      "at": "2026-12-15T16:05:38.279Z",
+      "event": "ticket_done",
+      "phase": "finish-pending",
+      "files": [
+        "03-implement/07-msi-library-folder/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "07-msi-library-folder",
+        "commit": "3793ea4"
+      }
     }
   ],
   "start_commit": "56ebd89bf434a9eac120169d51c25b92ad2b107a",
-  "current_phase": "ship",
+  "current_phase": "finish-pending",
   "git": {
     "branch": "feat/living-specs-library-setup",
     "base_branch": "main",
