@@ -138,6 +138,30 @@
         "ticket": "03-one-window",
         "commit": "5bccaf0"
       }
+    },
+    {
+      "at": "2026-12-15T17:17:30.771Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/04-safe-close.md",
+        "03-implement/04-safe-close/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "04-safe-close"
+      }
+    },
+    {
+      "at": "2026-12-15T17:28:51.602Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/04-safe-close/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "04-safe-close",
+        "commit": "eabe8a6"
+      }
     }
   ],
   "start_commit": "ad7267db7a11e943ebfb57486d1bc96456c578f8",
