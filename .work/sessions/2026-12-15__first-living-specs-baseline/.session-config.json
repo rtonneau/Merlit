@@ -186,6 +186,42 @@
         "ticket": "05-merlit-setup-command",
         "commit": "603d564"
       }
+    },
+    {
+      "at": "2026-12-15T15:06:54.389Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/06-scripts-guide-and-doctor.md",
+        "03-implement/06-scripts-guide-and-doctor/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "06-scripts-guide-and-doctor"
+      }
+    },
+    {
+      "at": "2026-12-15T15:10:40.817Z",
+      "event": "spec_amended",
+      "phase": "ship",
+      "files": [
+        "01-grill/spec/installation.md"
+      ],
+      "detail": {
+        "capability": "installation",
+        "replaced": false
+      }
+    },
+    {
+      "at": "2026-12-15T15:10:56.911Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/06-scripts-guide-and-doctor/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "06-scripts-guide-and-doctor",
+        "commit": "54c5c28"
+      }
     }
   ],
   "start_commit": "56ebd89bf434a9eac120169d51c25b92ad2b107a",

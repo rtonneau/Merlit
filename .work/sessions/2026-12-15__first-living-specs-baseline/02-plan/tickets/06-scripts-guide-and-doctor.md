@@ -9,6 +9,7 @@
 - [ ] Cancelling in either script does not make it fail, and `update.ps1` says the template refresh was skipped when no library is set
 - [ ] The `merlit doctor` fix lines for a missing or unmarked Data root name `merlit setup`
 - [ ] `docs/INSTALL.md`, `README.md` and `dashboard/README.md` tell users of the one-line installers to run `merlit setup`
+- [ ] The changed installation spec holds: `installation/Source install`, `installation/Missing tool stops the script`, `installation/Program that is not on PATH is warned about`, `installation/Pull before and start after`, `installation/Install asks for the library folder`, `installation/Given folder skips the question`, `installation/Setup can be left out`, `installation/Running merlit refuses the update`, `installation/Running merlit is stopped on request`, `installation/Templates are refreshed`, `installation/Failed refresh only warns`, `installation/Summary compares the builds`
 
 **Files to Touch:**
 - `dashboard/install.ps1`
