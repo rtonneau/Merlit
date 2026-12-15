@@ -16,6 +16,12 @@ tokio = { version = "1", features = ["rt-multi-thread"] }
 
 # The window and the system webview (WebView2, WKWebView). Windows and macOS only: with no
 # default features nothing for Linux (GTK, WebKitGTK) is built; other systems get a message.
+# `os-webview` gives `webview_version` (is WebView2 installed?); its GTK crates are for Linux, so
+# they are in Cargo.lock only.
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
-wry = { version = "0.58", default-features = false }
+wry = { version = "0.58", default-features = false, features = ["os-webview"] }
 tao = { version = "0.38", default-features = false, features = ["rwh_06"] }
+
+# A second start lets the open window take the foreground (AllowSetForegroundWindow).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }

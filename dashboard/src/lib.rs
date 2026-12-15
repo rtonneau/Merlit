@@ -48,7 +48,7 @@ struct Assets;
 pub struct Args {
     /// Port to listen on (127.0.0.1 only).
     #[arg(long, default_value_t = 7878)]
-    port: u16,
+    pub port: u16,
     /// Command Start runs from the Data root, split on white space; `--ocr-cap N --date D`
     /// is appended. Default: the CLI's launcher.
     #[arg(long, default_value = LAUNCHER)]
@@ -1558,7 +1558,8 @@ pub fn strip_verbatim(path: &Path) -> PathBuf {
     }
 }
 
-/// Why [`start`] failed: what to tell the user, and the exit code of `merlit dashboard`.
+/// Why [`start`] failed: what to tell the user, and the exit code of `merlit dashboard` (1: the
+/// port could not be bound, 2: the Data root or an option is unusable).
 #[derive(Debug)]
 pub struct StartError {
     pub message: String,

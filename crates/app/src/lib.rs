@@ -1,5 +1,6 @@
 //! `merlit app`: the Dashboard in a native window of its own, on Windows and macOS. The window is
-//! one more client of the Dashboard server ([`merlit_dashboard::start`]), which runs in this process.
+//! one more client of the Dashboard server ([`merlit_dashboard::start`]), which runs in this process
+//! unless a `merlit dashboard` already serves the same Data root (`start`).
 //! Other systems get [`no_window_message`].
 
 use std::path::PathBuf;
@@ -7,7 +8,11 @@ use std::path::PathBuf;
 use merlit_dashboard::{Args, StartError};
 
 mod geometry;
+#[cfg(any(windows, target_os = "macos"))]
+mod instance;
 mod links;
+#[cfg(any(windows, target_os = "macos"))]
+mod start;
 #[cfg(any(windows, target_os = "macos"))]
 mod window;
 
@@ -17,11 +22,20 @@ pub fn no_window_message() -> String {
 }
 
 /// Show the Dashboard of the Data root (`data`: the `--data` given, else MERLIT_DATA, else the User
-/// config) in a window, and return when the window closes.
+/// config) in a window, and return when the window closes. At once when the window is already open:
+/// that one comes to the front. An error is also shown in a message box when nobody reads the
+/// standard error the command prints it on, as after a start from the icon.
 pub fn run(data: Option<PathBuf>, args: &Args) -> Result<(), StartError> {
     #[cfg(any(windows, target_os = "macos"))]
     {
-        window::run(data, args)
+        // Windows without `consoleAllocationPolicy` (before 11 24H2) opens a console for an icon start: close it.
+        #[cfg(windows)]
+        merlit_cli::setup::leave_own_console();
+        start::run(data, args).inspect_err(|e| {
+            if merlit_cli::setup::errors_unread() {
+                merlit_cli::setup::message(&e.message);
+            }
+        })
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {

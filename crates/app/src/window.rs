@@ -1,14 +1,16 @@
 //! The window of `merlit app`: a `tao` window with a `wry` webview on the Dashboard server.
 
-use std::path::PathBuf;
+use std::path::Path;
 
 use crate::geometry::{self, Placement, Rect, Saved, Screen};
 use crate::links::{self, Decision};
+use crate::start::fail;
 
-use merlit_dashboard::{Args, StartError};
+use merlit_cli::dataroot::state_path;
+use merlit_dashboard::StartError;
 use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use tao::event::{Event, WindowEvent};
-use tao::event_loop::{ControlFlow, EventLoop};
+use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder};
 use tao::platform::run_return::EventLoopExtRunReturn;
 use tao::window::{Icon, WindowBuilder};
 use wry::{NewWindowResponse, WebContext, WebViewBuilder};
@@ -16,10 +18,6 @@ use wry::{NewWindowResponse, WebContext, WebViewBuilder};
 /// The `ICON` resource of `merlit.exe` (crates/merlit/build.rs).
 #[cfg(windows)]
 const ICON_RESOURCE: u16 = 1;
-
-fn fail(message: impl Into<String>) -> StartError {
-    StartError { message: message.into(), code: 1 }
-}
 
 fn window_icon() -> Option<Icon> {
     // macOS: the Dock icon is the one of Merlit.app.
@@ -34,25 +32,12 @@ fn window_icon() -> Option<Icon> {
     }
 }
 
-pub fn run(data: Option<PathBuf>, args: &Args) -> Result<(), StartError> {
-    // Windows without `consoleAllocationPolicy` (before 11 24H2) opens a console for an icon start: close it.
-    #[cfg(windows)]
-    merlit_cli::setup::leave_own_console();
-    // The event loop needs this (main) thread: the server runs on the runtime's own threads.
-    let exe = std::env::current_exe().map_err(|e| fail(format!("cannot find merlit's own executable: {e}")))?;
-    let runtime = tokio::runtime::Runtime::new().map_err(|e| fail(format!("cannot start the server runtime: {e}")))?;
-    let started = runtime.block_on(merlit_dashboard::start(data, args, Some(&exe)))?;
-    let url = format!("http://{}", started.addr);
-    // The webview keeps its data (cookies, cache) in the state folder, not beside the executable.
-    let web_data = merlit_cli::dataroot::state_path(&started.root, "webview");
-    let own = started.addr.to_string();
-    let geometry_file = merlit_cli::dataroot::state_path(&started.root, "window.json");
-    runtime.spawn(started.serve());
+/// Sent to the event loop by a later `merlit app`: bring the window to the front.
+#[derive(Debug)]
+pub struct Forward;
 
-    let shown = show(&url, &own, web_data, geometry_file);
-    // The server dies with the window: do not wait for its blocking tasks.
-    runtime.shutdown_background();
-    shown
+pub fn event_loop() -> EventLoop<Forward> {
+    EventLoopBuilder::with_user_event().build()
 }
 
 /// The screens, the primary one first, as physical rectangles of the virtual desktop.
@@ -68,8 +53,13 @@ fn screens<T>(event_loop: &EventLoop<T>) -> Vec<Screen> {
         .collect()
 }
 
-fn show(url: &str, own: &str, web_data: PathBuf, geometry_file: PathBuf) -> Result<(), StartError> {
-    let mut event_loop = EventLoop::new();
+/// Show the Dashboard on `port`, which serves the Data root `root`, until the user closes the window.
+pub fn show(mut event_loop: EventLoop<Forward>, port: u16, root: &Path) -> Result<(), StartError> {
+    let own = format!("127.0.0.1:{port}");
+    let url = format!("http://{own}");
+    // The webview keeps its data (cookies, cache) in the state folder, not beside the executable.
+    let web_data = state_path(root, "webview");
+    let geometry_file = state_path(root, "window.json");
     let placement = geometry::place(geometry::load(&geometry_file), &screens(&event_loop));
     let mut builder = WindowBuilder::new().with_title("Merlit").with_window_icon(window_icon());
     builder = match placement {
@@ -82,9 +72,9 @@ fn show(url: &str, own: &str, web_data: PathBuf, geometry_file: PathBuf) -> Resu
     };
     let window = builder.build(&event_loop).map_err(|e| fail(format!("cannot open the window: {e}")))?;
     let mut context = WebContext::new(Some(web_data));
-    let (nav_own, win_own) = (own.to_string(), own.to_string());
+    let (nav_own, win_own) = (own.clone(), own);
     let _webview = WebViewBuilder::new_with_web_context(&mut context)
-        .with_url(url)
+        .with_url(&url)
         // A link to another site, and a new window (`target="_blank"`), open in the browser: the
         // window shows the Dashboard only. Not `with_drag_drop_handler`: it would stop the HTML
         // drop of Add papers.
@@ -126,6 +116,10 @@ fn show(url: &str, own: &str, web_data: PathBuf, geometry_file: PathBuf) -> Resu
                         }
                     }
                 }
+            }
+            Event::UserEvent(Forward) => {
+                window.set_minimized(false);
+                window.set_focus();
             }
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
                 if let Some(rect) = normal {

@@ -282,6 +282,10 @@ pub fn system_ask(typed: bool) -> Box<dyn Ask> {
 #[cfg(windows)]
 pub use window::leave_own_console;
 
+/// For `merlit app`, whose icon start has no terminal: its errors go to the message box then.
+#[cfg(any(windows, target_os = "macos"))]
+pub use window::{errors_unread, message};
+
 #[cfg(any(windows, target_os = "macos"))]
 mod window {
     use std::path::{Path, PathBuf};
@@ -331,6 +335,25 @@ mod window {
             FreeConsole();
             unread
         }
+    }
+
+    /// Does nobody read standard error? An icon start has none (nor has a console just closed by
+    /// [`leave_own_console`]); a terminal, a pipe and a file are read.
+    #[cfg(windows)]
+    pub fn errors_unread() -> bool {
+        use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+        use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE};
+        // SAFETY: only reads this process's own handle.
+        let handle = unsafe { GetStdHandle(STD_ERROR_HANDLE) };
+        handle.is_null() || handle == INVALID_HANDLE_VALUE
+    }
+
+    /// Does nobody read standard error? The Finder gives an app `/dev/null`.
+    #[cfg(target_os = "macos")]
+    pub fn errors_unread() -> bool {
+        use std::os::{fd::AsFd, unix::fs::MetadataExt};
+        let stderr = std::io::stderr().as_fd().try_clone_to_owned().and_then(|fd| std::fs::File::from(fd).metadata());
+        matches!((stderr, std::fs::metadata("/dev/null")), (Ok(a), Ok(b)) if a.rdev() == b.rdev())
     }
 
     /// shortcut: a macOS session is taken for a desktop unless it is an ssh one; upgrade when a
