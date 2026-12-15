@@ -1,22 +1,24 @@
 //! The window of `merlit app`: a `tao` window with a `wry` webview on the Dashboard server.
 
 use std::cell::RefCell;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc;
 
-use crate::close;
+use crate::close::{self, Purpose};
 use crate::help;
+use crate::reopen::{self, Next};
 use crate::geometry::{self, Kept, Placement, Rect, Saved, Screen, Seen, Zoom};
 use crate::links::{self, Decision};
 use crate::menu::{self, Handler, PageState};
 use crate::start::fail;
 
 use merlit_cli::dataroot::state_path;
-use merlit_dashboard::StartError;
+use merlit_cli::setup;
+use merlit_dashboard::{canonicalize, StartError};
 use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use tao::event::{Event, WindowEvent};
-use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder};
+use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy};
 use tao::platform::run_return::EventLoopExtRunReturn;
 use tao::window::{Fullscreen, Icon, WindowBuilder};
 use wry::{NewWindowResponse, WebContext, WebViewBuilder};
@@ -45,16 +47,51 @@ fn window_icon() -> Option<Icon> {
 pub enum Message {
     /// A later `merlit app`: bring the window to the front.
     Forward,
-    /// The check of a close has ended: the question to ask first, or None to close.
+    /// The check of a close, or of a restart on another library, has ended: the question to ask
+    /// first, or None to go on.
     Checked(Option<String>),
-    /// The user answered that question: true to close.
+    /// The user answered that question: true to go on.
     Answered(bool),
+    /// Open library folder: the user chose this folder (`true`: the subfolder that was offered).
+    Chosen(PathBuf, bool),
+    /// Open library folder: a step ended with no folder to use; true to ask for the folder again.
+    Again(bool),
+    /// Open library folder: the folder (as the next start names it) was made and set, or why it was not.
+    Applied(Result<PathBuf, String>),
     /// Exit or Quit of the menu: it takes the way of the close button.
     Quit,
     /// A menu item was chosen: its id.
     Command(String),
     /// The page says what the menu shows.
     State(PageState),
+}
+
+/// What the window knows about the library it shows, for Open library folder and for a close.
+pub struct Library {
+    /// The server is this process's own: it ends with the window, and so do its Maintenance commands.
+    pub own_server: bool,
+    /// Why the library folder cannot be changed from the window ([`reopen::fixed_library`]).
+    pub fixed: Option<String>,
+}
+
+/// Where the page's answer to the close in progress goes.
+type Asked = Rc<RefCell<Option<mpsc::Sender<Option<String>>>>>;
+
+/// Ask the page what is unsaved and, on a thread, the server what runs: [`Message::Checked`] has the question.
+fn check(webview: &wry::WebView, asked: &Asked, proxy: &EventLoopProxy<Message>, port: u16, purpose: Purpose, own_server: bool) {
+    let (to, page) = mpsc::channel();
+    *asked.borrow_mut() = Some(to);
+    // an error is no answer
+    let _ = webview.evaluate_script(close::ASK_PAGE);
+    let proxy = proxy.clone();
+    std::thread::spawn(move || proxy.send_event(Message::Checked(close::question(port, &page, close::PATIENCE, purpose, own_server))));
+}
+
+/// Keep the place and the zoom of the window for the next start.
+fn save_place(file: &Path, kept: &Kept, zoom: f64) {
+    if let Some(rect) = kept.rect {
+        geometry::save(file, &Saved { rect, maximized: kept.maximized, zoom: Some(zoom) });
+    }
 }
 
 pub fn event_loop() -> EventLoop<Message> {
@@ -81,9 +118,10 @@ fn screens<T>(event_loop: &EventLoop<T>) -> Vec<Screen> {
         .collect()
 }
 
-/// Show the Dashboard on `port`, which serves the Data root `root`, until the user closes the window.
-/// The question of a close waits for its answer on `runtime`.
-pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime: &tokio::runtime::Handle) -> Result<(), StartError> {
+/// Show the Dashboard on `port`, which serves the Data root `root`, until the user closes the window,
+/// or has chosen another library folder (true: the caller starts Merlit again). The questions of a
+/// close and the dialogs of Open library folder wait for their answers on `runtime`.
+pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime: &tokio::runtime::Handle, library: Library) -> Result<bool, StartError> {
     let own = format!("127.0.0.1:{port}");
     let url = format!("http://{own}");
     // The webview keeps its data (cookies, cache) in the state folder, not beside the executable.
@@ -105,8 +143,7 @@ pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime:
     let window = builder.build(&event_loop).map_err(|e| fail(format!("cannot open the window: {e}")))?;
     let mut context = WebContext::new(Some(web_data));
     let (nav_own, win_own) = (own.clone(), own.clone());
-    // Where the page's answer to the close in progress goes.
-    let asked: Rc<RefCell<Option<mpsc::Sender<Option<String>>>>> = Rc::default();
+    let asked = Asked::default();
     let answers = asked.clone();
     let proxy = event_loop.create_proxy();
     let state_to = proxy.clone();
@@ -159,8 +196,13 @@ pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime:
     // whole batch: on Windows a maximising window sends Moved (to the maximised rectangle) before
     // Resized sets its maximised flag, so reading at Moved would save the maximised rectangle.
     let mut changed = false;
-    // From the close button until the window closes or the user cancels: another click changes nothing.
-    let mut closing = false;
+    // From the close button, or the choice of Open library folder, until the window closes, Merlit
+    // restarts or the user cancels: another command or click changes nothing, and no second flow starts.
+    let mut busy = false;
+    // The folder chosen by Open library folder, from its check until it is made and set.
+    let mut reopen: Option<setup::Chosen> = None;
+    // The new library is set: the caller starts Merlit again.
+    let mut restart = false;
     // Kept until the loop ends: a dropped menu is gone from the menu bar.
     let mut bar = menu::install(proxy.clone(), &window).map_err(|e| fail(format!("cannot make the menu: {e}")))?;
     event_loop.run_return(|event, _, flow| {
@@ -177,7 +219,7 @@ pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime:
             }
             Event::UserEvent(Message::State(state)) => bar.show(state),
             // A command while a close is asked is dropped.
-            Event::UserEvent(Message::Command(id)) if !closing => {
+            Event::UserEvent(Message::Command(id)) if !busy => {
                 // an item that took its own mark (Theme): put it back as the page says, whatever the command does
                 bar.sync();
                 match menu::command(&id).map(|c| c.handler) {
@@ -190,6 +232,13 @@ pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime:
                             let _ = proxy.send_event(Message::Quit);
                         }
                         menu::SHOW_LIBRARY => menu::open_folder(root),
+                        menu::OPEN_LIBRARY => {
+                            busy = true;
+                            match &library.fixed {
+                                Some(why) => reopen::tell(&window, runtime, &proxy, why, false),
+                                None => reopen::pick_folder(&window, runtime, &proxy, root),
+                            }
+                        }
                         menu::ZOOM_IN | menu::ZOOM_OUT | menu::ZOOM_RESET => {
                             zoom = geometry::zoomed(
                                 zoom,
@@ -219,32 +268,63 @@ pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime:
                 #[cfg(windows)]
                 focus_question(&window);
             }
-            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } | Event::UserEvent(Message::Quit) if !closing => {
-                closing = true;
-                let (to, page) = mpsc::channel();
-                *asked.borrow_mut() = Some(to);
-                // an error is no answer
-                let _ = webview.evaluate_script(close::ASK_PAGE);
-                let proxy = proxy.clone();
-                std::thread::spawn(move || proxy.send_event(Message::Checked(close::question(port, &page, close::PATIENCE))));
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } | Event::UserEvent(Message::Quit) if !busy => {
+                busy = true;
+                check(&webview, &asked, &proxy, port, Purpose::Close, library.own_server);
             }
+            // Open library folder: the folder window, the check of the folder (nothing is made or
+            // written), the question of the close if there is one, then the folder is made and set
+            // and this window ends; a cancel anywhere leaves everything as it was.
+            Event::UserEvent(Message::Again(true)) => reopen::pick_folder(&window, runtime, &proxy, root),
+            Event::UserEvent(Message::Again(false)) => busy = false,
+            Event::UserEvent(Message::Chosen(path, subfolder)) => match reopen::next(&path, subfolder, root) {
+                Next::Same => busy = false,
+                Next::Use(chosen) => {
+                    reopen = Some(chosen);
+                    check(&webview, &asked, &proxy, port, Purpose::Reopen, library.own_server);
+                }
+                Next::Offer(sub) => reopen::offer_subfolder(&window, runtime, &proxy, &path, sub),
+                Next::Refused(why) => reopen::tell(&window, runtime, &proxy, &why, true),
+            },
             Event::UserEvent(Message::Checked(Some(question))) => {
                 // Not a blocking dialog: the event loop goes on, so a later start still brings the window forward.
-                let answer = close::ask(&window, &question);
+                let purpose = if reopen.is_some() { Purpose::Reopen } else { Purpose::Close };
+                let answer = close::ask(&window, &question, purpose);
                 let proxy = proxy.clone();
                 runtime.spawn(async move { proxy.send_event(Message::Answered(answer.await)) });
             }
-            Event::UserEvent(Message::Answered(false)) => closing = false,
-            Event::UserEvent(Message::Checked(None) | Message::Answered(true)) => {
-                if let Some(rect) = kept.rect {
-                    geometry::save(&geometry_file, &Saved { rect, maximized: kept.maximized, zoom: Some(zoom) });
+            Event::UserEvent(Message::Answered(false)) => {
+                busy = false;
+                reopen = None;
+            }
+            Event::UserEvent(Message::Checked(None) | Message::Answered(true)) => match reopen.take() {
+                // Making the folder may take a moment: not on the event loop.
+                Some(chosen) => {
+                    let proxy = proxy.clone();
+                    runtime.spawn_blocking(move || {
+                        let path = chosen.path().to_path_buf();
+                        let applied = chosen.apply(&mut std::io::sink()).map(|()| canonicalize(&path).unwrap_or(path));
+                        proxy.send_event(Message::Applied(applied))
+                    });
                 }
+                None => {
+                    save_place(&geometry_file, &kept, zoom);
+                    *flow = ControlFlow::Exit;
+                }
+            },
+            Event::UserEvent(Message::Applied(Ok(next))) => {
+                save_place(&geometry_file, &kept, zoom);
+                // the state folder is per library: the window comes back as it is now, zoom included
+                save_place(&state_path(&next, "window.json"), &kept, zoom);
+                restart = true;
                 *flow = ControlFlow::Exit;
             }
+            // Nothing was set: the window stays as it was.
+            Event::UserEvent(Message::Applied(Err(why))) => reopen::tell(&window, runtime, &proxy, &why, false),
             _ => {}
         }
     });
-    Ok(())
+    Ok(restart)
 }
 
 /// The question of a close is over the window, which takes no input meanwhile: give it the keyboard.

@@ -48,7 +48,7 @@ enum Folder {
 
 fn inspect(path: &Path) -> Result<Folder, String> {
     if !path.exists() {
-        return Ok(Folder::Make);
+        return new_library(path);
     }
     if !path.is_dir() {
         return Err(format!("{} is not a folder", path.display()));
@@ -64,15 +64,23 @@ fn inspect(path: &Path) -> Result<Folder, String> {
         return Ok(Folder::Existing);
     }
     let mut entries = std::fs::read_dir(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    Ok(if entries.next().is_none() { Folder::Make } else { Folder::Other })
+    if entries.next().is_none() {
+        return new_library(path);
+    }
+    Ok(Folder::Other)
+}
+
+/// `path` (missing or empty) may become a Data root unless it is inside one.
+fn new_library(path: &Path) -> Result<Folder, String> {
+    if let Some(outer) = path.ancestors().skip(1).find(|a| a.join(MARKER).is_file()) {
+        return Err(format!("{} is inside the library {}: choose a folder outside it", path.display(), outer.display()));
+    }
+    Ok(Folder::Make)
 }
 
 /// Make `path` (missing or empty) a Data root. A failure part-way leaves no marker, so that the
 /// incomplete folder is not taken for a library the next time.
 fn make(path: &Path, out: &mut dyn Write) -> Result<(), String> {
-    if let Some(outer) = path.ancestors().skip(1).find(|a| a.join(MARKER).is_file()) {
-        return Err(format!("{} is inside the library {}: choose a folder outside it", path.display(), outer.display()));
-    }
     data::init(path, out).map_err(|e| unmark_incomplete(path, e))
 }
 
@@ -87,24 +95,61 @@ fn unmark_incomplete(path: &Path, error: String) -> String {
     error
 }
 
+/// A folder that setup may use as it is or make a Data root: checked, nothing made or written yet.
+#[derive(Debug)]
+pub struct Chosen {
+    path: PathBuf,
+    /// Missing or empty: [`Chosen::apply`] makes it a Data root.
+    make: bool,
+}
+
+impl Chosen {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Make the folder a Data root if it is not one, and set it as the library folder.
+    pub fn apply(self, out: &mut dyn Write) -> Result<(), String> {
+        if self.make {
+            return make(&self.path, out);
+        }
+        let written = dataroot::set_data_root(&self.path)?;
+        let _ = writeln!(out, "data_root = {} (in {})", written.display(), dataroot::config_path()?.display());
+        Ok(())
+    }
+}
+
+/// What setup may do with `path`, changing nothing: Err with the reason when it cannot be used at
+/// all, None when it holds other files.
+pub fn check(path: &Path) -> Result<Option<Chosen>, String> {
+    Ok(match inspect(path)? {
+        Folder::Make => Some(Chosen { path: path.to_path_buf(), make: true }),
+        Folder::Existing => Some(Chosen { path: path.to_path_buf(), make: false }),
+        Folder::Other => None,
+    })
+}
+
 /// Set `path` as the library folder when setup may use it as it is or make it a Data root. Returns
 /// false, having changed nothing, when it holds other files.
 fn adopt(path: &Path, out: &mut dyn Write) -> Result<bool, String> {
-    match inspect(path)? {
-        Folder::Make => make(path, out)?,
-        Folder::Existing => {
-            let written = dataroot::set_data_root(path)?;
-            let _ = writeln!(out, "data_root = {} (in {})", written.display(), dataroot::config_path()?.display());
-        }
-        Folder::Other => return Ok(false),
-    }
+    let Some(chosen) = check(path)? else { return Ok(false) };
+    chosen.apply(out)?;
     Ok(true)
 }
 
-fn not_usable(path: &Path) -> String {
+pub fn not_usable(path: &Path) -> String {
     format!(
         "{} holds other files and is not a Data root: give a missing or empty folder, or a Data root (setup never changes the files of another folder)",
         path.display()
+    )
+}
+
+/// The question of the folder window: use the subfolder `sub` of `chosen`, which holds other files?
+pub fn subfolder_question(chosen: &Path, sub: &Path) -> String {
+    format!(
+        "{} holds other files and is not a Merlit library. Its files are left unchanged.\n\nUse the subfolder {} instead?",
+        chosen.display(),
+        sub.display()
     )
 }
 
@@ -266,11 +311,7 @@ impl Ask for Window {
     }
 
     fn subfolder(&mut self, chosen: &Path, sub: &Path, _out: &mut dyn Write) -> bool {
-        window::yes_no(&format!(
-            "{} holds other files and is not a Merlit library. Its files are left unchanged.\n\nUse the subfolder {} instead?",
-            chosen.display(),
-            sub.display()
-        ))
+        window::yes_no(&subfolder_question(chosen, sub))
     }
 
     fn tell(&mut self, text: &str, out: &mut dyn Write) {
@@ -474,6 +515,32 @@ mod tests {
         interactive(&mut ask, &mut std::io::sink()).unwrap();
         let told = ask.told.join("\n");
         assert!(told.contains("format 99") && told.contains("holds other files") && told.contains("Cancelled"), "{told}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // scenario: desktop-app/Cancel keeps the library
+    // No folder is made or set here: `check` only looks (and `apply` would write the User config).
+    #[test]
+    fn the_check_of_a_folder_makes_and_writes_nothing_and_follows_the_rules_of_setup() {
+        let dir = tmp("check");
+        let (missing, empty, busy, library) = (dir.join("missing"), dir.join("empty"), dir.join("busy"), dir.join("library"));
+        for d in [&empty, &busy, &library] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(busy.join("mine.txt"), "mine").unwrap();
+        std::fs::write(library.join(MARKER), "format = 1\n").unwrap();
+        assert_eq!(check(&missing).unwrap().unwrap().path(), missing);
+        assert!(!missing.exists(), "checked, not made");
+        assert!(check(&empty).unwrap().is_some() && std::fs::read_dir(&empty).unwrap().next().is_none());
+        assert!(check(&library).unwrap().is_some());
+        assert!(check(&busy).unwrap().is_none(), "other files: not usable as it is");
+        assert!(std::fs::read_dir(&busy).unwrap().count() == 1);
+        // inside a library: refused with the reason, before anything is made
+        let inside = check(&library.join("sub")).unwrap_err();
+        assert!(inside.contains("is inside the library"), "{inside}");
+        assert!(!library.join("sub").exists());
+        // not a folder
+        assert!(check(&busy.join("mine.txt")).unwrap_err().contains("not a folder"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

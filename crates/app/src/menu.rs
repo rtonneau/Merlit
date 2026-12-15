@@ -48,6 +48,8 @@ const fn window(id: &'static str, label: &'static str) -> Command {
 
 /// The id of Exit (Quit on macOS): it takes the way of the close button.
 pub const EXIT: &str = "file.exit";
+/// The window restarts Merlit on another library folder (`reopen.rs`).
+pub const OPEN_LIBRARY: &str = "file.open_library";
 /// The window opens the Data root in the file manager.
 pub const SHOW_LIBRARY: &str = "file.show_library";
 const THEME: &str = "view.theme.";
@@ -70,6 +72,7 @@ const RESUME: &str = "Resume agent link";
 
 pub const COMMANDS: &[Command] = &[
     page("file.add_papers", "Add papers…"),
+    window(OPEN_LIBRARY, "Open library folder…"),
     window(SHOW_LIBRARY, if cfg!(target_os = "macos") { "Show library in Finder" } else { "Show library in Explorer" }),
     page("file.settings", "Settings"),
     window(EXIT, if cfg!(target_os = "macos") { "Quit Merlit" } else { "Exit" }),
@@ -197,7 +200,7 @@ use Entry::{Item, Separator, Submenu as Sub, System};
 const MENUS: &[(&str, &[Entry])] = &[
     (
         "&File",
-        &[Item("file.add_papers"), Item(SHOW_LIBRARY), Separator, Item("file.settings"), Separator, Item(EXIT)],
+        &[Item("file.add_papers"), Item(OPEN_LIBRARY), Item(SHOW_LIBRARY), Separator, Item("file.settings"), Separator, Item(EXIT)],
     ),
     (
         "&Edit",
@@ -601,8 +604,9 @@ mod tests {
         let known: HashSet<_> = list.split('\'').skip(1).step_by(2).collect();
         let page: HashSet<_> = COMMANDS.iter().filter(|c| c.handler == Handler::Page).map(|c| c.id).collect();
         assert_eq!(known, page);
-        // the two the window handles are not for the page
+        // the ones the window handles are not for the page
         assert_eq!(command(EXIT).map(|c| c.handler), Some(Handler::Window));
+        assert_eq!(command(OPEN_LIBRARY).map(|c| c.handler), Some(Handler::Window));
         assert_eq!(command(SHOW_LIBRARY).map(|c| c.handler), Some(Handler::Window));
         assert!(command("nope").is_none());
     }
