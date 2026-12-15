@@ -51,7 +51,7 @@ rusqlite ={ version = "0.40", default-features = false, features = ["bundled", "
 [target.'cfg(windows)'.dependencies]
 # `ingest run`: is the process holding the lock alive (OpenProcess, GetExitCodeProcess)?
 # `tasks run`: Ctrl-C caught by a console handler (SetConsoleCtrlHandler).
-# `setup`: is there an interactive window station (GetProcessWindowStation, GetUserObjectInformationW)?
+# `setup`: is there an interactive window station (GetProcessWindowStation, GetUserObjectInformationW)? Close a console of its own (FreeConsole).
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_Console", "Win32_System_StationsAndDesktops"] }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]

@@ -38,6 +38,26 @@ Download `merlit-x86_64-pc-windows-msvc.msi` from the release page and run it. I
 `Program Files\merlit\bin`, puts it on `PATH`, and shows up as **merlit** in **Settings > Apps**, where you
 can uninstall it.
 
+The **Finish** button of the last page opens a window to choose the [library folder](#2-choose-the-library-folder),
+on an upgrade too. It starts from the folder set now, if any. Cancelling it keeps the current setting, and
+`merlit` stays installed whatever you choose.
+
+The program is installed for every user of the PC, but the library folder is a setting of one user: the one
+who started the MSI, even when an administrator's password was typed for it. Any other Windows user runs
+`merlit setup` once.
+
+A silent install asks nothing and keeps the current setting. To set the folder too, give its full path as
+`MERLITDATA`, from a terminal opened as administrator:
+
+```powershell
+msiexec /i merlit-x86_64-pc-windows-msvc.msi /qn /l*v merlit-install.log MERLITDATA="D:\My library"
+```
+
+The folder must be missing, empty or already a Data root, and it is set for the account that runs the command.
+With any other folder the install fails (exit code 1603) and is rolled back, the folder and the setting stay as
+they were, and the log says why. Without `/qn`, the wizard uses the folder of `MERLITDATA` when you click
+**Finish**, without asking; there a refused folder changes nothing and `merlit` stays installed.
+
 > [!NOTE]
 > The MSI is not code-signed, so Windows SmartScreen may show "Windows protected your PC". Click
 > **More info**, then **Run anyway**. The one-line PowerShell installer above does not trigger this.
@@ -56,7 +76,8 @@ or allow it in **System Settings > Privacy & Security** (**Open Anyway**).
 
 ## 2. Choose the library folder
 
-The one-line installers do not ask for the library folder (the Data root). Run:
+The MSI asks for the library folder (the Data root); the one-line installers do not. After one of these, or to
+change the folder later, run:
 
 ```bash
 merlit setup

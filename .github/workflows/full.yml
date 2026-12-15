@@ -1,4 +1,5 @@
-# The full check: the steps of ci.yml on Windows and macOS. Nightly, by hand, and on a `v*` tag.
+# The full check: the steps of ci.yml on Windows and macOS, and the MSI, built and installed.
+# Nightly, by hand, and on a `v*` tag.
 name: Full
 
 on:
@@ -52,3 +53,128 @@ jobs:
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
         run: cargo test --workspace --locked --no-fail-fast
+
+  # The MSI, built by dist as release.yml does (which pull requests do not), then installed silently.
+  # The wizard is checked by hand, with the MSI of the `msi` artifact.
+  msi:
+    name: msi (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: dashboard/web/package-lock.json
+      - name: Web front end
+        working-directory: dashboard/web
+        shell: bash
+        run: npm ci && npm run build
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: WiX 3, when the runner lacks it
+        shell: pwsh
+        run: |
+          if ($env:WIX -and (Test-Path "$env:WIX/bin/candle.exe")) { "WiX is in $env:WIX"; exit 0 }
+          $zip = "$env:RUNNER_TEMP/wix314-binaries.zip"
+          Invoke-WebRequest https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip -OutFile $zip
+          $want = '6ac824e1642d6f7277d0ed7ea09411a508f6116ba6fae0aa5f2c7daa2ff43d31'
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $want) { throw 'wix314-binaries.zip has another SHA-256' }
+          Expand-Archive $zip "$env:RUNNER_TEMP/wix/bin"
+          "WIX=$env:RUNNER_TEMP\wix" >> $env:GITHUB_ENV
+      - name: dist, the version of dist-workspace.toml
+        shell: pwsh
+        run: |
+          $version = (Select-String dist-workspace.toml -Pattern '^cargo-dist-version = "(.+)"').Matches[0].Groups[1].Value
+          Invoke-RestMethod "https://github.com/axodotdev/cargo-dist/releases/download/v$version/cargo-dist-installer.ps1" | Invoke-Expression
+      - name: Build the MSI
+        shell: pwsh
+        run: dist build --artifacts=local --target=x86_64-pc-windows-msvc
+      - name: Silent installs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = (Resolve-Path target/distrib/merlit-x86_64-pc-windows-msvc.msi).Path
+          $logs = (New-Item -ItemType Directory "$env:RUNNER_TEMP\msi-logs").FullName
+          $exe = "$env:ProgramFiles\merlit\bin\merlit.exe"
+          $config = "$env:APPDATA\merlit\config.toml"
+          $library = "$env:RUNNER_TEMP\Merlit library"   # a space, on purpose
+          $busy = "$env:RUNNER_TEMP\Other files"
+
+          function Assert([bool]$ok, [string]$what) { if ($ok) { "ok    $what" } else { throw "FAIL  $what" } }
+          function Invoke-Msi([string]$mode, [string]$log, [int]$want, [string]$property = '') {
+            $p = Start-Process msiexec.exe "$mode `"$msi`" /qn /norestart /l*v `"$logs\$log.log`" $property" -Wait -PassThru
+            if ($p.ExitCode -ne $want) { Get-Content "$logs\$log.log" -Tail 80 }
+            Assert ($p.ExitCode -eq $want) "${log}: msiexec exits $want (got $($p.ExitCode))"
+          }
+          function Get-Listed { @(Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'merlit' }).Count }
+          function Test-OnPath { ([Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';').TrimEnd('\') -contains (Split-Path $exe) }
+          function Get-Files([string]$dir) { (Get-ChildItem $dir -Recurse -File | Sort-Object FullName | ForEach-Object { "$($_.FullName) $((Get-FileHash $_.FullName).Hash)" }) -join "`n" }
+          function Get-Saved { python -c "import sys, tomllib; sys.stdout.reconfigure(encoding='utf-8'); print(tomllib.load(open(sys.argv[1], 'rb'))['data_root'])" $config }
+
+          # The setting the user has before the first install.
+          New-Item -ItemType Directory (Split-Path $config) -Force | Out-Null
+          Set-Content $config "data_root = 'C:\set before'"
+          $before = Get-Content $config -Raw
+
+          # scenario: library-setup/Silent install without a folder
+          # scenario: installation/MSI install with the defaults
+          Invoke-Msi /i no-folder 0
+          Assert (Test-Path $exe) 'merlit is in Program Files'
+          & $exe --version
+          Assert ($LASTEXITCODE -eq 0) 'merlit runs'
+          Assert (Test-OnPath) 'its folder is on the system PATH'
+          Assert ((Get-Listed) -eq 1) 'merlit is listed among the installed apps'
+          Assert ((Get-Content $config -Raw) -ceq $before) 'the setting is kept'
+          Invoke-Msi /x no-folder-uninstall 0
+          Assert (-not (Test-Path $exe)) 'merlit is gone'
+
+          # scenario: installation/Silent install sets the given folder
+          # A missing folder, with a space in its path, becomes the library of the installing user.
+          Remove-Item $config
+          Invoke-Msi /i folder 0 "MERLITDATA=`"$library`""
+          Assert (Test-Path "$library\.merlit-data.toml") 'the library is made'
+          Assert ((Get-Saved) -eq $library) 'the library is set for this user'
+          $files = Get-Files $library
+
+          # scenario: installation/Uninstall keeps the base
+          Invoke-Msi /x folder-uninstall 0
+          Assert (-not (Test-Path $exe)) 'merlit is gone'
+          Assert (-not (Test-OnPath)) 'its PATH entry is gone'
+          Assert ((Get-Listed) -eq 0) 'merlit is no longer listed'
+          Assert ((Get-Files $library) -ceq $files) 'the library is untouched'
+
+          # An existing library, its path ending in a backslash.
+          Remove-Item $config
+          Invoke-Msi /i existing 0 "MERLITDATA=`"$library\`""
+          Assert ((Get-Saved) -eq $library) 'the existing library is set'
+          Assert ((Get-Files $library) -ceq $files) 'its files are unchanged'
+          Invoke-Msi /x existing-uninstall 0
+
+          # scenario: installation/Silent install with an unusable folder is rolled back
+          # A folder that holds other files fails the install, which is rolled back.
+          New-Item -ItemType Directory $busy | Out-Null
+          Set-Content "$busy\notes.txt" 'mine'
+          $files = Get-Files $busy
+          $before = Get-Content $config -Raw
+          Invoke-Msi /i unusable 1603 "MERLITDATA=`"$busy`""
+          Assert ((Get-Content "$logs\unusable.log" -Raw) -match 'holds other files') 'the log gives the reason'
+          Assert (-not (Test-Path $exe)) 'merlit is not left installed'
+          Assert (-not (Test-OnPath)) 'PATH is as before'
+          Assert ((Get-Listed) -eq 0) 'merlit is not listed'
+          Assert ((Get-Files $busy) -ceq $files -and (Get-ChildItem $busy -Force).Count -eq 1) 'the folder is unchanged'
+          Assert ((Get-Content $config -Raw) -ceq $before) 'the setting is unchanged'
+
+          # A path that is not a full one is refused before anything is installed.
+          Invoke-Msi /i relative 1603 'MERLITDATA=library'
+          Assert (-not (Test-Path $exe)) 'merlit is not installed'
+          Assert ((Get-Content $config -Raw) -ceq $before) 'the setting is unchanged'
+      - name: Upload the MSI and the logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: msi
+          path: |
+            target/distrib/*.msi
+            ${{ runner.temp }}/msi-logs/

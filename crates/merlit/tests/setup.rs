@@ -288,6 +288,21 @@ fn given_folder_is_used_without_asking() {
     assert_eq!(snapshot(&existing), before);
 }
 
+/// The MSI (crates/merlit/wix/main.wxs) adds `\.` to the path it is given, so that a path ending in a
+/// backslash does not escape the closing quote.
+#[cfg(windows)]
+#[test]
+fn given_folder_may_end_as_the_msi_writes_it() {
+    let sb = Sandbox::new("msi-path");
+    for (name, end) in [("plain", r"\."), ("backslash", r"\\.")] {
+        let dir = sb.folder(name);
+        let out = sb.setup_given(Path::new(&format!("{}{end}", dir.display())));
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        assert!(is_data_root(&dir));
+        assert_eq!(sb.saved(), Some(dir));
+    }
+}
+
 // scenario: library-setup/Given folder is unusable
 #[test]
 fn given_folder_is_unusable() {

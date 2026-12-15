@@ -255,6 +255,8 @@ impl Ask for Window {
 /// The real [`Ask`]: the window when a desktop is there (and `typed` is false), else typed on standard input.
 pub fn system_ask(typed: bool) -> Box<dyn Ask> {
     if !typed && window::available() {
+        #[cfg(windows)]
+        window::leave_own_console();
         Box::new(Window)
     } else {
         Box::new(Typed(std::io::BufReader::new(std::io::stdin())))
@@ -280,6 +282,31 @@ mod window {
             !station.is_null()
                 && GetUserObjectInformationW(station, UOI_FLAGS, (&mut flags as *mut USEROBJECTFLAGS).cast(), std::mem::size_of::<USEROBJECTFLAGS>() as u32, &mut needed) != 0
                 && flags.dwFlags & WSF_VISIBLE != 0
+        }
+    }
+
+    /// Close the console that Windows opened for this process alone, as when the MSI's wizard starts
+    /// `merlit setup`: an empty console would stay behind the window. A terminal has its shell on the
+    /// console too, and keeps it.
+    #[cfg(windows)]
+    pub fn leave_own_console() {
+        use windows_sys::Win32::System::Console::{
+            FreeConsole, GetConsoleMode, GetConsoleProcessList, GetStdHandle, SetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+        };
+        let mut processes = [0u32; 2];
+        // SAFETY: the list is as long as told; the handles are this process's own.
+        unsafe {
+            if GetConsoleProcessList(processes.as_mut_ptr(), 2) != 1 {
+                return;
+            }
+            // a handle of the closed console may be given to a file opened later: forget it (a pipe or a file stays)
+            for id in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+                let mut mode = 0;
+                if GetConsoleMode(GetStdHandle(id), &mut mode) != 0 {
+                    SetStdHandle(id, std::ptr::null_mut());
+                }
+            }
+            FreeConsole();
         }
     }
 
