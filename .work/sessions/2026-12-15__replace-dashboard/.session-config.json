@@ -210,15 +210,59 @@
         "ticket": "06-msi-entry-and-docs",
         "commit": "210d0ef"
       }
+    },
+    {
+      "at": "2026-12-15T18:12:23.374Z",
+      "event": "changelog_written",
+      "phase": "finish-pending",
+      "detail": {
+        "bump": "minor"
+      }
+    },
+    {
+      "at": "2026-12-15T18:12:30.529Z",
+      "event": "pr_opened",
+      "phase": "finish-pending",
+      "detail": {
+        "url": "https://github.com/rtonneau/Merlit/pull/5"
+      }
+    },
+    {
+      "at": "2026-12-15T18:12:30.608Z",
+      "event": "spec_merged",
+      "phase": "finish-pending",
+      "detail": {
+        "capabilities": [
+          "desktop-app",
+          "installation"
+        ]
+      }
+    },
+    {
+      "at": "2026-12-15T18:12:24.245Z",
+      "event": "session_finished",
+      "phase": "finished",
+      "files": [
+        "INDEX.md"
+      ]
     }
   ],
   "start_commit": "ad7267db7a11e943ebfb57486d1bc96456c578f8",
-  "current_phase": "finish-pending",
+  "current_phase": "finished",
   "git": {
     "branch": "feat/standalone-app-window",
     "base_branch": "main",
     "branch_created_at": "2026-12-15T16:35:31.172Z",
-    "pr_url": null
+    "pr_url": "https://github.com/rtonneau/Merlit/pull/5"
   },
-  "ship_mode": "delegate"
+  "ship_mode": "delegate",
+  "changelog": {
+    "bump": "minor",
+    "floor": "minor",
+    "reason": null,
+    "bullets": 6,
+    "path": ".work/changelog/2026-12-15__replace-dashboard.md",
+    "written_at": "2026-12-15T18:12:23.341Z"
+  },
+  "finished_at": "2026-12-15T18:12:24.245Z"
 }
