@@ -162,6 +162,30 @@
         "ticket": "04-specs-interfaces-and-install",
         "commit": "3597029"
       }
+    },
+    {
+      "at": "2026-12-15T14:43:39.493Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/05-merlit-setup-command.md",
+        "03-implement/05-merlit-setup-command/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "05-merlit-setup-command"
+      }
+    },
+    {
+      "at": "2026-12-15T15:06:53.709Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/05-merlit-setup-command/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "05-merlit-setup-command",
+        "commit": "603d564"
+      }
     }
   ],
   "start_commit": "56ebd89bf434a9eac120169d51c25b92ad2b107a",
