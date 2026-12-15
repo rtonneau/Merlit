@@ -11,6 +11,8 @@ use merlit_dashboard::{Args, StartError};
 mod close;
 mod geometry;
 #[cfg(any(windows, target_os = "macos"))]
+mod help;
+#[cfg(any(windows, target_os = "macos"))]
 mod instance;
 mod links;
 #[cfg(any(windows, target_os = "macos"))]

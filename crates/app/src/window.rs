@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::sync::mpsc;
 
 use crate::close;
+use crate::help;
 use crate::geometry::{self, Kept, Placement, Rect, Saved, Screen, Seen, Zoom};
 use crate::links::{self, Decision};
 use crate::menu::{self, Handler, PageState};
@@ -199,6 +200,12 @@ pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime:
                                 },
                             );
                             let _ = webview.zoom(zoom);
+                        }
+                        menu::DOCUMENTATION => links::open_in_browser(&help::documentation_url()),
+                        menu::REPORT_BUG => links::open_in_browser(&help::bug_report_url(merlit_cli::VERSION, &help::system())),
+                        // Not a blocking dialog, as for a close.
+                        menu::ABOUT => {
+                            runtime.spawn(help::about(&window));
                         }
                         menu::FULL_SCREEN => window.set_fullscreen(window.fullscreen().is_none().then_some(Fullscreen::Borderless(None))),
                         _ => {}

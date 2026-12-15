@@ -60,6 +60,11 @@ pub const ZOOM_RESET: &str = "view.zoom_reset";
 /// The window goes to full screen, or back.
 pub const FULL_SCREEN: &str = "view.fullscreen";
 
+/// The Help items: the window opens the README and the bug form in the browser, and shows About.
+pub const DOCUMENTATION: &str = "help.documentation";
+pub const REPORT_BUG: &str = "help.report_bug";
+pub const ABOUT: &str = "help.about";
+
 /// The label of the agent link item while the link is paused.
 const RESUME: &str = "Resume agent link";
 
@@ -92,6 +97,9 @@ pub const COMMANDS: &[Command] = &[
     page("tools.vectors", "Update semantic vectors…"),
     page("tools.templates", "Update library templates…"),
     page(LINK, "Pause agent link"),
+    window(DOCUMENTATION, "Documentation"),
+    window(REPORT_BUG, "Report a bug…"),
+    window(ABOUT, "About Merlit"),
 ];
 
 pub fn command(id: &str) -> Option<&'static Command> {
@@ -242,6 +250,18 @@ const MENUS: &[(&str, &[Entry])] = &[
             Item(LINK),
         ],
     ),
+    (
+        "&Help",
+        &[
+            Item(DOCUMENTATION),
+            Item(REPORT_BUG),
+            // on macOS About is in the Merlit menu
+            #[cfg(not(target_os = "macos"))]
+            Separator,
+            #[cfg(not(target_os = "macos"))]
+            Item(ABOUT),
+        ],
+    ),
 ];
 
 /// What the page says the menu shows.
@@ -313,7 +333,8 @@ pub fn install(proxy: EventLoopProxy<Message>, window: &tao::window::Window) -> 
         let settings = MenuItem::with_id("file.settings", label("file.settings"), true, None);
         // the Settings shortcut shows here, as on a Mac it always does, and not in File
         attach(&settings, shortcut("file.settings").expect("Settings has a shortcut"))?;
-        menu.append(&Submenu::with_items("Merlit", true, &[&settings, &PredefinedMenuItem::separator(), &quit])?)?;
+        let about = MenuItem::with_id(ABOUT, label(ABOUT), true, None);
+        menu.append(&Submenu::with_items("Merlit", true, &[&about, &PredefinedMenuItem::separator(), &settings, &PredefinedMenuItem::separator(), &quit])?)?;
     }
     for (title, entries) in MENUS {
         let submenu = Submenu::new(*title, true);
@@ -563,6 +584,10 @@ mod tests {
         let mut in_menus = Vec::new();
         for (_, entries) in MENUS {
             menu_ids(entries, &mut in_menus);
+        }
+        // About is in the Merlit menu, which `install` makes
+        if cfg!(target_os = "macos") {
+            in_menus.push(ABOUT);
         }
         let in_menus_set: HashSet<_> = in_menus.iter().copied().collect();
         assert_eq!(in_menus_set.len(), in_menus.len(), "an item twice in the menus");

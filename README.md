@@ -127,6 +127,10 @@ merlit dashboard    # http://127.0.0.1:7878
 Both take `--data <path-to-data-root>` for another library and `--port <number>`.
 `./dashboard/install.ps1 -Run` builds and starts the browser version in one step. See [dashboard/README.md](dashboard/README.md).
 
+In the app window, Help has Documentation (this README), Report a bug and About Merlit. Report a bug opens a
+GitHub issue form in your browser with only the Merlit version and your operating system filled in. The report is
+public: write nothing private in it.
+
 ## Development
 
 [`AGENTS.md`](AGENTS.md) describes the layout, the conventions and the test commands:
