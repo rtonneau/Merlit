@@ -163,6 +163,30 @@
         "ticket": "04-shortcuts-zoom-full-screen",
         "commit": "8b6b777"
       }
+    },
+    {
+      "at": "2026-12-15T21:53:57.442Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/05-status-bar.md",
+        "03-implement/05-status-bar/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "05-status-bar"
+      }
+    },
+    {
+      "at": "2026-12-15T22:01:18.421Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/05-status-bar/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "05-status-bar",
+        "commit": "233a90f"
+      }
     }
   ],
   "start_commit": "f500addcfc13d25b2afda7036d88f01115086970",
