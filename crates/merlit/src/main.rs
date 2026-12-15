@@ -208,6 +208,8 @@ enum Command {
     Mcp,
     /// Serve the Dashboard on http://127.0.0.1:<port> over the Data root (--data, MERLIT_DATA or the User config)
     Dashboard(merlit_dashboard::Args),
+    /// Show the Dashboard in a window of its own (Windows and macOS), over the Data root (--data, MERLIT_DATA or the User config); ends when the window closes
+    App(merlit_dashboard::Args),
 }
 
 #[derive(Subcommand)]
@@ -1148,7 +1150,8 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         | Command::Setup { .. }
         | Command::Doctor
         | Command::SelfUpdate { .. }
-        | Command::Dashboard(_) => {
+        | Command::Dashboard(_)
+        | Command::App(_) => {
             unreachable!("handled in main")
         }
     }
@@ -1220,6 +1223,7 @@ fn main() -> ExitCode {
             merlit_dashboard::run(cli.data.clone(), a);
             Some(Ok(0))
         }
+        Command::App(a) => Some(merlit_app::run(cli.data.clone(), a).map(|()| 0).map_err(|e| Failure { message: e.message, code: e.code as u8 })),
         Command::Crossref { action } => Some(run_crossref(&cli, action)),
         Command::Openalex { action: OpenalexCommand::Test { json } } => {
             let root = net::api_root(openalex::API_ENV, openalex::API_ROOT);

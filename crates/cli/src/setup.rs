@@ -278,6 +278,10 @@ pub fn system_ask(typed: bool) -> Box<dyn Ask> {
     }
 }
 
+/// For `merlit app` on a Windows that ignores the manifest's `consoleAllocationPolicy` (before 11 24H2).
+#[cfg(windows)]
+pub use window::leave_own_console;
+
 #[cfg(any(windows, target_os = "macos"))]
 mod window {
     use std::path::{Path, PathBuf};
