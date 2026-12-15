@@ -262,6 +262,12 @@ data update`). Nothing is committed.
   cache in the state folder, not the base, takes minutes and holds no lock.
 - Closed to agents: the POST is refused (403) and listed, and the GET is not open either.
 
+The Maintenance view (header tab, after Semantic) shows the four commands, each with what it does, a Run button, its
+progress and its last result with the time. It reads `GET /api/maintenance` on opening and every 1.5 s while one runs, so a
+command that was left running shows its progress on return. The check's errors are listed by paper, and a paper opens in
+the Library; the warnings follow. Vectors and templates ask first, in the page (minutes and a model download; edits to the
+template files are overwritten); Cancel sends no request. The agent's `view` command (`screen_view`) accepts `Maintenance`.
+
 ## Machine settings
 
 `env/<MACHINE>/settings.toml` (MACHINE = `COMPUTERNAME` upper-cased; one tracked file per desktop, ADR 0002)

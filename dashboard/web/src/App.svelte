@@ -7,6 +7,7 @@
   import { Tags } from './tags/index.js';
   import { Authors } from './authors/index.js';
   import { Semantic } from './semantic/index.js';
+  import { Maintenance } from './maintenance/index.js';
   import { loadTagInfo } from './tagInfo.svelte.js';
   import { loadAuthorInfo } from './authorInfo.svelte.js';
   import { applyTheme } from './theme.js';
@@ -241,6 +242,10 @@
           title="search the base by meaning, and find related papers"
           onclick={() => { go('Semantic'); }}>Semantic</button>
         <button
+          class="{tab} {current === 'Maintenance' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'}"
+          title="check, rebuild, update the Vector cache and the template files"
+          onclick={() => { go('Maintenance'); }}>Maintenance</button>
+        <button
           class="{tab} text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
           title="scan, upload and ingest PDFs (Library panel)"
           onclick={() => { go('Add papers'); }}>Add papers</button>
@@ -292,6 +297,8 @@
       <Authors onfilter={showLibraryFiltered} onopen={showLibraryPaper} {views} />
     {:else if current === 'Semantic'}
       <Semantic onopen={showLibraryPaper} {views} />
+    {:else if current === 'Maintenance'}
+      <Maintenance onopen={showLibraryPaper} {views} />
     {:else}
       <Settings {views} />
     {/if}
