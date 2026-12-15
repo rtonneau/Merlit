@@ -1,0 +1,69 @@
+{
+  "session_id": "2026-12-15__first-living-specs-baseline",
+  "feature_name": "first living specs baseline",
+  "scratch_dir": ".scratch/tests/2026-12-15__first-living-specs-baseline",
+  "created_at": "2026-12-15T13:22:08.702Z",
+  "template_version": 2,
+  "history": [
+    {
+      "at": "2026-12-15T13:22:08.702Z",
+      "event": "session_started",
+      "phase": "grill",
+      "files": [
+        "01-grill/resume.md"
+      ]
+    },
+    {
+      "at": "2026-12-15T13:46:45.423Z",
+      "event": "grill_written",
+      "phase": "plan-not-started",
+      "files": [
+        "01-grill/resume.md",
+        "01-grill/spec/library-setup.md"
+      ]
+    },
+    {
+      "at": "2026-12-15T13:46:45.584Z",
+      "event": "plan_started",
+      "phase": "plan",
+      "files": [
+        "02-plan/plan.md"
+      ]
+    },
+    {
+      "at": "2026-12-15T13:49:28.018Z",
+      "event": "branch_created",
+      "phase": "plan",
+      "detail": {
+        "branch": "feat/living-specs-library-setup",
+        "base": "main"
+      }
+    },
+    {
+      "at": "2026-12-15T13:49:28.081Z",
+      "event": "plan_written",
+      "phase": "ship",
+      "files": [
+        "02-plan/plan.md",
+        "02-plan/tickets/01-specs-data-and-conversion.md",
+        "02-plan/tickets/02-specs-records-and-checks.md",
+        "02-plan/tickets/03-specs-workflows-and-search.md",
+        "02-plan/tickets/04-specs-interfaces-and-install.md",
+        "02-plan/tickets/05-merlit-setup-command.md",
+        "02-plan/tickets/06-scripts-guide-and-doctor.md",
+        "02-plan/tickets/07-msi-library-folder.md"
+      ],
+      "detail": {
+        "tickets": 7
+      }
+    }
+  ],
+  "start_commit": "56ebd89bf434a9eac120169d51c25b92ad2b107a",
+  "current_phase": "ship",
+  "git": {
+    "branch": "feat/living-specs-library-setup",
+    "base_branch": "main",
+    "branch_created_at": "2026-12-15T13:49:28.018Z",
+    "pr_url": null
+  }
+}
