@@ -211,10 +211,34 @@
         "ticket": "06-help-and-bug-report",
         "commit": "1db240d"
       }
+    },
+    {
+      "at": "2026-12-15T22:03:47.483Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/07-open-library-folder.md",
+        "03-implement/07-open-library-folder/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "07-open-library-folder"
+      }
+    },
+    {
+      "at": "2026-12-15T22:25:38.808Z",
+      "event": "ticket_done",
+      "phase": "finish-pending",
+      "files": [
+        "03-implement/07-open-library-folder/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "07-open-library-folder",
+        "commit": "35014ac"
+      }
     }
   ],
   "start_commit": "f500addcfc13d25b2afda7036d88f01115086970",
-  "current_phase": "ship",
+  "current_phase": "finish-pending",
   "git": {
     "branch": "feat/app-menu-bar",
     "base_branch": "main",
