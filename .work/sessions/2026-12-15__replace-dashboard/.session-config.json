@@ -56,6 +56,40 @@
       "detail": {
         "tickets": 6
       }
+    },
+    {
+      "at": "2026-12-15T16:35:35.045Z",
+      "event": "auto_started",
+      "phase": "ship",
+      "detail": {
+        "target": "finish",
+        "steps": "ship → finish",
+        "shipMode": "delegate"
+      }
+    },
+    {
+      "at": "2026-12-15T16:35:35.401Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/01-window-without-console.md",
+        "03-implement/01-window-without-console/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "01-window-without-console"
+      }
+    },
+    {
+      "at": "2026-12-15T16:49:58.453Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/01-window-without-console/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "01-window-without-console",
+        "commit": "f144c8a"
+      }
     }
   ],
   "start_commit": "ad7267db7a11e943ebfb57486d1bc96456c578f8",
@@ -65,5 +99,6 @@
     "base_branch": "main",
     "branch_created_at": "2026-12-15T16:35:31.172Z",
     "pr_url": null
-  }
+  },
+  "ship_mode": "delegate"
 }
