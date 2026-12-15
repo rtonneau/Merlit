@@ -270,15 +270,71 @@
         "ticket": "07-msi-library-folder",
         "commit": "3793ea4"
       }
+    },
+    {
+      "at": "2026-12-15T16:05:48.866Z",
+      "event": "changelog_written",
+      "phase": "finish-pending",
+      "detail": {
+        "bump": "minor"
+      }
+    },
+    {
+      "at": "2026-12-15T16:05:55.191Z",
+      "event": "pr_opened",
+      "phase": "finish-pending",
+      "detail": {
+        "url": "https://github.com/rtonneau/Merlit/pull/4"
+      }
+    },
+    {
+      "at": "2026-12-15T16:05:55.210Z",
+      "event": "spec_merged",
+      "phase": "finish-pending",
+      "detail": {
+        "capabilities": [
+          "installation",
+          "library-setup"
+        ]
+      }
+    },
+    {
+      "at": "2026-12-15T16:05:49.378Z",
+      "event": "session_finished",
+      "phase": "finished",
+      "files": [
+        "INDEX.md"
+      ]
+    },
+    {
+      "at": "2026-12-15T16:05:55.242Z",
+      "event": "scratch_cleaned",
+      "phase": "finished",
+      "detail": {
+        "policy": "build-artifacts",
+        "removed": [
+          ".scratch/tests/2026-12-15__first-living-specs-baseline/dl/dist"
+        ],
+        "freedBytes": 21750811
+      }
     }
   ],
   "start_commit": "56ebd89bf434a9eac120169d51c25b92ad2b107a",
-  "current_phase": "finish-pending",
+  "current_phase": "finished",
   "git": {
     "branch": "feat/living-specs-library-setup",
     "base_branch": "main",
     "branch_created_at": "2026-12-15T13:49:28.018Z",
-    "pr_url": null
+    "pr_url": "https://github.com/rtonneau/Merlit/pull/4"
   },
-  "ship_mode": "delegate"
+  "ship_mode": "delegate",
+  "changelog": {
+    "bump": "minor",
+    "floor": "minor",
+    "reason": null,
+    "bullets": 5,
+    "path": ".work/changelog/2026-12-15__first-living-specs-baseline.md",
+    "written_at": "2026-12-15T16:05:48.858Z"
+  },
+  "finished_at": "2026-12-15T16:05:49.378Z"
 }
