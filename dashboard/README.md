@@ -1,12 +1,13 @@
 # Merlit dashboard
 
-A local web dashboard for the knowledge base: a Rust server (axum) that embeds a
-Svelte + Vite front end in the binary. It listens on 127.0.0.1 only.
+The Dashboard of the knowledge base: an app with its own window (`merlit app`, Windows and macOS), or a page in the
+browser (`merlit dashboard`). Both are the same Rust server (axum), which embeds a Svelte + Vite front end in the
+binary and listens on 127.0.0.1 only.
 
 ## Build
 
 One step, on Windows (install or update): `./dashboard/install.ps1` from the repository root
-(`-Pull` runs `git pull --ff-only` first, `-Run [-Port N]` starts the built binary afterwards). After installing it runs `merlit setup`, which asks for the library folder
+(`-Pull` runs `git pull --ff-only` first, `-Run [-Port N]` starts the built binary afterwards). After installing it runs `merlit setup`, which adds the Merlit icon and asks for the library folder
 (the Data root); `-Data <path>` gives the folder without a question, `-SkipSetup` leaves the step out. Users of the
 one-line installers run `merlit setup` themselves. `update.ps1` asks the same once per run (`-Data` skips the
 question and saves the folder, `-SkipData` skips it and the template refresh).
@@ -20,7 +21,7 @@ cd ../.. && cargo build                            # workspace root; embeds web/
 Build the front end before `cargo build`: the binary embeds `web/dist`.
 
 The Dashboard is a library crate (`merlit-dashboard`, entry point `run`); the `merlit` binary
-(`crates/merlit`) serves it as `merlit dashboard`. `install.ps1` installs that command
+(`crates/merlit`) serves it as `merlit dashboard`, and shows it in a window as `merlit app` (`crates/app`). `install.ps1` installs that command
 (`cargo install --path crates/merlit --locked --force`, into `~/.cargo/bin`, which must be on `PATH`).
 The server does not run it for its own settings: it links the CLI crate's
 `settings` module (`crates/cli/src/settings.rs`; `dashboard/src/settings.rs` re-exports it and adds the
@@ -30,12 +31,15 @@ validation). Skills and mcp-hub (`merlit mcp`) call `merlit` from `PATH` and sto
 ## Run
 
 ```bash
+merlit app                                                          # its own window, as the Merlit icon does
 merlit dashboard --data <path-to-data-root>                         # http://127.0.0.1:7878
 merlit dashboard --port 8000 --data <path-to-data-root>
 cargo run -p merlit -- dashboard --data <path-to-data-root>          # from the sources
 ```
 
 `--port` defaults to 7878; `--data` (alias `--root`) defaults to `MERLIT_DATA`, else `data_root` of the User config.
+`merlit app` takes the same options. [docs/INSTALL.md](../docs/INSTALL.md#7-start-merlit) says how the window behaves
+(one window, closing, a port in use, WebView2).
 `GET /api/health` returns `{"status":"ok","root":"..."}`.
 
 ## Library and paper view
@@ -407,8 +411,8 @@ through the server ([ADR 0008](../.work/adr/0008-mcp-control-of-dashboard.md)). 
 same tools, texts and answers), which calls this server and marks every request with the header
 `X-Merlit-Agent: 1`. It talks to `http://127.0.0.1:7878`; set `MERLIT_DASHBOARD_URL` for another port (only
 an `http` URL of `127.0.0.1` or `localhost` with a port is accepted). It is a separate process, so its tools are there
-when the server is not running, and then say how to start it (naming the repository given with `--root`, else the one
-the command was built from). It is registered through the dotfiles MCP manifest: the Hub-served entry `merlit`
+when the server is not running, and then say how to start it (`merlit app` or `merlit dashboard`, with the Data root).
+It is registered through the dotfiles MCP manifest: the Hub-served entry `merlit`
 runs `merlit mcp`, so the command must be on `PATH` (`./dashboard/install.ps1` installs it). It needs no Python.
 
 A Dashboard built before the link does not have it: stop the running one, rebuild with `./dashboard/install.ps1` and
@@ -524,6 +528,9 @@ cargo test --workspace
 ```
 
 This runs the server's tests and the Core crate's (`crates/core`).
+
+`merlit setup` writes the Merlit icon in the folder `MERLIT_ICON_DIR` when that is set, instead of the Start menu or
+`~/Applications`. `.cargo/config.toml` sets it, so `cargo run` and the tests never touch the real ones.
 
 ## Core crate
 

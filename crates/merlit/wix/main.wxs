@@ -126,11 +126,29 @@
                                 Name='merlit.exe'
                                 DiskId='1'
                                 Source='$(var.CargoTargetBinDir)\merlit.exe'
-                                KeyPath='yes'/>
+                                KeyPath='yes'>
+                                <!-- Not advertised: a plain .lnk on merlit.exe, for all users, as `merlit setup` makes for one user. -->
+                                <Shortcut
+                                    Id='AppShortcut'
+                                    Directory='ProgramMenuFolder'
+                                    Name='Merlit'
+                                    Description='Merlit'
+                                    Arguments='app'
+                                    Icon='merlit.ico'
+                                    Advertise='no'/>
+                            </File>
+                            <!-- Read by `merlit setup` (crates/cli/src/app_icon.rs), which makes no second icon for this copy. -->
+                            <RegistryValue
+                                Root='HKLM'
+                                Key='SOFTWARE\Merlit'
+                                Name='InstallDir'
+                                Type='string'
+                                Value='[APPLICATIONFOLDER]'/>
                         </Component>
                     </Directory>
                 </Directory>
             </Directory>
+            <Directory Id='ProgramMenuFolder'/>
         </Directory>
 
         <Feature
@@ -160,6 +178,9 @@
                 <ComponentRef Id='Path'/>
             </Feature>
         </Feature>
+
+        <!-- From the folder of this file: dist and a direct call of candle run in different folders. -->
+        <Icon Id='merlit.ico' SourceFile='$(sys.SOURCEFILEDIR)..\..\app\assets\merlit.ico'/>
 
         <SetProperty Id='ARPINSTALLLOCATION' Value='[APPLICATIONFOLDER]' After='CostFinalize'/>
 

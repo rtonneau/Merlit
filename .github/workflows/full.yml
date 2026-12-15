@@ -111,6 +111,17 @@ jobs:
           function Get-Listed { @(Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'merlit' }).Count }
           function Test-OnPath { ([Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';').TrimEnd('\') -contains (Split-Path $exe) }
           function Get-Files([string]$dir) { (Get-ChildItem $dir -Recurse -File | Sort-Object FullName | ForEach-Object { "$($_.FullName) $((Get-FileHash $_.FullName).Hash)" }) -join "`n" }
+          # Over the Start menus of all users and of this user, where `merlit setup` makes its own entry.
+          function Get-Entries { Get-ChildItem "$env:ProgramData\Microsoft\Windows\Start Menu", "$env:APPDATA\Microsoft\Windows\Start Menu" -Recurse -Filter 'Merlit*.lnk' -ErrorAction SilentlyContinue }
+          function Assert-OneEntry([string]$program) {
+            $entries = @(Get-Entries)
+            Assert ($entries.Count -eq 1) "the Start menus hold one Merlit entry (got $($entries.Count): $($entries.FullName -join ', '))"
+            Assert ($entries[0].FullName.StartsWith($env:ProgramData, 'OrdinalIgnoreCase')) 'it is there for all users'
+            $link = (New-Object -ComObject WScript.Shell).CreateShortcut($entries[0].FullName)
+            Assert ($link.TargetPath -eq $program -and $link.Arguments -ceq 'app') "it starts merlit app (got $($link.TargetPath) $($link.Arguments))"
+            Assert (Test-Path ([Environment]::ExpandEnvironmentVariables($link.IconLocation) -replace ',\d+$')) "its icon is there ($($link.IconLocation))"
+          }
+          function Assert-NoEntry { Assert (@(Get-Entries).Count -eq 0) 'the Start menus hold no Merlit entry' }
           function Get-Saved { python -c "import sys, tomllib; sys.stdout.reconfigure(encoding='utf-8'); print(tomllib.load(open(sys.argv[1], 'rb'))['data_root'])" $config }
 
           # The setting the user has before the first install.
@@ -120,6 +131,8 @@ jobs:
 
           # scenario: library-setup/Silent install without a folder
           # scenario: installation/MSI install with the defaults
+          # scenario: installation/MSI adds the Start menu entry
+          Assert-NoEntry
           Invoke-Msi /i no-folder 0
           Assert (Test-Path $exe) 'merlit is in Program Files'
           & $exe --version
@@ -127,8 +140,11 @@ jobs:
           Assert (Test-OnPath) 'its folder is on the system PATH'
           Assert ((Get-Listed) -eq 1) 'merlit is listed among the installed apps'
           Assert ((Get-Content $config -Raw) -ceq $before) 'the setting is kept'
+          Assert-OneEntry $exe
+          # scenario: installation/MSI uninstall removes its entry
           Invoke-Msi /x no-folder-uninstall 0
           Assert (-not (Test-Path $exe)) 'merlit is gone'
+          Assert-NoEntry
 
           # scenario: installation/Silent install sets the given folder
           # A missing folder, with a space in its path, becomes the library of the installing user.
@@ -136,6 +152,7 @@ jobs:
           Invoke-Msi /i folder 0 "MERLITDATA=`"$library`""
           Assert (Test-Path "$library\.merlit-data.toml") 'the library is made'
           Assert ((Get-Saved) -eq $library) 'the library is set for this user'
+          Assert-OneEntry $exe
           $files = Get-Files $library
 
           # scenario: installation/Uninstall keeps the base
@@ -152,6 +169,19 @@ jobs:
           Assert ((Get-Files $library) -ceq $files) 'its files are unchanged'
           Invoke-Msi /x existing-uninstall 0
 
+          # Another folder than Program Files: its `merlit setup`, run by the MSI and then by hand, knows
+          # the copy as the MSI's and adds no second entry.
+          $chosen = "$env:RUNNER_TEMP\Chosen folder"
+          Invoke-Msi /i chosen 0 "APPLICATIONFOLDER=`"$chosen`" MERLITDATA=`"$library`""
+          Assert (Test-Path "$chosen\bin\merlit.exe") 'merlit is in the chosen folder'
+          Assert-OneEntry "$chosen\bin\merlit.exe"
+          & "$chosen\bin\merlit.exe" setup --data $library
+          Assert ($LASTEXITCODE -eq 0) 'setup runs again'
+          Assert-OneEntry "$chosen\bin\merlit.exe"
+          Invoke-Msi /x chosen-uninstall 0
+          Assert-NoEntry
+          Assert (-not (Test-Path HKLM:\SOFTWARE\Merlit)) 'the registry no longer names its folder'
+
           # scenario: installation/Silent install with an unusable folder is rolled back
           # A folder that holds other files fails the install, which is rolled back.
           New-Item -ItemType Directory $busy | Out-Null
@@ -163,6 +193,7 @@ jobs:
           Assert (-not (Test-Path $exe)) 'merlit is not left installed'
           Assert (-not (Test-OnPath)) 'PATH is as before'
           Assert ((Get-Listed) -eq 0) 'merlit is not listed'
+          Assert-NoEntry
           Assert ((Get-Files $busy) -ceq $files -and (Get-ChildItem $busy -Force).Count -eq 1) 'the folder is unchanged'
           Assert ((Get-Content $config -Raw) -ceq $before) 'the setting is unchanged'
 
@@ -193,6 +224,7 @@ jobs:
           # scenario: installation/Newer MSI replaces the older
           Invoke-Msi /i upgrade 0
           Assert ((Get-Listed) -eq 1 -and (Get-Version) -ne '0.0.1') 'the new version replaced the older'
+          Assert-OneEntry $exe
 
           # scenario: installation/Older MSI is refused
           $msi = $old
@@ -201,6 +233,7 @@ jobs:
           Assert ((Test-Path $exe) -and (Get-Version) -ne '0.0.1') 'the newer version stays'
           $msi = $new
           Invoke-Msi /x upgrade-uninstall 0
+          Assert-NoEntry
 
           # A path that is not a full one is refused before anything is installed.
           Invoke-Msi /i relative 1603 'MERLITDATA=library'

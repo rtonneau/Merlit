@@ -111,7 +111,7 @@ pub const CONFIRM_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const CONFIRMS_KEPT: usize = 20;
 
 pub const NO_TAB_REASON: &str =
-    "no Dashboard tab is connected; the user must open the Dashboard in a browser";
+    "no Dashboard tab is connected; the user must open Merlit (`merlit app`) or the Dashboard in a browser";
 pub const TAB_STUCK_REASON: &str = "the Dashboard tab stopped reading its channel, which is now \
     closed; it reconnects by itself, so try again";
 pub const TAB_CLOSED_REASON: &str =

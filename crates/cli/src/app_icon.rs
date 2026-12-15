@@ -19,7 +19,8 @@ const NAME: &str = "Merlit";
 pub fn create() -> Result<Option<PathBuf>, String> {
     let exe = std::env::current_exe().map_err(|e| format!("cannot find this copy of merlit: {e}"))?;
     let Some(dir) = icon_dir() else { return Ok(None) };
-    if std::env::var_os(ICON_DIR_ENV).is_none() && is_msi_copy(&exe, &program_files()) {
+    #[cfg(windows)]
+    if std::env::var_os(ICON_DIR_ENV).is_none() && msi_folder().is_some_and(|folder| is_msi_copy(&exe, &folder)) {
         return Ok(None);
     }
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
@@ -38,18 +39,39 @@ fn icon_dir() -> Option<PathBuf> {
     None
 }
 
-/// The folders the MSI installs in unless the user chooses another one.
-fn program_files() -> Vec<PathBuf> {
-    ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"].iter().filter_map(|v| std::env::var_os(v)).map(PathBuf::from).collect()
+/// The folder the MSI installed in, which it keeps in the registry while it is installed
+/// (`InstallDir`, crates/merlit/wix/main.wxs); None when it is not.
+#[cfg(windows)]
+fn msi_folder() -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows::core::w;
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6464KEY};
+
+    let mut text = vec![0u16; 32 * 1024]; // the longest path of Windows
+    let mut bytes = (text.len() * 2) as u32;
+    // SAFETY: `bytes` is the size of `text`, and both outlive the call.
+    let read = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            w!(r"SOFTWARE\Merlit"),
+            w!("InstallDir"),
+            RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY,
+            None,
+            Some(text.as_mut_ptr().cast()),
+            Some(&mut bytes),
+        )
+    };
+    read.ok().ok()?;
+    let end = text.iter().position(|&c| c == 0)?;
+    Some(std::ffi::OsString::from_wide(&text[..end]).into())
 }
 
-/// Is `exe` in one of `roots`? The MSI installs in `Program Files` and has its own Start menu entry.
-/// shortcut: an MSI copy in a folder the user chose gets a second entry; upgrade when the MSI
-/// registers its folder where setup can read it.
-fn is_msi_copy(exe: &Path, roots: &[PathBuf]) -> bool {
+/// Is `exe` the copy the MSI put in `folder`? That one has the Start menu entry of the MSI.
+#[cfg(windows)]
+fn is_msi_copy(exe: &Path, folder: &Path) -> bool {
     // Windows paths do not differ by case
     let lower = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
-    cfg!(windows) && roots.iter().any(|r| lower(exe).starts_with(lower(r)))
+    lower(exe) == lower(&folder.join(r"bin\merlit.exe"))
 }
 
 #[cfg(windows)]
@@ -191,11 +213,15 @@ mod tests {
         assert!(!script.contains("a b"), "no path in the script");
     }
 
+    #[cfg(windows)]
     #[test]
-    fn only_a_copy_in_program_files_is_the_msis() {
-        let roots = [PathBuf::from(r"C:\Program Files")];
-        assert_eq!(is_msi_copy(Path::new(r"c:\program files\merlit\bin\merlit.exe"), &roots), cfg!(windows));
-        assert!(!is_msi_copy(Path::new(r"C:\Users\x\.cargo\bin\merlit.exe"), &roots));
+    fn only_the_copy_in_the_folder_of_the_msi_is_the_msis() {
+        let msi = |exe: &str, folder: &str| is_msi_copy(Path::new(exe), Path::new(folder));
+        assert!(msi(r"c:\my tools\MERLIT\bin\merlit.exe", r"C:\My Tools\merlit\"));
+        assert!(msi(r"C:\My Tools\merlit\bin\merlit.exe", r"C:\My Tools\merlit"));
+        assert!(!msi(r"C:\My Tools\merlit 2\bin\merlit.exe", r"C:\My Tools\merlit\"));
+        assert!(!msi(r"C:\Users\x\.cargo\bin\merlit.exe", r"C:\"), "a copy of another install below the folder of the MSI");
+        assert!(!msi(r"C:\Users\x\.cargo\bin\merlit.exe", ""));
     }
 
     #[cfg(unix)]

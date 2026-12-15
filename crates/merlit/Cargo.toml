@@ -19,6 +19,9 @@ upgrade-guid = "760DD501-A326-47E2-80A7-A8A5345C06A9"
 path-guid = "A9275E57-7E6B-478B-B4EE-126C2D2ED793"
 license = false
 eula = false
+# The MSI's validation takes any Start menu shortcut for one of a single user, and wants its component keyed
+# in HKCU. This MSI is per machine only (`InstallScope` in wix/main.wxs): its shortcut is for all users.
+linker-args = ["-sice:ICE43", "-sice:ICE57"]
 
 # The one executable: `merlit`, installed with `cargo install --path crates/merlit` (dashboard/install.ps1
 # does it). The commands live in merlit-cli, the Dashboard server in merlit-dashboard; this crate only
