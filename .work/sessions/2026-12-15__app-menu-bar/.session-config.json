@@ -187,6 +187,30 @@
         "ticket": "05-status-bar",
         "commit": "233a90f"
       }
+    },
+    {
+      "at": "2026-12-15T22:01:19.255Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/06-help-and-bug-report.md",
+        "03-implement/06-help-and-bug-report/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "06-help-and-bug-report"
+      }
+    },
+    {
+      "at": "2026-12-15T22:03:46.446Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/06-help-and-bug-report/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "06-help-and-bug-report",
+        "commit": "1db240d"
+      }
     }
   ],
   "start_commit": "f500addcfc13d25b2afda7036d88f01115086970",
