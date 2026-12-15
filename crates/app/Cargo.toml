@@ -21,7 +21,10 @@ tokio = { version = "1", features = ["rt-multi-thread"] }
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 wry = { version = "0.58", default-features = false, features = ["os-webview"] }
 tao = { version = "0.38", default-features = false, features = ["rwh_06"] }
+# The question of a close, owned by the window (the same features as merlit-cli's).
+rfd = { version = "0.18", default-features = false }
 
-# A second start lets the open window take the foreground (AllowSetForegroundWindow).
+# A second start lets the open window take the foreground (AllowSetForegroundWindow), with the
+# question it shows (GetLastActivePopup).
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }

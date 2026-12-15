@@ -7,6 +7,8 @@ use std::path::PathBuf;
 
 use merlit_dashboard::{Args, StartError};
 
+#[cfg(any(windows, target_os = "macos"))]
+mod close;
 mod geometry;
 #[cfg(any(windows, target_os = "macos"))]
 mod instance;

@@ -1,7 +1,11 @@
 //! The window of `merlit app`: a `tao` window with a `wry` webview on the Dashboard server.
 
+use std::cell::RefCell;
 use std::path::Path;
+use std::rc::Rc;
+use std::sync::mpsc;
 
+use crate::close;
 use crate::geometry::{self, Placement, Rect, Saved, Screen};
 use crate::links::{self, Decision};
 use crate::start::fail;
@@ -32,11 +36,18 @@ fn window_icon() -> Option<Icon> {
     }
 }
 
-/// Sent to the event loop by a later `merlit app`: bring the window to the front.
+/// Sent to the event loop by the other threads.
 #[derive(Debug)]
-pub struct Forward;
+pub enum Message {
+    /// A later `merlit app`: bring the window to the front.
+    Forward,
+    /// The check of a close has ended: the question to ask first, or None to close.
+    Checked(Option<String>),
+    /// The user answered that question: true to close.
+    Answered(bool),
+}
 
-pub fn event_loop() -> EventLoop<Forward> {
+pub fn event_loop() -> EventLoop<Message> {
     EventLoopBuilder::with_user_event().build()
 }
 
@@ -54,7 +65,8 @@ fn screens<T>(event_loop: &EventLoop<T>) -> Vec<Screen> {
 }
 
 /// Show the Dashboard on `port`, which serves the Data root `root`, until the user closes the window.
-pub fn show(mut event_loop: EventLoop<Forward>, port: u16, root: &Path) -> Result<(), StartError> {
+/// The question of a close waits for its answer on `runtime`.
+pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime: &tokio::runtime::Handle) -> Result<(), StartError> {
     let own = format!("127.0.0.1:{port}");
     let url = format!("http://{own}");
     // The webview keeps its data (cookies, cache) in the state folder, not beside the executable.
@@ -72,8 +84,11 @@ pub fn show(mut event_loop: EventLoop<Forward>, port: u16, root: &Path) -> Resul
     };
     let window = builder.build(&event_loop).map_err(|e| fail(format!("cannot open the window: {e}")))?;
     let mut context = WebContext::new(Some(web_data));
-    let (nav_own, win_own) = (own.clone(), own);
-    let _webview = WebViewBuilder::new_with_web_context(&mut context)
+    let (nav_own, win_own) = (own.clone(), own.clone());
+    // Where the page's answer to the close in progress goes.
+    let asked: Rc<RefCell<Option<mpsc::Sender<Option<String>>>>> = Rc::default();
+    let answers = asked.clone();
+    let webview = WebViewBuilder::new_with_web_context(&mut context)
         .with_url(&url)
         // A link to another site, and a new window (`target="_blank"`), open in the browser: the
         // window shows the Dashboard only. Not `with_drag_drop_handler`: it would stop the HTML
@@ -91,6 +106,12 @@ pub fn show(mut event_loop: EventLoop<Forward>, port: u16, root: &Path) -> Resul
             }
             NewWindowResponse::Deny
         })
+        .with_ipc_handler(move |message| {
+            let Some(unsaved) = close::page_answer(&message.uri().to_string(), &own, message.body()) else { return };
+            if let Some(to) = answers.borrow().as_ref() {
+                let _ = to.send(unsaved);
+            }
+        })
         .build(&window)
         .map_err(|e| fail(format!("the system webview cannot start: {e}; run `merlit dashboard` and open {url} in a browser")))?;
     // The place to save: the last one while the window was neither maximised nor minimised (a
@@ -101,6 +122,9 @@ pub fn show(mut event_loop: EventLoop<Forward>, port: u16, root: &Path) -> Resul
     // whole batch: on Windows a maximising window sends Moved (to the maximised rectangle) before
     // Resized sets its maximised flag, so reading at Moved would save the maximised rectangle.
     let mut changed = false;
+    // From the close button until the window closes or the user cancels: another click changes nothing.
+    let mut closing = false;
+    let proxy = event_loop.create_proxy();
     event_loop.run_return(|event, _, flow| {
         *flow = ControlFlow::Wait;
         match event {
@@ -117,11 +141,29 @@ pub fn show(mut event_loop: EventLoop<Forward>, port: u16, root: &Path) -> Resul
                     }
                 }
             }
-            Event::UserEvent(Forward) => {
+            Event::UserEvent(Message::Forward) => {
                 window.set_minimized(false);
                 window.set_focus();
+                #[cfg(windows)]
+                focus_question(&window);
             }
-            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } if !closing => {
+                closing = true;
+                let (to, page) = mpsc::channel();
+                *asked.borrow_mut() = Some(to);
+                // an error is no answer
+                let _ = webview.evaluate_script(close::ASK_PAGE);
+                let proxy = proxy.clone();
+                std::thread::spawn(move || proxy.send_event(Message::Checked(close::question(port, &page, close::PATIENCE))));
+            }
+            Event::UserEvent(Message::Checked(Some(question))) => {
+                // Not a blocking dialog: the event loop goes on, so a later start still brings the window forward.
+                let answer = close::ask(&window, &question);
+                let proxy = proxy.clone();
+                runtime.spawn(async move { proxy.send_event(Message::Answered(answer.await)) });
+            }
+            Event::UserEvent(Message::Answered(false)) => closing = false,
+            Event::UserEvent(Message::Checked(None) | Message::Answered(true)) => {
                 if let Some(rect) = normal {
                     geometry::save(&geometry_file, &Saved { rect, maximized });
                 }
@@ -131,4 +173,13 @@ pub fn show(mut event_loop: EventLoop<Forward>, port: u16, root: &Path) -> Resul
         }
     });
     Ok(())
+}
+
+/// The question of a close is over the window, which takes no input meanwhile: give it the keyboard.
+#[cfg(windows)]
+fn focus_question(window: &tao::window::Window) {
+    use tao::platform::windows::WindowExtWindows;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetLastActivePopup, SetForegroundWindow};
+    // SAFETY: plain calls on this thread's own window; without a question it is the window itself.
+    unsafe { SetForegroundWindow(GetLastActivePopup(window.hwnd() as _)) };
 }

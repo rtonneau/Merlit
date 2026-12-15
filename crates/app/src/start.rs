@@ -27,7 +27,7 @@ pub fn run(data: Option<PathBuf>, args: &Args) -> Result<(), StartError> {
     let event_loop = window::event_loop();
     let proxy = event_loop.create_proxy();
     let state = dataroot::state_dir().map_err(fail)?;
-    let Some(instance) = instance::claim(&state, move || proxy.send_event(window::Forward).is_ok()).map_err(fail)? else {
+    let Some(instance) = instance::claim(&state, move || proxy.send_event(window::Message::Forward).is_ok()).map_err(fail)? else {
         println!("Merlit is already open: its window comes to the front");
         return Ok(());
     };
@@ -50,7 +50,7 @@ pub fn run(data: Option<PathBuf>, args: &Args) -> Result<(), StartError> {
         }
         Err(e) => return Err(e),
     };
-    let shown = window::show(event_loop, args.port, &root);
+    let shown = window::show(event_loop, args.port, &root, runtime.handle());
     // Free the port before the instance: the next start may be waiting for it. A joined server goes on.
     if let Some(server) = server {
         server.abort();
@@ -126,19 +126,24 @@ fn holder(port: u16, patience: Duration) -> Holder {
 }
 
 /// The `root` of `GET /api/health`.
-fn health(mut stream: TcpStream, port: u16) -> Option<PathBuf> {
-    stream.write_all(format!("GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").as_bytes()).ok()?;
-    let mut answer = String::new();
-    stream.take(64 * 1024).read_to_string(&mut answer).ok()?;
-    let (head, body) = answer.split_once("\r\n\r\n")?;
-    if !head.starts_with("HTTP/1.1 200 ") {
-        return None;
-    }
-    let health: serde_json::Value = serde_json::from_str(body).ok()?;
+fn health(stream: TcpStream, port: u16) -> Option<PathBuf> {
+    let health = get(stream, port, "/api/health")?;
     if health["status"] != "ok" {
         return None;
     }
     health["root"].as_str().map(PathBuf::from)
+}
+
+/// The JSON answer of a Dashboard to `GET path`; None for anything else.
+pub fn get(mut stream: TcpStream, port: u16, path: &str) -> Option<serde_json::Value> {
+    stream.write_all(format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").as_bytes()).ok()?;
+    let mut answer = String::new();
+    stream.take(4 * 1024 * 1024).read_to_string(&mut answer).ok()?;
+    let (head, body) = answer.split_once("\r\n\r\n")?;
+    if !head.starts_with("HTTP/1.1 200 ") {
+        return None;
+    }
+    serde_json::from_str(body).ok()
 }
 
 /// The system webview is not installed (Windows: macOS always has its own).

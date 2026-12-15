@@ -15,6 +15,11 @@ pub fn stays_in_window(url: &str, own: &str) -> bool {
     if url.starts_with("about:") || url.starts_with("blob:") || url.starts_with("data:") {
         return true;
     }
+    is_dashboard(url, own)
+}
+
+/// True when `url` is a page of the Dashboard itself: only that one may send the window a message.
+pub fn is_dashboard(url: &str, own: &str) -> bool {
     http_authority(url).is_some_and(|a| a == own.to_ascii_lowercase())
 }
 

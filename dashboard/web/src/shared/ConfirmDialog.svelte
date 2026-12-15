@@ -62,6 +62,12 @@
     };
   });
 
+  /** Why closing the page now would lose input: a Ruling's text the user changed and did not send. */
+  export function unsaved(): string | null {
+    const draft = (shown.preview as RulingPreview | undefined)?.draft ?? '';
+    return ruling && phase === 'asking' && text !== draft ? "the ruling of the agent's request has unsaved changes" : null;
+  }
+
   /** Waiting again for the user's answer, with why the last one did not go through. */
   function askAgain(why: string) {
     problem = why;
