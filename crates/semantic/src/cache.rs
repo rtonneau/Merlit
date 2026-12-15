@@ -138,6 +138,27 @@ impl Vectors {
     }
 }
 
+/// What one paper needs of a sync, read from the base and the stored rows ([`Cache::plan`]).
+struct Plan {
+    card: Vec<String>,
+    card_hashes: Vec<String>,
+    card_changed: bool,
+    stored_texts: Vec<String>,
+    stored_folder: Option<String>,
+    passages_unchanged: usize,
+    /// The pages that are new or changed, with their hash and Passages.
+    changed: Vec<(Page, String, Vec<passages::Passage>)>,
+    removed_pages: Vec<(Source, u32)>,
+}
+
+impl Plan {
+    /// Texts to embed: the card's when it changed, and the Passages of the changed pages.
+    fn to_embed(&self) -> usize {
+        let card = if self.card_changed { self.card.len() } else { 0 };
+        card + self.changed.iter().map(|(_, _, ps)| ps.len()).sum::<usize>()
+    }
+}
+
 pub struct Cache {
     conn: Connection,
 }
@@ -202,57 +223,122 @@ impl Cache {
     /// Bring the cache of the embedder's model up to date with the base: embed the cards and
     /// pages that are new or whose text changed, and drop the papers that are gone.
     pub fn refresh(&mut self, src: &dyn FileSource, embedder: &dyn Embedder) -> Result<RefreshStats> {
-        self.sync(src, embedder)
+        self.sync(src, embedder, None)
+    }
+
+    /// `refresh`, calling `progress(embedded, total)` first and after each paper: the texts embedded
+    /// so far out of the texts to embed. It reads the base once more beforehand to know the total.
+    pub fn refresh_with(
+        &mut self,
+        src: &dyn FileSource,
+        embedder: &dyn Embedder,
+        progress: &mut dyn FnMut(usize, usize),
+    ) -> Result<RefreshStats> {
+        self.sync(src, embedder, Some(progress))
     }
 
     /// `refresh` after forgetting every vector of the embedder's model and revision (`--full`).
     pub fn rebuild(&mut self, src: &dyn FileSource, embedder: &dyn Embedder) -> Result<RefreshStats> {
+        self.forget(embedder)?;
+        self.sync(src, embedder, None)
+    }
+
+    /// `rebuild`, reporting progress as [`Cache::refresh_with`] does.
+    pub fn rebuild_with(
+        &mut self,
+        src: &dyn FileSource,
+        embedder: &dyn Embedder,
+        progress: &mut dyn FnMut(usize, usize),
+    ) -> Result<RefreshStats> {
+        self.forget(embedder)?;
+        self.sync(src, embedder, Some(progress))
+    }
+
+    fn forget(&mut self, embedder: &dyn Embedder) -> Result<()> {
         let (model, rev) = (embedder.model_id(), embedder.revision());
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         for table in ["cards", "pages", "passages"] {
             tx.execute(&format!("DELETE FROM {table} WHERE model = ?1 AND revision = ?2"), params![model, rev])?;
         }
         tx.commit()?;
-        self.sync(src, embedder)
+        Ok(())
     }
 
-    fn sync(&mut self, src: &dyn FileSource, embedder: &dyn Embedder) -> Result<RefreshStats> {
+    /// What one paper needs: its texts, and which of them are new or changed. `None` for a paper
+    /// whose Key was seen already (a second folder with that Key is ignored) or whose card cannot be read.
+    fn plan(
+        &self,
+        src: &dyn FileSource,
+        model: &str,
+        rev: &str,
+        paper: &papers::Paper,
+        seen: &mut BTreeSet<String>,
+    ) -> Result<Option<Plan>> {
+        // Keys are unique in a checked base; a second folder with the same Key is ignored.
+        if !seen.insert(paper.key.clone()) {
+            return Ok(None);
+        }
+        let Ok(doc) = src.read_text(&format!("papers/{}/card.md", paper.folder)) else {
+            return Ok(None);
+        };
+        let Ok((_, card)) = passages::card_texts(&paper.folder, &doc) else {
+            return Ok(None);
+        };
+        let card_hashes: Vec<String> = card.iter().map(|t| text_hash(CARD_RECIPE, t)).collect();
+        let pages = passages::paper_pages(src, &paper.folder);
+
+        let (stored_hashes, stored_texts, stored_folder) = self.stored_card(model, rev, &paper.key)?;
+        let stored_pages = self.stored_pages(model, rev, &paper.key)?;
+
+        // What to embed: the card when new or changed, the windows of each new or changed page.
+        let card_changed = stored_hashes != card_hashes;
+        let mut passages_unchanged = 0;
+        let mut changed: Vec<(Page, String, Vec<passages::Passage>)> = Vec::new();
+        let removed_pages: Vec<(Source, u32)> =
+            stored_pages.keys().filter(|k| !pages.iter().any(|p| (p.source, p.page) == **k)).copied().collect();
+        for page in pages {
+            let hash = page_hash(&page);
+            match stored_pages.get(&(page.source, page.page)) {
+                Some((h, n)) if *h == hash => passages_unchanged += n,
+                _ => {
+                    let ps = page.passages(&paper.key);
+                    changed.push((page, hash, ps));
+                }
+            }
+        }
+        Ok(Some(Plan { card, card_hashes, card_changed, stored_texts, stored_folder, passages_unchanged, changed, removed_pages }))
+    }
+
+    fn sync(
+        &mut self,
+        src: &dyn FileSource,
+        embedder: &dyn Embedder,
+        mut progress: Option<&mut dyn FnMut(usize, usize)>,
+    ) -> Result<RefreshStats> {
         let (model, rev) = (embedder.model_id(), embedder.revision());
         let mut stats = RefreshStats::default();
         let mut seen: BTreeSet<String> = BTreeSet::new();
+        let library = papers::scan(src);
 
-        for paper in papers::scan(src).papers {
-            // Keys are unique in a checked base; a second folder with the same Key is ignored.
-            if !seen.insert(paper.key.clone()) {
-                continue;
+        let mut total = 0;
+        if progress.is_some() {
+            let mut counted = BTreeSet::new();
+            for paper in &library.papers {
+                total += self.plan(src, model, rev, paper, &mut counted)?.map_or(0, |p| p.to_embed());
             }
-            let Ok(doc) = src.read_text(&format!("papers/{}/card.md", paper.folder)) else {
+        }
+        let mut done = 0;
+        if let Some(report) = progress.as_deref_mut() {
+            report(done, total);
+        }
+
+        for paper in library.papers {
+            let Some(plan) = self.plan(src, model, rev, &paper, &mut seen)? else {
                 continue;
             };
-            let Ok((_, card)) = passages::card_texts(&paper.folder, &doc) else {
-                continue;
-            };
-            let card_hashes: Vec<String> = card.iter().map(|t| text_hash(CARD_RECIPE, t)).collect();
-            let pages = passages::paper_pages(src, &paper.folder);
-
-            let (stored_hashes, stored_texts, stored_folder) = self.stored_card(model, rev, &paper.key)?;
-            let stored_pages = self.stored_pages(model, rev, &paper.key)?;
-
-            // What to embed: the card when new or changed, the windows of each new or changed page.
-            let card_changed = stored_hashes != card_hashes;
-            let mut changed: Vec<(&Page, String, Vec<passages::Passage>)> = Vec::new();
-            for page in &pages {
-                let hash = page_hash(page);
-                match stored_pages.get(&(page.source, page.page)) {
-                    Some((h, n)) if *h == hash => stats.passages_unchanged += n,
-                    _ => changed.push((page, hash, page.passages(&paper.key))),
-                }
-            }
-            let removed_pages: Vec<(Source, u32)> = stored_pages
-                .keys()
-                .filter(|k| !pages.iter().any(|p| (p.source, p.page) == **k))
-                .copied()
-                .collect();
+            let Plan { card, card_hashes, card_changed, stored_texts, stored_folder, passages_unchanged, changed, removed_pages } =
+                plan;
+            stats.passages_unchanged += passages_unchanged;
 
             let mut texts: Vec<&str> = Vec::new();
             if card_changed {
@@ -311,6 +397,10 @@ impl Cache {
                 delete_page(&tx, model, rev, &paper.key, source, page)?;
             }
             tx.commit()?;
+            done += texts.len();
+            if let Some(report) = progress.as_deref_mut() {
+                report(done, total);
+            }
         }
 
         stats.papers_removed = self.drop_papers_not_in(model, rev, &seen)?;
@@ -501,6 +591,19 @@ mod tests {
         assert!(v.cards.iter().all(|c| c.vectors.len() == 2 && c.vectors.iter().all(|x| x.len() == crate::fake::DIM)));
         assert_eq!((v.passages[0].paper, v.passages[0].source, v.passages[0].page), (0, Source::Main, 1));
         assert_eq!((v.passages[2].source, v.passages[2].page), (Source::Si, 1));
+    }
+
+    #[test]
+    fn refresh_with_reports_the_texts_embedded_out_of_the_total() {
+        let (src, e) = (base(), FakeEmbedder::new());
+        let mut cache = Cache::open_in_memory().unwrap();
+        let mut seen = Vec::new();
+        cache.refresh_with(&src, &e, &mut |done, total| seen.push((done, total))).unwrap();
+        // 8 texts to embed: the start, then one report per paper (a: 2 + 3, b: 2 + 1)
+        assert_eq!(seen, [(0, 8), (5, 8), (8, 8)]);
+        let mut again = Vec::new();
+        cache.refresh_with(&src, &e, &mut |done, total| again.push((done, total))).unwrap();
+        assert_eq!(again, [(0, 0), (0, 0), (0, 0)], "nothing to embed");
     }
 
     // scenario: search/Edited card embeds only the card

@@ -13,6 +13,7 @@ mod golden;
 mod ingest;
 mod issues;
 mod link;
+mod maintenance;
 mod papers;
 mod search;
 mod semantic;
@@ -97,6 +98,8 @@ struct AppState {
     ingest: Arc<tasks::BatchSlot>,
     /// Serialises ruling saves, card metadata saves, tag list and author edits and task Selection / Start.
     write_lock: Arc<Mutex<()>>,
+    /// The Maintenance commands: the state of each, and the one that runs.
+    maintenance: Arc<maintenance::Maintenance>,
     /// How a Loose PDF is removed: the OS Recycle Bin (a folder under the temp directory in tests).
     remover: ingest::Remover,
     /// The API keys (the OS keyring and the environment; a keyring file in tests).
@@ -378,6 +381,9 @@ pub(crate) const BATCH_INGEST_LIVE: &str = "an Ingest run is live; start the Bat
 
 /// Start a Batch of the Selection (the write lock held: see `locked`).
 fn start_tasks_locked(st: &AppState, ocr_cap: u32, today: &str) -> Response {
+    if let Some(busy) = st.maintenance.blocks("the Batch") {
+        return busy;
+    }
     if tasks::slot_alive(&st.ingest) {
         return error(StatusCode::CONFLICT, BATCH_INGEST_LIVE);
     }
@@ -397,6 +403,10 @@ fn start_error(e: tasks::StartError) -> Response {
 }
 
 async fn start_tasks(State(st): State<AppState>, Json(body): Json<StartBody>) -> Response {
+    // before the write lock, which a running rebuild holds
+    if let Some(busy) = st.maintenance.blocks("the Batch") {
+        return busy;
+    }
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     locked(st, move |st| start_tasks_locked(st, body.ocr_cap, &today)).await
 }
@@ -588,6 +598,9 @@ struct IngestStartBody {
 
 /// Start an Ingest run of `pdfs` with `budget` per PDF (the write lock held: see `locked`).
 fn ingest_start_locked(st: &AppState, pdfs: &[String], budget: f64, stamp: &str) -> Response {
+    if let Some(busy) = st.maintenance.blocks("the Ingest run") {
+        return busy;
+    }
     match ingest::start(&st.root, &st.ingest_launcher, pdfs, budget, &st.ingest, &st.batch, stamp) {
         Ok(started) => Json(started).into_response(),
         Err(e) => ingest_error(e),
@@ -595,6 +608,10 @@ fn ingest_start_locked(st: &AppState, pdfs: &[String], budget: f64, stamp: &str)
 }
 
 async fn ingest_start(State(st): State<AppState>, Json(body): Json<IngestStartBody>) -> Response {
+    // before the write lock, which a running rebuild holds
+    if let Some(busy) = st.maintenance.blocks("the Ingest run") {
+        return busy;
+    }
     let budget = match settings::load(&st.root, &st.machine) {
         Ok(s) => s.ingest_budget(),
         Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -1468,6 +1485,7 @@ fn router(
         ingest_launcher: Arc::new(ingest_launcher),
         ingest: Arc::new(Mutex::new(None)),
         write_lock: Arc::new(Mutex::new(())),
+        maintenance: Arc::default(),
         remover: ingest::REMOVER,
         keys,
         net: settings::NET,
@@ -1529,6 +1547,8 @@ fn router(
         .route("/api/crossref/mailto", put(set_crossref_mailto))
         .route("/api/crossref/test", post(crossref_test))
         .route("/api/openalex/test", post(openalex_test))
+        .route("/api/maintenance", get(maintenance::list))
+        .route("/api/maintenance/{command}", post(maintenance::start))
         .fallback(static_handler)
         .with_state(state.clone())
         .merge(link::routes(link.clone()))

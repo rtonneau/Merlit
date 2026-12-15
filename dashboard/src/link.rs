@@ -132,6 +132,8 @@ pub const FIGURE_BUTTON_REASON: &str = "opening digiplot and importing a Digitis
     the Figures tab (an import is signed by the user); agents digitise only in their figure tasks, with method auto";
 pub const VERIFY_REASON: &str = "Mark verified is the user's click: it says a human compared the Overlay with the \
     PDF page, so it is closed to agents and has no Confirm request";
+pub const MAINTENANCE_REASON: &str =
+    "a Maintenance command is the user's button in the Dashboard; an agent request is refused";
 pub const BULK_TASKS_REASON: &str = "an agent makes the task of one decided issue at a time \
     (POST /api/issues/{id}/task); only the user makes those of all decided issues";
 pub const CONFIRM_BUSY_REASON: &str = "another Confirm request waits for the user's answer or \
@@ -1144,6 +1146,7 @@ fn agent_rule(method: &Method, route: Option<&str>) -> AgentRule {
         ("DELETE", "/api/authors/{name}") => Closed(AUTHOR_REMOVAL_REASON),
         ("POST", "/api/tasks/from-issues") => Closed(BULK_TASKS_REASON),
         ("POST", "/api/ingest/upload" | "/api/ingest/remove") => Closed(PDF_FILES_REASON),
+        ("POST", "/api/maintenance/{command}") => Closed(MAINTENANCE_REASON),
         _ => Closed(NOT_OPEN_REASON),
     }
 }
@@ -2224,6 +2227,9 @@ pub(crate) mod tests {
             row("PUT", "/api/crossref/mailto", "/api/crossref/mailto", Some(json!({ "value": "a@example.org" })), Closed(SETTINGS_REASON)),
             row("POST", "/api/crossref/test", "/api/crossref/test", None, Closed(SETTINGS_REASON)),
             row("POST", "/api/openalex/test", "/api/openalex/test", None, Closed(SETTINGS_REASON)),
+            // not read by agents either: it holds the check's errors with their papers, the user's to run
+            get("/api/maintenance", "/api/maintenance", Closed(NOT_OPEN_REASON)),
+            row("POST", "/api/maintenance/{command}", "/api/maintenance/check", None, Closed(MAINTENANCE_REASON)),
             get("/api/link/status", "/api/link/status", OfLink(200)),
             get("/api/link/screen", "/api/link/screen", OfLink(409)),
             row("POST", "/api/link/command", "/api/link/command", Some(json!({ "command": "refresh" })), OfLink(409)),
@@ -2389,7 +2395,7 @@ pub(crate) mod tests {
         let app = app_on(&root);
         let refusals = [
             NOT_OPEN_REASON, SETTINGS_REASON, PDF_FILES_REASON, AUTHOR_REMOVAL_REASON, BULK_TASKS_REASON,
-            FIGURE_BUTTON_REASON, VERIFY_REASON, INGEST_REASON, BATCH_REASON, RULING_REASON, MARK_DONE_REASON, TAG_RENAME_REASON,
+            FIGURE_BUTTON_REASON, VERIFY_REASON, MAINTENANCE_REASON, INGEST_REASON, BATCH_REASON, RULING_REASON, MARK_DONE_REASON, TAG_RENAME_REASON,
             TAG_REMOVAL_REASON, AUTHOR_RENAME_REASON, TAB_ONLY_REASON,
         ];
         for r in every_route() {
