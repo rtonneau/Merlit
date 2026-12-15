@@ -77,7 +77,7 @@ pub fn install_templates(root: &Path) -> Result<Vec<(&'static str, Change)>, Str
 }
 
 /// The `format` of the marker of the Data root `root`; Err when it has none or it is unreadable.
-fn marker_format(root: &Path) -> Result<i64, String> {
+pub(crate) fn marker_format(root: &Path) -> Result<i64, String> {
     let path = root.join(MARKER);
     let text = std::fs::read_to_string(&path).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {

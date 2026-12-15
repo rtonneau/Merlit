@@ -51,7 +51,13 @@ rusqlite ={ version = "0.40", default-features = false, features = ["bundled", "
 [target.'cfg(windows)'.dependencies]
 # `ingest run`: is the process holding the lock alive (OpenProcess, GetExitCodeProcess)?
 # `tasks run`: Ctrl-C caught by a console handler (SetConsoleCtrlHandler).
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_Console"] }
+# `setup`: is there an interactive window station (GetProcessWindowStation, GetUserObjectInformationW)?
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_Console", "Win32_System_StationsAndDesktops"] }
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+# `setup`: the native folder window. The system dialogs of Windows and macOS only: with no default
+# features nothing for Linux (GTK, the desktop portal) is pulled in; other systems ask by typing.
+rfd = { version = "0.18", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

@@ -4,6 +4,7 @@ All notable changes to this project. Versions follow [semantic versioning](https
 
 ## Unreleased
 
+- New `merlit setup` chooses the library folder (the Data root) of the current user: a folder window on Windows and macOS, typed questions elsewhere or with no desktop (end of input cancels, exit 0). A missing or empty folder becomes a Data root, a Data root is used as it is, and a folder with other files is never changed: its `Merlit-data` subfolder is offered. `merlit setup --data <path>` asks nothing and fails with the reason, changing nothing, when the folder holds other files or is a Data root of a newer format. It warns when `MERLIT_DATA` is set, since that overrides the saved choice.
 - `dashboard/update.ps1` updates an installed Merlit after `git pull`: it refuses to run while `merlit` (the Dashboard included) is running (Windows locks the .exe; `-StopRunning` stops them), rebuilds through `install.ps1`, runs `merlit data update` on the Data root (`-Data`, `-SkipData`), and prints the build before and after and the changelog's upgrade steps.
 - The software is renamed Merlit. The command is `merlit`, the crates are `merlit-core`, `merlit-cli`, `merlit-semantic` and `merlit-dashboard`, the Dashboard front end is `merlit-dashboard-web`, and the MCP server is `merlit`.
 - The environment variables are now `MERLIT_DATA`, `MERLIT_SOURCE_DATA`, `MERLIT_BIN`, `MERLIT_CONFIG_DIR`, `MERLIT_STATE_DIR`, `MERLIT_DASHBOARD_URL` and the rest of the set (the old prefix is gone).

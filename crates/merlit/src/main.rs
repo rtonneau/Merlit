@@ -14,7 +14,7 @@ mod self_update;
 
 use clap::{Args, Parser, Subcommand};
 use merlit_cli::apikeys::{self, Keys};
-use merlit_cli::{authors, build, check, crossref, data, dataroot, dedup, digitise, doctor, figures, ingest, issue, mcp, net, ocr, openalex, page, records, review, semantic, settings};
+use merlit_cli::{authors, build, check, crossref, data, dataroot, dedup, digitise, doctor, figures, ingest, issue, mcp, net, ocr, openalex, page, records, review, semantic, settings, setup};
 
 #[derive(Parser)]
 #[command(name = "merlit", version = merlit_cli::VERSION, about = "The Merlit knowledge-base tool")]
@@ -35,6 +35,12 @@ enum Command {
         machine: Option<String>,
         #[command(subcommand)]
         action: Option<SettingsCommand>,
+    },
+    /// Choose the library folder (the Data root) of the current user: ask for it (a folder window, else typed), or take it from --data without asking. A missing or empty folder becomes a Data root, a Data root is used as it is, a folder with other files is never changed (a `Merlit-data` subfolder is offered); cancelling changes nothing and exits 0
+    Setup {
+        /// Ask by typing on standard input even when a folder window could open (for tests)
+        #[arg(long, hide = true)]
+        typed: bool,
     },
     /// Check this machine's setup (Data root, state dir, claude CLI, API keys): one line per check, with the fix for each that is not ok
     Doctor,
@@ -995,6 +1001,11 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         println!("data_root = {} (in {})", written.display(), dataroot::config_path()?.display());
         return Ok(());
     }
+    // `setup` reads the flag only: the saved choice it sets is what MERLIT_DATA would override.
+    if let Command::Setup { typed } = &cli.command {
+        setup::run(cli.data.as_deref(), setup::system_ask(*typed).as_mut(), &mut std::io::stdout().lock())?;
+        return Ok(());
+    }
     // `data init` and `data migrate` make the Data root; `data update` needs only one, found as for every command.
     if let Command::Data { action } = &cli.command {
         let out = &mut std::io::stdout().lock();
@@ -1134,6 +1145,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         | Command::Ingest { .. }
         | Command::Tasks { .. }
         | Command::Mcp
+        | Command::Setup { .. }
         | Command::Doctor
         | Command::SelfUpdate { .. }
         | Command::Dashboard(_) => {
