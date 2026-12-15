@@ -114,6 +114,30 @@
         "ticket": "02-window-behaviour",
         "commit": "04a9409"
       }
+    },
+    {
+      "at": "2026-12-15T17:01:34.372Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/03-one-window.md",
+        "03-implement/03-one-window/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "03-one-window"
+      }
+    },
+    {
+      "at": "2026-12-15T17:17:29.768Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/03-one-window/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "03-one-window",
+        "commit": "5bccaf0"
+      }
     }
   ],
   "start_commit": "ad7267db7a11e943ebfb57486d1bc96456c578f8",

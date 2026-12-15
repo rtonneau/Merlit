@@ -1,0 +1,53 @@
+Debug build, Windows 11 24H2, icon starts with Start-Process (ShellExecute: no console). The session was locked (fg is always False).
+--- 1 two icon starts at once, then one on another library
+second: ended=True code=0 in 5 ms
+open: [Window Class] 'Merlit' min=False max=False fg=False
+server: ok
+libA-26a04abd
+app.json
+app.lock
+minimised: [Window Class] 'Merlit' min=True max=False fg=False
+later start: ended=True code=0 in 40 ms
+open: [Window Class] 'Merlit' min=False max=False fg=False
+minimised: [Window Class] 'Merlit' min=True max=False fg=False
+later start: ended=True code=0 in 80 ms
+open: [Window Class] 'Merlit' min=False max=True fg=False
+--- 2 closed, and started again at once
+first: ended=True code=0 in 14 ms
+next (exited=False): [Window Class] 'Merlit' min=False max=True fg=False
+server: ok
+ended=True code=0 in 28 ms
+server: no server
+app.json left: False
+--- 3 killed, stale app.json
+app.json left: True
+open: [Window Class] 'Merlit' min=False max=True fg=False
+ended=True code=0 in 249 ms
+--- 4 beside merlit dashboard on the same library
+joined: [Window Class] 'Merlit' min=False max=True fg=False
+listener is the dashboard: True
+page connected to it: 1 connections
+ended=True code=0 in 47 ms
+dashboard after the close: ok
+--- 5 port held by the dashboard of another library, icon start
+dialog 'Merlit': OK | Port 7892 is used by a Merlit Dashboard that shows another library, <scratch>\libA. Close that Dashboard and start Merlit again, or give another port: `merlit app --port <number>`.
+ended=True code=1 in 35 ms
+--- 6 port held by another program, icon start
+dialog 'Merlit': OK | Port 7893 is used by another program. Close that program and start Merlit again, or give another port: `merlit app --port <number>`.
+ended=True code=1 in 29 ms
+--- 7 missing webview, icon start
+dialog 'Merlit': OK | Merlit cannot open its window: the Microsoft Edge WebView2 Runtime is not installed. Install it (the Evergreen Bootstrapper of https://developer.microsoft.com/microsoft-edge/webview2/) and start Merlit again. Or use Merlit in a browser: run `merlit dashboard`.
+ended=True code=1 in 22 ms
+--- 8 library folder gone, icon start
+dialog 'Merlit': OK | The library folder <scratch>\gone is not there. It may be renamed, not synced yet or on a drive that is not connected. To choose another one, run `merlit setup`.
+ended=True code=2 in 20 ms
+--- 9 no library folder set: cancel
+window 'Choose the Merlit library folder'
+dialog 'Merlit': OK | Cancelled: no library folder is set. Run `merlit setup` to set it later (or `merlit settings set-data <path>`).
+ended=True code=0 in 38 ms
+--- 10 no library folder set: a choice
+edit '<scratch>\chosen' button 'Select Folder'
+open: [Window Class] 'Merlit' min=False max=False fg=False
+saved: data_root = '<scratch>\chosen'
+served: <scratch>\chosen
+ended=True code=0 in 111 ms
