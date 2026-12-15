@@ -1,0 +1,69 @@
+{
+  "session_id": "2026-12-15__replace-dashboard",
+  "feature_name": "replace-dashboard",
+  "scratch_dir": ".scratch/tests/2026-12-15__replace-dashboard",
+  "created_at": "2026-12-15T16:21:30.249Z",
+  "template_version": 2,
+  "history": [
+    {
+      "at": "2026-12-15T16:21:30.249Z",
+      "event": "session_started",
+      "phase": "grill",
+      "files": [
+        "01-grill/resume.md"
+      ]
+    },
+    {
+      "at": "2026-12-15T16:32:16.896Z",
+      "event": "grill_written",
+      "phase": "plan-not-started",
+      "files": [
+        "01-grill/resume.md",
+        "01-grill/spec/desktop-app.md",
+        "01-grill/spec/installation.md"
+      ]
+    },
+    {
+      "at": "2026-12-15T16:32:17.070Z",
+      "event": "plan_started",
+      "phase": "plan",
+      "files": [
+        "02-plan/plan.md"
+      ]
+    },
+    {
+      "at": "2026-12-15T16:35:31.172Z",
+      "event": "branch_created",
+      "phase": "plan",
+      "detail": {
+        "branch": "feat/standalone-app-window",
+        "base": "main"
+      }
+    },
+    {
+      "at": "2026-12-15T16:35:31.205Z",
+      "event": "plan_written",
+      "phase": "ship",
+      "files": [
+        "02-plan/plan.md",
+        "02-plan/tickets/01-window-without-console.md",
+        "02-plan/tickets/02-window-behaviour.md",
+        "02-plan/tickets/03-one-window.md",
+        "02-plan/tickets/04-safe-close.md",
+        "02-plan/tickets/05-setup-icon.md",
+        "02-plan/tickets/06-msi-entry-and-docs.md"
+      ],
+      "detail": {
+        "tickets": 6
+      }
+    }
+  ],
+  "start_commit": "ad7267db7a11e943ebfb57486d1bc96456c578f8",
+  "current_phase": "ship",
+  "git": {
+    "branch": "feat/standalone-app-window",
+    "base_branch": "main",
+    "branch_created_at": "2026-12-15T16:35:31.172Z",
+    "pr_url": null
+  }
+}
