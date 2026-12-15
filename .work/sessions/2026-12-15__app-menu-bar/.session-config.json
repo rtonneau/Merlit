@@ -115,6 +115,30 @@
         "ticket": "02-maintenance-view",
         "commit": "781d0d2"
       }
+    },
+    {
+      "at": "2026-12-15T21:23:26.136Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/03-native-menu-bar.md",
+        "03-implement/03-native-menu-bar/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "03-native-menu-bar"
+      }
+    },
+    {
+      "at": "2026-12-15T21:39:54.241Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/03-native-menu-bar/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "03-native-menu-bar",
+        "commit": "0ef8f28"
+      }
     }
   ],
   "start_commit": "f500addcfc13d25b2afda7036d88f01115086970",
