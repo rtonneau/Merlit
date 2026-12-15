@@ -31,6 +31,8 @@ pub trait Ask {
     }
     /// The error setup ends with, which the command prints; the window shows it too.
     fn failed(&mut self, _error: &str) {}
+    /// The refusal of a folder given with `--data`, which the command prints; shown only when nobody could read that.
+    fn given_refused(&mut self, _error: &str) {}
 }
 
 /// What a folder is, for setup.
@@ -120,8 +122,10 @@ pub fn run(given: Option<&Path>, ask: &mut dyn Ask, out: &mut dyn Write) -> Resu
             let _ = writeln!(out, "{w}");
         }
         // an unreadable User config fails before a folder is made
-        dataroot::config_data_root()?;
-        return if adopt(path, out)? { Ok(()) } else { Err(not_usable(path)) };
+        return dataroot::config_data_root()
+            .and_then(|_| adopt(path, out))
+            .and_then(|used| if used { Ok(()) } else { Err(not_usable(path)) })
+            .inspect_err(|e| ask.given_refused(e));
     }
     if let Some(w) = &warning {
         ask.tell(w, out);
@@ -227,7 +231,10 @@ impl<R: BufRead> Ask for Typed<R> {
 }
 
 /// The system folder window and message box.
-struct Window;
+struct Window {
+    /// What the command prints was on a console of its own, now closed (the MSI's wizard starts it so).
+    unread: bool,
+}
 
 impl Ask for Window {
     fn folder(&mut self, current: Option<&Path>, _out: &mut dyn Write) -> Result<Option<PathBuf>, String> {
@@ -250,14 +257,22 @@ impl Ask for Window {
     fn failed(&mut self, error: &str) {
         window::message(error);
     }
+
+    fn given_refused(&mut self, error: &str) {
+        if self.unread {
+            window::message(&format!("The library folder was not set.\n\n{error}"));
+        }
+    }
 }
 
 /// The real [`Ask`]: the window when a desktop is there (and `typed` is false), else typed on standard input.
 pub fn system_ask(typed: bool) -> Box<dyn Ask> {
     if !typed && window::available() {
         #[cfg(windows)]
-        window::leave_own_console();
-        Box::new(Window)
+        let unread = window::leave_own_console();
+        #[cfg(not(windows))]
+        let unread = false;
+        Box::new(Window { unread })
     } else {
         Box::new(Typed(std::io::BufReader::new(std::io::stdin())))
     }
@@ -287,9 +302,10 @@ mod window {
 
     /// Close the console that Windows opened for this process alone, as when the MSI's wizard starts
     /// `merlit setup`: an empty console would stay behind the window. A terminal has its shell on the
-    /// console too, and keeps it.
+    /// console too, and keeps it. True when the errors went to the console closed: not for a silent MSI,
+    /// which reads them through a pipe and must never wait on a message box.
     #[cfg(windows)]
-    pub fn leave_own_console() {
+    pub fn leave_own_console() -> bool {
         use windows_sys::Win32::System::Console::{
             FreeConsole, GetConsoleMode, GetConsoleProcessList, GetStdHandle, SetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
         };
@@ -297,16 +313,19 @@ mod window {
         // SAFETY: the list is as long as told; the handles are this process's own.
         unsafe {
             if GetConsoleProcessList(processes.as_mut_ptr(), 2) != 1 {
-                return;
+                return false;
             }
+            let mut unread = false;
             // a handle of the closed console may be given to a file opened later: forget it (a pipe or a file stays)
             for id in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
                 let mut mode = 0;
                 if GetConsoleMode(GetStdHandle(id), &mut mode) != 0 {
                     SetStdHandle(id, std::ptr::null_mut());
+                    unread |= id == STD_ERROR_HANDLE;
                 }
             }
             FreeConsole();
+            unread
         }
     }
 
@@ -379,6 +398,9 @@ mod tests {
         fn tell(&mut self, text: &str, _: &mut dyn Write) {
             self.told.push(text.into());
         }
+        fn given_refused(&mut self, error: &str) {
+            self.told.push(error.into());
+        }
     }
 
     fn tmp(name: &str) -> PathBuf {
@@ -401,6 +423,16 @@ mod tests {
         interactive(&mut ask, &mut std::io::sink()).unwrap();
         let told = ask.told.join("\n");
         assert!(told.contains("format 99") && told.contains("holds other files") && told.contains("Cancelled"), "{told}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_given_folder_that_is_refused_is_told_and_fails() {
+        let dir = tmp("given");
+        std::fs::write(dir.join("mine.txt"), "mine").unwrap();
+        let mut ask = Fake { folders: vec![], told: vec![] };
+        let err = run(Some(&dir), &mut ask, &mut std::io::sink()).unwrap_err();
+        assert_eq!(ask.told, [err]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

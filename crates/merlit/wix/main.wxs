@@ -217,7 +217,7 @@
 
         <!-- The text of the last page, shown on an install or an upgrade only. -->
         <Property Id='WIXUI_EXITDIALOGOPTIONALTEXT' Value='Click Finish to choose the folder of your Merlit library: a window opens on the folder set now, if any. Cancelling it keeps the current setting; `merlit setup` in a new terminal opens it again.'/>
-        <SetProperty Id='WIXUI_EXITDIALOGOPTIONALTEXT' Value='Click Finish to use the library folder given: [MERLITDATA]. A folder that holds other files is refused and changes nothing; `merlit settings` in a new terminal shows the folder in use.' After='CostFinalize' Sequence='ui'>
+        <SetProperty Id='WIXUI_EXITDIALOGOPTIONALTEXT' Value='Click Finish to use the library folder given: [MERLITDATA]. A folder that cannot be used is refused, with the reason, and changes nothing.' After='CostFinalize' Sequence='ui'>
             MERLITDATA
         </SetProperty>
 

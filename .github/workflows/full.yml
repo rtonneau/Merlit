@@ -166,6 +166,42 @@ jobs:
           Assert ((Get-Files $busy) -ceq $files -and (Get-ChildItem $busy -Force).Count -eq 1) 'the folder is unchanged'
           Assert ((Get-Content $config -Raw) -ceq $before) 'the setting is unchanged'
 
+          # scenario: installation/PATH can be left out
+          Invoke-Msi /i no-path 0 'ADDLOCAL=Binaries'
+          Assert (Test-Path $exe) 'merlit is installed'
+          Assert (-not (Test-OnPath)) 'the system PATH is left alone'
+          Invoke-Msi /x no-path-uninstall 0
+
+          # An older version, from the same files.
+          $new = $msi
+          $old = "$env:RUNNER_TEMP\older.msi"
+          $wix = if (Test-Path "$env:WIX\bin\candle.exe") { "$env:WIX\bin" } else { $env:WIX }
+          & "$wix\candle.exe" -nologo -arch x64 -ext WixUIExtension -ext WixUtilExtension '-dVersion=0.0.1' '-dCargoTargetBinDir=target\x86_64-pc-windows-msvc\dist' -out "$env:RUNNER_TEMP\older.wixobj" crates\merlit\wix\main.wxs
+          Assert ($LASTEXITCODE -eq 0) 'the older MSI compiles'
+          & "$wix\light.exe" -nologo -spdb -sval -ext WixUIExtension -ext WixUtilExtension -out $old "$env:RUNNER_TEMP\older.wixobj"
+          Assert ($LASTEXITCODE -eq 0) 'the older MSI is linked'
+          function Get-Version { (Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'merlit' }).DisplayVersion }
+          $msi = $old
+          Invoke-Msi /i older 0
+          Assert ((Get-Version) -eq '0.0.1') 'the older version is installed'
+
+          # An upgrade refused for its folder leaves the older version.
+          $msi = $new
+          Invoke-Msi /i upgrade-unusable 1603 "MERLITDATA=`"$busy`""
+          Assert ((Test-Path $exe) -and (Get-Version) -eq '0.0.1') 'the older version is still installed'
+
+          # scenario: installation/Newer MSI replaces the older
+          Invoke-Msi /i upgrade 0
+          Assert ((Get-Listed) -eq 1 -and (Get-Version) -ne '0.0.1') 'the new version replaced the older'
+
+          # scenario: installation/Older MSI is refused
+          $msi = $old
+          Invoke-Msi /i downgrade 1603
+          Assert ((Get-Content "$logs\downgrade.log" -Raw) -match 'A newer version of merlit is already installed') 'the log says why'
+          Assert ((Test-Path $exe) -and (Get-Version) -ne '0.0.1') 'the newer version stays'
+          $msi = $new
+          Invoke-Msi /x upgrade-uninstall 0
+
           # A path that is not a full one is refused before anything is installed.
           Invoke-Msi /i relative 1603 'MERLITDATA=library'
           Assert (-not (Test-Path $exe)) 'merlit is not installed'

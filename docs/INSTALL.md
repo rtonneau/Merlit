@@ -50,13 +50,16 @@ A silent install asks nothing and keeps the current setting. To set the folder t
 `MERLITDATA`, from a terminal opened as administrator:
 
 ```powershell
-msiexec /i merlit-x86_64-pc-windows-msvc.msi /qn /l*v merlit-install.log MERLITDATA="D:\My library"
+$p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList '/i merlit-x86_64-pc-windows-msvc.msi /qn /l*v merlit-install.log MERLITDATA="D:\My library"'
+$p.ExitCode    # 0 when installed
 ```
 
 The folder must be missing, empty or already a Data root, and it is set for the account that runs the command.
 With any other folder the install fails (exit code 1603) and is rolled back, the folder and the setting stay as
-they were, and the log says why. Without `/qn`, the wizard uses the folder of `MERLITDATA` when you click
-**Finish**, without asking; there a refused folder changes nothing and `merlit` stays installed.
+they were, and the log says why. Keep the single quotes: PowerShell would otherwise move the double quotes and
+msiexec would refuse the command. `/qb` and `/passive` work as `/qn` does. With the full wizard (none of the
+three), the last page uses the folder of `MERLITDATA` when you click
+**Finish**, without asking; there a refused folder is reported, changes nothing, and `merlit` stays installed.
 
 > [!NOTE]
 > The MSI is not code-signed, so Windows SmartScreen may show "Windows protected your PC". Click
