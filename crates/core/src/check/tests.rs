@@ -1,5 +1,5 @@
 //! Unit tests of the base check on in-memory bases; the command is tested on copies of
-//! tests/fixture in crates/cli/tests/check.rs. Expected values are what check.py gave (Python 3.14).
+//! tests/fixture in crates/merlit/tests/check.rs. Expected values are what check.py gave (Python 3.14).
 
 use super::*;
 use crate::source::MemSource;

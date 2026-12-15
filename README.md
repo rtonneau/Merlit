@@ -42,6 +42,23 @@ page, and answers questions with citations through term and semantic search.
 
 ## Install
 
+Windows (PowerShell):
+
+```powershell
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/rtonneau/Merlit/releases/latest/download/merlit-installer.ps1 | iex"
+```
+
+macOS:
+
+```bash
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/rtonneau/Merlit/releases/latest/download/merlit-installer.sh | sh
+```
+
+Then run `merlit doctor`. [docs/INSTALL.md](docs/INSTALL.md) covers the MSI, the SmartScreen and
+Gatekeeper notes, Claude Code, the API keys and `merlit self-update`.
+
+### Build from source
+
 You need [Rust](https://www.rust-lang.org/tools/install) (stable) and [Node.js](https://nodejs.org/) with
 npm. On Windows, from the repository root:
 
@@ -49,16 +66,15 @@ npm. On Windows, from the repository root:
 ./dashboard/install.ps1
 ```
 
-It builds the Dashboard front end and the server, and installs the `merlit` command with
-`cargo install --path crates/cli --locked --force` (into `~/.cargo/bin`, which must be on `PATH`).
+It builds the Dashboard front end, then installs the `merlit` command, the Dashboard included, with
+`cargo install --path crates/merlit --locked --force` (into `~/.cargo/bin`, which must be on `PATH`).
 
 <details>
 <summary>On another system, run the same steps by hand</summary>
 
 ```bash
 cd dashboard/web && npm install && npm run build
-cd ../.. && cargo build --release -p merlit-dashboard
-cargo install --path crates/cli --locked --force
+cd ../.. && cargo install --path crates/merlit --locked --force
 ```
 
 </details>
@@ -93,7 +109,7 @@ The Dashboard is a local web app (bound to 127.0.0.1) to browse the library, rea
 cards and PDFs, edit cards, tags and authors, review issues and run batches of tasks:
 
 ```bash
-cargo run --release -p merlit-dashboard -- --data <path-to-data-root>    # http://127.0.0.1:7878
+merlit dashboard --data <path-to-data-root>    # http://127.0.0.1:7878
 ```
 
 `./dashboard/install.ps1 -Run` builds and starts it in one step. See [dashboard/README.md](dashboard/README.md).
@@ -110,7 +126,8 @@ cd dashboard/web && npm install && npm run build && npm test && npm run typechec
 | Crate | Role |
 |---|---|
 | `crates/core` | Pure library: parsers, rules and the check. No disk, network or async code. |
-| `crates/cli` | The `merlit` binary and the file-system and network modules. |
+| `crates/cli` | The commands of `merlit`, and the file-system and network modules. |
+| `crates/merlit` | The `merlit` binary: the command line, the installers and `self-update`. |
 | `crates/semantic` | Semantic search: embeddings, reranker, BM25, the Vector cache. |
 | `dashboard/` | The axum server and its Svelte + Vite front end. |
 

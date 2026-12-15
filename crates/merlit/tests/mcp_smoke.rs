@@ -1,11 +1,10 @@
 //! Smoke test of `merlit mcp` (the Dashboard link's MCP bridge) against a real Dashboard server
 //! (formerly `test_smoke_against_a_real_dashboard_server` in tests/test_dashboard_mcp.py).
 //!
-//! It lives in the dashboard package because only that package's tests get the server binary
-//! (`CARGO_BIN_EXE_merlit-dashboard`). The server runs on a free loopback port over a temporary
-//! copy of tests/fixture, with stub launchers that only note a run in a `.ran` file; the bridge is
-//! driven in process (`Bridge::call`, the code `merlit mcp` runs for each `tools/call`). The
-//! stdio side is tested in crates/cli/tests/mcp.rs.
+//! The server is `merlit dashboard` (`CARGO_BIN_EXE_merlit`). It runs on a free loopback port over a
+//! temporary copy of tests/fixture, with stub launchers that only note a run in a `.ran` file; the
+//! bridge is driven in process (`Bridge::call`, the code `merlit mcp` runs for each `tools/call`).
+//! The stdio side is tested in mcp.rs.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -92,7 +91,7 @@ fn j(text: &str) -> V {
 
 #[test]
 fn smoke_against_a_real_dashboard_server() {
-    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = std::env::temp_dir().join(format!("merlit-mcp-smoke-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let base = dir.join("base");
@@ -111,8 +110,8 @@ fn smoke_against_a_real_dashboard_server() {
         l.local_addr().unwrap().port()
     };
     assert_ne!(port, 7878); // the user's Dashboard: never called
-    let server = Command::new(env!("CARGO_BIN_EXE_merlit-dashboard"))
-        .args(["--port", &port.to_string(), "--root"])
+    let server = Command::new(env!("CARGO_BIN_EXE_merlit"))
+        .args(["dashboard", "--port", &port.to_string(), "--root"])
         .arg(&base)
         .args(["--launcher", "no-such-batch-launcher", "--ingest-launcher"])
         .arg(format!("python {}", stubs.join("ingest.py").display()))

@@ -34,9 +34,10 @@ rules. Do not do content work from here, and do not copy base content into this 
 | Path | What it is |
 |---|---|
 | `crates/core` (`merlit-core`) | Pure library: no file-system, network or async code. Parsers and rules for cards, records, corrections, figures, issues, tasks, citations; the check (`check/`); the generated-file text (index, bib, records database). Reads through the `FileSource` trait (`source.rs`). |
-| `crates/cli` (`merlit-cli`) | The `merlit` binary (`src/main.rs`) and the file-system and network modules the Dashboard server shares: `dataroot` (Data root, User config, state paths), `data` (init, update, migrate, paths, templates), `lock`, `check`, `build`, `ocr`, `ingest`, `tasks` (Staging copy, Change sets, accept and reject), `figures`, `authors`, `crossref`, `openalex`, `apikeys`, `settings`, `semantic`, `mcp`. |
+| `crates/merlit` (`merlit`) | The one executable, `merlit` (`src/main.rs`): the command line of the CLI commands and `merlit dashboard`. Its `tests/` are the CLI integration tests (`CARGO_BIN_EXE_merlit`). |
+| `crates/cli` (`merlit-cli`) | A library: the commands of the `merlit` binary and the file-system and network modules the Dashboard server shares: `dataroot` (Data root, User config, state paths), `data` (init, update, migrate, paths, templates), `lock`, `check`, `build`, `ocr`, `ingest`, `tasks` (Staging copy, Change sets, accept and reject), `figures`, `authors`, `crossref`, `openalex`, `apikeys`, `settings`, `semantic`, `mcp`. |
 | `crates/semantic` | Semantic search: BGE embeddings, reranker, BM25, the Vector cache. |
-| `dashboard/` | The Dashboard: an axum server (`src/`) embedding a Svelte + Vite front end (`web/`). See `dashboard/README.md`. |
+| `dashboard/` | The Dashboard (`merlit-dashboard`, a library run by `merlit dashboard`): an axum server (`src/`) embedding a Svelte + Vite front end (`web/`). See `dashboard/README.md`. |
 
 The core never touches the disk; the CLI crate does. A rule that a content agent must follow belongs in a
 template and, when it can be checked, in `crates/core/src/check/`.
@@ -46,16 +47,16 @@ template and, when it can be checked, in `crates/core/src/check/`.
 ```bash
 cargo build                          # workspace; the dashboard embeds dashboard/web/dist (build it first)
 cargo test --workspace               # every Rust test
-cargo test -p merlit-cli --test data      # one integration test file
+cargo test -p merlit --test data      # one integration test file
 cd dashboard/web && npm install && npm run build && npm test && npm run typecheck && npm run lint
 ```
 
-`./dashboard/install.ps1` builds the Dashboard and installs the `merlit` command (`cargo install --path
-crates/cli`). `cargo run` and the tests point the User config and the state dir at `.scratch/dev-env/`
+`./dashboard/install.ps1` builds the Dashboard front end and installs the `merlit` command (`cargo install --path
+crates/merlit`); `merlit dashboard` serves the Dashboard. `cargo run` and the tests point the User config and the state dir at `.scratch/dev-env/`
 (`.cargo/config.toml`), never at your real ones; a variable already set in the shell wins. Tests make their own
 Data roots in temp folders (copies of `tests/fixture/`, or `merlit data init` in a sandbox) and must never write
-the real User config, state folder or Data root. The CLI tests run the binary cargo built
-(`CARGO_BIN_EXE_merlit`). Scratch files and run artifacts go in `.scratch/` (gitignored), not at the root.
+the real User config, state folder or Data root. The CLI tests live in `crates/merlit/tests/` and run the binary
+cargo built (`CARGO_BIN_EXE_merlit`). Scratch files and run artifacts go in `.scratch/` (gitignored), not at the root.
 
 ## Conventions
 

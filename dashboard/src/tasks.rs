@@ -275,7 +275,7 @@ impl Launcher {
 
 /// How to put the matching `merlit` on PATH, for the handshake's refusals.
 pub const CLI_INSTALL_HINT: &str =
-    "install the one this dashboard was built with: run dashboard/install.ps1, or `cargo install --path crates/cli --locked --force`";
+    "install the one this dashboard was built with: run dashboard/install.ps1, or `cargo install --path crates/merlit --locked --force`";
 
 /// What `merlit --version` prints for the CLI this server was built with (and links).
 pub fn cli_version_line() -> String {
@@ -283,8 +283,8 @@ pub fn cli_version_line() -> String {
 }
 
 /// `launcher` with its program resolved to an absolute path, looked up on PATH (as `shutil.which`
-/// does: on Windows `Command::new` would look in this server's own folder first, where a stale
-/// `merlit.exe` may sit next to the dashboard's). When the program is `merlit`, it must
+/// does: on Windows `Command::new` would look in this server's own folder first, where the
+/// `merlit.exe` of a `cargo run` sits). When the program is `merlit`, it must
 /// also be the build this server links: its `--version` must print [`cli_version_line`], or the
 /// launcher is refused with an install hint. Another program (a `--launcher` of the user's own)
 /// is only resolved. Nothing is written either way.
@@ -1386,7 +1386,7 @@ mod tests {
         for part in ["another build of merlit", "says `merlit 0.1.0 (build 0000000000000000)`", &cli_version_line(), "install.ps1"] {
             assert!(err.contains(part), "{part}: {err}");
         }
-        assert!(cli_version_line().starts_with("merlit 0.1.0 (build ") && cli_version_line() != "merlit 0.1.0 (build 0000000000000000)");
+        assert!(cli_version_line().starts_with(&format!("merlit {} (build ", env!("CARGO_PKG_VERSION"))) && !cli_version_line().ends_with("(build 0000000000000000)"));
         // no such program
         let err = checked_launcher(&Launcher { program: "no-such-merlit-launcher".into(), args: vec![] }).unwrap_err();
         assert!(err.contains("not a program on PATH") && err.contains("install.ps1"), "{err}");

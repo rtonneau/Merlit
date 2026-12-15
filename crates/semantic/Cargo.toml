@@ -1,9 +1,10 @@
 [package]
 name = "merlit-semantic"
-version = "0.1.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
 description = "Semantic search of the Merlit knowledge base: Card vectors, Passages, the Vector cache and the rankings"
-license = "MIT"
+license.workspace = true
+repository.workspace = true
 publish = false
 
 # Kept out of the core crate so the wasm build stays small (ADR 0011): the core and wasm crates

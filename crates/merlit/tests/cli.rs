@@ -188,3 +188,15 @@ fn issue_file_reads_the_body_from_stdin_and_refuses_bad_input() {
     assert_eq!(none.status.code(), Some(1));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+// `merlit dashboard` takes the options of the old `merlit-dashboard` executable; `--data` (alias
+// `--root`) is the command's global option. The server itself is started in mcp_smoke.rs.
+#[test]
+fn dashboard_help_lists_the_server_options() {
+    let out = ok(&bin().args(["dashboard", "--help"]).output().unwrap());
+    for option in ["--port", "--data", "--launcher", "--ingest-launcher", "--generator"] {
+        assert!(out.contains(option), "{option} missing from:\n{out}");
+    }
+    let top = ok(&bin().arg("--help").output().unwrap());
+    assert!(top.lines().any(|l| l.trim_start().starts_with("dashboard ")), "{top}");
+}

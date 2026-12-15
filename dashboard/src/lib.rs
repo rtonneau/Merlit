@@ -1,5 +1,9 @@
+//! The Dashboard server of Merlit: an axum server over a Data root, with the Svelte front end
+//! (`web/dist`) embedded. The `merlit` command runs it as `merlit dashboard` ([`run`]).
+
 mod authors;
 mod cardmeta;
+mod citegraph;
 mod confirm;
 mod dto;
 mod figures;
@@ -28,7 +32,6 @@ use axum::{
     routing::{get, post, put},
     Json, Router,
 };
-use clap::Parser;
 use rust_embed::RustEmbed;
 use serde_json::{json, Value};
 
@@ -38,15 +41,13 @@ use source::DiskSource;
 #[folder = "web/dist"]
 struct Assets;
 
-#[derive(Parser)]
-#[command(about = "Local dashboard for the Merlit knowledge base")]
-struct Args {
+/// The options of `merlit dashboard`. The Data root is the command's global `--data` (alias
+/// `--root`), given to [`run`].
+#[derive(clap::Args)]
+pub struct Args {
     /// Port to listen on (127.0.0.1 only).
     #[arg(long, default_value_t = 7878)]
     port: u16,
-    /// The Data root (default: MERLIT_DATA, else data_root of the User config).
-    #[arg(long, alias = "root")]
-    data: Option<PathBuf>,
     /// Command Start runs from the Data root, split on white space; `--ocr-cap N --date D`
     /// is appended. Default: the CLI's launcher.
     #[arg(long, default_value = "merlit tasks run")]
@@ -72,10 +73,12 @@ struct AppState {
     root: Arc<PathBuf>,
     /// This desktop's name: its settings are `env/<machine>/settings.toml` (read per request).
     machine: Arc<String>,
-    /// Full-text index of the base (kept current by a file watcher in `main`).
+    /// Full-text index of the base (kept current by a file watcher in `run`).
     search: Arc<search::SearchIndex>,
     /// The embedding model and the Vector cache of the semantic search (loaded by the first request).
     semantic: Arc<semantic::Semantic>,
+    /// The citation graph of the base, built again when a card or a reference list changes.
+    citegraph: Arc<citegraph::CiteGraph>,
     /// What Start runs (`merlit tasks run`; a stub in tests).
     launcher: Arc<tasks::Launcher>,
     /// The launcher this server started last: a second Start is refused while it is alive.
@@ -1020,7 +1023,12 @@ async fn remove_tag(State(st): State<AppState>, UrlPath(name): UrlPath<String>) 
 /// One paper: card, text files and their page markers.
 async fn get_paper(State(st): State<AppState>, UrlPath(folder): UrlPath<String>) -> Response {
     let root = st.root.clone();
-    match tokio::task::spawn_blocking(move || merlit_core::papers::detail(&DiskSource::new(&root), &folder)).await {
+    let graph = st.citegraph.clone();
+    let detail = move || {
+        let g = graph.get(&root);
+        merlit_core::papers::detail_with(&DiskSource::new(&root), &folder, &g)
+    };
+    match tokio::task::spawn_blocking(detail).await {
         Ok(Some(Ok(d))) => Json(d).into_response(),
         Ok(Some(Err(e))) => error(StatusCode::UNPROCESSABLE_ENTITY, format!("cannot read the card: {e}")),
         Ok(None) => error(StatusCode::NOT_FOUND, "no such paper"),
@@ -1335,7 +1343,7 @@ const TEST_MACHINE: &str = "TEST-MACHINE";
 #[cfg(test)]
 const TEST_PORT: u16 = 7878;
 
-/// The app with its own search index of `root` (no file watcher; `main` adds one).
+/// The app with its own search index of `root` (no file watcher; `run` adds one).
 #[cfg(test)]
 fn app(root: PathBuf) -> Router {
     app_with(root)
@@ -1446,6 +1454,7 @@ fn router(
         root: Arc::new(root),
         machine: Arc::new(machine),
         semantic: Arc::new(semantic_of(&index)),
+        citegraph: Arc::default(),
         search: index,
         launcher: Arc::new(launcher),
         batch: Arc::new(Mutex::new(None)),
@@ -1543,10 +1552,11 @@ pub fn strip_verbatim(path: &Path) -> PathBuf {
     }
 }
 
+/// Serve the Dashboard until the process ends (`merlit dashboard`). `data`: the `--data` given,
+/// else MERLIT_DATA, else data_root of the User config; exit 2 when there is none.
 #[tokio::main]
-async fn main() {
-    let args = Args::parse();
-    let root = merlit_cli::dataroot::resolve(args.data.as_deref()).unwrap_or_else(|e| {
+pub async fn run(data: Option<PathBuf>, args: &Args) {
+    let root = merlit_cli::dataroot::resolve(data.as_deref()).unwrap_or_else(|e| {
         eprintln!("{e}");
         std::process::exit(2);
     });
@@ -1921,7 +1931,7 @@ doi: {d}
         let exe = if cfg!(windows) {
             PathBuf::from(std::env::var("ComSpec").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into()))
         } else {
-            PathBuf::from("/bin/true")
+            PathBuf::from("/usr/bin/true") // macOS has no /bin/true
         };
         let mut s = settings::load(&root, TEST_MACHINE).unwrap();
         s.viewers = vec![settings::Viewer { name: "Shell".into(), exe: exe.display().to_string() }];

@@ -16,8 +16,10 @@ cd ../.. && cargo build                            # workspace root; embeds web/
 
 Build the front end before `cargo build`: the binary embeds `web/dist`.
 
-`install.ps1` also installs the `merlit` command (`cargo install --path crates/cli --locked --force`,
-into `~/.cargo/bin`, which must be on `PATH`). The server does not run it: it links the CLI crate's
+The Dashboard is a library crate (`merlit-dashboard`, entry point `run`); the `merlit` binary
+(`crates/merlit`) serves it as `merlit dashboard`. `install.ps1` installs that command
+(`cargo install --path crates/merlit --locked --force`, into `~/.cargo/bin`, which must be on `PATH`).
+The server does not run it for its own settings: it links the CLI crate's
 `settings` module (`crates/cli/src/settings.rs`; `dashboard/src/settings.rs` re-exports it and adds the
 validation). Skills and mcp-hub (`merlit mcp`) call `merlit` from `PATH` and stop with an error naming
 `install.ps1` when it is missing. Cargo tests use the binary they built (`CARGO_BIN_EXE_merlit`).
@@ -25,8 +27,9 @@ validation). Skills and mcp-hub (`merlit mcp`) call `merlit` from `PATH` and sto
 ## Run
 
 ```bash
-cargo run -p merlit-dashboard -- --data <path-to-data-root>            # http://127.0.0.1:7878
-cargo run -p merlit-dashboard -- --port 8000 --data <path-to-data-root>
+merlit dashboard --data <path-to-data-root>                         # http://127.0.0.1:7878
+merlit dashboard --port 8000 --data <path-to-data-root>
+cargo run -p merlit -- dashboard --data <path-to-data-root>          # from the sources
 ```
 
 `--port` defaults to 7878; `--data` (alias `--root`) defaults to `MERLIT_DATA`, else `data_root` of the User config.
@@ -359,15 +362,15 @@ The batch keeps running if the server stops. On Windows the launcher gets no con
 (`CREATE_NO_WINDOW`, so its claude children do not open windows), its own process group, and
 `CREATE_BREAKAWAY_FROM_JOB`, to leave the job object of `cargo run`, which kills its children when the server
 stops. If the job forbids breakaway the launcher still starts, Start returns a warning, and the batch will stop
-with the server: **start batches from the built binary** (`target/release/merlit-dashboard`), not `cargo run`.
+with the server: **start batches from the built binary** (`merlit dashboard`), not `cargo run`.
 On Linux and macOS the launcher gets a process group of its own. The `merlit` command must be on `PATH`
 (`dashboard/install.ps1` puts it there), as for Add papers. Start, Make task, Tasks from decided issues and Add
-papers look the program up on `PATH` only (not in the server's own folder, where Windows would look first and
-a stale `target/release/merlit.exe` may sit) and run it by that path. When it is `merlit`, its
+papers look the program up on `PATH` only (not in the server's own folder, where Windows would look first, so
+a `target/release/merlit.exe` of `cargo run` is not taken for the installed one) and run it by that path. When it is `merlit`, its
 `--version` must print the version and build id of the CLI this server was built with
-(`merlit 0.1.0 (build <id>)`, the id a hash of the CLI's and the core's sources): otherwise the action is
+(`merlit 0.1.0 (build <id>)`, the id a hash of the sources of the CLI, the core and `crates/merlit`): otherwise the action is
 refused, before anything is written, with what the installed one says and how to install the matching one
-(`dashboard/install.ps1` installs both from the same sources). A `--launcher` naming another program is only
+(`dashboard/install.ps1` installs one `merlit` that is both). A `--launcher` naming another program is only
 looked up.
 If the batch started but the Selection could not be cleared, that is a warning too, not an error.
 

@@ -74,7 +74,7 @@ function Find-Merlit {
             if (Test-Path $p -PathType Leaf) { return $p }
         }
     }
-    throw "merlit not found (MERLIT_BIN, PATH, target/release, target/debug): build it with 'cargo build -p merlit-cli' first"
+    throw "merlit not found (MERLIT_BIN, PATH, target/release, target/debug): build it with 'cargo build -p merlit' first"
 }
 
 function Test-Allowed([string]$addr) {

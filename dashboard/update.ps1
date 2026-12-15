@@ -3,11 +3,11 @@
   Update an installed Merlit after `git pull`: rebuild, reinstall `merlit`, refresh the Data root templates.
 
 .DESCRIPTION
-  1. Checks that no `merlit` or `merlit-dashboard` process is running: Windows locks a running .exe, so
+  1. Checks that no `merlit` process is running (the Dashboard is one): Windows locks a running .exe, so
      `cargo install` would fail half-way. With -StopRunning they are stopped instead (this also ends
      `merlit mcp` servers started by coding agents; restart those sessions afterwards).
   2. (optional, -Pull) git pull --ff-only.
-  3. Runs dashboard/install.ps1: front end, release Dashboard, `cargo install --path crates/cli`.
+  3. Runs dashboard/install.ps1: front end, then `cargo install --path crates/merlit` (the Dashboard included).
   4. `merlit data update` with the new binary: rewrites the template files of the Data root
      (from --data, MERLIT_DATA or the User config). Skipped with -SkipData or when no Data root is set.
   5. Prints the build before and after, and the CHANGELOG "Unreleased" entries that mention upgrading.
@@ -35,8 +35,8 @@ function Get-MerlitBuild {
     (& $cmd.Source --version) -join ' '
 }
 
-# 1. A running merlit.exe or merlit-dashboard.exe blocks the overwrite.
-$running = @(Get-Process -Name 'merlit', 'merlit-dashboard' -ErrorAction SilentlyContinue)
+# 1. A running merlit.exe (the Dashboard, `merlit mcp`) blocks the overwrite.
+$running = @(Get-Process -Name 'merlit' -ErrorAction SilentlyContinue)
 if ($running) {
     $list = ($running | ForEach-Object { "  $($_.ProcessName) (pid $($_.Id))" }) -join "`n"
     if (-not $StopRunning) {

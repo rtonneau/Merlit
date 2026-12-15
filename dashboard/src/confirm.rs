@@ -16,7 +16,7 @@
 //! | `author_rename` | `author`, `name`, `merge` (true to merge into an existing author) | renaming or merging the author |
 //!
 //! What runs is the Dashboard button's own code, checks and all-or-nothing behaviour included
-//! (main.rs, the `*_locked` functions), with the parameters fixed when it was asked (the budget and
+//! (lib.rs, the `*_locked` functions), with the parameters fixed when it was asked (the budget and
 //! the OCR cap included). Only a Ruling's text can change: the tab sends the text the user left.
 //!
 //! What the tab shows (`preview`) and a fingerprint of what it rests on, the content of the files

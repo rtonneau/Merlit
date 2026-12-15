@@ -4,7 +4,7 @@ All notable changes to this project. Versions follow [semantic versioning](https
 
 ## Unreleased
 
-- `dashboard/update.ps1` updates an installed Merlit after `git pull`: it refuses to run while `merlit` or `merlit-dashboard` is running (Windows locks the .exe; `-StopRunning` stops them), rebuilds through `install.ps1`, runs `merlit data update` on the Data root (`-Data`, `-SkipData`), and prints the build before and after and the changelog's upgrade steps.
+- `dashboard/update.ps1` updates an installed Merlit after `git pull`: it refuses to run while `merlit` (the Dashboard included) is running (Windows locks the .exe; `-StopRunning` stops them), rebuilds through `install.ps1`, runs `merlit data update` on the Data root (`-Data`, `-SkipData`), and prints the build before and after and the changelog's upgrade steps.
 - The software is renamed Merlit. The command is `merlit`, the crates are `merlit-core`, `merlit-cli`, `merlit-semantic` and `merlit-dashboard`, the Dashboard front end is `merlit-dashboard-web`, and the MCP server is `merlit`.
 - The environment variables are now `MERLIT_DATA`, `MERLIT_SOURCE_DATA`, `MERLIT_BIN`, `MERLIT_CONFIG_DIR`, `MERLIT_STATE_DIR`, `MERLIT_DASHBOARD_URL` and the rest of the set (the old prefix is gone).
 - The User config and the state folder are `%APPDATA%\merlit` and `%LOCALAPPDATA%\merlit`; a Data root is marked by `.merlit-data.toml`.
