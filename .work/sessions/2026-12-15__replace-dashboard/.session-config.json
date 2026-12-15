@@ -186,10 +186,34 @@
         "ticket": "05-setup-icon",
         "commit": "fcd40a1"
       }
+    },
+    {
+      "at": "2026-12-15T17:39:17.625Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/06-msi-entry-and-docs.md",
+        "03-implement/06-msi-entry-and-docs/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "06-msi-entry-and-docs"
+      }
+    },
+    {
+      "at": "2026-12-15T18:12:15.415Z",
+      "event": "ticket_done",
+      "phase": "finish-pending",
+      "files": [
+        "03-implement/06-msi-entry-and-docs/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "06-msi-entry-and-docs",
+        "commit": "210d0ef"
+      }
     }
   ],
   "start_commit": "ad7267db7a11e943ebfb57486d1bc96456c578f8",
-  "current_phase": "ship",
+  "current_phase": "finish-pending",
   "git": {
     "branch": "feat/standalone-app-window",
     "base_branch": "main",
