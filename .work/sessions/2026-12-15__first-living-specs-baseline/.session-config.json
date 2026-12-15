@@ -56,6 +56,40 @@
       "detail": {
         "tickets": 7
       }
+    },
+    {
+      "at": "2026-12-15T13:49:44.458Z",
+      "event": "auto_started",
+      "phase": "ship",
+      "detail": {
+        "target": "finish",
+        "steps": "ship → finish",
+        "shipMode": "delegate"
+      }
+    },
+    {
+      "at": "2026-12-15T13:49:47.718Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/01-specs-data-and-conversion.md",
+        "03-implement/01-specs-data-and-conversion/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "01-specs-data-and-conversion"
+      }
+    },
+    {
+      "at": "2026-12-15T14:02:52.551Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/01-specs-data-and-conversion/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "01-specs-data-and-conversion",
+        "commit": "af8396a"
+      }
     }
   ],
   "start_commit": "56ebd89bf434a9eac120169d51c25b92ad2b107a",
@@ -65,5 +99,6 @@
     "base_branch": "main",
     "branch_created_at": "2026-12-15T13:49:28.018Z",
     "pr_url": null
-  }
+  },
+  "ship_mode": "delegate"
 }
