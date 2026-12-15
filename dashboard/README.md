@@ -430,6 +430,13 @@ DNS-rebinding name or a cross-site request.
 - `--launcher "<program> [args]"` (default `merlit tasks run`, run from the repository root,
   split on white space) replaces the command; the tests use a stub and never start a real batch.
 
+## Page frame: header or status bar
+
+A browser tab shows the header (tabs, counts, agent link, Settings). The App window (`merlit app`, known by
+`window.ipc`) has no header: a bar at the bottom shows the Data root, the open Issues (red when one is an error),
+the queued Tasks and the agent link, whose panel opens upwards; a click on a count opens its view. The agent's
+notices and the out-of-date message show at the top in both, only when there is one (`web/src/shell/`).
+
 ## Dashboard link (agents)
 
 The Dashboard link lets an agent see and move the user's open Dashboard tab, search and read the base, and change it

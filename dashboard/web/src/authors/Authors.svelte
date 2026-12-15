@@ -484,7 +484,7 @@
     </div>
 
     {#if current}
-      <aside class="card sticky top-20 max-h-[calc(100vh-6rem)] overflow-auto p-4" aria-label="Edit {current.name}">
+      <aside class="card sticky top-20 max-h-[calc(100vh-8rem)] overflow-auto p-4" aria-label="Edit {current.name}">
         <div class="mb-3 flex items-center gap-2">
           <h2 class="m-0 flex-1 truncate">{current.name}</h2>
           {#if !current.used}<span class="badge">unused</span>{/if}
