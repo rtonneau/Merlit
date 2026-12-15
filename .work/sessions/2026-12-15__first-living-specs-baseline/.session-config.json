@@ -90,6 +90,30 @@
         "ticket": "01-specs-data-and-conversion",
         "commit": "af8396a"
       }
+    },
+    {
+      "at": "2026-12-15T14:02:53.067Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/02-specs-records-and-checks.md",
+        "03-implement/02-specs-records-and-checks/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "02-specs-records-and-checks"
+      }
+    },
+    {
+      "at": "2026-12-15T14:15:07.976Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/02-specs-records-and-checks/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "02-specs-records-and-checks",
+        "commit": "a0918c9"
+      }
     }
   ],
   "start_commit": "56ebd89bf434a9eac120169d51c25b92ad2b107a",
