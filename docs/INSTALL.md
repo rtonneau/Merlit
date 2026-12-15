@@ -54,7 +54,20 @@ xattr -d com.apple.quarantine /path/to/merlit
 
 or allow it in **System Settings > Privacy & Security** (**Open Anyway**).
 
-## 2. Check the setup
+## 2. Choose the library folder
+
+The one-line installers do not ask for the library folder (the Data root). Run:
+
+```bash
+merlit setup
+```
+
+A window opens (typed questions on a machine without a desktop). A missing or empty folder becomes a Data
+root, an existing Data root is used as it is, and a folder that holds other files is never changed: setup
+offers its `Merlit-data` subfolder. Cancelling keeps the previous setting. `merlit setup --data <path>`
+asks nothing. The sections below say more about the Data root.
+
+## 3. Check the setup
 
 ```bash
 merlit doctor
@@ -64,7 +77,7 @@ It prints one line per check (`ok`, `warn` or `fail`): the `merlit` version and 
 state folder, the `claude` CLI and the API keys (set or not, never their values). Each line that is not
 `ok` names the command or link that fixes it. Run it again after each step below.
 
-## 3. Make a Data root
+## 4. Make a Data root by hand
 
 The papers, cards and the instructions of the content agents live in a **Data root**, a plain folder
 outside git. Make one in a missing or empty folder:
@@ -79,13 +92,13 @@ To use a Data root that already exists (for example one synced from another mach
 merlit settings set-data <path-to-data-root>
 ```
 
-## 4. Install Claude Code
+## 5. Install Claude Code
 
 Batches and the content agents (ingesting papers, reviewing drafts) run Claude Code, the `claude`
 command. Follow the [Claude Code setup guide](https://docs.claude.com/en/docs/claude-code/setup), then
 sign in by running `claude` once. `merlit doctor` shows the version it finds.
 
-## 5. Set the API keys
+## 6. Set the API keys
 
 All keys are optional; each one turns on a feature. `merlit apikeys status` shows which are set.
 
@@ -98,7 +111,7 @@ All keys are optional; each one turns on a feature. `merlit apikeys status` show
 `merlit apikeys set` keeps the key in the OS keyring (Windows Credential Manager, macOS Keychain), never
 in a file.
 
-## 6. Start the Dashboard
+## 7. Start the Dashboard
 
 ```bash
 merlit dashboard    # http://127.0.0.1:7878

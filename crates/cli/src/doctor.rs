@@ -58,9 +58,9 @@ pub fn checks(f: &Facts) -> Vec<Check> {
             Level::Fail,
             "Data root",
             format!("{} has no {}", p.display(), data::MARKER),
-            Some("merlit data init <path>, then merlit settings set-data <path>"),
+            Some("merlit setup"),
         ),
-        (Err(e), _) => line(Level::Fail, "Data root", e.clone(), Some("merlit data init <path>, then merlit settings set-data <path>")),
+        (Err(e), _) => line(Level::Fail, "Data root", e.clone(), Some("merlit setup")),
     });
     v.push(match &f.state {
         Ok(p) => line(Level::Ok, "State dir", format!("{} is writable", p.display()), None),

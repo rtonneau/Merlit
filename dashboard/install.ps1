@@ -7,7 +7,10 @@
   2. npm install + npm run build in dashboard/web (writes web/dist).
   3. cargo install --path crates/merlit (the `merlit` command, the Dashboard embedding web/dist
      included, on PATH via ~/.cargo/bin).
-  4. (optional, -Run) start `merlit dashboard` (the Data root comes from MERLIT_DATA or the User config).
+  4. `merlit setup`: asks for the library folder (the Data root). With -Data <path> it asks nothing
+     and saves that folder; with an unusable folder the script fails after the install (merlit stays
+     installed). Cancelling the question does not fail. -SkipSetup leaves this step out.
+  5. (optional, -Run) start `merlit dashboard` (the Data root comes from MERLIT_DATA or the User config).
 
   Start batches from the installed `merlit dashboard`, not `cargo run` (see README, Task stack).
 
@@ -15,11 +18,14 @@
   ./dashboard/install.ps1               # build / rebuild
   ./dashboard/install.ps1 -Pull -Run    # update from git, rebuild, start on 7878
   ./dashboard/install.ps1 -Run -Port 8000
+  ./dashboard/install.ps1 -Data D:/papers   # save D:/papers as the library folder, no question
 #>
 [CmdletBinding()]
 param(
     [switch]$Pull,
     [switch]$Run,
+    [switch]$SkipSetup,
+    [string]$Data,
     [int]$Port = 7878
 )
 
@@ -57,6 +63,19 @@ try {
         Write-Host "Installed: $exe" -ForegroundColor Green
     } else {
         Write-Warning 'merlit is installed but not on PATH: add ~/.cargo/bin to PATH.'
+    }
+
+    if ($SkipSetup) {
+        Write-Host '==> Skipping merlit setup (-SkipSetup)' -ForegroundColor Yellow
+    } elseif (-not $exe) {
+        Write-Warning 'Skipped merlit setup: merlit is not on PATH. Add ~/.cargo/bin to PATH, then run: merlit setup'
+    } else {
+        Write-Host '==> merlit setup' -ForegroundColor Cyan
+        $setupArgs = if ($Data) { @('--data', $Data) } else { @() }
+        & $exe setup @setupArgs
+        if ($LASTEXITCODE -ne 0) {
+            throw "merlit setup failed (exit $LASTEXITCODE): merlit stays installed. Choose another folder with: merlit setup"
+        }
     }
 
     if ($Run) {

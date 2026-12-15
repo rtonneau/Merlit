@@ -40,7 +40,7 @@ fn no_data_root_fails_and_exits_non_zero() {
     let s = text(&out.stdout);
     assert!(!out.status.success(), "{s}");
     assert!(s.lines().any(|l| l.starts_with("fail") && l.contains("Data root")), "{s}");
-    assert!(s.contains("fix: merlit data init"), "{s}");
+    assert!(s.contains("fix: merlit setup"), "{s}");
     // missing optional keys warn, each with a fix
     assert!(s.lines().any(|l| l.starts_with("warn") && l.contains("Mistral key")), "{s}");
     assert!(s.contains("keyring set mistral api_key"), "{s}");
