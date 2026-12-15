@@ -457,6 +457,7 @@ mod tests {
         assert!(rrf(&[]).is_empty());
     }
 
+    // scenario: search/Paper and best passages are found
     #[test]
     fn semantic_search_finds_the_paper_and_its_passages() {
         let (_, e, v) = loaded();
@@ -515,6 +516,7 @@ mod tests {
         }
     }
 
+    // scenario: search/Weak hits are dropped
     #[test]
     fn hits_under_0_1_are_dropped_and_each_paper_keeps_three_passages() {
         let v = handmade();
@@ -533,6 +535,7 @@ mod tests {
         assert!(r.papers[2].passages.is_empty(), "D has no passage");
     }
 
+    // scenario: search/Weak hits are dropped
     #[test]
     fn a_card_under_the_cutoff_has_no_card_similarity() {
         let mut v = handmade();
@@ -543,6 +546,7 @@ mod tests {
         assert!(!c.passages.is_empty());
     }
 
+    // scenario: search/Card score blends head and best finding
     #[test]
     fn a_paper_counts_by_its_head_blended_with_its_best_finding() {
         let q = [1.0, 0.0];
@@ -559,6 +563,7 @@ mod tests {
         assert_eq!(card_score(&card(vec![]), &q), f32::NEG_INFINITY);
     }
 
+    // scenario: search/Card score blends head and best finding
     #[test]
     fn search_ranks_by_the_card_score_and_reports_it() {
         let mut v = handmade();
@@ -577,6 +582,7 @@ mod tests {
         assert!(r.papers.iter().all(|p| p.key != "A"), "0.09 is under {MIN_SIMILARITY}");
     }
 
+    // scenario: search/Nearest cards are listed without the paper
     #[test]
     fn related_compares_the_renormalised_means_of_the_card_vectors() {
         let mut v = handmade();
@@ -593,6 +599,7 @@ mod tests {
         assert_eq!(handmade().cards[3].mean().len(), 2);
     }
 
+    // scenario: search/Hybrid brings back a word match
     #[test]
     fn hybrid_fuses_the_bm25_list_in() {
         let v = handmade();
@@ -611,6 +618,7 @@ mod tests {
         assert!(r.papers[0].score > plain.papers[0].score);
     }
 
+    // scenario: search/Hybrid brings back a word match
     #[test]
     fn hybrid_on_real_texts_puts_the_word_match_first() {
         let (src, e, v) = loaded();
@@ -619,6 +627,8 @@ mod tests {
         assert_eq!(r.papers[0].key, "B_2");
     }
 
+    // scenario: search/Nearest cards are listed without the paper
+    // scenario: search/Unknown key is an error
     #[test]
     fn related_lists_nearest_cards_and_excludes_the_paper() {
         let v = handmade();
@@ -632,6 +642,7 @@ mod tests {
         assert!(matches!(related(&v, "Z", 3), Err(Error::UnknownKey(k)) if k == "Z"));
     }
 
+    // scenario: search/Nearest cards are listed without the paper
     #[test]
     fn related_on_real_cards_finds_the_overlapping_paper() {
         let (_, _, v) = loaded();
@@ -699,6 +710,7 @@ mod tests {
         }
     }
 
+    // scenario: search/Reranker reorders the top candidates
     #[test]
     fn the_blend_is_the_rrf_of_the_earlier_rank_and_the_rank_by_reranker_score() {
         let (ce, rrf_of) = (|v: &[(usize, f32)]| v.iter().copied().collect::<BTreeMap<_, _>>(), |i: usize| 1.0 / (RRF_K + i as f64 + 1.0));
@@ -722,6 +734,7 @@ mod tests {
         assert_eq!(blend(before(&[0, 1]), &ce(&[(0, 1.0), (1, 2.0)]))[0].1, 1.0);
     }
 
+    // scenario: search/Reranker reorders the top candidates
     #[test]
     fn a_reranker_reorders_papers_by_the_blend_of_their_earlier_rank_and_best_candidate_score() {
         let v = scored_corpus();

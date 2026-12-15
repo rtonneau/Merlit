@@ -2261,6 +2261,7 @@ tags: [flash]
         std::fs::read_to_string(root.join(rel)).unwrap()
     }
 
+    // scenario: authors/Names are listed with their papers
     #[tokio::test]
     async fn authors_are_listed_with_full_names_and_papers() {
         let root = tags_fixture("authors-list");
@@ -2533,6 +2534,8 @@ flash = \"only\"
         std::fs::read_to_string(log).unwrap_or_default().lines().map(str::to_string).collect()
     }
 
+    // scenario: authors/Bad values are refused naming the field
+    // scenario: authors/Save sets the source and rebuilds the database only
     #[tokio::test]
     async fn author_details_are_validated_saved_and_only_the_database_is_rebuilt() {
         let root = authors_fixture("authors-save");
@@ -2613,6 +2616,7 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: authors/Rename rewrites each card
     #[tokio::test]
     async fn a_rename_rewrites_the_authors_line_of_every_card_and_moves_the_entry() {
         let root = authors_fixture("authors-rename");
@@ -2710,6 +2714,7 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: authors/Rename onto an existing author is a merge
     #[tokio::test]
     async fn a_rename_onto_an_existing_author_needs_a_merge_which_fills_the_empty_fields() {
         let root = authors_fixture("authors-merge");
@@ -2752,6 +2757,7 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: authors/Rename onto an existing author is a merge
     #[tokio::test]
     async fn a_merge_is_refused_for_different_orcids_or_emails_whatever_the_request_says() {
         for (what, a, b) in [
@@ -2783,6 +2789,7 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: authors/Entry is deleted unless a card uses it
     #[tokio::test]
     async fn an_author_entry_is_deleted_unless_a_card_uses_the_name() {
         let root = authors_fixture("authors-delete");
@@ -2816,6 +2823,7 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: authors/Failed rebuild puts everything back
     #[tokio::test]
     async fn a_failed_rebuild_puts_authors_toml_the_cards_and_the_database_back() {
         let root = authors_fixture("authors-fail");
@@ -2854,6 +2862,7 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: authors/Edits are refused while they would race
     #[tokio::test]
     async fn author_edits_are_refused_while_an_ingest_run_is_live_or_authors_toml_is_malformed() {
         let root = authors_fixture("authors-lock");
@@ -3095,6 +3104,7 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: authors/Accepted proposals are written all or nothing
     #[tokio::test]
     async fn accepted_proposals_are_written_with_their_source_and_bad_ones_refuse_the_whole_batch() {
         let root = authors_fixture("authors-accept");

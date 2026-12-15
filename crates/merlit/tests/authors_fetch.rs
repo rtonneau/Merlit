@@ -197,6 +197,7 @@ fn names(result: &Value) -> Vec<String> {
 
 // ---- recorded OpenAlex / Crossref documents ----
 
+// scenario: authors/Proposals carry their source
 #[test]
 fn recorded_documents_give_orcid_and_affiliation() {
     let root = tmp("recorded");
@@ -214,6 +215,7 @@ fn recorded_documents_give_orcid_and_affiliation() {
     assert!(names(&result).iter().all(|n| n == "Chappuis F."));
 }
 
+// scenario: authors/Fetch writes no file and proposes no e-mail
 #[test]
 fn only_dois_urls_are_requested() {
     let root = tmp("urls");
@@ -227,6 +229,7 @@ fn only_dois_urls_are_requested() {
     }
 }
 
+// scenario: authors/Fetch writes no file and proposes no e-mail
 #[test]
 fn no_email_is_ever_proposed() {
     let root = tmp("noemail");
@@ -236,6 +239,7 @@ fn no_email_is_ever_proposed() {
 
 // ---- ORCID: Crossref wins, equal values are not proposed, conflicts ----
 
+// scenario: authors/Crossref ORCID wins
 #[test]
 fn crossref_orcid_wins_over_openalex() {
     let (root, docs) = (tmp("crwins"), Docs::new());
@@ -246,6 +250,7 @@ fn crossref_orcid_wins_over_openalex() {
     assert_eq!(result["conflicts"], json!([]));
 }
 
+// scenario: authors/Crossref ORCID wins
 #[test]
 fn openalex_orcid_used_when_crossref_has_none() {
     let (root, docs) = (tmp("oaorcid"), Docs::new());
@@ -254,6 +259,7 @@ fn openalex_orcid_used_when_crossref_has_none() {
     assert_eq!((&p["proposed"], &p["source"]), (&json!(ORCID_B), &json!("openalex")));
 }
 
+// scenario: authors/Invalid ORCID is ignored
 #[test]
 fn invalid_orcid_is_ignored() {
     let (root, docs) = (tmp("badorcid"), Docs::new());
@@ -261,6 +267,7 @@ fn invalid_orcid_is_ignored() {
     assert_eq!(by_field(&fetch(&root, &docs), "Cui J.", "orcid"), None);
 }
 
+// scenario: authors/Value already held is not proposed
 #[test]
 fn a_field_equal_to_the_current_value_is_not_proposed() {
     let (root, docs) = (tmp("equal"), Docs::new());
@@ -269,6 +276,7 @@ fn a_field_equal_to_the_current_value_is_not_proposed() {
     assert_eq!(fetch(&root, &docs)["proposals"], json!([]));
 }
 
+// scenario: authors/Value already held is not proposed
 #[test]
 fn a_different_current_value_is_shown_as_current() {
     let (root, docs) = (tmp("current"), Docs::new());
@@ -278,6 +286,7 @@ fn a_different_current_value_is_shown_as_current() {
     assert_eq!((&p["current"], &p["proposed"]), (&json!("Old Univ"), &json!("Univ X, FR")));
 }
 
+// scenario: authors/Different ORCIDs are a conflict
 #[test]
 fn different_orcids_on_two_papers_are_a_conflict() {
     let (root, docs) = (tmp("conflict"), Docs::new());
@@ -293,6 +302,7 @@ fn different_orcids_on_two_papers_are_a_conflict() {
     );
 }
 
+// scenario: authors/Different ORCIDs are a conflict
 #[test]
 fn the_same_orcid_on_two_papers_is_no_conflict() {
     let (root, docs) = (tmp("sameorcid"), Docs::new());
@@ -305,6 +315,7 @@ fn the_same_orcid_on_two_papers_is_no_conflict() {
 
 // ---- affiliation ----
 
+// scenario: authors/Affiliation comes from the most recent paper
 #[test]
 fn affiliation_comes_from_the_most_recent_paper() {
     let (root, docs) = (tmp("recent"), Docs::new());
@@ -324,6 +335,7 @@ fn same_year_ties_break_by_key() {
     assert_eq!((&p["proposed"], &p["paper"]), (&json!("Univ B, CN"), &json!("Cui_2020b")));
 }
 
+// scenario: authors/Affiliation comes from the most recent paper
 #[test]
 fn raw_affiliation_string_when_openalex_has_no_institution() {
     let (root, docs) = (tmp("raw"), Docs::new());
@@ -357,6 +369,7 @@ fn crossref_affiliation_when_openalex_has_none() {
 
 // ---- full name ----
 
+// scenario: authors/Full name is proposed only when none is held
 #[test]
 fn full_name_only_when_the_entry_has_none() {
     let (root, docs) = (tmp("fullname"), Docs::new());
@@ -366,6 +379,7 @@ fn full_name_only_when_the_entry_has_none() {
     assert_eq!(by_field(&fetch(&root, &docs), "Cui J.", "full_name"), None);
 }
 
+// scenario: authors/Full name is proposed only when none is held
 #[test]
 fn full_name_falls_back_to_openalex_when_crossref_is_garbled() {
     let (root, docs) = (tmp("garbled"), Docs::new());
@@ -408,6 +422,7 @@ fn unmatched_authors_get_no_proposal() {
 
 // ---- errors, skipped cards ----
 
+// scenario: authors/Errors are listed and the run goes on
 #[test]
 fn errors_are_listed_and_do_not_stop_the_run() {
     let (root, docs) = (tmp("errors"), Docs::new());
@@ -421,6 +436,7 @@ fn errors_are_listed_and_do_not_stop_the_run() {
     assert!(errors[1]["message"].as_str().unwrap().starts_with("Crossref: NotFound: not on Crossref (HTTP 404)"), "{errors:?}");
 }
 
+// scenario: authors/Errors are listed and the run goes on
 #[test]
 fn one_failing_api_still_uses_the_other() {
     let (root, docs) = (tmp("onefails"), Docs::new());
@@ -432,6 +448,7 @@ fn one_failing_api_still_uses_the_other() {
     assert_eq!(by_field(&result, "Cui J.", "full_name").unwrap()["proposed"], "Cui, Junkui");
 }
 
+// scenario: authors/Errors are listed and the run goes on
 #[test]
 fn a_card_without_doi_is_skipped() {
     let root = tmp("nodoi");
@@ -525,6 +542,7 @@ fn files(root: &Path) -> Vec<String> {
     out
 }
 
+// scenario: authors/Fetch writes no file and proposes no e-mail
 #[test]
 fn fetch_writes_no_file() {
     let root = tmp("nofile");
@@ -577,6 +595,7 @@ fn a_malformed_authors_file_is_reported() {
     assert!(docs.urls().is_empty());
 }
 
+// scenario: authors/Validate counts the authors and each error
 #[test]
 fn validate_counts_the_authors() {
     let root = tmp("validate");
@@ -605,6 +624,9 @@ ERROR authors.toml: 'A B.': email 'x' is not of the form local@domain.tld\n2 aut
     assert_eq!(String::from_utf8(out).unwrap(), "0 author(s), 0 error(s)\n");
 }
 
+// scenario: authors/Dump writes the canonical layout
+// scenario: authors/Dump leaves a malformed file alone
+// scenario: authors/Missing file means no details
 #[test]
 fn dump_rewrites_the_layout_and_leaves_a_canonical_file_alone() {
     let root = tmp("dump");

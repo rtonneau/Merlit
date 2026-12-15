@@ -404,6 +404,8 @@ mod tests {
 
     const OPEN: &str = "---\nstatus: open\npaper: 2099_T_p\ntask: t1\n---\n# Short title\n\nSee PDF p. 2, Table 3.\n";
 
+    // scenario: issues-and-rulings/Fields are read
+    // scenario: issues-and-rulings/Unreadable issue is reported
     #[test]
     fn parses_issue() {
         let i = parse_issue("2026-01-01_x", OPEN).unwrap();
@@ -426,6 +428,7 @@ mod tests {
         assert_eq!(i.decision.as_deref(), Some("**Ruling (user, 2026-01-02):** ok"));
     }
 
+    // scenario: issues-and-rulings/Decision heading in a code fence is not a section
     #[test]
     fn decision_heading_in_code_fence_is_not_a_section() {
         let doc = "---\nstatus: open\npaper: p\n---\n# T\n\n```\n## Decision\n```\n";
@@ -434,6 +437,7 @@ mod tests {
         assert!(i.body.contains("## Decision"));
     }
 
+    // scenario: issues-and-rulings/Only PDF pages are cited
     #[test]
     fn cited_pages() {
         assert_eq!(cited_page("see PDF p. 7, Table 3"), Some(7));
@@ -445,6 +449,7 @@ mod tests {
         assert_eq!(cited_page("PDF p. 0 then PDF p.2"), Some(2));
     }
 
+    // scenario: issues-and-rulings/Page text lies between markers
     #[test]
     fn page_passages() {
         let lite = "<!-- page 1 -->\n\n# Title\n\n<!-- page 2 -->\n\nSecond.\nMore.\n\n<!-- page 4 -->\n\nFourth.\n";
@@ -465,6 +470,10 @@ mod tests {
         .collect()
     }
 
+    // scenario: issues-and-rulings/Cited page is shown
+    // scenario: issues-and-rulings/Paper may be named by its key
+    // scenario: issues-and-rulings/Missing page falls back to the start
+    // scenario: issues-and-rulings/Unknown paper has no passage
     #[test]
     fn context_finds_cited_page_or_falls_back() {
         let src = base();
@@ -499,6 +508,7 @@ mod tests {
         }
     }
 
+    // scenario: issues-and-rulings/Task name follows the file name
     #[test]
     fn task_names_match_the_generator() {
         // values computed with tools/base/tasks.py `issue_task_name(Path(<file name>))`
@@ -531,6 +541,7 @@ mod tests {
         );
     }
 
+    // scenario: issues-and-rulings/Issue shows the task made for it
     #[test]
     fn an_issue_reports_its_generated_task() {
         let mut src: MemSource = [("issues/2026-01-01_x.md", OPEN)].into_iter().collect();
@@ -545,6 +556,8 @@ mod tests {
         assert_eq!(get(&src, "2026-01-01_x").unwrap().task.unwrap().status, "");
     }
 
+    // scenario: issues-and-rulings/README and other files are not issues
+    // scenario: issues-and-rulings/Unreadable issue is reported
     #[test]
     fn readme_and_other_files_are_not_issues() {
         let src: MemSource = [

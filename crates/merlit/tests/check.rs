@@ -1356,6 +1356,7 @@ fn authors_of(base: &Base) -> (Vec<Failure>, Vec<String>) {
     merlit_core::check::authors_problems(&DiskSource::new(&root), &paths_of(&root))
 }
 
+// scenario: authors/Missing file means no details
 #[test]
 fn authors_load_of_a_missing_file_is_empty() {
     let base = Base::new("authors-missing");

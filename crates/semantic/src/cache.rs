@@ -483,6 +483,7 @@ mod tests {
         assert_eq!(decode_vector(&[1, 2, 3]), None);
     }
 
+    // scenario: search/Second refresh embeds nothing
     #[test]
     fn first_refresh_embeds_everything_and_second_embeds_nothing() {
         let (src, e) = (base(), FakeEmbedder::new());
@@ -502,6 +503,7 @@ mod tests {
         assert_eq!((v.passages[2].source, v.passages[2].page), (Source::Si, 1));
     }
 
+    // scenario: search/Edited card embeds only the card
     #[test]
     fn a_card_keeps_one_vector_per_text_and_a_new_finding_re_embeds_the_card() {
         let (mut src, e) = (base(), FakeEmbedder::new());
@@ -606,6 +608,7 @@ Finding.");
         let _ = fs::remove_dir_all(&root);
     }
 
+    // scenario: search/Edited page embeds only that page
     #[test]
     fn editing_one_page_re_embeds_only_it() {
         let (mut src, e) = (base(), FakeEmbedder::new());
@@ -620,6 +623,8 @@ Finding.");
         assert!(!v.passages.iter().any(|p| p.text.contains("dose rate")));
     }
 
+    // scenario: search/Edited card embeds only the card
+    // scenario: search/Removed paper or page is dropped
     #[test]
     fn editing_a_card_re_embeds_only_the_card_and_a_removed_page_is_dropped() {
         let (mut src, e) = (base(), FakeEmbedder::new());
@@ -636,6 +641,8 @@ Finding.");
         assert_eq!(cache.load(MODEL_ID, REVISION).unwrap().passages.len(), 3);
     }
 
+    // scenario: search/Removed paper or page is dropped
+    // scenario: search/Rebuild embeds everything
     #[test]
     fn removed_papers_are_dropped_and_rebuild_re_embeds_all() {
         let (mut src, e) = (base(), FakeEmbedder::new());

@@ -44,6 +44,7 @@ fn text(b: &[u8]) -> String {
     String::from_utf8(b.to_vec()).unwrap()
 }
 
+// scenario: external-services/Set writes only this tool's entry
 #[test]
 fn cli_set_reads_stdin_and_prints_status() {
     let dir = tmp("set");
@@ -60,6 +61,8 @@ fn cli_set_reads_stdin_and_prints_status() {
     assert!(!printed.contains("tok-1"));
 }
 
+// scenario: external-services/Clear removes both entries
+// scenario: external-services/Status never holds a value
 #[test]
 fn cli_status_json_and_clear() {
     let dir = tmp("clear");
@@ -80,6 +83,7 @@ fn cli_status_json_and_clear() {
     assert_eq!(vault.read_legacy(spec("openalex").unwrap()).unwrap(), None);
 }
 
+// scenario: external-services/Bad values are refused
 #[test]
 fn cli_errors() {
     let dir = tmp("errors");

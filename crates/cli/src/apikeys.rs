@@ -444,6 +444,7 @@ mod tests {
 
     /// mistralkey.py: MISTRAL_API_KEY (trimmed) wins, else the python-keyring entry `mistral`;
     /// never this tool's own entry; a failing keyring is absent.
+    // scenario: external-services/Mistral key is read, not managed
     #[test]
     fn the_mistral_key_is_read_as_mistralkey_py_did() {
         let m = Arc::new(Memory::default());
@@ -457,6 +458,7 @@ mod tests {
         assert_eq!(keys_with(failing, &[]).mistral(), "");
     }
 
+    // scenario: external-services/Environment wins over the keyring
     #[test]
     fn env_wins_over_keyring() {
         let m = Arc::new(Memory::default());
@@ -474,6 +476,7 @@ mod tests {
         assert_eq!(k.lookup("openalex").unwrap(), (String::new(), None));
     }
 
+    // scenario: external-services/A key stored by the old tools is still found
     #[test]
     fn own_entry_first_then_the_python_one() {
         let m = Arc::new(Memory::default());
@@ -484,6 +487,7 @@ mod tests {
         assert_eq!(k.get("openalex"), "new");
     }
 
+    // scenario: external-services/Status never holds a value
     #[test]
     fn missing_or_failing_keyring_is_absent() {
         let k = keys_with(Arc::new(Memory { fail: true, ..Default::default() }), &[]);
@@ -498,6 +502,7 @@ mod tests {
         assert_eq!(e, "cannot store OpenAlex API key in the OS keyring: PlatformFailure");
     }
 
+    // scenario: external-services/Status never holds a value
     #[test]
     fn status_never_holds_a_value() {
         let m = Arc::new(Memory::default());
@@ -520,6 +525,8 @@ mod tests {
         );
     }
 
+    // scenario: external-services/Set writes only this tool's entry
+    // scenario: external-services/Clear removes both entries
     #[test]
     fn store_writes_only_the_own_entry_and_clear_removes_both() {
         let m = Arc::new(Memory::default());
@@ -533,6 +540,7 @@ mod tests {
         k.clear("openalex").unwrap(); // clearing an absent key is fine
     }
 
+    // scenario: external-services/Bad values are refused
     #[test]
     fn store_refuses() {
         let k = keys_with(Arc::new(Memory::default()), &[]);

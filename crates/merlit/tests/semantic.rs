@@ -74,6 +74,8 @@ fn text(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
 }
 
+// scenario: search/Embed reports what it did
+// scenario: search/Rebuild embeds everything
 #[test]
 fn embed_then_embed_again_embeds_nothing() {
     let e = env("embed");
@@ -91,6 +93,7 @@ fn embed_then_embed_again_embeds_nothing() {
     assert!(!text(&full.stderr).contains("embedded 0 texts"), "{}", text(&full.stderr));
 }
 
+// scenario: search/Semantic prints papers with cited passages
 #[test]
 fn semantic_prints_ranked_papers_with_cited_passages() {
     let e = env("semantic");
@@ -122,6 +125,7 @@ fn semantic_json_prints_the_dto() {
     assert_eq!(papers[0]["passages"][0]["source"], "main");
 }
 
+// scenario: search/Rerank is the default and can be turned off
 #[test]
 fn semantic_reranks_by_default_and_no_rerank_skips_it() {
     let e = env("rerank");
@@ -150,6 +154,8 @@ fn semantic_reranks_by_default_and_no_rerank_skips_it() {
     assert!(!shown.contains("rerank"), "{shown}");
 }
 
+// scenario: search/Nearest cards are listed without the paper
+// scenario: search/Unknown key is an error
 #[test]
 fn related_lists_the_nearest_papers_and_rejects_an_unknown_key() {
     let e = env("related");
@@ -167,6 +173,7 @@ fn related_lists_the_nearest_papers_and_rejects_an_unknown_key() {
     assert!(text(&bad.stderr).contains("Nobody_1900"), "{}", text(&bad.stderr));
 }
 
+// scenario: search/Evaluation reports recall and rank
 #[test]
 fn semantic_eval_parses_beside_semantic_and_fails_on_an_unknown_key() {
     let e = env("eval");

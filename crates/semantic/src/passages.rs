@@ -210,6 +210,7 @@ mod tests {
         (from..from + n).map(|i| format!("w{i}")).collect::<Vec<_>>().join(" ")
     }
 
+    // scenario: search/Long page is cut into overlapping windows
     #[test]
     fn windows_overlap_and_end_with_new_words() {
         let text = numbered(0, 400);
@@ -226,6 +227,7 @@ mod tests {
         assert_eq!(tail, head);
     }
 
+    // scenario: search/Long page is cut into overlapping windows
     #[test]
     fn production_windows_use_the_constants() {
         let step = WINDOW_WORDS - OVERLAP_WORDS;
@@ -264,6 +266,7 @@ mod tests {
         assert_eq!(page_sections("<!-- page 1 -->\nsee <!-- page 2 --> here\n<!-- page x -->\n").len(), 1);
     }
 
+    // scenario: search/Passages never cross a page
     #[test]
     fn passages_never_cross_a_page_and_carry_no_marker() {
         let lite = format!("<!-- page 1 -->\n{}\n<!-- page 2 -->\n{}\n", numbered(0, 100), numbered(1000, 250));
@@ -293,6 +296,7 @@ mod tests {
         assert!(paper_passages(&src, "nope", "K").is_empty());
     }
 
+    // scenario: search/Card gives a head and one text per finding
     #[test]
     fn card_texts_are_the_head_then_one_per_key_finding() {
         let doc = "---

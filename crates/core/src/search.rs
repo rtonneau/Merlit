@@ -337,6 +337,7 @@ mod tests {
         [(rel, text)].into_iter().collect()
     }
 
+    // scenario: search/Only cards, texts and notes are searched
     #[test]
     fn indexes_the_right_files() {
         let idx = SearchIndex::build(&fixture());
@@ -355,6 +356,7 @@ mod tests {
         );
     }
 
+    // scenario: search/Case, spacing and LaTeX are ignored
     #[test]
     fn micro_query_finds_latex_written_text() {
         let idx = SearchIndex::build(&fixture());
@@ -373,6 +375,7 @@ mod tests {
         }
     }
 
+    // scenario: search/Page comes from the preceding marker
     #[test]
     fn page_comes_from_the_nearest_preceding_marker_and_supplements_have_their_own() {
         let idx = SearchIndex::build(&fixture());
@@ -389,6 +392,7 @@ mod tests {
         assert_eq!(r.hits[0].paper, None);
     }
 
+    // scenario: search/Match inside mathematics shows the whole span
     #[test]
     fn a_match_inside_math_shows_the_whole_math_span() {
         let idx = SearchIndex::build(&one("notes/n.md", "Reduction by e$_{aq}$$^{-}$ is fast.\n"));
@@ -408,6 +412,7 @@ mod tests {
         assert_eq!(r.hits[0].matched, "says **Mylar** again");
     }
 
+    // scenario: search/Markers and empty queries find nothing
     #[test]
     fn markers_are_not_searchable_and_empty_query_is_empty() {
         let idx = SearchIndex::build(&fixture());
@@ -416,6 +421,7 @@ mod tests {
         assert_eq!(idx.search("", 10).hits.len(), 0);
     }
 
+    // scenario: search/Limit caps the hits, not the total
     #[test]
     fn limit_caps_hits_not_total() {
         let idx = SearchIndex::build(&fixture());
@@ -434,6 +440,7 @@ mod tests {
         assert_eq!(r.hits[0].matched, "needle");
     }
 
+    // scenario: search/Only cards, texts and notes are searched
     #[test]
     fn classify_paths() {
         assert_eq!(classify("papers/a/card.md"), Some((Kind::Card, Some("a".into()))));
@@ -446,6 +453,8 @@ mod tests {
         assert_eq!(classify("synthesis/x.md"), None);
     }
 
+    // scenario: search/Changed file is re-read
+    // scenario: search/New and removed folders follow
     #[test]
     fn update_path_follows_changed_new_and_removed_files_and_folders() {
         let mut src = fixture();

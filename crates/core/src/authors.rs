@@ -477,6 +477,7 @@ mod tests {
 @a{k2, title={", "k1").as_deref(), Some("{Doe, J.}"));
     }
 
+    // scenario: authors/Surnames ignore initials and accents
     #[test]
     fn surnames_and_initials() {
         assert_eq!(card_surname("da Silva G."), "da Silva");
@@ -532,6 +533,7 @@ mod tests {
         assert_eq!(bib_author("@a{k, author = {Doe,\n   J.}}", "k").as_deref(), Some("{Doe, J.}"));
     }
 
+    // scenario: authors/Names are listed with their papers
     #[test]
     fn a_tie_in_full_name_length_takes_the_first_and_an_empty_entry_is_dropped() {
         let src: MemSource = [
@@ -553,6 +555,8 @@ mod tests {
         assert_eq!(list(&broken)[0].affiliation, None);
     }
 
+    // scenario: authors/Full name follows the bibliography
+    // scenario: authors/Longest full name wins
     #[test]
     fn full_name_by_position_and_longest_wins() {
         let mut src = MemSource::new();
@@ -583,6 +587,8 @@ mod tests {
         assert_eq!(l.len(), 4);
     }
 
+    // scenario: authors/Details of the file win
+    // scenario: authors/Unused entry is still listed
     #[test]
     fn details_of_authors_toml_win_and_unused_entries_are_listed() {
         let src: MemSource = [
@@ -603,6 +609,7 @@ mod tests {
         assert_eq!(l[0].papers, [PaperRef { key: "A_2001".into(), folder: "a".into() }]);
     }
 
+    // scenario: authors/Unknown field or wrong type is refused
     #[test]
     fn a_malformed_authors_toml_reads_as_empty() {
         for bad in ["[\"A B.\"]\nshoe_size = \"42\"\n", "x = 1\n", "[\"A B.\"]\norcid = 1\n", "not toml ["] {
@@ -631,6 +638,7 @@ mod tests {
     }
 
     // test_authors.py test_load_reads_entries_and_drops_empty_fields
+    // scenario: authors/Entries are read with their fields
     #[test]
     fn load_reads_entries_and_drops_empty_fields() {
         let text = format!(
@@ -646,6 +654,7 @@ mod tests {
     }
 
     // test_authors.py test_load_rejects_malformed_files
+    // scenario: authors/Unknown field or wrong type is refused
     #[test]
     fn load_rejects_malformed_files() {
         for (text, message) in [

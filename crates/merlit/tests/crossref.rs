@@ -89,6 +89,7 @@ fn s(v: &Value, k: &str) -> Value {
 
 // ---- access: which pool ----
 
+// scenario: external-services/Public when nothing is set
 #[test]
 fn public_when_nothing_is_set() {
     let root = tmp("public");
@@ -101,6 +102,7 @@ fn public_when_nothing_is_set() {
     assert_eq!((s(&st, "mailto_env"), s(&st, "key_env")), (Value::str("CROSSREF_MAILTO"), Value::str("CROSSREF_PLUS_TOKEN")));
 }
 
+// scenario: external-services/Polite from the machine settings
 #[test]
 fn polite_from_the_machine_settings() {
     let root = tmp("polite");
@@ -109,6 +111,7 @@ fn polite_from_the_machine_settings() {
     assert_eq!((a.mode(), a.mailto.as_str(), a.mailto_source), (crossref::Mode::Polite, "me@example.org", Some("settings")));
 }
 
+// scenario: external-services/Environment e-mail beats the settings
 #[test]
 fn env_mailto_beats_the_settings() {
     let root = tmp("envmail");
@@ -117,6 +120,7 @@ fn env_mailto_beats_the_settings() {
     assert_eq!((a.mailto.as_str(), a.mailto_source), ("env@example.org", Some("env")));
 }
 
+// scenario: external-services/Key gives Plus and keeps the e-mail
 #[test]
 fn key_gives_plus_and_keeps_the_mailto() {
     let root = tmp("plus");
@@ -136,6 +140,7 @@ fn key_env_beats_the_keyring() {
     assert_eq!(q.header(0, "crossref-api-key").as_deref(), Some("Bearer env-key"));
 }
 
+// scenario: external-services/Malformed e-mail is ignored with one warning
 #[test]
 fn a_malformed_mailto_is_ignored_with_one_warning() {
     for place in ["env", "settings"] {
@@ -155,6 +160,7 @@ fn a_malformed_mailto_is_ignored_with_one_warning() {
     }
 }
 
+// scenario: external-services/Malformed e-mail is ignored with one warning
 #[test]
 fn a_malformed_env_mailto_falls_back_to_the_settings() {
     let root = tmp("badenv");
@@ -164,6 +170,7 @@ fn a_malformed_env_mailto_falls_back_to_the_settings() {
     assert_eq!(w.lock().unwrap().len(), 1);
 }
 
+// scenario: external-services/Status names the pool and no secret
 #[test]
 fn status_and_debug_never_hold_the_key() {
     let root = tmp("nokey");
@@ -173,6 +180,7 @@ fn status_and_debug_never_hold_the_key() {
 
 // ---- requests ----
 
+// scenario: external-services/Public when nothing is set
 #[test]
 fn public_requests_carry_no_mailto_and_no_key() {
     let root = tmp("pubreq");
@@ -183,6 +191,7 @@ fn public_requests_carry_no_mailto_and_no_key() {
     assert!(q.header(0, "crossref-api-key").is_none() && q.header(0, "crossref-plus-api-token").is_none());
 }
 
+// scenario: external-services/Polite from the machine settings
 #[test]
 fn mailto_is_url_encoded_on_every_request() {
     let root = tmp("encoded");
@@ -198,6 +207,7 @@ fn mailto_is_url_encoded_on_every_request() {
     assert_eq!(q.header(0, "user-agent").as_deref(), Some("Merlit/0.1 (mailto:a+b@x.org)"));
 }
 
+// scenario: external-services/Key gives Plus and keeps the e-mail
 #[test]
 fn plus_sends_the_documented_header() {
     let root = tmp("plushdr");
@@ -207,6 +217,7 @@ fn plus_sends_the_documented_header() {
     assert!(q.header(0, "crossref-plus-api-token").is_none());
 }
 
+// scenario: external-services/Rejected key falls back once
 #[test]
 fn a_rejected_key_falls_back_once_with_one_warning() {
     let root = tmp("rejected");
@@ -223,6 +234,7 @@ fn a_rejected_key_falls_back_once_with_one_warning() {
     assert!(w.len() == 1 && w[0].contains("401") && !w[0].contains("bad-key"), "{w:?}");
 }
 
+// scenario: external-services/Rejected key falls back once
 #[test]
 fn a_401_without_a_key_is_an_error() {
     let root = tmp("401");
@@ -231,6 +243,7 @@ fn a_401_without_a_key_is_an_error() {
     assert_eq!(e.status, Some(401));
 }
 
+// scenario: external-services/Rate limit is retried with backoff
 #[test]
 fn backs_off_exponentially_on_429_and_gives_up() {
     let root = tmp("429");
@@ -241,6 +254,7 @@ fn backs_off_exponentially_on_429_and_gives_up() {
     assert_eq!((q.count(), clock.slept()), (5, vec![1.0, 2.0, 4.0, 8.0]));
 }
 
+// scenario: external-services/Rate limit is retried with backoff
 #[test]
 fn retry_after_is_honoured_and_capped() {
     let root = tmp("retryafter");
@@ -251,6 +265,7 @@ fn retry_after_is_honoured_and_capped() {
     assert_eq!(clock.slept(), [3.0, 60.0]);
 }
 
+// scenario: external-services/Rate limit is retried with backoff
 #[test]
 fn retries_503_then_an_error() {
     let root = tmp("503");
@@ -275,6 +290,7 @@ fn a_404_is_not_found() {
     assert_eq!(e.kind, ErrorKind::NotFound);
 }
 
+// scenario: external-services/Pacing follows the limits Crossref reports
 #[test]
 fn pacing_follows_the_rate_limit_headers() {
     let root = tmp("pacing");
@@ -292,6 +308,7 @@ fn pacing_follows_the_rate_limit_headers() {
     );
 }
 
+// scenario: external-services/Pacing follows the limits Crossref reports
 #[test]
 fn public_limits_apply_before_any_header() {
     let root = tmp("publimits");
@@ -313,6 +330,7 @@ fn cache_files(root: &Path) -> Vec<PathBuf> {
     }
 }
 
+// scenario: external-services/Cached answer skips the network
 #[test]
 fn a_cached_answer_skips_the_network() {
     let root = tmp("cached");
@@ -325,6 +343,7 @@ fn a_cached_answer_skips_the_network() {
     assert!(files.len() == 1 && !std::fs::read_to_string(&files[0]).unwrap().contains("me@example.org"));
 }
 
+// scenario: external-services/Cached answer skips the network
 #[test]
 fn the_cache_key_ignores_the_mailto() {
     let root = tmp("cachemail");
@@ -335,6 +354,7 @@ fn the_cache_key_ignores_the_mailto() {
     assert_eq!(q.count(), 0);
 }
 
+// scenario: external-services/Cache expires and can be bypassed
 #[test]
 fn the_cache_expires_after_30_days() {
     let root = tmp("expires");
@@ -349,6 +369,7 @@ fn the_cache_expires_after_30_days() {
     assert_eq!(q.count(), 2);
 }
 
+// scenario: external-services/Cache expires and can be bypassed
 #[test]
 fn no_cache_bypasses_it() {
     let root = tmp("nocache");
@@ -365,6 +386,7 @@ fn no_cache_bypasses_it() {
     assert_eq!(q.count(), 2);
 }
 
+// scenario: external-services/Only successful answers are cached
 #[test]
 fn only_200_answers_are_cached() {
     let root = tmp("only200");
@@ -376,6 +398,7 @@ fn only_200_answers_are_cached() {
     assert_eq!(q.count(), 2);
 }
 
+// scenario: external-services/Format is part of the cache key
 #[test]
 fn accept_is_part_of_the_cache_key() {
     let root = tmp("accept");
@@ -387,6 +410,7 @@ fn accept_is_part_of_the_cache_key() {
     assert!(q.urls()[1].ends_with("/works/10.1000/xyz(1)/transform/application/x-bibtex"));
 }
 
+// scenario: external-services/Connection test checks the pool
 #[test]
 fn the_connection_test_never_uses_the_cache() {
     let root = tmp("testnocache");
@@ -437,6 +461,7 @@ fn a_cache_entry_written_by_crossref_py_is_read() {
 
 // ---- redaction ----
 
+// scenario: external-services/Error exits 1 without secrets
 #[test]
 fn errors_never_hold_the_key_or_the_mailto() {
     let root = tmp("redact");
@@ -452,6 +477,7 @@ fn errors_never_hold_the_key_or_the_mailto() {
 
 // ---- the connection test ----
 
+// scenario: external-services/Connection test checks the pool
 #[test]
 fn the_connection_test_reports_the_pool() {
     let root = tmp("testpool");
@@ -464,6 +490,7 @@ fn the_connection_test_reports_the_pool() {
     assert_eq!(q.urls(), ["https://api.crossref.org/works?rows=0&mailto=me%40example.org"]);
 }
 
+// scenario: external-services/Connection test checks the pool
 #[test]
 fn the_connection_test_flags_another_pool() {
     let root = tmp("testother");
@@ -473,6 +500,7 @@ fn the_connection_test_flags_another_pool() {
     assert!(s(&r, "message").to_string().contains("Expected the Polite pool"));
 }
 
+// scenario: external-services/Connection test reports a rejected key
 #[test]
 fn the_connection_test_reports_a_rejected_key() {
     let root = tmp("testrejected");
@@ -484,6 +512,7 @@ fn the_connection_test_reports_a_rejected_key() {
     assert_eq!(q.count(), 1);
 }
 
+// scenario: external-services/Connection test checks the pool
 #[test]
 fn the_connection_test_does_not_retry() {
     let root = tmp("testnoretry");
@@ -527,6 +556,7 @@ fn json(text: &str) -> serde_json::Value {
     serde_json::from_str(text).unwrap()
 }
 
+// scenario: external-services/Status names the pool and no secret
 #[test]
 fn cli_status_json() {
     let root = tmp("clistatus");
@@ -553,6 +583,7 @@ fn cli_machine_names_the_settings_file() {
     assert!(json(&r.out)["mailto"].is_null());
 }
 
+// scenario: external-services/Status names the pool and no secret
 #[test]
 fn cli_status_text_without_anything() {
     let root = tmp("clitext");
@@ -568,6 +599,7 @@ fn cli_status_text_without_anything() {
     assert_eq!(r.out, "Crossref pool: Metadata Plus\nContact e-mail: me@example.org (machine settings)\nMetadata Plus API key: set (keyring)\n");
 }
 
+// scenario: external-services/Work is trimmed unless full
 #[test]
 fn cli_work_is_trimmed_unless_full() {
     let root = tmp("cliwork");
@@ -590,6 +622,7 @@ fn cli_work_is_trimmed_unless_full() {
     assert!(!crossref::cache_dir(&root).exists()); // --no-cache
 }
 
+// scenario: external-services/Work is trimmed unless full
 #[test]
 fn cli_search_lists_candidates() {
     let root = tmp("clisearch");
@@ -610,6 +643,7 @@ fn cli_search_selects_fields() {
     assert!(url.contains("select=DOI%2Ctitle%2Cissued%2Cauthor%2Ccontainer-title") && url.contains("rows=3"), "{url}");
 }
 
+// scenario: external-services/Work is trimmed unless full
 #[test]
 fn cli_bibtex() {
     let root = tmp("clibib");
@@ -618,6 +652,7 @@ fn cli_bibtex() {
     assert_eq!((r.code, r.out.as_str()), (0, "@article{k,\n title={T}}\n"));
 }
 
+// scenario: external-services/Unknown DOI exits 3
 #[test]
 fn cli_not_found_exits_3() {
     let root = tmp("cli404");
@@ -628,6 +663,7 @@ fn cli_not_found_exits_3() {
     assert!(r.err.contains("doi.org"), "{}", r.err);
 }
 
+// scenario: external-services/Error exits 1 without secrets
 #[test]
 fn cli_error_exits_1_and_is_redacted() {
     let root = tmp("clierr");
@@ -696,6 +732,7 @@ fn the_binary_asks_the_mock_server_with_the_documented_headers() {
 }
 
 #[cfg(debug_assertions)]
+// scenario: external-services/Unknown DOI exits 3
 #[test]
 fn the_binary_prints_status_and_exits_3_for_an_unknown_doi() {
     let root = base("bin404");
@@ -709,6 +746,7 @@ fn the_binary_prints_status_and_exits_3_for_an_unknown_doi() {
     assert_eq!(json(&String::from_utf8(out.stdout).unwrap())["mode"], "public");
 }
 
+// scenario: external-services/Error exits 1 without secrets
 #[test]
 fn the_binary_refuses_bad_usage_with_exit_2() {
     let root = base("binusage");
