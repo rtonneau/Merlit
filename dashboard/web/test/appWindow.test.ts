@@ -117,15 +117,15 @@ test('the digit keys, the plus and the numeric pad work on a US, a French and a 
   assert.deepEqual(press('1', { ctrlKey: true, code: 'Digit1' }).commands, ['view.library']);
   assert.deepEqual(press('=', { ctrlKey: true, code: 'Equal' }).commands, ['view.zoom_in']);
   assert.deepEqual(press('+', { ctrlKey: true, shiftKey: true, code: 'Equal' }).commands, ['view.zoom_in']);
-  // French and Belgian: the digit row types & é " ' ( ... and the digit with Shift
-  const row = ['&', 'é', '"', "'", '(', '§', 'è'];
+  // French and Belgian: the digit row types & Ã© " ' ( ... and the digit with Shift
+  const row = ['&', 'Ã©', '"', "'", '(', 'Â§', 'Ã¨'];
   row.forEach((typed, i) => {
     const code = 'Digit' + String(i + 1);
     const view = LIST[3 + i].id;
     assert.deepEqual(press(typed, { ctrlKey: true, code }).commands, [view], typed);
     assert.deepEqual(press(String(i + 1), { ctrlKey: true, shiftKey: true, code }).commands, [view], 'shifted ' + String(i + 1));
   });
-  assert.deepEqual(press('à', { ctrlKey: true, code: 'Digit0' }).commands, ['view.zoom_reset']);
+  assert.deepEqual(press('Ã ', { ctrlKey: true, code: 'Digit0' }).commands, ['view.zoom_reset']);
   // the key of the 6 on a French keyboard types the minus: it zooms out
   assert.deepEqual(press('-', { ctrlKey: true, code: 'Digit6' }).commands, ['view.zoom_out']);
   // the numeric pad: + - 0, a digit, and the decimal key that types a comma
