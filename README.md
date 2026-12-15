@@ -54,8 +54,9 @@ macOS:
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/rtonneau/Merlit/releases/latest/download/merlit-installer.sh | sh
 ```
 
-Then run `merlit setup` to choose the library folder (the Data root; it makes one in a new or empty folder and
-never changes a folder that holds other files), and `merlit doctor` to check the result. [docs/INSTALL.md](docs/INSTALL.md) covers the MSI, the SmartScreen and
+Then run `merlit setup`: it adds the Merlit icon (Start menu on Windows, `~/Applications` on macOS) and asks for the
+library folder (the Data root; it makes one in a new or empty folder and never changes a folder that holds other
+files). Click the icon to start the app; `merlit doctor` checks the setup. [docs/INSTALL.md](docs/INSTALL.md) covers the MSI, the SmartScreen and
 Gatekeeper notes, Claude Code, the API keys and `merlit self-update`.
 
 ### Build from source
@@ -69,7 +70,7 @@ npm. On Windows, from the repository root:
 
 It builds the Dashboard front end, then installs the `merlit` command, the Dashboard included, with
 `cargo install --path crates/merlit --locked --force` (into `~/.cargo/bin`, which must be on `PATH`), then
-runs `merlit setup`, which asks for the library folder (`-Data <path>` gives it without a question,
+runs `merlit setup`, which adds the Merlit icon and asks for the library folder (`-Data <path>` gives it without a question,
 `-SkipSetup` leaves it out).
 
 <details>
@@ -109,14 +110,22 @@ and the refresh) and runs `merlit data update` on it. Close a running Dashboard 
 
 ## Dashboard
 
-The Dashboard is a local web app (bound to 127.0.0.1) to browse the library, read papers beside their
-cards and PDFs, edit cards, tags and authors, review issues and run batches of tasks:
+The Dashboard is where you browse the library, read papers beside their cards and PDFs, edit cards, tags and
+authors, review issues and run batches of tasks. On Windows and macOS it is an app with its own window: click the
+Merlit icon, or run
 
 ```bash
-merlit dashboard --data <path-to-data-root>    # http://127.0.0.1:7878
+merlit app
 ```
 
-`./dashboard/install.ps1 -Run` builds and starts it in one step. See [dashboard/README.md](dashboard/README.md).
+To use it in a browser instead, or on another system (it is served on 127.0.0.1 only):
+
+```bash
+merlit dashboard    # http://127.0.0.1:7878
+```
+
+Both take `--data <path-to-data-root>` for another library and `--port <number>`.
+`./dashboard/install.ps1 -Run` builds and starts the browser version in one step. See [dashboard/README.md](dashboard/README.md).
 
 ## Development
 
@@ -131,6 +140,7 @@ cd dashboard/web && npm install && npm run build && npm test && npm run typechec
 |---|---|
 | `crates/core` | Pure library: parsers, rules and the check. No disk, network or async code. |
 | `crates/cli` | The commands of `merlit`, and the file-system and network modules. |
+| `crates/app` | `merlit app`: the Dashboard in its own window (Windows, macOS). |
 | `crates/merlit` | The `merlit` binary: the command line, the installers and `self-update`. |
 | `crates/semantic` | Semantic search: embeddings, reranker, BM25, the Vector cache. |
 | `dashboard/` | The axum server and its Svelte + Vite front end. |

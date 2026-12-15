@@ -1,5 +1,6 @@
 //! The Dashboard server of Merlit: an axum server over a Data root, with the Svelte front end
-//! (`web/dist`) embedded. The `merlit` command runs it as `merlit dashboard` ([`run`]).
+//! (`web/dist`) embedded. The `merlit` command runs it as `merlit dashboard` ([`run`]); `merlit app`
+//! starts it with [`start`] and shows it in a window.
 
 mod authors;
 mod cardmeta;
@@ -47,20 +48,25 @@ struct Assets;
 pub struct Args {
     /// Port to listen on (127.0.0.1 only).
     #[arg(long, default_value_t = 7878)]
-    port: u16,
+    pub port: u16,
     /// Command Start runs from the Data root, split on white space; `--ocr-cap N --date D`
     /// is appended. Default: the CLI's launcher.
-    #[arg(long, default_value = "merlit tasks run")]
+    #[arg(long, default_value = LAUNCHER)]
     launcher: String,
     /// Command "Add papers" runs from the Data root, split on white space; `run <status>
     /// --budget B` is appended. Default: the CLI's ingest launcher (`merlit ingest`).
-    #[arg(long, default_value = "merlit ingest")]
+    #[arg(long, default_value = INGEST_LAUNCHER)]
     ingest_launcher: String,
     /// Command "Make task" and "Tasks from decided issues" run from the Data root, split on
     /// white space; `--issue issues/<id>.md` or `--issues` is appended. Default: the CLI's generator.
-    #[arg(long, default_value = "merlit tasks generate")]
+    #[arg(long, default_value = GENERATOR)]
     generator: String,
 }
+
+// The `--launcher`, `--ingest-launcher` and `--generator` defaults.
+const LAUNCHER: &str = "merlit tasks run";
+const INGEST_LAUNCHER: &str = "merlit ingest";
+const GENERATOR: &str = "merlit tasks generate";
 
 /// The Ingest run launcher the tests' app uses (never started by them).
 #[cfg(test)]
@@ -1552,50 +1558,85 @@ pub fn strip_verbatim(path: &Path) -> PathBuf {
     }
 }
 
-/// Serve the Dashboard until the process ends (`merlit dashboard`). `data`: the `--data` given,
-/// else MERLIT_DATA, else data_root of the User config; exit 2 when there is none.
-#[tokio::main]
-pub async fn run(data: Option<PathBuf>, args: &Args) {
-    let root = merlit_cli::dataroot::resolve(data.as_deref()).unwrap_or_else(|e| {
-        eprintln!("{e}");
-        std::process::exit(2);
-    });
+/// Why [`start`] failed: what to tell the user, and the exit code of `merlit dashboard` (1: the
+/// port could not be bound, 2: the Data root or an option is unusable).
+#[derive(Debug)]
+pub struct StartError {
+    pub message: String,
+    pub code: i32,
+}
+
+/// A Dashboard server that is bound and indexed but not yet serving: [`Started::serve`] runs it.
+pub struct Started {
+    /// The loopback address the server listens on.
+    pub addr: SocketAddr,
+    /// The Data root served, as the Dashboard names it.
+    pub root: PathBuf,
+    /// Files in the search index when it was built.
+    pub indexed: usize,
+    listener: tokio::net::TcpListener,
+    router: Router,
+    /// Keeps the search index following the files for as long as the server lives.
+    _watch: Option<search::Watch>,
+}
+
+impl Started {
+    /// Serve until the future is dropped (or the process ends).
+    pub async fn serve(self) {
+        axum::serve(self.listener, self.router).await.expect("server");
+    }
+}
+
+/// `text` as a launcher; when it is the default one and `exe` is given, that program in place of
+/// the `merlit` of PATH (a path may hold white space, which `Launcher::parse` splits on).
+fn launcher_of(text: &str, default: &str, exe: Option<&Path>, flag: &str) -> Result<tasks::Launcher, StartError> {
+    let parsed = tasks::Launcher::parse(text).ok_or_else(|| StartError { message: format!("{flag} is empty"), code: 2 })?;
+    Ok(match exe {
+        Some(exe) if text == default => tasks::Launcher { program: exe.to_string_lossy().into_owned(), args: parsed.args },
+        _ => parsed,
+    })
+}
+
+/// Bind the port and index the base: everything of `merlit dashboard` but serving. `data`: the
+/// `--data` given, else MERLIT_DATA, else data_root of the User config. `exe`: the program that
+/// the default launchers run in place of `merlit` from PATH (the app passes its own executable).
+pub async fn start(data: Option<PathBuf>, args: &Args, exe: Option<&Path>) -> Result<Started, StartError> {
+    let root = merlit_cli::dataroot::resolve(data.as_deref()).map_err(|message| StartError { message, code: 2 })?;
     let root = canonicalize(&root).unwrap_or(root);
     // Loopback only: no option for another host.
     let addr = SocketAddr::from(([127, 0, 0, 1], args.port));
-    let listener = tokio::net::TcpListener::bind(addr).await.unwrap_or_else(|e| {
-        eprintln!("cannot bind {addr}: {e}");
-        std::process::exit(1);
-    });
-    println!(
-        "Merlit dashboard on http://{addr} (Data root {})",
-        root.display()
-    );
+    let listener = tokio::net::TcpListener::bind(addr)
+        .await
+        .map_err(|e| StartError { message: format!("cannot bind {addr}: {e}"), code: 1 })?;
     // Index the base, then keep the index current while the server runs.
     let index = Arc::new(search::SearchIndex::build(&root));
-    println!("indexed {} files", index.file_count());
-    let _watch = match search::watch(index.clone()) {
+    let indexed = index.file_count();
+    let watch = match search::watch(index.clone()) {
         Ok(w) => Some(w),
         Err(e) => {
             eprintln!("file watcher not started, the search index will not follow changes: {e}");
             None
         }
     };
-    let Some(launcher) = tasks::Launcher::parse(&args.launcher) else {
-        eprintln!("--launcher is empty");
-        std::process::exit(2);
-    };
-    let Some(ingest_launcher) = tasks::Launcher::parse(&args.ingest_launcher) else {
-        eprintln!("--ingest-launcher is empty");
-        std::process::exit(2);
-    };
-    let Some(generator) = tasks::Launcher::parse(&args.generator) else {
-        eprintln!("--generator is empty");
-        std::process::exit(2);
-    };
+    let launcher = launcher_of(&args.launcher, LAUNCHER, exe, "--launcher")?;
+    let ingest_launcher = launcher_of(&args.ingest_launcher, INGEST_LAUNCHER, exe, "--ingest-launcher")?;
+    let generator = launcher_of(&args.generator, GENERATOR, exe, "--generator")?;
     let link = Arc::new(link::Link::new());
-    let router = router(root, settings::machine_name(), index, launcher, ingest_launcher, generator, args.port, link);
-    axum::serve(listener, router).await.expect("server");
+    let router = router(root.clone(), settings::machine_name(), index, launcher, ingest_launcher, generator, args.port, link);
+    Ok(Started { addr, root, indexed, listener, router, _watch: watch })
+}
+
+/// Serve the Dashboard until the process ends (`merlit dashboard`). `data`: the `--data` given,
+/// else MERLIT_DATA, else data_root of the User config; exit 2 when there is none.
+#[tokio::main]
+pub async fn run(data: Option<PathBuf>, args: &Args) {
+    let started = start(data, args, None).await.unwrap_or_else(|e| {
+        eprintln!("{}", e.message);
+        std::process::exit(e.code);
+    });
+    println!("Merlit dashboard on http://{} (Data root {})", started.addr, started.root.display());
+    println!("indexed {} files", started.indexed);
+    started.serve().await;
 }
 
 #[cfg(test)]
@@ -1615,6 +1656,33 @@ mod tests {
         );
         assert_eq!(strip_verbatim(Path::new(r"C:\DEV\x")), PathBuf::from(r"C:\DEV\x"));
         assert_eq!(strip_verbatim(Path::new("/some/root")), PathBuf::from("/some/root"));
+    }
+
+    #[test]
+    fn default_launchers_run_the_given_program_and_the_others_stay() {
+        let exe = Path::new(r"C:\Program Files\Merlit\merlit.exe");
+        let l = launcher_of(LAUNCHER, LAUNCHER, Some(exe), "--launcher").unwrap();
+        assert_eq!((l.program.as_str(), l.args.as_slice()), (exe.to_str().unwrap(), ["tasks".to_string(), "run".to_string()].as_slice()));
+        assert_eq!(launcher_of(LAUNCHER, LAUNCHER, None, "--launcher").unwrap().program, "merlit");
+        assert_eq!(launcher_of("my-runner x", LAUNCHER, Some(exe), "--launcher").unwrap().program, "my-runner");
+        let e = launcher_of("  ", LAUNCHER, None, "--generator").unwrap_err();
+        assert_eq!((e.message.as_str(), e.code), ("--generator is empty", 2));
+    }
+
+    #[tokio::test]
+    async fn start_reports_a_port_in_use_instead_of_exiting() {
+        use clap::Parser;
+        #[derive(clap::Parser)]
+        struct Cli {
+            #[command(flatten)]
+            args: Args,
+        }
+        let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = held.local_addr().unwrap().port().to_string();
+        let args = Cli::parse_from(["x", "--port", &port]).args;
+        let e = start(Some(fixture("start-port")), &args, None).await.err().expect("the port is held");
+        assert_eq!(e.code, 1);
+        assert!(e.message.starts_with("cannot bind 127.0.0.1:"), "{}", e.message);
     }
 
     #[tokio::test]

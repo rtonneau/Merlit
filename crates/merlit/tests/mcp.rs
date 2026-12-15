@@ -1028,10 +1028,9 @@ fn with_the_server_down_every_tool_says_how_to_start_it() {
     for (name, rid) in ids {
         let r = b.wait(&rid, Duration::from_secs(60)).get("result").cloned().unwrap();
         let t = text(&r);
-        assert!(
-            is_error(&r) && t.contains("is not running") && t.contains("install.ps1 -Run") && t.contains("cargo run"),
-            "{name}: {t}"
-        );
+        // the app first
+        let (app, browser) = (t.find("`merlit app"), t.find("`merlit dashboard"));
+        assert!(is_error(&r) && t.contains("is not running") && app.is_some() && app < browser, "{name}: {t}");
     }
 }
 
@@ -1039,7 +1038,7 @@ fn with_the_server_down_every_tool_says_how_to_start_it() {
 #[test]
 fn refusals_pass_the_servers_reason_through() {
     let paused = "the user paused the Dashboard link; it works again after they click Resume in the Dashboard";
-    let no_tab = "no Dashboard tab is connected; the user must open the Dashboard in a browser";
+    let no_tab = "no Dashboard tab is connected; the user must open Merlit (`merlit app`) or the Dashboard in a browser";
     let f = fake();
     f.set("GET", "/api/link/status", constant(423, V::obj([("error", V::str(paused))])));
     f.set("GET", "/api/link/screen", constant(409, V::obj([("error", V::str(no_tab))])));

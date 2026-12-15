@@ -22,8 +22,8 @@
 //! expects. Requests go straight to the loopback address: no proxy from the environment, and a
 //! redirect is reported, never followed. A refusal of the server (paused, no tab, needs a Confirm
 //! request, ...) is returned as an error result with the server's own reason. With the server down
-//! every tool says how to start it (naming the checkout this binary was built from and the Data root:
-//! `--data`, else `MERLIT_DATA`, else the User config).
+//! every tool says how to start it: `merlit app` or `merlit dashboard`, on the Data root (`--data`, else
+//! `MERLIT_DATA`, else the User config).
 //!
 //! What the tools may do is limited by the server (dashboard/src/link.rs, `agent_rule`); the bridge
 //! offers no tool for settings, API keys, uploading or removing PDFs, or answering a Confirm request.
@@ -89,12 +89,6 @@ pub fn log(msg: &str) {
 /// The text of a caught panic.
 pub fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
     p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_else(|| "a panic".into())
-}
-
-/// The software checkout this binary was built from, which the start hint names.
-pub fn built_repo() -> PathBuf {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    manifest.parent().and_then(|p| p.parent()).map(PathBuf::from).unwrap_or(manifest)
 }
 
 /// How a line's message is handled: `Server::handle` (tests put another one in).

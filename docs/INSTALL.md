@@ -1,6 +1,8 @@
 # Install Merlit
 
-Merlit is one program, `merlit`, with the Dashboard inside (`merlit dashboard`). Each release on
+Merlit is an app for Windows and macOS: the Dashboard in a window of its own, started from the Merlit icon.
+It is one program, `merlit`, which also holds the commands and can serve the Dashboard to a browser
+(`merlit dashboard`). Each release on
 [GitHub Releases](https://github.com/rtonneau/Merlit/releases) has ready-made builds for Windows (x64) and
 macOS (Intel and Apple silicon). You need neither Rust nor Node.js to install them.
 
@@ -23,10 +25,12 @@ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/rtonneau/Merlit/release
 ```
 
 Both installers put `merlit` in `~/.cargo/bin` (`%USERPROFILE%\.cargo\bin` on Windows) and add that
-folder to your `PATH`. Open a new terminal afterwards, then check:
+folder to your `PATH`. They make no icon: open a new terminal afterwards, check the program, then run
+`merlit setup`, which adds the Merlit icon and asks for the [library folder](#2-choose-the-library-folder):
 
 ```bash
 merlit --version
+merlit setup
 ```
 
 `latest` is the newest full release. To install a pre-release (such as `v0.5.0-rc.1`), replace
@@ -35,8 +39,8 @@ merlit --version
 ### Windows, with the MSI instead
 
 Download `merlit-x86_64-pc-windows-msvc.msi` from the release page and run it. It installs `merlit` in
-`Program Files\merlit\bin`, puts it on `PATH`, and shows up as **merlit** in **Settings > Apps**, where you
-can uninstall it.
+`Program Files\merlit\bin`, puts it on `PATH`, adds **Merlit** to the Start menu of every user, and shows up
+as **merlit** in **Settings > Apps**, where you can uninstall it.
 
 The **Finish** button of the last page opens a window to choose the [library folder](#2-choose-the-library-folder),
 on an upgrade too. It starts from the folder set now, if any. Cancelling it keeps the current setting, and
@@ -79,8 +83,8 @@ or allow it in **System Settings > Privacy & Security** (**Open Anyway**).
 
 ## 2. Choose the library folder
 
-The MSI asks for the library folder (the Data root); the one-line installers do not. After one of these, or to
-change the folder later, run:
+The MSI asks for the library folder (the Data root); the one-line installers do not. After one of these, which
+also leave the icon to this command, or to change the folder later, run:
 
 ```bash
 merlit setup
@@ -90,6 +94,10 @@ A window opens (typed questions on a machine without a desktop). A missing or em
 root, an existing Data root is used as it is, and a folder that holds other files is never changed: setup
 offers its `Merlit-data` subfolder. Cancelling keeps the previous setting. `merlit setup --data <path>`
 asks nothing. The sections below say more about the Data root.
+
+`merlit setup` also makes the Merlit icon of the copy that runs it: **Merlit** in your Start menu on Windows,
+`Merlit.app` in the `Applications` folder of your home folder on macOS (not signed either). Running it again
+replaces that icon. For the MSI's copy it makes none, since the MSI has its own.
 
 ## 3. Check the setup
 
@@ -135,7 +143,26 @@ All keys are optional; each one turns on a feature. `merlit apikeys status` show
 `merlit apikeys set` keeps the key in the OS keyring (Windows Credential Manager, macOS Keychain), never
 in a file.
 
-## 7. Start the Dashboard
+## 7. Start Merlit
+
+Click the **Merlit** icon, or run:
+
+```bash
+merlit app
+```
+
+The Dashboard opens in its own window. With no library folder set, the window of `merlit setup` comes first.
+
+- There is one window: starting Merlit again brings it to the front.
+- Closing the window ends Merlit. It asks first when you typed something that is not saved, or when a Batch or an
+  Ingest run is active (the run continues without the window).
+- It uses port 7878. If another program holds that port, a message says so: start with another one,
+  `merlit app --port 8000`. If `merlit dashboard` already serves the same library, the window shows that Dashboard,
+  which goes on after you close the window.
+- On Windows the window needs the Microsoft Edge WebView2 Runtime, which Windows 11 has. If it is missing, Merlit
+  says so: install it from [Microsoft's page](https://developer.microsoft.com/microsoft-edge/webview2/).
+
+To use a browser instead, or on a system other than Windows and macOS:
 
 ```bash
 merlit dashboard    # http://127.0.0.1:7878
@@ -156,8 +183,9 @@ rewrites the template files of your Data root.
 
 ## Uninstall
 
-Delete `merlit` (`merlit.exe` on Windows) from `~/.cargo/bin`, or, if you used the MSI, uninstall
-**merlit** from **Settings > Apps**. Your Data root is never touched.
+If you used the MSI, uninstall **merlit** from **Settings > Apps**; its Start menu entry goes with it. Otherwise
+delete `merlit` (`merlit.exe` on Windows) from `~/.cargo/bin`, and the icon: **Merlit** in your Start menu
+(right-click, **Open file location**), or `~/Applications/Merlit.app` on macOS. Your Data root is never touched.
 
 ## Build from source
 

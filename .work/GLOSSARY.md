@@ -79,6 +79,10 @@ _Avoid_: estimated value, curve record
 The local web app (Rust backend, Svelte frontend, bound to 127.0.0.1) for viewing and maintaining the base, used by the user and, over the Dashboard link, by an agent; it writes only a Ruling on an Issue and its `done` status, the Tasks it makes from decided Issues (through `merlit tasks generate`), the task Selection, on Start the `queued` status of the selected tasks, the Change sets a Batch left (accepted or rejected in the Batch review), uploaded PDFs (and the Upload record; a Loose PDF it removes goes to the OS Recycle Bin), Ingest runs, card metadata, the Tag list with the `tags:` line of the cards a tag rename or removal touches, Author details in `authors.toml` with the `authors:` line of the cards an author rename touches, the Machine settings and API keys (in the OS keyring); base edits rebuild INDEX.md, library.bib or records.sql as needed, and nothing is committed (the Data root is outside git).
 _Avoid_: UI, front end, viewer
 
+**App window**:
+The native window in which `merlit app` shows the Dashboard; one per user session, it runs the Dashboard server itself or connects to the one already running on the same Data root.
+_Avoid_: desktop app, client, GUI
+
 **Ruling**:
 The user's decision on an Issue: its status set to `decided` and a dated `## Decision` section appended to its body, carried out later by an agent.
 _Avoid_: answer, resolution

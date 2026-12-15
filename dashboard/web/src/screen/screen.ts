@@ -180,6 +180,8 @@ export interface Screen {
   run(name: string, args?: Args | null, check?: Check): Promise<unknown>;
   written(writes: LinkChange[], all?: boolean): Promise<Outdated | null>;
   forget(): void;
+  /** Why leaving what is on screen would lose input, or null. */
+  unsaved(): string | null;
 }
 
 /** The error of a command (or of a view's `refresh`) that will not run. */
@@ -602,5 +604,6 @@ export function createScreen({
     forget() {
       outdated = null;
     },
+    unsaved,
   };
 }

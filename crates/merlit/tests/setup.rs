@@ -28,6 +28,11 @@ impl Sandbox {
         self.0.join("Université de Namur - Données").join(name)
     }
 
+    /// The folder of the app icon: never the real Start menu or `~/Applications`.
+    fn icons(&self) -> PathBuf {
+        self.0.join("icons")
+    }
+
     fn config_file(&self) -> PathBuf {
         self.0.join("cfg").join("config.toml")
     }
@@ -45,6 +50,7 @@ impl Sandbox {
             .current_dir(&self.0)
             .env("MERLIT_CONFIG_DIR", self.0.join("cfg"))
             .env("MERLIT_STATE_DIR", self.0.join("state"))
+            .env("MERLIT_ICON_DIR", self.icons())
             .env_remove("MERLIT_DATA");
         c
     }
@@ -465,4 +471,72 @@ fn unreadable_config_fails_before_a_folder_is_made() {
     assert!(!out.status.success());
     assert!(!dir.exists());
     assert_eq!(std::fs::read_to_string(sb.config_file()).unwrap(), "data_root = \n");
+}
+
+/// The icon of this copy: `Merlit.lnk` on Windows, `Merlit.app` on macOS, nothing elsewhere.
+fn icon_name() -> Option<&'static str> {
+    if cfg!(windows) {
+        Some("Merlit.lnk")
+    } else if cfg!(target_os = "macos") {
+        Some("Merlit.app")
+    } else {
+        None
+    }
+}
+
+fn icons_of(sb: &Sandbox) -> Vec<String> {
+    let Ok(dir) = std::fs::read_dir(sb.icons()) else { return vec![] };
+    dir.map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect()
+}
+
+// scenario: installation/Setup adds the Windows entry
+// scenario: installation/Setup adds the macOS app
+// scenario: installation/Setup again makes no duplicate
+#[test]
+fn setup_makes_one_icon_with_or_without_a_question() {
+    let sb = Sandbox::new("icon");
+    // the question, then the folder given, twice: one icon
+    let out = sb.setup(&[], &line(&sb.folder("asked")));
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(icons_of(&sb), icon_name().into_iter().map(String::from).collect::<Vec<_>>());
+    assert_eq!(stdout(&out).contains("Merlit icon: "), icon_name().is_some(), "{}", stdout(&out));
+    let out = sb.setup_given(&sb.folder("given"));
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(icons_of(&sb).len(), icon_name().iter().count());
+}
+
+// scenario: installation/Setup adds the Windows entry
+#[test]
+fn the_icon_is_made_when_the_folder_choice_is_cancelled() {
+    let sb = Sandbox::new("icon-cancel");
+    let out = sb.setup(&[], "");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(stdout(&out).contains("Cancelled"), "{}", stdout(&out));
+    assert_eq!(icons_of(&sb).len(), icon_name().iter().count());
+}
+
+#[test]
+fn no_icon_when_the_folder_is_refused() {
+    let sb = Sandbox::new("icon-refused");
+    let out = sb.setup_given(&sb.other_files("busy"));
+    assert!(!out.status.success());
+    assert!(icons_of(&sb).is_empty());
+}
+
+// scenario: installation/Icon failure keeps the install
+#[test]
+fn an_icon_that_cannot_be_made_is_a_warning_only() {
+    if icon_name().is_none() {
+        return;
+    }
+    let sb = Sandbox::new("icon-fails");
+    // a file where the icon folder should be
+    std::fs::write(sb.icons(), "in the way").unwrap();
+    let dir = sb.folder("kept");
+    for out in [sb.setup(&[], &line(&dir)), sb.setup_given(&sb.folder("kept2"))] {
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        assert!(stdout(&out).contains("warning: no Merlit icon was made"), "{}", stdout(&out));
+    }
+    assert!(is_data_root(&dir) && is_data_root(&sb.folder("kept2")));
+    assert_eq!(sb.saved(), Some(sb.folder("kept2")));
 }

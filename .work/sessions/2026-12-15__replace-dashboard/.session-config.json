@@ -1,0 +1,268 @@
+{
+  "session_id": "2026-12-15__replace-dashboard",
+  "feature_name": "replace-dashboard",
+  "scratch_dir": ".scratch/tests/2026-12-15__replace-dashboard",
+  "created_at": "2026-12-15T16:21:30.249Z",
+  "template_version": 2,
+  "history": [
+    {
+      "at": "2026-12-15T16:21:30.249Z",
+      "event": "session_started",
+      "phase": "grill",
+      "files": [
+        "01-grill/resume.md"
+      ]
+    },
+    {
+      "at": "2026-12-15T16:32:16.896Z",
+      "event": "grill_written",
+      "phase": "plan-not-started",
+      "files": [
+        "01-grill/resume.md",
+        "01-grill/spec/desktop-app.md",
+        "01-grill/spec/installation.md"
+      ]
+    },
+    {
+      "at": "2026-12-15T16:32:17.070Z",
+      "event": "plan_started",
+      "phase": "plan",
+      "files": [
+        "02-plan/plan.md"
+      ]
+    },
+    {
+      "at": "2026-12-15T16:35:31.172Z",
+      "event": "branch_created",
+      "phase": "plan",
+      "detail": {
+        "branch": "feat/standalone-app-window",
+        "base": "main"
+      }
+    },
+    {
+      "at": "2026-12-15T16:35:31.205Z",
+      "event": "plan_written",
+      "phase": "ship",
+      "files": [
+        "02-plan/plan.md",
+        "02-plan/tickets/01-window-without-console.md",
+        "02-plan/tickets/02-window-behaviour.md",
+        "02-plan/tickets/03-one-window.md",
+        "02-plan/tickets/04-safe-close.md",
+        "02-plan/tickets/05-setup-icon.md",
+        "02-plan/tickets/06-msi-entry-and-docs.md"
+      ],
+      "detail": {
+        "tickets": 6
+      }
+    },
+    {
+      "at": "2026-12-15T16:35:35.045Z",
+      "event": "auto_started",
+      "phase": "ship",
+      "detail": {
+        "target": "finish",
+        "steps": "ship → finish",
+        "shipMode": "delegate"
+      }
+    },
+    {
+      "at": "2026-12-15T16:35:35.401Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/01-window-without-console.md",
+        "03-implement/01-window-without-console/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "01-window-without-console"
+      }
+    },
+    {
+      "at": "2026-12-15T16:49:58.453Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/01-window-without-console/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "01-window-without-console",
+        "commit": "f144c8a"
+      }
+    },
+    {
+      "at": "2026-12-15T16:49:59.092Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/02-window-behaviour.md",
+        "03-implement/02-window-behaviour/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "02-window-behaviour"
+      }
+    },
+    {
+      "at": "2026-12-15T17:01:33.460Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/02-window-behaviour/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "02-window-behaviour",
+        "commit": "04a9409"
+      }
+    },
+    {
+      "at": "2026-12-15T17:01:34.372Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/03-one-window.md",
+        "03-implement/03-one-window/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "03-one-window"
+      }
+    },
+    {
+      "at": "2026-12-15T17:17:29.768Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/03-one-window/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "03-one-window",
+        "commit": "5bccaf0"
+      }
+    },
+    {
+      "at": "2026-12-15T17:17:30.771Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/04-safe-close.md",
+        "03-implement/04-safe-close/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "04-safe-close"
+      }
+    },
+    {
+      "at": "2026-12-15T17:28:51.602Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/04-safe-close/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "04-safe-close",
+        "commit": "eabe8a6"
+      }
+    },
+    {
+      "at": "2026-12-15T17:28:52.456Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/05-setup-icon.md",
+        "03-implement/05-setup-icon/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "05-setup-icon"
+      }
+    },
+    {
+      "at": "2026-12-15T17:39:16.647Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/05-setup-icon/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "05-setup-icon",
+        "commit": "fcd40a1"
+      }
+    },
+    {
+      "at": "2026-12-15T17:39:17.625Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/06-msi-entry-and-docs.md",
+        "03-implement/06-msi-entry-and-docs/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "06-msi-entry-and-docs"
+      }
+    },
+    {
+      "at": "2026-12-15T18:12:15.415Z",
+      "event": "ticket_done",
+      "phase": "finish-pending",
+      "files": [
+        "03-implement/06-msi-entry-and-docs/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "06-msi-entry-and-docs",
+        "commit": "210d0ef"
+      }
+    },
+    {
+      "at": "2026-12-15T18:12:23.374Z",
+      "event": "changelog_written",
+      "phase": "finish-pending",
+      "detail": {
+        "bump": "minor"
+      }
+    },
+    {
+      "at": "2026-12-15T18:12:30.529Z",
+      "event": "pr_opened",
+      "phase": "finish-pending",
+      "detail": {
+        "url": "https://github.com/rtonneau/Merlit/pull/5"
+      }
+    },
+    {
+      "at": "2026-12-15T18:12:30.608Z",
+      "event": "spec_merged",
+      "phase": "finish-pending",
+      "detail": {
+        "capabilities": [
+          "desktop-app",
+          "installation"
+        ]
+      }
+    },
+    {
+      "at": "2026-12-15T18:12:24.245Z",
+      "event": "session_finished",
+      "phase": "finished",
+      "files": [
+        "INDEX.md"
+      ]
+    }
+  ],
+  "start_commit": "ad7267db7a11e943ebfb57486d1bc96456c578f8",
+  "current_phase": "finished",
+  "git": {
+    "branch": "feat/standalone-app-window",
+    "base_branch": "main",
+    "branch_created_at": "2026-12-15T16:35:31.172Z",
+    "pr_url": "https://github.com/rtonneau/Merlit/pull/5"
+  },
+  "ship_mode": "delegate",
+  "changelog": {
+    "bump": "minor",
+    "floor": "minor",
+    "reason": null,
+    "bullets": 6,
+    "path": ".work/changelog/2026-12-15__replace-dashboard.md",
+    "written_at": "2026-12-15T18:12:23.341Z"
+  },
+  "finished_at": "2026-12-15T18:12:24.245Z"
+}

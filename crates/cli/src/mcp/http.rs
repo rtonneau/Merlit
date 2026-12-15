@@ -214,16 +214,14 @@ impl Split {
     }
 }
 
-/// What the start hint says: how to start the Dashboard server, from the software checkout this
-/// binary was built from, on the Data root `data` (None: none is set yet).
+/// What the start hint says: how to start the app or the Dashboard server, on the Data root `data`
+/// (None: none is set yet, and `merlit app` asks for one).
 pub fn start_hint(data: Option<&Path>, target_url: &str) -> String {
-    let data = data.map_or_else(|| "<Data root>".to_string(), |d| d.display().to_string());
+    let data = data.map_or_else(String::new, |d| format!(" --data \"{}\"", d.display()));
     format!(
-        "Ask the user to start the Dashboard server: in {} run `./dashboard/install.ps1 -Run` (Windows), or \
-         `cd dashboard` then `cargo run -- --data {}` (add `--port N` for another port, and set {URL_ENV} to \
-         match). Screen tools and Confirm requests also need the Dashboard open in a browser at {target_url}.",
-        super::built_repo().display(),
-        data
+        "Ask the user to start Merlit: `merlit app{data}` opens it in its own window (Windows and macOS), \
+         `merlit dashboard{data}` serves it to a browser (add `--port N` for another port, and set {URL_ENV} to \
+         match). Screen tools and Confirm requests also need that window, or the Dashboard open in a browser at {target_url}."
     )
 }
 

@@ -11,6 +11,7 @@
   import { loadAuthorInfo } from './authorInfo.svelte.js';
   import { applyTheme } from './theme.js';
   import { oneUse } from './oneUse.js';
+  import { answerClose } from './appWindow.js';
   import { ConfirmDialog, LinkBadge, type FilterRequest, type LibraryFilter, type OpenRequest } from './shared/index.js';
   import type { ConfirmRequest } from './confirm/index.js';
   import { INITIAL, startLink, type Link, type LinkChange, type LinkState } from './link/index.js';
@@ -40,6 +41,7 @@
   // The agent's Confirm request this tab shows (src/link), and the id of one the server ended.
   let confirmRequest = $state.raw<ConfirmRequest | null>(null);
   let confirmEnded = $state<string | null>(null);
+  let confirmDialog = $state<{ unsaved(): string | null }>(); // the panel that shows it
 
   // The agent's screen commands act through the controls the mounted views register here.
   const views = createViews();
@@ -76,6 +78,9 @@
     });
     return () => { (link as Link).stop(); };
   });
+
+  // The App window (`merlit app`) asks before it closes; nothing in a browser.
+  $effect(() => answerClose(() => screen.unsaved() ?? confirmDialog?.unsaved() ?? null));
 
   // The agent changed the base: say what, and load again what is on screen of it.
   async function agentChanged(writes: LinkChange[], missed: boolean) {
@@ -295,6 +300,7 @@
   {#if confirmRequest}
     {#key confirmRequest.id}
       <ConfirmDialog
+        bind:this={confirmDialog}
         request={confirmRequest}
         gone={confirmEnded === confirmRequest.id}
         accept={(request: ConfirmRequest, text?: string) => (link as Link).accept(request, text)}

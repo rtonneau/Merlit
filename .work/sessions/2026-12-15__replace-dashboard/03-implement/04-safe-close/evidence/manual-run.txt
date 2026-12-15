@@ -1,0 +1,63 @@
+session locked: True
+--- 1 idle
+ended=True code=0 in 77 ms
+server: no server
+window place saved: True
+--- 2 text in a Ruling box
+typed: typed by hand
+dialog 'Merlit': OK | Cancel | What you typed will be lost: the ruling box of issue example_issue has unsaved text.
+
+Close Merlit?
+owned by the window: True; window takes input: False
+dialogs after 3 more clicks: 1
+minimised: True
+later start: ended=True code=0 in 72 ms
+minimised after it: False; dialogs: 1; foreground is the question: False
+after Cancel: exited=False takes input=True server=ok
+box: typed by hand
+asked again: 1
+ended=True code=0 in 0 ms
+server: no server
+--- 3 Batch (stand-in launcher)
+select: {"selection":["example_task"]}
+start: {"tasks":["example_task"],"date":"2026-12-15","log":"<scratch>\\state\\lib-776fb845\\dashboard\\batch-2026-12-15.log","warnings":[]}
+dialog 'Merlit': OK | Cancel | A Batch is active. It continues without the window.
+
+Close Merlit?
+after Cancel: exited=False
+run alive: True
+    and text in a Ruling box
+typed: typed by hand
+dialog 'Merlit': OK | Cancel | A Batch is active. It continues without the window.
+
+What you typed will be lost: the ruling box of issue example_issue has unsaved text.
+
+Close Merlit?
+dialogs: 1
+ended=True code=0 in 42 ms
+server: no server
+run alive: True
+run finished: batch
+--- 4 Ingest run (stand-in launcher)
+start: {"status":"<scratch>\\state\\lib-776fb845\\dashboard\\ingest-20261215-182437.json","warnings":[]}
+dialog 'Merlit': OK | Cancel | An Ingest run is active. It continues without the window.
+
+Close Merlit?
+ended=True code=0 in 44 ms
+run alive: True
+run finished: ingest
+    a later start, the run ended: no question
+ended=True code=0 in 88 ms
+--- 5 page that does not answer
+ended=True code=0 in 2063 ms
+server: no server
+--- 6 joined server with a Batch
+select: {"selection":["example_task"]}
+start: {"tasks":["example_task"],"date":"2026-12-15","log":"<scratch>\\state\\lib-776fb845\\dashboard\\batch-2026-12-15.log","warnings":[]}
+dialog 'Merlit': OK | Cancel | A Batch is active. It continues without the window.
+
+Close Merlit?
+ended=True code=0 in 22 ms
+joined server: ok
+run alive: True
+run finished: batch
