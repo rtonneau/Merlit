@@ -2417,6 +2417,7 @@ fn add_paper_folder(repo: &Path, added: &str) -> &'static str {
     name
 }
 
+// scenario: base-check/No paper added since the date fails
 #[test]
 fn check_added_since_without_a_new_paper_fails() {
     let repo = repo();
@@ -2424,6 +2425,8 @@ fn check_added_since_without_a_new_paper_fails() {
     assert!(rc == 1 && out.contains("no paper was added since 2999-01-01"), "{out}");
 }
 
+// scenario: base-check/Added-since keeps the new papers
+// scenario: base-check/Incompatible options are refused
 #[test]
 fn check_added_since_reports_only_the_papers_added_on_or_after_the_date() {
     let repo = repo();

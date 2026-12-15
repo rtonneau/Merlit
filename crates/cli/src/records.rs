@@ -120,6 +120,7 @@ mod tests {
         assert!(!bad["errors"].as_array().unwrap().is_empty());
     }
 
+    // scenario: records/Validate prints one line for each error
     #[test]
     fn validate_prints_one_line_per_error_and_nothing_for_a_valid_file() {
         let dir = std::env::temp_dir().join(format!("merlit-records-validate-{}", std::process::id()));
