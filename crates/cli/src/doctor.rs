@@ -182,6 +182,8 @@ mod tests {
         assert!(checks(&facts()).iter().all(|c| c.level == Level::Ok && c.fix.is_none()));
     }
 
+    // scenario: installation/Missing Data root fails
+    // scenario: installation/Missing key only warns
     #[test]
     fn missing_keys_warn_and_missing_root_fails() {
         let mut f = facts();

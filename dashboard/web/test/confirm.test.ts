@@ -37,6 +37,7 @@ function clock(at = 1000) {
 const press = { isTrusted: true, button: 0 };
 const click = { isTrusted: true, button: 0, detail: 1 };
 
+// scenario: agent-link/Accept takes a deliberate click
 test('a click counts only once the panel has been there a while', () => {
   const c = clock();
   const g = acceptGuard({ now: c.now });
@@ -53,6 +54,7 @@ test('a click counts only once the panel has been there a while', () => {
   assert.equal(g.click(click), true);
 });
 
+// scenario: agent-link/Accept takes a deliberate click
 test('a click already in progress when the panel appeared does not count', () => {
   const c = clock();
   const g = acceptGuard({ now: c.now });
@@ -65,6 +67,7 @@ test('a click already in progress when the panel appeared does not count', () =>
   assert.equal(g.click(click), true);
 });
 
+// scenario: agent-link/Accept takes a deliberate click
 test('Enter, Space, a script or another button do not accept', () => {
   const c = clock();
   const g = acceptGuard({ now: c.now });
@@ -88,6 +91,7 @@ test('Enter, Space, a script or another button do not accept', () => {
   assert.equal(g.click(click), true);
 });
 
+// scenario: agent-link/Only the user's accept runs it, once
 test('one accept per request, unless it never reached the server', () => {
   const c = clock();
   const g = acceptGuard({ now: c.now });
@@ -106,6 +110,7 @@ test('one accept per request, unless it never reached the server', () => {
   assert.equal(g.click(click), true);
 });
 
+// scenario: agent-link/Accept takes a deliberate click
 test('coming back to the window starts the wait again', () => {
   const c = clock();
   const g = acceptGuard({ now: c.now });
@@ -168,6 +173,7 @@ test('the panel shows what the agent wrote as text and accepts only through the 
   assert.doesNotMatch(source, /\.focus\(|autofocus/);
 });
 
+// scenario: agent-link/Hidden characters cannot mislead
 test('hidden and control characters are shown as their codes, and nothing else changes', () => {
   assert.equal(visible('pay ‮exe.txt‬ now'), 'pay ⟦U+202E⟧exe.txt⟦U+202C⟧ now');
   assert.equal(visible('a​b⁦c⁩'), 'a⟦U+200B⟧b⟦U+2066⟧c⟦U+2069⟧');

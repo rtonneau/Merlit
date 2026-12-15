@@ -3,6 +3,7 @@
 
 use std::process::Command;
 
+// scenario: installation/Copy without a receipt is told how to update
 #[test]
 fn no_receipt_prints_the_hint_and_exits_zero() {
     let dir = std::env::temp_dir().join(format!("merlit-selfupdate-{}", std::process::id()));

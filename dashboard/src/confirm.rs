@@ -994,6 +994,9 @@ mod tests {
         }
     }
 
+    // scenario: agent-link/One request at a time
+    // scenario: agent-link/Pause ends what waits
+    // scenario: agent-link/No open Dashboard refuses the command
     #[tokio::test]
     async fn a_request_needs_a_tab_and_no_pause_and_one_waits_at_a_time() {
         let bed = bed("ask", LONG);
@@ -1044,6 +1047,7 @@ mod tests {
         assert!(file(&bed, "issues/decided.md").contains("status: decided"), "nothing ran");
     }
 
+    // scenario: agent-link/Only the user's accept runs it, once
     #[tokio::test]
     async fn only_the_users_accept_in_its_tab_runs_it_and_only_once() {
         let bed = bed("once", LONG);
@@ -1118,6 +1122,7 @@ mod tests {
         until_confirm(&mut target, Value::is_null, false).await;
     }
 
+    // scenario: agent-link/Request that ends runs nothing
     #[tokio::test]
     async fn a_rejected_expired_or_closed_request_runs_nothing() {
         let issue = "issues/decided.md";
@@ -1180,6 +1185,7 @@ mod tests {
         assert_eq!(file(&bed, issue), before);
     }
 
+    // scenario: agent-link/Changed base ends the request
     #[tokio::test]
     async fn what_it_showed_is_checked_again_when_it_is_accepted() {
         let bed = bed("stale", LONG);
@@ -1253,6 +1259,8 @@ mod tests {
         assert!(s["changes"].as_array().unwrap().iter().all(|c| !c["what"].as_str().unwrap().starts_with("the user confirmed")));
     }
 
+    // scenario: agent-link/Request shows what will run
+    // scenario: agent-link/User edits the drafted Ruling
     #[tokio::test]
     async fn each_kind_runs_what_its_button_runs() {
         let bed = bed("kinds", LONG);
@@ -1382,6 +1390,7 @@ mod tests {
         assert_eq!(status_of(&bed.app).await["activity"][0]["action"], "confirm: pub?lish?x");
     }
 
+    // scenario: agent-link/User edits the drafted Ruling
     #[tokio::test]
     async fn a_ruling_is_saved_with_a_text_and_only_a_ruling_takes_one() {
         let bed = bed("text", LONG);
@@ -1427,6 +1436,8 @@ mod tests {
         assert!(s["changes"].as_array().unwrap().is_empty(), "nothing to reload");
     }
 
+    // scenario: agent-link/Accepted action still finishes
+    // scenario: agent-link/One request at a time
     #[tokio::test]
     async fn an_accepted_request_ends_also_when_the_tab_stops_waiting_or_pauses() {
         let bed = bed("left", LONG);
@@ -1470,6 +1481,7 @@ mod tests {
         )
     }
 
+    // scenario: agent-link/Request shows what will run
     #[tokio::test]
     async fn a_batch_shows_every_task_the_launcher_runs_also_those_queued_already() {
         let bed = bed("batch-head", LONG);
@@ -1589,6 +1601,7 @@ mod tests {
         ask_ok(&bed, json!({ "action": "batch" })).await;
     }
 
+    // scenario: agent-link/Hidden characters cannot mislead
     #[tokio::test]
     async fn names_and_texts_are_shown_whole_and_hide_nothing() {
         let bed = bed("unseen", LONG);

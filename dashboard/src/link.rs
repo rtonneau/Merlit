@@ -1481,6 +1481,7 @@ pub(crate) mod tests {
         channel
     }
 
+    // scenario: agent-link/Window used last is the one moved
     #[tokio::test]
     async fn each_tab_has_its_own_id_and_the_last_focused_connected_one_is_targeted() {
         let app = app();
@@ -1615,6 +1616,7 @@ pub(crate) mod tests {
         assert_eq!(again.until("state").await["paused"], true);
     }
 
+    // scenario: agent-link/Only the user pauses and resumes
     #[tokio::test]
     async fn pause_refuses_agents_with_a_reason_and_only_the_tab_can_change_it() {
         let app = app();
@@ -1673,6 +1675,7 @@ pub(crate) mod tests {
         assert_eq!(s["tabs"][0]["focusedAt"], 1);
     }
 
+    // scenario: agent-link/Restart clears pause and list
     #[tokio::test]
     async fn a_restart_resets_the_pause_and_the_activity_list() {
         let first = app();
@@ -1684,6 +1687,7 @@ pub(crate) mod tests {
         assert!(s["activity"].as_array().unwrap().is_empty());
     }
 
+    // scenario: agent-link/Activity lists actions and refusals
     #[tokio::test]
     async fn the_activity_list_shows_a_refusal_and_reaches_the_tab() {
         let app = app();
@@ -1744,6 +1748,7 @@ pub(crate) mod tests {
         link.status().activity.into_iter().map(|a| (a.action, a.outcome, a.detail)).collect()
     }
 
+    // scenario: agent-link/Window used last is the one moved
     #[tokio::test]
     async fn a_command_goes_to_the_target_tab_and_its_answer_back_to_the_agent() {
         let app = app();
@@ -1823,6 +1828,7 @@ pub(crate) mod tests {
         }
     }
 
+    // scenario: agent-link/No open Dashboard refuses the command
     #[tokio::test]
     async fn a_command_without_a_connected_tab_is_refused() {
         let app = app();
@@ -1847,6 +1853,7 @@ pub(crate) mod tests {
         );
     }
 
+    // scenario: agent-link/Unanswered command fails
     #[tokio::test]
     async fn an_unanswered_command_times_out() {
         let (app, link) = with_timeout(Duration::from_millis(100));
@@ -1865,6 +1872,7 @@ pub(crate) mod tests {
         assert_eq!((entries[0].0.as_str(), entries[0].1), ("screen: refresh", Outcome::Failed));
     }
 
+    // scenario: agent-link/Unanswered command fails
     #[tokio::test]
     async fn a_command_of_a_tab_that_closes_fails_at_once() {
         let (app, link) = with_timeout(LONG);
@@ -1934,6 +1942,7 @@ pub(crate) mod tests {
         assert_eq!(v["error"], TAB_CLOSED_REASON);
     }
 
+    // scenario: agent-link/Pause ends what waits
     #[tokio::test]
     async fn pause_refuses_commands_and_ends_the_ones_that_wait() {
         let (app, link) = with_timeout(LONG);
@@ -2293,6 +2302,8 @@ pub(crate) mod tests {
         assert_eq!(registered(), table);
     }
 
+    // scenario: agent-link/Closed action is refused and listed
+    // scenario: agent-link/Activity lists actions and refusals
     #[tokio::test]
     async fn an_agent_request_to_every_route_is_allowed_or_refused_as_listed() {
         // the refused ones first, on a base on which each would change or run something
@@ -2343,6 +2354,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: agent-link/Paused agent is refused
     #[tokio::test]
     async fn while_paused_every_agent_request_is_refused_reads_included() {
         let root = base("paused");
@@ -2399,6 +2411,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: agent-link/Closed action is refused and listed
     #[test]
     fn a_route_that_is_not_listed_is_closed_to_agents() {
         let methods = [Method::GET, Method::HEAD, Method::POST, Method::PUT, Method::PATCH, Method::DELETE];
@@ -2431,6 +2444,7 @@ pub(crate) mod tests {
         }
     }
 
+    // scenario: agent-link/Rename is not a small edit
     #[tokio::test]
     async fn an_agent_cannot_rename_or_merge_however_the_request_is_written() {
         const JSON: &str = "application/json";
@@ -2496,6 +2510,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: agent-link/Edit is checked, listed and announced
     #[tokio::test]
     async fn an_agents_write_is_listed_and_told_to_the_tabs_which_may_be_none() {
         let root = base("writes");
@@ -2596,6 +2611,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: agent-link/PDF opens only in a viewer the user set
     #[tokio::test]
     async fn an_agent_opens_a_pdf_with_a_configured_viewer_and_the_tabs_learn_the_default() {
         let root = base("open-pdf");
@@ -2696,6 +2712,7 @@ pub(crate) mod tests {
         assert_eq!(entries[1].2.chars().count(), DETAIL_MAX);
     }
 
+    // scenario: agent-link/Activity lists actions and refusals
     #[test]
     fn the_activity_list_is_bounded_and_newest_first() {
         let link = Link::new();
@@ -2710,6 +2727,7 @@ pub(crate) mod tests {
         assert_eq!(activity[ACTIVITY_MAX - 1].action, "action 10");
     }
 
+    // scenario: agent-link/Agent in use is shown
     #[tokio::test]
     async fn any_agent_request_shows_the_agent_as_connected() {
         let app = app();
@@ -2730,6 +2748,7 @@ pub(crate) mod tests {
         assert!(s["activity"].as_array().unwrap().is_empty());
     }
 
+    // scenario: agent-link/Agent in use is shown
     #[test]
     fn the_agent_stops_counting_as_connected_after_a_while() {
         let link = Link::new();

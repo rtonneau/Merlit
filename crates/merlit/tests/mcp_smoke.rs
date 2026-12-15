@@ -89,6 +89,8 @@ fn j(text: &str) -> V {
     V::parse(text).unwrap()
 }
 
+// scenario: agent-link/No open Dashboard refuses the command
+// scenario: agent-link/Paused agent is refused
 #[test]
 fn smoke_against_a_real_dashboard_server() {
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");

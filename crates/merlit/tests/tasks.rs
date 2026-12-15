@@ -1053,6 +1053,7 @@ fn a_budget_or_timeout_out_of_range_is_refused() {
     }
 }
 
+// scenario: installation/Version names the build
 #[test]
 fn the_version_names_the_build() {
     let out = Command::new(exe()).arg("--version").output().unwrap();

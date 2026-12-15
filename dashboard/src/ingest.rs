@@ -431,6 +431,7 @@ mod tests {
         d
     }
 
+    // scenario: dashboard/PDFs are added without overwriting
     #[test]
     fn upload_names_are_cleaned_and_never_overwrite() {
         let root = tmp("upload");
@@ -456,6 +457,7 @@ mod tests {
         Launcher { program: "python".into(), args: vec![script.display().to_string()] }
     }
 
+    // scenario: dashboard/Ingest run is followed
     #[test]
     fn start_writes_the_status_file_and_refuses_a_second_run() {
         let root = tmp("start");
@@ -492,6 +494,7 @@ mod tests {
         assert!(st["log"].as_str().unwrap().contains("ingest-t1.json --budget 2.5"));
     }
 
+    // scenario: dashboard/Live Batch refuses an Ingest run
     #[test]
     fn a_lock_file_or_a_live_batch_refuses_start() {
         let root = tmp("lock");
@@ -509,6 +512,7 @@ mod tests {
         assert_eq!(status(&root, &ingest), json!({ "run": null, "lock": null }));
     }
 
+    // scenario: dashboard/Locked Data root is shown and refuses a start
     #[test]
     fn the_data_root_lock_refuses_start_and_shows_in_the_status() {
         let root = tmp("data-lock");
@@ -535,6 +539,7 @@ mod tests {
         load_uploads(root).unwrap().into_iter().map(|u| format!("{} {}", u.pdf, u.uploaded)).collect()
     }
 
+    // scenario: dashboard/Old uploads are cleared
     #[test]
     fn uploads_are_recorded_and_expire_after_30_days_hand_copies_never() {
         let root = tmp("expire");
@@ -573,6 +578,7 @@ mod tests {
         assert_eq!(fs::read(uploads_path(&root)).unwrap(), b"{not json");
     }
 
+    // scenario: dashboard/Removed PDF goes to the Recycle Bin
     #[test]
     fn remove_loose_takes_only_a_loose_pdf_not_in_a_live_run() {
         let root = tmp("remove");

@@ -199,6 +199,7 @@ fn issue_file_reads_the_body_from_stdin_and_refuses_bad_input() {
 
 // `merlit dashboard` takes the options of the old `merlit-dashboard` executable; `--data` (alias
 // `--root`) is the command's global option. The server itself is started in mcp_smoke.rs.
+// scenario: installation/Dashboard comes with the command
 #[test]
 fn dashboard_help_lists_the_server_options() {
     let out = ok(&bin().args(["dashboard", "--help"]).output().unwrap());

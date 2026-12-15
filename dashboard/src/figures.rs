@@ -296,6 +296,7 @@ mod tests {
         (read("records.yaml"), read("figures.yaml"))
     }
 
+    // scenario: dashboard/Each figure shows its state
     #[test]
     fn a_part_is_tagged_ready_digitised_or_verified() {
         let mut list = merlit_core::figures::load(LIST, Some(KEY)).unwrap();
@@ -337,6 +338,8 @@ mod tests {
         assert!(none.figures.is_empty() && none.screened.is_none());
     }
 
+    // scenario: dashboard/Each figure shows its state
+    // scenario: dashboard/Paper not screened is said
     #[tokio::test]
     async fn the_list_endpoint_shows_the_figures_their_status_and_not_screened() {
         let root = repo("list");
@@ -365,6 +368,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: dashboard/Figure is imported, compared, then verified
     #[tokio::test]
     async fn import_then_overlay_then_mark_verified_end_to_end() {
         let root = repo("flow");
@@ -415,6 +419,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: dashboard/Refused import says why
     #[tokio::test]
     async fn import_refuses_what_the_command_refuses_and_writes_nothing() {
         let root = repo("refuse");
@@ -434,6 +439,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: dashboard/digiplot opens on the paper's figures
     #[tokio::test]
     async fn open_needs_the_setting_then_starts_digiplot_on_the_working_project() {
         let root = repo("open");

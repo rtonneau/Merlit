@@ -31,6 +31,8 @@ fn text(b: &[u8]) -> String {
     String::from_utf8(b.to_vec()).unwrap()
 }
 
+// scenario: installation/Missing Data root fails
+// scenario: installation/Missing key only warns
 #[test]
 fn no_data_root_fails_and_exits_non_zero() {
     let dir = tmp("none");
@@ -44,6 +46,8 @@ fn no_data_root_fails_and_exits_non_zero() {
     assert!(s.contains("keyring set mistral api_key"), "{s}");
 }
 
+// scenario: installation/Ready setup passes
+// scenario: installation/No key is printed
 #[test]
 fn a_made_data_root_is_ok_and_keys_are_never_printed() {
     let dir = tmp("ok");

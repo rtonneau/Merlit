@@ -349,6 +349,7 @@ fn plan_remove(root: &Path, name: &str) -> Result<Plan, TagError> {
 mod tests {
     use super::*;
 
+    // scenario: dashboard/Tags are listed with their cards
     #[test]
     fn reads_the_fixture_tags_in_file_order() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("tests/fixture");
@@ -376,6 +377,7 @@ mod tests {
         assert!(!crlf.replace("\r\n", "").contains('\n'));
     }
 
+    // scenario: dashboard/Bad tag is refused
     #[test]
     fn names_and_descriptions_are_checked() {
         for ok in ["flash", "dose-per-pulse", "a1", "2d"] {

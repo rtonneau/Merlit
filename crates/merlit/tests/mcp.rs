@@ -608,6 +608,7 @@ const FORBIDDEN_PREFIXES: [&str; 13] = [
 ];
 
 // ------------------------------------------------------------------ protocol
+// scenario: agent-link/Text of the base is data
 #[test]
 fn initialize_negotiates_the_protocol_and_answers_ping() {
     let f = fake();
@@ -631,6 +632,8 @@ fn initialize_negotiates_the_protocol_and_answers_ping() {
     assert_eq!(f.count(), 0); // initialize and tools/list call nothing
 }
 
+// scenario: agent-link/Tool states what it needs
+// scenario: agent-link/Text of the base is data
 #[test]
 fn the_tool_list_is_the_agreed_one_and_says_what_needs_a_click() {
     let f = fake();
@@ -1013,6 +1016,7 @@ fn path_parameters_are_encoded_and_traversal_is_refused() {
 }
 
 // ------------------------------------------------------------------ the server down, refusals
+// scenario: agent-link/Other tools say how to start the Dashboard
 #[test]
 fn with_the_server_down_every_tool_says_how_to_start_it() {
     let mut b = Proc::started(&format!("http://127.0.0.1:{}", free_port()));
@@ -1031,6 +1035,7 @@ fn with_the_server_down_every_tool_says_how_to_start_it() {
     }
 }
 
+// scenario: agent-link/Refusal carries the reason
 #[test]
 fn refusals_pass_the_servers_reason_through() {
     let paused = "the user paused the Dashboard link; it works again after they click Resume in the Dashboard";
@@ -1090,6 +1095,7 @@ fn no_proxy_from_the_environment_is_used() {
     assert_eq!(proxy.count(), 0);
 }
 
+// scenario: agent-link/Wrong arguments run nothing
 #[test]
 fn invalid_arguments_are_refused_before_any_request() {
     let f = fake();
@@ -1119,6 +1125,7 @@ fn invalid_arguments_are_refused_before_any_request() {
 }
 
 // ------------------------------------------------------------------ bounded answers, UTF-8
+// scenario: agent-link/Long answer is cut openly
 #[test]
 fn answers_are_bounded_with_an_explicit_notice() {
     let files: Vec<serde_json::Value> =
@@ -1144,6 +1151,7 @@ fn answers_are_bounded_with_an_explicit_notice() {
     assert!(ask.get("truncated").and_then(V::as_str).unwrap().contains("preview.files: 5000 items"));
 }
 
+// scenario: agent-link/Long answer is cut openly
 #[test]
 fn a_whole_text_is_read_in_slices() {
     let whole: String = (0..20000).map(|i| format!("<!-- page {i} -->\nline é\n")).collect();
@@ -1219,6 +1227,7 @@ fn utf8_both_ways_whatever_the_code_page() {
 }
 
 // ------------------------------------------------------------------ Confirm requests
+// scenario: agent-link/Agent learns the outcome
 #[test]
 fn a_confirm_request_returns_at_once_and_its_outcome_can_be_waited_for() {
     let answered = Arc::new(AtomicBool::new(false)); // set once the ping below is answered: the request ends only after it
@@ -1323,6 +1332,7 @@ fn an_answer_over_the_byte_limit_is_not_read() {
 }
 
 // ------------------------------------------------------------------ paged lists
+// scenario: agent-link/Long answer is cut openly
 #[test]
 fn following_next_offset_through_a_list_gives_every_row_once() {
     let none = |k: &str| (k.to_string(), V::Null);
@@ -1570,6 +1580,7 @@ fn keys_of(result: &V) -> Vec<String> {
     body(result).get("papers").and_then(V::as_arr).unwrap().iter().map(|p| p.get("key").and_then(V::as_str).unwrap().to_string()).collect()
 }
 
+// scenario: agent-link/Semantic tools run alone
 #[test]
 fn the_semantic_tools_work_with_the_dashboard_down_and_make_no_request_to_it() {
     let f = fake();
@@ -1620,6 +1631,7 @@ fn the_cache_is_refreshed_before_each_query() {
     assert!(!is_error(&r), "{}", text(&r));
 }
 
+// scenario: agent-link/Search that cannot run says what to do
 #[test]
 fn semantic_failures_are_tool_errors_that_say_what_to_do() {
     let base = Base::new("errors");
@@ -1652,6 +1664,7 @@ fn semantic_failures_are_tool_errors_that_say_what_to_do() {
     assert_eq!(keys_of(&r)[0], OTHER, "{}", text(&r));
 }
 
+// scenario: agent-link/Search that cannot run says what to do
 #[test]
 fn with_no_data_root_the_bridge_starts_and_the_semantic_tools_say_so() {
     let cfg = std::env::temp_dir().join(format!("merlit-mcp-noconfig-{}", std::process::id()));
@@ -1664,6 +1677,7 @@ fn with_no_data_root_the_bridge_starts_and_the_semantic_tools_say_so() {
     assert!(b.alive());
 }
 
+// scenario: agent-link/Search that cannot run says what to do
 #[test]
 fn a_root_without_papers_is_refused_by_the_semantic_tools() {
     let dir = std::env::temp_dir().join(format!("merlit-mcp-semantic-noroot-{}", std::process::id()));
