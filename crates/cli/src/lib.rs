@@ -31,6 +31,7 @@ pub mod pyjson;
 pub mod records;
 pub mod review;
 pub mod semantic;
+pub mod setup;
 pub mod settings;
 pub mod source;
 pub mod spawn;

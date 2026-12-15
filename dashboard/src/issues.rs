@@ -250,6 +250,7 @@ mod tests {
         p
     }
 
+    // scenario: issues-and-rulings/README and other files are not issues
     #[test]
     fn lists_fixture_issues_without_readme() {
         let root = fixture_root();
@@ -298,6 +299,8 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    // scenario: issues-and-rulings/Ruling changes only the status and appends
+    // scenario: issues-and-rulings/Saved ruling reads back as decided
     #[test]
     fn ruling_changes_only_status_and_appends() {
         let out = apply_ruling(OPEN, "  Fixed in the card.\n", "2026-11-24").unwrap();
@@ -310,6 +313,7 @@ mod tests {
         assert_eq!(i.decision.as_deref(), Some("**Ruling (user, 2026-11-24):** Fixed in the card."));
     }
 
+    // scenario: issues-and-rulings/Line endings and comments are kept
     #[test]
     fn ruling_keeps_crlf_missing_final_newline_and_comment() {
         let doc = "---\r\nstatus: open  # waiting\r\npaper: p\r\n---\r\n# T\r\n\r\nbody";
@@ -319,6 +323,8 @@ mod tests {
         assert!(!out.replace("\r\n", "").contains('\n'));
     }
 
+    // scenario: issues-and-rulings/Bad ruling is refused
+    // scenario: issues-and-rulings/Issue that is not open is refused
     #[test]
     fn ruling_refused_when_not_open_or_bad() {
         let decided = OPEN.replace("open", "decided");
@@ -330,6 +336,8 @@ mod tests {
         assert!(apply_ruling(&with, "y", "d").unwrap_err().contains("already"));
     }
 
+    // scenario: issues-and-rulings/Ruling is saved once without leftovers
+    // scenario: issues-and-rulings/Unknown issue is not found
     #[test]
     fn decide_writes_file_atomically_and_only_once() {
         let root = tmp("iss-decide");
@@ -358,6 +366,7 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    // scenario: issues-and-rulings/Only the status line changes
     #[test]
     fn done_changes_only_the_status_line() {
         let doc = "---\r\nstatus: decided  # reviewed\r\npaper: p\r\n---\r\n# T\r\n\r\nstatus: decided\r\n\r\n## Decision\r\n\r\nok";
@@ -369,6 +378,7 @@ mod tests {
         assert!(apply_done("no frontmatter").is_err());
     }
 
+    // scenario: issues-and-rulings/Only a decided issue is marked
     #[test]
     fn mark_done_writes_only_a_decided_issue() {
         let root = tmp("iss-done");

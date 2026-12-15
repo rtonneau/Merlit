@@ -97,6 +97,8 @@ fn errors(v: &Value) -> Vec<&str> {
 }
 
 // test_extract_forms
+// scenario: draft-review/Forms are listed with line and sentence
+// scenario: draft-review/Malformed citation has no key
 #[test]
 fn extract_forms() {
     let env = env("forms");
@@ -133,6 +135,7 @@ fn extract_forms() {
 }
 
 // test_extract_ignores_code
+// scenario: draft-review/Citations in code are ignored
 #[test]
 fn extract_ignores_code() {
     let env = env("code");
@@ -144,6 +147,7 @@ fn extract_ignores_code() {
 }
 
 // test_resolve_ok
+// scenario: draft-review/Record, page and card citations resolve
 #[test]
 fn resolve_ok() {
     let env = env("ok");
@@ -168,6 +172,7 @@ fn resolve_ok() {
 }
 
 // test_resolve_rate_record
+// scenario: draft-review/Rate record gives quantities and conditions
 #[test]
 fn resolve_rate_record() {
     let env = env("rate");
@@ -183,6 +188,7 @@ fn resolve_rate_record() {
 }
 
 // test_resolve_errors
+// scenario: draft-review/Unresolvable citation carries errors
 #[test]
 fn resolve_errors() {
     let env = env("errors");
@@ -195,6 +201,7 @@ fn resolve_errors() {
 }
 
 // test_cli_outside_repo
+// scenario: draft-review/Draft may lie outside the base
 #[test]
 fn cli_outside_repo() {
     let env = env("outside");
@@ -206,6 +213,7 @@ fn cli_outside_repo() {
 }
 
 // test_cli_default_root_is_repo: with no --data the base is the one MERLIT_DATA names (an empty one here)
+// scenario: draft-review/Base comes from the Data root
 #[test]
 fn cli_default_root_is_the_env_data_root() {
     let env = env("default-root");
@@ -222,6 +230,7 @@ fn cli_default_root_is_the_env_data_root() {
 }
 
 // test_cli_missing_draft
+// scenario: draft-review/Missing draft exits 2
 #[test]
 fn cli_missing_draft() {
     let env = env("missing");
@@ -246,6 +255,7 @@ fn search(env: &Env, terms: &[&str], limit: Option<&str>) -> Value {
 }
 
 // test_search_record_hit
+// scenario: draft-review/Record hit
 #[test]
 fn search_record_hit() {
     let env = env("srec");
@@ -262,6 +272,7 @@ fn search_record_hit() {
 }
 
 // test_search_card_hit_and_limit
+// scenario: draft-review/Card hit and limit
 #[test]
 fn search_card_hit_and_limit() {
     let env = env("scard");
@@ -275,6 +286,7 @@ fn search_card_hit_and_limit() {
 }
 
 // test_search_no_hit
+// scenario: draft-review/No hit
 #[test]
 fn search_no_hit() {
     let env = env("snone");
@@ -284,6 +296,8 @@ fn search_no_hit() {
 }
 
 // test_search_cli: terms with a `+`, --limit after them, and no terms at all is a usage error
+// scenario: draft-review/Terms may hold symbols
+// scenario: draft-review/Search without terms exits 2
 #[test]
 fn search_cli() {
     let env = env("scli");

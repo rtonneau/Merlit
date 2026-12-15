@@ -167,6 +167,7 @@ fn build_lite(root: &Path, folder: &str) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
+// scenario: paper-conversion/Text keeps its page markers
 #[test]
 fn convert_writes_a_flat_folder_with_markers() {
     let base = Base::new("flat");
@@ -176,6 +177,7 @@ fn convert_writes_a_flat_folder_with_markers() {
     assert!(!base.root().join("UHDR").exists() && !base.root().join("PFAS").exists());
 }
 
+// scenario: paper-conversion/Converted paper passes the check
 #[test]
 fn an_ingested_paper_passes_the_check() {
     let base = Base::new("check");
@@ -201,6 +203,7 @@ fn the_check_fails_without_a_regenerated_index() {
     assert!(errors.iter().any(|e| e.contains("INDEX.md")), "{errors:?}");
 }
 
+// scenario: paper-conversion/Supplement text sits beside the main text
 #[test]
 fn si_from_json_matches_build_lite() {
     let base = Base::new("si");
@@ -221,6 +224,7 @@ fn si_from_json_matches_build_lite() {
     assert_eq!(check(&root).0, Vec::<String>::new());
 }
 
+// scenario: paper-conversion/Supplement is not overwritten without force
 #[test]
 fn si_refuses_to_overwrite_without_force() {
     let base = Base::new("siforce");
@@ -240,6 +244,7 @@ fn si_refuses_to_overwrite_without_force() {
     assert!(String::from_utf8_lossy(&done.stdout).contains("SI already converted"));
 }
 
+// scenario: paper-conversion/Supplement dry run writes nothing
 #[test]
 fn si_dry_run_writes_nothing() {
     let base = Base::new("sidry");
@@ -254,6 +259,7 @@ fn si_dry_run_writes_nothing() {
     assert!(folder.join("supplement.pdf").is_file());
 }
 
+// scenario: paper-conversion/Supplement needs a paper folder
 #[test]
 fn si_needs_an_existing_paper_folder() {
     let base = Base::new("sifolder");
@@ -277,6 +283,7 @@ fn an_si_pdf_in_not_to_use_finds_its_folder() {
     assert!(folder.join(format!("{PAPER}.si.lite.md")).is_file());
 }
 
+// scenario: paper-conversion/Supplement figures get their own names
 #[test]
 fn si_figures_get_the_si_prefix_and_match_build_lite() {
     let base = Base::new("sifig");
@@ -325,6 +332,7 @@ fn ingest_duplicate_refuses_a_folder_outside_papers() {
 // A batch's Staging copy leaves `ocr.json` out: a PDF dropped again beside a folder it was converted
 // into is "already converted" there too (the source Data root, `MERLIT_SOURCE_DATA`, has the
 // response, read only), not an "Output exists" refusal.
+// scenario: paper-conversion/Staging copy reads the saved response of the source
 #[test]
 fn already_converted_reads_the_ocr_response_of_the_source_data_root() {
     let base = Base::new("source-guard");

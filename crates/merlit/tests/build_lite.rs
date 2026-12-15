@@ -205,6 +205,7 @@ fn rebuild_inserts_markers_into_a_marker_free_text() {
     assert_eq!(rebuild(&root), Status::Unchanged);
 }
 
+// scenario: paper-conversion/Hand edit is refused
 #[test]
 fn rebuild_refuses_to_change_other_text() {
     let root = base("other");
@@ -215,6 +216,7 @@ fn rebuild_refuses_to_change_other_text() {
     assert_eq!(read(&lite_path(&root)), changed);
 }
 
+// scenario: paper-conversion/Missing response skips the rebuild
 #[test]
 fn rebuild_without_the_ocr_response_is_skipped() {
     let root = base("no-ocr");
@@ -316,6 +318,7 @@ fn fixture_carries_a_correction_and_a_known_issue() {
     assert!(check(&fixture()).is_empty());
 }
 
+// scenario: paper-conversion/Rebuild applies the Correction
 #[test]
 fn rebuild_applies_the_correction_and_leaves_ocr_json_alone() {
     let root = base("applies");
@@ -328,6 +331,7 @@ fn rebuild_applies_the_correction_and_leaves_ocr_json_alone() {
     assert_eq!(std::fs::read(&ocr).unwrap(), before);
 }
 
+// scenario: paper-conversion/Rebuilding again changes nothing
 #[test]
 fn rebuild_is_idempotent() {
     let root = base("idempotent");
@@ -366,6 +370,7 @@ fn a_correction_added_later_is_applied() {
     assert_eq!(rebuild(&root), Status::Unchanged);
 }
 
+// scenario: paper-conversion/Unmatched Correction blocks the rebuild
 #[test]
 fn unmatched_correction_blocks_the_rebuild() {
     let root = base("unmatched");
@@ -378,6 +383,7 @@ fn unmatched_correction_blocks_the_rebuild() {
     assert!(code == 1 && out.contains("not found on the page"), "{out}");
 }
 
+// scenario: paper-conversion/Ambiguous Correction blocks the rebuild
 #[test]
 fn ambiguous_correction_blocks_the_rebuild() {
     let root = base("ambiguous");
@@ -473,6 +479,7 @@ fn check_without_ocr_json_accepts_chained_corrections_on_one_page() {
 
 // ---- tests/test_corrections.py: retracting and editing ----------------------------
 
+// scenario: paper-conversion/Retracting a Correction needs force
 #[test]
 fn retracting_a_correction_needs_force() {
     let root = base("retract");

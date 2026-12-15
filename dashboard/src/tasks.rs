@@ -1315,6 +1315,7 @@ mod tests {
     /// (Windows: `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP`, with `CREATE_BREAKAWAY_FROM_JOB` when
     /// the job allows it; Unix: a process group of its own), with the same flags whatever the runner
     /// program (they were tasks.py's and are now `merlit tasks run`'s).
+    // scenario: dashboard/Batch outlives the Dashboard
     #[test]
     fn the_detached_runner_outlives_the_dashboard() {
         let dir = std::env::temp_dir().join(format!("merlit-detach-{}", std::process::id()));
@@ -1370,6 +1371,7 @@ mod tests {
         Launcher { program: program.display().to_string(), args: vec!["tasks".into(), "run".into()] }
     }
 
+    // scenario: dashboard/Other build of merlit is refused
     #[test]
     fn the_launcher_must_be_this_servers_build_of_the_cli() {
         let dir = std::env::temp_dir().join(format!("merlit-handshake-{}", std::process::id()));
@@ -1412,6 +1414,7 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    // scenario: dashboard/Locked Data root is shown and refuses a start
     #[test]
     fn start_is_refused_while_the_data_root_is_locked() {
         let root = std::env::temp_dir().join(format!("merlit-lock-start-{}", std::process::id()));
@@ -1433,6 +1436,7 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    // scenario: dashboard/Other build of merlit is refused
     #[test]
     fn start_refuses_a_stale_cli_before_writing_anything() {
         let root = std::env::temp_dir().join(format!("merlit-stale-start-{}", std::process::id()));
@@ -1457,6 +1461,8 @@ mod tests {
 
     /// The Batch review lists the Change sets with their files, shows a file's two sides, and accepts
     /// or rejects through the CLI's own code, with its refusals.
+    // scenario: dashboard/Change set is reviewed by file
+    // scenario: dashboard/Change sets are accepted or rejected
     #[test]
     fn the_batch_review_lists_shows_accepts_and_rejects_change_sets() {
         let root = std::env::temp_dir().join(format!("merlit-review-{}", std::process::id()));
@@ -1574,6 +1580,7 @@ mod tests {
         assert!(parse_generated("error: no issue 'x' in issues/\n").is_empty());
     }
 
+    // scenario: dashboard/Made task joins the Selection
     #[test]
     fn generated_tasks_join_the_selection_in_order() {
         let root = std::env::temp_dir().join(format!("tasks-gensel-{}", std::process::id()));

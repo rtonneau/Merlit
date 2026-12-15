@@ -1629,6 +1629,7 @@ mod tests {
         assert_eq!(v["root"], "/some/root");
     }
 
+    // scenario: dashboard/Every card is listed
     #[tokio::test]
     async fn papers_endpoint_lists_cards() {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("tests/fixture");
@@ -1680,6 +1681,8 @@ mod tests {
         root
     }
 
+    // scenario: dashboard/Issue is shown with its passage
+    // scenario: dashboard/Ruling is saved from the issue
     #[tokio::test]
     async fn issues_endpoints_list_show_and_rule() {
         let root = fixture("api-issues");
@@ -1727,6 +1730,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: dashboard/Card, text and PDF are shown
+    // scenario: dashboard/Missing PDF or text is said
     #[tokio::test]
     async fn pdf_endpoint_streams_and_refuses() {
         let root = fixture("api-pdf-repo");
@@ -1753,6 +1758,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: dashboard/Card, text and PDF are shown
+    // scenario: dashboard/Missing PDF or text is said
     #[tokio::test]
     async fn text_and_asset_endpoints() {
         let root = fixture("api-text-repo");
@@ -1787,6 +1794,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: dashboard/Bad setting is refused
     #[tokio::test]
     async fn settings_endpoint_reads_validates_and_writes() {
         let root = fixture("api-settings-repo");
@@ -1816,6 +1824,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: dashboard/Data root changes at the next start
     #[tokio::test]
     async fn the_settings_view_shows_the_data_root_and_can_change_it() {
         let root = fixture("api-data-root");
@@ -1851,6 +1860,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&next);
     }
 
+    // scenario: dashboard/Bibliography links the base to itself
     #[tokio::test]
     async fn paper_endpoint_carries_citations() {
         let root = tmp("api-citations");
@@ -1884,6 +1894,10 @@ doi: {d}
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: dashboard/Supplement is chosen
+    // scenario: dashboard/PDF opens in a chosen viewer
+    // scenario: dashboard/Viewer that is not set is refused
+    // scenario: dashboard/Save keeps what it does not show
     #[tokio::test]
     async fn paper_view_endpoints() {
         let root = fixture("api-paper-repo");
@@ -1987,6 +2001,9 @@ tags: [flash]
 ")).unwrap();
     }
 
+    // scenario: dashboard/Papers are shown with their passages
+    // scenario: dashboard/Word matching and reranking can be turned off
+    // scenario: dashboard/Related papers are listed
     #[tokio::test]
     async fn semantic_and_related_endpoints_answer_with_the_dtos() {
         let root = fixture("api-semantic");
@@ -2027,6 +2044,7 @@ tags: [flash]
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: dashboard/Missing vectors say what to run
     #[tokio::test]
     async fn semantic_endpoint_refuses_a_cold_large_base_with_a_503() {
         let root = fixture("api-semantic-cold");
@@ -2041,6 +2059,7 @@ tags: [flash]
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: dashboard/Text search lists passages
     #[tokio::test]
     async fn search_endpoint_finds_latex_written_text() {
         let root = fixture("api-search");
@@ -2146,6 +2165,9 @@ tags: [flash]
             .unwrap()
     }
 
+    // scenario: dashboard/Bad values are refused by field
+    // scenario: dashboard/Save changes only the edited fields
+    // scenario: dashboard/Key that no longer fits is warned about
     #[tokio::test]
     async fn card_meta_is_read_validated_saved_and_rebuilt() {
         let root = meta_fixture("meta-save");
@@ -2191,6 +2213,7 @@ tags: [flash]
     }
 
     /// An authors edit also rebuilds the authors tables of records.sql; other edits leave them alone.
+    // scenario: dashboard/Author change updates the database
     #[tokio::test]
     async fn card_meta_authors_edit_rebuilds_the_database() {
         let root = meta_fixture("meta-authors-db");
@@ -2205,6 +2228,7 @@ tags: [flash]
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: dashboard/Card or tag edit during an Ingest run is refused
     #[tokio::test]
     async fn card_meta_save_is_refused_while_an_ingest_run_is_live() {
         let root = meta_fixture("meta-lock");
@@ -2215,6 +2239,7 @@ tags: [flash]
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: dashboard/Failed save puts the card back
     #[tokio::test]
     async fn card_meta_failed_rebuild_puts_the_card_back() {
         let root = meta_fixture("meta-fail");
@@ -2261,6 +2286,7 @@ tags: [flash]
         std::fs::read_to_string(root.join(rel)).unwrap()
     }
 
+    // scenario: authors/Names are listed with their papers
     #[tokio::test]
     async fn authors_are_listed_with_full_names_and_papers() {
         let root = tags_fixture("authors-list");
@@ -2280,6 +2306,9 @@ tags: [flash]
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: dashboard/Tags are listed with their cards
+    // scenario: dashboard/Tag is added or described
+    // scenario: dashboard/Bad tag is refused
     #[tokio::test]
     async fn tags_are_listed_with_their_cards_then_added_and_described() {
         let root = tags_fixture("tags-add");
@@ -2330,6 +2359,8 @@ tags: [flash]
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: dashboard/Rename reaches every card
+    // scenario: dashboard/Bad tag is refused
     #[tokio::test]
     async fn a_rename_rewrites_the_tags_line_of_every_card_and_refuses_an_existing_name() {
         let root = tags_fixture("tags-rename");
@@ -2365,6 +2396,8 @@ tags: [flash]
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: dashboard/Removal reaches every card
+    // scenario: dashboard/Removal that breaks the base is refused
     #[tokio::test]
     async fn a_removal_strips_the_tag_from_every_card_and_from_the_list() {
         let root = tags_fixture("tags-remove");
@@ -2394,6 +2427,8 @@ tags: [flash]
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: dashboard/Unreadable tag list is never overwritten
+    // scenario: dashboard/Removal that breaks the base is refused
     #[tokio::test]
     async fn a_malformed_tags_toml_refuses_every_write_and_stays_unchanged() {
         let root = tags_fixture("tags-strict");
@@ -2427,6 +2462,7 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: dashboard/Failed tag edit is undone
     #[tokio::test]
     async fn a_failed_rebuild_puts_tags_toml_the_cards_and_the_index_back() {
         let root = tags_fixture("tags-fail");
@@ -2448,6 +2484,7 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: dashboard/Card or tag edit during an Ingest run is refused
     #[tokio::test]
     async fn tag_edits_are_refused_while_an_ingest_run_is_live() {
         let root = tags_fixture("tags-lock");
@@ -2461,6 +2498,7 @@ flash = \"only\"
     }
 
     /// A rename done through the API leaves a base that `merlit check` accepts (run on the temp copy).
+    // scenario: dashboard/Rename reaches every card
     #[tokio::test]
     async fn check_passes_after_a_rename() {
         let root = tags_fixture("tags-check");
@@ -2533,6 +2571,8 @@ flash = \"only\"
         std::fs::read_to_string(log).unwrap_or_default().lines().map(str::to_string).collect()
     }
 
+    // scenario: authors/Bad values are refused naming the field
+    // scenario: authors/Save sets the source and rebuilds the database only
     #[tokio::test]
     async fn author_details_are_validated_saved_and_only_the_database_is_rebuilt() {
         let root = authors_fixture("authors-save");
@@ -2613,6 +2653,7 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: authors/Rename rewrites each card
     #[tokio::test]
     async fn a_rename_rewrites_the_authors_line_of_every_card_and_moves_the_entry() {
         let root = authors_fixture("authors-rename");
@@ -2710,6 +2751,7 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: authors/Rename onto an existing author is a merge
     #[tokio::test]
     async fn a_rename_onto_an_existing_author_needs_a_merge_which_fills_the_empty_fields() {
         let root = authors_fixture("authors-merge");
@@ -2752,6 +2794,7 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: authors/Rename onto an existing author is a merge
     #[tokio::test]
     async fn a_merge_is_refused_for_different_orcids_or_emails_whatever_the_request_says() {
         for (what, a, b) in [
@@ -2783,6 +2826,7 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: authors/Entry is deleted unless a card uses it
     #[tokio::test]
     async fn an_author_entry_is_deleted_unless_a_card_uses_the_name() {
         let root = authors_fixture("authors-delete");
@@ -2816,6 +2860,7 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: authors/Failed rebuild puts everything back
     #[tokio::test]
     async fn a_failed_rebuild_puts_authors_toml_the_cards_and_the_database_back() {
         let root = authors_fixture("authors-fail");
@@ -2854,6 +2899,7 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: authors/Edits are refused while they would race
     #[tokio::test]
     async fn author_edits_are_refused_while_an_ingest_run_is_live_or_authors_toml_is_malformed() {
         let root = authors_fixture("authors-lock");
@@ -2876,6 +2922,7 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: dashboard/Keys are set but never shown
     #[tokio::test]
     async fn api_keys_are_kept_in_the_keyring_and_never_sent_back() {
         use merlit_cli::apikeys::{spec, FileVault, Vault};
@@ -2920,6 +2967,8 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: dashboard/Save keeps what it does not show
+    // scenario: dashboard/Services can be tested
     #[tokio::test]
     async fn crossref_routes_report_the_pool_and_save_the_contact_email() {
         let root = authors_fixture("api-crossref");
@@ -2966,6 +3015,8 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: agent-link/Agent's scan removes no PDF
+    // scenario: dashboard/Old uploads are cleared
     #[tokio::test]
     async fn an_agent_scan_or_a_scan_without_expiry_removes_no_old_upload() {
         let root = fixture("ingest-no-expiry");
@@ -2988,6 +3039,7 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: dashboard/Removed PDF goes to the Recycle Bin
     #[tokio::test]
     async fn an_upload_is_recorded_and_the_bin_removes_only_a_loose_pdf() {
         let root = fixture("ingest-remove");
@@ -3023,6 +3075,7 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: dashboard/Services can be tested
     #[tokio::test]
     async fn openalex_test_reports_whether_the_key_is_accepted() {
         let root = authors_fixture("api-openalex");
@@ -3095,6 +3148,7 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: authors/Accepted proposals are written all or nothing
     #[tokio::test]
     async fn accepted_proposals_are_written_with_their_source_and_bad_ones_refuse_the_whole_batch() {
         let root = authors_fixture("authors-accept");
@@ -3221,6 +3275,7 @@ flash = \"only\"
         serde_json::from_slice(&body).unwrap()
     }
 
+    // scenario: dashboard/Selection is kept
     #[tokio::test]
     async fn tasks_endpoint_lists_and_saves_the_selection() {
         let root = task_repo("api-tasks-list");
@@ -3256,6 +3311,7 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: dashboard/Start queues and launches the Selection
     #[tokio::test]
     async fn start_queues_the_selected_tasks_in_the_data_root_then_launches_detached() {
         let root = task_repo("api-tasks-start");
@@ -3305,6 +3361,7 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: dashboard/Start that cannot run is refused
     #[tokio::test]
     async fn start_refuses_a_running_task_and_changes_nothing() {
         let root = task_repo("api-tasks-running");
@@ -3325,6 +3382,7 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: dashboard/Launch that fails is undone
     #[tokio::test]
     async fn start_puts_the_files_back_when_the_launcher_does_not_start() {
         let root = task_repo("api-tasks-nostart");
@@ -3348,6 +3406,7 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: dashboard/Start that cannot run is refused
     #[tokio::test]
     async fn start_refuses_when_the_batch_of_the_day_exists() {
         let root = task_repo("api-tasks-exists");
@@ -3371,6 +3430,7 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: dashboard/Start that cannot run is refused
     #[tokio::test]
     async fn start_refuses_a_task_running_in_a_staging_copy() {
         let root = task_repo("api-tasks-staging");
@@ -3407,6 +3467,7 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: dashboard/Start that cannot run is refused
     #[tokio::test]
     async fn start_is_refused_while_the_last_launcher_is_alive() {
         let root = task_repo("api-tasks-alive");
@@ -3430,6 +3491,8 @@ flash = \"only\"
         Request::post(uri).header("content-type", "application/json").body(Body::from(body.to_string())).unwrap()
     }
 
+    // scenario: dashboard/Change set is reviewed by file
+    // scenario: dashboard/Change sets are accepted or rejected
     #[tokio::test]
     async fn the_batch_review_routes_list_show_accept_and_reject_change_sets() {
         let root = task_repo("api-tasks-review");
@@ -3542,6 +3605,7 @@ flash = \"only\"
         root
     }
 
+    // scenario: dashboard/Made task joins the Selection
     #[tokio::test]
     async fn make_task_runs_the_generator_on_one_issue_and_selects_the_task() {
         let root = issue_task_repo("api-make-task");
@@ -3587,6 +3651,7 @@ flash = \"only\"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: dashboard/Tasks are made from all decided issues
     #[tokio::test]
     async fn make_tasks_from_issues_runs_the_bulk_generator() {
         let root = issue_task_repo("api-make-tasks");

@@ -196,6 +196,9 @@ async fn respond(root: &Path, uri: &str) -> Value {
     json!({ "request": uri, "status": status, "body": body })
 }
 
+// scenario: dashboard/Unreadable card is reported
+// scenario: dashboard/Card, text and PDF are shown
+// scenario: dashboard/Supplement is chosen
 #[tokio::test]
 async fn read_endpoints_match_the_golden_files() {
     let root = corpus();

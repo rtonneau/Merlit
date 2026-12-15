@@ -94,6 +94,7 @@ mod tests {
     }
 
     // test_file_issue_writes_open_issue (the check part is the integration test `issue_file_writes_an_issue_the_base_check_accepts`)
+    // scenario: issues-and-rulings/Issue is written open
     #[test]
     fn file_issue_writes_open_issue() {
         let root = tmp("writes");
@@ -123,6 +124,7 @@ mod tests {
     }
 
     // test_file_issue_collisions_get_suffix
+    // scenario: issues-and-rulings/Same title gets a numbered name
     #[test]
     fn file_issue_collisions_get_suffix() {
         let root = tmp("collide");
@@ -134,6 +136,7 @@ mod tests {
     }
 
     // test_file_issue_rejects_bad_input[-t-b], [p--b], [p-t-  ], [a, b-t-b]
+    // scenario: issues-and-rulings/Missing or composite values are refused
     #[test]
     fn file_issue_rejects_bad_input() {
         for (paper, title, body) in [("", "t", "b"), ("p", "", "b"), ("p", "t", "  "), ("a, b", "t", "b")] {
@@ -148,6 +151,8 @@ mod tests {
     }
 
     // test_severity_defaults_to_error_and_warning_is_written
+    // scenario: issues-and-rulings/Warning is written, error is not
+    // scenario: issues-and-rulings/Unknown severity is refused
     #[test]
     fn severity_defaults_to_error_and_warning_is_written() {
         let root = tmp("severity");

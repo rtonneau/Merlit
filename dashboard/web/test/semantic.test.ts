@@ -4,6 +4,7 @@ import { failureText, groupResults, relatedRows, relatedUrl, semanticUrl } from 
 import { VIEWS } from '../src/screen/index.js';
 import type { SemanticResult } from '../src/generated/api.js';
 
+// scenario: dashboard/Word matching and reranking can be turned off
 test('the requests carry the query, the mode and the limit, encoded', () => {
   assert.equal(semanticUrl(' e-aq decay & O2 ', true), '/api/semantic?q=e-aq%20decay%20%26%20O2&hybrid=1&rerank=1&limit=10');
   assert.equal(semanticUrl('x', false, 5), '/api/semantic?q=x&hybrid=0&rerank=1&limit=5');
@@ -28,6 +29,7 @@ const result: SemanticResult = {
   ],
 };
 
+// scenario: dashboard/Papers are shown with their passages
 test('results are grouped by paper with at most 3 passages, page, source and similarity', () => {
   const rows = groupResults(result);
   assert.equal(rows.length, 2);
@@ -48,6 +50,7 @@ test('results are grouped by paper with at most 3 passages, page, source and sim
   assert.deepEqual(groupResults({ query: 'q', hybrid: false, reranked: false, papers: [] }), []);
 });
 
+// scenario: dashboard/Related papers are listed
 test('related papers show the similarity to 2 decimals', () => {
   assert.deepEqual(relatedRows({ key: 'A', papers: [{ key: 'B', folder: 'fb', title: 'T', similarity: 0.8349 }] }), [
     { key: 'B', folder: 'fb', title: 'T', similarity: '0.83' },

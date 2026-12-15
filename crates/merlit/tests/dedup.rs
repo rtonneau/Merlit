@@ -89,6 +89,7 @@ fn match_text_and_match_identity_answer_hits_with_their_description() {
 }
 
 // test_identical_to_a_stored_pdf
+// scenario: ingest-runs/Stored copy is found by content
 #[test]
 fn identical_to_a_stored_pdf() {
     let root = base("stored");

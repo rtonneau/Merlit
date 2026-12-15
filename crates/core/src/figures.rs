@@ -1165,6 +1165,7 @@ figures:
         assert_eq!(list.figures[0].name, "Fig. 1");
     }
 
+    // scenario: figure-digitisation/Syntax errors carry their line
     #[test]
     fn syntax_errors_carry_their_line() {
         for (text, needle) in [
@@ -1182,6 +1183,7 @@ figures:
         }
     }
 
+    // scenario: figure-digitisation/Top level is checked
     #[test]
     fn the_top_level_is_checked() {
         for (text, needle) in [
@@ -1204,6 +1206,7 @@ figures:
         }
     }
 
+    // scenario: figure-digitisation/Figure is checked
     #[test]
     fn a_figure_is_checked() {
         for (old, new, needle) in [
@@ -1227,6 +1230,7 @@ figures:
         }
     }
 
+    // scenario: figure-digitisation/Block is checked
     #[test]
     fn a_block_is_checked() {
         for (old, new, needle) in [
@@ -1257,6 +1261,7 @@ figures:
         }
     }
 
+    // scenario: figure-digitisation/Panel must be listed by the figure
     #[test]
     fn a_panel_needs_the_figure_to_list_it() {
         let text = with("    panels: [\"a\", \"b\"]\n", "");
@@ -1265,6 +1270,7 @@ figures:
         assert!(load(&with("      - panel: \"a\"\n        export:", "      - export:"), None).is_ok());
     }
 
+    // scenario: figure-digitisation/Records start with the card key
     #[test]
     fn records_must_start_with_the_card_key() {
         assert!(first(load(FULL, Some("Other_1"))).contains("does not start with the card key 'Other_1'"));
@@ -1379,12 +1385,14 @@ figures:
         file_errors(src, "p", list, doc, Some(&pages), &si)
     }
 
+    // scenario: figure-digitisation/Good list passes
     #[test]
     fn the_files_of_a_good_list_pass() {
         let (src, list, doc) = base(FULL, Some(RECORDS), &all_files());
         assert_eq!(file_check(&src, &list, doc.as_ref(), &[1, 5], &[2]), Vec::<String>::new());
     }
 
+    // scenario: figure-digitisation/Image, page and files are required
     #[test]
     fn missing_files_and_pages_are_reported() {
         let (src, list, doc) = base(FULL, Some(RECORDS), &FILES);
@@ -1399,6 +1407,7 @@ figures:
         assert!(e.contains("figure si-img-0.jpeg: missing image assets/si-img-0.jpeg"), "{e}");
     }
 
+    // scenario: figure-digitisation/Listed records match the export
     #[test]
     fn listed_records_must_be_digitised_from_the_export() {
         let (src, list, _) = base(FULL, Some(RECORDS), &all_files());

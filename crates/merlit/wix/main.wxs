@@ -174,9 +174,59 @@
         <!--<Property Id='ARPPRODUCTICON' Value='ProductICO' />-->
 
         <Property Id='ARPHELPLINK' Value='https://github.com/rtonneau/Merlit'/>
-        
+
+        <!--
+          The library folder (the Data root) is a setting of one user, in that user's %APPDATA%:
+          `merlit setup` makes the choice, and every action here runs as the user who started the MSI,
+          never as SYSTEM. This file is edited by hand: `allow-dirty = ["msi"]` in dist-workspace.toml
+          keeps dist from comparing it with its own template.
+
+          In the wizard, the Finish button of the last page opens the folder window of `merlit setup`.
+          It runs after the installation, outside its transaction: no choice, cancel or failure there
+          can roll it back. A page of the wizard cannot do it: without a custom DLL it can neither read
+          the current folder from config.toml nor look into the folder chosen.
+
+          With no wizard (/qn, /qb, /passive) nothing is asked: MERLITDATA=<full path> names the
+          folder, and a folder that setup refuses fails the installation, which is rolled back.
+        -->
+        <Property Id='MERLITDATA' Secure='yes'/>
+        <Condition Message='MERLITDATA must be the full path of a folder, such as D:\Merlit-data.'>
+            <![CDATA[Installed OR NOT MERLITDATA OR MERLITDATA >< ":\" OR MERLITDATA << "\\"]]>
+        </Condition>
+
+        <!-- Set when the wizard is shown, which only the client process knows for sure (the server has its own UILevel). -->
+        <Property Id='MERLITWIZARD' Secure='yes'/>
+        <SetProperty Id='MERLITWIZARD' Value='1' After='CostFinalize' Sequence='ui'>UILevel = 5</SetProperty>
+
+        <!-- asyncNoWait: the wizard closes while the folder window is open. -->
+        <CustomAction Id='AskForLibrary' FileKey='exe0' ExeCommand='setup' Return='asyncNoWait'/>
+        <!-- The final `\.` is for a path that ends in a backslash, which would escape the closing quote. -->
+        <CustomAction Id='UseGivenLibraryFromWizard' FileKey='exe0' ExeCommand='setup --data "[MERLITDATA]\."' Return='asyncNoWait'/>
+
+        <!-- WixQuietExec: no console window, and the reason of a refusal is in the log of msiexec. -->
+        <CustomAction Id='UseGivenLibrary' BinaryKey='WixCA' DllEntry='WixQuietExec' Execute='deferred' Impersonate='yes' Return='check'/>
+        <SetProperty Id='UseGivenLibrary' Value='"[#exe0]" setup --data "[MERLITDATA]\."' Before='UseGivenLibrary' Sequence='execute'>
+            NOT Installed AND MERLITDATA AND NOT MERLITWIZARD
+        </SetProperty>
+        <InstallExecuteSequence>
+            <!-- Last, so that no later step can fail after the folder is set. -->
+            <Custom Action='UseGivenLibrary' Before='InstallFinalize'>
+                NOT Installed AND MERLITDATA AND NOT MERLITWIZARD
+            </Custom>
+        </InstallExecuteSequence>
+
+        <!-- The text of the last page, shown on an install or an upgrade only. -->
+        <Property Id='WIXUI_EXITDIALOGOPTIONALTEXT' Value='Click Finish to choose the folder of your Merlit library: a window opens on the folder set now, if any. Cancelling it keeps the current setting; `merlit setup` in a new terminal opens it again.'/>
+        <SetProperty Id='WIXUI_EXITDIALOGOPTIONALTEXT' Value='Click Finish to use the library folder given: [MERLITDATA]. A folder that cannot be used is refused, with the reason, and changes nothing.' After='CostFinalize' Sequence='ui'>
+            MERLITDATA
+        </SetProperty>
+
         <UI>
             <UIRef Id='WixUI_FeatureTree'/>
+
+            <!-- Before the page's own EndDialog (Order 999). `Installed` leaves out repair, change and uninstall. -->
+            <Publish Dialog='ExitDialog' Control='Finish' Event='DoAction' Value='AskForLibrary' Order='1'>NOT Installed AND NOT MERLITDATA</Publish>
+            <Publish Dialog='ExitDialog' Control='Finish' Event='DoAction' Value='UseGivenLibraryFromWizard' Order='2'>NOT Installed AND MERLITDATA</Publish>
             
             <!--
               Enabling the EULA dialog in the installer is a three step process:

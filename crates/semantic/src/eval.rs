@@ -214,6 +214,7 @@ mod tests {
         assert!(parse_questions("# nothing\n").is_err());
     }
 
+    // scenario: search/Evaluation reports recall and rank
     #[test]
     fn metrics_follow_the_ranks() {
         let mk = |rank| QuestionResult { question: String::new(), expected: vec![], rank, found: None };
@@ -226,6 +227,7 @@ mod tests {
         assert_eq!(first_hit(&["x"], &["z".into()]), None);
     }
 
+    // scenario: search/Evaluation reports recall and rank
     #[test]
     fn evaluates_on_the_fake_embedder() {
         let (e, v) = vectors();

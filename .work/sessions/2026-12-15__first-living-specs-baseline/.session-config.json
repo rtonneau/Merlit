@@ -1,0 +1,340 @@
+{
+  "session_id": "2026-12-15__first-living-specs-baseline",
+  "feature_name": "first living specs baseline",
+  "scratch_dir": ".scratch/tests/2026-12-15__first-living-specs-baseline",
+  "created_at": "2026-12-15T13:22:08.702Z",
+  "template_version": 2,
+  "history": [
+    {
+      "at": "2026-12-15T13:22:08.702Z",
+      "event": "session_started",
+      "phase": "grill",
+      "files": [
+        "01-grill/resume.md"
+      ]
+    },
+    {
+      "at": "2026-12-15T13:46:45.423Z",
+      "event": "grill_written",
+      "phase": "plan-not-started",
+      "files": [
+        "01-grill/resume.md",
+        "01-grill/spec/library-setup.md"
+      ]
+    },
+    {
+      "at": "2026-12-15T13:46:45.584Z",
+      "event": "plan_started",
+      "phase": "plan",
+      "files": [
+        "02-plan/plan.md"
+      ]
+    },
+    {
+      "at": "2026-12-15T13:49:28.018Z",
+      "event": "branch_created",
+      "phase": "plan",
+      "detail": {
+        "branch": "feat/living-specs-library-setup",
+        "base": "main"
+      }
+    },
+    {
+      "at": "2026-12-15T13:49:28.081Z",
+      "event": "plan_written",
+      "phase": "ship",
+      "files": [
+        "02-plan/plan.md",
+        "02-plan/tickets/01-specs-data-and-conversion.md",
+        "02-plan/tickets/02-specs-records-and-checks.md",
+        "02-plan/tickets/03-specs-workflows-and-search.md",
+        "02-plan/tickets/04-specs-interfaces-and-install.md",
+        "02-plan/tickets/05-merlit-setup-command.md",
+        "02-plan/tickets/06-scripts-guide-and-doctor.md",
+        "02-plan/tickets/07-msi-library-folder.md"
+      ],
+      "detail": {
+        "tickets": 7
+      }
+    },
+    {
+      "at": "2026-12-15T13:49:44.458Z",
+      "event": "auto_started",
+      "phase": "ship",
+      "detail": {
+        "target": "finish",
+        "steps": "ship → finish",
+        "shipMode": "delegate"
+      }
+    },
+    {
+      "at": "2026-12-15T13:49:47.718Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/01-specs-data-and-conversion.md",
+        "03-implement/01-specs-data-and-conversion/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "01-specs-data-and-conversion"
+      }
+    },
+    {
+      "at": "2026-12-15T14:02:52.551Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/01-specs-data-and-conversion/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "01-specs-data-and-conversion",
+        "commit": "af8396a"
+      }
+    },
+    {
+      "at": "2026-12-15T14:02:53.067Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/02-specs-records-and-checks.md",
+        "03-implement/02-specs-records-and-checks/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "02-specs-records-and-checks"
+      }
+    },
+    {
+      "at": "2026-12-15T14:15:07.976Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/02-specs-records-and-checks/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "02-specs-records-and-checks",
+        "commit": "a0918c9"
+      }
+    },
+    {
+      "at": "2026-12-15T14:15:08.650Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/03-specs-workflows-and-search.md",
+        "03-implement/03-specs-workflows-and-search/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "03-specs-workflows-and-search"
+      }
+    },
+    {
+      "at": "2026-12-15T14:30:32.244Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/03-specs-workflows-and-search/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "03-specs-workflows-and-search",
+        "commit": "7605e2c"
+      }
+    },
+    {
+      "at": "2026-12-15T14:30:32.980Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/04-specs-interfaces-and-install.md",
+        "03-implement/04-specs-interfaces-and-install/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "04-specs-interfaces-and-install"
+      }
+    },
+    {
+      "at": "2026-12-15T14:43:38.745Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/04-specs-interfaces-and-install/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "04-specs-interfaces-and-install",
+        "commit": "3597029"
+      }
+    },
+    {
+      "at": "2026-12-15T14:43:39.493Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/05-merlit-setup-command.md",
+        "03-implement/05-merlit-setup-command/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "05-merlit-setup-command"
+      }
+    },
+    {
+      "at": "2026-12-15T15:06:53.709Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/05-merlit-setup-command/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "05-merlit-setup-command",
+        "commit": "603d564"
+      }
+    },
+    {
+      "at": "2026-12-15T15:06:54.389Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/06-scripts-guide-and-doctor.md",
+        "03-implement/06-scripts-guide-and-doctor/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "06-scripts-guide-and-doctor"
+      }
+    },
+    {
+      "at": "2026-12-15T15:10:40.817Z",
+      "event": "spec_amended",
+      "phase": "ship",
+      "files": [
+        "01-grill/spec/installation.md"
+      ],
+      "detail": {
+        "capability": "installation",
+        "replaced": false
+      }
+    },
+    {
+      "at": "2026-12-15T15:10:56.911Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/06-scripts-guide-and-doctor/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "06-scripts-guide-and-doctor",
+        "commit": "54c5c28"
+      }
+    },
+    {
+      "at": "2026-12-15T15:10:57.836Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/07-msi-library-folder.md",
+        "03-implement/07-msi-library-folder/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "07-msi-library-folder"
+      }
+    },
+    {
+      "at": "2026-12-15T15:24:35.872Z",
+      "event": "spec_amended",
+      "phase": "ship",
+      "files": [
+        "01-grill/spec/installation.md"
+      ],
+      "detail": {
+        "capability": "installation",
+        "replaced": true
+      }
+    },
+    {
+      "at": "2026-12-15T15:27:47.027Z",
+      "event": "spec_amended",
+      "phase": "ship",
+      "files": [
+        "01-grill/spec/installation.md"
+      ],
+      "detail": {
+        "capability": "installation",
+        "replaced": true
+      }
+    },
+    {
+      "at": "2026-12-15T16:05:38.279Z",
+      "event": "ticket_done",
+      "phase": "finish-pending",
+      "files": [
+        "03-implement/07-msi-library-folder/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "07-msi-library-folder",
+        "commit": "3793ea4"
+      }
+    },
+    {
+      "at": "2026-12-15T16:05:48.866Z",
+      "event": "changelog_written",
+      "phase": "finish-pending",
+      "detail": {
+        "bump": "minor"
+      }
+    },
+    {
+      "at": "2026-12-15T16:05:55.191Z",
+      "event": "pr_opened",
+      "phase": "finish-pending",
+      "detail": {
+        "url": "https://github.com/rtonneau/Merlit/pull/4"
+      }
+    },
+    {
+      "at": "2026-12-15T16:05:55.210Z",
+      "event": "spec_merged",
+      "phase": "finish-pending",
+      "detail": {
+        "capabilities": [
+          "installation",
+          "library-setup"
+        ]
+      }
+    },
+    {
+      "at": "2026-12-15T16:05:49.378Z",
+      "event": "session_finished",
+      "phase": "finished",
+      "files": [
+        "INDEX.md"
+      ]
+    },
+    {
+      "at": "2026-12-15T16:05:55.242Z",
+      "event": "scratch_cleaned",
+      "phase": "finished",
+      "detail": {
+        "policy": "build-artifacts",
+        "removed": [
+          ".scratch/tests/2026-12-15__first-living-specs-baseline/dl/dist"
+        ],
+        "freedBytes": 21750811
+      }
+    }
+  ],
+  "start_commit": "56ebd89bf434a9eac120169d51c25b92ad2b107a",
+  "current_phase": "finished",
+  "git": {
+    "branch": "feat/living-specs-library-setup",
+    "base_branch": "main",
+    "branch_created_at": "2026-12-15T13:49:28.018Z",
+    "pr_url": "https://github.com/rtonneau/Merlit/pull/4"
+  },
+  "ship_mode": "delegate",
+  "changelog": {
+    "bump": "minor",
+    "floor": "minor",
+    "reason": null,
+    "bullets": 5,
+    "path": ".work/changelog/2026-12-15__first-living-specs-baseline.md",
+    "written_at": "2026-12-15T16:05:48.858Z"
+  },
+  "finished_at": "2026-12-15T16:05:49.378Z"
+}

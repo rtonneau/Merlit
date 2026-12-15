@@ -21,6 +21,7 @@ fn s(v: &Value, k: &str) -> Value {
     v.get(k).cloned().unwrap_or(Value::Null)
 }
 
+// scenario: external-services/Accepted key reports the budget
 #[test]
 fn a_set_key_asks_the_rate_limit_endpoint_and_reports_the_budget() {
     let q = Queue::new(vec![ok(RATE, &[])]);
@@ -53,6 +54,7 @@ fn a_key_from_the_environment_is_named_as_such() {
     assert!(s(&r, "message").to_string().contains("(env var OPENALEX_API_KEY)"));
 }
 
+// scenario: external-services/Rejected key is reported without the key
 #[test]
 fn a_rejected_key_is_reported_without_the_key() {
     let r = openalex::test(KEY, Some("keyring"), Queue::new(vec![status(401, &[])]).as_ref(), API_ROOT);
@@ -60,6 +62,7 @@ fn a_rejected_key_is_reported_without_the_key() {
     assert!(s(&r, "message").to_string().contains("rejected the API key") && !r.dumps().contains(KEY));
 }
 
+// scenario: external-services/No key reports the shared budget
 #[test]
 fn no_key_asks_works_unauthenticated_and_reports_the_shared_budget() {
     let headers = [("X-RateLimit-Limit-USD", "0.1"), ("X-RateLimit-Remaining-USD", "0.0999")];

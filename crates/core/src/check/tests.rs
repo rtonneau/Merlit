@@ -101,6 +101,7 @@ fn failures_carry_their_paper_and_kind() {
     assert_eq!((tag.paper.as_deref(), tag.kind), (Some("2020_Doe_x"), KIND_STALE_TAG));
 }
 
+// scenario: base-check/Text that is not UTF-8 is an error
 #[test]
 fn a_file_that_is_not_utf8_is_an_error_not_a_stop() {
     let mut src = base();
@@ -117,6 +118,7 @@ fn messages_use_the_separator_of_the_paths() {
     assert!(report.errors.iter().any(|f| f.message.starts_with(r"C:\base\INDEX.md")), "{:?}", report.errors);
 }
 
+// scenario: base-check/Conflict copy is reported
 #[test]
 fn onedrive_conflict_copies_are_errors_but_hyphenated_names_are_not() {
     let mut src = base();
@@ -151,6 +153,7 @@ fn json_of_a_failure_names_message_paper_and_kind() {
     assert_eq!(f.to_string(), "m");
 }
 
+// scenario: base-check/Empty tag table is valid
 #[test]
 fn an_empty_tags_table_is_valid_and_a_missing_one_is_not() {
     let mut src = MemSource::new();

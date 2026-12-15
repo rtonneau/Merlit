@@ -1301,12 +1301,14 @@ records:
         assert!(validate(&doc, Some(KEY), Some(&set(&[1, 2])), None).is_empty());
     }
 
+    // scenario: records/Empty list is valid
     #[test]
     fn empty_record_list_is_valid() {
         assert!(problems("schema_version: 2\nrecords: []\n").is_empty());
         assert!(problems("schema_version: 2\nrecords:\n").is_empty());
     }
 
+    // scenario: records/List may be unindented
     #[test]
     fn unindented_list_and_crlf_are_valid() {
         let text = VALID.replace("  - id", "- id").replace("\n    ", "\n  ").replace('\n', "\r\n");
@@ -1320,6 +1322,7 @@ records:
         assert!(validate(&doc, None, None, None).is_empty());
     }
 
+    // scenario: records/Syntax errors carry their line
     #[test]
     fn parse_errors_carry_line_numbers() {
         for (text, needle) in [
@@ -1348,6 +1351,9 @@ records:
         }
     }
 
+    // scenario: records/Missing version is reported
+    // scenario: records/Version one points to the migration
+    // scenario: records/Other versions are refused
     #[test]
     fn missing_or_wrong_schema_version() {
         assert_error(&problems("records: []\n"), &["missing 'schema_version'"]);
@@ -1361,6 +1367,8 @@ records:
         assert_eq!(problems(&one(&[])), Vec::<String>::new());
     }
 
+    // scenario: records/Id names card key and type
+    // scenario: records/Unknown or missing type is refused
     #[test]
     fn bad_type_and_id() {
         assert_error(&problems(&one(&[("type", Some("measure"))])), &["line 4: unknown type 'measure'"]);
@@ -1372,12 +1380,14 @@ records:
         }
     }
 
+    // scenario: records/Duplicate id is refused
     #[test]
     fn duplicate_ids() {
         let text = one(&[]) + "  - id: Testauthor_2099#rate-1\n    type: rate\n    page: 1\n    reaction: A -> B\n    k: {value: 1, unit: s-1}\n";
         assert_error(&problems(&text), &["line 8: duplicate id 'Testauthor_2099#rate-1' (first on line 3)"]);
     }
 
+    // scenario: records/Page has a marker
     #[test]
     fn page_required_integer_and_in_markers() {
         assert_error(&problems(&one(&[("page", None)])), &["missing 'page'"]);
@@ -1387,6 +1397,7 @@ records:
         assert_error(&problems(&one(&[("page", Some("3"))])), &["line 5: page 3 has no '<!-- page 3 -->' marker"]);
     }
 
+    // scenario: records/Source decides which text
     #[test]
     fn source_main_si_and_default() {
         assert!(problems(&one(&[("source", Some("main"))])).is_empty());
@@ -1395,6 +1406,7 @@ records:
         assert_error(&problems(&one(&[("source", Some("\"\""))])), &["unknown source"]);
     }
 
+    // scenario: records/Source decides which text
     #[test]
     fn si_records_are_checked_against_the_si_markers() {
         let (doc, errors) = parse(&one(&[("source", Some("si")), ("page", Some("4")), ("verified", Some("{date: 2026-11-24, page: 4}"))]));
@@ -1410,6 +1422,7 @@ records:
         assert_error(&validate(&main_doc, Some(KEY), Some(&main), Some(&set(&[4]))), &["page 4 has no '<!-- page 4 -->' marker in the .lite.md"]);
     }
 
+    // scenario: records/Figure names a data file
     #[test]
     fn figure_shape() {
         assert!(problems(&one(&[("figure", Some("{name: \"Fig. 35\", file: \"fig-35.json\"}"))])).is_empty());
@@ -1431,6 +1444,7 @@ records:
         }
     }
 
+    // scenario: records/Written file reads back the same
     #[test]
     fn v2_fields_round_trip_through_the_writer() {
         let (doc, errors) = parse(&one(&[("source", Some("si")), ("page", Some("1")), ("figure", Some("{file: fig-35.json, name: 'Fig. 35'}"))]));
@@ -1446,6 +1460,7 @@ records:
         assert_eq!(dump(&again.plain()).unwrap(), out);
     }
 
+    // scenario: records/Verified mark is complete
     #[test]
     fn verified() {
         assert!(problems(&one(&[("verified", Some("{date: 2026-11-24, page: 2}"))])).is_empty());
@@ -1461,6 +1476,7 @@ records:
         }
     }
 
+    // scenario: records/Required and unknown fields
     #[test]
     fn required_and_unknown_keys() {
         assert_error(&problems(&one(&[("reaction", None)])), &["missing 'reaction' (required for a rate record)"]);
@@ -1470,6 +1486,7 @@ records:
         assert_error(&problems(&one(&[("g", Some("{value: 1, unit: x}"))])), &["unknown key 'g' for a rate record"]);
     }
 
+    // scenario: records/Quantity is complete
     #[test]
     fn bad_quantities() {
         for (quantity, needle) in [
@@ -1486,12 +1503,14 @@ records:
         }
     }
 
+    // scenario: records/Condition is a quantity
     #[test]
     fn bad_quantity_in_a_condition() {
         assert_error(&problems(&one(&[("dose", Some("{value: 2}"))])), &["dose:", "needs both"]);
         assert_error(&problems(&one(&[("pulse_length", Some("3"))])), &["pulse_length:", "must be a quantity"]);
     }
 
+    // scenario: records/Reaction has two sides
     #[test]
     fn bad_reactions() {
         for reaction in ["\"A + B\"", "\"A -> B -> C\"", "\"-> B\"", "\"A ->\"", "\"A + -> B\"", "\"A ->B\"", "\"A  +  B -> C\"", "\"\""] {
@@ -1506,17 +1525,20 @@ records:
         }
     }
 
+    // scenario: records/Empty text is refused
     #[test]
     fn empty_strings_rejected() {
         assert_error(&problems(&one(&[("note", Some("\"\""))])), &["note must be non-empty text"]);
     }
 
+    // scenario: records/All errors are reported together
     #[test]
     fn all_errors_of_a_file_are_reported_together() {
         let text = one(&[("page", Some("0")), ("k", Some("{value: x, unit: s-1}")), ("extra", Some("1"))]);
         assert_eq!(problems(&text).len(), 3);
     }
 
+    // scenario: records/Amount needs species and amount
     #[test]
     fn amount_type_needs_species_and_amount() {
         let amount = [("id", Some("Testauthor_2099#amount-1")), ("type", Some("amount")), ("reaction", None), ("k", None)];
@@ -1638,6 +1660,7 @@ records:
         assert_eq!(new.records, [want]);
     }
 
+    // scenario: records/Other versions are refused
     #[test]
     fn check_rejects_a_schema_version_other_than_current() {
         for version in [0, 1, 3] {
@@ -1646,6 +1669,7 @@ records:
         }
     }
 
+    // scenario: records/Line separators are escaped
     #[test]
     fn writer_escapes_line_separator_characters() {
         for ch in ['\u{85}', '\u{2028}', '\u{2029}'] {

@@ -122,6 +122,8 @@ fn fixture_files_are_current() {
     assert_eq!(std::fs::read(root.join("library.bib")).unwrap(), std::fs::read(fixture.join("library.bib")).unwrap());
 }
 
+// scenario: generated-files/Rows are sorted by year then key
+// scenario: generated-files/Pipe in a title is escaped
 #[test]
 fn index_sorted_by_year_then_key() {
     let root = base("index");
@@ -135,6 +137,7 @@ fn index_sorted_by_year_then_key() {
     assert!(rows[0].contains(r"A \| B") && rows[0].contains("(papers/2098_Another_third/card.md)"), "{}", rows[0]);
 }
 
+// scenario: generated-files/One entry per card
 #[test]
 fn bib_one_entry_per_card_with_card_key() {
     let root = base("onekey");
@@ -144,6 +147,7 @@ fn bib_one_entry_per_card_with_card_key() {
     assert_eq!(field(&entries["Testauthor_2099"], "doi"), Some("{10.0000/fixture.2099.001}"));
 }
 
+// scenario: generated-files/Other fields are kept
 #[test]
 fn bib_keeps_fields_the_card_lacks() {
     let root = base("keeps");
@@ -162,6 +166,7 @@ journal={Journal of Fixtures}, year={2099}, month=Nov, pages={1--9} }\n@article{
     assert_eq!(field(f, "doi"), Some("{10.0000/FIXTURE.2099.001}")); // same DOI up to case: untouched
 }
 
+// scenario: generated-files/Card wins only the named fields
 #[test]
 fn card_wins_overrides_only_the_named_fields() {
     let root = base("winsnamed");
@@ -210,6 +215,7 @@ fn card_wins_refuses_bad_key_or_field() {
     }
 }
 
+// scenario: generated-files/Bad card-wins arguments are refused
 #[test]
 fn card_wins_cli() {
     let root = base("winscli");
@@ -259,6 +265,7 @@ fn card_wins_for_title_year_doi() {
     assert_eq!(field(f, "volume"), Some("{7}"));
 }
 
+// scenario: generated-files/Rebuild gives the same files
 #[test]
 fn rebuild_is_stable() {
     let root = base("stable");
@@ -272,6 +279,7 @@ fn rebuild_is_stable() {
     assert_eq!(std::fs::read(root.join("library.bib")).unwrap(), bib_first);
 }
 
+// scenario: generated-files/Text that is not UTF-8 is refused
 #[test]
 fn a_card_or_bib_that_is_not_utf8_is_refused_without_writing() {
     let root = base("notutf8");

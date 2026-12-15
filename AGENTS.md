@@ -13,7 +13,7 @@ rules. Do not do content work from here, and do not copy base content into this 
 ## Where things are
 
 - **The Data root** is found by every command from `--data <path>`, else `MERLIT_DATA`, else `data_root`
-  of the User config (`merlit data init <path>` or `merlit settings set-data <path>` writes it).
+  of the User config (`merlit setup`, `merlit data init <path>` or `merlit settings set-data <path>` writes it).
   Per-machine state (caches, Working projects, Ingest run files, Staging copies and Change sets of batches)
   lives in the state folder, `MERLIT_STATE_DIR`, else `%LOCALAPPDATA%\merlit`, keyed by Data root
   (`crates/cli/src/dataroot.rs`). `merlit settings` prints all of them.
@@ -35,7 +35,7 @@ rules. Do not do content work from here, and do not copy base content into this 
 |---|---|
 | `crates/core` (`merlit-core`) | Pure library: no file-system, network or async code. Parsers and rules for cards, records, corrections, figures, issues, tasks, citations; the check (`check/`); the generated-file text (index, bib, records database). Reads through the `FileSource` trait (`source.rs`). |
 | `crates/merlit` (`merlit`) | The one executable, `merlit` (`src/main.rs`): the command line of the CLI commands and `merlit dashboard`. Its `tests/` are the CLI integration tests (`CARGO_BIN_EXE_merlit`). |
-| `crates/cli` (`merlit-cli`) | A library: the commands of the `merlit` binary and the file-system and network modules the Dashboard server shares: `dataroot` (Data root, User config, state paths), `data` (init, update, migrate, paths, templates), `lock`, `check`, `build`, `ocr`, `ingest`, `tasks` (Staging copy, Change sets, accept and reject), `figures`, `authors`, `crossref`, `openalex`, `apikeys`, `settings`, `semantic`, `mcp`. |
+| `crates/cli` (`merlit-cli`) | A library: the commands of the `merlit` binary and the file-system and network modules the Dashboard server shares: `dataroot` (Data root, User config, state paths), `data` (init, update, migrate, paths, templates), `setup` (`merlit setup`: the folder window or typed questions, behind the `Ask` trait; the one use of `rfd`, Windows and macOS only), `lock`, `check`, `build`, `ocr`, `ingest`, `tasks` (Staging copy, Change sets, accept and reject), `figures`, `authors`, `crossref`, `openalex`, `apikeys`, `settings`, `semantic`, `mcp`. |
 | `crates/semantic` | Semantic search: BGE embeddings, reranker, BM25, the Vector cache. |
 | `dashboard/` | The Dashboard (`merlit-dashboard`, a library run by `merlit dashboard`): an axum server (`src/`) embedding a Svelte + Vite front end (`web/`). See `dashboard/README.md`. |
 

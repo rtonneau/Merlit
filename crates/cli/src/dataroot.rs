@@ -220,6 +220,9 @@ mod tests {
 
     // `.cargo/config.toml` points the state dir of every cargo-run test at the scratch folder; the
     // config dir is set here, the only test that reads it.
+    // scenario: data-root/Setting the folder keeps other settings
+    // scenario: data-root/Each Data root has its own state
+    // scenario: data-root/Same Data root gives the same path
     #[test]
     fn data_root_resolution_order_and_state_paths() {
         let tmp = std::env::temp_dir().join(format!("merlit-dataroot-{}", std::process::id()));

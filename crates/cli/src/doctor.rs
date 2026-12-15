@@ -58,9 +58,9 @@ pub fn checks(f: &Facts) -> Vec<Check> {
             Level::Fail,
             "Data root",
             format!("{} has no {}", p.display(), data::MARKER),
-            Some("merlit data init <path>, then merlit settings set-data <path>"),
+            Some("merlit setup"),
         ),
-        (Err(e), _) => line(Level::Fail, "Data root", e.clone(), Some("merlit data init <path>, then merlit settings set-data <path>")),
+        (Err(e), _) => line(Level::Fail, "Data root", e.clone(), Some("merlit setup")),
     });
     v.push(match &f.state {
         Ok(p) => line(Level::Ok, "State dir", format!("{} is writable", p.display()), None),
@@ -182,6 +182,8 @@ mod tests {
         assert!(checks(&facts()).iter().all(|c| c.level == Level::Ok && c.fix.is_none()));
     }
 
+    // scenario: installation/Missing Data root fails
+    // scenario: installation/Missing key only warns
     #[test]
     fn missing_keys_warn_and_missing_root_fails() {
         let mut f = facts();

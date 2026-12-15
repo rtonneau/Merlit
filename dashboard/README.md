@@ -6,7 +6,10 @@ Svelte + Vite front end in the binary. It listens on 127.0.0.1 only.
 ## Build
 
 One step, on Windows (install or update): `./dashboard/install.ps1` from the repository root
-(`-Pull` runs `git pull --ff-only` first, `-Run [-Port N]` starts the built binary afterwards).
+(`-Pull` runs `git pull --ff-only` first, `-Run [-Port N]` starts the built binary afterwards). After installing it runs `merlit setup`, which asks for the library folder
+(the Data root); `-Data <path>` gives the folder without a question, `-SkipSetup` leaves the step out. Users of the
+one-line installers run `merlit setup` themselves. `update.ps1` asks the same once per run (`-Data` skips the
+question and saves the folder, `-SkipData` skips it and the template refresh).
 By hand:
 
 ```bash

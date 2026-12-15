@@ -719,6 +719,7 @@ mod tests {
     }
 
     // test_import_appends_canonical_unverified_records (check part)
+    // scenario: figure-digitisation/Imported file checks clean
     #[test]
     fn an_imported_file_checks_clean() {
         let (src, doc) = imported("fig-1.json", WPD, "gvalue", "dose", None);
@@ -728,6 +729,7 @@ mod tests {
     }
 
     // test_check_fails_when_the_file_is_missing
+    // scenario: figure-digitisation/Missing file is one error per record
     #[test]
     fn check_fails_when_the_file_is_missing() {
         let (_, doc) = imported("fig-1.json", WPD, "gvalue", "dose", None);
@@ -738,6 +740,7 @@ mod tests {
     }
 
     // test_check_fails_when_no_point_matches
+    // scenario: figure-digitisation/Moved point is reported
     #[test]
     fn check_fails_when_no_point_matches() {
         let (_, doc) = imported("fig-1.json", WPD, "gvalue", "dose", Some("OH"));
@@ -750,6 +753,7 @@ mod tests {
     }
 
     // test_check_y_tolerance_is_relative_1e_6
+    // scenario: figure-digitisation/Tolerance is relative
     #[test]
     fn check_y_tolerance_is_relative_1e_6() {
         let (_, doc) = imported("fig-1.json", WPD, "gvalue", "dose", Some("OH"));
@@ -761,6 +765,7 @@ mod tests {
     }
 
     // test_check_fails_on_an_uncalibrated_file
+    // scenario: figure-digitisation/Uncalibrated file is reported
     #[test]
     fn check_fails_on_an_uncalibrated_file() {
         let (_, doc) = imported("fig-1.json", WPD, "gvalue", "dose", Some("OH"));

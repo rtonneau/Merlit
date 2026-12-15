@@ -83,6 +83,10 @@ fn settings_with_a_broken_file_fails_with_its_path() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+// scenario: data-root/Flag comes first
+// scenario: data-root/Variable comes before the config
+// scenario: data-root/Config is the last resort
+// scenario: data-root/Nothing names a Data root
 #[test]
 fn the_data_root_comes_from_the_flag_else_the_env_var_else_the_user_config() {
     let (cfg, state) = (tmp("order-cfg"), tmp("order-state"));
@@ -117,6 +121,8 @@ fn the_data_root_comes_from_the_flag_else_the_env_var_else_the_user_config() {
 }
 
 // test_file_issue_writes_open_issue, with its check.issue_errors part: `merlit check` accepts the file.
+// scenario: issues-and-rulings/Issue is written open
+// scenario: issues-and-rulings/Filed issue passes the check
 #[test]
 fn issue_file_writes_an_issue_the_base_check_accepts() {
     let repo = repo_root();
@@ -163,6 +169,8 @@ fn issue_file_takes_a_title_and_body_that_start_with_a_hyphen() {
     let _ = std::fs::remove_dir_all(&work);
 }
 
+// scenario: issues-and-rulings/Body may come from standard input
+// scenario: issues-and-rulings/Missing or composite values are refused
 #[test]
 fn issue_file_reads_the_body_from_stdin_and_refuses_bad_input() {
     let root = tmp("issue-stdin");
@@ -191,6 +199,7 @@ fn issue_file_reads_the_body_from_stdin_and_refuses_bad_input() {
 
 // `merlit dashboard` takes the options of the old `merlit-dashboard` executable; `--data` (alias
 // `--root`) is the command's global option. The server itself is started in mcp_smoke.rs.
+// scenario: installation/Dashboard comes with the command
 #[test]
 fn dashboard_help_lists_the_server_options() {
     let out = ok(&bin().args(["dashboard", "--help"]).output().unwrap());

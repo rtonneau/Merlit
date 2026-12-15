@@ -7,16 +7,19 @@
      `cargo install` would fail half-way. With -StopRunning they are stopped instead (this also ends
      `merlit mcp` servers started by coding agents; restart those sessions afterwards).
   2. (optional, -Pull) git pull --ff-only.
-  3. Runs dashboard/install.ps1: front end, then `cargo install --path crates/merlit` (the Dashboard included).
-  4. `merlit data update` with the new binary: rewrites the template files of the Data root
-     (from --data, MERLIT_DATA or the User config). Skipped with -SkipData or when no Data root is set.
+  3. Runs dashboard/install.ps1: front end, then `cargo install --path crates/merlit` (the Dashboard
+     included), then `merlit setup`, which asks once for the library folder (the Data root) with the
+     current one filled in. -Data <path> skips the question and SAVES that folder as the library folder.
+  4. `merlit data update` with the new binary: rewrites the template files of the library folder just
+     chosen. Skipped, and said so, when no library is set (a cancelled question). -SkipData skips this
+     step and the question.
   5. Prints the build before and after, and the CHANGELOG "Unreleased" entries that mention upgrading.
 
 .EXAMPLE
   git pull; ./dashboard/update.ps1
   ./dashboard/update.ps1 -Pull                 # pull and update in one step
   ./dashboard/update.ps1 -StopRunning          # stop a running Dashboard / merlit first
-  ./dashboard/update.ps1 -Data D:/papers       # refresh this Data root's templates
+  ./dashboard/update.ps1 -Data D:/papers       # save D:/papers as the library folder, refresh its templates
 #>
 [CmdletBinding()]
 param(
@@ -50,7 +53,10 @@ if ($running) {
 $before = Get-MerlitBuild
 
 # 2-3. Pull (optional) and rebuild through the install script.
-& (Join-Path $PSScriptRoot 'install.ps1') -Pull:$Pull
+# install.ps1 asks for the library folder (-Data skips the question, -SkipData leaves it out).
+$installArgs = @{ Pull = $Pull; SkipSetup = $SkipData }
+if ($Data) { $installArgs.Data = $Data }
+& (Join-Path $PSScriptRoot 'install.ps1') @installArgs
 
 $after = Get-MerlitBuild
 
@@ -63,7 +69,7 @@ if ($SkipData) {
     Write-Host '==> merlit data update' -ForegroundColor Cyan
     & $merlit @dataArgs data update
     if ($LASTEXITCODE -ne 0) {
-        Write-Warning "merlit data update failed (exit $LASTEXITCODE). Set the Data root (merlit settings set-data <path>) or pass -Data, then run: merlit data update"
+        Write-Warning "Template refresh skipped: merlit data update failed (exit $LASTEXITCODE), see its message above. If no library folder is set, run: merlit setup, then: merlit data update"
     }
 }
 

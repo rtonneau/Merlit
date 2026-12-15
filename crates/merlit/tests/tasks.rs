@@ -491,6 +491,7 @@ fn run_records_one_change_set_per_task_in_the_state_folder_and_leaves_the_data_r
     assert_eq!(base_messages(&repo), Vec::<String>::new());
 }
 
+// scenario: task-batches/Copy leaves out PDFs and OCR responses
 #[test]
 fn the_staging_copy_leaves_out_pdfs_and_ocr_responses_and_nothing_else() {
     let repo = repo();
@@ -528,6 +529,7 @@ fn excluded_cases() -> Vec<(&'static str, bool)> {
     ]
 }
 
+// scenario: task-batches/Agents work in the copy
 #[test]
 fn the_agents_run_on_the_staging_copy_with_the_source_in_the_environment() {
     let repo = repo();
@@ -600,6 +602,7 @@ fn running_is_written_before_the_agent_call() {
     assert_eq!(*seen.borrow(), ["running", "running"]);
 }
 
+// scenario: task-batches/Task past the OCR cap is skipped
 #[test]
 fn ocr_cap_skips_tasks_that_would_pass_it() {
     let repo = repo();
@@ -616,6 +619,7 @@ fn ocr_cap_skips_tasks_that_would_pass_it() {
     assert!(report.contains("| b | ") && report.contains("skipped: 5 + 10 OCR pages would pass the cap of 8"));
 }
 
+// scenario: task-batches/Task past the OCR cap is skipped
 #[test]
 fn default_cap_is_zero() {
     let repo = repo();
@@ -625,6 +629,7 @@ fn default_cap_is_zero() {
     assert_eq!(names(&calls), ["b"]);
 }
 
+// scenario: task-batches/Report lists every queued task
 #[test]
 fn report_lists_status_ocr_pages_and_files() {
     let repo = repo();
@@ -639,6 +644,7 @@ fn report_lists_status_ocr_pages_and_files() {
     assert!(!report.contains('\r'));
 }
 
+// scenario: task-batches/Failed agent leaves no edits
 #[test]
 fn failed_agent_leaves_no_edits_and_marks_failed() {
     let repo = repo();
@@ -660,6 +666,7 @@ fn failed_agent_leaves_no_edits_and_marks_failed() {
     assert_eq!(a.note, "agent exited 1: it broke");
 }
 
+// scenario: task-batches/Only queued tasks run
 #[test]
 fn non_queued_tasks_are_left_alone() {
     let repo = repo();
@@ -669,6 +676,7 @@ fn non_queued_tasks_are_left_alone() {
     assert_eq!(names(&calls), ["b"]);
 }
 
+// scenario: task-batches/Unusable task is skipped and stays queued
 #[test]
 fn invalid_queued_task_is_skipped() {
     let repo = repo();
@@ -679,6 +687,7 @@ fn invalid_queued_task_is_skipped() {
     assert!(report_of(&repo).contains("skipped: invalid task file"));
 }
 
+// scenario: task-batches/Unusable task is skipped and stays queued
 #[test]
 fn a_task_whose_status_the_launcher_cannot_set_is_skipped() {
     // not in tasks.py (it ran the agent of the first, then stopped on `no frontmatter`; the second's
@@ -708,6 +717,7 @@ fn queued_tasks_are_read_from_the_data_root_with_no_commit() {
     assert!(!repo.join(".git").exists());
 }
 
+// scenario: task-batches/No queued task makes no batch
 #[test]
 fn no_queued_tasks_makes_no_batch() {
     let repo = repo();
@@ -722,6 +732,7 @@ fn no_queued_tasks_makes_no_batch() {
     assert!(calls.borrow().is_empty());
 }
 
+// scenario: task-batches/Existing batch of the date is refused
 #[test]
 fn a_batch_that_still_holds_change_sets_is_refused_a_second_time() {
     let repo = repo();
@@ -739,6 +750,7 @@ fn a_batch_that_still_holds_change_sets_is_refused_a_second_time() {
     assert_eq!(names(&calls), ["a"]);
 }
 
+// scenario: task-batches/Leftover copy refuses the batch
 #[test]
 fn a_staging_copy_left_by_a_dead_run_refuses_the_batch() {
     let repo = repo();
@@ -749,6 +761,7 @@ fn a_staging_copy_left_by_a_dead_run_refuses_the_batch() {
     assert!(out.contains("already exists") && calls.borrow().is_empty(), "{out}");
 }
 
+// scenario: task-batches/Leftover copy refuses the batch
 #[test]
 fn a_mirror_left_by_a_dead_run_refuses_the_batch_and_the_data_root_stays_as_it_was() {
     // a killed run leaves `<date>.base`: a same-date batch that reused it would find files the Data
@@ -794,6 +807,7 @@ fn the_state_folder_the_staging_copy_made_goes_with_it() {
     assert!(!staging(&repo).exists());
 }
 
+// scenario: task-batches/Task with a waiting Change set is not run again
 #[test]
 fn a_queued_task_whose_change_set_waits_is_not_run_again() {
     let repo = repo();
@@ -821,6 +835,7 @@ fn a_queued_task_whose_change_set_waits_is_not_run_again() {
     assert_eq!(changes::pending_batch(&repo, "b").as_deref(), Some(DATE));
 }
 
+// scenario: task-batches/Data root is untouched until accept
 #[test]
 fn the_staging_copy_and_the_change_sets_are_in_the_state_folder_not_the_data_root() {
     let repo = repo();
@@ -833,6 +848,7 @@ fn the_staging_copy_and_the_change_sets_are_in_the_state_folder_not_the_data_roo
     assert_eq!(data_of(&repo), files_before);
 }
 
+// scenario: task-batches/Arguments out of range are refused
 #[test]
 fn bad_arguments() {
     let repo = repo();
@@ -922,6 +938,7 @@ fn run_agent_runs_a_cmd_shim_in_its_own_group() {
     assert_eq!((rc, out.trim()), (0, "started"));
 }
 
+// scenario: task-batches/Hung or missing agent is reported
 #[test]
 fn run_agent_timeout_kills_the_process_tree() {
     let repo = repo();
@@ -936,6 +953,7 @@ fn run_agent_timeout_kills_the_process_tree() {
     assert!(started.elapsed().as_secs() < 30); // the sleeping grandchild did not hold the wait
 }
 
+// scenario: task-batches/Hung or missing agent is reported
 #[test]
 fn run_agent_without_claude_reports_instead_of_raising() {
     let repo = repo();
@@ -947,6 +965,7 @@ fn run_agent_without_claude_reports_instead_of_raising() {
     assert!(rc == 127 && out.contains("not found"));
 }
 
+// scenario: task-batches/Hung or missing agent is reported
 #[test]
 fn run_agent_start_failure_reports_instead_of_raising() {
     let repo = repo();
@@ -958,6 +977,7 @@ fn run_agent_start_failure_reports_instead_of_raising() {
     assert!(rc == 126 && out.starts_with("could not start claude: "), "{rc} {out:?}");
 }
 
+// scenario: task-batches/Agents work in the copy
 #[test]
 fn run_agent_sets_the_batch_environment() {
     let repo = repo();
@@ -1007,6 +1027,7 @@ fn budget_is_passed_to_the_agent() {
     assert_eq!(run_batch(&repo, &o, &mut Fake::idle()), (2, "error: --max-budget-usd must be > 0\n".to_string()));
 }
 
+// scenario: task-batches/Arguments out of range are refused
 #[test]
 fn a_budget_or_timeout_out_of_range_is_refused() {
     let repo = repo();
@@ -1032,6 +1053,7 @@ fn a_budget_or_timeout_out_of_range_is_refused() {
     }
 }
 
+// scenario: installation/Version names the build
 #[test]
 fn the_version_names_the_build() {
     let out = Command::new(exe()).arg("--version").output().unwrap();
@@ -1057,6 +1079,7 @@ fn assert_rejected(repo: &Path, name: &str, note_part: &str) -> ChangeSet {
     set
 }
 
+// scenario: task-batches/Stray path fails the task
 #[test]
 fn stray_path_drops_the_work_and_files_an_issue() {
     let strays: Vec<Step> = vec![
@@ -1078,6 +1101,7 @@ fn stray_path_drops_the_work_and_files_an_issue() {
     }
 }
 
+// scenario: task-batches/Stray path fails the task
 #[test]
 fn a_change_set_outside_allowed_fails_the_task_as_the_branch_check_did() {
     let repo = repo();
@@ -1111,6 +1135,7 @@ fn files_the_launcher_and_the_agent_may_write_are_not_strays() {
     assert!(!paths(&set).contains(&"tasks/a.md".to_string()), "the task file is the launcher's own, never in a Change set");
 }
 
+// scenario: task-batches/Done commands must pass in the copy
 #[test]
 fn failing_done_command_drops_the_work_and_files_an_issue() {
     let repo = repo();
@@ -1120,6 +1145,7 @@ fn failing_done_command_drops_the_work_and_files_an_issue() {
     assert_eq!(set_of(&repo, "b").status, "done");
 }
 
+// scenario: task-batches/Done commands must pass in the copy
 #[test]
 fn done_commands_run_in_the_staging_copy_after_the_work() {
     let repo = repo();
@@ -1142,6 +1168,7 @@ fn broken_issue(wt: &Path) {
     write(wt, "issues/2026-03-04_broken.md", &format!("---\nstatus: open\npaper: {PAPER}\n---\n"));
 }
 
+// scenario: task-batches/New error fails the task
 #[test]
 fn failing_check_drops_the_work_and_files_an_issue() {
     let repo = repo();
@@ -1173,6 +1200,7 @@ fn check_runs_after_the_done_commands() {
     assert_eq!(*order.borrow(), ["check", "exit 0", "check"]); // the baseline, the `done` command, the delta
 }
 
+// scenario: task-batches/Agent that only files issues is stopped
 #[test]
 fn agent_that_only_files_an_issue_is_recorded_as_stopped() {
     let repo = repo();
@@ -1208,6 +1236,7 @@ fn a_task_that_changes_nothing_is_not_stopped_by_agent() {
     assert_eq!((a.status.as_str(), a.files.len()), ("done", 0));
 }
 
+// scenario: task-batches/Stray path fails the task
 #[test]
 fn agent_cannot_rewrite_its_own_task_file() {
     let repo = repo();
@@ -1227,6 +1256,7 @@ fn agent_cannot_rewrite_its_own_task_file() {
     assert_eq!(read(&repo.join("tasks/a.md")), original);
 }
 
+// scenario: task-batches/Fault of the launcher fails the task
 #[test]
 fn guardrail_exception_is_a_failed_task_not_a_crash() {
     let repo = repo();
@@ -1245,6 +1275,7 @@ fn guardrail_exception_is_a_failed_task_not_a_crash() {
     }
 }
 
+// scenario: task-batches/Fault of the launcher fails the task
 #[test]
 fn a_panic_while_settling_fails_the_task_and_leaves_no_change_set_of_its_work() {
     // the check and the regeneration run in this process (tasks.py ran them as commands): a panic in
@@ -1299,6 +1330,7 @@ fn done_command_that_hangs_is_killed() {
     assert!(started.elapsed().as_secs() < 30);
 }
 
+// scenario: task-batches/Report lists every queued task
 #[test]
 fn report_names_the_declared_ocr_pages() {
     let repo = repo();
@@ -1417,6 +1449,7 @@ fn ctrl_c_during_the_guardrail_records_no_change_set_of_an_unchecked_task() {
 
 // ---- the Change set itself ---------------------------------------------------------------------
 
+// scenario: task-batches/Change set lists added, changed and removed files
 #[test]
 fn a_change_set_lists_added_changed_and_removed_files_with_hashes() {
     let repo = repo();
@@ -1494,6 +1527,7 @@ fn independent_batch() -> Repo {
     repo
 }
 
+// scenario: task-batches/Accept copies the whole batch
 #[test]
 fn accept_copies_the_whole_batch_and_marks_tasks_accepted() {
     let batch = batch();
@@ -1517,6 +1551,7 @@ fn accept_copies_the_whole_batch_and_marks_tasks_accepted() {
     assert!(cli0(&batch, &["accept", DATE]).1.contains("has no Change set left"));
 }
 
+// scenario: task-batches/Accept takes only the named tasks
 #[test]
 fn accept_named_tasks_takes_only_their_change_sets() {
     let batch = independent_batch();
@@ -1546,6 +1581,7 @@ fn a_task_cannot_be_accepted_before_the_earlier_task_whose_file_it_changed() {
     assert!(read(&batch.join(CARD)).contains("title: \"A1 synthetic") && read(&batch.join(CARD)).contains("tags: [kinetics, flash,"));
 }
 
+// scenario: task-batches/Changed Data root refuses the accept
 #[test]
 fn accept_refuses_a_file_that_changed_in_the_data_root_and_names_it() {
     let batch = batch();
@@ -1565,6 +1601,7 @@ fn accept_refuses_a_file_that_changed_in_the_data_root_and_names_it() {
     assert_eq!(data_of(&batch).get(CARD), before.get(CARD));
 }
 
+// scenario: task-batches/Changed Data root refuses the accept
 #[test]
 fn accept_refuses_an_added_file_that_exists_now_and_a_removed_one_that_changed() {
     let repo = repo();
@@ -1637,6 +1674,7 @@ fn a_records_database_that_cannot_be_rebuilt_is_a_warning_after_an_accept() {
     assert_eq!(task_status(&batch, "a"), "accepted");
 }
 
+// scenario: task-batches/Failed task stays failed and its issue is kept
 #[test]
 fn accept_keeps_a_failed_task_failed_and_copies_the_issue_it_filed() {
     let repo = repo();
@@ -1662,6 +1700,7 @@ fn accept_keeps_a_failed_task_failed_and_copies_the_issue_it_filed() {
     assert_eq!(issue_errors(&repo), Vec::<String>::new());
 }
 
+// scenario: task-batches/Reject drops the Change sets
 #[test]
 fn reject_drops_the_change_sets_and_marks_the_tasks_rejected() {
     let batch = independent_batch();
@@ -1682,6 +1721,7 @@ fn reject_drops_the_change_sets_and_marks_the_tasks_rejected() {
     assert!(sets(&batch).is_empty() && !batch.join("notes/a.md").exists());
 }
 
+// scenario: task-batches/Reject drops the Change sets
 #[test]
 fn reject_can_take_a_failed_task_too() {
     let repo = repo();
@@ -1719,6 +1759,7 @@ fn reject_without_names_clears_the_batch_also_of_a_set_whose_task_file_is_gone()
     assert!(sets(&batch).is_empty() && !changes::batch_exists(&batch, DATE));
 }
 
+// scenario: task-batches/Unknown batch or task is refused
 #[test]
 fn accept_and_reject_refuse_unknown_batches_and_tasks() {
     let batch = independent_batch();
@@ -1745,6 +1786,7 @@ fn a_change_set_that_cannot_be_read_stops_accept() {
     assert!(!batch.join("notes/b.md").exists());
 }
 
+// scenario: task-batches/Data root is untouched until accept
 #[test]
 fn the_data_root_is_untouched_by_a_batch_until_accept() {
     let repo = repo();
@@ -1847,6 +1889,7 @@ fn failures_carry_their_paper_and_kind() {
     assert!(errors.iter().all(|e| !e.message.contains('\n')));
 }
 
+// scenario: task-batches/Primary ruling makes a task
 #[test]
 fn generate_makes_a_task_from_a_decided_primary() {
     let repo = repo();
@@ -1868,6 +1911,7 @@ fn generate_makes_a_task_from_a_decided_primary() {
     assert_eq!(listing(&repo), sorted(strs(&["a.md", "b.md", &format!("{name}.md")])));
 }
 
+// scenario: task-batches/Free-text ruling makes a task
 #[test]
 fn generate_makes_a_task_from_a_free_text_ruling() {
     let repo = repo();
@@ -1954,6 +1998,7 @@ fn generate_resolves_a_key_and_plans_a_rename() {
     assert!(task_file_errors(&repo).is_empty());
 }
 
+// scenario: task-batches/Ruling it cannot carry out is skipped
 #[test]
 fn generate_skips_a_ruling_it_cannot_carry_out() {
     for (ruling, paper) in [("primary: nowhere", PAPER), (&format!("rename: {PAPER}")[..], PAPER), ("primary: pfas", "Missing_2000"), ("move: pfas", PAPER)] {
@@ -1964,6 +2009,7 @@ fn generate_skips_a_ruling_it_cannot_carry_out() {
     }
 }
 
+// scenario: task-batches/Loose PDF makes an ingestion task
 #[test]
 fn generate_makes_one_ingestion_task_per_loose_pdf() {
     let repo = repo();
@@ -2035,6 +2081,7 @@ fn generate_skips_a_pdf_it_cannot_count_or_name() {
     assert_eq!(listing(&repo), ["a.md", "b.md"]);
 }
 
+// scenario: task-batches/Failures of a paper make one fix task
 #[test]
 fn generate_makes_one_fix_task_per_paper_for_its_mechanical_failures() {
     let repo = repo();
@@ -2057,6 +2104,7 @@ fn generate_makes_one_fix_task_per_paper_for_its_mechanical_failures() {
     assert!(new_issues(&repo).is_empty());
 }
 
+// scenario: task-batches/Judgement failure gets issues and no task
 #[test]
 fn a_paper_with_a_judgement_failure_gets_issues_and_no_fix_task() {
     let repo = repo();
@@ -2087,6 +2135,7 @@ fn a_plain_mechanical_failure_in_one_paper_does_not_depend_on_another_papers_tas
     assert!(again["created"].is_empty() && again["exists"] == created); // the same messages, the same name
 }
 
+// scenario: task-batches/Shell is limited to named commands
 #[test]
 fn only_a_task_that_may_write_the_lite_text_may_run_build_lite() {
     let repo = repo();
@@ -2106,6 +2155,7 @@ fn only_a_task_that_may_write_the_lite_text_may_run_build_lite() {
     assert!(!allowed_tools(&task_of(&repo, "a")).iter().any(|r| r.contains("build lite")));
 }
 
+// scenario: task-batches/Generating again creates nothing new
 #[test]
 fn generate_twice_creates_nothing_new() {
     let repo = repo();
@@ -2121,6 +2171,7 @@ fn generate_twice_creates_nothing_new() {
     assert_eq!((listing(&repo), new_issues(&repo)), before);
 }
 
+// scenario: task-batches/Generating again creates nothing new
 #[test]
 fn an_existing_task_in_any_status_blocks_a_new_one() {
     let repo = repo();
@@ -2134,6 +2185,7 @@ fn an_existing_task_in_any_status_blocks_a_new_one() {
     assert!(again["created"].is_empty() && again["issue filed"].is_empty() && new_issues(&repo).is_empty());
 }
 
+// scenario: task-batches/Generating again creates nothing new
 #[test]
 fn a_filed_issue_blocks_a_new_one() {
     let repo = repo();
@@ -2162,6 +2214,7 @@ fn generate_leaves_a_clean_base_alone_and_ignores_a_stale_index() {
     assert!(generated(&repo, &[])["issue filed"].is_empty() && new_issues(&repo).is_empty());
 }
 
+// scenario: task-batches/Judgement failure gets issues and no task
 #[test]
 fn global_failures_become_issues_about_the_base() {
     let repo = repo();
@@ -2318,6 +2371,7 @@ fn issue_task_names_cannot_collide() {
 
 // ---- the guardrail's check step is a delta ------------------------------------------------
 
+// scenario: task-batches/Old failure does not fail the task
 #[test]
 fn a_failure_that_was_there_before_the_agent_does_not_fail_the_task() {
     let repo = repo();
@@ -2329,6 +2383,7 @@ fn a_failure_that_was_there_before_the_agent_does_not_fail_the_task() {
     assert!(!report_of(&repo).contains("merlit check failed"));
 }
 
+// scenario: task-batches/New error fails the task
 #[test]
 fn a_new_error_still_fails_the_task_next_to_an_old_one() {
     let repo = repo();
@@ -2350,6 +2405,7 @@ fn make_unsafe_folder(repo: &Path) {
     std::fs::rename(folder.join(format!("{PAPER}.lite.md")), folder.join(format!("{UNSAFE}.lite.md"))).unwrap();
 }
 
+// scenario: task-batches/Unplain folder name gets an issue, not a task
 #[test]
 fn generate_builds_no_task_for_a_folder_name_the_shell_would_misread() {
     let repo = repo();
@@ -2366,6 +2422,7 @@ fn generate_builds_no_task_for_a_folder_name_the_shell_would_misread() {
     assert!(generated(&repo, &[])["issue filed"].is_empty()); // open: no second round
 }
 
+// scenario: task-batches/Unplain folder name gets an issue, not a task
 #[test]
 fn a_decided_issue_about_an_unsafe_folder_makes_an_issue_not_a_task() {
     let repo = repo();
@@ -2417,6 +2474,7 @@ fn add_paper_folder(repo: &Path, added: &str) -> &'static str {
     name
 }
 
+// scenario: base-check/No paper added since the date fails
 #[test]
 fn check_added_since_without_a_new_paper_fails() {
     let repo = repo();
@@ -2424,6 +2482,8 @@ fn check_added_since_without_a_new_paper_fails() {
     assert!(rc == 1 && out.contains("no paper was added since 2999-01-01"), "{out}");
 }
 
+// scenario: base-check/Added-since keeps the new papers
+// scenario: base-check/Incompatible options are refused
 #[test]
 fn check_added_since_reports_only_the_papers_added_on_or_after_the_date() {
     let repo = repo();
@@ -2478,6 +2538,7 @@ fn backfill(repo: &Path, args: &[&str]) -> (u8, BTreeMap<String, Vec<String>>) {
     (code, outcomes(&out))
 }
 
+// scenario: task-batches/Backfill queues each cited paper without records
 #[test]
 fn backfill_makes_one_task_per_cited_paper_without_records() {
     let repo = repo();
@@ -2615,6 +2676,7 @@ fn one_records_task(repo: &Path, agent_writes: impl Fn(&Path) + 'static) -> Stri
     rows[0].clone()
 }
 
+// scenario: task-batches/Marking a record verified fails the task
 #[test]
 fn a_records_task_that_marks_a_record_verified_fails() {
     let repo = repo();
@@ -2647,6 +2709,7 @@ fn a_task_may_leave_an_earlier_verified_record_alone() {
     assert!(row.contains("| done |"), "{row}"); // the mark was already in the Data root: not the task's doing
 }
 
+// scenario: task-batches/Editing a verified record fails the task
 #[test]
 fn a_task_that_edits_a_verified_record_fails() {
     let repo = repo();
@@ -2741,6 +2804,7 @@ fn a_check_that_cannot_run_is_a_tooling_error_and_files_nothing() {
 
 // ---- figures tag: one task per paper not screened yet ------------------------------------------
 
+// scenario: task-batches/Figure tasks are made once for each paper
 #[test]
 fn figures_tag_makes_one_task_per_unscreened_paper_and_never_overwrites() {
     let repo = repo();
@@ -2783,6 +2847,7 @@ fn figures_yaml(entries: &[(&str, &str, bool)]) -> String {
     out
 }
 
+// scenario: task-batches/Figure tasks are made once for each paper
 #[test]
 fn figures_digitise_makes_one_task_per_paper_with_undigitised_figures_and_never_overwrites() {
     let repo = repo();
@@ -2856,6 +2921,7 @@ fn figures_digitise_makes_one_task_per_paper_with_undigitised_figures_and_never_
     assert_eq!(read(&repo.join("tasks").join(format!("{name}.md"))), before);
 }
 
+// scenario: task-batches/Figure tasks are made once for each paper
 #[test]
 fn figures_digitise_skips_a_paper_with_an_invalid_figures_yaml() {
     let repo = repo();
@@ -2878,6 +2944,7 @@ fn digitise_setup() -> (Repo, Task, Temp, PathBuf) {
     (repo, task, bin, exe)
 }
 
+// scenario: task-batches/Digitising task gets the digiplot tools
 #[test]
 fn a_digitising_task_gets_an_explicit_mcp_config_naming_digiplot_mcp() {
     let (_repo, task, bin, exe) = digitise_setup();
@@ -2897,6 +2964,7 @@ fn a_digitising_task_gets_an_explicit_mcp_config_naming_digiplot_mcp() {
     assert!(!tasks::agent_command(&plain, "claude", 2.0, DATE, Some(&exe), &other).unwrap().contains(&"--mcp-config".to_string()) && !other.exists());
 }
 
+// scenario: task-batches/Digitising task gets the digiplot tools
 #[test]
 fn a_digitising_task_without_digiplot_mcp_cannot_start_and_the_batch_goes_on() {
     let (repo, task, bin, exe) = digitise_setup();

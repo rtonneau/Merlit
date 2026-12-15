@@ -252,6 +252,7 @@ fn has(errors: &[String], needles: &[&str]) -> bool {
 
 // ---- test_check.py: papers and cards ---------------------------------------------------
 
+// scenario: base-check/Fixture base passes
 #[test]
 fn fixture_passes() {
     let report = check::check(&fixture());
@@ -259,6 +260,7 @@ fn fixture_passes() {
     assert_eq!(report.papers, 1);
 }
 
+// scenario: base-check/Unknown tag is reported
 #[test]
 fn bad_tag() {
     let base = Base::new("bad-tag");
@@ -266,6 +268,7 @@ fn bad_tag() {
     assert!(has(&base.messages(), &["card.md", "notatag"]));
 }
 
+// scenario: base-check/Unusable tag list is reported
 #[test]
 fn tags_file_missing() {
     let base = Base::new("tags-missing");
@@ -273,6 +276,7 @@ fn tags_file_missing() {
     assert!(has(&base.messages(), &["tags.toml", "no tag list"]));
 }
 
+// scenario: base-check/Unusable tag list is reported
 #[test]
 fn tags_file_malformed() {
     let base = Base::new("tags-malformed");
@@ -291,6 +295,7 @@ fn tag_table_keeps_file_order() {
     assert_eq!(names, ["zeta", "alpha"]);
 }
 
+// scenario: base-check/Missing field is reported
 #[test]
 fn missing_field() {
     let base = Base::new("missing-field");
@@ -306,6 +311,7 @@ fn missing_added() {
     assert!(has(&base.messages(), &["card.md", "missing field 'added'"]));
 }
 
+// scenario: base-check/Bad added date is reported
 #[test]
 fn bad_added() {
     let base = Base::new("bad-added");
@@ -317,6 +323,7 @@ fn bad_added() {
     }
 }
 
+// scenario: base-check/Duplicate key is reported
 #[test]
 fn duplicate_key() {
     let base = Base::new("duplicate-key");
@@ -326,6 +333,7 @@ fn duplicate_key() {
     assert!(has(&base.messages(), &["duplicate key", "card.md"]));
 }
 
+// scenario: base-check/Bad key shape is reported
 #[test]
 fn bad_key_shape() {
     let base = Base::new("key-shape");
@@ -333,6 +341,7 @@ fn bad_key_shape() {
     assert!(has(&base.messages(), &["card.md", "key shape"]));
 }
 
+// scenario: base-check/Text must be named after the folder
 #[test]
 fn misnamed_lite() {
     let base = Base::new("misnamed-lite");
@@ -340,6 +349,7 @@ fn misnamed_lite() {
     assert!(has(&base.messages(), &[LITE]));
 }
 
+// scenario: base-check/Missing assets folder is reported
 #[test]
 fn missing_assets() {
     let base = Base::new("missing-assets");
@@ -347,6 +357,7 @@ fn missing_assets() {
     assert!(has(&base.messages(), &["assets"]));
 }
 
+// scenario: base-check/Obsolete topic is refused
 #[test]
 fn obsolete_topic_field() {
     let base = Base::new("topic-field");
@@ -354,6 +365,7 @@ fn obsolete_topic_field() {
     assert!(has(&base.messages(), &["card.md", "obsolete field 'topic'", "Primary tag"]));
 }
 
+// scenario: base-check/Empty tag list counts as missing
 #[test]
 fn empty_tags() {
     let base = Base::new("empty-tags");
@@ -361,6 +373,7 @@ fn empty_tags() {
     assert!(has(&base.messages(), &["card.md", "missing field 'tags'"]));
 }
 
+// scenario: base-check/Legacy topic folder is reported
 #[test]
 fn legacy_topic_folder() {
     let base = Base::new("legacy-topic");
@@ -368,6 +381,7 @@ fn legacy_topic_folder() {
     assert!(has(&base.messages(), &["legacy topic folder", "UHDR"]));
 }
 
+// scenario: base-check/Paper folder outside papers is reported
 #[test]
 fn paper_folder_outside_papers() {
     let base = Base::new("outside-papers");
@@ -383,6 +397,7 @@ fn topic_level_inside_papers() {
     assert!(has(&base.messages(), &["UHDR", "card.md", "flat"]));
 }
 
+// scenario: base-check/Missing papers folder
 #[test]
 fn missing_papers_dir() {
     let base = Base::new("no-papers");
@@ -392,6 +407,8 @@ fn missing_papers_dir() {
     assert!(report.errors.iter().any(|e| e.message.contains("missing papers/ directory")));
 }
 
+// scenario: base-check/Clean base exits 0
+// scenario: base-check/Errors exit 1
 #[test]
 fn main_exit_codes() {
     let base = Base::new("exit-codes");
@@ -423,6 +440,7 @@ fn tasks_readme_ignored() {
     assert!(base.messages().is_empty());
 }
 
+// scenario: base-check/Task without frontmatter is reported
 #[test]
 fn task_no_frontmatter() {
     let base = Base::new("task-no-fm");
@@ -430,6 +448,7 @@ fn task_no_frontmatter() {
     assert!(has(&base.messages(), &["example_task.md", "no frontmatter"]));
 }
 
+// scenario: base-check/Task fields are checked
 #[test]
 fn invalid_task_field() {
     const ALLOWED: &str = "allowed: [papers/2099_Testauthor_synthetic_paper/card.md, notes/*.md]";
@@ -493,6 +512,7 @@ fn issues_readme_ignored() {
     assert!(base.messages().is_empty());
 }
 
+// scenario: base-check/Issue without frontmatter is reported
 #[test]
 fn issue_no_frontmatter() {
     let base = Base::new("issue-no-fm");
@@ -500,6 +520,7 @@ fn issue_no_frontmatter() {
     assert!(has(&base.messages(), &["example_issue.md", "no frontmatter"]));
 }
 
+// scenario: base-check/Issue fields are checked
 #[test]
 fn invalid_issue_field() {
     let cases = [
@@ -521,6 +542,7 @@ fn invalid_issue_field() {
     }
 }
 
+// scenario: base-check/Issue statuses are open, decided and done
 #[test]
 fn issue_statuses() {
     let base = Base::new("issue-statuses");
@@ -531,6 +553,7 @@ fn issue_statuses() {
     }
 }
 
+// scenario: base-check/Issue severity is error or warning
 #[test]
 fn issue_severities() {
     let base = Base::new("issue-severities");
@@ -570,6 +593,7 @@ fn issue_decision_is_what_the_dashboard_writes() {
     assert!(base.messages().is_empty());
 }
 
+// scenario: base-check/Decision on an open issue is refused
 #[test]
 fn issue_decision_on_open_issue() {
     let base = Base::new("decision-open");
@@ -577,6 +601,7 @@ fn issue_decision_on_open_issue() {
     assert!(has(&base.messages(), &["example_issue.md", "on an open issue"]));
 }
 
+// scenario: base-check/Decision section is one and not empty
 #[test]
 fn issue_decision_malformed() {
     let base = Base::new("decision-malformed");
@@ -614,6 +639,7 @@ fn list_items_keep_inner_quotes() {
     assert_eq!(fm.get("done"), Some(&merlit_core::frontmatter::Value::List(want)));
 }
 
+// scenario: base-check/Paper is named by folder or key
 #[test]
 fn paper_option_accepts_card_key() {
     let base = Base::new("paper-key");
@@ -769,12 +795,14 @@ fn figures_errors(base: &Base) -> Vec<String> {
     base.of_kind(&["figures"])
 }
 
+// scenario: figure-digitisation/Good list passes
 #[test]
 fn figures_check_accepts_a_good_list() {
     let base = figures_base("figures-good");
     assert_eq!(base.messages(), Vec::<String>::new());
 }
 
+// scenario: figure-digitisation/Legacy records and empty lists are valid
 #[test]
 fn figures_check_ignores_a_paper_without_a_list_and_a_legacy_digitised_record() {
     // the digitised record has no `digitised` block anywhere: the Gao_2020 `fig-35` case
@@ -787,6 +815,7 @@ fn figures_check_ignores_a_paper_without_a_list_and_a_legacy_digitised_record() 
     assert_eq!(base.messages(), Vec::<String>::new());
 }
 
+// scenario: base-check/Figures error names file and line
 #[test]
 fn figures_check_reports_a_schema_error_with_path_and_line() {
     let base = figures_base("figures-schema");
@@ -803,6 +832,7 @@ fn figures_check_reports_a_schema_error_with_path_and_line() {
     assert!(has(&figures_errors(&base), &["duplicate id 'img-0.jpeg'"]));
 }
 
+// scenario: figure-digitisation/Image, page and files are required
 #[test]
 fn figures_check_requires_the_image_the_page_and_the_digitised_files() {
     let base = figures_base("figures-files");
@@ -870,6 +900,8 @@ fn synthesis_messages(base: &Base) -> Vec<String> {
     base.of_kind(&["synthesis", "records"])
 }
 
+// scenario: base-check/Valid citations pass
+// scenario: base-check/Citations in code are ignored
 #[test]
 fn synthesis_valid_citations() {
     let base = synthesis_base("valid");
@@ -900,6 +932,8 @@ fn synthesis_readme_ignored() {
     assert_eq!(synthesis_messages(&base), Vec::<String>::new());
 }
 
+// scenario: base-check/Bad citations are reported
+// scenario: base-check/Verified state is marked
 #[test]
 fn synthesis_bad_citations() {
     let base = synthesis_base("bad");
@@ -929,6 +963,7 @@ fn synthesis_record_in_paper_without_records() {
     assert!(has(&synthesis_messages(&base), &["does not exist"]));
 }
 
+// scenario: base-check/Page name must give tag and question
 #[test]
 fn synthesis_bad_name() {
     let base = synthesis_base("bad-name");
@@ -940,6 +975,7 @@ fn synthesis_bad_name() {
     assert!(has(&synthesis_messages(&base), &["UHDR_old-topic.md: bad name"]));
 }
 
+// scenario: base-check/Page name must give tag and question
 #[test]
 fn synthesis_prefix_must_be_a_tag() {
     let base = synthesis_base("prefix");
@@ -949,6 +985,7 @@ fn synthesis_prefix_must_be_a_tag() {
     assert!(!has(&synthesis_messages(&base), &["geant4-dna_a-question.md: name prefix"]));
 }
 
+// scenario: base-check/Frontmatter is required
 #[test]
 fn synthesis_frontmatter_errors() {
     let base = synthesis_base("frontmatter");
@@ -964,6 +1001,7 @@ fn synthesis_frontmatter_errors() {
     assert!(has(&errors, &["obsolete field 'topic'"]) && has(&errors, &["missing frontmatter field 'tag'"]), "{errors:?}");
 }
 
+// scenario: base-check/Supplement citations are checked
 #[test]
 fn synthesis_valid_si_citations() {
     let base = synthesis_base("si-valid");
@@ -973,6 +1011,7 @@ fn synthesis_valid_si_citations() {
     }
 }
 
+// scenario: base-check/Supplement citations are checked
 #[test]
 fn synthesis_bad_si_citations() {
     let base = synthesis_base("si-bad");
@@ -986,6 +1025,7 @@ fn synthesis_bad_si_citations() {
     }
 }
 
+// scenario: base-check/Supplement citations are checked
 #[test]
 fn synthesis_si_citation_in_a_paper_without_si_text() {
     let base = synthesis_base("si-none");
@@ -1011,6 +1051,8 @@ fn generated_rebuild_is_stable_and_checks() {
     assert!(base.messages().is_empty(), "{:?}", base.messages());
 }
 
+// scenario: generated-files/Hand edit is reported
+// scenario: generated-files/Missing file is reported
 #[test]
 fn generated_file_stale_or_missing() {
     for name in ["INDEX.md", "library.bib"] {
@@ -1024,6 +1066,7 @@ fn generated_file_stale_or_missing() {
     }
 }
 
+// scenario: generated-files/Card changed without a rebuild is reported
 #[test]
 fn generated_card_changed_without_rebuild() {
     let base = Base::new("generated-card");
@@ -1081,6 +1124,7 @@ fn records_check_accepts_valid_records() {
     assert!(base.messages().is_empty(), "{:?}", base.messages());
 }
 
+// scenario: base-check/Records error names file and line
 #[test]
 fn records_check_reports_parse_error_with_path_and_line() {
     let base = Base::new("records-parse");
@@ -1107,6 +1151,7 @@ fn records_check_rejects_a_schema_version_other_than_current() {
     }
 }
 
+// scenario: records/Id names card key and type
 #[test]
 fn records_check_matches_ids_against_the_card_key() {
     let base = Base::new("records-key");
@@ -1121,6 +1166,7 @@ fn records_check_reports_duplicate_ids() {
     assert!(has(&record_errors(&base), &["duplicate id"]));
 }
 
+// scenario: records/Page has a marker
 #[test]
 fn records_check_requires_the_page_among_the_lite_markers() {
     let base = Base::new("records-page");
@@ -1202,6 +1248,7 @@ fn db_check_needs_nothing_without_records_or_files() {
     assert_eq!(db_errors(&base), Vec::<String>::new());
 }
 
+// scenario: generated-files/Missing records database is reported
 #[test]
 fn db_check_fails_when_the_files_are_missing() {
     let base = Base::new("db-missing");
@@ -1220,6 +1267,7 @@ fn db_check_fails_when_records_sql_differs() {
     assert!(errors.len() == 1 && errors[0].contains("records.sql: differs from a fresh dump"), "{errors:?}");
 }
 
+// scenario: generated-files/Stale records database is reported
 #[test]
 fn db_check_fails_when_a_record_changed_after_the_build() {
     let base = fresh("record-changed");
@@ -1308,6 +1356,7 @@ fn authors_of(base: &Base) -> (Vec<Failure>, Vec<String>) {
     merlit_core::check::authors_problems(&DiskSource::new(&root), &paths_of(&root))
 }
 
+// scenario: authors/Missing file means no details
 #[test]
 fn authors_load_of_a_missing_file_is_empty() {
     let base = Base::new("authors-missing");
@@ -1325,6 +1374,7 @@ fn authors_check_passes_with_a_good_file() {
     assert!(errors.is_empty() && warnings.is_empty(), "{errors:?} {warnings:?}");
 }
 
+// scenario: base-check/Bad author list is an error
 #[test]
 fn authors_check_fails_on_a_bad_orcid() {
     let base = Base::new("authors-bad-orcid");
@@ -1332,6 +1382,7 @@ fn authors_check_fails_on_a_bad_orcid() {
     assert!(has(&base.messages(), &["authors.toml", "checksum"]));
 }
 
+// scenario: base-check/Bad author list is an error
 #[test]
 fn authors_check_fails_on_malformed_toml() {
     let base = Base::new("authors-malformed");
@@ -1339,6 +1390,7 @@ fn authors_check_fails_on_malformed_toml() {
     assert!(has(&base.messages(), &["authors.toml", "not valid TOML"]));
 }
 
+// scenario: base-check/Unlisted author is a warning
 #[test]
 fn authors_check_warns_about_an_orphan_without_failing() {
     let base = Base::new("authors-orphan");
@@ -1348,6 +1400,7 @@ fn authors_check_warns_about_an_orphan_without_failing() {
     assert!(warnings.len() == 1 && warnings[0].contains("Nobody N."), "{warnings:?}");
 }
 
+// scenario: base-check/Unlisted author is a warning
 #[test]
 fn authors_check_main_prints_the_warning_and_still_passes() {
     let base = Base::new("authors-warning");
@@ -1376,12 +1429,14 @@ fn markers_fixture_accepted() {
     assert!(base.messages().is_empty());
 }
 
+// scenario: base-check/Missing markers are reported
 #[test]
 fn markers_required() {
     let base = Base::new("markers-required");
     assert!(has(&check_with(&base, "# Synthetic paper\n\nBody.\n"), &["no page markers"]));
 }
 
+// scenario: base-check/Markers must increase
 #[test]
 fn markers_strictly_increasing() {
     let base = Base::new("markers-increasing");
@@ -1391,6 +1446,8 @@ fn markers_strictly_increasing() {
     }
 }
 
+// scenario: base-check/Gaps are allowed
+// scenario: base-check/Malformed marker is rejected
 #[test]
 fn markers_gaps_allowed_malformed_rejected() {
     let base = Base::new("markers-gaps");
@@ -1399,6 +1456,7 @@ fn markers_gaps_allowed_malformed_rejected() {
     assert!(has(&check_with(&base, "<!-- page 0 -->\n\na\n"), &["PDF page indexes start at 1"]));
 }
 
+// scenario: base-check/Supplement markers are checked
 #[test]
 fn markers_of_the_si_are_validated() {
     let base = Base::new("markers-si");
@@ -1409,6 +1467,7 @@ fn markers_of_the_si_are_validated() {
     assert!(has(&base.messages(), &["strictly increasing", ".si.lite.md"]));
 }
 
+// scenario: base-check/Supplement is named after the folder
 #[test]
 fn si_named_after_the_folder() {
     let base = Base::new("si-name");
@@ -1418,6 +1477,7 @@ fn si_named_after_the_folder() {
 
 // ---- test_corrections.py: the call -----------------------------------------------------------
 
+// scenario: base-check/Unreadable corrections are one failure
 #[test]
 fn a_corrections_file_that_does_not_read_is_one_failure() {
     let base = Base::new("corrections-unreadable");
@@ -1440,6 +1500,7 @@ fn a_paper_without_corrections_is_not_checked() {
 
 /// `--json` gives the papers, the errors with their paper and kind, and the warnings, with the
 /// text output's exit codes; `--paper` and `--added-since` filter it as they filter the text.
+// scenario: base-check/Json carries paper and kind
 #[test]
 fn json_output_carries_paper_and_kind() {
     let base = Base::new("json");

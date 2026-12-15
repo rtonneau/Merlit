@@ -38,6 +38,29 @@ Download `merlit-x86_64-pc-windows-msvc.msi` from the release page and run it. I
 `Program Files\merlit\bin`, puts it on `PATH`, and shows up as **merlit** in **Settings > Apps**, where you
 can uninstall it.
 
+The **Finish** button of the last page opens a window to choose the [library folder](#2-choose-the-library-folder),
+on an upgrade too. It starts from the folder set now, if any. Cancelling it keeps the current setting, and
+`merlit` stays installed whatever you choose.
+
+The program is installed for every user of the PC, but the library folder is a setting of one user: the one
+who started the MSI, even when an administrator's password was typed for it. Any other Windows user runs
+`merlit setup` once.
+
+A silent install asks nothing and keeps the current setting. To set the folder too, give its full path as
+`MERLITDATA`, from a terminal opened as administrator:
+
+```powershell
+$p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList '/i merlit-x86_64-pc-windows-msvc.msi /qn /l*v merlit-install.log MERLITDATA="D:\My library"'
+$p.ExitCode    # 0 when installed
+```
+
+The folder must be missing, empty or already a Data root, and it is set for the account that runs the command.
+With any other folder the install fails (exit code 1603) and is rolled back, the folder and the setting stay as
+they were, and the log says why. Keep the single quotes: PowerShell would otherwise move the double quotes and
+msiexec would refuse the command. `/qb` and `/passive` work as `/qn` does. With the full wizard (none of the
+three), the last page uses the folder of `MERLITDATA` when you click
+**Finish**, without asking; there a refused folder is reported, changes nothing, and `merlit` stays installed.
+
 > [!NOTE]
 > The MSI is not code-signed, so Windows SmartScreen may show "Windows protected your PC". Click
 > **More info**, then **Run anyway**. The one-line PowerShell installer above does not trigger this.
@@ -54,7 +77,21 @@ xattr -d com.apple.quarantine /path/to/merlit
 
 or allow it in **System Settings > Privacy & Security** (**Open Anyway**).
 
-## 2. Check the setup
+## 2. Choose the library folder
+
+The MSI asks for the library folder (the Data root); the one-line installers do not. After one of these, or to
+change the folder later, run:
+
+```bash
+merlit setup
+```
+
+A window opens (typed questions on a machine without a desktop). A missing or empty folder becomes a Data
+root, an existing Data root is used as it is, and a folder that holds other files is never changed: setup
+offers its `Merlit-data` subfolder. Cancelling keeps the previous setting. `merlit setup --data <path>`
+asks nothing. The sections below say more about the Data root.
+
+## 3. Check the setup
 
 ```bash
 merlit doctor
@@ -64,7 +101,7 @@ It prints one line per check (`ok`, `warn` or `fail`): the `merlit` version and 
 state folder, the `claude` CLI and the API keys (set or not, never their values). Each line that is not
 `ok` names the command or link that fixes it. Run it again after each step below.
 
-## 3. Make a Data root
+## 4. Make a Data root by hand
 
 The papers, cards and the instructions of the content agents live in a **Data root**, a plain folder
 outside git. Make one in a missing or empty folder:
@@ -79,13 +116,13 @@ To use a Data root that already exists (for example one synced from another mach
 merlit settings set-data <path-to-data-root>
 ```
 
-## 4. Install Claude Code
+## 5. Install Claude Code
 
 Batches and the content agents (ingesting papers, reviewing drafts) run Claude Code, the `claude`
 command. Follow the [Claude Code setup guide](https://docs.claude.com/en/docs/claude-code/setup), then
 sign in by running `claude` once. `merlit doctor` shows the version it finds.
 
-## 5. Set the API keys
+## 6. Set the API keys
 
 All keys are optional; each one turns on a feature. `merlit apikeys status` shows which are set.
 
@@ -98,7 +135,7 @@ All keys are optional; each one turns on a feature. `merlit apikeys status` show
 `merlit apikeys set` keeps the key in the OS keyring (Windows Credential Manager, macOS Keychain), never
 in a file.
 
-## 6. Start the Dashboard
+## 7. Start the Dashboard
 
 ```bash
 merlit dashboard    # http://127.0.0.1:7878

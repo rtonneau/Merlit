@@ -334,6 +334,7 @@ test('view switches as the nav button does and reports the screen', async () => 
   }
 });
 
+// scenario: agent-link/Unknown target leaves the screen alone
 test('an unknown view, command or argument is refused', async () => {
   const d = await dashboard().start();
   await refusedUntouched(d, 'view', { view: 'Papers' }, /unknown view "Papers"; the views are Library/);
@@ -356,6 +357,7 @@ test('filter sets the filters given, from any view, and clears one with ""', asy
   assert.equal(mounted(screen.filters).tag, 'review');
 });
 
+// scenario: agent-link/Unknown target leaves the screen alone
 test('an unknown tag, author or year, or no filter at all, is refused before the screen moves', async () => {
   const d = await dashboard({ view: 'Tasks' }).start();
   await refusedUntouched(d, 'filter', { tag: 'nope' }, /unknown tag "nope"/);
@@ -387,6 +389,7 @@ test('a search during which the user moves away fails', async () => {
   await assert.rejects(d.run('search', { text: 'x' }), (e: Error & { refused?: boolean }) => !e.refused && /view changed/.test(e.message));
 });
 
+// scenario: agent-link/Agent opens a paper at a page
 test('open_paper opens a paper by folder or key at a page, tab and part', async () => {
   const d = await dashboard({ view: 'Authors' }).start();
   const { screen } = await d.run('open_paper', { paper: 'A_2099', page: 3, tab: 'bibliography', part: 'supplement' });
@@ -401,6 +404,7 @@ test('open_paper opens a paper by folder or key at a page, tab and part', async 
   assert.deepEqual(next.screen.paper, { folder: '2098_B_two', key: 'B_2098', tab: 'card', part: 'main', pdfPage: 1, textPage: 1 });
 });
 
+// scenario: agent-link/Agent opens a paper at a page
 test('open_paper of the paper on screen moves only what it names, and keeps an unsaved card edit', async () => {
   const d = await dashboard().start();
   await d.userOpens('2099_A_one', { dirty: true });
@@ -416,6 +420,7 @@ test('open_paper of the paper on screen moves only what it names, and keeps an u
   assert.equal(mounted(d.paper).dirty, true);
 });
 
+// scenario: agent-link/Unknown target leaves the screen alone
 test('open_paper refuses what it does not know, before the screen moves', async () => {
   const d = await dashboard({ view: 'Tasks' }).start();
   await refusedUntouched(d, 'open_paper', { paper: 'C_2000' }, /unknown paper "C_2000"/);
@@ -438,6 +443,7 @@ test('open_paper fails when the paper cannot be loaded', async () => {
   await assert.rejects(d.run('open_paper', { paper: 'A_2099' }), (e: Error & { refused?: boolean }) => !e.refused && /cannot load the paper: HTTP 500/.test(e.message));
 });
 
+// scenario: agent-link/Unknown target leaves the screen alone
 test('open_issue opens a known issue and refuses an unknown one', async () => {
   const d = await dashboard().start();
   const { screen } = await d.run('open_issue', { issue: 'second' });
@@ -463,6 +469,7 @@ const LEAVING: [string, Record<string, unknown>][] = [
   ['open_issue', { issue: 'second' }],
 ];
 
+// scenario: agent-link/Unsaved input refuses the command
 test('an unsaved card edit refuses every command that would close the paper', async () => {
   const d = await dashboard().start();
   await d.userOpens('2099_A_one', { dirty: true });
@@ -474,6 +481,7 @@ test('an unsaved card edit refuses every command that would close the paper', as
   await d.run('view', { view: 'Tags' });
 });
 
+// scenario: agent-link/Unsaved input refuses the command
 test('a typed ruling refuses every command that would empty the box', async () => {
   const d = await dashboard({ view: 'Issues' }).start();
   await d.run('open_issue', { issue: 'first' });
@@ -488,6 +496,7 @@ test('a typed ruling refuses every command that would empty the box', async () =
   assert.equal(mounted(d.issues).ruling, 'keep both');
 });
 
+// scenario: agent-link/Unsaved input refuses the command
 test('unsaved input of the Authors, Tags and Settings views refuses leaving them', async () => {
   for (const view of ['Authors', 'Tags', 'Settings'] as const) {
     const d = await dashboard({ view }).start();
@@ -499,6 +508,7 @@ test('unsaved input of the Authors, Tags and Settings views refuses leaving them
   }
 });
 
+// scenario: agent-link/Unsaved input refuses the command
 test('input typed while a command is on its way still stops it', async () => {
   const d = await dashboard().start();
   await d.userOpens('2099_A_one');
@@ -565,6 +575,7 @@ function selected(text: string, { start = true, end = true, touches = true, clip
   return { pane: pane as unknown as HTMLElement, selection: selection as unknown as Selection, cut };
 }
 
+// scenario: agent-link/Screen read gives the state
 test('highlighted text is read from the pane only', () => {
   const whole = selected('two\nlines');
   assert.deepEqual(highlighted(whole.selection, whole.pane), { pane: 'text', text: 'two\nlines', truncated: false });
@@ -597,6 +608,7 @@ test('highlighted text is cut to the bound, never inside a character', () => {
   assert.equal(highlighted(pair.selection, pair.pane, 4)?.text, 'ab𝑘');
 });
 
+// scenario: agent-link/Screen read gives the state
 test('a screen read reports the whole state', async () => {
   const d = await dashboard().start();
   assert.deepEqual(await d.run('state'), {
@@ -646,6 +658,7 @@ const wrote = (views: string[], extra: Partial<LinkChange> = {}): LinkChange => 
 const cardSaved = (folder: string): LinkChange => wrote(['Library', 'Tags', 'Authors'], { paper: folder });
 const APP = ['refresh', 'app'];
 
+// scenario: dashboard/Change by an agent is loaded
 test('after a change the view on screen is loaded again only when it shows what changed', async () => {
   for (const view of ['Issues', 'Tasks', 'Tags', 'Authors'] as const) {
     const d = await dashboard({ view }).start();
@@ -670,6 +683,7 @@ test('after a change the view on screen is loaded again only when it shows what 
   assert.deepEqual(settings.log, [APP]);
 });
 
+// scenario: dashboard/Unsaved input survives a change of the base
 test('a view with unsaved input is left as it is and reported out of date', async () => {
   for (const view of ['Issues', 'Tags', 'Authors'] as const) {
     const d = await dashboard({ view }).start();
@@ -699,6 +713,7 @@ test('a view with unsaved input is left as it is and reported out of date', asyn
   }
 });
 
+// scenario: dashboard/Unsaved input survives a change of the base
 test('input typed while the new data is on its way stops it from being applied', async () => {
   const d = await dashboard({ view: 'Issues' }).start();
   await d.run('open_issue', { issue: 'first' });
@@ -721,6 +736,7 @@ test('input typed while the new data is on its way stops it from being applied',
   assert.deepEqual(p.log, [APP, ['refresh', 'library']]);
 });
 
+// scenario: dashboard/Unsaved input survives a change of the base
 test('under a paper with unsaved input the Library list is loaded again and the paper is not', async () => {
   const d = await dashboard().start();
   await d.userOpens('2099_A_one', { dirty: true });
@@ -747,6 +763,7 @@ test('under a paper with unsaved input the Library list is loaded again and the 
   assert.deepEqual(d.log, [APP]);
 });
 
+// scenario: dashboard/Change by an agent is loaded
 test('a paper without unsaved input is loaded again when its own card changed, keeping its text', async () => {
   const d = await dashboard().start();
   await d.userOpens('2099_A_one');

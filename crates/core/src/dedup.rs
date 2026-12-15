@@ -229,6 +229,7 @@ mod tests {
     }
 
     // test_local_match_by_own_doi
+    // scenario: ingest-runs/Own DOI matches
     #[test]
     fn local_match_by_own_doi() {
         let hits = match_text(&["Some page https://doi.org/10.1016/J.RADPHYSCHEM.2023.111194."], &records());
@@ -236,6 +237,7 @@ mod tests {
     }
 
     // test_local_match_by_title_on_page_1_ignores_case_accents_and_breaks
+    // scenario: ingest-runs/Title on page one matches
     #[test]
     fn local_match_by_title_on_page_1_ignores_case_accents_and_breaks() {
         let page = "A Thesis\nKINETIC MODEL OF PERFLUOROALKYL SUB-\nSTANCES REMOVAL VIA ELECTRON BEAM IRRADIATION";
@@ -246,6 +248,7 @@ mod tests {
     }
 
     // test_local_ignores_citations_on_later_pages_and_later_dois
+    // scenario: ingest-runs/Citations do not match
     #[test]
     fn local_ignores_citations_on_later_pages_and_later_dois() {
         let pages = vec![
@@ -256,6 +259,7 @@ mod tests {
     }
 
     // test_identity_match_needs_the_whole_title
+    // scenario: ingest-runs/Part of a title does not match
     #[test]
     fn identity_match_needs_the_whole_title() {
         let records = records();

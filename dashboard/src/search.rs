@@ -198,6 +198,7 @@ mod tests {
         panic!("timed out waiting for: {what}");
     }
 
+    // scenario: dashboard/Search follows the files
     #[test]
     fn watcher_picks_up_folders_that_did_not_exist_at_startup() {
         let root = tmp("watch-empty");
@@ -214,6 +215,7 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    // scenario: dashboard/Search follows the files
     #[test]
     fn watcher_reindexes_changes_without_a_restart() {
         let root = fixture("watch");

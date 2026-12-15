@@ -107,6 +107,7 @@ fn csv_file(base: &Base, name: &str) -> PathBuf {
 }
 
 // test_import_appends_canonical_unverified_records
+// scenario: figure-digitisation/Points become unverified records
 #[test]
 fn import_appends_canonical_unverified_records() {
     let base = Base::new("canonical");
@@ -132,6 +133,7 @@ fn import_appends_canonical_unverified_records() {
 }
 
 // test_ids_continue_after_existing_records
+// scenario: figure-digitisation/Numbers continue after the existing ones
 #[test]
 fn ids_continue_after_existing_records() {
     let base = Base::new("ids");
@@ -144,6 +146,7 @@ fn ids_continue_after_existing_records() {
 }
 
 // the retired IDs of figures.yaml are never taken again, even by this command
+// scenario: figure-digitisation/Retired numbers are not taken again
 #[test]
 fn ids_continue_after_the_retired_ones() {
     let base = Base::new("retired");
@@ -183,6 +186,7 @@ fn other_types_use_their_own_quantity_and_text_and_the_paper_may_be_named_by_key
 }
 
 // test_import_twice_adds_nothing
+// scenario: figure-digitisation/Repeating an import adds nothing
 #[test]
 fn import_twice_adds_nothing() {
     let base = Base::new("twice");
@@ -194,6 +198,7 @@ fn import_twice_adds_nothing() {
 }
 
 // test_file_without_calibration_is_rejected_and_nothing_written
+// scenario: figure-digitisation/Export without calibration is refused
 #[test]
 fn file_without_calibration_is_rejected_and_nothing_written() {
     let base = Base::new("nocal");
@@ -206,6 +211,7 @@ fn file_without_calibration_is_rejected_and_nothing_written() {
 }
 
 // test_invalid_page_writes_nothing
+// scenario: figure-digitisation/Page must have a marker
 #[test]
 fn invalid_page_writes_nothing() {
     let base = Base::new("page");
@@ -217,6 +223,7 @@ fn invalid_page_writes_nothing() {
 }
 
 // test_existing_file_with_other_content_needs_force
+// scenario: figure-digitisation/Other content needs force
 #[test]
 fn existing_file_with_other_content_needs_force() {
     let base = Base::new("force");
@@ -231,6 +238,7 @@ fn existing_file_with_other_content_needs_force() {
 }
 
 // test_unknown_dataset_and_figure_with_two_files
+// scenario: figure-digitisation/Unknown dataset or several files
 #[test]
 fn unknown_dataset_and_figure_with_two_files() {
     let base = Base::new("datasets");
@@ -260,6 +268,7 @@ fn unknown_paper_and_mismatched_text_option() {
 }
 
 // test_csv_import_writes_amount_records
+// scenario: figure-digitisation/CSV export gives amount records
 #[test]
 fn csv_import_writes_amount_records() {
     let base = Base::new("csv");
@@ -275,6 +284,7 @@ fn csv_import_writes_amount_records() {
 }
 
 // test_snap_x_moves_near_points_and_notes_it
+// scenario: figure-digitisation/Snap moves near points
 #[test]
 fn snap_x_moves_near_points_and_notes_it() {
     let base = Base::new("snap");
@@ -295,6 +305,7 @@ fn snap_x_moves_near_points_and_notes_it() {
 }
 
 // test_snap_x_leaves_far_points_and_check_rejects_a_far_x
+// scenario: figure-digitisation/Snap moves near points
 #[test]
 fn snap_x_leaves_far_points_and_check_rejects_a_far_x() {
     let base = Base::new("far");
@@ -321,6 +332,7 @@ fn csv_name_rules() {
 }
 
 // test_check_fails_when_the_file_is_missing (through the command)
+// scenario: figure-digitisation/Missing file is one error per record
 #[test]
 fn check_reports_a_missing_file_one_error_per_record() {
     let base = Base::new("missing");
@@ -332,6 +344,7 @@ fn check_reports_a_missing_file_one_error_per_record() {
     assert!(errors.iter().all(|e| e.contains("missing file digitised/fig-1.json")), "{errors:?}");
 }
 
+// scenario: figure-digitisation/Version one records are refused
 #[test]
 fn schema_1_records_are_refused_with_the_migrate_hint() {
     let base = Base::new("v1");

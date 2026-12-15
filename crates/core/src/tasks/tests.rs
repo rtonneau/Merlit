@@ -62,6 +62,7 @@ fn set_status_changes_only_the_status_line() {
 }
 
 // test_agent_command_scopes_tools_and_web
+// scenario: task-batches/Agent works without prompts and without git
 #[test]
 fn agent_command_scopes_tools_and_web() {
     let task = queued(0);
@@ -82,6 +83,7 @@ fn agent_command_scopes_tools_and_web() {
 }
 
 // test_agent_command_isolation_flags
+// scenario: task-batches/Agent works without prompts and without git
 #[test]
 fn agent_command_isolation_flags() {
     let task = queued(0);
@@ -95,6 +97,7 @@ fn agent_command_isolation_flags() {
 }
 
 // test_bash_rules_exclude_dangerous_scripts (its 11 cases; `merlit tasks run` stands for `tasks.py run`)
+// scenario: task-batches/Shell is limited to named commands
 #[test]
 fn bash_rules_exclude_dangerous_scripts() {
     let task = queued(0);
@@ -116,6 +119,7 @@ fn bash_rules_exclude_dangerous_scripts() {
 }
 
 // test_bash_rules_include_the_checks_and_ocr_only_for_ocr_tasks
+// scenario: task-batches/Shell is limited to named commands
 #[test]
 fn bash_rules_include_the_checks_and_ocr_only_for_ocr_tasks() {
     let task = queued(0);
@@ -229,6 +233,8 @@ fn short_hashes_and_names_are_tasks_pys() {
     assert!(ingest_task_name("Some Paper, 2024", "Some Paper, 2024.pdf").starts_with("ingest-some-paper-2024-"));
 }
 
+// scenario: task-batches/Task past the OCR cap is skipped
+// scenario: task-batches/Task with a waiting Change set is not run again
 #[test]
 fn plan_skips_invalid_files_and_what_passes_the_cap() {
     // test_ocr_cap_skips_tasks_that_would_pass_it: b (5 + 10 > 8) is skipped, c (5 + 3 <= 8) still fits

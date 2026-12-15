@@ -160,6 +160,7 @@ mod tests {
         d
     }
 
+    // scenario: dashboard/Bad setting is refused
     #[test]
     fn missing_file_is_empty_and_save_round_trips() {
         let root = tmp("roundtrip");
@@ -192,6 +193,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: dashboard/Bad setting is refused
     #[test]
     fn crossref_mailto_is_optional_and_must_be_an_address() {
         let mut s = Settings::default();
@@ -206,6 +208,7 @@ mod tests {
         }
     }
 
+    // scenario: dashboard/Bad setting is refused
     #[test]
     fn validation_names_the_bad_field() {
         let root = tmp("validate");
@@ -217,6 +220,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // scenario: dashboard/Bad setting is refused
     #[test]
     fn theme_is_optional_and_must_be_known() {
         let mut s = Settings::default();
@@ -232,6 +236,7 @@ mod tests {
         assert!(validate(&s).is_empty());
     }
 
+    // scenario: dashboard/Bad setting is refused
     #[test]
     fn viewers_need_a_free_name_and_a_file() {
         let root = tmp("viewers");

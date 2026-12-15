@@ -20,6 +20,7 @@ test('isDecided is true only for a decided issue', () => {
   assert.equal(isDecided(null), false);
 });
 
+// scenario: dashboard/Change set is reviewed by file
 test('diffLines keeps what is shared and marks what went and what came', () => {
   assert.deepEqual(diffLines('a\nb\nc\n', 'a\nB\nc\n'), [
     { kind: 'same', text: 'a' },
@@ -51,6 +52,7 @@ test('diffLines does not match two long texts line by line', () => {
   assert.equal(d[d.length - 1].text, 'end');
 });
 
+// scenario: dashboard/Change set is reviewed by file
 test('sizeText and fileNote say what happened to a file and how big it is', () => {
   assert.equal(sizeText(null), '-');
   assert.equal(sizeText(37), '37 B');

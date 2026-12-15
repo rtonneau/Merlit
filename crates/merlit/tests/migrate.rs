@@ -203,6 +203,7 @@ fn canonical_writer_round_trips_the_pilot_files() {
 }
 
 // test_real_migration_upgrades_v1_copies_of_the_pilot_files
+// scenario: records/Version one files are upgraded
 #[test]
 fn real_migration_upgrades_v1_copies_of_the_pilot_files() {
     let root = root("real");
@@ -271,6 +272,7 @@ fn custom_registry_migrates_copies_of_the_pilot_files() {
 }
 
 // test_migrate_leaves_current_files_and_unknown_versions_alone
+// scenario: records/Current files are left alone
 #[test]
 fn migrate_leaves_current_files_and_unknown_versions_alone() {
     let root = root("alone");
@@ -291,6 +293,7 @@ fn migrate_leaves_current_files_and_unknown_versions_alone() {
 }
 
 // test_migrate_writes_nothing_when_one_file_fails
+// scenario: records/One failure stops every write
 #[test]
 fn migrate_writes_nothing_when_one_file_fails() {
     let root = root("fails");

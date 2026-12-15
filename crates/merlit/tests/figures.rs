@@ -113,6 +113,7 @@ fn figure<'a>(p: &'a Project, slug: &str) -> &'a Figure {
     p.figures.iter().find(|f| f.slug == slug).unwrap_or_else(|| panic!("no figure {slug}: {:?}", p.figures.iter().map(|f| &f.slug).collect::<Vec<_>>()))
 }
 
+// scenario: figure-digitisation/One figure for each panel
 #[test]
 fn prepare_builds_one_figure_per_panel_with_crops_and_metadata() {
     let e = env("full", true);
@@ -148,6 +149,7 @@ fn prepare_builds_one_figure_per_panel_with_crops_and_metadata() {
     let _ = std::fs::remove_dir_all(e.base);
 }
 
+// scenario: figure-digitisation/Missing PDF falls back to the OCR image
 #[test]
 fn without_the_pdf_the_ocr_image_is_used_with_a_warning() {
     let e = env("fallback", false);
@@ -162,6 +164,7 @@ fn without_the_pdf_the_ocr_image_is_used_with_a_warning() {
     let _ = std::fs::remove_dir_all(e.base);
 }
 
+// scenario: figure-digitisation/Rerun keeps edits
 #[test]
 fn rerun_adds_only_missing_figures_and_keeps_edits() {
     let e = env("rerun", true);
@@ -186,6 +189,7 @@ fn rerun_adds_only_missing_figures_and_keeps_edits() {
     let _ = std::fs::remove_dir_all(e.base);
 }
 
+// scenario: figure-digitisation/Unknown figure is refused
 #[test]
 fn the_command_prepares_and_refuses_an_unknown_figure() {
     let e = env("cli", true);
@@ -361,6 +365,7 @@ fn args(id: &str, panel: Option<&str>) -> ImportArgs {
     ImportArgs { paper: KEY.into(), id: id.into(), panel: panel.map(String::from), method: "manual".into(), ..ImportArgs::default() }
 }
 
+// scenario: figure-digitisation/Import stores files, records and block
 #[test]
 fn import_stores_the_files_the_records_and_the_block() {
     let r = Repo::new("stores");
@@ -414,6 +419,7 @@ fn import_stores_the_files_the_records_and_the_block() {
     assert!(code != 0 && errors.iter().any(|e| e.contains("missing file digitised/fig-1-a.overlay.png")), "{errors:?}");
 }
 
+// scenario: figure-digitisation/Repeat changes nothing
 #[test]
 fn a_repeat_import_changes_nothing_and_keeps_a_verified_mark() {
     let r = Repo::new("repeat");
@@ -435,6 +441,7 @@ fn a_repeat_import_changes_nothing_and_keeps_a_verified_mark() {
     assert_eq!((std::fs::read(r.root.join("records.sqlite")).unwrap(), std::fs::read(r.root.join("records.sql")).unwrap()), (db, db_sql));
 }
 
+// scenario: figure-digitisation/Changed import retires old numbers
 #[test]
 fn a_changed_reimport_retires_the_old_records_and_numbers_above_them() {
     let r = Repo::new("renumber");
@@ -461,6 +468,7 @@ fn a_changed_reimport_retires_the_old_records_and_numbers_above_them() {
     assert_eq!(r.check(), (0, Vec::<String>::new()));
 }
 
+// scenario: figure-digitisation/Verified or cited records need force
 #[test]
 fn a_verified_or_cited_digitisation_is_not_replaced_without_force() {
     let r = Repo::new("guard");
@@ -513,6 +521,7 @@ fn read_list_and_ready_slugs_tell_what_the_dashboard_shows() {
     assert!(read_list(&r.root, "no-such-paper").unwrap_err().contains("no paper"));
 }
 
+// scenario: figure-digitisation/Mark verified sets block and records
 #[test]
 fn verify_marks_the_block_and_its_records_and_the_check_passes() {
     use merlit_cli::figures::verify;
@@ -544,6 +553,7 @@ fn verify_marks_the_block_and_its_records_and_the_check_passes() {
     assert!(!o.status.success());
 }
 
+// scenario: figure-digitisation/Figure without a record type gives no records
 #[test]
 fn a_figure_without_a_record_type_gets_the_block_and_the_files_but_no_records() {
     let r = Repo::new("untyped");
@@ -571,6 +581,7 @@ fn a_figure_without_a_record_type_gets_the_block_and_the_files_but_no_records() 
     assert_eq!(r.check(), (0, Vec::<String>::new()));
 }
 
+// scenario: figure-digitisation/Import that cannot be made writes nothing
 #[test]
 fn an_import_the_figure_cannot_make_is_refused_and_writes_nothing() {
     let r = Repo::new("refused");
@@ -603,6 +614,7 @@ fn an_import_the_figure_cannot_make_is_refused_and_writes_nothing() {
     assert!(refused(args("img-0", Some("a"))).contains("run `merlit figures prepare"));
 }
 
+// scenario: figure-digitisation/Legacy file needs force
 #[test]
 fn a_digitised_file_of_another_figure_is_replaced_only_with_force() {
     let r = Repo::new("legacy");
@@ -726,6 +738,7 @@ impl Repo {
     }
 }
 
+// scenario: figure-digitisation/List shows caption and tag
 #[test]
 fn list_shows_each_image_with_its_nearest_caption_and_tag() {
     let r = tagging("list");
@@ -742,6 +755,7 @@ fn list_shows_each_image_with_its_nearest_caption_and_tag() {
     assert_eq!((found[2]["id"].as_str(), found[2]["source"].as_str(), found[2]["page"].as_i64()), (Some("si-img-0.jpeg"), Some("si"), Some(1)));
 }
 
+// scenario: figure-digitisation/Captions come from the text without OCR
 #[test]
 fn list_without_ocr_reads_the_captions_from_the_text() {
     let r = tagging("list-text");
@@ -754,6 +768,7 @@ fn list_without_ocr_reads_the_captions_from_the_text() {
     assert!(ok && out.contains("img-1.jpeg  p2  120x80  no tag\n    Figure 9. From the text.\n"), "{out}");
 }
 
+// scenario: figure-digitisation/Tag adds, updates and screens
 #[test]
 fn tag_adds_updates_screens_and_the_check_passes() {
     let r = tagging("tag");
@@ -778,6 +793,7 @@ fn tag_adds_updates_screens_and_the_check_passes() {
     assert_eq!(r.check(), (0, Vec::<String>::new()));
 }
 
+// scenario: figure-digitisation/Bad tags are refused
 #[test]
 fn screened_alone_works_with_no_figure_and_bad_tags_are_refused() {
     let r = tagging("refuse");
@@ -801,6 +817,7 @@ fn screened_alone_works_with_no_figure_and_bad_tags_are_refused() {
 
 // A batch's Staging copy leaves the PDFs and OCR responses out: `figures prepare` run there
 // (MERLIT_SOURCE_DATA names the Data root it was made from) reads them from the source.
+// scenario: figure-digitisation/Staging copy reads the source
 #[test]
 fn prepare_in_a_staging_copy_reads_the_pdf_and_ocr_response_from_the_source_data_root() {
     let e = env("source", true);

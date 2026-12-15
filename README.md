@@ -54,7 +54,8 @@ macOS:
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/rtonneau/Merlit/releases/latest/download/merlit-installer.sh | sh
 ```
 
-Then run `merlit doctor`. [docs/INSTALL.md](docs/INSTALL.md) covers the MSI, the SmartScreen and
+Then run `merlit setup` to choose the library folder (the Data root; it makes one in a new or empty folder and
+never changes a folder that holds other files), and `merlit doctor` to check the result. [docs/INSTALL.md](docs/INSTALL.md) covers the MSI, the SmartScreen and
 Gatekeeper notes, Claude Code, the API keys and `merlit self-update`.
 
 ### Build from source
@@ -67,7 +68,9 @@ npm. On Windows, from the repository root:
 ```
 
 It builds the Dashboard front end, then installs the `merlit` command, the Dashboard included, with
-`cargo install --path crates/merlit --locked --force` (into `~/.cargo/bin`, which must be on `PATH`).
+`cargo install --path crates/merlit --locked --force` (into `~/.cargo/bin`, which must be on `PATH`), then
+runs `merlit setup`, which asks for the library folder (`-Data <path>` gives it without a question,
+`-SkipSetup` leaves it out).
 
 <details>
 <summary>On another system, run the same steps by hand</summary>
@@ -97,7 +100,8 @@ Windows), so every command finds the folder afterwards. To use another folder fo
 `merlit data update` rewrites the template files of an existing Data root after you update Merlit.
 
 To update after `git pull`, run `./dashboard/update.ps1` (or `-Pull` to pull too): it rebuilds, reinstalls
-`merlit` and runs `merlit data update`. Close a running Dashboard or `merlit mcp` first, or pass `-StopRunning`.
+`merlit`, asks for the library folder (`-Data <path>` skips the question and saves that folder, `-SkipData` skips it
+and the refresh) and runs `merlit data update` on it. Close a running Dashboard or `merlit mcp` first, or pass `-StopRunning`.
 
 > [!TIP]
 > Start your coding agent in the Data root to ingest papers, answer questions or review a draft: the

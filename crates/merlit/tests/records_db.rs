@@ -243,6 +243,7 @@ fn the_order_of_records_in_the_yaml_does_not_matter() {
 }
 
 // test_two_builds_give_the_same_bytes
+// scenario: generated-files/Same base gives the same bytes
 #[test]
 fn two_builds_give_the_same_bytes() {
     let root = root("twice");
@@ -274,6 +275,7 @@ fn two_runs_of_the_command_give_identical_files() {
 }
 
 // test_a_base_without_records_gives_an_empty_database
+// scenario: generated-files/Base without records gives an empty database
 #[test]
 fn a_base_without_records_gives_an_empty_database() {
     let root = root("empty");
@@ -284,6 +286,7 @@ fn a_base_without_records_gives_an_empty_database() {
 }
 
 // test_invalid_records_write_nothing (exit 1, the error with its line)
+// scenario: generated-files/Invalid records write nothing
 #[test]
 fn invalid_records_write_nothing() {
     let root = root("invalid");
@@ -297,6 +300,7 @@ fn invalid_records_write_nothing() {
 }
 
 // test_main_runs_the_db_command
+// scenario: generated-files/Both files are written
 #[test]
 fn the_command_writes_both_files() {
     let root = root("main");
@@ -487,6 +491,7 @@ fn authors_toml_adds_columns_and_overrides_the_full_name() {
 }
 
 // test_a_malformed_authors_toml_writes_nothing
+// scenario: generated-files/Malformed author list writes nothing
 #[test]
 fn a_malformed_authors_toml_writes_nothing() {
     let root = root("authors-bad");

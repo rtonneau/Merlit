@@ -537,6 +537,7 @@ mod tests {
         panic!("boom");
     }
 
+    // scenario: dashboard/Failed save puts the card back
     #[test]
     fn a_panicking_db_step_is_an_error_and_puts_the_files_back() {
         let root = std::env::temp_dir().join(format!("merlit-cardmeta-panic-{}", std::process::id()));
@@ -555,6 +556,7 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
     }
 
+    // scenario: dashboard/Save changes only the edited fields
     #[test]
     fn rewrite_touches_only_changed_lines() {
         let out = rewrite(CARD, &[("tags".into(), Value::List(vec!["pfas".into(), "kinetics".into()]))]).unwrap();
@@ -563,6 +565,7 @@ mod tests {
         assert!(out.contains("journal: \"ES&T\"   # 54(7), 3752–3766\n"));
     }
 
+    // scenario: dashboard/Save changes only the edited fields
     #[test]
     fn rewrite_adds_and_removes_fields_and_keeps_crlf() {
         let crlf = CARD.replace('\n', "\r\n");
@@ -596,6 +599,7 @@ mod tests {
         }
     }
 
+    // scenario: dashboard/Bad values are refused by field
     #[test]
     fn checks_like_check_py() {
         let tags = vec!["pfas".to_string(), "review".to_string()];
@@ -608,6 +612,7 @@ mod tests {
         assert!(check_field("volume", &t(""), &tags).is_none());
     }
 
+    // scenario: dashboard/Key that no longer fits is warned about
     #[test]
     fn key_warning_on_year_or_author_drift() {
         let fm = |a: &str, y: &str| frontmatter::parse(&format!("---\nauthors: [{a}]\nyear: {y}\n---\n")).0;
