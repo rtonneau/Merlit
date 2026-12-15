@@ -126,7 +126,8 @@ cd dashboard/web && npm install && npm run build && npm test && npm run typechec
 | Crate | Role |
 |---|---|
 | `crates/core` | Pure library: parsers, rules and the check. No disk, network or async code. |
-| `crates/cli` | The `merlit` binary and the file-system and network modules. |
+| `crates/cli` | The commands of `merlit`, and the file-system and network modules. |
+| `crates/merlit` | The `merlit` binary: the command line, the installers and `self-update`. |
 | `crates/semantic` | Semantic search: embeddings, reranker, BM25, the Vector cache. |
 | `dashboard/` | The axum server and its Svelte + Vite front end. |
 
