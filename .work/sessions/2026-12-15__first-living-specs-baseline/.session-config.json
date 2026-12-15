@@ -114,6 +114,30 @@
         "ticket": "02-specs-records-and-checks",
         "commit": "a0918c9"
       }
+    },
+    {
+      "at": "2026-12-15T14:15:08.650Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/03-specs-workflows-and-search.md",
+        "03-implement/03-specs-workflows-and-search/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "03-specs-workflows-and-search"
+      }
+    },
+    {
+      "at": "2026-12-15T14:30:32.244Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/03-specs-workflows-and-search/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "03-specs-workflows-and-search",
+        "commit": "7605e2c"
+      }
     }
   ],
   "start_commit": "56ebd89bf434a9eac120169d51c25b92ad2b107a",
