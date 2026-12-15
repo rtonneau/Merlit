@@ -30,4 +30,4 @@ muda = { version = "0.21", default-features = false }
 # A second start lets the open window take the foreground (AllowSetForegroundWindow), with the
 # question it shows (GetLastActivePopup).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }

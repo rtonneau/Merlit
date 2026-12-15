@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::mpsc;
 
 use crate::close;
-use crate::geometry::{self, Placement, Rect, Saved, Screen};
+use crate::geometry::{self, Kept, Placement, Rect, Saved, Screen, Seen, Zoom};
 use crate::links::{self, Decision};
 use crate::menu::{self, Handler, PageState};
 use crate::start::fail;
@@ -17,8 +17,10 @@ use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder};
 use tao::platform::run_return::EventLoopExtRunReturn;
-use tao::window::{Icon, WindowBuilder};
+use tao::window::{Fullscreen, Icon, WindowBuilder};
 use wry::{NewWindowResponse, WebContext, WebViewBuilder};
+#[cfg(windows)]
+use wry::WebViewBuilderExtWindows;
 
 /// The `ICON` resource of `merlit.exe` (crates/merlit/build.rs).
 #[cfg(windows)]
@@ -55,7 +57,14 @@ pub enum Message {
 }
 
 pub fn event_loop() -> EventLoop<Message> {
-    EventLoopBuilder::with_user_event().build()
+    let mut builder = EventLoopBuilder::with_user_event();
+    // the shortcuts the window itself gets: WebView2 has the other keys (menu.rs)
+    #[cfg(windows)]
+    {
+        use tao::platform::windows::EventLoopBuilderExtWindows;
+        builder.with_msg_hook(menu::msg_hook);
+    }
+    builder.build()
 }
 
 /// The screens, the primary one first, as physical rectangles of the virtual desktop.
@@ -79,7 +88,10 @@ pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime:
     // The webview keeps its data (cookies, cache) in the state folder, not beside the executable.
     let web_data = state_path(root, "webview");
     let geometry_file = state_path(root, "window.json");
-    let placement = geometry::place(geometry::load(&geometry_file), &screens(&event_loop));
+    let saved = geometry::load(&geometry_file);
+    let placement = geometry::place(saved, &screens(&event_loop));
+    // the zoom of the last run: the View menu changes it, the close saves it
+    let mut zoom = saved.and_then(|s| s.zoom).unwrap_or(1.0);
     let mut builder = WindowBuilder::new().with_title("Merlit").with_window_icon(window_icon());
     builder = match placement {
         Some(Placement { rect, maximized }) => builder
@@ -97,8 +109,10 @@ pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime:
     let answers = asked.clone();
     let proxy = event_loop.create_proxy();
     let state_to = proxy.clone();
-    let webview = WebViewBuilder::new_with_web_context(&mut context)
+    let builder = WebViewBuilder::new_with_web_context(&mut context)
         .with_url(&url)
+        // the page gets the shortcut table (menu.rs): no second copy of it in the page
+        .with_initialization_script(menu::shortcuts_script())
         // A link to another site, and a new window (`target="_blank"`), open in the browser: the
         // window shows the Dashboard only. Not `with_drag_drop_handler`: it would stop the HTML
         // drop of Add papers.
@@ -123,14 +137,23 @@ pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime:
                 }
             } else if let Some(state) = menu::page_state(&from, &own, message.body()) {
                 let _ = state_to.send_event(Message::State(state));
+            } else if let Some(id) = menu::page_command(&from, &own, message.body()) {
+                // a shortcut the page saw: it runs as the menu item does
+                let _ = state_to.send_event(Message::Command(id.into()));
             }
-        })
+        });
+    // F5, Ctrl+F, Ctrl+plus and the other keys of the browser would also run its own command
+    #[cfg(windows)]
+    let builder = builder.with_browser_accelerator_keys(false);
+    let webview = builder
         .build(&window)
         .map_err(|e| fail(format!("the system webview cannot start: {e}; run `merlit dashboard` and open {url} in a browser")))?;
-    // The place to save: the last one while the window was neither maximised nor minimised (a
-    // minimised window sits at a far-off position), and whether it was maximised.
-    let mut normal = placement.map(|p| p.rect);
-    let mut maximized = placement.is_some_and(|p| p.maximized);
+    if (zoom - 1.0).abs() > f64::EPSILON {
+        let _ = webview.zoom(zoom);
+    }
+    // The place to save: the last one while the window was neither maximised, minimised nor full
+    // screen, and whether it was maximised.
+    let mut kept = Kept { rect: placement.map(|p| p.rect), maximized: placement.is_some_and(|p| p.maximized) };
     // Moved and Resized only mark the place as changed. It is read once the loop has handled the
     // whole batch: on Windows a maximising window sends Moved (to the maximised rectangle) before
     // Resized sets its maximised flag, so reading at Moved would save the maximised rectangle.
@@ -145,15 +168,11 @@ pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime:
             Event::WindowEvent { event: WindowEvent::Moved(_) | WindowEvent::Resized(_), .. } => changed = true,
             Event::MainEventsCleared if changed => {
                 changed = false;
-                if !window.is_minimized() {
-                    maximized = window.is_maximized();
-                    if !maximized && window.fullscreen().is_none() {
-                        if let Ok(pos) = window.outer_position() {
-                            let size = window.inner_size();
-                            normal = Some(Rect { x: pos.x, y: pos.y, w: size.width, h: size.height });
-                        }
-                    }
-                }
+                let rect = window.outer_position().ok().map(|pos| {
+                    let size = window.inner_size();
+                    Rect { x: pos.x, y: pos.y, w: size.width, h: size.height }
+                });
+                kept.see(Seen { minimized: window.is_minimized(), fullscreen: window.fullscreen().is_some(), maximized: window.is_maximized(), rect });
             }
             Event::UserEvent(Message::State(state)) => bar.show(state),
             // A command while a close is asked is dropped.
@@ -165,10 +184,25 @@ pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime:
                     Some(Handler::Page) => {
                         let _ = webview.evaluate_script(&format!("window.merlitCommand?.({id:?})"));
                     }
-                    Some(Handler::Window) if id == menu::EXIT => {
-                        let _ = proxy.send_event(Message::Quit);
-                    }
-                    Some(Handler::Window) => menu::open_folder(root),
+                    Some(Handler::Window) => match id.as_str() {
+                        menu::EXIT => {
+                            let _ = proxy.send_event(Message::Quit);
+                        }
+                        menu::SHOW_LIBRARY => menu::open_folder(root),
+                        menu::ZOOM_IN | menu::ZOOM_OUT | menu::ZOOM_RESET => {
+                            zoom = geometry::zoomed(
+                                zoom,
+                                match id.as_str() {
+                                    menu::ZOOM_IN => Zoom::In,
+                                    menu::ZOOM_OUT => Zoom::Out,
+                                    _ => Zoom::Reset,
+                                },
+                            );
+                            let _ = webview.zoom(zoom);
+                        }
+                        menu::FULL_SCREEN => window.set_fullscreen(window.fullscreen().is_none().then_some(Fullscreen::Borderless(None))),
+                        _ => {}
+                    },
                     None => {}
                 }
             }
@@ -195,8 +229,8 @@ pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime:
             }
             Event::UserEvent(Message::Answered(false)) => closing = false,
             Event::UserEvent(Message::Checked(None) | Message::Answered(true)) => {
-                if let Some(rect) = normal {
-                    geometry::save(&geometry_file, &Saved { rect, maximized });
+                if let Some(rect) = kept.rect {
+                    geometry::save(&geometry_file, &Saved { rect, maximized: kept.maximized, zoom: Some(zoom) });
                 }
                 *flow = ControlFlow::Exit;
             }

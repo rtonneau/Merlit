@@ -13,7 +13,7 @@
   import { applyTheme, watchTheme } from './theme.js';
   import { oneUse } from './oneUse.js';
   import { errorText } from './shared/errors.js';
-  import { answerClose, receiveCommands, sendState } from './appWindow.js';
+  import { answerClose, forwardShortcuts, receiveCommands, sendState } from './appWindow.js';
   import { createMenuCommands, saveTheme } from './menuCommands.js';
   import { ConfirmDialog, LinkBadge, type FilterRequest, type LibraryFilter, type OpenRequest } from './shared/index.js';
   import type { ConfirmRequest } from './confirm/index.js';
@@ -113,6 +113,8 @@
     },
     toggleLink: () => (linkState.paused ? (link as Link).resume() : (link as Link).pause()),
   });
+  // The shortcuts the App window does not see (Windows): the page sends them on, once each.
+  $effect(() => forwardShortcuts());
   let menuFailure = $state(''); // why the last menu command failed
   $effect(() =>
     receiveCommands((id) => {
