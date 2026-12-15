@@ -83,6 +83,18 @@ _Avoid_: UI, front end, viewer
 The native window in which `merlit app` shows the Dashboard; one per user session, it runs the Dashboard server itself or connects to the one already running on the same Data root.
 _Avoid_: desktop app, client, GUI
 
+**Menu bar**:
+The system's own menu of the App window (File, Edit, View, Tools, Help); a browser tab has none and keeps the header's tabs instead.
+_Avoid_: toolbar, navigation
+
+**Status bar**:
+The thin row at the bottom of the App window with the Data root, the open Issues, the queued Tasks and the Dashboard link; it takes the place of the header there.
+_Avoid_: footer, header
+
+**Maintenance command**:
+One of the four commands the Dashboard's Maintenance view runs on the base: check the base, rebuild the generated files, update the Vector cache, update the template files. A run belongs to the Dashboard server and ends with it, unlike a Batch or an Ingest run.
+_Avoid_: job, task (a Task is something else), batch
+
 **Ruling**:
 The user's decision on an Issue: its status set to `decided` and a dated `## Decision` section appended to its body, carried out later by an agent.
 _Avoid_: answer, resolution
