@@ -6,6 +6,8 @@ use std::path::PathBuf;
 
 use merlit_dashboard::{Args, StartError};
 
+mod geometry;
+mod links;
 #[cfg(any(windows, target_os = "macos"))]
 mod window;
 

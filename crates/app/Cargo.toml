@@ -10,6 +10,8 @@ publish = false
 [dependencies]
 merlit-dashboard = { path = "../../dashboard" }
 merlit-cli = { path = "../cli" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread"] }
 
 # The window and the system webview (WebView2, WKWebView). Windows and macOS only: with no

@@ -2792,6 +2792,8 @@ version = "0.5.0-rc.1"
 dependencies = [
  "merlit-cli",
  "merlit-dashboard",
+ "serde",
+ "serde_json",
  "tao",
  "tokio",
  "wry",
