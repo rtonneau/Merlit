@@ -45,6 +45,9 @@ pub enum Message {
     Checked(Option<String>),
     /// The user answered that question: true to close.
     Answered(bool),
+    /// Cmd+Q or Quit of the macOS menu: it takes the way of the close button.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Quit,
 }
 
 pub fn event_loop() -> EventLoop<Message> {
@@ -125,6 +128,9 @@ pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime:
     // From the close button until the window closes or the user cancels: another click changes nothing.
     let mut closing = false;
     let proxy = event_loop.create_proxy();
+    // Kept until the loop ends: a dropped menu is gone from the menu bar.
+    #[cfg(target_os = "macos")]
+    let _menu = menu::install(proxy.clone()).map_err(|e| fail(format!("cannot make the menu: {e}")))?;
     event_loop.run_return(|event, _, flow| {
         *flow = ControlFlow::Wait;
         match event {
@@ -147,7 +153,7 @@ pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime:
                 #[cfg(windows)]
                 focus_question(&window);
             }
-            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } if !closing => {
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } | Event::UserEvent(Message::Quit) if !closing => {
                 closing = true;
                 let (to, page) = mpsc::channel();
                 *asked.borrow_mut() = Some(to);
@@ -182,4 +188,49 @@ fn focus_question(window: &tao::window::Window) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetLastActivePopup, SetForegroundWindow};
     // SAFETY: plain calls on this thread's own window; without a question it is the window itself.
     unsafe { SetForegroundWindow(GetLastActivePopup(window.hwnd() as _)) };
+}
+
+/// The standard macOS menu. A WKWebView has no Cmd+C, V, X, A or Z without one, and Cmd+Q does
+/// nothing. Quit is not the system's: it asks the loop to close, as the close button does, so the
+/// question about running work and unsaved input is not skipped.
+#[cfg(target_os = "macos")]
+mod menu {
+    use std::sync::Mutex;
+
+    use muda::accelerator::{Accelerator, Code, Modifiers};
+    use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
+    use tao::event_loop::EventLoopProxy;
+
+    use super::Message;
+
+    pub fn install(proxy: EventLoopProxy<Message>) -> muda::Result<Menu> {
+        let quit = MenuItem::new("Quit Merlit", true, Some(Accelerator::new(Modifiers::META, Code::KeyQ)));
+        let quit_id = quit.id().clone();
+        let app = Submenu::with_items("Merlit", true, &[&quit])?;
+        let edit = Submenu::with_items(
+            "Edit",
+            true,
+            &[
+                &PredefinedMenuItem::undo(None),
+                &PredefinedMenuItem::redo(None),
+                &PredefinedMenuItem::separator(),
+                &PredefinedMenuItem::cut(None),
+                &PredefinedMenuItem::copy(None),
+                &PredefinedMenuItem::paste(None),
+                &PredefinedMenuItem::select_all(None),
+            ],
+        )?;
+        let menu = Menu::with_items(&[&app, &edit])?;
+        // the handler must be Sync, whatever the proxy is
+        let proxy = Mutex::new(proxy);
+        MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+            if event.id == quit_id {
+                if let Ok(proxy) = proxy.lock() {
+                    let _ = proxy.send_event(Message::Quit);
+                }
+            }
+        }));
+        menu.init_for_nsapp();
+        Ok(menu)
+    }
 }

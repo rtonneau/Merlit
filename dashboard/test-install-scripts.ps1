@@ -81,6 +81,8 @@ try {
     $env:PATH = $script:origPath
     $env:MERLIT_CONFIG_DIR = Join-Path $tmp 'config'
     $env:MERLIT_STATE_DIR = Join-Path $tmp 'state'
+    # the stubs never run setup, but a real merlit that got through must not touch the Start menu
+    $env:MERLIT_ICON_DIR = Join-Path $tmp 'icons'
     $env:CARGO_HOME = Join-Path $tmp 'cargo-home'
     Write-Host "stubs checked: npm, cargo, merlit resolve to $full"
 

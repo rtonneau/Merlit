@@ -13,6 +13,7 @@
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
+use crate::app_icon;
 use crate::data::{self, FORMAT, MARKER};
 use crate::dataroot;
 
@@ -107,9 +108,32 @@ fn not_usable(path: &Path) -> String {
     )
 }
 
-/// `merlit setup`: with `given` (`--data`) set that folder, else ask until a folder is set or the
-/// user cancels (which is not an error).
+/// `merlit setup`: choose the library folder ([`choose`]), then make the app icon of this copy. The icon
+/// is also made when the user cancels, and its failure is a warning only: the exit status and the
+/// folder are those of the choice.
 pub fn run(given: Option<&Path>, ask: &mut dyn Ask, out: &mut dyn Write) -> Result<(), String> {
+    choose(given, ask, out)?;
+    match app_icon::create() {
+        Ok(Some(icon)) => {
+            let _ = writeln!(out, "Merlit icon: {}", icon.display());
+        }
+        Ok(None) => {}
+        Err(e) => {
+            let text = format!("warning: no Merlit icon was made ({e}); the rest of the setup is not affected");
+            // `--data` never asks: a window there would hold a silent install
+            if given.is_some() {
+                let _ = writeln!(out, "{text}");
+            } else {
+                ask.tell(&text, out);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// With `given` (`--data`) set that folder, else ask until a folder is set or the
+/// user cancels (which is not an error).
+fn choose(given: Option<&Path>, ask: &mut dyn Ask, out: &mut dyn Write) -> Result<(), String> {
     let warning = std::env::var_os(dataroot::DATA_ENV).filter(|v| !v.is_empty()).map(|v| {
         format!(
             "warning: {} is set ({}) and overrides the folder saved here: unset it for the saved folder to be used",

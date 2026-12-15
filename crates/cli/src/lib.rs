@@ -8,6 +8,7 @@
 //! asked in one place. The core (`merlit-core`) stays pure and never comes here.
 
 pub mod apikeys;
+pub mod app_icon;
 pub mod authors;
 pub mod build;
 pub mod check;
