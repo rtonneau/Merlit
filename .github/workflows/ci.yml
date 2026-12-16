@@ -1,6 +1,6 @@
 # The fast check of every pull request and of each push to main: one Windows job, the web
-# front end then every Rust test. Not a required check (no branch protection). The macOS run is
-# full.yml, nightly.
+# front end, the install script tests, then every Rust test. Not a required check (no branch
+# protection). The macOS run is full.yml, nightly.
 name: CI
 
 on:
@@ -37,6 +37,10 @@ jobs:
         working-directory: dashboard/web
         shell: bash
         run: npm ci && npm run build && npm test
+      # install.ps1 and update.ps1 against stub programs: nothing is built or installed.
+      - name: Install script tests
+        shell: pwsh
+        run: pwsh -NoProfile -File dashboard/test-install-scripts.ps1
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Rust tests
