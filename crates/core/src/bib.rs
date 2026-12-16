@@ -45,6 +45,21 @@ fn is_word(c: char) -> bool {
 /// build.py `parse_bib`: `{key: entry}` of a BibTeX text (a later entry with the same key
 /// replaces an earlier one).
 pub fn parse(text: &str) -> HashMap<String, Entry> {
+    scan(text).entries.into_iter().map(|(_, key, entry)| (key, entry)).collect()
+}
+
+/// What [`scan`] read: every entry in file order, and what it could not read.
+#[derive(Debug, Default, PartialEq)]
+pub struct Scan {
+    /// `(line, key, entry)` of each entry, a repeated key included.
+    pub entries: Vec<(usize, String, Entry)>,
+    /// `(line, what)` of each `@` that opens no entry, each stray text inside an entry and each entry
+    /// that is not closed: what [`parse`] drops.
+    pub unreadable: Vec<(usize, String)>,
+}
+
+/// [`parse`] with line numbers, every entry and what it drops.
+pub fn scan(text: &str) -> Scan {
     let s: Vec<char> = text.chars().collect();
     let n = s.len();
     let skip_ws = |mut i: usize| {
@@ -53,7 +68,8 @@ pub fn parse(text: &str) -> HashMap<String, Entry> {
         }
         i
     };
-    let mut entries = HashMap::new();
+    let line = |at: usize| 1 + s[..at].iter().filter(|&&c| c == '\n').count();
+    let mut out = Scan::default();
     let mut pos = 0;
     while let Some(off) = s[pos.min(n)..].iter().position(|&c| c == '@') {
         let at = pos + off;
@@ -81,17 +97,22 @@ pub fn parse(text: &str) -> HashMap<String, Entry> {
             matched = i > k0 && s.get(i) == Some(&',');
         }
         if !matched || key.is_empty() {
+            out.unreadable.push((line(at), "an '@' that opens no entry".to_string()));
             pos = at + 1;
             continue;
         }
         i += 1;
         let mut fields = Vec::new();
+        let mut stray = false;
         loop {
             i = skip_ws(i);
             while i < n && s[i] == ',' {
                 i = skip_ws(i + 1);
             }
             if i >= n || s[i] == '}' {
+                if i >= n {
+                    out.unreadable.push((line(at), format!("entry '{key}' is not closed")));
+                }
                 i += 1;
                 break;
             }
@@ -102,9 +123,14 @@ pub fn parse(text: &str) -> HashMap<String, Entry> {
             }
             let eq = skip_ws(j);
             if j == i || s.get(eq) != Some(&'=') {
+                if !stray {
+                    out.unreadable.push((line(i), format!("text that is no field, in entry '{key}'")));
+                    stray = true;
+                }
                 i += 1;
                 continue;
             }
+            stray = false;
             let name = s[i..j].iter().collect::<String>().to_lowercase();
             i = skip_ws(eq + 1);
             let raw: String;
@@ -129,10 +155,10 @@ pub fn parse(text: &str) -> HashMap<String, Entry> {
             }
             fields.push((name, collapse_space(&raw)));
         }
-        entries.insert(key, (etype, fields));
+        out.entries.push((line(at), key, (etype, fields)));
         pos = i;
     }
-    entries
+    out
 }
 
 /// build.py `_braced`: `s[i]` is `{`; (index after the matching `}`, the raw text with its braces).
