@@ -100,6 +100,30 @@
         "ticket": "01-collection-name-box",
         "commit": "e6a98a4"
       }
+    },
+    {
+      "at": "2026-12-16T11:47:39.016Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/02-add-papers-closes.md",
+        "03-implement/02-add-papers-closes/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "02-add-papers-closes"
+      }
+    },
+    {
+      "at": "2026-12-16T11:53:55.739Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/02-add-papers-closes/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "02-add-papers-closes",
+        "commit": "326e6f8"
+      }
     }
   ],
   "start_commit": "fa7e1e568b899c26acc5f0a6905078de46e136e8",
