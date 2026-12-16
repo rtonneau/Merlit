@@ -513,6 +513,7 @@ mod tests {
     }
 
     // scenario: dashboard/Locked Data root is shown and refuses a start
+    // scenario: ingest-runs/Another desktop holding the Data root lock refuses it
     #[test]
     fn the_data_root_lock_refuses_start_and_shows_in_the_status() {
         let root = tmp("data-lock");

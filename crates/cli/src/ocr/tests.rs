@@ -157,6 +157,39 @@ fn names(dir: &Path) -> Vec<String> {
     v
 }
 
+// scenario: paper-conversion/Oversized or non-PDF file is refused
+#[test]
+fn an_unusable_file_is_refused_before_any_upload() {
+    let tmp = base("unusable");
+    // in a converted paper's folder, where a supplement (--si) is accepted too
+    let dir = tmp.path().join("papers").join(FOLDER);
+    std::fs::write(dir.join(format!("{FOLDER}.lite.md")), "<!-- PDF page 1 -->\n").unwrap();
+    std::fs::write(dir.join("empty.pdf"), b"").unwrap();
+    std::fs::write(dir.join("text.pdf"), b"plain text").unwrap();
+    // a PDF header, then one byte over the limit (the file is sparse where the disk allows it)
+    std::fs::write(dir.join("big.pdf"), b"%PDF-1.7 fake").unwrap();
+    std::fs::OpenOptions::new().write(true).open(dir.join("big.pdf")).unwrap().set_len(PDF_MAX_BYTES + 1).unwrap();
+    let before = names(&dir);
+    for (file, why) in [("empty.pdf", "The PDF is empty"), ("text.pdf", "Not a PDF"), ("big.pdf", "Mistral accepts at most")] {
+        for si in [false, true] {
+            let calls = Rc::new(RefCell::new(Calls::default()));
+            let mut fake = Fake { markdowns: new_paper(), calls: calls.clone(), total: Ok(5), biblio: FakeBiblio::default() };
+            let pdf = dir.join(file).to_string_lossy().into_owned();
+            let mut argv = vec![pdf.as_str(), "--no-resolve", "--no-color"];
+            if si {
+                argv.push("--si");
+            }
+            let (mut o, mut e) = (Vec::new(), Vec::new());
+            let code = run(&args(&argv), &mut fake, &mut o, &mut e);
+            let text = String::from_utf8_lossy(&o).into_owned() + &String::from_utf8_lossy(&e);
+            assert_ne!(code, 0, "{file} si={si}: {text}");
+            assert!(text.contains(why), "{file} si={si}: {text}");
+            assert_eq!((calls.borrow().uploads, calls.borrow().requests.len()), (0, 0), "{file} si={si}");
+            assert_eq!(names(&dir), before);
+        }
+    }
+}
+
 // test_dedup.py: test_guard_stops_after_three_pages
 // scenario: paper-conversion/Duplicate stops after three pages
 #[test]

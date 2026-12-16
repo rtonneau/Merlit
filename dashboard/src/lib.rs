@@ -2341,6 +2341,41 @@ tags: [flash]
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// Most rebuilds at work at once, and how many ran, for `slow_build`.
+    static BUILDS: std::sync::Mutex<(usize, usize, usize)> = std::sync::Mutex::new((0, 0, 0)); // (active, most, total)
+
+    /// A `merlit build` step that takes a while, so that two saves overlap unless one waits.
+    fn slow_build(_: &Path, _: &[String], _: &mut dyn std::io::Write) -> u8 {
+        {
+            let mut b = BUILDS.lock().unwrap();
+            *b = (b.0 + 1, b.1.max(b.0 + 1), b.2 + 1);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        BUILDS.lock().unwrap().0 -= 1;
+        0
+    }
+
+    // scenario: dashboard/Saves are applied one after the other
+    #[tokio::test]
+    async fn two_saves_at_the_same_time_are_both_kept() {
+        let root = meta_fixture("meta-two-saves");
+        cardmeta::stub_build(&root, slow_build);
+        let app = app(root.clone());
+        let ((one, a, _), (two, b, _)) = tokio::join!(
+            call(app.clone(), put_meta(json!({ "journal": "J. One" }))),
+            call(app.clone(), put_meta(json!({ "tags": ["flash"] }))),
+        );
+        assert_eq!(one, StatusCode::OK, "{}", String::from_utf8_lossy(&a));
+        assert_eq!(two, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
+        let card = std::fs::read_to_string(root.join("papers/2099_Testauthor_synthetic_paper/card.md")).unwrap();
+        assert!(card.contains("journal: \"J. One\"\n") && card.contains("tags: [flash]\n"), "{card}");
+        // the second save waited for the rebuild of the first
+        let (_, most, total) = *BUILDS.lock().unwrap();
+        assert!(total >= 2, "{total}");
+        assert_eq!(most, 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// The meta fixture plus a second card (a comment on its tags line, CRLF line ends) and a third.
     fn tags_fixture(name: &str) -> PathBuf {
         let root = meta_fixture(name);
@@ -3571,6 +3606,42 @@ flash = \"only\"
         assert!(msg.contains("still running"), "{msg}");
         assert!(std::fs::read_to_string(root.join("tasks/c.md")).unwrap().contains("status: done"));
         assert_eq!(get_json(app.clone(), "/api/tasks").await["selection"], json!(["c"]));
+        wait_for_log(&root, "stub finished");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // scenario: dashboard/Live Ingest run refuses a Batch
+    #[tokio::test]
+    async fn start_is_refused_while_an_ingest_run_is_live() {
+        let root = task_repo("api-tasks-ingest-live");
+        std::fs::create_dir_all(root.join("papers")).unwrap();
+        std::fs::write(root.join("papers/a.pdf"), "%PDF-1.7 x").unwrap();
+        let app = app_with_link(
+            root.clone(),
+            stub_launcher("api-tasks-ingest-live-batch"),
+            stub_launcher("api-tasks-ingest-live-ingest"),
+            tasks::Launcher::default_generator(),
+            Arc::new(link::Link::new()),
+        );
+        call(app.clone(), put_selection(&["a"])).await;
+        let (st, body, _) = call(app.clone(), post_json("/api/ingest/start", json!({ "pdfs": ["papers/a.pdf"] }))).await;
+        assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        // the ingest stub sleeps 4 s: the Batch is refused, its task and the Selection are kept
+        let (st, body, _) = call(app.clone(), start_req(json!({}))).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        let msg = String::from_utf8_lossy(&body).to_string();
+        assert!(msg.contains(BATCH_INGEST_LIVE), "{msg}");
+        assert!(std::fs::read_to_string(root.join("tasks/a.md")).unwrap().contains("status: failed"));
+        assert_eq!(get_json(app.clone(), "/api/tasks").await["selection"], json!(["a"]));
+        // once the run ends, the same Start works
+        for _ in 0..600 {
+            if get_json(app.clone(), "/api/ingest/status").await["live"] != json!(true) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let (st, body, _) = call(app.clone(), start_req(json!({}))).await;
+        assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
         wait_for_log(&root, "stub finished");
         let _ = std::fs::remove_dir_all(&root);
     }
