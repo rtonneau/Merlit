@@ -121,6 +121,30 @@
         "ticket": "02-collections-core",
         "commit": "f3dd978"
       }
+    },
+    {
+      "at": "2026-12-16T08:37:33.500Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/03-collections-server.md",
+        "03-implement/03-collections-server/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "03-collections-server"
+      }
+    },
+    {
+      "at": "2026-12-16T08:46:10.964Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/03-collections-server/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "03-collections-server",
+        "commit": "3cc140b"
+      }
     }
   ],
   "start_commit": "2f4d83e65c9c545c00cc25b5cc92759932a4c1cd",
