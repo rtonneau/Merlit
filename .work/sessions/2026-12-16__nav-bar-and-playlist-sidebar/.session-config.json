@@ -169,6 +169,30 @@
         "ticket": "04-renames-reach-filters",
         "commit": "2580b93"
       }
+    },
+    {
+      "at": "2026-12-16T08:50:55.386Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/05-side-bar.md",
+        "03-implement/05-side-bar/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "05-side-bar"
+      }
+    },
+    {
+      "at": "2026-12-16T09:02:41.093Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/05-side-bar/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "05-side-bar",
+        "commit": "4563e56"
+      }
     }
   ],
   "start_commit": "2f4d83e65c9c545c00cc25b5cc92759932a4c1cd",
