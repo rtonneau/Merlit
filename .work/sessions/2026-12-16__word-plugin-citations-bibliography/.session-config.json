@@ -74,6 +74,40 @@
         "steps": "ship → finish",
         "shipMode": "delegate"
       }
+    },
+    {
+      "at": "2026-12-16T13:54:40.514Z",
+      "event": "auto_started",
+      "phase": "ship",
+      "detail": {
+        "target": "finish",
+        "steps": "ship → finish",
+        "shipMode": "delegate"
+      }
+    },
+    {
+      "at": "2026-12-16T13:54:41.095Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/01-references-core.md",
+        "03-implement/01-references-core/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "01-references-core"
+      }
+    },
+    {
+      "at": "2026-12-16T14:01:55.905Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/01-references-core/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "01-references-core",
+        "commit": "d0e58e0"
+      }
     }
   ],
   "start_commit": "3fb5c5e83c2522756b8d09450bcf1c45bbf329c7",
@@ -83,5 +117,6 @@
     "base_branch": "main",
     "branch_created_at": "2026-12-16T13:44:39.595Z",
     "pr_url": null
-  }
+  },
+  "ship_mode": "delegate"
 }
