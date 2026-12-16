@@ -300,6 +300,30 @@
         "ticket": "09-word-insert",
         "commit": "f4b6e3c"
       }
+    },
+    {
+      "at": "2026-12-16T18:07:15.676Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/10-word-update.md",
+        "03-implement/10-word-update/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "10-word-update"
+      }
+    },
+    {
+      "at": "2026-12-16T19:37:49.928Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/10-word-update/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "10-word-update",
+        "commit": "e04eb76"
+      }
     }
   ],
   "start_commit": "3fb5c5e83c2522756b8d09450bcf1c45bbf329c7",
