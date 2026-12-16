@@ -196,7 +196,7 @@ The connection that lets an agent, through the Dashboard's MCP tools, see and mo
 _Avoid_: remote control, MCP control, agent mode
 
 **Confirm request**:
-An action an agent asks for over the Dashboard link that runs only when the user clicks to confirm it in the tab: starting an Ingest run or a Batch, a Ruling, Mark done, a tag rename or removal, and an author rename or merge.
+An action an agent asks for over the Dashboard link that runs only when the user clicks to confirm it in the tab: starting an Ingest run or a Batch, a Ruling, Mark done, a tag rename or removal, an author rename or merge, and the deletion of a Collection.
 _Avoid_: approval, permission prompt
 
 **Core crate**:

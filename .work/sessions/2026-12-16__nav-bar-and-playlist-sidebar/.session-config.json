@@ -313,10 +313,34 @@
         "ticket": "10-agent-collections",
         "commit": "dafbf03"
       }
+    },
+    {
+      "at": "2026-12-16T10:22:45.281Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/11-agent-deletes-collection.md",
+        "03-implement/11-agent-deletes-collection/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "11-agent-deletes-collection"
+      }
+    },
+    {
+      "at": "2026-12-16T10:35:56.748Z",
+      "event": "ticket_done",
+      "phase": "finish-pending",
+      "files": [
+        "03-implement/11-agent-deletes-collection/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "11-agent-deletes-collection",
+        "commit": "dda1124"
+      }
     }
   ],
   "start_commit": "2f4d83e65c9c545c00cc25b5cc92759932a4c1cd",
-  "current_phase": "ship",
+  "current_phase": "finish-pending",
   "git": {
     "branch": "feat/nav-bar-collections",
     "base_branch": "main",
