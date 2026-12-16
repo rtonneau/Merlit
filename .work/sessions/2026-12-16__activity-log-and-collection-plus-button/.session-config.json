@@ -148,6 +148,30 @@
         "ticket": "03-server-log",
         "commit": "6130b09"
       }
+    },
+    {
+      "at": "2026-12-16T12:27:06.319Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/04-log-view.md",
+        "03-implement/04-log-view/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "04-log-view"
+      }
+    },
+    {
+      "at": "2026-12-16T12:41:22.629Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/04-log-view/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "04-log-view",
+        "commit": "fba840f"
+      }
     }
   ],
   "start_commit": "fa7e1e568b899c26acc5f0a6905078de46e136e8",
