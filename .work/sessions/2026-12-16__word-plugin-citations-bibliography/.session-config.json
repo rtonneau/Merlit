@@ -180,6 +180,30 @@
         "ticket": "04-references-import",
         "commit": "0a77768"
       }
+    },
+    {
+      "at": "2026-12-16T14:51:43.056Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/05-citation-styles.md",
+        "03-implement/05-citation-styles/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "05-citation-styles"
+      }
+    },
+    {
+      "at": "2026-12-16T15:48:44.779Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/05-citation-styles/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "05-citation-styles",
+        "commit": "5bf2073"
+      }
     }
   ],
   "start_commit": "3fb5c5e83c2522756b8d09450bcf1c45bbf329c7",
