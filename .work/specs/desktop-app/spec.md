@@ -130,20 +130,6 @@ The App window SHALL have a native menu bar with the File, Edit, View, Tools and
 - WHEN the user chooses Report a bug
 - THEN the default browser opens a new GitHub issue form with the Merlit version and the operating system filled in, and nothing that names the user, the library or a paper
 
-### Requirement: A status bar replaces the header
-
-The App window SHALL show the Data root, the open Issues, the queued Tasks and the Dashboard link in a bar at the bottom, and SHALL NOT show the header of the browser version.
-
-#### Scenario: Counts stay visible
-
-- WHEN an Issue is open or a Task is queued
-- THEN the status bar shows the counts, marks an open error Issue in red, and a click opens that view
-
-#### Scenario: Browser keeps its header
-
-- WHEN the Dashboard is open in a browser
-- THEN it has its header with the tabs, and no status bar
-
 ### Requirement: The library can be changed from the window
 
 Open library folder SHALL restart Merlit on the folder the user chooses, after the questions of a close.
@@ -162,3 +148,17 @@ Open library folder SHALL restart Merlit on the folder the user chooses, after t
 
 - WHEN the Data root comes from `--data` or `MERLIT_DATA`, or the window shows a Dashboard that another process serves
 - THEN the change is refused with the reason and nothing is written
+
+### Requirement: The window has a nav bar and a status bar
+
+The App window SHALL show the nav bar of the Dashboard below the menu bar, and the Data root, the open Issues, the queued Tasks and the Dashboard link in a status bar at the bottom.
+
+#### Scenario: Status bar keeps the counts
+
+- WHEN an Issue is open or a Task is queued
+- THEN the status bar shows the counts, marks an open error Issue in red, and a click opens that view
+
+#### Scenario: Browser shows the counts in the nav bar
+
+- WHEN the Dashboard is open in a browser
+- THEN its nav bar also shows the Data root, the counts and the Dashboard link, and there is no status bar
