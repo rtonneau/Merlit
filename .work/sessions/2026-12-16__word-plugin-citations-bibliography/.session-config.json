@@ -420,10 +420,34 @@
         "ticket": "14-endnote-pane",
         "commit": "43a2a86"
       }
+    },
+    {
+      "at": "2026-12-16T22:49:47.040Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/15-docs-and-checks.md",
+        "03-implement/15-docs-and-checks/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "15-docs-and-checks"
+      }
+    },
+    {
+      "at": "2026-12-16T23:04:42.824Z",
+      "event": "ticket_done",
+      "phase": "finish-pending",
+      "files": [
+        "03-implement/15-docs-and-checks/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "15-docs-and-checks",
+        "commit": "67b48d5"
+      }
     }
   ],
   "start_commit": "3fb5c5e83c2522756b8d09450bcf1c45bbf329c7",
-  "current_phase": "ship",
+  "current_phase": "finish-pending",
   "git": {
     "branch": "feat/word-citations",
     "base_branch": "main",
