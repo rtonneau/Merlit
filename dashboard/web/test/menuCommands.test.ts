@@ -13,7 +13,7 @@ function setup(unsaved: string | null = null, answer = true) {
   views.register('library', {
     ready, refresh,
     state: () => ({ folder: null, filters: { tag: '', author: '', year: '', text: '' }, search: null }),
-    take() {}, setFilters() {}, search: () => Promise.reject(new Error('no')), openPaper() {},
+    editing: () => null, take() {}, setFilters() {}, search: () => Promise.reject(new Error('no')), openPaper() {},
     focusSearch: () => { log.push('focusSearch'); return Promise.resolve(); },
   });
   views.register('ingest', { refresh: () => { log.push('ingest.refresh'); return Promise.resolve(); } });

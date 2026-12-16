@@ -204,7 +204,7 @@ When the user asks about what is on their screen, to be shown something in the D
 for a Dashboard action, use the Dashboard's MCP tools (`merlit mcp`; server
 `merlit` in mcp-hub) and start with `link_status`; otherwise read the files as above.
 Writes over the link follow the same rules as editing files (Writing into the base, Records,
-Issues, Tags, Authors). Some apply at once, so make them only when the task calls for them; the
+Issues, Tags, Collections, Authors). Some apply at once, so make them only when the task calls for them; the
 server rebuilds the generated files. A `confirm_*` tool only asks: nothing
 runs until the user clicks in the tab, so read `confirm_outcome` before saying it was done.
 Never get around a refusal or a pause by calling the Dashboard's API or doing the action

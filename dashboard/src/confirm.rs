@@ -165,7 +165,7 @@ pub fn hidden(c: char) -> bool {
 }
 
 /// Why `text` cannot be shown as itself: a control character (but those `allowed`) or a hidden one.
-fn unseen(what: &str, text: &str, allowed: &[char]) -> Result<(), String> {
+pub(crate) fn unseen(what: &str, text: &str, allowed: &[char]) -> Result<(), String> {
     match text.chars().find(|c| (c.is_control() && !allowed.contains(c)) || hidden(*c)) {
         Some(c) => Err(format!(
             "\"{what}\" holds U+{:04X}, a control, format or invisible character the Dashboard does not show; leave it out",

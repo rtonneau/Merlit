@@ -200,9 +200,13 @@ pub fn shrink(value: &V, max_items: usize, max_str: usize, path: &str, notes: &m
 const LEVELS: [Option<(usize, usize)>; 5] =
     [None, Some((500, 20_000)), Some((100, 4_000)), Some((30, 1_000)), Some((10, 300))];
 
-/// `{"truncated": note, **v}` (a dict's own `truncated` keeps the first place), or
+/// `{"truncated": note, **v}` (after a dict's own `truncated`, which says what its page left out), or
 /// `{"truncated": note, "value": v}`.
-fn with_note(note: String, v: V) -> V {
+fn with_note(note: String, mut v: V) -> V {
+    let own = v.get("truncated").and_then(V::as_str).map(|own| format!("{own}. {note}"));
+    if let Some(both) = own {
+        v.set("truncated", V::Str(both));
+    }
     let mut out = V::Obj(vec![("truncated".into(), V::Str(note))]);
     match v {
         V::Obj(items) => {
@@ -393,6 +397,16 @@ mod tests {
         assert!(char_len(&big) <= 20_000 && big.contains("The answer was cut"));
         let hard = render(&V::Str("z".repeat(50)), 40);
         assert!(char_len(&hard) <= 40);
+    }
+
+    #[test]
+    fn a_page_whose_one_row_is_cut_says_both() {
+        let big = V::obj([("papers", V::Arr((0..9000).map(|i| V::Str(format!("paper {i}"))).collect()))]);
+        let page = paged(&[big, V::obj([("papers", V::Arr(vec![]))])], 0, 10, "collections", Vec::new());
+        let text = page.get("content").and_then(V::as_arr).unwrap()[0].get("text").and_then(V::as_str).unwrap().to_string();
+        assert!(char_len(&text) <= RESULT_MAX);
+        let note = V::parse(&text).unwrap().get("truncated").and_then(V::as_str).unwrap().to_string();
+        assert!(note.contains("only 1 of the 2 rows") && note.contains("collections[0].papers: 9000 items"), "{note}");
     }
 
     #[test]

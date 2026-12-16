@@ -124,6 +124,10 @@
   let editedSmart = $derived<CollectionView | undefined>(editing === null ? undefined : collections?.collections.find((c) => c.id === editing));
   let saving = $state(false);
   let smartFailure = $state('');
+  // A paper covers the form, which ends it: what was typed in it is gone.
+  $effect(() => {
+    if (open) saving = false;
+  });
   let controlValues = $derived({ tag, author, year, text: q });
   let filtersSet = $derived(savedFilters(controlValues));
 
@@ -282,17 +286,22 @@
   const controls: LibraryControls = {
     // The first load has ended (a failed one shows in the view).
     ready: () => firstLoad as Promise<void>,
-    unsaved: () => (editedSmart?.filters && !sameAsSaved(controlValues, editedSmart.filters) ? `the filters of the smart collection \u201c${editedSmart.name}\u201d are edited and not saved` : null),
+    unsaved: () =>
+      editedSmart?.filters && !sameAsSaved(controlValues, editedSmart.filters)
+        ? `the filters of the smart collection \u201c${editedSmart.name}\u201d are edited and not saved`
+        : saving && filtersSet
+          ? 'the form of a new smart collection is open and not saved'
+          : null,
     state: () => ({
       folder: open?.folder ?? null,
       filters: { tag, author, year, text: q },
       search: result ? { text: result.query, total: result.total, shown: result.hits.length } : null,
     }),
+    editing: () => (editedSmart ? `the user is editing the saved filters of the smart collection \u201c${editedSmart.name}\u201d in the filter controls; the user must save or cancel that first` : null),
     take: takePapers,
     // Closes an open paper and sets the filters given.
     setFilters(f) {
       open = null;
-      if (editing !== null) stopEditing(); // nothing edited is lost: the screen command refuses unsaved input
       tag = f.tag ?? tag;
       author = f.author ?? author;
       year = f.year ?? year;
@@ -300,7 +309,6 @@
     },
     async search(text) {
       open = null;
-      if (editing !== null) stopEditing();
       q = text;
       const found = await fullText();
       if (!found) throw new Error('another search replaced this one before it ended');

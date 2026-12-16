@@ -270,7 +270,9 @@ written over: fix it by hand (`merlit check` names the same reasons).
   one that is there already changes nothing; a paper shown through a Collection inside is removed in that one, which the
   refusal names.
 - Each edit answers `{id}`. 404 for an unknown Collection or paper, 422 with the reason for a refused edit.
-- All of them are closed to agents.
+- An agent may read them, create a Collection (also a Smart one), rename one, and add or remove papers: these apply at
+  once. Closed to it (403 with the reason): `move` and `filters` of the `PUT`, and the `DELETE`. A name, or a text of the
+  filters, with a hidden character (a control or invisible one) is refused too.
 
 ## Add papers (Ingest runs)
 
@@ -525,8 +527,8 @@ one (`web/src/shell/`). Below the nav bar, every view has the side bar at its le
 
 The Dashboard link lets an agent see and move the user's open Dashboard tab, search and read the base, and change it
 through the server ([ADR 0008](../.work/adr/0008-mcp-control-of-dashboard.md)). The agent's side is a stdio MCP server,
-`merlit mcp` (`crates/cli/src/mcp/`, the `merlit` command; it replaced `tools/base/dashboard_mcp.py` with the
-same tools, texts and answers), which calls this server and marks every request with the header
+`merlit mcp` (`crates/cli/src/mcp/`, the `merlit` command; it replaced `tools/base/dashboard_mcp.py`, whose
+tools and answers it keeps), which calls this server and marks every request with the header
 `X-Merlit-Agent: 1`. It talks to `http://127.0.0.1:7878`; set `MERLIT_DASHBOARD_URL` for another port (only
 an `http` URL of `127.0.0.1` or `localhost` with a port is accepted). It is a separate process, so its tools are there
 when the server is not running, and then say how to start it (`merlit app` or `merlit dashboard`, with the Data root).
@@ -555,20 +557,25 @@ releases its channel and takes one again when it is focused or when one is free.
 
 | Group | Tools | What happens |
 | --- | --- | --- |
-| Link and screen state | `link_status`, `screen_read` (view, open paper and pages, filters, search, open issue, unsaved input, text highlighted in the paper view) | reads only |
-| Search and read | `search`, `list_papers`, `read_card`, `read_page`, `read_text`, `list_issues`, `read_issue`, `list_tasks`, `list_tags`, `list_authors`, `list_viewers`, `ingest_scan`, `ingest_status` | reads only; no tab needed |
+| Link and screen state | `link_status`, `screen_read` (view, open paper and pages, open entry of the side bar, filters, search, open issue, unsaved input, text highlighted in the paper view) | reads only |
+| Search and read | `search`, `list_papers`, `list_collections` (with their papers), `read_card`, `read_page`, `read_text`, `list_issues`, `read_issue`, `list_tasks`, `list_tags`, `list_authors`, `list_viewers`, `ingest_scan`, `ingest_status` | reads only; no tab needed |
 | Semantic search | `search_semantic`, `search_hybrid`, `find_related` | reads only; run in the MCP process itself, so they work without the Dashboard (ADR 0012) |
-| Screen | `screen_view`, `screen_filter`, `screen_search`, `screen_open_paper`, `screen_open_issue`, `screen_refresh` | moves the target tab at once |
-| Apply at once | `edit_card`, `edit_author`, `fetch_author_details` (asks OpenAlex and Crossref, writes nothing), `save_author_proposals`, `add_tag`, `describe_tag`, `make_issue_task`, `select_tasks`, `open_pdf` | runs without a click |
+| Screen | `screen_view`, `screen_filter`, `screen_search`, `screen_open_collection`, `screen_open_paper`, `screen_open_issue`, `screen_refresh` | moves the target tab at once |
+| Apply at once | `edit_card`, `edit_author`, `fetch_author_details` (asks OpenAlex and Crossref, writes nothing), `save_author_proposals`, `add_tag`, `describe_tag`, `create_collection`, `rename_collection`, `add_to_collection`, `remove_from_collection`, `make_issue_task`, `select_tasks`, `open_pdf` | runs without a click |
 | Confirm requests | `confirm_ingest`, `confirm_batch`, `confirm_ruling`, `confirm_mark_done`, `confirm_tag_rename`, `confirm_tag_remove`, `confirm_author_rename` | runs only after the user's click |
 | Outcome | `confirm_outcome` | reads a Confirm request's state and result |
 
-No tool reads or changes the settings or API keys, uploads or removes a PDF, deletes an Author entry, makes the tasks
-of all decided issues at once, pauses or resumes, or accepts or rejects a Confirm request. An agent's ingest scan
-never sends old uploads to the Recycle Bin.
+No tool reads or changes the settings or API keys, uploads or removes a PDF, deletes an Author entry, moves or deletes a
+Collection, changes the saved filters of a Smart one, makes the tasks of all decided issues at once, pauses or resumes,
+or accepts or rejects a Confirm request. An agent's ingest scan never sends old uploads to the Recycle Bin.
 
 A screen tool is refused with no tab and fails when the tab gives no answer within 20 s. A screen command that would
 discard unsaved input (the card edit form, the ruling box, the author panel, the Settings or Tags forms) is refused.
+
+`screen_filter` and `screen_search` act in the open entry of the side bar and only narrow it: they never change the saved
+filters of a Smart collection, and are refused while the user edits those. Their answer and `screen_read` name the entry
+(`entry`: `{entry: all|recent|uncollected, name}` or `{collection: <id>, name}`). `screen_view` Library opens All papers, which
+leaves it.
 
 **Apply at once.** These run the same server code as the Dashboard's own controls: the same checks and rebuilds,
 nothing committed. Each one is listed in the activity list. After a success the open tabs show a notice and load what
@@ -603,18 +610,18 @@ already running still returns its answer, and a Confirm action the user has alre
 
 Every route is behind the Host / Origin guard (see Task stack). For a request with the agent header the server denies
 by default. Open to it are the GET routes that change nothing (health, papers, their files and figures, PDFs, search, authors,
-tags, viewers, issues, tasks, ingest scan and status), the writes behind the apply-at-once tools, and
+tags, Collections, viewers, issues, tasks, ingest scan and status), the writes behind the apply-at-once tools, and
 the agent routes below. The rest answers 403 with the reason (a protected action names the Confirm request it needs; a
-rename through `PUT /api/tags/{name}`, or a rename or merge through `PUT /api/authors/{name}`, is refused too). While
-paused an agent gets 423, and the tab-only routes still answer it 403. Errors are `{"error": "<reason>"}` (a body the
-server cannot read may get plain text). `src/link.rs` and `src/confirm.rs` document the bodies.
+rename through `PUT /api/tags/{name}`, a rename or merge through `PUT /api/authors/{name}`, or a move or new filters
+through `PUT /api/collections/{id}`, is refused too). While paused an agent gets 423, and the tab-only routes still
+answer it 403. Errors are `{"error": "<reason>"}` (a body the server cannot read may get plain text). `src/link.rs` and `src/confirm.rs` document the bodies.
 
 Agent routes:
 
 - `GET /api/link/status`: `paused`, `agentConnected`, `agentRecentMs`, `tabs`, `freeChannels`, `target`, `activity`,
   `changes`, `changesDroppedAt` and `confirm` (the request that waits or runs, or null). The tab reads it too.
-- `POST /api/link/command` with `{"command": "view" | "filter" | "search" | "open_paper" | "open_issue" | "refresh",
-  "args": {...}}`: `{tab, result}`; 409 refused, 423 paused (for any caller), 502 the tab failed or closed, 504 no
+- `POST /api/link/command` with `{"command": "view" | "filter" | "search" | "open_collection" | "open_paper" | "open_issue" |
+  "refresh", "args": {...}}`: `{tab, result}`; 409 refused, 423 paused (for any caller), 502 the tab failed or closed, 504 no
   answer in time.
 - `GET /api/link/screen`: `{tab, screen}`, with the same errors.
 - `POST /api/link/confirm` with `{"action": "ingest" | "batch" | "ruling" | "done" | "tag_rename" |

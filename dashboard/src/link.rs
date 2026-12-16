@@ -37,8 +37,10 @@
 //! the tab-only routes stay 403). The writes that apply at once are listed in the activity list,
 //! done or not, and after a successful one the state tells every tab what changed (`changes`), so
 //! it can load that again. Anything else is refused (403), naming the Confirm request where one
-//! applies. Two of the open routes also rename: their handlers refuse that form to agents, from
-//! the body as they themselves read it (`TAG_RENAME_REASON`, `AUTHOR_RENAME_REASON`).
+//! applies. Some of the open routes also do what is closed: their handlers refuse that form to
+//! agents, from the body as they themselves read it (a rename: `TAG_RENAME_REASON`,
+//! `AUTHOR_RENAME_REASON`; a Collection's place and filters: `COLLECTION_MOVE_REASON`,
+//! `COLLECTION_FILTERS_REASON`).
 //!
 //! Routes added to `routes` go in one of three groups: agent-facing (refused to agents while
 //! paused), the screen routes (refused to everyone while paused, by `Link::dispatch`) or tab-only
@@ -136,6 +138,10 @@ pub const MAINTENANCE_REASON: &str =
     "a Maintenance command is the user's button in the Dashboard; an agent request is refused";
 pub const BULK_TASKS_REASON: &str = "an agent makes the task of one decided issue at a time \
     (POST /api/issues/{id}/task); only the user makes those of all decided issues";
+pub const COLLECTION_MOVE_REASON: &str =
+    "an agent cannot move a Collection; the user can do it in the Dashboard's side bar";
+pub const COLLECTION_FILTERS_REASON: &str = "an agent cannot change the saved filters of a Smart collection; \
+    the user can do it in the Dashboard's Library (Edit filters)";
 pub const CONFIRM_BUSY_REASON: &str = "another Confirm request waits for the user's answer or \
     runs; read its outcome (GET /api/link/confirm/<id>) and ask again when it has ended";
 pub const CONFIRM_TAB_GONE_REASON: &str =
@@ -1053,6 +1059,11 @@ const ADD_TAG: AgentWrite = AgentWrite::of("add tag", &["Tags"]);
 const DESCRIBE_TAG: AgentWrite = AgentWrite::of("edit tag", &["Tags"]);
 const MAKE_TASK: AgentWrite = AgentWrite::of("make task for issue", &["Issues", "Tasks"]);
 const SAVE_SELECTION: AgentWrite = AgentWrite::of("save task selection", &["Tasks"]);
+// The tabs load the Collections again after every change; the Library also its search of the open one.
+const CREATE_COLLECTION: AgentWrite = AgentWrite::of("create collection", &["Library"]);
+const RENAME_COLLECTION: AgentWrite = AgentWrite::of("rename collection", &["Library"]);
+const ADD_TO_COLLECTION: AgentWrite = AgentWrite::of("add papers to collection", &["Library"]);
+const REMOVE_FROM_COLLECTION: AgentWrite = AgentWrite::of("remove papers from collection", &["Library"]);
 
 #[derive(Debug, PartialEq)]
 enum AgentRule {
@@ -1101,6 +1112,7 @@ fn agent_rule(method: &Method, route: Option<&str>) -> AgentRule {
             | "/api/related"
             | "/api/authors"
             | "/api/tags"
+            | "/api/collections"
             | "/api/viewers"
             | "/api/issues"
             | "/api/issues/{id}"
@@ -1120,6 +1132,10 @@ fn agent_rule(method: &Method, route: Option<&str>) -> AgentRule {
         ("PUT", "/api/tags/{name}") => Write(&DESCRIBE_TAG),
         ("POST", "/api/issues/{id}/task") => Write(&MAKE_TASK),
         ("PUT", "/api/tasks/selection") => Write(&SAVE_SELECTION),
+        ("POST", "/api/collections") => Write(&CREATE_COLLECTION),
+        ("PUT", "/api/collections/{id}") => Write(&RENAME_COLLECTION),
+        ("POST", "/api/collections/{id}/papers/add") => Write(&ADD_TO_COLLECTION),
+        ("POST", "/api/collections/{id}/papers/remove") => Write(&REMOVE_FROM_COLLECTION),
 
         // A Confirm request is asked and read by the agent (agent-facing), and answered by the tab
         // only (confirm.rs).
@@ -1215,7 +1231,7 @@ async fn list_write(
     let (parts, body) = res.into_parts();
     // An error answer is held in memory already.
     let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap_or_default();
-    // A handler answers 403 to refuse this form of the write (a rename or a merge).
+    // A handler answers 403 to refuse this form of the write to an agent (a rename, a merge, a hidden character).
     let outcome = if status == StatusCode::FORBIDDEN { Outcome::Refused } else { Outcome::Failed };
     link.record(action, outcome, error_text(&bytes));
     Response::from_parts(parts, Body::from(bytes))
@@ -2191,12 +2207,12 @@ pub(crate) mod tests {
             row("POST", "/api/tags", "/api/tags", Some(json!({ "name": "new-tag" })), Write(201)),
             row("PUT", "/api/tags/{name}", "/api/tags/pfas", Some(json!({ "description": "d" })), Write(200)),
             row("DELETE", "/api/tags/{name}", "/api/tags/spare", None, Closed(TAG_REMOVAL_REASON)),
+            get("/api/collections", "/api/collections", Read(200)),
+            row("POST", "/api/collections", "/api/collections", Some(json!({ "name": "New" })), Write(201)),
+            row("PUT", "/api/collections/{id}", "/api/collections/one", Some(json!({ "name": "Renamed" })), Write(200)),
+            row("POST", "/api/collections/{id}/papers/add", "/api/collections/one/papers/add", Some(json!({ "papers": ["2098_U_q"] })), Write(200)),
+            row("POST", "/api/collections/{id}/papers/remove", "/api/collections/one/papers/remove", Some(json!({ "papers": ["2099_T_p"] })), Write(200)),
             // not open to agents
-            get("/api/collections", "/api/collections", Closed(NOT_OPEN_REASON)),
-            row("POST", "/api/collections", "/api/collections", Some(json!({ "name": "New" })), Closed(NOT_OPEN_REASON)),
-            row("PUT", "/api/collections/{id}", "/api/collections/one", Some(json!({ "name": "Renamed" })), Closed(NOT_OPEN_REASON)),
-            row("POST", "/api/collections/{id}/papers/add", "/api/collections/one/papers/add", Some(json!({ "papers": ["2098_U_q"] })), Closed(NOT_OPEN_REASON)),
-            row("POST", "/api/collections/{id}/papers/remove", "/api/collections/one/papers/remove", Some(json!({ "papers": ["2099_T_p"] })), Closed(NOT_OPEN_REASON)),
             row("DELETE", "/api/collections/{id}", "/api/collections/one", None, Closed(NOT_OPEN_REASON)),
             get("/api/viewers", "/api/viewers", Read(200)),
             get("/api/search", "/api/search?q=First", Read(200)),
@@ -2404,7 +2420,7 @@ pub(crate) mod tests {
         let refusals = [
             NOT_OPEN_REASON, SETTINGS_REASON, PDF_FILES_REASON, AUTHOR_REMOVAL_REASON, BULK_TASKS_REASON,
             FIGURE_BUTTON_REASON, VERIFY_REASON, MAINTENANCE_REASON, INGEST_REASON, BATCH_REASON, RULING_REASON, MARK_DONE_REASON, TAG_RENAME_REASON,
-            TAG_REMOVAL_REASON, AUTHOR_RENAME_REASON, TAB_ONLY_REASON,
+            TAG_REMOVAL_REASON, AUTHOR_RENAME_REASON, COLLECTION_MOVE_REASON, COLLECTION_FILTERS_REASON, TAB_ONLY_REASON,
         ];
         for r in every_route() {
             // the channel never ends, and these two wait for a tab that is not there
@@ -2521,6 +2537,92 @@ pub(crate) mod tests {
         assert_eq!((st, v["changed"].as_array().map(Vec::len)), (StatusCode::OK, Some(1)), "{v}");
         let (st, v) = send(&app, raw_("PUT", author, JSON, r#"["New N.",null,null,null,null,false]"#, false)).await;
         assert_eq!((st, v["changed"].as_array().map(Vec::len)), (StatusCode::OK, Some(2)), "{v}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // scenario: agent-link/Agent edits a collection
+    // scenario: agent-link/Edit is checked, listed and announced
+    #[tokio::test]
+    async fn an_agents_edit_of_a_collection_is_listed_and_told_to_every_tab() {
+        let root = base("collections");
+        let app = app_on(&root);
+        let mut tabs = [open_tab(&app, 1).await, open_tab(&app, 2).await];
+        let papers = |folder: &str| json!({ "papers": [folder] });
+        let smart = json!({ "name": "Recent", "parent": "one", "filters": { "year": 2099 } });
+        for (n, (method, uri, body, action, detail)) in [
+            ("POST", "/api/collections", smart, "create collection", "'Recent'"),
+            ("PUT", "/api/collections/one", json!({ "name": "Two" }), "rename collection one", "'One' is now 'Two'"),
+            ("POST", "/api/collections/one/papers/add", papers("2098_U_q"), "add papers to collection one", "'Two' (2098_U_q)"),
+            ("POST", "/api/collections/one/papers/remove", papers("2099_T_p"), "remove papers from collection one", "'Two' (2099_T_p)"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (st, v) = send(&app, json_(method, uri, Some(body), true)).await;
+            assert!(st.is_success(), "{uri}: {v}");
+            for tab in &mut tabs {
+                let state = loop {
+                    let state = tab.until("state").await;
+                    if state["changes"].as_array().unwrap().len() == n + 1 {
+                        break state;
+                    }
+                };
+                let entry = &state["activity"][0];
+                assert_eq!((&entry["action"], &entry["outcome"], &entry["detail"]), (&json!(action), &json!("ok"), &json!(detail)));
+                let change = &state["changes"][n];
+                assert_eq!((&change["what"], &change["views"]), (&json!(format!("{action}: {detail}")), &json!(["Library"])));
+            }
+        }
+        let (_, list) = send(&app, json_("GET", "/api/collections", None, true)).await;
+        let one = &list["collections"][0];
+        assert_eq!((&one["name"], &one["papers"]), (&json!("Two"), &json!(["2098_U_q"])));
+        assert_eq!(list["collections"][1]["filters"]["year"], 2099);
+
+        // what the user's edit is refused for, with the same reason
+        let before = snapshot(&root);
+        for (method, uri, body) in [
+            ("POST", "/api/collections", json!({ "name": " " })),
+            ("PUT", "/api/collections/nope", json!({ "name": "x" })),
+            ("POST", "/api/collections/one/papers/add", papers("nope")),
+            ("POST", "/api/collections/one/papers/remove", papers("2099_T_p")),
+        ] {
+            let (st, v) = send(&app, json_(method, uri, Some(body.clone()), true)).await;
+            assert!(st.is_client_error(), "{uri}: {v}");
+            assert_eq!(status_of(&app).await["activity"][0]["detail"], v["error"], "{uri}");
+            assert_eq!(send(&app, json_(method, uri, Some(body), false)).await, (st, v), "{uri}");
+        }
+        assert_eq!(snapshot(&root), before);
+        assert_eq!(status_of(&app).await["changes"].as_array().unwrap().len(), 4);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // scenario: agent-link/Closed action is refused and listed
+    // scenario: agent-link/Hidden characters cannot mislead
+    #[tokio::test]
+    async fn an_agent_cannot_move_a_collection_change_its_filters_or_hide_characters_in_it() {
+        let root = base("collections-closed");
+        let app = app_on(&root);
+        let (_, smart) = send(&app, json_("POST", "/api/collections", Some(json!({ "name": "S", "filters": { "year": 2099 } })), false)).await;
+        let smart = format!("/api/collections/{}", smart["id"].as_str().unwrap());
+        let (one, new) = ("/api/collections/one", "/api/collections");
+        let before = snapshot(&root);
+        for (method, uri, body, why) in [
+            ("PUT", one, json!({ "move": { "position": 1 } }), COLLECTION_MOVE_REASON),
+            // the handler also reads its body from an array of the fields
+            ("PUT", one, json!(["x", { "parent": null }, null]), COLLECTION_MOVE_REASON),
+            ("PUT", smart.as_str(), json!({ "name": "T", "filters": { "year": 2098 } }), COLLECTION_FILTERS_REASON),
+            ("PUT", one, json!({ "name": "a\u{202e}b" }), "\"name\" holds U+202E"),
+            ("POST", new, json!({ "name": "a\nb" }), "\"name\" holds U+000A"),
+            ("POST", new, json!({ "name": "x", "filters": { "text": "a\u{200b}b" } }), "\"text\" holds U+200B"),
+        ] {
+            let (st, v) = send(&app, json_(method, uri, Some(body.clone()), true)).await;
+            assert_eq!(st, StatusCode::FORBIDDEN, "{body}: {v}");
+            assert!(v["error"].as_str().unwrap().starts_with(why), "{body}: {v}");
+            let listed = status_of(&app).await["activity"][0].clone();
+            assert_eq!((&listed["outcome"], &listed["detail"]), (&json!("refused"), &v["error"]), "{body}");
+        }
+        assert_eq!(snapshot(&root), before);
+        assert!(status_of(&app).await["changes"].as_array().unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 

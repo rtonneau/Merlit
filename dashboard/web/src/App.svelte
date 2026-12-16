@@ -20,7 +20,7 @@
   import type { ConfirmRequest } from './confirm/index.js';
   import { INITIAL, startLink, type Link, type LinkChange, type LinkState } from './link/index.js';
   import { createScreen, createViews, type Outdated, type ViewName } from './screen/index.js';
-  import { ALL_PAPERS, SideBar, entryAfterLoad, entryAfterNav, type Entry } from './collections/index.js';
+  import { ALL_PAPERS, SideBar, entryAfterLoad, entryAfterNav, entryName, type Entry } from './collections/index.js';
   import type { ApiError, CollectionList, Health, IssueList, SettingsView, TaskListing } from './generated/api.js';
 
   // The layout is decided once, before the first paint: the App window has a status bar, a browser tab the counts in its nav bar.
@@ -65,6 +65,14 @@
       view: () => current,
       go,
       show,
+      entry: () => ({ ...entry, name: entryName(entry, collections) }),
+      openCollection(id, list) {
+        // A load on its way may be older than a Collection the agent just made, and would leave it.
+        collectionsAsked++;
+        collections = list;
+        collectionsFailure = '';
+        go('Library', { collection: id });
+      },
       refresh() {
         void refreshCounts();
         void loadTagInfo();

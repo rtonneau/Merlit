@@ -13,7 +13,7 @@ use std::path::Path;
 
 use axum::{
     extract::{Path as UrlPath, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
@@ -23,7 +23,7 @@ use serde::Deserialize;
 
 use crate::dto::{self, CollectionKind, CollectionList, CollectionSaved, CollectionView};
 use crate::source::DiskSource;
-use crate::{error, locked, AppState};
+use crate::{confirm, error, link, locked, AppState};
 
 /// Why a request is refused, or failed: its status and its reason.
 pub type Fault = (StatusCode, String);
@@ -167,29 +167,41 @@ pub fn rename_in_filters(root: &Path, rename: impl Fn(&mut Filters)) -> Result<O
     Ok(Some(FileEdit { before: bytes, after: text_of(&after)?.into_bytes() }))
 }
 
-/// Run one edit, which names the Collection it is about, on the Collections of the file, then save them.
-fn apply(root: &Path, op: impl FnOnce(&Path, &mut Collections) -> Result<String, Fault>) -> Result<String, Fault> {
+/// What an edit answers: the id of the Collection it is about, and what it did to it, for the activity
+/// list and the tabs' notice when an agent made it.
+type Edited = (String, String);
+
+/// Run one edit on the Collections of the file, then save them.
+fn apply(root: &Path, op: impl FnOnce(&Path, &mut Collections) -> Result<Edited, Fault>) -> Result<Edited, Fault> {
     let before = load(root)?;
     let mut after = before.clone();
-    let id = op(root, &mut after)?;
+    let edited = op(root, &mut after)?;
     if after != before {
         write(root, text_of(&after)?.as_bytes())
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("cannot save {FILE}: {e}; it stays as it was")))?;
     }
-    Ok(id)
+    Ok(edited)
 }
 
 /// Run one edit under the write lock and answer with the id of its Collection.
 async fn edit(
     st: AppState,
     ok: StatusCode,
-    op: impl FnOnce(&Path, &mut Collections) -> Result<String, Fault> + Send + 'static,
+    op: impl FnOnce(&Path, &mut Collections) -> Result<Edited, Fault> + Send + 'static,
 ) -> Response {
     locked(st, move |st| match apply(&st.root, op) {
-        Ok(id) => (ok, dto::sorted(&CollectionSaved { id })).into_response(),
+        Ok((id, what)) => link::noted((ok, dto::sorted(&CollectionSaved { id })).into_response(), what),
         Err((status, why)) => error(status, why),
     })
     .await
+}
+
+/// Why a name and filters an agent gives are refused: a character the Dashboard does not show.
+fn hidden_in(name: Option<&str>, filters: Option<&Filters>) -> Option<String> {
+    let filter = |of: fn(&Filters) -> &Option<String>| filters.and_then(|f| of(f).as_deref());
+    [("name", name), ("tag", filter(|f| &f.tag)), ("author", filter(|f| &f.author)), ("text", filter(|f| &f.text))]
+        .into_iter()
+        .find_map(|(what, text)| confirm::unseen(what, text?, &[]).err())
 }
 
 #[derive(Deserialize)]
@@ -202,7 +214,10 @@ pub struct CreateBody {
 }
 
 /// Create a Collection, the last one of its parent.
-pub async fn create(State(st): State<AppState>, Json(body): Json<CreateBody>) -> Response {
+pub async fn create(State(st): State<AppState>, headers: HeaderMap, Json(body): Json<CreateBody>) -> Response {
+    if let Some(why) = hidden_in(Some(&body.name), body.filters.as_ref()).filter(|_| link::is_agent(&headers)) {
+        return error(StatusCode::FORBIDDEN, why);
+    }
     edit(st, StatusCode::CREATED, move |_, all| {
         let stamp = chrono::Local::now().format("c%Y%m%d-%H%M%S%3f").to_string();
         let mut id = stamp.clone();
@@ -213,7 +228,8 @@ pub async fn create(State(st): State<AppState>, Json(body): Json<CreateBody>) ->
         }
         let content = body.filters.map_or_else(|| Content::Papers(vec![]), Content::Filters);
         all.create(Collection { id: id.clone(), name: body.name, parent: body.parent, content }).map_err(edit_fault)?;
-        Ok(id)
+        let what = name_of(all, &id);
+        Ok((id, what))
     })
     .await
 }
@@ -237,12 +253,36 @@ pub struct ChangeBody {
     filters: Option<Filters>,
 }
 
+/// The name of a Collection, quoted, for the line on what an edit did.
+fn name_of(all: &Collections, id: &str) -> String {
+    all.get(id).map(|c| format!("'{}'", c.name)).unwrap_or_default()
+}
+
 /// Rename a Collection, move it, or replace the filters of a Smart one: all that is asked, or nothing.
-pub async fn change(State(st): State<AppState>, UrlPath(id): UrlPath<String>, Json(body): Json<ChangeBody>) -> Response {
+/// An agent may only rename it.
+pub async fn change(
+    State(st): State<AppState>,
+    UrlPath(id): UrlPath<String>,
+    headers: HeaderMap,
+    Json(body): Json<ChangeBody>,
+) -> Response {
+    if link::is_agent(&headers) {
+        let why = if body.move_to.is_some() {
+            Some(link::COLLECTION_MOVE_REASON.to_string())
+        } else if body.filters.is_some() {
+            Some(link::COLLECTION_FILTERS_REASON.to_string())
+        } else {
+            hidden_in(body.name.as_deref(), None)
+        };
+        if let Some(why) = why {
+            return error(StatusCode::FORBIDDEN, why);
+        }
+    }
     edit(st, StatusCode::OK, move |_, all| {
         if all.get(&id).is_none() {
             return Err(unknown_collection(&id));
         }
+        let was = name_of(all, &id);
         if let Some(name) = &body.name {
             all.rename(&id, name).map_err(edit_fault)?;
         }
@@ -252,7 +292,8 @@ pub async fn change(State(st): State<AppState>, UrlPath(id): UrlPath<String>, Js
         if let Some(filters) = body.filters {
             all.set_filters(&id, filters).map_err(edit_fault)?;
         }
-        Ok(id)
+        let what = format!("{was} is now {}", name_of(all, &id));
+        Ok((id, what))
     })
     .await
 }
@@ -260,8 +301,9 @@ pub async fn change(State(st): State<AppState>, UrlPath(id): UrlPath<String>, Js
 /// Delete a Collection and everything inside it; the papers stay.
 pub async fn delete(State(st): State<AppState>, UrlPath(id): UrlPath<String>) -> Response {
     edit(st, StatusCode::OK, move |_, all| {
+        let what = name_of(all, &id);
         all.delete(&id).map_err(edit_fault)?;
-        Ok(id)
+        Ok((id, what))
     })
     .await
 }
@@ -287,7 +329,8 @@ pub async fn add_papers(State(st): State<AppState>, UrlPath(id): UrlPath<String>
         all.add_papers(&id, &body.papers).map_err(edit_fault)?;
         let library = folders(library(root));
         check_papers(&body.papers, |p| library.contains(p))?;
-        Ok(id)
+        let what = format!("{} ({})", name_of(all, &id), body.papers.join(", "));
+        Ok((id, what))
     })
     .await
 }
@@ -299,7 +342,8 @@ pub async fn remove_papers(State(st): State<AppState>, UrlPath(id): UrlPath<Stri
         let held = |p: &String| all.list().iter().any(|c| matches!(&c.content, Content::Papers(own) if own.contains(p)));
         check_papers(&body.papers, |p| library.contains(p) || held(p))?;
         all.remove_papers(&id, &body.papers).map_err(edit_fault)?;
-        Ok(id)
+        let what = format!("{} ({})", name_of(all, &id), body.papers.join(", "));
+        Ok((id, what))
     })
     .await
 }
