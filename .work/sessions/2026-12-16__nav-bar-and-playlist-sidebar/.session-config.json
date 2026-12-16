@@ -109,6 +109,18 @@
         "ticket": "01-nav-bar",
         "commit": "830b69a"
       }
+    },
+    {
+      "at": "2026-12-16T08:37:32.849Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/02-collections-core/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "02-collections-core",
+        "commit": "f3dd978"
+      }
     }
   ],
   "start_commit": "2f4d83e65c9c545c00cc25b5cc92759932a4c1cd",
