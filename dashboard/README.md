@@ -134,11 +134,11 @@ paper view shows the full name, affiliation and ORCID.
 **Edit** on a row opens a side panel (Escape closes it) with Name, Full name, ORCID, Affiliation and E-mail, the
 entry's papers, and Fetch, Save and Delete (Delete only for an unused entry). Save writes `authors.toml` (AGENTS.md,
 Authors) and runs `merlit build db` (in-process: `merlit_cli::build::db`); a changed ORCID or affiliation
-gets the source `manual`. A new Name renames the author: the `authors:` line of every card using it is rewritten, then
-`merlit build index`, `bib` and `db` run (in-process). Renaming
+gets the source `manual`. A new Name renames the author: the `authors:` line of every card using it and the saved filters of the Smart
+collections using it (`collections.toml`) are rewritten, then `merlit build index`, `bib` and `db` run (in-process). Renaming
 onto a name that exists already shows a merge preview first; the merge keeps the target's non-empty fields and fills
 its empty ones, and is refused when the two have different ORCIDs or e-mails. Every write puts all touched files back
-(cards, `authors.toml`, INDEX.md, library.bib, records.sql, records.sqlite) when the rebuild fails, and nothing is
+(cards, `authors.toml`, `collections.toml`, INDEX.md, library.bib, records.sql, records.sqlite) when the rebuild fails, and nothing is
 committed. A write is refused while an Ingest run is live.
 
 **Fetch** (in the panel) and **Fetch all** (above the table) run `merlit authors fetch --json` (in-process:
@@ -163,23 +163,24 @@ conflicts (one name, different ORCIDs) and the DOIs that failed; only **Accept**
 - `POST /api/authors/accept` body `{proposals: [{name, field, proposed, source}]}`: all or nothing, 400 with
   `problems` on a bad row.
 - Every write returns `{authors, author, changed}` (`changed` = the cards whose `authors:` line was rewritten); 422 for a
-  malformed `authors.toml`, 500 when the rebuild failed.
+  malformed `authors.toml` (in a rename or merge, also for an unusable `collections.toml`), 500 when the rebuild failed.
 
 ## Tags view
 
 The **Tags** button lists the tag list, `tags.toml` (ADR 0003), in file order: the tag (its badge), its description (edit it
 in the row; **Save** appears once it differs), the number of cards that use it (hover for their keys) and the actions.
 **Add a tag** takes a kebab-case name (the check's `TAG_NAME`, `crates/core/src/tags.rs`) and an optional description; the tag goes at the end of the
-list. **Rename** rewrites the tag in the list (same place) and on every card that uses it; it is refused onto an existing
+list. **Rename** rewrites the tag in the list (same place), on every card that uses it and in the saved filters of the Smart collections that use it; it is refused onto an existing
 tag (no merging). **Remove** first shows the cards it will change, then asks for confirmation; it strips the tag
-from those cards and from the list. It is refused (409, nothing written) when a card has no other tag, because `merlit check`
+from those cards and from the list, and leaves the saved filters as they are. It is refused (409, nothing written) when a card has no other tag, because `merlit check`
 requires every card to have one (the confirmation lists those cards and disables **Remove the tag**), and when it is the
 last tag of the list (`merlit check` rejects an empty list). Tag badges in the Library table and the paper header show the description as a tooltip.
 
 `tags.toml` is written by one deterministic writer: the header comment kept, `[tags]`, then one `name = "description"`
 line per tag in list order, descriptions escaped as TOML strings. A rename or a removal rewrites only the `tags:` line of
-each affected card (the inline list `[a, b]`, a trailing `# comment` and the line endings kept). Every write then runs
-`merlit build index` and `merlit build bib` (in-process); on any failure `tags.toml`, the cards, `INDEX.md` and `library.bib` are put back and the
+each affected card (the inline list `[a, b]`, a trailing `# comment` and the line endings kept); a rename also writes
+`collections.toml` when a saved filter uses the tag. Every write then runs
+`merlit build index` and `merlit build bib` (in-process); on any failure `tags.toml`, the cards, `collections.toml`, `INDEX.md` and `library.bib` are put back and the
 error is returned. Nothing is committed. A write is refused while an Ingest run is live. (`merlit build bib` reads no tag today,
 so that run changes nothing; it is kept so both generated files are always rebuilt.)
 
@@ -193,13 +194,17 @@ so that run changes nothing; it is kept so both generated files are always rebui
 - A successful write returns `tags` (as the GET) and `changed` (the cards whose `tags:` line was rewritten). 409 while an
   Ingest run is live, 500 when the rebuild failed (everything put back).
 - Add, edit and remove read `tags.toml` strictly: a file that does not parse, has no `[tags]` table, a non-kebab-case tag
-  name or a non-string description gets 422 and nothing is written (fix the file by hand). `GET` stays lenient.
+  name or a non-string description gets 422 and nothing is written (fix the file by hand). A rename gets 422 too when
+  `collections.toml` is unusable. `GET` stays lenient.
 
 ## Collections
 
 A Collection is a named group of papers: hand-picked, which can contain others, or a Smart collection, the papers that
 match saved Library filters. They live in `collections.toml` of the Data root (ADR 0022). The core holds the file format and
 the rules (`crates/core/src/collections.rs`); `src/collections.rs` serves and saves them.
+
+The rename of a tag and the rename or merge of an author rewrite the saved filters that use the name, with their other
+files: all of them, or none. The file is then written, and put back on a failure, as in an edit (below).
 
 An edit changes this file only and rebuilds nothing. It waits for the Dashboard's other writes (the write lock), but not for a
 live Ingest run or Batch. It is saved through a temporary file renamed over the old one, so a save that fails (500) leaves the

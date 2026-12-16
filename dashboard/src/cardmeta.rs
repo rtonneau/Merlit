@@ -13,6 +13,8 @@ use serde_json::Value as Json;
 
 use merlit_core::frontmatter::{self, Value};
 
+use crate::collections;
+
 /// check.py `REQUIRED`, without `key` (read-only here). A card has no `topic:`: its first tag is the
 /// Primary tag (ADR 0007).
 const REQUIRED: [&str; 7] = ["title", "authors", "year", "added", "doi", "tags", "type"];
@@ -413,7 +415,8 @@ pub fn write_and_rebuild(
 /// Write `files`, then run each of `steps` in order: `merlit build <step...>`, in-process.
 /// On any failure every
 /// file in `files`, INDEX.md, library.bib, records.sql and records.sqlite are put back (a file that
-/// did not exist is removed). Nothing is committed. The Err text says so.
+/// did not exist is removed). `collections.toml` is written and put back through a temporary file
+/// ([`collections::write`]). Nothing is committed. The Err text says so.
 pub fn write_and_run(
     root: &Path,
     builder: &Builder,
@@ -423,11 +426,13 @@ pub fn write_and_run(
     let mut paths: Vec<PathBuf> = files.iter().map(|(p, _)| p.clone()).collect();
     paths.extend(["INDEX.md", "library.bib", "records.sql", "records.sqlite"].map(|n| root.join(n)));
     let before: Vec<Option<Vec<u8>>> = paths.iter().map(|p| fs::read(p).ok()).collect();
+    let collections_file = root.join(merlit_core::collections::FILE);
+    let put = |p: &PathBuf, bytes: &[u8]| if *p == collections_file { collections::write(root, bytes) } else { fs::write(p, bytes) };
     let restore = |why: String| {
         for (p, b) in paths.iter().zip(&before) {
             match b {
                 Some(b) => {
-                    let _ = fs::write(p, b);
+                    let _ = put(p, b);
                 }
                 None => {
                     let _ = fs::remove_file(p);
@@ -437,7 +442,7 @@ pub fn write_and_run(
         format!("{why} The edited files, INDEX.md, library.bib, records.sql and records.sqlite were put back.")
     };
     for (p, bytes) in files {
-        fs::write(p, bytes).map_err(|e| restore(format!("cannot write {}: {e}.", p.display())))?;
+        put(p, bytes).map_err(|e| restore(format!("cannot write {}: {e}.", p.display())))?;
     }
     for step in steps {
         builder.run(root, step).map_err(&restore)?;

@@ -1,6 +1,7 @@
 //! The Collections, server side: `collections.toml` of the Data root (ADR 0022), read and edited through
 //! the core's model (`merlit_core::collections`, which holds the file format and the rules of each edit).
-//! An edit changes this file only, so it runs under a live Ingest run or Batch too.
+//! An edit changes this file only, so it runs under a live Ingest run or Batch too. The rename of a tag
+//! or an author rewrites the saved filters that use it ([`rename_in_filters`]), with its other files.
 //!
 //! The file is never lost: an edit of a file that cannot be read is refused whole, and [`write`] puts a
 //! temporary file in its place, so a save that fails leaves the old one.
@@ -132,18 +133,48 @@ pub async fn list(State(st): State<AppState>) -> Response {
     }
 }
 
+/// The text of `collections.toml` for `all`, checked to read back the same.
+fn text_of(all: &Collections) -> Result<String, Fault> {
+    let text = all.dump();
+    if collections::parse(&text).as_ref() != Ok(all) {
+        return Err((StatusCode::INTERNAL_SERVER_ERROR, format!("internal: {FILE} does not read back as intended; nothing was saved")));
+    }
+    Ok(text)
+}
+
+/// `collections.toml` as a rename changes it: its bytes before and after.
+pub struct FileEdit {
+    pub before: Vec<u8>,
+    pub after: Vec<u8>,
+}
+
+/// What a rename writes to `collections.toml`, without writing it: `rename` puts the new name in the
+/// filters of one Smart collection. None when that changes no filter.
+pub fn rename_in_filters(root: &Path, rename: impl Fn(&mut Filters)) -> Result<Option<FileEdit>, Fault> {
+    let before = load(root)?;
+    let mut after = before.clone();
+    for c in before.list() {
+        if let Content::Filters(filters) = &c.content {
+            let mut filters = filters.clone();
+            rename(&mut filters);
+            after.set_filters(&c.id, filters).map_err(edit_fault)?;
+        }
+    }
+    if after == before {
+        return Ok(None);
+    }
+    let bytes = fs::read(root.join(FILE)).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("cannot read {FILE}: {e}")))?;
+    Ok(Some(FileEdit { before: bytes, after: text_of(&after)?.into_bytes() }))
+}
+
 /// Run one edit, which names the Collection it is about, on the Collections of the file, then save them.
 fn apply(root: &Path, op: impl FnOnce(&Path, &mut Collections) -> Result<String, Fault>) -> Result<String, Fault> {
     let before = load(root)?;
     let mut after = before.clone();
     let id = op(root, &mut after)?;
     if after != before {
-        let failed = |why: String| (StatusCode::INTERNAL_SERVER_ERROR, why);
-        let text = after.dump();
-        if collections::parse(&text).as_ref() != Ok(&after) {
-            return Err(failed(format!("internal: {FILE} does not read back as intended; nothing was saved")));
-        }
-        write(root, text.as_bytes()).map_err(|e| failed(format!("cannot save {FILE}: {e}; it stays as it was")))?;
+        write(root, text_of(&after)?.as_bytes())
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("cannot save {FILE}: {e}; it stays as it was")))?;
     }
     Ok(id)
 }
@@ -386,14 +417,116 @@ mod tests {
         let spare = made(&app, json!({ "name": "Spare", "filters": { "tag": "spare" } })).await;
         let flash = made(&app, json!({ "name": "Flash", "filters": { "tag": "flash" } })).await;
         assert_eq!(one(&listed(&app).await, &spare)["tag_missing"], false);
-        crate::cardmeta::stub_build(&root, |_, _, _| 0);
+        let file = fs::read(root.join(FILE)).unwrap();
         let (st, v) = send(&app, json_("DELETE", "/api/tags/spare", None, false)).await;
         assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(fs::read(root.join(FILE)).unwrap(), file, "a removal leaves the saved filters");
         let list = listed(&app).await;
         assert_eq!((&one(&list, &spare)["tag_missing"], &one(&list, &flash)["tag_missing"]), (&json!(true), &json!(false)));
         // a tag list that cannot be read says nothing about a tag
         fs::write(root.join("tags.toml"), "[tags\n").unwrap();
         assert_eq!(one(&listed(&app).await, &spare)["tag_missing"], false);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The renames and merge that change a saved filter: the request, and a Smart collection that uses the name.
+    fn renames() -> [(&'static str, Value, Value); 3] {
+        [
+            ("/api/tags/pfas", json!({ "name": "pfoa" }), json!({ "tag": "pfas", "author": "Other B.", "year": 2099, "text": "2099" })),
+            ("/api/authors/Other%20B.", json!({ "name": "New N." }), json!({ "author": "Other B.", "tag": "pfas" })),
+            ("/api/authors/Other%20B.", json!({ "name": "Author A.", "merge": true }), json!({ "author": "Other B." })),
+        ]
+    }
+
+    // scenario: dashboard/Rename reaches the saved filters
+    #[tokio::test]
+    async fn a_rename_or_merge_rewrites_the_saved_filters_that_use_the_name() {
+        for (i, (uri, body, filters)) in renames().into_iter().enumerate() {
+            let (root, app) = bed(&format!("rename-{i}"));
+            let smart = made(&app, json!({ "name": "S", "filters": filters })).await;
+            let other = made(&app, json!({ "name": "O", "filters": { "tag": "flash", "author": "Author A.", "text": "Other B. pfas" } })).await;
+            let before = listed(&app).await;
+            assert_eq!(one(&before, &smart)["papers"], json!([T]));
+            let (st, v) = ask(&app, "PUT", uri, body.clone()).await;
+            assert_eq!(st, StatusCode::OK, "{v}");
+            let after = listed(&app).await;
+            let field = if uri.contains("tags") { "tag" } else { "author" };
+            let mut want = one(&before, &smart)["filters"].clone();
+            want[field] = body["name"].clone();
+            assert_eq!(one(&after, &smart)["filters"], want);
+            assert!(one(&after, &smart)["papers"].as_array().unwrap().contains(&json!(T)), "{after}");
+            for id in ["one", other.as_str()] {
+                assert_eq!(one(&after, id), one(&before, id));
+            }
+            let _ = fs::remove_dir_all(&root);
+        }
+    }
+
+    // scenario: dashboard/Rename reaches the saved filters
+    // scenario: dashboard/Collections file is never lost
+    #[tokio::test]
+    async fn a_rename_that_fails_puts_the_file_back_and_never_writes_it_in_place() {
+        for (i, (uri, body, filters)) in renames().into_iter().enumerate() {
+            let (root, app) = bed(&format!("rename-fails-{i}"));
+            made(&app, json!({ "name": "S", "filters": filters })).await;
+            let file = root.join(FILE);
+            // bytes that Merlit does not write itself
+            let old = [fs::read(&file).unwrap(), b"# by hand\r\n".to_vec()].concat();
+            fs::write(&file, &old).unwrap();
+            let before = snapshot(&root);
+
+            // the save of the file fails: a folder where the temporary file goes
+            let tmp = root.join(format!(".{FILE}.tmp"));
+            fs::create_dir(&tmp).unwrap();
+            let (st, v) = ask(&app, "PUT", uri, body.clone()).await;
+            assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR, "{v}");
+            assert!(v["error"].as_str().unwrap().contains(FILE), "{v}");
+            fs::remove_dir(&tmp).unwrap();
+            assert_eq!(snapshot(&root), before);
+
+            // the rebuild fails after it. A second link to a file follows a write in place, but not a
+            // file that took its place
+            let (old_link, new_link) = (root.join("old.link"), root.join("new.link"));
+            fs::hard_link(&file, &old_link).unwrap();
+            crate::cardmeta::stub_build(&root, |root, _, _| {
+                fs::hard_link(root.join(FILE), root.join("new.link")).unwrap();
+                1
+            });
+            let (st, v) = ask(&app, "PUT", uri, body.clone()).await;
+            assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR, "{v}");
+            assert_eq!(fs::read(&old_link).unwrap(), old, "saved in place");
+            let new = collections::parse(&fs::read_to_string(&new_link).unwrap()).unwrap();
+            let Content::Filters(f) = &new.list()[1].content else { panic!("{new:?}") };
+            let name = body["name"].as_str();
+            assert!(f.tag.as_deref() == name || f.author.as_deref() == name, "put back in place, or not saved: {f:?}");
+            fs::remove_file(&old_link).unwrap();
+            fs::remove_file(&new_link).unwrap();
+            assert_eq!(snapshot(&root), before);
+            let _ = fs::remove_dir_all(&root);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_file_refuses_a_rename_or_merge_but_no_other_edit() {
+        let (root, app) = bed("rename-unreadable");
+        fs::write(root.join(FILE), "[[collections]\n").unwrap();
+        let before = snapshot(&root);
+        for (uri, body, _) in renames() {
+            let (st, v) = ask(&app, "PUT", uri, body).await;
+            assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+            let error = v["error"].as_str().unwrap();
+            assert!(error.contains(FILE) && error.contains("not valid TOML"), "{error}");
+        }
+        assert_eq!(snapshot(&root), before);
+        for (method, uri, body) in [
+            ("PUT", "/api/tags/pfas", json!({ "description": "x" })),
+            ("PUT", "/api/authors/Other%20B.", json!({ "email": "o@example.org" })),
+            ("DELETE", "/api/tags/pfas", Value::Null),
+        ] {
+            let (st, v) = ask(&app, method, uri, body).await;
+            assert_eq!(st, StatusCode::OK, "{method} {uri}: {v}");
+        }
+        assert_eq!(fs::read(root.join(FILE)).unwrap(), before[&root.join(FILE)]);
         let _ = fs::remove_dir_all(&root);
     }
 

@@ -1265,6 +1265,44 @@ mod tests {
         assert!(s["changes"].as_array().unwrap().iter().all(|c| !c["what"].as_str().unwrap().starts_with("the user confirmed")));
     }
 
+    // scenario: agent-link/Changed base ends the request
+    #[tokio::test]
+    async fn a_rename_that_changes_a_saved_filter_rests_on_the_collections_file() {
+        let bed = bed("stale-filters", LONG);
+        let tab = open_tab(&bed.app, 1).await;
+        let accept = |id: &Value| answer_(id.as_str().unwrap(), "accept", json!({ "tab": tab.id }));
+        let picked = file(&bed, "collections.toml");
+        let smart = |filter: &str| format!("{picked}\n[[collections]]\nid = \"s\"\nname = \"S\"\nfilters = {{ {filter} }}\n");
+        fs::create_dir_all(bed.root.join("papers/2097_V_r")).unwrap();
+        fs::write(bed.root.join("papers/2097_V_r/card.md"), file(&bed, "papers/2098_U_q/card.md").replace("U_2098", "V_2097").replace("Author A.", "Third C.")).unwrap();
+        for (request, filter) in [
+            (json!({ "action": "tag_rename", "tag": "pfas", "name": "pfoa" }), "tag = \"pfas\""),
+            (json!({ "action": "author_rename", "author": "Other B.", "name": "New N." }), "author = \"Other B.\""),
+            (json!({ "action": "author_rename", "author": "Third C.", "name": "Author A.", "merge": true }), "author = \"Third C.\""),
+        ] {
+            // asked with a filter that uses the name, or before there is one: the file changes since
+            for (shown, now) in [(smart(filter), smart(filter) + "# more\n"), (picked.clone(), smart(filter))] {
+                fs::write(bed.root.join("collections.toml"), shown).unwrap();
+                let asked = ask_ok(&bed, request.clone()).await;
+                fs::write(bed.root.join("collections.toml"), now).unwrap();
+                let before = snapshot(&bed.root);
+                let (_, v) = send(&bed.app, accept(&asked["id"])).await;
+                assert_eq!(v["state"], "stale", "{request}: {v}");
+                assert!(v["reason"].as_str().unwrap().contains("the content of a file"), "{v}");
+                assert_eq!(snapshot(&bed.root), before);
+            }
+            // a file the rename does not change does not end the request
+            fs::write(bed.root.join("collections.toml"), &picked).unwrap();
+            let asked = ask_ok(&bed, request.clone()).await;
+            fs::write(bed.root.join("collections.toml"), format!("{picked}# more\n")).unwrap();
+            assert_eq!(send(&bed.app, accept(&asked["id"])).await.1["state"], "done", "{request}");
+        }
+        fs::write(bed.root.join("collections.toml"), smart("tag = \"pfoa\"")).unwrap();
+        let asked = ask_ok(&bed, json!({ "action": "tag_rename", "tag": "pfoa", "name": "pfas" })).await;
+        assert_eq!(send(&bed.app, accept(&asked["id"])).await.1["state"], "done");
+        assert!(file(&bed, "collections.toml").contains("tag = \"pfas\""));
+    }
+
     // scenario: agent-link/Request shows what will run
     // scenario: agent-link/User edits the drafted Ruling
     #[tokio::test]
