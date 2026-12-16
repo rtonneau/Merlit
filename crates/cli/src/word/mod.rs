@@ -1,12 +1,19 @@
 //! What the programs of Merlit share about the Word pane (ADR 0023): where the Word service
 //! (`merlit word serve`, crate `merlit-word`) answers, its certificate files, whether it runs, and the
-//! add-in [`manifest`] that tells Word where the pane is.
+//! add-in [`manifest`] that tells Word where the pane is. [`setup`] turns the pane on and off.
 
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+pub mod cert;
 pub mod manifest;
+pub mod setup;
+#[cfg(windows)]
+pub mod windows;
+
+/// What the commands say on another system.
+pub const WINDOWS_ONLY: &str = "the Word pane is for Word on Windows only";
 
 /// How the pane is served. This is the one place that sets it: the service, its guard and the manifest all
 /// follow the [`Address`].
@@ -78,9 +85,21 @@ pub fn cert_files() -> Result<CertFiles, String> {
     Ok(CertFiles { cert: dir.join("cert.pem"), key: dir.join("key.pem") })
 }
 
-/// Does the Word service answer at this address? Over HTTPS only `cert` is trusted, so another program cannot
-/// pass for it. Blocks for some seconds at most; not for an async task.
+/// Does the Word service answer at this address? Over HTTPS only the certificates in the file `cert`
+/// are trusted, dates included, so another program cannot pass for it. Blocks for some seconds at most; not for an async task.
 pub fn answers(address: &Address, cert: &Path) -> bool {
+    health(address, cert, false)
+}
+
+/// Is it our service that answers at this address, even with a certificate whose end date has passed? Only
+/// to name the process that holds the port: the certificate shown must be byte for byte one of those in
+/// the file `cert` and prove its key in the handshake, but its dates are not looked at. A connection that
+/// carries data is made with [`answers`]' check, never with this one.
+pub fn identifies(address: &Address, cert: &Path) -> bool {
+    health(address, cert, true)
+}
+
+fn health(address: &Address, cert: &Path, ignore_dates: bool) -> bool {
     let health = || -> Option<serde_json::Value> {
         let mut client = reqwest::blocking::Client::builder()
             .no_proxy()
@@ -89,7 +108,13 @@ pub fn answers(address: &Address, cert: &Path) -> bool {
             .resolve("localhost", address.socket())
             .timeout(Duration::from_secs(5));
         if address.scheme == Scheme::Https {
-            client = client.add_root_certificate(reqwest::Certificate::from_pem(&std::fs::read(cert).ok()?).ok()?);
+            if ignore_dates {
+                client = client.use_preconfigured_tls(same_certificate::config(&cert::read(&std::fs::read_to_string(cert).ok()?))?);
+            } else {
+                for trusted in reqwest::Certificate::from_pem_bundle(&std::fs::read(cert).ok()?).ok()? {
+                    client = client.add_root_certificate(trusted);
+                }
+            }
         }
         let origin = address.origin();
         let answer = client.build().ok()?.get(format!("{origin}/api/health")).header("origin", origin).send().ok()?;
@@ -98,14 +123,75 @@ pub fn answers(address: &Address, cert: &Path) -> bool {
     health().is_some_and(|h| h["service"] == SERVICE)
 }
 
+/// A TLS client that accepts a server certificate when it is one of ours, whatever its dates.
+mod same_certificate {
+    use super::cert::Cert;
+    use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+    use rustls::crypto::{ring, verify_tls12_signature, verify_tls13_signature, CryptoProvider};
+    use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+    use rustls::{ClientConfig, DigitallySignedStruct, Error, SignatureScheme};
+    use std::sync::Arc;
+
+    #[derive(Debug)]
+    struct Verifier {
+        ours: Vec<Vec<u8>>,
+        provider: Arc<CryptoProvider>,
+    }
+
+    impl ServerCertVerifier for Verifier {
+        fn verify_server_cert(&self, end: &CertificateDer<'_>, _: &[CertificateDer<'_>], _: &ServerName<'_>, _: &[u8], _: UnixTime) -> Result<ServerCertVerified, Error> {
+            match self.ours.iter().any(|der| der.as_slice() == end.as_ref()) {
+                true => Ok(ServerCertVerified::assertion()),
+                false => Err(Error::General("not a certificate of Merlit".into())),
+            }
+        }
+
+        // the server must still prove that it holds the key of that certificate
+        fn verify_tls12_signature(&self, message: &[u8], cert: &CertificateDer<'_>, dss: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, Error> {
+            verify_tls12_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
+        }
+
+        fn verify_tls13_signature(&self, message: &[u8], cert: &CertificateDer<'_>, dss: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, Error> {
+            verify_tls13_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
+        }
+
+        fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+            self.provider.signature_verification_algorithms.supported_schemes()
+        }
+    }
+
+    /// None when there is no certificate to compare with.
+    pub fn config(ours: &[Cert]) -> Option<ClientConfig> {
+        if ours.is_empty() {
+            return None;
+        }
+        // deprecated for its lack of post-quantum key exchange; this client only verifies signatures on loopback
+        #[allow(deprecated)]
+        let provider = Arc::new(ring::default_provider());
+        let verifier = Verifier { ours: ours.iter().map(|c| c.der.clone()).collect(), provider: provider.clone() };
+        let config = ClientConfig::builder_with_provider(provider).with_safe_default_protocol_versions().ok()?;
+        Some(config.dangerous().with_custom_certificate_verifier(Arc::new(verifier)).with_no_client_auth())
+    }
+}
+
 /// The program that listens on this port of loopback (127.0.0.1 or ::1, or both), as `name.exe (process 1234)`;
 /// None when the system does not tell.
 #[cfg(windows)]
 pub fn port_program(port: u16) -> Option<String> {
+    let (pid, path) = port_holder(port)?;
+    Some(match path.as_deref().and_then(Path::file_name) {
+        Some(name) => format!("{} (process {pid})", name.to_string_lossy()),
+        None => format!("process {pid}"),
+    })
+}
+
+/// The process that listens on this port of loopback, and the path of its program when Windows tells it.
+#[cfg(windows)]
+fn port_holder(port: u16) -> Option<(u32, Option<PathBuf>)> {
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::NetworkManagement::IpHelper::{GetExtendedTcpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_LISTENER};
     use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
-    use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 
     /// The listeners of one family: (on loopback, not only on any address, process) for this port.
     /// `row`: size of a row in 32-bit words; `addr`: the words of its local address (`::1` ends with 1 in the
@@ -139,22 +225,30 @@ pub fn port_program(port: u16) -> Option<String> {
     let v6 = listeners(AF_INET6 as u32, std::mem::size_of::<MIB_TCP6ROW_OWNER_PID>() / 4, 0..4, (5, 13), &[0, 0, 0, u32::from_ne_bytes([0, 0, 0, 1])], port);
     let pid = v4.into_iter().chain(v6).max_by_key(|(loopback, _)| *loopback)?.1;
 
-    let mut path = [0u16; 1024];
-    let mut len = path.len() as u32;
-    // SAFETY: `len` is the length of `path`; the handle is checked before its use and closed once.
-    let named = unsafe {
+    // SAFETY: the handle is checked before its use and closed once.
+    let path = unsafe {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-        !process.is_null() && {
-            let done = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut len) != 0;
+        (!process.is_null()).then(|| {
+            let path = program_path(process);
             CloseHandle(process);
-            done
-        }
+            path
+        })
     };
-    let path = String::from_utf16_lossy(&path[..if named { len as usize } else { 0 }]);
-    Some(match path.rsplit('\\').next().filter(|n| !n.is_empty()) {
-        Some(name) => format!("{name} (process {pid})"),
-        None => format!("process {pid}"),
-    })
+    Some((pid, path.flatten()))
+}
+
+/// The path of the program that a process runs.
+///
+/// # Safety
+/// `process` is an open handle with the right to query it.
+#[cfg(windows)]
+unsafe fn program_path(process: windows_sys::Win32::Foundation::HANDLE) -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    let mut path = vec![0u16; 32 * 1024]; // the longest path of Windows
+    let mut len = path.len() as u32;
+    // SAFETY: `len` is the length of `path`.
+    let named = unsafe { windows_sys::Win32::System::Threading::QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut len) } != 0;
+    named.then(|| std::ffi::OsString::from_wide(&path[..len as usize]).into())
 }
 
 #[cfg(not(windows))]

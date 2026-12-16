@@ -14,7 +14,8 @@ mod self_update;
 
 use clap::{Args, Parser, Subcommand};
 use merlit_cli::apikeys::{self, Keys};
-use merlit_cli::{authors, build, check, crossref, data, dataroot, dedup, digitise, doctor, figures, ingest, issue, mcp, net, ocr, openalex, page, records, review, semantic, settings, setup};
+use merlit_cli::{authors, build, check, crossref, data, dataroot, dedup, digitise, doctor, figures, ingest, issue, mcp, net, ocr, openalex, page, records, review, semantic, settings, setup, word};
+use merlit_cli::word::setup::Action;
 
 #[derive(Parser)]
 #[command(name = "merlit", version = merlit_cli::VERSION, about = "The Merlit knowledge-base tool")]
@@ -219,6 +220,12 @@ enum Command {
 
 #[derive(Subcommand)]
 enum WordCommand {
+    /// Turn the Word pane on for this account, or repair it: make and trust its certificate (Windows asks you to confirm), register the add-in, start its service now and at each sign-in
+    Enable,
+    /// Turn the Word pane off and remove all that `enable` added (Windows asks you to confirm the removal of the certificate); documents keep their citations
+    Disable,
+    /// Print whether the Word pane is on, and each of its parts
+    Status,
     /// Serve the Word pane on this computer until the process ends; ends at once when it is served already
     Serve(merlit_word::Args),
 }
@@ -1172,9 +1179,18 @@ fn run(cli: &Cli) -> Result<(), Failure> {
 
 fn run_word(data: Option<PathBuf>, action: &WordCommand) -> Result<(), String> {
     if !cfg!(windows) {
-        return Err("the Word pane is for Word on Windows only".into());
+        return Err(word::WINDOWS_ONLY.into());
     }
     match action {
+        WordCommand::Enable => {
+            println!("Windows may ask whether to install a certificate, \"Merlit Word pane (localhost)\": answer Yes. It is made on this computer and only serves the pane.");
+            print_word(word::setup::run(Action::Enable)?)
+        }
+        WordCommand::Disable => {
+            println!("Windows may ask whether to delete the certificate \"Merlit Word pane (localhost)\": answer Yes.");
+            print_word(word::setup::run(Action::Disable)?)
+        }
+        WordCommand::Status => print_word(word::setup::run(Action::Status)?),
         WordCommand::Serve(args) => {
             // Windows without `consoleAllocationPolicy` (before 11 24H2) opens a console for the start at sign-in: close it.
             #[cfg(windows)]
@@ -1182,6 +1198,26 @@ fn run_word(data: Option<PathBuf>, action: &WordCommand) -> Result<(), String> {
             merlit_word::run(data, args)
         }
     }
+}
+
+fn print_word(status: word::setup::Status) -> Result<(), String> {
+    let yes = |part: bool| if part { "yes" } else { "no" };
+    println!("The Word pane is {}", match (status.on(), status.present) {
+        (true, _) => "on; restart Word when the Merlit button is not there yet",
+        (_, true) => "not complete: `merlit word enable` repairs it, `merlit word disable` removes it",
+        _ => "off",
+    });
+    if status.present {
+        let until = status.expires.map(|end| format!(" (until {})", end.format("%Y-%m-%d"))).unwrap_or_default();
+        println!("  certificate trusted: {}{until}", yes(status.certificate));
+        println!("  add-in registered:   {}", yes(status.registered));
+        println!("  starts at sign-in:   {}", yes(status.sign_in));
+        println!("  service running:     {}", yes(status.running));
+    }
+    for note in status.notes {
+        println!("note: {note}");
+    }
+    Ok(())
 }
 
 fn main() -> ExitCode {

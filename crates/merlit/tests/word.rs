@@ -10,9 +10,11 @@ fn bin() -> Command {
 #[cfg(not(windows))]
 #[test]
 fn the_word_pane_is_for_windows() {
-    let out = bin().args(["word", "serve"]).output().unwrap();
-    assert_eq!(out.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("Windows only"));
+    for action in ["serve", "enable", "disable", "status"] {
+        let out = bin().args(["word", action]).output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{action}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("Windows only"), "{action}");
+    }
 }
 
 #[cfg(windows)]
@@ -22,6 +24,7 @@ mod serve {
     use std::process::{Child, Command, Output, Stdio};
     use std::time::{Duration, Instant};
 
+    use merlit_cli::word::{cert, setup::Holder, windows, Address};
     use serde_json::Value;
 
     /// The User config, the state folder and two libraries of one test, and the service it started.
@@ -67,9 +70,9 @@ mod serve {
         }
 
         fn certificate(&self) {
-            let made = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
-            self.write("state/word/cert.pem", &made.cert.pem());
-            self.write("state/word/key.pem", &made.signing_key.serialize_pem());
+            let (cert, key) = cert::make(chrono::Utc::now()).unwrap();
+            self.write("state/word/cert.pem", &cert.pem);
+            self.write("state/word/key.pem", &key);
         }
 
         fn serve(&self) -> Command {
@@ -161,5 +164,55 @@ mod serve {
         let (code, err) = Sandbox::new("nocert").ends();
         assert_eq!(code, Some(1), "{err}");
         assert!(err.contains("cert.pem") && err.contains("`merlit word enable`"), "{err}");
+    }
+
+    #[test]
+    fn the_service_is_started_found_and_stopped_and_only_ours_is() {
+        let sandbox = Sandbox::new("start");
+        sandbox.certificate();
+        let address = Address { port: sandbox.port, ..Address::default() };
+        let cert = sandbox.dir.join("state/word/cert.pem");
+        let (certs, exe) = ([cert.clone()], [PathBuf::from(env!("CARGO_BIN_EXE_merlit"))]);
+        assert_eq!(windows::holder(&address, &certs, &exe), Holder::Nobody);
+
+        windows::start(sandbox.serve(), &address, &cert).unwrap();
+        let found = windows::holder(&address, &certs, &exe);
+        let Holder::Service { pid, exe: running } = found else { panic!("{found:?}") };
+        // another program, or another certificate, is not our service
+        let other = windows::holder(&address, &certs, &[PathBuf::from(r"C:\other\merlit.exe")]);
+        let unproven = windows::holder(&address, &[], &exe);
+        let refused = windows::stop(pid, &PathBuf::from(r"C:\other\merlit.exe"));
+        let alive = sandbox.title();
+        let stopped = windows::stop(pid, &running);
+        assert!(matches!(other, Holder::Other { merlit: false, .. }), "{other:?}");
+        assert!(matches!(unproven, Holder::Other { merlit: true, .. }), "{unproven:?}");
+        assert!(refused.is_err() && alive.is_some());
+        assert_eq!((stopped, windows::holder(&address, &certs, &exe)), (Ok(()), Holder::Nobody));
+    }
+
+    #[test]
+    fn a_service_that_cannot_start_is_said() {
+        let sandbox = Sandbox::new("nostart");
+        let address = Address { port: sandbox.port, ..Address::default() };
+        let why = windows::start(sandbox.serve(), &address, &sandbox.dir.join("state/word/cert.pem")).unwrap_err();
+        assert!(why.contains("ended at once"), "{why}");
+    }
+
+    #[test]
+    fn under_cargo_the_account_of_the_user_is_out_of_reach() {
+        let sandbox = Sandbox::new("account");
+        // `status` first: it changes nothing, and stops the test when the refusal is gone
+        for action in ["status", "enable", "disable"] {
+            let out = super::bin()
+                .args(["word", action])
+                .env("MERLIT_CONFIG_DIR", sandbox.dir.join("cfg"))
+                .env("MERLIT_STATE_DIR", sandbox.dir.join("state"))
+                .output()
+                .unwrap();
+            let why = String::from_utf8_lossy(&out.stderr).into_owned();
+            assert_eq!(out.status.code(), Some(1), "{action}: {why}");
+            assert!(why.contains("does not touch the certificates and the registry"), "{action}: {why}");
+            assert!(!sandbox.dir.join("state").exists(), "{action}");
+        }
     }
 }

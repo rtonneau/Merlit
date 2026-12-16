@@ -56,7 +56,7 @@ pub fn run(data: Option<PathBuf>, address: Address) -> Result<(), String> {
         if e.kind() != io::ErrorKind::AddrInUse {
             return Err(format!("cannot listen on {}: {e}", address.socket()));
         }
-        if word::answers(&address, &files.cert) {
+        if word::identifies(&address, &files.cert) {
             println!("the Word service already runs on {}", address.origin());
             return Ok(());
         }

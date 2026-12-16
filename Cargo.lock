@@ -3015,7 +3015,6 @@ dependencies = [
  "merlit-core",
  "merlit-dashboard",
  "merlit-word",
- "rcgen",
  "regex",
  "reqwest 0.12.28",
  "rpassword",
@@ -3065,11 +3064,13 @@ dependencies = [
  "libc",
  "merlit-core",
  "merlit-semantic",
+ "rcgen",
  "regex",
  "reqwest 0.12.28",
  "rfd",
  "rpassword",
  "rusqlite",
+ "rustls",
  "serde",
  "serde_json",
  "sha2",
@@ -3079,6 +3080,7 @@ dependencies = [
  "wasm-bindgen",
  "windows 0.61.3",
  "windows-sys 0.61.2",
+ "x509-parser",
 ]
 
 [[package]]
