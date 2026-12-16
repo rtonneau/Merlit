@@ -23,15 +23,15 @@
      inkscape:pageopacity="0.0"
      inkscape:pagecheckerboard="0"
      inkscape:deskcolor="#d1d1d1"
-     inkscape:zoom="2.2265193"
-     inkscape:cx="492.24814"
-     inkscape:cy="143.49752"
+     inkscape:zoom="0.78719345"
+     inkscape:cx="835.88094"
+     inkscape:cy="263.59467"
      inkscape:window-width="1920"
      inkscape:window-height="1017"
-     inkscape:window-x="-8"
-     inkscape:window-y="-8"
+     inkscape:window-x="1912"
+     inkscape:window-y="161"
      inkscape:window-maximized="1"
-     inkscape:current-layer="svg80" />
+     inkscape:current-layer="mug" />
   <title
      id="title1">Merlit banner</title>
   <!--
@@ -500,7 +500,8 @@
          xlink:href="#maple"
          transform="translate(630 240) scale(0.3)"
          fill="#E8801A"
-         id="use55" />
+         id="use55"
+         style="fill:#8a3a96;fill-opacity:1" />
     </g>
   </g>
   <g
