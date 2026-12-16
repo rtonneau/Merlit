@@ -301,3 +301,17 @@ The check SHALL validate `authors.toml` and warn, without failing, about an auth
 
 - WHEN a collection lists a paper folder that does not exist
 - THEN the check warns, naming the collection and the folder, and does not fail for it
+
+### Requirement: The Listed references file is checked
+
+`merlit check` SHALL check `references.bib` when the Data root has one.
+
+#### Scenario: Invalid references file is an error
+
+- WHEN the file cannot be parsed, or a key is used twice or by a card
+- THEN the check fails and names the key or the line
+
+#### Scenario: Reference that became a paper is a warning
+
+- WHEN a Listed reference has the DOI of a paper
+- THEN the check warns, naming both, and does not fail for it

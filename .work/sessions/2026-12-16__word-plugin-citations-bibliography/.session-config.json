@@ -444,15 +444,75 @@
         "ticket": "15-docs-and-checks",
         "commit": "67b48d5"
       }
+    },
+    {
+      "at": "2026-12-16T23:04:57.649Z",
+      "event": "changelog_written",
+      "phase": "finish-pending",
+      "detail": {
+        "bump": "minor"
+      }
+    },
+    {
+      "at": "2026-12-16T23:05:09.985Z",
+      "event": "pr_opened",
+      "phase": "finish-pending",
+      "detail": {
+        "url": "https://github.com/rtonneau/Merlit/pull/9"
+      }
+    },
+    {
+      "at": "2026-12-16T23:05:10.073Z",
+      "event": "spec_merged",
+      "phase": "finish-pending",
+      "detail": {
+        "capabilities": [
+          "base-check",
+          "reference-list",
+          "word-citations"
+        ]
+      }
+    },
+    {
+      "at": "2026-12-16T23:05:00.967Z",
+      "event": "session_finished",
+      "phase": "finished",
+      "files": [
+        "INDEX.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T23:05:15.901Z",
+      "event": "scratch_cleaned",
+      "phase": "finished",
+      "detail": {
+        "policy": "build-artifacts",
+        "removed": [
+          ".scratch/tests/2026-12-16__word-plugin-citations-bibliography/09/__pycache__",
+          ".scratch/tests/2026-12-16__word-plugin-citations-bibliography/13-review/target",
+          ".scratch/tests/2026-12-16__word-plugin-citations-bibliography/csl/node/node_modules",
+          ".scratch/tests/2026-12-16__word-plugin-citations-bibliography/pw/node_modules"
+        ],
+        "freedBytes": 4166188658
+      }
     }
   ],
   "start_commit": "3fb5c5e83c2522756b8d09450bcf1c45bbf329c7",
-  "current_phase": "finish-pending",
+  "current_phase": "finished",
   "git": {
     "branch": "feat/word-citations",
     "base_branch": "main",
     "branch_created_at": "2026-12-16T13:44:39.595Z",
-    "pr_url": null
+    "pr_url": "https://github.com/rtonneau/Merlit/pull/9"
   },
-  "ship_mode": "delegate"
+  "ship_mode": "delegate",
+  "changelog": {
+    "bump": "minor",
+    "floor": "minor",
+    "reason": null,
+    "bullets": 8,
+    "path": ".work/changelog/2026-12-16__word-plugin-citations-bibliography.md",
+    "written_at": "2026-12-16T23:04:57.626Z"
+  },
+  "finished_at": "2026-12-16T23:05:00.967Z"
 }
