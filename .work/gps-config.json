@@ -11,6 +11,10 @@
   },
   "release": {
     "versionFiles": [],
-    "versionFilesSource": "detected"
+    "versionFilesSource": "detected",
+    "githubRelease": "none",
+    "postBump": [
+      "cargo update --workspace --offline"
+    ]
   }
 }

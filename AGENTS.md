@@ -68,3 +68,6 @@ cargo built (`CARGO_BIN_EXE_merlit`). Scratch files and run artifacts go in `.sc
   widening them needs a reason in the commit.
 - Secrets (API keys) live in the OS keyring or environment variables, never in a file of this repository.
 - Changes are listed in `CHANGELOG.md`.
+- `/gps release` cuts a version with the `release` settings of `.work/gps-config.json`. Keep both: `postBump` updates
+  `Cargo.lock` (CI tests with `--locked`), and `githubRelease` is `none` because the `v*` tag makes cargo-dist
+  (`.github/workflows/release.yml`) create the GitHub Release; a second one made by gps would fail that workflow.
