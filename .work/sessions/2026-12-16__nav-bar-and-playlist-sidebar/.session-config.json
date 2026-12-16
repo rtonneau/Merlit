@@ -145,6 +145,30 @@
         "ticket": "03-collections-server",
         "commit": "3cc140b"
       }
+    },
+    {
+      "at": "2026-12-16T08:46:11.613Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/04-renames-reach-filters.md",
+        "03-implement/04-renames-reach-filters/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "04-renames-reach-filters"
+      }
+    },
+    {
+      "at": "2026-12-16T08:50:54.749Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/04-renames-reach-filters/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "04-renames-reach-filters",
+        "commit": "2580b93"
+      }
     }
   ],
   "start_commit": "2f4d83e65c9c545c00cc25b5cc92759932a4c1cd",
