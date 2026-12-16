@@ -30,3 +30,5 @@ Build, tests, type check and lint pass; the app tests pass.
 **Notes:**
 
 Use the Tags view as the model for layout, dialogs and unsaved input. The View menu of the App window lists the views, with its page side in `menuCommands.ts`; keep both in step.
+
+**Running without the user:** this run is unattended (`02-plan/plan.md`, "Running without stops"). Never wait for an answer or a click. For a choice left open, follow `01-grill/resume.md` and the specs, else take the simplest option that keeps the user's data safe, and write it in Review Notes. Stop only for a permission denial, a danger to the user's real files, or a needed change to the agreed specs. Never report failing work as done.

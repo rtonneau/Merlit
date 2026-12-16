@@ -30,4 +30,8 @@ All pass.
 
 **Notes:**
 
-Compute everything first, then write in one `Word.run`, and only the citations whose text or data changed: 100 citations took about 4 s to insert and 0.7 s to update. `compareLocationWith` orders footnotes against the body (proven). Live check, under the plan's rule for live checks: three citations, one in a footnote, and the bibliography; move one and Update; the numbers follow the document order.
+Compute everything first, then write in one `Word.run`, and only the citations whose text or data changed: 100 citations took about 4 s to insert and 0.7 s to update. `compareLocationWith` orders footnotes against the body (proven). Live check, under the rule below: three citations, one in a footnote, and the bibliography; move one and Update; the numbers follow the document order.
+
+**Running without the user:** this run is unattended (`02-plan/plan.md`, "Running without stops"). Never wait for an answer or a click. For a choice left open, follow `01-grill/resume.md` and the specs, else take the simplest option that keeps the user's data safe, and write it in Review Notes. Stop only for a permission denial, a danger to the user's real files, or a needed change to the agreed specs. Never report failing work as done.
+
+Live check in Word: only when Word is not already running and the desktop is reachable, with a time limit, always cleaning up. If it cannot run, write "not run" and the reason in Review Notes and go on. A defect of the feature that it shows is fixed before the ticket is done.

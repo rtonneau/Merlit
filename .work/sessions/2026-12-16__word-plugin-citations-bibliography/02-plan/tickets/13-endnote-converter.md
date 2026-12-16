@@ -32,3 +32,5 @@ All tests pass.
 **Notes:**
 
 A pure function over bytes, with no Word and no writes to the Data root. Fields nest (`EN.CITE` holds `EN.CITE.DATA`) and split over runs, so parse the field structure, not text. `<Pages>` before `<record>` is the cited page; `<pages>` inside `<record>` is the article's range. Merlit writes field data as base64 of UTF-16LE in `w:fldData`, as Word does. Test documents are made up; never commit or copy a real one.
+
+**Running without the user:** this run is unattended (`02-plan/plan.md`, "Running without stops"). Never wait for an answer or a click. For a choice left open, follow `01-grill/resume.md` and the specs, else take the simplest option that keeps the user's data safe, and write it in Review Notes. Stop only for a permission denial, a danger to the user's real files, or a needed change to the agreed specs. Never report failing work as done.

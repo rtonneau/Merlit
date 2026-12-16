@@ -33,3 +33,5 @@ All tests pass.
 **Notes:**
 
 Follow `collections.rs` (model, parse, dump, edit errors) and `check/collections.rs`. `bib::parse` keeps only the last entry of a repeated key and drops what it cannot read: the check needs both, with line numbers, so the parser must report them without changing what `library.bib` gives. The core stays pure (no file access, builds for wasm32). `dedup::clean_doi` and `dedup::normalise` exist.
+
+**Running without the user:** this run is unattended (`02-plan/plan.md`, "Running without stops"). Never wait for an answer or a click. For a choice left open, follow `01-grill/resume.md` and the specs, else take the simplest option that keeps the user's data safe, and write it in Review Notes. Stop only for a permission denial, a danger to the user's real files, or a needed change to the agreed specs. Never report failing work as done.
