@@ -168,6 +168,115 @@ To use a browser instead, or on a system other than Windows and macOS:
 merlit dashboard    # http://127.0.0.1:7878
 ```
 
+## 8. Cite in Word (Windows)
+
+Merlit can add a pane to Word. With it you insert citations of your papers and references in a document, and Merlit writes
+the bibliography and keeps the numbers in order.
+
+You need desktop Word for Windows, in a recent version of Microsoft 365. There is no pane in Word for Mac or Word on the web.
+You do not need administrator rights.
+
+### Turn the pane on
+
+1. Open Merlit, click the gear icon (**Settings**) and go to **Word pane**. Switch on **Word pane for this Windows account**.
+   Or run `merlit word enable` in a terminal.
+2. Windows asks whether to install a certificate named **Merlit Word pane (localhost)**. Click **Yes**. The window can be behind
+   the others, and Merlit waits two minutes for your answer. The certificate is made on your computer, is trusted for your
+   Windows account only and cannot sign others; Word needs it to open the pane. If you click No, nothing stays installed.
+3. Close Word and start it again. On the **Home** tab, click **Merlit**. The pane opens at the right. It loads a part from
+   Microsoft, so you need the internet, at least the first time.
+
+A small program, the Word service, now starts each time you sign in to Windows. It serves the pane on this computer only, also while
+the Merlit window is closed. `merlit word status` shows whether all parts are there, and so does `merlit doctor`.
+
+The certificate lasts two years. In its last month Settings and `merlit doctor` say so: click **Renew**, or run `merlit word enable`.
+
+### Cite
+
+- **Insert a citation.** Put the cursor where the citation goes, in the text or in a footnote. Type an author, a title, a year or
+  a key under **Find a work** and click the work. Click more works to cite them together. Fill in **Page**, or a text
+  **Before** and **After**, or tick **Leave the author out** if you need to. Click **Insert at the cursor**.
+- **Change a citation.** Put the cursor in it. The pane shows its works; change them and click **Save changes**. To remove a
+  citation, delete it in the text as any other text.
+- **Insert the bibliography.** Put the cursor in the paragraph before its place and click **Insert bibliography**. Do not type
+  in it: Merlit replaces what you type there.
+- **Update.** Merlit brings all numbers and the bibliography up to date after each insert and change. After you moved or deleted
+  citations yourself, or changed the details of a work in Merlit, click **Update**. In a very long document you can untick
+  **Update after each insert and change** and click **Update** when you are done.
+- **Choose the style** of the document under **Style of this document**. Ten styles come with Merlit. For another one, get its CSL
+  file (for example from the [Zotero style repository](https://www.zotero.org/styles)) and choose it under **Add a style (CSL file)**,
+  then pick it in the list. Some of these files only refer to another style; Merlit then names the one to get.
+- **Open in Merlit** in the citation, or **Open** beside a work you found, shows the work in the Merlit window, which starts if needed.
+
+A work that has no paper in your library goes in the **References** tab of Merlit: add it there by DOI, by title, by hand or from a BibTeX or
+RIS file, and the pane finds it. If you later add the paper itself, the next Update uses the paper's details and the References
+tab offers to remove the old entry.
+
+### Convert a document with EndNote citations
+
+1. Open the document and the Merlit pane. At **EndNote citations**, click **Preview the conversion**. Nothing changes yet. The pane
+   lists the works it found in your library, the works it would add to your references, and the citations it cannot convert.
+2. Click **Convert in a new document**. Merlit adds the new works to your references and opens a converted copy in a new window. Your
+   document stays as it is.
+3. In the new window, open the Merlit pane, choose the style, click **Update** and save the copy under a new name.
+
+Compare the copy with your document before you go on with it.
+
+### Share the document
+
+A document with Merlit citations is an ordinary Word document. A co-author without Merlit reads, prints and edits it, and sees the
+citations and the bibliography as you left them; they only cannot update them. The document holds a copy of the details of each
+cited work (authors, title, journal, year, DOI and the like) and the name of the style. It does not hold your PDFs, your notes
+or the place of your library. A co-author with Merlit can update the citations, also of works that are not in their library;
+the pane offers to add those.
+
+### What the messages mean
+
+| Message | What to do |
+|---|---|
+| Word says that it cannot load or start the add-in, or shows an add-in error or an empty pane (the words differ between versions) | The Word service does not answer, or its certificate is not trusted. Run `merlit word enable` (or click **Repair** in Settings), then open the pane again. `merlit doctor` names the part that fails. |
+| Word could not load its add-in library from Microsoft | Check the internet connection and open the pane again. |
+| This version of Word is too old for the Merlit pane | Update Word: **File > Account > Update Options**. |
+| There is no Merlit button on the Home tab | Close all Word windows and start Word again. If it is still missing, run `merlit word enable`. |
+| The certificate is not trusted: it was refused, or the question of Windows was not answered in time | Turn the pane on again and click **Yes**. If you want to leave it, run `merlit word disable`, which clears a question that was answered too late. |
+| Port 7879 of the Word service is used by a program | Close the program that the message names and try again. |
+| Text changed by hand | You typed over a citation. **Keep this text** leaves yours, and Merlit no longer renumbers it; **Replace it** writes Merlit's text. |
+| Not in your library | The document cites a work that your library does not have, for example one of a co-author. It still works; **Add to the references** keeps the work in your library too. |
+| Missing: ... You can still insert it | The work lacks a detail, such as the journal. Add it in Merlit and click **Update**. |
+| This document uses the style ..., which is not in this library | Choose another style, or add its CSL file. Nothing changes until then. |
+| Written by a newer version of Merlit | Someone used a newer Merlit. The citation stays as it is, but this version cannot update the document: [update Merlit](#update). |
+| Data that Merlit cannot read | A citation is damaged. Delete it and insert it again; until then the document cannot be updated. |
+
+### Limits
+
+- Citations work in the text, footnotes and endnotes, not in headers, footers or text boxes.
+- Names show as initials (J. Doe) when your library has only initials, also in styles that write full first names.
+- With Track Changes on, what an update rewrites is not marked as a change. A citation you insert is marked.
+- **Ctrl+Z** right after an update takes it back in one step, but Word does not always put back the citations in footnotes. Click
+  **Update** to set them right. After a failed update, Word's list of earlier steps is empty.
+- A document with hundreds of citations takes several seconds to update, and longer when all numbers change.
+- The conversion leaves EndNote citations in headers, footers, comments and text boxes as they are, and does not see citations
+  that are still plain text, such as `{Doe, 2019 #7}`. Documents of other citation programs cannot be converted.
+
+### Turn the pane off
+
+Switch it off in **Settings > Word pane**, or run `merlit word disable`. Windows asks to delete the certificate: click **Yes**. This
+removes the certificate, the button in Word and the start at sign-in. Your documents and your references stay.
+
+### Check the Word pane
+
+After an install or an update you can try all of it in a few minutes, in a new document:
+
+1. **Enable**: `merlit word enable`, click **Yes**, start Word again, open the pane from the **Home** tab.
+2. **Insert**: insert a citation of two works, then the bibliography.
+3. **Footnote**: make a footnote and insert a citation in it.
+4. **Update**: choose a numeric style (IEEE), move a citation to another place, click **Update**; the numbers follow.
+5. **Style change**: choose APA; the citations and the bibliography change.
+6. **EndNote conversion**: open a copy of a document with EndNote citations, preview, convert, and Update the new document.
+7. **Open in Merlit**: click it on a paper, with the Merlit window closed and with it open.
+8. **Sign out and in**: sign in to Windows again, do not start Merlit, and open the pane in Word.
+9. **Disable**: `merlit word disable`, click **Yes**. `merlit word status` says `off`, and after a new start of Word the button is gone.
+
 ## Update
 
 ```bash
@@ -181,7 +290,15 @@ With the MSI or a `cargo install` build there is no receipt: the command prints 
 [Releases page](https://github.com/rtonneau/Merlit/releases). After an update, `merlit data update`
 rewrites the template files of your Data root.
 
+If the [Word pane](#8-cite-in-word-windows) is on, `merlit self-update` stops its service and starts it again. Before you install a new
+MSI or rerun the installer, run `merlit word stop`, and `merlit word start` afterwards.
+
 ## Uninstall
+
+> [!IMPORTANT]
+> If you turned the [Word pane](#8-cite-in-word-windows) on, run `merlit word disable` **first**, and click **Yes** when Windows asks.
+> Without Merlit, its certificate, the button in Word and the start at sign-in would stay. If you uninstalled Merlit
+> already, install it again, run the command, then uninstall.
 
 If you used the MSI, uninstall **merlit** from **Settings > Apps**; its Start menu entry goes with it. Otherwise
 delete `merlit` (`merlit.exe` on Windows) from `~/.cargo/bin`, and the icon: **Merlit** in your Start menu
