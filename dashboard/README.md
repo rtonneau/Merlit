@@ -262,7 +262,7 @@ data update`). Nothing is committed.
   cache in the state folder, not the base, takes minutes and holds no lock.
 - Closed to agents: the POST is refused (403) and listed, and the GET is not open either.
 
-The Maintenance view (header tab, after Semantic) shows the four commands, each with what it does, a Run button, its
+The Maintenance view (nav bar tab, after Semantic) shows the four commands, each with what it does, a Run button, its
 progress and its last result with the time. It reads `GET /api/maintenance` on opening and every 1.5 s while one runs, so a
 command that was left running shows its progress on return. The check's errors are listed by paper, and a paper opens in
 the Library; the warnings follow. Vectors and templates ask first, in the page (minutes and a model download; edits to the
@@ -430,12 +430,16 @@ DNS-rebinding name or a cross-site request.
 - `--launcher "<program> [args]"` (default `merlit tasks run`, run from the repository root,
   split on white space) replaces the command; the tests use a stub and never start a real batch.
 
-## Page frame: header or status bar
+## Page frame: nav bar and status bar
 
-A browser tab shows the header (tabs, counts, agent link, Settings). The App window (`merlit app`, known by
-`window.ipc`) has no header: a bar at the bottom shows the Data root, the open Issues (red when one is an error),
-the queued Tasks and the agent link, whose panel opens upwards; a click on a count opens its view. The agent's
-notices and the out-of-date message show at the top in both, only when there is one (`web/src/shell/`).
+Every page has the nav bar at the top: the Merlit logo (a button: the full Library, with no paper and no filter),
+the tabs (Library, Issues, Tasks, Tags, Authors, Semantic, Maintenance), Add papers and Settings; the open view's tab
+is marked. The logo and the tabs go through the menu commands (`web/src/menuCommands.ts`), so a view or paper with
+unsaved input asks first. A browser tab also shows in its nav bar the counts (open Issues, red when one is an error,
+and queued Tasks), the agent link and the Data root. The App window (`merlit app`, known by `window.ipc`) keeps those
+in a status bar at the bottom, and its nav bar does not repeat them; the agent link's panel opens upwards; a click on
+a count opens its view. The agent's notices and the out-of-date message show under the nav bar, only when there is
+one (`web/src/shell/`).
 
 ## Dashboard link (agents)
 
@@ -458,7 +462,7 @@ can call every route, and can read a tab id from `/api/link/status` and accept a
 
 ### In the tab
 
-The header always has the link button: **Agent link**, **Agent connected** (an agent called in the last 5 minutes) or
+The nav bar of a browser tab (the status bar of the App window) always has the link button: **Agent link**, **Agent connected** (an agent called in the last 5 minutes) or
 **Agent paused**. It opens a panel with **Pause** / **Resume** and the activity list: the latest 50 entries (screen
 commands and screen reads, writes, Confirm requests and refusals), each with its outcome and reason. Other reads are not
 listed. The pause state and the list are held in memory, so a server restart un-pauses and empties the list.

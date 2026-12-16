@@ -14,15 +14,15 @@
   import { oneUse } from './oneUse.js';
   import { errorText } from './shared/errors.js';
   import { answerClose, forwardShortcuts, receiveCommands, sendState } from './appWindow.js';
-  import { Header, Notices, StatusBar, layoutOf } from './shell/index.js';
-  import { createMenuCommands, saveTheme } from './menuCommands.js';
+  import { NavBar, Notices, StatusBar, layoutOf } from './shell/index.js';
+  import { createMenuCommands, saveTheme, viewCommand } from './menuCommands.js';
   import { ConfirmDialog, type FilterRequest, type LibraryFilter, type OpenRequest } from './shared/index.js';
   import type { ConfirmRequest } from './confirm/index.js';
   import { INITIAL, startLink, type Link, type LinkChange, type LinkState } from './link/index.js';
   import { createScreen, createViews, type Outdated, type ViewName } from './screen/index.js';
   import type { Health, IssueList, SettingsView, TaskListing } from './generated/api.js';
 
-  // The layout is decided once, before the first paint: the App window has a status bar, a browser tab the header.
+  // The layout is decided once, before the first paint: the App window has a status bar, a browser tab the counts in its nav bar.
   const layout = layoutOf();
   let current = $state<ViewName>('Library');
   let root = $state('');
@@ -116,6 +116,11 @@
     },
     toggleLink: () => (linkState.paused ? (link as Link).resume() : (link as Link).pause()),
   });
+  // The nav bar and the status bar go through the menu's command: it asks before it leaves unsaved input.
+  function navigate(view: ViewName | 'Add papers') {
+    menuFailure = '';
+    menu(viewCommand(view)).catch((e: unknown) => { menuFailure = errorText(e); });
+  }
   // The shortcuts the App window does not see (Windows): the page sends them on, once each.
   $effect(() => forwardShortcuts());
   let menuFailure = $state(''); // why the last menu command failed
@@ -241,15 +246,9 @@
 </script>
 
 <div class="flex min-h-screen flex-col">
-  {#if layout === 'header'}
-    <Header {current} {root} {issues} {queued} link={linkState} {go} onpause={() => (link as Link).pause()} onresume={() => (link as Link).resume()}>
-      {@render notices()}
-    </Header>
-  {:else if menuFailure || notes.length || outdated}
-    <div class="sticky top-0 z-10 border-b border-slate-200 bg-white/95 pt-3 backdrop-blur dark:border-slate-800 dark:bg-slate-950/95">
-      {@render notices()}
-    </div>
-  {/if}
+  <NavBar counts={layout === 'header'} {current} {root} {issues} {queued} link={linkState} go={navigate} onpause={() => (link as Link).pause()} onresume={() => (link as Link).resume()}>
+    {@render notices()}
+  </NavBar>
 
   <main class="mx-auto w-full max-w-[110rem] flex-1 px-6 py-6">
     <h1 class="mb-4">{current}</h1>
@@ -273,7 +272,7 @@
   </main>
 
   {#if layout === 'bar'}
-    <StatusBar {current} {root} {issues} {queued} link={linkState} {go} onpause={() => (link as Link).pause()} onresume={() => (link as Link).resume()} />
+    <StatusBar {current} {root} {issues} {queued} link={linkState} go={navigate} onpause={() => (link as Link).pause()} onresume={() => (link as Link).resume()} />
   {/if}
 
   {#if leaving}

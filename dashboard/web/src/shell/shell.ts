@@ -1,7 +1,7 @@
 // What the page frame decides: which layout (the App window or a browser tab), and the colour of the counts.
 import type { AppWindowHost } from '../appWindow.js';
 
-/** The App window has a status bar at the bottom and no header; a browser tab has the header and no bar. */
+/** Both have the nav bar; the App window has the counts in a status bar at the bottom, a browser tab in the nav bar. */
 export type Layout = 'bar' | 'header';
 
 /** The layout of this page. The App window is the one that has `window.ipc` (appWindow.ts). */

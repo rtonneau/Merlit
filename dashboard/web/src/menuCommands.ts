@@ -34,6 +34,13 @@ export type PageCommand = (typeof PAGE_COMMANDS)[number];
 
 export type Theme = 'system' | 'light' | 'dark';
 
+/** The command of the menu (and of the nav bar) that opens a view. */
+export function viewCommand(view: ViewName | 'Add papers'): PageCommand {
+  if (view === 'Add papers') return 'file.add_papers';
+  if (view === 'Settings') return 'file.settings';
+  return `view.${view.toLowerCase()}` as PageCommand;
+}
+
 /** What the commands need of the App. */
 export interface MenuApp {
   views: Views;

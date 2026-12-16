@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
-import { PAGE_COMMANDS, createMenuCommands, saveTheme, type MenuApp, type PageCommand } from '../src/menuCommands.js';
+import { PAGE_COMMANDS, createMenuCommands, saveTheme, viewCommand, type MenuApp, type PageCommand } from '../src/menuCommands.js';
 import { createViews, type ViewName } from '../src/screen/index.js';
 
 /** An App that records what the page's controls were asked to do. */
@@ -130,4 +130,10 @@ test('a theme the server refuses is reported', async () => {
   const fetchJson = ((_: string, init?: RequestInit) =>
     Promise.resolve(init ? Response.json({ error: 'bad theme' }, { status: 422 }) : Response.json({ settings: {} }))) as typeof fetch;
   await assert.rejects(saveTheme('dark', fetchJson), /bad theme/);
+});
+
+// scenario: dashboard/Tab opens its view
+test('every nav tab, Add papers and Settings has a page command', () => {
+  const views = ['Library', 'Issues', 'Tasks', 'Tags', 'Authors', 'Semantic', 'Maintenance', 'Settings', 'Add papers'] as const;
+  for (const v of views) assert.ok((PAGE_COMMANDS as readonly string[]).includes(viewCommand(v)), v);
 });
