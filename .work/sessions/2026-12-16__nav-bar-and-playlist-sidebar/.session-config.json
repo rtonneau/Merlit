@@ -241,6 +241,30 @@
         "ticket": "07-side-bar-settings",
         "commit": "a0c2c69"
       }
+    },
+    {
+      "at": "2026-12-16T09:20:31.786Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/08-add-papers-to-collections.md",
+        "03-implement/08-add-papers-to-collections/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "08-add-papers-to-collections"
+      }
+    },
+    {
+      "at": "2026-12-16T09:33:49.353Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/08-add-papers-to-collections/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "08-add-papers-to-collections",
+        "commit": "0f975f0"
+      }
     }
   ],
   "start_commit": "2f4d83e65c9c545c00cc25b5cc92759932a4c1cd",

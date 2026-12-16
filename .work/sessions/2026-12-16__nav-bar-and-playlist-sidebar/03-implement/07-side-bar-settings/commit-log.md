@@ -39,6 +39,8 @@ Parent's note to the implementer: a browser driver is available. .scratch/tests/
 
 Parent: whole diff read. Fixed two P3 (correction pass 1): misleading help text, and a switch turned off and on again counted as unsaved when the order of the list changed. Web checks and the browser check pass again. No independent review (risk policy). Accepted. Requested model haiku, effort medium.
 
+Parent, correction: the ticket was completed while one browser check failed after the sort fix (it expected the click order in the file, which is sorted now: the product was right). The check was corrected and all pass (evidence/07-browser.txt).
+
 ## Blockers / Challenges
 
 None.
