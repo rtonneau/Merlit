@@ -1,0 +1,77 @@
+{
+  "session_id": "2026-12-16__word-plugin-citations-bibliography",
+  "feature_name": "word-plugin-citations-bibliography",
+  "scratch_dir": ".scratch/tests/2026-12-16__word-plugin-citations-bibliography",
+  "created_at": "2026-12-16T13:16:56.110Z",
+  "template_version": 2,
+  "history": [
+    {
+      "at": "2026-12-16T13:16:56.110Z",
+      "event": "session_started",
+      "phase": "grill",
+      "files": [
+        "01-grill/resume.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T13:40:19.922Z",
+      "event": "grill_written",
+      "phase": "plan-not-started",
+      "files": [
+        "01-grill/resume.md",
+        "01-grill/spec/word-citations.md",
+        "01-grill/spec/reference-list.md",
+        "01-grill/spec/base-check.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T13:40:25.651Z",
+      "event": "plan_started",
+      "phase": "plan",
+      "files": [
+        "02-plan/plan.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T13:44:39.595Z",
+      "event": "branch_created",
+      "phase": "plan",
+      "detail": {
+        "branch": "feat/word-citations",
+        "base": "main"
+      }
+    },
+    {
+      "at": "2026-12-16T13:44:39.681Z",
+      "event": "plan_written",
+      "phase": "ship",
+      "files": [
+        "02-plan/plan.md",
+        "02-plan/tickets/01-references-core.md",
+        "02-plan/tickets/02-references-server.md",
+        "02-plan/tickets/03-references-view.md",
+        "02-plan/tickets/04-references-import.md",
+        "02-plan/tickets/05-citation-styles.md",
+        "02-plan/tickets/06-word-service.md",
+        "02-plan/tickets/07-word-enable.md",
+        "02-plan/tickets/08-word-insert.md",
+        "02-plan/tickets/09-word-update.md",
+        "02-plan/tickets/10-word-edit-styles.md",
+        "02-plan/tickets/11-open-in-merlit.md",
+        "02-plan/tickets/12-endnote-conversion.md",
+        "02-plan/tickets/13-docs-and-live-check.md"
+      ],
+      "detail": {
+        "tickets": 13
+      }
+    }
+  ],
+  "start_commit": "3fb5c5e83c2522756b8d09450bcf1c45bbf329c7",
+  "current_phase": "ship",
+  "git": {
+    "branch": "feat/word-citations",
+    "base_branch": "main",
+    "branch_created_at": "2026-12-16T13:44:39.595Z",
+    "pr_url": null
+  }
+}
