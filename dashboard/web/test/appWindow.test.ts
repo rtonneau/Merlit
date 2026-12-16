@@ -56,7 +56,7 @@ const LIST: Shortcut[] = [
   { id: 'file.add_papers', ctrl: true, key: 'o' },
   { id: 'file.settings', ctrl: true, key: ',' },
   { id: 'edit.find', ctrl: true, key: 'f' },
-  ...['library', 'issues', 'tasks', 'tags', 'authors', 'semantic', 'maintenance'].map((v, i) => ({
+  ...['library', 'issues', 'tasks', 'tags', 'references', 'authors', 'semantic', 'maintenance'].map((v, i) => ({
     id: 'view.' + v,
     ctrl: true,
     key: String(i + 1),

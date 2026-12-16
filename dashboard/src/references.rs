@@ -33,8 +33,16 @@ use crate::{error, link, locked, AppState};
 const ROWS_MAX: u32 = 10;
 const ROWS_DEFAULT: u32 = 5;
 
-fn view(r: &Reference) -> ReferenceView {
+/// The folder of the paper that has the DOI of this reference: it took the reference over.
+fn taken_by(cards: &[merlit_core::index::Card], r: &Reference) -> Option<String> {
+    let doi = r.doi()?;
+    let k = model::known_papers(cards).into_iter().find(|k| k.doi.as_deref() == Some(doi.as_str()))?;
+    cards.iter().find(|c| c.key() == k.key).map(|c| c.folder.clone())
+}
+
+fn view(r: &Reference, paper: Option<String>) -> ReferenceView {
     ReferenceView {
+        paper,
         key: r.key.clone(),
         kind: r.kind.clone(),
         fields: r.fields.iter().map(|(n, v)| ReferenceField { name: n.clone(), value: merlit_core::bib::strip_delimiters(v).to_string() }).collect(),
@@ -42,8 +50,8 @@ fn view(r: &Reference) -> ReferenceView {
     }
 }
 
-fn list_of(doc: &Doc) -> ReferenceList {
-    ReferenceList { version: doc.version.clone(), references: doc.refs.list().iter().map(view).collect() }
+fn list_of(doc: &Doc, cards: &[merlit_core::index::Card]) -> ReferenceList {
+    ReferenceList { version: doc.version.clone(), references: doc.refs.list().iter().map(|r| view(r, taken_by(cards, r))).collect() }
 }
 
 fn unusable(why: Vec<String>) -> Response {
@@ -62,13 +70,13 @@ impl No {
     }
 }
 
-fn refusal(r: Refused<No>) -> Response {
+fn refusal(r: Refused<No>, cards: &[merlit_core::index::Card]) -> Response {
     match r {
         Refused::Stale(now) => dto::status(
             StatusCode::CONFLICT,
             &ReferenceStale {
                 error: format!("{} changed since it was read: its current content is given, nothing was saved", model::FILE),
-                current: list_of(&now),
+                current: list_of(&now, cards),
             },
         ),
         Refused::Unreadable(why) => unusable(why),
@@ -80,8 +88,8 @@ fn refusal(r: Refused<No>) -> Response {
 
 /// `GET /api/references`: the Listed references and the version of the list.
 pub async fn list(State(st): State<AppState>) -> Response {
-    match tokio::task::spawn_blocking(move || disk::read(&st.root)).await {
-        Ok(Ok(doc)) => dto::sorted(&list_of(&doc)).into_response(),
+    match tokio::task::spawn_blocking(move || disk::read(&st.root).map(|doc| (doc, disk::cards(&st.root)))).await {
+        Ok(Ok((doc, cards))) => dto::sorted(&list_of(&doc, &cards)).into_response(),
         Ok(Err(why)) => unusable(why),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
@@ -120,7 +128,7 @@ pub async fn lookup(State(st): State<AppState>, Query(p): Query<DoiParams>) -> R
         let refs = disk::read(&st.root).map(|d| d.refs).unwrap_or_default();
         found.key = found.suggest_key(|k| used_by_card(&cards, k) || refs.get(k).is_some()).unwrap_or_default();
         let duplicate = duplicate_of(&cards, &refs, &found).map(|(m, _)| m);
-        Ok(ReferenceLookup { reference: view(&found), duplicate })
+        Ok(ReferenceLookup { reference: view(&found, None), duplicate })
     })
     .await;
     match res {
@@ -250,7 +258,7 @@ pub async fn add(State(st): State<AppState>, Json(body): Json<SaveBody>) -> Resp
             }
             let missing = r.missing();
             if !missing.is_empty() {
-                return Err(No::refused(format!("a {} needs: {}", model::type_of(&r.kind).map_or("", |t| t.name), missing.join(", "))));
+                return Err(No::refused(format!("details missing for the type {}: {}", model::type_of(&r.kind).map_or("", |t| t.name), missing.join(", "))));
             }
             if let Some((found, same_doi)) = duplicate_of(&cards, refs, &r) {
                 let (what, owner) = match &found.paper {
@@ -275,8 +283,8 @@ pub async fn add(State(st): State<AppState>, Json(body): Json<SaveBody>) -> Resp
             Ok(r)
         });
         match added {
-            Ok((r, doc)) => link::noted((StatusCode::CREATED, dto::sorted(&ReferenceSaved { key: r.key.clone(), list: list_of(&doc) })).into_response(), shown(&r)),
-            Err(r) => refusal(r),
+            Ok((r, doc)) => link::noted((StatusCode::CREATED, dto::sorted(&ReferenceSaved { key: r.key.clone(), list: list_of(&doc, &disk::cards(&st.root)) })).into_response(), shown(&r)),
+            Err(r) => refusal(r, &disk::cards(&st.root)),
         }
     })
     .await
@@ -299,8 +307,8 @@ pub async fn edit(State(st): State<AppState>, UrlPath(key): UrlPath<String>, Jso
             Ok(new)
         });
         match changed {
-            Ok((r, doc)) => link::noted((StatusCode::OK, dto::sorted(&ReferenceSaved { key: r.key.clone(), list: list_of(&doc) })).into_response(), shown(&r)),
-            Err(r) => refusal(r),
+            Ok((r, doc)) => link::noted((StatusCode::OK, dto::sorted(&ReferenceSaved { key: r.key.clone(), list: list_of(&doc, &disk::cards(&st.root)) })).into_response(), shown(&r)),
+            Err(r) => refusal(r, &disk::cards(&st.root)),
         }
     })
     .await
@@ -319,8 +327,8 @@ pub async fn remove(State(st): State<AppState>, UrlPath(key): UrlPath<String>, Q
             refs.remove(&key).map_err(|why| No::Plain(StatusCode::NOT_FOUND, why))
         });
         match removed {
-            Ok((r, doc)) => link::noted((StatusCode::OK, dto::sorted(&ReferenceSaved { key: r.key.clone(), list: list_of(&doc) })).into_response(), shown(&r)),
-            Err(r) => refusal(r),
+            Ok((r, doc)) => link::noted((StatusCode::OK, dto::sorted(&ReferenceSaved { key: r.key.clone(), list: list_of(&doc, &disk::cards(&st.root)) })).into_response(), shown(&r)),
+            Err(r) => refusal(r, &disk::cards(&st.root)),
         }
     })
     .await
@@ -418,7 +426,7 @@ mod tests {
         let v = version(&app).await;
         let (st, no) = add(&app, &v, "book", &[("title", "A book"), ("author", "Doe, Jane"), ("year", "1999")]).await;
         assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
-        assert_eq!(no["error"], "a book needs: publisher");
+        assert_eq!(no["error"], "details missing for the type book: publisher");
         assert!(!root.join("references.bib").exists());
         let all = [("title", "A  book"), ("author", "Doe, Jane and Roe, R."), ("year", "1999"), ("publisher", "P"), ("note", "")];
         let (st, saved) = add(&app, &v, "BOOK", &all).await;
@@ -476,6 +484,18 @@ mod tests {
         assert!(!root.join("references.bib").exists());
         let body = json!({ "version": v, "kind": "article", "fields": fields(&same), "accept_likely": true });
         assert_eq!(ask(&app, "POST", "/api/references", Some(body)).await.0, StatusCode::CREATED);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // scenario: reference-list/Ingested paper takes over
+    #[tokio::test]
+    async fn a_listed_reference_whose_doi_a_paper_has_names_the_paper() {
+        let (root, app) = bed("takeover");
+        let entry = "@article{Doe_2001,\n  author = {Doe, J.},\n  title = {One},\n  journal = {J},\n  year = {2001},\n  doi = {10.0000/T_2099},\n}\n@article{Roe_2002,\n  author = {Roe, R.},\n  title = {Two},\n  journal = {J},\n  year = {2002},\n}\n";
+        fs::write(root.join("references.bib"), entry).unwrap();
+        let (st, list) = ask(&app, "GET", "/api/references", None).await;
+        assert_eq!(st, StatusCode::OK, "{list}");
+        assert_eq!((list["references"][0]["paper"].clone(), list["references"][1]["paper"].clone()), (json!("2099_T_p"), Value::Null), "{list}");
         let _ = fs::remove_dir_all(&root);
     }
 

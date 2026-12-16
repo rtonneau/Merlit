@@ -5,6 +5,7 @@
   import { Tasks } from './tasks/index.js';
   import { Settings } from './settings/index.js';
   import { Tags } from './tags/index.js';
+  import { References } from './references/index.js';
   import { Authors } from './authors/index.js';
   import { Semantic } from './semantic/index.js';
   import { Maintenance } from './maintenance/index.js';
@@ -326,6 +327,8 @@
         <Tasks onchange={refreshCounts} {views} />
       {:else if current === 'Tags'}
         <Tags {views} />
+      {:else if current === 'References'}
+        <References onopen={(folder: string) => { showLibraryPaper(folder); }} {views} />
       {:else if current === 'Authors'}
         <Authors onfilter={(f: LibraryFilter) => void showLibraryFiltered(f)} onopen={showLibraryPaper} {views} />
       {:else if current === 'Semantic'}

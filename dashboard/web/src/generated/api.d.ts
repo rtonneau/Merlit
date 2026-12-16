@@ -1200,6 +1200,10 @@ export interface ReferenceView {
      * The details its type needs and it lacks.
      */
     missing: string[];
+    /**
+     * The folder of the paper that has its DOI (it took the reference over); null when none.
+     */
+    paper: string | null;
 }
 
 /**

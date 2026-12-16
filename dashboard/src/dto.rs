@@ -229,6 +229,8 @@ pub struct ReferenceView {
     pub kind: String,
     /// The details its type needs and it lacks.
     pub missing: Vec<String>,
+    /// The folder of the paper that has its DOI (it took the reference over); null when none.
+    pub paper: Option<String>,
 }
 
 /// `GET /api/references`: the Listed references in file order, and the version of the file that a

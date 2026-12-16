@@ -4,7 +4,7 @@
 // The views that are mounted register their controls here (`createViews`): `library`, `paper`
 // (the open paper), `ingest` (the Library's Add papers panel, refreshed with it; its `status`
 // reads the run's status only, after a confirmed Ingest run: change view "Ingest"), `issues`,
-// `tasks`, `tags`, `authors`, `semantic`, `maintenance`, `settings`.
+// `tasks`, `tags`, `references`, `authors`, `semantic`, `maintenance`, `settings`.
 //
 // Commands (`args`) and their results; `screen` is the state below, without `selection`:
 //
@@ -43,7 +43,7 @@ import type { CollectionList, Hit, Issue, IssueList, Library, Paper, SearchResul
 import type { LinkChange } from '../link/index.js';
 import type { CommandName } from '../maintenance/maintenance.js';
 
-export const VIEWS = ['Library', 'Issues', 'Tasks', 'Tags', 'Authors', 'Semantic', 'Maintenance', 'Log', 'Settings'] as const;
+export const VIEWS = ['Library', 'Issues', 'Tasks', 'Tags', 'References', 'Authors', 'Semantic', 'Maintenance', 'Log', 'Settings'] as const;
 /** A view of the header's nav. */
 export type ViewName = (typeof VIEWS)[number];
 
@@ -146,6 +146,7 @@ export interface ViewRegistry {
   ingest: IngestControls;
   tasks: TasksControls;
   tags: ViewControls;
+  references: ViewControls;
   authors: AuthorsControls;
   semantic: ViewControls;
   maintenance: MaintenanceControls;
