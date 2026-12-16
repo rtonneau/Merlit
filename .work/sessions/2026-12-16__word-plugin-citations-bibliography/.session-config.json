@@ -108,6 +108,30 @@
         "ticket": "01-references-core",
         "commit": "d0e58e0"
       }
+    },
+    {
+      "at": "2026-12-16T14:01:56.809Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/02-references-server.md",
+        "03-implement/02-references-server/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "02-references-server"
+      }
+    },
+    {
+      "at": "2026-12-16T14:17:37.740Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/02-references-server/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "02-references-server",
+        "commit": "caa7cb0"
+      }
     }
   ],
   "start_commit": "3fb5c5e83c2522756b8d09450bcf1c45bbf329c7",
