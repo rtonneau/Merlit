@@ -1,0 +1,86 @@
+{
+  "session_id": "2026-12-16__nav-bar-and-playlist-sidebar",
+  "feature_name": "nav-bar-and-playlist-sidebar",
+  "scratch_dir": ".scratch/tests/2026-12-16__nav-bar-and-playlist-sidebar",
+  "created_at": "2026-12-16T07:51:36.703Z",
+  "template_version": 2,
+  "history": [
+    {
+      "at": "2026-12-16T07:51:36.703Z",
+      "event": "session_started",
+      "phase": "grill",
+      "files": [
+        "01-grill/resume.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T08:03:56.631Z",
+      "event": "grill_written",
+      "phase": "plan-not-started",
+      "files": [
+        "01-grill/resume.md",
+        "01-grill/spec/dashboard.md",
+        "01-grill/spec/desktop-app.md",
+        "01-grill/spec/base-check.md",
+        "01-grill/spec/agent-link.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T08:03:56.740Z",
+      "event": "plan_started",
+      "phase": "plan",
+      "files": [
+        "02-plan/plan.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T08:17:16.739Z",
+      "event": "auto_started",
+      "phase": "plan",
+      "detail": {
+        "target": "finish",
+        "steps": "write:plan → ship → finish",
+        "shipMode": "delegate"
+      }
+    },
+    {
+      "at": "2026-12-16T08:19:53.610Z",
+      "event": "branch_created",
+      "phase": "plan",
+      "detail": {
+        "branch": "feat/nav-bar-collections",
+        "base": "main"
+      }
+    },
+    {
+      "at": "2026-12-16T08:19:53.655Z",
+      "event": "plan_written",
+      "phase": "ship",
+      "files": [
+        "02-plan/plan.md",
+        "02-plan/tickets/01-nav-bar.md",
+        "02-plan/tickets/02-collections-core.md",
+        "02-plan/tickets/03-collections-server.md",
+        "02-plan/tickets/04-renames-reach-filters.md",
+        "02-plan/tickets/05-side-bar.md",
+        "02-plan/tickets/06-edit-collections.md",
+        "02-plan/tickets/07-side-bar-settings.md",
+        "02-plan/tickets/08-add-papers-to-collections.md",
+        "02-plan/tickets/09-smart-collections.md",
+        "02-plan/tickets/10-agent-collections.md",
+        "02-plan/tickets/11-agent-deletes-collection.md"
+      ],
+      "detail": {
+        "tickets": 11
+      }
+    }
+  ],
+  "start_commit": "2f4d83e65c9c545c00cc25b5cc92759932a4c1cd",
+  "current_phase": "ship",
+  "git": {
+    "branch": "feat/nav-bar-collections",
+    "base_branch": "main",
+    "branch_created_at": "2026-12-16T08:19:53.610Z",
+    "pr_url": null
+  }
+}

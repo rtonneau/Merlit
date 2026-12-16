@@ -84,11 +84,19 @@ The native window in which `merlit app` shows the Dashboard; one per user sessio
 _Avoid_: desktop app, client, GUI
 
 **Menu bar**:
-The system's own menu of the App window (File, Edit, View, Tools, Help); a browser tab has none and keeps the header's tabs instead.
+The system's own menu of the App window (File, Edit, View, Tools, Help); a browser tab has none.
 _Avoid_: toolbar, navigation
 
+**Nav bar**:
+The row at the top of the Dashboard, under the Menu bar in the App window, with the Merlit logo (a click shows the full Library) and one tab per view.
+_Avoid_: header, toolbar, menu
+
+**Side bar**:
+The column at the left of every view, which can be collapsed, with the fixed entries (All papers, Recently added, Not in a collection) and the tree of Collections.
+_Avoid_: navigation pane, drawer, panel
+
 **Status bar**:
-The thin row at the bottom of the App window with the Data root, the open Issues, the queued Tasks and the Dashboard link; it takes the place of the header there.
+The thin row at the bottom of the App window with the Data root, the open Issues, the queued Tasks and the Dashboard link; in a browser tab the Nav bar carries these.
 _Avoid_: footer, header
 
 **Maintenance command**:
@@ -130,6 +138,14 @@ _Avoid_: import job, conversion batch (a Batch runs tasks)
 **Tag list**:
 The tracked `tags.toml` at the repository root: every tag a card may use, each with an optional one-line description; edited in the Dashboard's Tags view (add, describe, rename, remove), where a rename or removal rewrites every card that uses the tag.
 _Avoid_: tag vocabulary, allowed tags section
+
+**Collection**:
+A named group of papers of the base that the user makes in the Side bar, kept in `collections.toml` of the Data root. It refers to papers and never holds them: a paper can be in several, and deleting a Collection deletes no paper. It is hand-picked (the user adds the papers; it can contain other Collections, whose papers it then shows too) or a Smart collection.
+_Avoid_: sub-library, playlist, folder, reading list, shelf
+
+**Smart collection**:
+A Collection defined by saved Library filters (tag, author, year, text) that a paper must all match, so its papers follow the base. Inside a hand-picked Collection it matches only that Collection's papers; it contains no other Collection.
+_Avoid_: saved search, dynamic collection, filter
 
 **Author entry**:
 One author as the base knows them: the card's "Surname I." form as identity (one entry per distinct normalised name, no merging of variants), with its Author details (the full name from authors.toml, else from library.bib), stored in the generated `authors` table of records.sqlite and listed in the Dashboard's Authors view.
