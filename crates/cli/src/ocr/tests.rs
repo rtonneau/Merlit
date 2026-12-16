@@ -157,6 +157,50 @@ fn names(dir: &Path) -> Vec<String> {
     v
 }
 
+/// The error of a rename to another drive.
+fn other_drive(_: &Path, _: &Path) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::CrossesDevices.into())
+}
+
+// scenario: ingest-runs/State folder on another drive
+#[test]
+fn a_folder_moves_to_another_drive_whole() {
+    let tmp = Scratch::new("move-dir");
+    let (src, dst) = (tmp.path().join("paper"), tmp.path().join("out").join("paper"));
+    std::fs::create_dir_all(src.join("not_to_use").join("empty")).unwrap();
+    std::fs::create_dir_all(dst.parent().unwrap()).unwrap();
+    std::fs::write(src.join("card.md"), b"card").unwrap();
+    std::fs::write(src.join("not_to_use").join("a.pdf"), b"%PDF").unwrap();
+    move_dir_with(&src, &dst, other_drive).unwrap();
+    assert!(!src.exists());
+    assert_eq!(names(&dst), ["card.md", "not_to_use"]);
+    assert_eq!(std::fs::read(dst.join("card.md")).unwrap(), b"card");
+    assert_eq!(std::fs::read(dst.join("not_to_use").join("a.pdf")).unwrap(), b"%PDF");
+    assert!(dst.join("not_to_use").join("empty").is_dir());
+    // no partial copy is left beside it
+    assert_eq!(names(dst.parent().unwrap()), ["paper"]);
+}
+
+// scenario: ingest-runs/Move that fails keeps the paper
+#[test]
+fn a_folder_that_cannot_be_moved_stays_whole() {
+    let tmp = Scratch::new("move-dir-fails");
+    let src = tmp.path().join("paper");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(src.join("card.md"), b"card").unwrap();
+    // the destination's parent does not exist, so the copy fails
+    let err = move_dir_with(&src, &tmp.path().join("none").join("paper"), other_drive).unwrap_err();
+    assert!(err.contains("cannot copy"), "{err}");
+    // another error than "other drive" is returned, with no copy tried
+    let refused = |_: &Path, _: &Path| Err(std::io::Error::other("refused"));
+    assert_eq!(move_dir_with(&src, &tmp.path().join("b"), refused).unwrap_err(), "refused");
+    // an existing folder is never replaced
+    std::fs::create_dir(tmp.path().join("taken")).unwrap();
+    assert!(move_dir_with(&src, &tmp.path().join("taken"), other_drive).unwrap_err().contains("already exists"));
+    assert_eq!(std::fs::read(src.join("card.md")).unwrap(), b"card");
+    assert_eq!(names(tmp.path()), ["paper", "taken"]);
+}
+
 // scenario: paper-conversion/Oversized or non-PDF file is refused
 #[test]
 fn an_unusable_file_is_refused_before_any_upload() {

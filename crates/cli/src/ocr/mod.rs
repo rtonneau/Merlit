@@ -401,6 +401,69 @@ pub fn rename(src: &Path, dst: &Path) -> std::io::Result<()> {
     unreachable!()
 }
 
+/// A rename refused because the two paths are on different drives.
+fn crosses_drives(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::CrossesDevices || e.raw_os_error() == Some(if cfg!(windows) { 17 } else { 18 })
+}
+
+/// Move a folder to `dst`, also to another drive; never onto an existing path.
+pub fn move_dir(src: &Path, dst: &Path) -> Result<(), String> {
+    move_dir_with(src, dst, rename)
+}
+
+/// [`move_dir`] with its first rename given (the tests have no second drive). On another drive the
+/// folder is copied under a partial name, compared file by file and put in place; `src` is
+/// removed only after that, so a failure before leaves it whole and nothing at `dst`.
+fn move_dir_with(src: &Path, dst: &Path, first: impl Fn(&Path, &Path) -> std::io::Result<()>) -> Result<(), String> {
+    if dst.exists() {
+        return Err(format!("{} already exists", dst.display()));
+    }
+    match first(src, dst) {
+        Ok(()) => return Ok(()),
+        Err(e) if crosses_drives(&e) => {}
+        Err(e) => return Err(io_text(&e)),
+    }
+    let partial = dst.with_file_name(format!(".{}.partial-{}", name_of(dst), stamp()));
+    copy_dir_checked(src, &partial).and_then(|()| rename(&partial, dst)).map_err(|e| {
+        let _ = std::fs::remove_dir_all(&partial);
+        format!("cannot copy {} to {}: {}", src.display(), dst.display(), io_text(&e))
+    })?;
+    let tries = 10;
+    for attempt in 1.. {
+        match std::fs::remove_dir_all(src) {
+            Err(e) if cfg!(windows) && held(&e) && attempt < tries => std::thread::sleep(Duration::from_secs(1)),
+            Err(e) => {
+                return Err(format!(
+                    "{} is copied to {}, but the original cannot be removed ({}): delete it by hand",
+                    src.display(),
+                    dst.display(),
+                    io_text(&e)
+                ))
+            }
+            Ok(()) => break,
+        }
+    }
+    Ok(())
+}
+
+/// Copy the folder `src` to the new folder `dst`, and compare each copy with its original.
+fn copy_dir_checked(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let (from, to) = (entry.path(), dst.join(entry.file_name()));
+        if from.is_dir() {
+            copy_dir_checked(&from, &to)?;
+        } else {
+            std::fs::copy(&from, &to)?;
+            if crate::dedup::digest(&from)? != crate::dedup::digest(&to)? {
+                return Err(std::io::Error::other(format!("the copy of {} differs", from.display())));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Move a file to `dst`, also to another drive; never onto an existing file.
 pub fn move_file(src: &Path, dst: &Path) -> std::io::Result<()> {
     if dst.exists() {
@@ -408,7 +471,7 @@ pub fn move_file(src: &Path, dst: &Path) -> std::io::Result<()> {
     }
     match rename(src, dst) {
         Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices || e.raw_os_error() == Some(if cfg!(windows) { 17 } else { 18 }) => {
+        Err(e) if crosses_drives(&e) => {
             std::fs::copy(src, dst)?;
             std::fs::remove_file(src)
         }

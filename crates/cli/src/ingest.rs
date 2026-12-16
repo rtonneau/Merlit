@@ -664,7 +664,7 @@ pub fn duplicate(root: &Path, folder: &str) -> Result<PathBuf, String> {
         return Err(format!("{} exists", posix(dest.strip_prefix(root).unwrap_or(&dest))));
     }
     std::fs::create_dir_all(dest.parent().expect("parent")).map_err(|e| io_text(&e))?;
-    crate::ocr::rename(&src, &dest).map_err(|e| io_text(&e))?;
+    crate::ocr::move_dir(&src, &dest)?;
     Ok(dest)
 }
 
