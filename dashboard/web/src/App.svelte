@@ -8,6 +8,7 @@
   import { Authors } from './authors/index.js';
   import { Semantic } from './semantic/index.js';
   import { Maintenance } from './maintenance/index.js';
+  import { Log, newErrors, seenId } from './log/index.js';
   import { loadTagInfo } from './tagInfo.svelte.js';
   import { loadAuthorInfo } from './authorInfo.svelte.js';
   import { applyTheme, watchTheme } from './theme.js';
@@ -21,7 +22,7 @@
   import { INITIAL, startLink, type Link, type LinkChange, type LinkState } from './link/index.js';
   import { createScreen, createViews, type Outdated, type ViewName } from './screen/index.js';
   import { ALL_PAPERS, SideBar, entryAfterLoad, entryAfterNav, entryName, type Entry } from './collections/index.js';
-  import type { ApiError, CollectionList, Health, IssueList, SettingsView, TaskListing } from './generated/api.js';
+  import type { ApiError, CollectionList, Health, IssueList, LogView, SettingsView, TaskListing } from './generated/api.js';
 
   // The layout is decided once, before the first paint: the App window has a status bar, a browser tab the counts in its nav bar.
   const layout = layoutOf();
@@ -34,6 +35,7 @@
   const addClick = oneUse();
   let issues = $state<{ open: number; errors: number } | null>(null); // { open, errors } or null while unknown
   let queued = $state<number | null>(null);
+  let logErrors = $state(0); // the errors of the Log since its view was last opened
   let navHeight = $state(0);
   // The Collections as last read, why they cannot be read now, and the entry of the side bar the Library shows.
   let collections = $state.raw<CollectionList | null>(null);
@@ -171,6 +173,7 @@
   function switchTo(view: ViewName) {
     if (view !== current) leaveOutdated();
     current = view;
+    if (view === 'Log') logErrors = 0;
   }
 
   function leaveOutdated() {
@@ -214,6 +217,13 @@
       queued = d.tasks.filter((t) => t.status === 'queued').length;
     } catch {
       queued = null;
+    }
+    try {
+      const { entries } = await json<LogView>('/api/log');
+      // While the view is open it is the one that marks them seen, as it reads.
+      logErrors = current === 'Log' ? 0 : newErrors(entries, seenId());
+    } catch {
+      // the Log's own view says why it cannot be read; the count stays as it was
     }
   }
 
@@ -288,7 +298,7 @@
 </script>
 
 <div class="flex min-h-screen flex-col">
-  <NavBar bind:height={navHeight} counts={layout === 'header'} {current} {root} {issues} {queued} link={linkState} go={navigate} onpause={() => (link as Link).pause()} onresume={() => (link as Link).resume()}>
+  <NavBar bind:height={navHeight} counts={layout === 'header'} {current} {root} {issues} {queued} {logErrors} link={linkState} go={navigate} onpause={() => (link as Link).pause()} onresume={() => (link as Link).resume()}>
     {@render notices()}
   </NavBar>
 
@@ -311,6 +321,8 @@
         <Semantic onopen={showLibraryPaper} {views} />
       {:else if current === 'Maintenance'}
         <Maintenance onopen={showLibraryPaper} {views} />
+      {:else if current === 'Log'}
+        <Log onseen={() => (logErrors = 0)} {views} />
       {:else}
         <Settings {views} onsettings={(h: string[]) => (hidden = h)} />
       {/if}

@@ -56,6 +56,7 @@ test('every page command does what its control does', async () => {
     'view.authors': ['go Authors'],
     'view.semantic': ['go Semantic'],
     'view.maintenance': ['go Maintenance'],
+    'view.log': ['go Log'],
     'view.theme.system': ['theme system'],
     'view.theme.light': ['theme light'],
     'view.theme.dark': ['theme dark'],
@@ -219,6 +220,6 @@ test('a theme the server refuses is reported', async () => {
 
 // scenario: dashboard/Tab opens its view
 test('every nav tab, Add papers and Settings has a page command', () => {
-  const views = ['Library', 'Issues', 'Tasks', 'Tags', 'Authors', 'Semantic', 'Maintenance', 'Settings', 'Add papers'] as const;
+  const views = ['Library', 'Issues', 'Tasks', 'Tags', 'Authors', 'Semantic', 'Maintenance', 'Log', 'Settings', 'Add papers'] as const;
   for (const v of views) assert.ok((PAGE_COMMANDS as readonly string[]).includes(viewCommand(v)), v);
 });

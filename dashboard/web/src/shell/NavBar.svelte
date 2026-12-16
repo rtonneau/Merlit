@@ -14,6 +14,8 @@
     root: string;
     issues: IssueCount;
     queued: number | null;
+    /** The errors of the Log since its view was last opened. */
+    logErrors: number;
     link: LinkState;
     go: (view: ViewName | 'Add papers') => void;
     onpause: () => Promise<void>;
@@ -22,7 +24,7 @@
     /** The height of the bar in pixels, for what stays under it. */
     height?: number;
   }
-  let { counts, current, root, issues, queued, link, go, onpause, onresume, children, height = $bindable(0) }: Props = $props();
+  let { counts, current, root, issues, queued, logErrors, link, go, onpause, onresume, children, height = $bindable(0) }: Props = $props();
   let tone = $derived(issueTone(issues));
 
   const tab = 'inline-flex items-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-sm font-medium transition-colors';
@@ -77,6 +79,13 @@
       {#each plain.slice(1) as t (t.view)}
         <button class="{tab} {current === t.view ? on : off}" title={t.title} onclick={() => { go(t.view); }}>{t.view}</button>
       {/each}
+      <button
+        class="{tab} {current === 'Log' ? on : off}"
+        title="what was asked of the server and how it went"
+        onclick={() => { go('Log'); }}>
+        Log
+        {#if logErrors > 0}<span class="rounded-full bg-rose-600 px-1.5 text-xs text-white" title="{logErrors} new error(s)">{logErrors}</span>{/if}
+      </button>
       <button
         class="{tab} {off}"
         title="scan, upload and ingest PDFs (Library panel)"

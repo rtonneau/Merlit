@@ -254,7 +254,7 @@ impl Log {
                     e.clone()
                 }
                 None => {
-                    let id = inner.next;
+                    let id = inner.next.max(1); // from 1: 0 is "nothing seen yet" to the page
                     let entry = LogEntry { id, time: time.clone(), kind, name, source, outcome, reason, count: 1, last: time };
                     inner.push(entry.clone());
                     entry
@@ -668,6 +668,7 @@ mod tests {
         send(&app, get_("/api/papers")).await;
         let all = entries(&app).await;
         let created = named_entry(&all, "Create collection");
+        assert_eq!(created["id"], 1, "the page takes 0 for nothing seen yet");
         assert_eq!((field(&created, "kind"), field(&created, "source"), field(&created, "outcome")), ("action", "user", "done"));
         assert!(field(&created, "reason").contains("Mine"), "it says which one: {created}");
         let saved = named_entry(&all, "Save card 2099_T_p");

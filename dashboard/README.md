@@ -367,6 +367,13 @@ the one of the request. What a Confirm request makes run is the agent's: `Confir
 - Every route that is not a `GET` has a name in `NAMES` of `log.rs` or is in its list of bookkeeping routes; a test fails
   otherwise, so a new route is named when it is added. The reason of a request that takes a secret or typed text (an API
   key, the Contact e-mail) is not kept, and neither a body nor a query string is ever read.
+- The Log view (nav bar tab after Maintenance; View > Log in the App window's menu; the agent's `view` command accepts
+  `Log`) lists the entries newest first with the time, action, source (`You` or `Agent`), result, reason and count, and reads
+  the Log again every 3 s while it is open. Entries of the details (a button or box that sent nothing) show only with Show
+  details on, which the browser remembers. All or Errors only (the entries of kind `error` and the actions refused or
+  failed), a text search over the lines, and Copy, which copies the lines shown as tab-separated text. The tab's red count is
+  the errors above the last id the view showed, kept in `localStorage`, so a trimmed Log does not disturb it; the page reads
+  it with the other counts every 10 s. When the Log cannot be read, the view says why.
 - The newest 1,000 actions and errors and, apart, the newest 1,000 details are kept, in memory and in
   `log/log.jsonl` of the state folder of the Data root (one JSON line each; a line that does not parse is skipped; the
   file is rewritten when it holds about twice that). A file that cannot be written stops nothing: the entries stay in memory.
@@ -539,9 +546,9 @@ DNS-rebinding name or a cross-site request.
 ## Page frame: nav bar and status bar
 
 Every page has the nav bar at the top: the Merlit logo (a button: the full Library, with no paper and no filter),
-the tabs (Library, Issues, Tasks, Tags, Authors, Semantic, Maintenance), Add papers and Settings; the open view's tab
+the tabs (Library, Issues, Tasks, Tags, Authors, Semantic, Maintenance, Log), Add papers and Settings; the open view's tab
 is marked. The logo and the tabs go through the menu commands (`web/src/menuCommands.ts`), so a view or paper with
-unsaved input asks first. A browser tab also shows in its nav bar the counts (open Issues, red when one is an error,
+unsaved input asks first. The Log tab carries a red count of the errors logged since the Log view was last opened, in the App window too. A browser tab also shows in its nav bar the counts (open Issues, red when one is an error,
 and queued Tasks), the agent link and the Data root. The App window (`merlit app`, known by `window.ipc`) keeps those
 in a status bar at the bottom, and its nav bar does not repeat them; the agent link's panel opens upwards; a click on
 a count opens its view. The agent's notices and the out-of-date message show under the nav bar, only when there is

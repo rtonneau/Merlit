@@ -43,7 +43,7 @@ import type { CollectionList, Hit, Issue, IssueList, Library, Paper, SearchResul
 import type { LinkChange } from '../link/index.js';
 import type { CommandName } from '../maintenance/maintenance.js';
 
-export const VIEWS = ['Library', 'Issues', 'Tasks', 'Tags', 'Authors', 'Semantic', 'Maintenance', 'Settings'] as const;
+export const VIEWS = ['Library', 'Issues', 'Tasks', 'Tags', 'Authors', 'Semantic', 'Maintenance', 'Log', 'Settings'] as const;
 /** A view of the header's nav. */
 export type ViewName = (typeof VIEWS)[number];
 
@@ -149,6 +149,7 @@ export interface ViewRegistry {
   authors: AuthorsControls;
   semantic: ViewControls;
   maintenance: MaintenanceControls;
+  log: ViewControls;
   settings: SettingsControls;
 }
 /** Most characters of highlighted text a screen read returns. */

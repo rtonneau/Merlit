@@ -295,7 +295,7 @@ impl Bridge {
                  paper, leaves an open Collection and clears the filters)."
             ),
             obj(
-                vec![("view", string_enum("the view", &["Library", "Issues", "Tasks", "Tags", "Authors", "Semantic", "Maintenance", "Settings"]))],
+                vec![("view", string_enum("the view", &["Library", "Issues", "Tasks", "Tags", "Authors", "Semantic", "Maintenance", "Log", "Settings"]))],
                 &["view"],
             ),
             |b, a| b.command("view", props(vec![("view", arg(a, "view").cloned().unwrap_or(V::Null))])),
