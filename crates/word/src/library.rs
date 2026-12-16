@@ -7,12 +7,15 @@ use std::cmp::Reverse;
 use std::path::Path;
 
 use merlit_cite::{Citation, CitedWork, Run, Style, Work};
-use merlit_cli::references as disk;
+use axum::http::StatusCode;
+use merlit_cli::references::{self as disk, Refused};
 use merlit_core::authors::fold;
 use merlit_core::document_citation::{DocumentWork, WorkDetails};
-use merlit_core::references::{self, Known, Reference};
+use merlit_core::references::{self, import, Known, Reference};
 use merlit_core::{bib, dedup};
 use serde::{Deserialize, Serialize};
+
+use crate::service::Refusal;
 
 /// Where the details of a work come from.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -94,7 +97,7 @@ pub struct Hits {
     pub problems: Vec<String>,
 }
 
-/// A work to cite: its key is all that [`format`] needs.
+/// A work as the pane shows it: its key is all that [`format`] needs.
 #[derive(Debug, Serialize)]
 pub struct Hit {
     pub key: String,
@@ -110,6 +113,22 @@ pub struct Hit {
     pub missing: Vec<&'static str>,
 }
 
+impl Hit {
+    fn of(work: &Work, source: Source) -> Hit {
+        let text = |names: &[&str]| names.iter().find_map(|n| work.text(n));
+        Hit {
+            authors: text(&["author"]),
+            title: text(&["title"]),
+            year: text(&["year", "date"]),
+            container: text(&["journal", "journaltitle", "booktitle", "publisher", "school", "institution"]),
+            missing: missing(work),
+            source,
+            kind: work.kind.clone(),
+            key: work.key.clone(),
+        }
+    }
+}
+
 /// The papers and Listed references that have every word of `q` in their key, authors, title or year, without
 /// regard to case and accents: the one with this key first, then the newest first. A Listed reference with the
 /// DOI of a paper is left out. No word, no hit.
@@ -121,17 +140,7 @@ pub fn search(root: &Path, q: &str, limit: usize) -> Hits {
     let library = Library::read(root);
     let mut hits: Vec<Hit> = Vec::new();
     for e in library.entries.into_iter().filter(|e| e.paper.is_none()) {
-        let text = |names: &[&str]| names.iter().find_map(|n| e.work.text(n));
-        let hit = Hit {
-            authors: text(&["author"]),
-            title: text(&["title"]),
-            year: text(&["year", "date"]),
-            container: text(&["journal", "journaltitle", "booktitle", "publisher", "school", "institution"]),
-            missing: missing(&e.work),
-            source: e.source,
-            kind: e.work.kind.clone(),
-            key: e.work.key.clone(),
-        };
+        let hit = Hit::of(&e.work, e.source);
         let fields = [Some(&hit.key), hit.authors.as_ref(), hit.title.as_ref(), hit.year.as_ref()];
         // word by word, so that no match runs over the end of one
         let have: Vec<String> = fields.into_iter().flatten().flat_map(|f| f.split_whitespace()).map(fold).collect();
@@ -200,7 +209,8 @@ pub struct UsedWork {
     pub key: String,
     #[serde(flatten)]
     pub work: WorkDetails,
-    pub source: Source,
+    /// To show it, with where it comes from.
+    pub shown: Hit,
 }
 
 struct Used {
@@ -233,7 +243,7 @@ pub fn format(root: &Path, style: &Style, citations: &[DocumentCitation]) -> Res
                 (None, Some(known)) => used.iter().position(|u| u.base.is_none() && same_copy(u, key, &known)).unwrap_or_else(|| {
                     let mut copy = copy.expect("known is made from it");
                     let taken = |k: &str| library.entries.iter().any(|e| e.work.key == k) || used.iter().any(|u| u.work.key == k);
-                    if key.is_empty() || taken(key) {
+                    if !disk::valid_key(key) || taken(key) {
                         copy.key = copy.free_key(taken);
                     }
                     used.push(Used { work: Work::from(&copy), known, base });
@@ -262,12 +272,44 @@ pub fn format(root: &Path, style: &Style, citations: &[DocumentCitation]) -> Res
             .into_iter()
             .map(|u| UsedWork {
                 work: WorkDetails::to_carry(&u.work.kind, &u.work.fields),
+                shown: Hit::of(&u.work, u.base.map_or(Source::Document, |b| library.entries[b].source)),
                 key: u.work.key,
-                source: u.base.map_or(Source::Document, |b| library.entries[b].source),
             })
             .collect(),
         problems: library.problems,
     })
+}
+
+/// Add a work that only the document has to the Listed references, under the key [`format`] gave it, by which (or by
+/// its DOI) its citations find it. The details come from the document, which anybody can have written: they are
+/// checked as those the user types. Details its type needs may be missing, the References view says so. 422 with the
+/// work the base has, when it is one.
+pub fn add(root: &Path, key: &str, copy: &WorkDetails, accept_likely: bool) -> Result<String, Refusal> {
+    const AGAIN: &str = "Click Update and try again";
+    let cards = disk::cards(root);
+    let refused = |why: String| Refusal::new(StatusCode::UNPROCESSABLE_ENTITY, why);
+    let added = disk::update(root, None, |refs| {
+        let copy = WorkDetails::to_carry(&copy.kind, &copy.fields);
+        let fields = disk::fields_of(copy.fields.iter().map(|(n, v)| (n.as_str(), v.as_str()))).map_err(refused)?;
+        let r = Reference { key: key.to_string(), kind: import::listed_kind(&copy.kind.to_lowercase()).to_string(), fields };
+        if r.field("title").is_none() {
+            return Err(refused("the document has no title of this work".into()));
+        }
+        if let Some((found, why)) = disk::refused_duplicate(&cards, refs, &r, accept_likely) {
+            return Err(Refusal { likely: !found.same_doi, ..refused(why) });
+        }
+        if !disk::valid_key(key) || disk::used_by_card(&cards, key) || refs.get(key).is_some() {
+            return Err(refused(format!("another work has the key '{key}' now. {AGAIN}")));
+        }
+        refs.add(r).map_err(refused)
+    });
+    match added {
+        Ok(_) => Ok(key.to_string()),
+        Err(Refused::Change(no)) => Err(no),
+        Err(Refused::Unreadable(why)) => Err(refused(format!("{} cannot be used ({}); fix the file by hand", references::FILE, why.join("; ")))),
+        Err(Refused::Stale(_)) => Err(refused(format!("{} changed. {AGAIN}", references::FILE))),
+        Err(Refused::Failed(why)) => Err(Refusal { status: StatusCode::INTERNAL_SERVER_ERROR, ..refused(why) }),
+    }
 }
 
 fn reference_of(key: &str, copy: &WorkDetails) -> Reference {
@@ -416,12 +458,12 @@ mod tests {
         assert_eq!(texts, ["(Doe, 2020)", "(Doe, 2020)", "(Doe, 2020)", "(Roe, 2005)"]);
         assert_eq!(answer["citations"][1]["keys"], json!(["Doe_2020"]));
         let works = answer["works"].as_array().unwrap();
-        assert_eq!(works.iter().map(|w| (w["key"].as_str().unwrap(), w["source"].as_str().unwrap())).collect::<Vec<_>>(), [("Doe_2020", "paper"), ("Roe_2005", "listed")]);
+        assert_eq!(works.iter().map(|w| (w["key"].as_str().unwrap(), w["shown"]["source"].as_str().unwrap())).collect::<Vec<_>>(), [("Doe_2020", "paper"), ("Roe_2005", "listed")]);
         assert_eq!(works[0]["fields"]["title"], "Radiolysis of water");
         assert_eq!(answer["bibliography"].as_array().unwrap().len(), 2);
         // a Listed reference without DOI whose title was corrected
         let (_, answer) = base.apa(json!([cite("Roe_2005", Some(("Roe, R.", "Pulse radiolysis handbok", "2005", "")))]));
-        assert_eq!(answer["works"][0]["source"], "listed");
+        assert_eq!(answer["works"][0]["shown"]["source"], "listed");
     }
 
     #[test]
@@ -434,7 +476,7 @@ mod tests {
         assert!(texts[0] == "(Far, 1999)" && texts[0] == texts[4] && texts[1] == texts[3] && texts[1] != texts[2], "{texts:?}");
         let keys: Vec<&Value> = answer["citations"].as_array().unwrap().iter().map(|c| &c["keys"][0]).collect();
         assert_eq!(keys, ["Far_1999", "Doe_2020a", "Doe_2020", "Doe_2020a", "Far_1999"]);
-        assert_eq!(answer["works"].as_array().unwrap().iter().filter(|w| w["source"] == "document").count(), 2);
+        assert_eq!(answer["works"].as_array().unwrap().iter().filter(|w| w["shown"]["source"] == "document").count(), 2);
 
         // the answer given back, as the pane keeps it, changes nothing more; also in a base without any work
         let works = answer["works"].as_array().unwrap();
@@ -469,7 +511,7 @@ mod tests {
         assert_eq!(alone, texts);
         assert_eq!((&from_document["citations"], &from_document["bibliography"]), (&answer["citations"], &answer["bibliography"]));
         assert_eq!(from_document["bibliography"].as_array().unwrap().len(), 4);
-        assert!(from_document["works"].as_array().unwrap().iter().all(|w| w["source"] == "document"));
+        assert!(from_document["works"].as_array().unwrap().iter().all(|w| w["shown"]["source"] == "document"));
     }
 
     // scenario: word-citations/Changed details reach the document
@@ -483,14 +525,52 @@ mod tests {
         let held = json!([{ "items": [{ "key": "Late_2022", "work": answer["works"][0] }] }]);
         base.file("references.bib", &listed("Corrected", "2023"));
         let (texts, answer) = base.apa(held.clone());
-        assert_eq!((texts[0].as_str(), &answer["works"][0]["source"]), ("(Late, 2023)", &json!("listed")));
+        assert_eq!((texts[0].as_str(), &answer["works"][0]["shown"]["source"]), ("(Late, 2023)", &json!("listed")));
         assert!(answer["bibliography"][0].to_string().contains("Corrected"));
         // its paper is ingested, under another key
         base.card("Late_2024", "[Late L.]", "As published", "2024", "10.1/LATE");
         let (texts, answer) = base.apa(held);
         assert_eq!((texts[0].as_str(), &answer["citations"][0]["keys"][0]), ("(Late, 2024)", &json!("Late_2024")));
-        assert_eq!((&answer["works"][0]["source"], &answer["works"][0]["fields"]["title"]), (&json!("paper"), &json!("As published")));
+        assert_eq!((&answer["works"][0]["shown"]["source"], &answer["works"][0]["fields"]["title"]), (&json!("paper"), &json!("As published")));
         assert!(answer["bibliography"][0].to_string().contains("As published"));
+    }
+
+    // scenario: word-citations/Work unknown to this base
+    #[test]
+    fn a_work_of_the_document_is_added_once_and_then_found_under_its_key() {
+        let base = Base::new("added");
+        let details = |answer: &Value, i: usize| {
+            let work = &answer["works"][i];
+            (work["key"].as_str().unwrap().to_string(), serde_json::from_value::<WorkDetails>(work.clone()).unwrap())
+        };
+        // a key that a paper has, and one that is no key
+        let cited = json!([cite("Doe_2020", Some(("Doe, Z.", "Something else entirely", "2020", ""))), cite("../x {", Some(("Far, F.", "Work from {\\\"e}lsewhere", "1999", "")))]);
+        let (texts, answer) = base.apa(cited);
+        let held: Vec<Value> = (0..2).map(|i| json!({ "items": [{ "key": answer["works"][i]["key"], "work": answer["works"][i] }] })).collect();
+        for (i, expected) in ["Doe_2020a", "Far_1999"].into_iter().enumerate() {
+            let (key, mut work) = details(&answer, i);
+            assert_eq!(key, expected);
+            work.kind = "InProceedings".into();
+            work.fields.insert("note".into(), "from the document".into());
+            assert_eq!(add(&base.0, &key, &work, false).unwrap(), expected);
+            let again = add(&base.0, &key, &work, true).unwrap_err();
+            assert!(again.why.contains("has the key") && !again.likely, "{}", again.why);
+        }
+        let refs = disk::read(&base.0).unwrap().refs;
+        let far = refs.get("Far_1999").unwrap();
+        assert_eq!((far.kind.as_str(), far.field("note"), refs.list().len()), ("incollection", None, 5));
+        let (after, answer) = base.apa(json!(held));
+        assert!(after == texts && answer["works"].as_array().unwrap().iter().all(|w| w["shown"]["source"] == "listed"), "{answer}");
+
+        let work = |fields: &[(&str, &str)]| WorkDetails { kind: "misc".into(), fields: fields.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect() };
+        let refused = |fields: &[(&str, &str)], accept: bool| add(&base.0, "New_1", &work(fields), accept).unwrap_err();
+        let likely = refused(&[("title", "Work from {\\\"e}lsewhere"), ("year", "1999")], false);
+        assert!(likely.likely && likely.why.contains("add it anyway"), "{}", likely.why);
+        let same = refused(&[("title", "Other"), ("doi", "10.1/WATER")], true);
+        assert!(!same.likely && same.why.contains("the DOI of the paper Doe_2020"), "{}", same.why);
+        assert!(refused(&[("title", "a } @book{x,")], true).why.contains("braces"));
+        assert!(refused(&[("year", "1999")], true).why.contains("no title"));
+        assert_eq!(disk::read(&base.0).unwrap().refs.list().len(), 5, "nothing more was added");
     }
 
     #[test]

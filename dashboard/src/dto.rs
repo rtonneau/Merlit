@@ -643,6 +643,7 @@ mod typegen {
             // what the Word pane keeps in a document
             <document_citation::DocumentField as Tsify>::DECL,
             <document_citation::DocumentCitation as Tsify>::DECL,
+            <document_citation::Look as Tsify>::DECL,
             <document_citation::DocumentWork as Tsify>::DECL,
             <document_citation::WorkDetails as Tsify>::DECL,
             // semantic search (crates/semantic)

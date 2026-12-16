@@ -1,6 +1,7 @@
 // The paragraphs of a bibliography, as Word's XML. Word takes a bibliography written at once in half a second, where
 // three hundred entries written one by one take it some ten, and more each time.
-import { textOf, type Lines } from './document.js';
+import { lookOf, textOf, type Changes, type Lines } from './document.js';
+import type { Look } from '../generated/api.js';
 import type { Run } from './service.js';
 
 /** A line of a bibliography without its number, which stands before a tab. */
@@ -47,8 +48,10 @@ export function paragraphsFor(old: string[], next: string[]): (number | null)[] 
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const PKG = 'http://schemas.microsoft.com/office/2006/xmlPackage';
 
-/** The XML of a bibliography as `xml`, its XML now, becomes `lines`. `old`: the text of its paragraphs. */
-export function rewritten(xml: string, old: string[], lines: Lines): string {
+/** The XML of a bibliography as `xml`, its XML now, becomes the one of `change`. `old`: the text of its paragraphs. */
+export function rewritten(xml: string, old: string[], change: NonNullable<Changes['bibliography']>): string {
+  const { lines, anew, hanging } = change;
+  const looks = new Map(change.looks);
   return withParagraphs(xml, (body) => {
     const content = body.getElementsByTagNameNS(W, 'sdtContent').item(0) ?? body;
     const paragraphs = Array.from(content.children).filter((e) => e.namespaceURI === W && e.localName === 'p');
@@ -58,25 +61,48 @@ export function rewritten(xml: string, old: string[], lines: Lines): string {
       if (old[i] === '') p.replaceChildren(...Array.from(p.children).filter((e) => e.localName === 'pPr'));
     });
     const from = paragraphsFor(old, lines.map(textOf));
+    // the paragraph before, and what the style made of its whole text
     let [like] = paragraphs;
-    return lines.map((runs, i) => {
+    let look = looks.get(old[0]) ?? [];
+    const made = lines.map((runs, i) => {
       const at = from[i];
-      if (at === null) return (like = paragraphOf(like, runs, true));
-      const number = renumbered(old[at], textOf(runs));
-      like = paragraphs[at];
-      if (number) renumber(like, number);
-      else if (old[at] !== textOf(runs)) like = paragraphOf(like, runs, false);
+      if (at !== null) {
+        like = paragraphs[at];
+        look = looks.get(old[at]) ?? [];
+        const number = anew ? null : renumbered(old[at], textOf(runs));
+        if (number) renumber(like, number);
+        if (number || (!anew && old[at] === textOf(runs))) return like;
+      }
+      like = paragraphOf(like, runs, at === null, look);
+      look = lookOf(runs);
       return like;
     });
+    if (hanging !== null) for (const p of made) indent(p, hanging);
+    return made;
   });
+}
+
+const INDENT = { left: '720', hanging: '720' };
+/** What has to stand behind the indent in the properties of a paragraph. */
+const AFTER = ['contextualSpacing', 'mirrorIndents', 'suppressOverlap', 'jc', 'textDirection', 'textAlignment', 'textboxTightWrap', 'outlineLvl', 'divId', 'cnfStyle', 'rPr', 'sectPr', 'pPrChange'];
+
+/** Give a paragraph our indent, or take it away. One that the user gave it stays. */
+function indent(paragraph: Element, hanging: boolean): void {
+  const child = (of: Element, names: string[]): Element | undefined => Array.from(of.children).find((e) => names.includes(e.localName));
+  const form = child(paragraph, ['pPr']) ?? paragraph.insertBefore(make(paragraph, 'pPr'), paragraph.firstChild);
+  const now = child(form, ['ind']);
+  if (hanging && !now) form.insertBefore(make(paragraph, 'ind', INDENT), child(form, AFTER) ?? null);
+  if (hanging || !now) return;
+  const value = (name: string): string | null => now.getAttributeNS(W, name);
+  if ((value('left') ?? value('start')) === INDENT.left && value('hanging') === INDENT.hanging) now.remove();
 }
 
 /** The XML of a new bibliography; `xml`: that of any place in the document, for its styles. */
 export function newBibliography(xml: string, lines: Lines, hanging: boolean): string {
   return withParagraphs(xml, (body) => {
     const like = make(body, 'p');
-    if (hanging) like.appendChild(make(body, 'pPr')).appendChild(make(body, 'ind', { left: '720', hanging: '720' }));
-    return lines.map((runs) => paragraphOf(like, runs, true));
+    if (hanging) like.appendChild(make(body, 'pPr')).appendChild(make(body, 'ind', INDENT));
+    return lines.map((runs) => paragraphOf(like, runs, true, []));
   });
 }
 
@@ -123,34 +149,34 @@ const FORMS = [
 const LAST = ['rtl', 'cs', 'em', 'lang', 'eastAsianLayout', 'specVanish', 'oMath'];
 
 /** A paragraph of `runs` in the form of `like`. What all of the text of `like` has is the user's and stays, beside what
- * a run asks for; `anew`: the paragraph is another one. */
-function paragraphOf(like: Element, runs: Run[], anew: boolean): Element {
+ * a run asks for, but for `look`, which the style gave it; `other`: the paragraph is another one. */
+function paragraphOf(like: Element, runs: Run[], other: boolean, look: Look[]): Element {
   const paragraph = like.cloneNode(false) as Element;
   // the ids of a paragraph are its own
-  if (anew) for (const { name } of Array.from(paragraph.attributes)) if (/:(paraId|textId)$/.test(name)) paragraph.removeAttribute(name);
+  if (other) for (const { name } of Array.from(paragraph.attributes)) if (/:(paraId|textId)$/.test(name)) paragraph.removeAttribute(name);
   const form = Array.from(like.children).find((e) => e.localName === 'pPr');
   if (form) paragraph.appendChild(form.cloneNode(true));
   const texts = Array.from(like.getElementsByTagNameNS(W, 'r')).filter((r) => r.getElementsByTagNameNS(W, 't').length > 0);
   const looks = texts.map((r) => Array.from(r.children).find((e) => e.localName === 'rPr'));
   const base = (looks[0]?.cloneNode(true) as Element | undefined) ?? make(like, 'rPr');
-  for (const [, names] of FORMS) {
-    if (looks.every((look) => look && Array.from(look.children).some((e) => e.localName === names[0]))) continue;
+  for (const [name, names] of FORMS) {
+    if (!look.includes(name) && looks.every((l) => l && Array.from(l.children).some((e) => e.localName === names[0]))) continue;
     for (const e of Array.from(base.children)) if ((names as readonly string[]).includes(e.localName)) e.remove();
   }
   for (const run of runs) {
-    const look = base.cloneNode(true) as Element;
-    const has = (names: readonly string[]): Element[] => Array.from(look.children).filter((e) => names.includes(e.localName));
+    const own = base.cloneNode(true) as Element;
+    const has = (names: readonly string[]): Element[] => Array.from(own.children).filter((e) => names.includes(e.localName));
     // the order of these is fixed: the font, bold, italic, small capitals, ..., superscript
     let after = has(['rStyle', 'rFonts']).at(-1);
     for (const [name, names] of FORMS) {
       if (run[name] && has(names).length === 0) {
-        if (name === 'superscript') look.insertBefore(make(like, 'vertAlign', { val: 'superscript' }), has(LAST).at(0) ?? null);
-        else look.insertBefore(make(like, names[0]), after ? after.nextSibling : look.firstChild);
+        if (name === 'superscript') own.insertBefore(make(like, 'vertAlign', { val: 'superscript' }), has(LAST).at(0) ?? null);
+        else own.insertBefore(make(like, names[0]), after ? after.nextSibling : own.firstChild);
       }
       after = has(names).at(-1) ?? after;
     }
     const made = make(like, 'r');
-    if (look.hasChildNodes()) made.appendChild(look);
+    if (own.hasChildNodes()) made.appendChild(own);
     // XML cannot hold control characters
     // eslint-disable-next-line no-control-regex
     run.text.replace(/[\x00-\x08\x0b-\x1f]/g, '').split('\t').forEach((text, i) => {

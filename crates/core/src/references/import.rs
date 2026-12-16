@@ -356,16 +356,21 @@ fn quoted(s: &[char], i: usize, end: usize) -> Result<(String, usize), &'static 
     Err("it is not closed: a quote is missing")
 }
 
-/// The draft of a BibTeX or BibLaTeX entry: its type as one of [`super::TYPES`], its fields by their BibTeX names.
-fn draft(kind: &str, raw: Fields) -> Draft {
-    let kind = match kind {
+/// The type of [`super::TYPES`] for any BibTeX or BibLaTeX type (lower case).
+pub fn listed_kind(kind: &str) -> &str {
+    match kind {
         "article" | "book" | "inbook" | "incollection" | "phdthesis" | "mastersthesis" | "techreport" => kind,
         "inproceedings" | "conference" | "inreference" => "incollection",
         "booklet" | "collection" | "mvbook" | "mvcollection" | "proceedings" | "reference" => "book",
         "thesis" => "phdthesis",
         "report" => "techreport",
         _ => "misc",
-    };
+    }
+}
+
+/// The draft of a BibTeX or BibLaTeX entry: its type as one of [`super::TYPES`], its fields by their BibTeX names.
+fn draft(kind: &str, raw: Fields) -> Draft {
+    let kind = listed_kind(kind);
     let mut fields: Fields = raw
         .into_iter()
         .map(|(n, v)| {

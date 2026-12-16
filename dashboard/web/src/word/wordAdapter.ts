@@ -1,6 +1,7 @@
 // The document in Word. Every call of Office.js is here (Word API 1.5 and Desktop API 1.4).
-import { BIBLIOGRAPHY, CITATION, isCitation, merged, type Changes, type DocumentState, type WordDocument } from './document.js';
+import { BIBLIOGRAPHY, CITATION, isCitation, LOOKS, merged, readCitation, readSettings, SETTINGS, withUserLook, type Changes, type DocumentState, type Place, type WordDocument } from './document.js';
 import { newBibliography, rewritten } from './bibliography.js';
+import type { Look } from '../generated/api.js';
 import type { Run } from './service.js';
 
 // The part of Office.js that is used. A property can be read after `load` and `sync`.
@@ -19,6 +20,7 @@ interface Range extends Loads {
   parentBody: Body;
   parentContentControlOrNullObject: Control;
   paragraphs: { getFirst: () => Paragraph };
+  fields: List<Field>;
   compareLocationWith: (other: Range) => { value: string };
   getOoxml: () => { value: string };
   getRange: (place: 'End') => Range;
@@ -33,7 +35,7 @@ interface Paragraph {
   delete: () => void;
   getNextOrNullObject: () => Paragraph & Loads & { isNullObject: boolean };
   getOoxml: () => { value: string };
-  getRange: (place: 'End') => Range;
+  getRange: (place: 'End' | 'Whole') => Range;
   insertContentControl: () => Control;
   insertParagraph: (text: string, place: 'After') => Paragraph;
 }
@@ -73,9 +75,11 @@ interface Context {
   document: Loads & {
     body: Body;
     changeTrackingMode: string;
+    settings: { add: (key: string, value: unknown) => void; getItemOrNullObject: (key: string) => Loads & { isNullObject: boolean; value: unknown } };
     contentControls: { getByTag: (tag: string) => List<Control> };
     getSelection: () => Range;
     undo: (steps: number) => void;
+    undoClear: () => void;
   };
   sync: () => Promise<void>;
 }
@@ -83,7 +87,10 @@ declare global {
   interface Window {
     Office?: {
       onReady: () => Promise<{ host: string | null }>;
-      context: { requirements: { isSetSupported: (set: string, version: string) => boolean } };
+      context: {
+        requirements: { isSetSupported: (set: string, version: string) => boolean };
+        document: { addHandlerAsync: (event: 'documentSelectionChanged', handler: () => void) => void };
+      };
     };
     Word?: { run: <T>(batch: (context: Context) => Promise<T>) => Promise<T> };
   }
@@ -102,20 +109,26 @@ export async function openDocument(): Promise<WordDocument> {
   const read = (): Promise<DocumentState> => run(async (context) => (await open(context)).state);
   return {
     read,
-    write: async (seen, changes) => {
-      try {
-        return await run((context) => write(context, seen, changes));
-      } catch (e) {
-        await takeBack(run, read, seen);
-        throw e;
-      }
-    },
+    write: (seen, changes) => writeOrTakeBack(run, read, seen, changes),
     insert: (data, runs) => run((context) => insert(context, data, runs)),
+    configure: (change) =>
+      run(async (context) => {
+        const { settings } = context.document;
+        const now = settings.getItemOrNullObject(SETTINGS);
+        now.load('value');
+        await context.sync();
+        settings.add(SETTINGS, { ...readSettings(now.isNullObject ? null : now.value), ...change });
+        await context.sync();
+      }),
+    atCursor: () => run(atCursor),
+    watch: (moved) => {
+      office.context.document.addHandlerAsync('documentSelectionChanged', moved);
+    },
   };
 }
 
 /** A place in the text, with the Merlit citations that stand there. */
-interface Place {
+interface Spot {
   at: Range;
   fields: Field[];
 }
@@ -134,6 +147,8 @@ async function open(context: Context): Promise<Open> {
   const { body } = document;
   const kinds = [body.footnotes, body.endnotes];
   const controls = document.contentControls.getByTag(BIBLIOGRAPHY);
+  const settings = document.settings.getItemOrNullObject(SETTINGS);
+  settings.load('value');
   document.load('changeTrackingMode');
   controls.load('items');
   body.fields.load('items/code');
@@ -144,7 +159,7 @@ async function open(context: Context): Promise<Open> {
   for (const c of controls.items) c.paragraphs.load('items/text');
   await context.sync();
   const ours = (fields: List<Field>): Field[] => fields.items.filter((f) => isCitation(f.code));
-  let places: Place[] = ours(body.fields).map((f) => ({ at: f.result, fields: [f] }));
+  let places: Spot[] = ours(body.fields).map((f) => ({ at: f.result, fields: [f] }));
   for (const notes of kinds) {
     const more = notes.items.map((n) => ({ at: n.reference, fields: ours(n.body.fields) })).filter((p) => p.fields.length > 0);
     places = await merged(places, more, async (pairs) => {
@@ -172,6 +187,7 @@ async function open(context: Context): Promise<Open> {
       citations: citations.map((f, i) => ({ data: f.data, text: texts[i].value })),
       bibliographies: bibliographies.map((c) => c.paragraphs.items.map((p) => p.text)),
       tracked: document.changeTrackingMode !== 'Off',
+      settings: readSettings(settings.isNullObject ? null : settings.value),
     },
     citations,
     bibliographies,
@@ -179,16 +195,47 @@ async function open(context: Context): Promise<Open> {
   };
 }
 
-const same = (a: DocumentState, b: DocumentState): boolean => JSON.stringify(a) === JSON.stringify(b);
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
-async function write(context: Context, seen: DocumentState, changes: Changes): Promise<boolean> {
+/** Word finds no field around the cursor, so the citations of its paragraph are compared with it. */
+async function atCursor(context: Context): Promise<Place | null> {
+  const at = context.document.getSelection();
+  const near = at.paragraphs.getFirst().getRange('Whole').fields;
+  near.load('items/code');
+  await context.sync();
+  const ours = near.items.filter((f) => isCitation(f.code));
+  if (ours.length === 0) return null;
+  const inside = async (fields: Field[]): Promise<Field | undefined> => {
+    const places = fields.map((f) => at.compareLocationWith(f.result));
+    await context.sync();
+    return fields.find((_, i) => ['Equal', 'Inside', 'InsideStart', 'InsideEnd'].includes(places[i].value));
+  };
+  if (!(await inside(ours))) return null;
+  const now = await open(context);
+  const found = await inside(now.citations);
+  return found ? { seen: now.state.citations, index: now.citations.indexOf(found) } : null;
+}
+
+/** Write; when that fails after the first change was queued, take it back. Before that nothing was written, and the
+ * last step to undo is the user's. */
+export async function writeOrTakeBack(run: NonNullable<Window['Word']>['run'], read: () => Promise<DocumentState>, seen: DocumentState, changes: Changes): Promise<boolean> {
+  const started = { value: false };
+  try {
+    return await run((context) => write(context, seen, changes, started));
+  } catch (e) {
+    if (started.value) await takeBack(run, read, seen, changes);
+    throw e;
+  }
+}
+
+async function write(context: Context, seen: DocumentState, changes: Changes, started: { value: boolean }): Promise<boolean> {
   const { document } = context;
   const now = await open(context);
   if (!same(now.state, seen)) return false;
   const below = changes.added && (await paragraphOfCursor(context));
   const citations = changes.citations.flatMap((c, i) => (c ? [{ field: now.citations[i], ...c }] : []));
-  const lines = changes.bibliography ?? [];
-  const old = changes.bibliography ? now.bibliographies : [];
+  const change = changes.bibliography;
+  const old = change ? now.bibliographies : [];
   const xml = old.map((control) => control.getOoxml());
   const anywhere = below?.getOoxml();
   // behind each bibliography: null at the very end of the document
@@ -197,16 +244,16 @@ async function write(context: Context, seen: DocumentState, changes: Changes): P
   for (const { field, runs } of citations) if (runs) field.result.font.load(FONT);
   await context.sync();
   // computed before the first write, since it can fail
-  const texts = old.map((control, i) => ({ control, count: lines.length, text: rewritten(xml[i].value, seen.bibliographies[i], lines) }));
+  const texts = change ? old.map((control, i) => ({ control, count: change.lines.length, text: rewritten(xml[i].value, seen.bibliographies[i], change) })) : [];
   const added = changes.added && anywhere && { count: changes.added.lines.length, text: newBibliography(anywhere.value, changes.added.lines, changes.added.hanging) };
 
   // From here to the `sync` is one batch, which Word takes as one step to undo. Not tracked: when the user rejected a
   // change, the text would no longer be that of the data, and deleted entries would stay in the bibliography.
   const mode = document.changeTrackingMode;
+  started.value = true;
   document.changeTrackingMode = 'Off';
-  for (const { field, data, runs } of citations) {
-    if (runs) putRuns(field.result, runs, field.result.font);
-    field.data = data;
+  for (const { field, data, runs, look } of citations) {
+    field.data = runs ? withUserLook(data, putRuns(field.result, runs, field.result.font, look)) : data;
   }
   // there, a control goes with the paragraph that is deleted below
   for (const { last, next } of behind) if (next.isNullObject) last.insertParagraph('', 'After').styleBuiltIn = 'Normal';
@@ -224,6 +271,7 @@ async function write(context: Context, seen: DocumentState, changes: Changes): P
     control.paragraphs.load('items');
   }
   document.changeTrackingMode = mode;
+  if (changes.settings) document.settings.add(SETTINGS, changes.settings);
   const controls = document.contentControls.getByTag(BIBLIOGRAPHY);
   controls.load('items');
   await context.sync();
@@ -233,22 +281,49 @@ async function write(context: Context, seen: DocumentState, changes: Changes): P
   return true;
 }
 
-/** Undo a write that failed half-way. */
-async function takeBack(run: NonNullable<Window['Word']>['run'], read: () => Promise<DocumentState>, seen: DocumentState): Promise<void> {
-  const asSeen = (now: DocumentState): boolean => same({ ...now, tracked: seen.tracked }, seen);
+/** Undo a write that failed half-way. Word undoes the text and the bibliography in one step, but not always the notes:
+ * their citations get their old text back. */
+async function takeBack(run: NonNullable<Window['Word']>['run'], read: () => Promise<DocumentState>, seen: DocumentState, changes: Changes): Promise<void> {
+  const { tracked, settings } = seen;
+  const asSeen = (now: DocumentState): boolean => same({ ...now, tracked, settings }, seen);
   try {
     let now = await read();
     // when nothing was written, the last step is one of the user
     if (!asSeen(now)) {
       await run(async (context) => {
-        context.document.undo(1);
+        const { document } = context;
+        document.undo(1);
         await context.sync();
+        // when the user went on undoing after that, Word mixed up the notes or ended
+        document.undoClear();
+        await context.sync();
+        const { state, citations } = await open(context);
+        const left = state.citations.length === seen.citations.length ? citations.filter((_, i) => !same(state.citations[i], seen.citations[i])) : [];
+        for (const f of left) f.result.font.load(FONT);
+        await context.sync();
+        document.changeTrackingMode = 'Off';
+        for (const f of left) {
+          const at = citations.indexOf(f);
+          const { data, text } = seen.citations[at];
+          const old = readCitation(data);
+          const look = old.state === 'read' ? (old.citation.look ?? []) : [];
+          // only what the failed write's style added goes; the rest of the look is the user's
+          const change = changes.citations[at];
+          const wrote = change?.runs ? readCitation(change.data) : null;
+          const added = wrote?.state === 'read' ? (wrote.citation.look ?? []).filter((l) => !wrote.citation.user_look?.includes(l)) : [];
+          putRuns(f.result, [{ text, ...Object.fromEntries(look.map((l) => [l, true])) }], f.result.font, added);
+          f.data = data;
+        }
+        if (!tracked) return;
+        document.changeTrackingMode = 'TrackAll';
       });
       now = await read();
     }
-    if (now.tracked !== seen.tracked) {
+    // undoing takes back the text only
+    if (now.tracked !== tracked || !same(now.settings, settings)) {
       await run(async (context) => {
-        context.document.changeTrackingMode = 'TrackAll';
+        if (tracked) context.document.changeTrackingMode = 'TrackAll';
+        context.document.settings.add(SETTINGS, settings);
         await context.sync();
       });
     }
@@ -275,23 +350,26 @@ async function paragraphOfCursor(context: Context): Promise<Paragraph> {
   return paragraph;
 }
 
+/** [`LOOKS`], as Word names them. */
 const LOOK = ['italic', 'bold', 'superscript', 'smallCaps'] as const;
 const FONT = LOOK.join(',');
 
-/** Replace the text of `target` by `runs`. `look`: how the text looks now, loaded; null where it is mixed. What all of
- * it has is the user's and stays, beside what a run asks for. */
-function putRuns(target: Range, runs: Run[], look: Font): void {
-  const kept = LOOK.map((name) => look[name] === true);
+/** Replace the text of `target` by `runs`. `font`: how the text looks now, loaded; null where it is mixed. What all of
+ * it has is the user's and stays, beside what a run asks for, but for `look`, which the style gave it. Gives what is
+ * the user's. */
+function putRuns(target: Range, runs: Run[], font: Font, look: Look[]): Look[] {
+  const kept = LOOK.map((name, n) => font[name] === true && !look.includes(LOOKS[n]));
   // A run takes over the look of the one before it. Only what differs is set: each call takes Word some milliseconds.
-  let now = LOOK.map((name) => look[name]);
+  let now = LOOK.map((name) => font[name]);
   runs.forEach((run, i) => {
     const put = target.insertText(run.text, i === 0 ? 'Replace' : 'End');
-    const wanted = [run.italic, run.bold, run.superscript, run.small_caps].map((value, n) => kept[n] || value === true);
+    const wanted = LOOKS.map((name, n) => kept[n] || run[name] === true);
     wanted.forEach((value, n) => {
       if (now[n] !== value) put.font[LOOK[n]] = value;
     });
     now = wanted;
   });
+  return LOOKS.filter((_, n) => kept[n]);
 }
 
 async function insert(context: Context, data: string, runs: Run[]): Promise<void> {
@@ -327,8 +405,7 @@ async function insert(context: Context, data: string, runs: Run[]): Promise<void
   await context.sync();
   try {
     field.code = ` ADDIN ${CITATION} `;
-    field.data = data;
-    putRuns(field.result, runs, font);
+    field.data = withUserLook(data, putRuns(field.result, runs, font, []));
     field.select('End');
     await context.sync();
   } catch (e) {

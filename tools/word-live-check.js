@@ -40,15 +40,23 @@ async function choose(query, key, details = {}) {
   return form.querySelector('[data-missing]')?.textContent ?? null;
 }
 
-/** Press a button of the pane and give what the pane says. */
-async function press(selector) {
-  const button = await until(selector, () => $(`${selector}:enabled`));
-  const name = button.textContent;
-  button.click();
-  await until('the start', () => button.textContent !== name);
-  await until('the end', () => button.textContent === name);
+/** Do something that the pane then works on, and give what the pane says. */
+async function acted(what) {
+  const main = $('main');
+  let started = false;
+  const watch = new MutationObserver(() => (started ||= main.getAttribute('aria-busy') === 'true'));
+  watch.observe(main, { attributes: true });
+  await what();
+  await until('the start', () => started);
+  await until('the end', () => main.getAttribute('aria-busy') === 'false');
+  watch.disconnect();
   return [...document.querySelectorAll('[data-done], [data-failed], [data-note]')].map((e) => e.textContent.trim()).filter(Boolean).join(' ');
 }
+/** Press a button of the pane. */
+const press = async (selector) => {
+  const button = await until(selector, () => $(`${selector}:enabled`));
+  return acted(() => button.click());
+};
 const insert = () => press('[data-insert]');
 
 const paragraph = async (context, text) => {
@@ -120,7 +128,7 @@ async function first() {
     });
     await choose('handbook', 'Roe_2005');
     const said = await insert();
-    $('[data-chosen] button').click();
+    $('[data-cancel]').click();
     return said;
   });
   await step('at the edge of a citation of another tool', async () => {
@@ -141,7 +149,7 @@ async function first() {
     });
     await choose('handbook', 'Roe_2005');
     const said = await insert();
-    $('[data-chosen] button').click();
+    $('[data-cancel]').click();
     return said;
   });
   await step('formatted runs', async () => {
@@ -187,7 +195,17 @@ const cursorAfter = (text) =>
     (await paragraph(c, text)).getRange('End').select();
     await c.sync();
   });
+/** New lines of a bibliography in the same style. */
+const whole = (lines) => ({ lines, looks: [], anew: false, hanging: null });
 const numeric = (_style, citations) => format('ieee', citations);
+/** Undo one step, and forget the others: Word mixes up the notes when more is undone after a program did it. */
+const undo = () =>
+  run(async (c) => {
+    c.document.undo(1);
+    await c.sync();
+    c.document.undoClear();
+    await c.sync();
+  });
 const track = (mode) =>
   run(async (c) => {
     c.document.changeTrackingMode = mode;
@@ -267,10 +285,7 @@ async function updating() {
     return { before: before.texts, ...(await look()) };
   });
   await step('one step to undo', async () => {
-    await run(async (c) => {
-      c.document.undo(1);
-      await c.sync();
-    });
+    await undo();
     const undone = (await look()).texts;
     await updateDocument(doc, numeric);
     return [undone, (await look()).texts];
@@ -287,17 +302,14 @@ async function updating() {
       await c.sync();
     }).catch(() => null);
     const out = { half: (await look()).texts.includes('half') };
-    await run(async (c) => {
-      c.document.undo(1);
-      await c.sync();
-    });
+    await undo();
     for (const mode of ['Off', 'TrackAll']) {
       await track(mode);
       const seen = await doc.read();
-      const change = (i, bad) => ({ data: seen.citations[i].data.replace('"version":1', '"version":1,"new":1'), runs: [{ text: 'half' }, { text: bad ? { not: 'a text' } : 'way', italic: true }] });
+      const change = (i, bad) => ({ data: seen.citations[i].data.replace('"version":1', '"version":1,"new":1'), runs: [{ text: 'half' }, { text: bad ? { not: 'a text' } : 'way', italic: true }], look: [] });
       for (const bad of [0, 2]) {
         const citations = seen.citations.map((_, i) => change(i, i === bad));
-        const why = await doc.write(seen, { citations, bibliography: [[{ text: 'half' }]], added: null }).then(() => 'it did not fail', (e) => e.message);
+        const why = await doc.write(seen, { citations, bibliography: whole([[{ text: 'half' }]]), added: null, settings: { style: 'half', automatic: false, lines: [] } }).then(() => 'it did not fail', (e) => e.message);
         out[`${mode} ${bad}`] = { why, whole: JSON.stringify(await doc.read()) === JSON.stringify(seen), marked: await marked() };
       }
     }
@@ -355,7 +367,7 @@ async function updating() {
     await entry((all) => all[0].getRange('End').select());
     await choose('handbook', 'Roe_2005');
     const said = await insert();
-    $('[data-chosen] button').click();
+    $('[data-cancel]').click();
     return said;
   });
   await step('a deleted bibliography', async () => {
@@ -363,7 +375,7 @@ async function updating() {
     await updateDocument(doc, format);
     const gone = (await look()).bibliographies;
     await cursorAfter('Tail');
-    await updateDocument(doc, numeric, true);
+    await updateDocument(doc, numeric, { add: true });
     return { gone, ...(await look()) };
   });
   // every way to grow and shrink it: in front, inside, behind, down to nothing
@@ -372,7 +384,7 @@ async function updating() {
     for (const works of ['abc', 'xabcy', 'c', 'abcde', 'bd', 'e', '', 'ab', 'ba', 'dcba']) {
       const lines = Array.from(works, (w, i) => [{ text: `[${i + 1}]\tby ${w}, ` }, { text: `Title ${w}`, italic: true }, { text: ', end ' }, { text: 'up', superscript: true }, { text: ' caps', small_caps: true, bold: true }]);
       const seen = await doc.read();
-      await doc.write(seen, { citations: seen.citations.map(() => null), bibliography: lines.length > 0 ? lines : [[{ text: '' }]], added: null });
+      await doc.write(seen, { citations: seen.citations.map(() => null), bibliography: whole(lines.length > 0 ? lines : [[{ text: '' }]]), added: null, settings: null });
       const want = works ? lines.map((l) => l.map((r) => r.text).join('')) : [''];
       const { bibliographies } = await doc.read();
       const looks = works
@@ -421,6 +433,273 @@ async function updating() {
   });
 }
 
+// ---- The document of editing and styles ----
+
+const ITALIC = `<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0"><info><title>All italic</title><id>all-italic</id><updated>2020-01-01T00:00:00+00:00</updated></info>
+<citation><layout font-style="italic" delimiter="; "><text variable="title"/></layout></citation><bibliography><layout><text variable="title" font-style="italic"/></layout></bibliography></style>`;
+const BARE = ITALIC.replace('All italic', 'No list').replace('all-italic', 'no-list').replace(/<bibliography>.*<\/bibliography>/, '');
+
+/** Put the cursor into the citation of a paragraph, as a click does. `note`: the one in the footnote. */
+const into = (text, note = false) =>
+  run(async (c) => {
+    let { fields } = (await paragraph(c, text)).getRange();
+    if (note) {
+      const { footnotes } = c.document.body;
+      footnotes.load('items');
+      await c.sync();
+      ({ fields } = footnotes.items[0].body);
+    }
+    fields.load('items/code');
+    await c.sync();
+    const { result } = fields.items.find((f) => isCitation(f.code));
+    result.load('text');
+    await c.sync();
+    const part = result.search(result.text.slice(1, 4));
+    part.load('items');
+    await c.sync();
+    part.items[0].getRange('End').select();
+    await c.sync();
+  });
+const editing = () => $('[data-editing=true]');
+const form = () => until('the form of the citation', editing);
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+const pick = (id) =>
+  acted(() => {
+    const box = $('[data-style]');
+    box.value = id;
+    box.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+async function addFile(name, text) {
+  const files = new DataTransfer();
+  files.items.add(new File([text], name));
+  const box = $('[data-add-style]');
+  box.files = files.files;
+  box.dispatchEvent(new Event('change', { bubbles: true }));
+  await pause(50);
+  return (await until('the added style', () => $('[data-added-style], [data-failed-style]'))).textContent;
+}
+
+async function styling() {
+  const doc = await openDocument();
+  const look = async () => {
+    const { citations, bibliographies, settings } = await doc.read();
+    return { texts: citations.map((c) => c.text), bibliographies, settings };
+  };
+  /** The formatting of each citation, and of each paragraph of the bibliography: italic and superscript, 2: in part. */
+  const fonts = () =>
+    run(async (c) => {
+      const { fields, footnotes } = c.document.body;
+      fields.load('items/code');
+      footnotes.load('items');
+      await c.sync();
+      footnotes.items[0].body.fields.load('items/code');
+      await c.sync();
+      const all = [...fields.items, ...footnotes.items[0].body.fields.items].filter((f) => isCitation(f.code)).map((f) => f.result);
+      const { paragraphs } = c.document.contentControls.getByTag(BIBLIOGRAPHY).getFirst();
+      paragraphs.load('items/text,items/firstLineIndent,items/leftIndent');
+      for (const r of all) r.load('text');
+      for (const r of all) r.font.load('italic,superscript');
+      await c.sync();
+      for (const p of paragraphs.items) p.getRange('Content').font.load('italic,superscript');
+      const entries = paragraphs.items.map((p) => ({ p, font: p.getRange('Content').font }));
+      for (const e of entries) e.font.load('italic,superscript');
+      await c.sync();
+      const of = (f) => [f.italic, f.superscript].map((v) => (v === null ? 2 : Number(v))).join('');
+      return { citations: all.map((r) => `${r.text} ${of(r.font)}`), entries: entries.map(({ p, font }) => `${p.text.slice(0, 12)} ${of(font)} ${p.leftIndent} ${p.firstLineIndent}`) };
+    });
+  const paragraphs = () =>
+    run(async (c) => {
+      const all = c.document.body.paragraphs;
+      all.load('items/text');
+      await c.sync();
+      return all.items.map((p) => p.text);
+    });
+
+  await step('behind a citation', async () => {
+    await run(async (c) => {
+      (await paragraph(c, 'Two')).getRange('Whole').font.italic = true; // the user's
+      await c.sync();
+    });
+    await cursorAfter('One');
+    await choose('handbook', 'Roe_2005');
+    const said = [await insert()];
+    await pause(1500);
+    const after = [editing() !== null];
+    await cursorAfter('One');
+    await pause(1500);
+    after.push(editing() !== null);
+    await cursorAfter('Two');
+    await choose('gap', 'Gap_2001');
+    said.push(await insert());
+    await run(async (c) => {
+      const note = (await paragraph(c, 'Three')).getRange('End').insertFootnote(' Note ');
+      await c.sync();
+      note.body.getRange('End').select();
+      await c.sync();
+    });
+    await choose('testauthor synthetic', 'Testauthor_2099');
+    said.push(await insert());
+    await cursorAfter('Tail');
+    said.push(await press('[data-bibliography]'));
+    return { said, after, fonts: await fonts(), ...(await look()) };
+  });
+  await step('a changed citation', async () => {
+    const before = await paragraphs();
+    await into('One');
+    const shown = await form();
+    const keys = () => [...document.querySelectorAll('[data-chosen]')].map((e) => e.dataset.chosen);
+    const had = { keys: keys(), title: shown.textContent.includes('A made-up handbook'), save: $('[data-save]').disabled };
+    await choose('gap', 'Gap_2001', { page: '7', prefix: 'see' });
+    $('[data-chosen=Gap_2001] [data-up]').click();
+    await pause(100);
+    $('[data-chosen=Roe_2005] [data-hide]').click();
+    const order = keys();
+    // the cursor goes elsewhere: what was typed stays
+    await cursorAfter('Tail');
+    await pause(1000);
+    const stays = [keys().join(), editing() !== null].join();
+    const said = await press('[data-save]');
+    const texts = await paragraphs();
+    await into('Three', true);
+    const inNote = await until('the form of the note', () => editing() && $('[data-chosen=Testauthor_2099]'));
+    type(inNote.querySelector('[data-field=page]'), '3');
+    const saidNote = await press('[data-save]');
+    // and back, taking a work out
+    await into('One');
+    await until('the form', () => editing() && $('[data-chosen=Gap_2001]'));
+    const again = [$('[data-chosen=Gap_2001] [data-field=page]').value, $('[data-chosen=Gap_2001] [data-field=prefix]').value, $('[data-chosen=Roe_2005] [data-hide]').checked];
+    $('[data-chosen=Gap_2001] [data-remove]').click();
+    await pause(100);
+    $('[data-chosen=Roe_2005] [data-hide]').click();
+    await press('[data-save]');
+    await cursorAfter('Tail');
+    await until('the form to close', () => !editing());
+    return { before, had, order, stays, said, saidNote, again, changed: texts.filter((t, i) => t !== before[i]), ...(await look()) };
+  });
+  await step('styles', async () => {
+    const out = { start: await fonts() };
+    for (const id of ['nature', 'apa', 'nature', 'ieee', 'apa']) out[`${Object.keys(out).length} ${id}`] = { said: await pick(id), ...(await fonts()), style: (await look()).settings.style };
+    return out;
+  });
+  await step('a style of the user', async () => {
+    const out = { bad: await addFile('bad.csl', '<html/>'), added: await addFile('../My italic.csl', ITALIC) };
+    out.ids = [...document.querySelectorAll('[data-style] optgroup option')].map((o) => o.value);
+    out.bare = await addFile('none.csl', BARE);
+    await pick('My-italic.csl');
+    out.italic = await fonts();
+    out.lines = (await look()).settings.lines.length;
+    out.saidBare = await pick('none.csl');
+    out.empty = (await look()).bibliographies;
+    await pick('My-italic.csl');
+    await pick('apa');
+    out.back = await fonts();
+    return out;
+  });
+  await step('undo of a style', async () => {
+    await pick('nature');
+    await undo();
+    const undone = await look();
+    await press('[data-update]');
+    const after = await look();
+    await pick('apa');
+    return { undone: [undone.texts, undone.settings.style], after: [after.texts, after.settings.style], fonts: await fonts() };
+  });
+  await step('a hand edit', async () => {
+    const write = (text) =>
+      run(async (c) => {
+        const { fields } = (await paragraph(c, 'One')).getRange();
+        fields.load('items');
+        await c.sync();
+        fields.items[0].result.insertText(text, 'Replace');
+        await c.sync();
+      });
+    await write('(my words)');
+    await press('[data-update]');
+    const ask = $('[data-asked]').textContent;
+    const untouched = (await look()).texts;
+    await press('[data-keep]');
+    const kept = { notice: [...document.querySelectorAll('[data-notice]')].map((e) => e.textContent), asked: $('[data-asked]') !== null };
+    await press('[data-update]');
+    kept.again = $('[data-asked]') !== null;
+    await pick('ieee');
+    kept.texts = (await look()).texts;
+    await pick('apa');
+    await into('One');
+    await form();
+    kept.told = $('[data-by-hand]')?.textContent;
+    await press('[data-save]');
+    const saved = (await look()).texts;
+    await cursorAfter('Tail');
+    await write('(other words)');
+    await press('[data-update]');
+    await press('[data-replace]');
+    return { ask, untouched, kept, saved, replaced: (await look()).texts, notices: $('[data-notice]')?.textContent ?? null };
+  });
+  await step('a work from elsewhere', async () => {
+    await cursorAfter('Three');
+    const work = { kind: 'article', fields: { author: 'Far, Fay', title: 'From {E}lsewhere <b>', journal: 'J', year: '1999' } };
+    await doc.insert(JSON.stringify({ version: 1, text: 'x', items: [{ key: 'Far_1999', hide_author: false, work }] }), [{ text: 'x' }]);
+    await press('[data-update]');
+    const offered = $('[data-unknown]').textContent;
+    const said = await press('[data-add="Far_1999"]');
+    await press('[data-update]');
+    return { offered, said, after: $('[data-unknown]') !== null, ...(await look()) };
+  });
+  await step('automatic updating off', async () => {
+    await pick('ieee');
+    const before = await look();
+    await acted(() => $('[data-automatic]').click());
+    await run(async (c) => {
+      (await paragraph(c, 'Update')).getRange('End').select(); // in front of all others
+      await c.sync();
+    });
+    await choose('testauthor synthetic', 'Testauthor_2099');
+    const said = await insert();
+    const one = await look();
+    await press('[data-update]');
+    return { before, said, one, all: await look() };
+  });
+  await step('a write that fails in a note', async () => {
+    // the user's italic on a citation in a note must survive the taking back
+    const italic = (on) =>
+      run(async (c) => {
+        const { footnotes } = c.document.body;
+        footnotes.load('items');
+        await c.sync();
+        const { fields } = footnotes.items[0].body;
+        fields.load('items/code');
+        await c.sync();
+        fields.items.filter((f) => isCitation(f.code))[0].result.font.italic = on;
+        await c.sync();
+      });
+    await italic(true);
+    const seen = await doc.read();
+    const looks = await fonts();
+    const citations = seen.citations.map((c, i) => ({ data: c.data, look: [], runs: [{ text: 'half' }, { text: i === seen.citations.length - 1 ? { not: 'a text' } : 'way' }] }));
+    const changes = { citations, bibliography: whole([[{ text: 'half' }]]), added: null, settings: { style: 'half', automatic: true, lines: [] } };
+    const out = { texts: seen.citations.map((c) => c.text), why: await doc.write(seen, changes).then(() => 'it did not fail', (e) => e.message) };
+    out.whole = JSON.stringify(await doc.read()) === JSON.stringify(seen);
+    out.looks = JSON.stringify(await fonts()) === JSON.stringify(looks);
+    await italic(false);
+    return out;
+  });
+  // for the next opening
+  await doc.configure({ style: '../gone.csl' });
+}
+
+async function reopened() {
+  const doc = await openDocument();
+  await step('a missing style', async () => {
+    const told = (await until('the notice', () => $('[data-missing-style]'))).textContent;
+    await until('the settings', () => !$('[data-automatic]').disabled);
+    const before = await doc.read();
+    const off = { automatic: $('[data-automatic]').checked, update: $('[data-update]').disabled, insert: $('[data-insert]').disabled, chosen: $('[data-style]').value };
+    const said = await pick('apa');
+    const after = await doc.read();
+    return { told, off, said, style: before.settings.style, before: before.citations.map((c) => c.text), after: after.citations.map((c) => c.text), settings: after.settings, still: $('[data-missing-style]') !== null };
+  });
+}
+
 /** Word's XML of paragraphs that each cite another work, which is in no library. */
 function many(count) {
   const coded = (data) => {
@@ -439,8 +718,15 @@ function many(count) {
   return `<pkg:package xmlns:pkg="http://schemas.microsoft.com/office/2006/xmlPackage">${part('/_rels/.rels', 'vnd.openxmlformats-package.relationships', rels)}${part('/word/document.xml', 'vnd.openxmlformats-officedocument.wordprocessingml.document.main', body)}</pkg:package>`;
 }
 
+// the pane remembers the style chosen last: a check starts without one
+if (localStorage.getItem('merlit.word.style') !== null) {
+  localStorage.removeItem('merlit.word.style');
+  location.reload();
+  await new Promise(() => {});
+}
 const open = await citations();
-if (await run((c) => paragraph(c, 'Update check'))) await updating();
+if (await run((c) => paragraph(c, 'Update styles'))) await (open.length > 0 ? reopened() : styling());
+else if (await run((c) => paragraph(c, 'Update check'))) await updating();
 else if (!open.some((c) => c.text)) await first();
 await step('citations', citations);
 await step('visible', () =>
@@ -457,4 +743,5 @@ await step('visible', () =>
     return fields.map((f) => f.result.text);
   }),
 );
+localStorage.removeItem('merlit.word.style');
 await post('done', null);

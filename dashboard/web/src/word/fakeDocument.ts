@@ -1,5 +1,5 @@
 // A document in memory, for the tests: text, fields, notes and bibliographies in order, and a cursor.
-import { CITATION, isCitation, textOf, type Changes, type DocumentState, type WordDocument } from './document.js';
+import { CITATION, isCitation, readSettings, textOf, type Changes, type DocumentState, type Place, type Settings, type WordDocument } from './document.js';
 import type { Run } from './service.js';
 
 export interface FakeField {
@@ -13,6 +13,10 @@ export class FakeDocument implements WordDocument {
   /** Where the next citation goes: before the piece `at` of this list. */
   cursor: { pieces: Piece[]; at: number };
   tracked = false;
+  /** Our settings, as the document holds them. */
+  settings: unknown = null;
+  /** The field the cursor is in. */
+  inside: FakeField | null = null;
   /** The changes that were written. */
   writes: Changes[] = [];
 
@@ -37,6 +41,7 @@ export class FakeDocument implements WordDocument {
       citations: this.fields().map(({ data, text }) => ({ data, text })),
       bibliographies: this.bibliographies.map((b) => [...b.bibliography]),
       tracked: this.tracked,
+      settings: readSettings(this.settings),
     });
   }
 
@@ -50,13 +55,28 @@ export class FakeDocument implements WordDocument {
       field.data = change.data;
       if (change.runs) field.text = textOf(change.runs);
     });
-    if (bibliography) for (const b of this.bibliographies) b.bibliography = bibliography.map(textOf);
+    if (bibliography) for (const b of this.bibliographies) b.bibliography = bibliography.lines.map(textOf);
     if (added) this.body.splice(this.cursor.at, 0, { bibliography: added.lines.map(textOf) });
+    if (changes.settings) this.settings = changes.settings;
     return true;
   }
 
   insert(data: string, runs: Run[]): Promise<void> {
     this.cursor.pieces.splice(this.cursor.at, 0, { code: ` ADDIN ${CITATION} `, data, text: textOf(runs) });
     return Promise.resolve();
+  }
+
+  configure(change: Partial<Settings>): Promise<void> {
+    this.settings = { ...readSettings(this.settings), ...change };
+    return Promise.resolve();
+  }
+
+  async atCursor(): Promise<Place | null> {
+    const index = this.fields().findIndex((f) => f === this.inside);
+    return index < 0 ? null : { seen: (await this.read()).citations, index };
+  }
+
+  watch(): void {
+    // the tests move the cursor themselves
   }
 }

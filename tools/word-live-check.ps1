@@ -7,7 +7,7 @@ Checks the Word pane in the real Word on this computer, with made-up data and wi
 Starts the debug build of the Word service over plain HTTP on a made-up Data root, registers the pane under an add-in
 id of its own, and opens a made-up document that shows the pane. The pane runs the steps of word-live-check.js and
 reports; the document is then saved, opened again and read again. In a second document citations are moved and
-updated. All is judged here.
+updated, in a third they are changed and put in other styles. All is judged here.
 
 It changes one thing outside its folder (.scratch/word-live-check): its own value below
 HKCU\Software\Microsoft\Office\16.0\WEF\Developer, removed at the end. It refuses to run while Word is open, closes only
@@ -25,12 +25,14 @@ param(
     [int]$TimeoutSeconds = 120
 )
 $ErrorActionPreference = 'Stop'
+# one that has ended may stay in the list for a while
+function Get-Word { Get-Process WINWORD -ErrorAction SilentlyContinue | Where-Object { -not $_.HasExited } }
 $repo = Split-Path $PSScriptRoot
 $merlit = Join-Path $repo 'target/debug/merlit.exe'
 $dir = Join-Path $repo '.scratch/word-live-check'
 $developer = 'HKCU:\Software\Microsoft\Office\16.0\WEF\Developer'
 
-if (Get-Process WINWORD -ErrorAction SilentlyContinue) { throw 'Word is open: close it first. Nothing was changed.' }
+if (Get-Word) { throw 'Word is open: close it first. Nothing was changed.' }
 if ((Get-Process -Id $PID).SessionId -eq 0 -or -not [Environment]::UserInteractive) { throw 'no desktop to show Word on. Nothing was changed.' }
 if (-not (Test-Path $merlit)) { throw "no debug build: $merlit" }
 $winword = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\Winword.exe').'(default)'
@@ -61,7 +63,7 @@ try { npx --no-install rolldown ../../tools/word-live-check.js --file "$dir/step
 if ($LASTEXITCODE -ne 0) { throw 'the steps cannot be bundled' }
 
 # ---- A document: it opens the pane by itself, and holds a citation of EndNote and one of a newer Merlit ----
-function New-Document([string]$Path, [string]$Id, [switch]$ForUpdate) {
+function New-Document([string]$Path, [string]$Id, [string]$ForUpdate) {
     $w = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
     $package = 'http://schemas.openxmlformats.org/package/2006/relationships'
     $office = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -84,7 +86,7 @@ function New-Document([string]$Path, [string]$Id, [switch]$ForUpdate) {
     )
     if ($ForUpdate) {
         $paragraphs = @(
-            (& $text 'Update check'),
+            (& $text $ForUpdate),
             ((& $text 'Another tool ') + (& $field 'EN.CITE' $endnote '[1]')),
             (& $text 'One '),
             (& $text 'Two '),
@@ -134,7 +136,7 @@ function Confirm-That([string]$What, [bool]$Holds, $Seen) {
 function Close-Word {
     $script:doc.Close(0)
     $script:doc = $null
-    foreach ($recent in @($script:word.RecentFiles)) { if ($recent.Name -in 'live-check.docx', 'live-check-update.docx') { $recent.Delete() } }
+    foreach ($recent in @($script:word.RecentFiles)) { if ($recent.Name -in 'live-check.docx', 'live-check-update.docx', 'live-check-styles.docx') { $recent.Delete() } }
     if ($script:word.Documents.Count -eq 0) { $script:word.Quit(0) }
     $script:word = $null
     foreach ($used in 'between', 'runs', 'font', 'recent') { Set-Variable $used $null -Scope Script }
@@ -142,7 +144,7 @@ function Close-Word {
 }
 function Wait-WordEnd {
     $end = (Get-Date).AddSeconds(30)
-    while (Get-Process WINWORD -ErrorAction SilentlyContinue) {
+    while (Get-Word) {
         if ((Get-Date) -gt $end) { throw 'Word does not end' }
         Start-Sleep -Milliseconds 500
     }
@@ -219,7 +221,7 @@ try {
     Close-Word
     Wait-WordEnd
     $path = (Join-Path $dir 'live-check-update.docx').Replace('/', '\')
-    New-Document $path $id -ForUpdate
+    New-Document $path $id -ForUpdate 'Update check'
     $null = Start-Process $winword "/q `"$path`""
     $update = Wait-Report 'update'
     $doc = [Runtime.InteropServices.Marshal]::BindToMoniker($path)
@@ -245,7 +247,7 @@ try {
     Confirm-That 'an update marks no change' ($tracked.ok -and @($tracked.value.before).Count -eq @($tracked.value.after).Count -and $tracked.value.after[0] -eq 'TrackAll' -and ($tracked.value.texts -join '') -eq '[1][2][3][1]' -and $tracked.value.notes -match 'Track changes is on') $tracked
     Confirm-That 'a rejected citation is gone whole' (($tracked.value.rejected -join '') -eq '[1][2][3]' -and $tracked.value.tail -eq 'Tail') $tracked
     $hand = $update['a text changed by hand']
-    Confirm-That 'a text changed by hand stays and is told' ($hand.value.byHand[1] -eq '[mine]' -and $hand.value.notice -match 'changed by hand' -and ($hand.value.texts -join '') -eq '[1][2][3]') $hand
+    Confirm-That 'a text changed by hand stays and is told' ($hand.value.byHand[1] -eq '[mine]' -and $hand.value.notice -match 'changed by hand: 1 citation' -and ($hand.value.texts -join '') -eq '[1][2][3]') $hand
     Confirm-That 'nothing is inserted in the bibliography' ($update['in the bibliography'].value -match 'is in the bibliography') $update['in the bibliography']
     $gone = $update['a deleted bibliography']
     Confirm-That 'a deleted bibliography does not come back by itself' ($gone.ok -and @($gone.value.gone).Count -eq 0 -and @($gone.value.bibliographies).Count -eq 1) $gone
@@ -255,6 +257,60 @@ try {
     Confirm-That 'three hundred citations are numbered' ($many.ok -and @($many.value.seen).Count -eq 5 -and -not ($many.value.seen | Where-Object { $_[0] -ne 303 -or -not $_[3] -or $_[4] -ne 303 })) $many
     Write-Host "       in ms: $($many.value.ms | ConvertTo-Json -Compress)"
     Confirm-That 'the citation of another tool is as it was' ($update.visible.value -contains '[1]' -and $doc.Paragraphs.Item(2).Range.Text -eq "Another tool [1]`r") $doc.Paragraphs.Item(2).Range.Text
+
+    # ---- Editing and styles, in a document of its own ----
+    Close-Word
+    Wait-WordEnd
+    $path = (Join-Path $dir 'live-check-styles.docx').Replace('/', '\')
+    New-Document $path $id -ForUpdate 'Update styles'
+    $null = Start-Process $winword "/q `"$path`""
+    $styles = Wait-Report 'styles'
+    $doc = [Runtime.InteropServices.Marshal]::BindToMoniker($path)
+    $word = $doc.Application
+    $word.DisplayAlerts = 0
+
+    $behind = $styles['behind a citation']
+    Confirm-That 'behind a citation the form stays free for a new one' ($behind.ok -and -not ($behind.value.after -ne $false) -and ($behind.value.texts -join '') -eq '(Roe, 2005)(Gap, 2001)(Testauthor & Example, 2099)') $behind
+    $edit = $styles['a changed citation']
+    Confirm-That 'the cursor in a citation shows it in the form' ($edit.ok -and ($edit.value.had.keys -join ' ') -eq 'Roe_2005' -and $edit.value.had.title -and $edit.value.had.save) $edit
+    Confirm-That 'changes are kept when the cursor leaves, and reach that citation only' (($edit.value.order -join ' ') -eq 'Gap_2001 Roe_2005' -and $edit.value.stays -eq 'Gap_2001,Roe_2005,true' -and $edit.value.said -match '^Citation changed' -and @($edit.value.changed).Count -eq 1 -and $edit.value.changed -match '^One .*see Gap, 2001, p\. 7.*2005') $edit
+    Confirm-That 'a citation in a footnote is changed, and a changed one again' ($edit.value.saidNote -match '^Citation changed' -and ($edit.value.again -join ' ') -eq '7 see True' -and ($edit.value.texts -join '') -eq '(Roe, 2005)(Gap, 2001)(Testauthor & Example, 2099, p. 3)') $edit
+    $s = $styles.styles
+    # text, italic and superscript: the second citation is italic by the user; the third is the one in the footnote
+    $apa = '(Roe, 2005) 00|(Gap, 2001) 10|(Testauthor & Example, 2099, p. 3) 00'
+    $shown = { param($step) $step.citations -join '|' }
+    $forms = { param($step) (@($step.entries | ForEach-Object { $_ -replace '^.* (\d\d) (\S+ \S+)$', '$1 $2' }) | Sort-Object -Unique) -join '|' }
+    Confirm-That 'Nature raises the numbers, and the italic of the user stays' ($s.ok -and (& $shown $s.value.'1 nature') -match '^1 01\|2 11\|3\S* 01$' -and (& $shown $s.value.'3 nature') -eq (& $shown $s.value.'1 nature')) $s
+    Confirm-That 'back in APA nothing of it is left' ((& $shown $s.value.start) -eq $apa -and (& $shown $s.value.'2 apa') -eq $apa -and (& $shown $s.value.'5 apa') -eq $apa -and ($s.value.'5 apa'.entries -join '|') -eq ($s.value.start.entries -join '|') -and $s.value.'5 apa'.style -eq 'apa') $s
+    Confirm-That 'numbers in brackets are not raised' ((& $shown $s.value.'4 ieee') -match '^\[1\] 00\|\[2\] 10\|\[3[^|]* 00$') $s
+    $mine = $styles['a style of the user']
+    Confirm-That 'a CSL file is added under a safe name, and a bad one refused with the reason' ($mine.ok -and $mine.value.bad -match 'not added: bad.csl cannot be used' -and $mine.value.added -match 'Added All italic' -and ($mine.value.ids -join ' ') -eq 'My-italic.csl' -and ((Get-ChildItem "$dir/base/styles" -Force).Name -join ' ') -eq 'My-italic.csl none.csl') $mine
+    Confirm-That 'what a style makes italic as a whole is not the italic of the user' ((& $forms $mine.value.italic) -eq '10 0 0' -and -not ($mine.value.italic.citations -notmatch ' 10$') -and $mine.value.lines -eq 3 -and (& $shown $mine.value.back) -eq $apa -and ($mine.value.back.entries -join '|') -eq ($s.value.start.entries -join '|')) $mine
+    Confirm-That 'a style without a bibliography empties it, and the next one fills it' ($mine.value.saidBare -match 'no bibliography' -and (@($mine.value.empty) | ConvertTo-Json -Compress -Depth 4) -match '^\[+""\]+$') $mine
+    $undone = $styles['undo of a style']
+    Confirm-That 'after undoing a style an update puts the document in order' ($undone.ok -and ($undone.value.undone[0][0, 1] -join '') -eq ($edit.value.texts[0, 1] -join '') -and $undone.value.after[1] -eq 'nature' -and (& $shown $undone.value.fonts) -eq $apa) $undone
+    $hand = $styles['a hand edit']
+    Confirm-That 'a hand edit is asked about, and nothing is written' ($hand.ok -and $hand.value.ask -match 'In the document: \(my words\)\s*Merlit would write: \(Roe, 2005\)' -and $hand.value.untouched[0] -eq '(my words)') $hand
+    Confirm-That 'a kept text is told, not asked about again and not renumbered' (($hand.value.kept.notice -join ' ') -match 'own text is kept in 1 citation' -and -not $hand.value.kept.asked -and -not $hand.value.kept.again -and ($hand.value.kept.texts[0, 1] -join '') -eq '(my words)[2]') $hand
+    Confirm-That 'saved in the pane or replaced, Merlit writes it again' ($hand.value.kept.told -match 'Saving replaces' -and $hand.value.saved[0] -eq '(Roe, 2005)' -and $hand.value.replaced[0] -eq '(Roe, 2005)' -and -not $hand.value.notices) $hand
+    $far = $styles['a work from elsewhere']
+    Confirm-That 'a work that only the document has is offered and added' ($far.ok -and $far.value.offered -match 'From Elsewhere' -and $far.value.said -match 'now in the references' -and -not $far.value.after -and (Get-Content "$dir/base/references.bib" -Raw) -match '@article\{Far_1999,') $far
+    $auto = $styles['automatic updating off']
+    Confirm-That 'with automatic updating off only the new citation is written' ($auto.ok -and $auto.value.said -match 'Click Update' -and $auto.value.one.texts[0] -eq '[1]' -and ($auto.value.one.texts[1..4] -join '') -eq ($auto.value.before.texts -join '') -and (($auto.value.one.bibliographies | ConvertTo-Json) -eq ($auto.value.before.bibliographies | ConvertTo-Json)) -and ($auto.value.all.texts[0..2] -join '') -eq '[1][2][3]') $auto
+    $turns = $styles['a write that fails in a note']
+    Confirm-That 'a write that fails behind a note leaves text, notes, bibliography and settings as they were' ($turns.ok -and $turns.value.whole -and $turns.value.looks -and -not ($turns.value.why -match 'did not fail|could not')) $turns
+    Confirm-That 'the citation of another tool is as it was here too' ($doc.Paragraphs.Item(2).Range.Text -eq "Another tool [1]`r") $doc.Paragraphs.Item(2).Range.Text
+    $doc.Save()
+    Close-Word
+    Wait-WordEnd
+    $null = Start-Process $winword "/q `"$path`""
+    $missing = (Wait-Report 'missing')['a missing style']
+    $doc = [Runtime.InteropServices.Marshal]::BindToMoniker($path)
+    $word = $doc.Application
+    $word.DisplayAlerts = 0
+    Confirm-That 'the settings are in the saved document' ($missing.ok -and $missing.value.style -eq '../gone.csl' -and -not $missing.value.off.automatic) $missing
+    Confirm-That 'a style that is missing is asked for, and nothing can be done before' ($missing.value.told -match 'not in this library' -and $missing.value.off.update -and $missing.value.off.insert -and $missing.value.off.chosen -eq '' -and $missing.value.before[0] -eq '[1]') $missing
+    Confirm-That 'another one puts the document in order' (-not ($missing.value.after -notmatch '^\(') -and $missing.value.settings.style -eq 'apa' -and -not $missing.value.still) $missing
 
     $asked = Get-Content "$dir/requests.log"
     Confirm-That 'the guard refused nothing of Word' (-not ($asked -match '^403')) @($asked -match '^403')
@@ -267,7 +323,7 @@ try {
     $problems = @()
     try {
         # when the check failed early, Word may still hold the document
-        if (-not $doc -and (Get-Process WINWORD -ErrorAction SilentlyContinue) -and $path) {
+        if (-not $doc -and (Get-Word) -and $path) {
             $doc = [Runtime.InteropServices.Marshal]::BindToMoniker($path)
         }
         if ($doc) {

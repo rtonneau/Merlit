@@ -102,7 +102,7 @@ pub(crate) struct Persons {
 }
 
 /// A CSL file larger than this is none: the largest of the official styles is under 200 KB.
-const SIZE_MAX: usize = 2_000_000;
+pub const SIZE_MAX: usize = 2_000_000;
 /// How deep the elements of a style may nest, the macros it calls included.
 const DEPTH_MAX: usize = 400;
 /// How much work one entry may be, see [`Weight::cost`].

@@ -309,10 +309,28 @@ export interface DocumentCitation {
      */
     text: string;
     /**
+     * What the style made of the whole text, such as superscript. Any other formatting of the whole text is the
+     * user's and stays when the citation is written again.
+     */
+    look?: Look[];
+    /**
+     * What of `look` the text had from the user already: it stays when the style no longer asks for it.
+     */
+    user_look?: Look[];
+    /**
+     * The text changed by hand that the user chose to keep: it is not asked about again and not written over.
+     */
+    kept?: string;
+    /**
      * At least one.
      */
     items: DocumentWork[];
 }
+
+/**
+ * A formatting of text that a style asks for.
+ */
+export type Look = "italic" | "bold" | "superscript" | "small_caps";
 
 /**
  * A work inside a citation.

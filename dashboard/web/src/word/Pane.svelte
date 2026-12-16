@@ -1,28 +1,76 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { errorText } from '../shared/errors.js';
-  import { insertCitation, missingText, notices, type Chosen, type WordDocument } from './document.js';
-  import { updateDocument } from './update.js';
-  import { format, health, search, type Hit, type Hits } from './service.js';
+  import { chosenFrom, DEFAULT_STYLE, insertCitation, itemOf, notices, readCitation, type Chosen, type Place, type Settings, type WordDocument } from './document.js';
+  import { updateDocument, type Answer, type HandEdit, type Options, type Updated } from './update.js';
+  import { addWork, format, health, Refused, search, styles, type Hit, type Hits, type Styles } from './service.js';
+  import CitationForm from './CitationForm.svelte';
+  import StylePicker from './StylePicker.svelte';
 
   let { opening }: { opening: Promise<WordDocument> } = $props();
+
+  const LAST = 'merlit.word.style';
 
   let doc = $state.raw<WordDocument | null>(null);
   /** Why nothing can be inserted here. */
   let closed = $state('');
   let left = $state.raw<string[]>([]);
   let count = $state<number | null>(null);
+  let settings = $state.raw<Settings | null>(null);
+
+  let list = $state.raw<Styles | null>(null);
+  let stylesError = $state('');
+  /** The style the user chose last, for a document that names none. */
+  let last = $state(remembered());
+  const fallback = $derived(list?.styles.some((s) => s.id === last) ? last : DEFAULT_STYLE);
+  const style = $derived(settings?.style ?? fallback);
+  const styleMissing = $derived(list !== null && !list.styles.some((s) => s.id === style));
 
   let query = $state('');
   let found = $state.raw<Hits | null>(null);
   let searchError = $state('');
+
   let chosen = $state<Chosen[]>([]);
+  /** The citation of the document that the form changes; null: the form makes a new one. */
+  let editing = $state.raw<(Place & { byHand: boolean; before: string }) | null>(null);
+  const formed = $derived(JSON.stringify(chosen.map(itemOf)));
+  const dirty = $derived(editing !== null && editing.before !== formed);
 
   /** What is being done: one thing at a time. */
-  let busy = $state<'insert' | 'update' | 'bibliography' | null>(null);
+  let busy = $state<'insert' | 'save' | 'update' | 'bibliography' | 'other' | null>(null);
+  const blocked = $derived(!doc || busy !== null || styleMissing);
   let failed = $state('');
   let done = $state('');
   let notes = $state.raw<string[]>([]);
+  let asked = $state.raw<HandEdit[]>([]);
+  let unknown = $state.raw<Updated['unknown']>([]);
+  /** What the service said to each work that the user wanted to add, by its key. */
+  let refused = $state<Partial<Record<string, { why: string; likely: boolean }>>>({});
+
+  function remembered(): string {
+    try {
+      return localStorage.getItem(LAST) ?? '';
+    } catch {
+      return '';
+    }
+  }
+  function remember(id: string): void {
+    last = id;
+    try {
+      localStorage.setItem(LAST, id);
+    } catch {
+      // only the next document starts without it
+    }
+  }
+
+  async function readStyles(): Promise<void> {
+    try {
+      list = await styles();
+      stylesError = '';
+    } catch (e) {
+      stylesError = `The styles cannot be read: ${errorText(e)}`;
+    }
+  }
 
   /** Count the citations and say what is left alone. */
   async function look(open: WordDocument): Promise<void> {
@@ -30,35 +78,85 @@
       const now = await open.read();
       count = now.citations.filter((c) => c.text !== '').length;
       left = notices(now);
+      settings = now.settings;
     } catch (e) {
       failed ||= `Merlit could not read the citations of this document: ${errorText(e)}`;
     }
   }
 
   async function start(): Promise<void> {
+    const reading = readStyles();
     try {
       doc = await opening;
     } catch (e) {
       closed = errorText(e);
       return;
     }
-    await look(doc);
+    await Promise.all([reading, look(doc)]);
+    doc.watch(() => { followSoon(300); });
+    followSoon(0);
   }
   void untrack(start);
 
+  // ---- The citation at the cursor ----
+
+  let moving: ReturnType<typeof setTimeout> | undefined;
+  let followed = 0;
+  /** May the form show another citation? Not when it holds what the user chose or typed. */
+  const free = (): boolean => busy === null && (chosen.length === 0 || (editing !== null && !dirty));
+
+  function followSoon(ms: number): void {
+    clearTimeout(moving);
+    moving = setTimeout(() => void follow(), ms);
+  }
+
+  function clear(): void {
+    chosen = [];
+    editing = null;
+  }
+
+  /** Show the citation at the cursor in the form. */
+  async function follow(): Promise<void> {
+    if (!doc || !free()) return;
+    const mine = ++followed;
+    try {
+      const at = await doc.atCursor();
+      const held = at && at.seen[at.index];
+      const read = held && readCitation(held.data);
+      let works: Chosen[] = [];
+      if (read?.state === 'read') {
+        const { items } = read.citation;
+        // how the service shows them; without it as the document has them
+        const now = await format(style, [{ items }]).catch(() => null);
+        works = chosenFrom(read.citation, items.map((_, i) => now?.works.find((w) => w.key === now.citations[0]?.keys[i])?.shown));
+      }
+      if (mine !== followed || !free()) return;
+      if (!at || !held || works.length === 0) {
+        if (editing) clear();
+        return;
+      }
+      chosen = works;
+      editing = { ...at, byHand: read?.state === 'read' && read.citation.text !== held.text, before: JSON.stringify(works.map(itemOf)) };
+    } catch {
+      // the form stays as it is; the next move of the cursor tries again
+    }
+  }
+
+  // ---- Finding works ----
+
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let asked = 0;
+  let searches = 0;
   function typed(): void {
     clearTimeout(timer);
     timer = setTimeout(() => void find(query.trim()), 200);
   }
   async function find(q: string): Promise<void> {
-    const mine = ++asked;
+    const mine = ++searches;
     try {
       const hits = q ? await search(q) : null;
-      if (mine === asked) [found, searchError] = [hits, ''];
+      if (mine === searches) [found, searchError] = [hits, ''];
     } catch (e) {
-      if (mine === asked) [found, searchError] = [null, errorText(e)];
+      if (mine === searches) [found, searchError] = [null, errorText(e)];
     }
   }
 
@@ -67,29 +165,94 @@
     failed = done = '';
   }
 
-  async function act(what: NonNullable<typeof busy>): Promise<void> {
+  // ---- Changing the document ----
+
+  async function act(what: NonNullable<typeof busy>, failure: string, run: (open: WordDocument) => Promise<string>): Promise<void> {
     if (!doc || busy) return;
     busy = what;
     failed = done = '';
     notes = [];
-    let failure = 'The citation was not inserted';
     try {
-      if (what === 'insert') {
-        await insertCitation(doc, format, $state.snapshot(chosen));
-        chosen = [];
-        done = 'Citation inserted.';
-      }
-      failure = what === 'bibliography' ? 'The bibliography was not inserted' : 'The document was not updated';
-      const updated = await updateDocument(doc, format, what === 'bibliography');
-      notes = updated.notes;
-      if (what === 'bibliography') done = 'Bibliography inserted.';
-      if (what === 'update') done = updated.changed ? 'Document updated.' : 'The document is up to date.';
+      done = await run(doc);
     } catch (e) {
       failed = `${failure}: ${errorText(e)}`;
     }
     await look(doc);
     busy = null;
+    // Word does not always tell of a cursor that moves right after a change of the document
+    followSoon(1000);
   }
+
+  async function update(open: WordDocument, options: Options = {}): Promise<boolean> {
+    const updated = await updateDocument(open, format, { fallback, ...options });
+    ({ notes, asked, unknown } = updated);
+    return updated.changed;
+  }
+
+  const LATER = 'Click Update to bring the numbers and the bibliography up to date.';
+
+  const insert = (): Promise<void> =>
+    act('insert', 'The citation was not inserted', async (open) => {
+      const automatic = settings?.automatic !== false;
+      if (!automatic && settings?.style == null) await open.configure({ style });
+      await insertCitation(open, format, $state.snapshot(chosen), style);
+      clear();
+      if (!automatic) return `Citation inserted. ${LATER}`;
+      try {
+        await update(open);
+      } catch (e) {
+        failed = `The document was not updated: ${errorText(e)}`;
+      }
+      return 'Citation inserted.';
+    });
+
+  const save = (): Promise<void> =>
+    act('save', 'The citation was not changed', async (open) => {
+      if (!editing) return '';
+      const only = settings?.automatic === false;
+      const { seen, index } = editing;
+      const before = { asked, unknown };
+      await update(open, { edit: { seen, index, items: $state.snapshot(chosen).map(itemOf), only } });
+      // nothing was asked about the rest of the document
+      if (only) ({ asked, unknown } = before);
+      clear();
+      return only ? `Citation changed. ${LATER}` : 'Citation changed.';
+    });
+
+  const NOT_UPDATED = 'The document was not updated';
+  const updateAll = (): Promise<void> => act('update', NOT_UPDATED, async (open) => ((await update(open)) ? 'Document updated.' : 'The document is up to date.'));
+  const answer = (edits: HandEdit[], how: Answer): Promise<void> =>
+    act('update', NOT_UPDATED, async (open) => {
+      await update(open, { answers: Object.fromEntries(edits.map((e) => [e.id, how])) });
+      return 'Document updated.';
+    });
+  const addBibliography = (): Promise<void> =>
+    act('bibliography', 'The bibliography was not inserted', async (open) => {
+      await update(open, { add: true });
+      return 'Bibliography inserted.';
+    });
+  const switchTo = (id: string): Promise<void> =>
+    act('other', 'The style was not changed', async (open) => {
+      await update(open, { style: id });
+      remember(id);
+      return 'The document is in the new style.';
+    });
+  const setAutomatic = (automatic: boolean): Promise<void> =>
+    act('other', 'This was not saved in the document', async (open) => {
+      await open.configure({ automatic });
+      return '';
+    });
+  const addUnknown = (work: Updated['unknown'][number]): Promise<void> =>
+    act('other', 'The work was not added', async () => {
+      try {
+        await addWork(work.key, work, refused[work.key]?.likely === true);
+      } catch (e) {
+        refused[work.key] = { why: errorText(e), likely: e instanceof Refused && e.likely };
+        return '';
+      }
+      unknown = unknown.filter((w) => w.key !== work.key);
+      return `${name(work.shown)} is now in the references of your library.`;
+    });
 
   const name = (hit: Hit): string => hit.title ?? hit.key;
   const line = (hit: Hit): string => [hit.authors?.replaceAll(' and ', '; '), hit.year, hit.container].filter(Boolean).join(' · ');
@@ -99,7 +262,7 @@
   }
 </script>
 
-<main class="flex flex-col gap-3 p-4">
+<main class="flex flex-col gap-3 p-4" aria-busy={busy !== null}>
   <h1 class="flex items-center gap-2"><img src="/merlit-icon.svg" alt="" class="h-6 w-6" />Merlit</h1>
 
   {#if closed}<p role="alert" class="warn">{closed}</p>{/if}
@@ -133,45 +296,81 @@
     {/if}
   {/if}
 
-  {#if chosen.length > 0}
-    <section aria-labelledby="chosen" class="flex flex-col gap-2">
-      <h2 id="chosen">Citation</h2>
-      {#each chosen as work, i (work.hit.key)}
-        <fieldset class="card flex min-w-0 flex-col gap-2 p-3" disabled={busy !== null} data-chosen={work.hit.key}>
-          <legend class="sr-only">{name(work.hit)}</legend>
-          <div class="flex items-start justify-between gap-2">
-            <span class="min-w-0">
-              <span class="block font-medium">{name(work.hit)}</span>
-              <small>{line(work.hit)}</small>
-            </span>
-            <button type="button" class="btn" aria-label={`Remove ${name(work.hit)}`} onclick={() => { chosen.splice(i, 1); }}>Remove</button>
+  {#if chosen.length > 0 || editing}
+    <section aria-labelledby="chosen" class="flex flex-col gap-2" data-editing={editing !== null}>
+      <div class="flex items-center justify-between gap-2">
+        <h2 id="chosen">{editing ? 'Change this citation' : 'New citation'}</h2>
+        <button type="button" class="btn" disabled={busy !== null} onclick={clear} data-cancel>Cancel</button>
+      </div>
+      {#if editing?.byHand}<p class="warn" data-by-hand>Its text was changed by hand. Saving replaces that text.</p>{/if}
+      <CitationForm bind:chosen busy={busy !== null} />
+      {#if chosen.length === 0}<p class="warn">A citation needs a work. To take the citation out, delete it in the text.</p>{/if}
+    </section>
+  {/if}
+
+  {#if editing}
+    <button type="button" class="btn btn-primary justify-center" disabled={blocked || chosen.length === 0 || !(dirty || editing.byHand)} onclick={() => void save()} data-save>
+      {busy === 'save' ? 'Saving...' : 'Save changes'}
+    </button>
+  {:else}
+    <button type="button" class="btn btn-primary justify-center" disabled={blocked || chosen.length === 0} onclick={() => void insert()} data-insert>
+      {busy === 'insert' ? 'Inserting...' : 'Insert at the cursor'}
+    </button>
+  {/if}
+  <div class="flex flex-wrap gap-2">
+    <button type="button" class="btn" disabled={blocked} onclick={() => void updateAll()} data-update>
+      {busy === 'update' ? 'Updating...' : 'Update'}
+    </button>
+    <button type="button" class="btn" disabled={blocked} onclick={() => void addBibliography()} data-bibliography title="Below the paragraph of the cursor. Merlit keeps it up to date and replaces what you type in it.">
+      {busy === 'bibliography' ? 'Inserting...' : 'Insert bibliography'}
+    </button>
+  </div>
+  <label>
+    <input type="checkbox" checked={settings?.automatic !== false} disabled={!doc || busy !== null} onchange={(e) => void setAutomatic(e.currentTarget.checked)} data-automatic />
+    Update after each insert and change
+  </label>
+  <p role="status" data-done>{done}</p>
+  {#if failed}<p role="alert" class="err" data-failed>{failed}</p>{/if}
+  {#each notes as note (note)}<p class="warn" data-note>{note}</p>{/each}
+
+  {#if asked.length > 0}
+    <section aria-labelledby="asked" class="flex flex-col gap-2" data-asked>
+      <h2 id="asked">Text changed by hand</h2>
+      {#each asked as edit (edit.id)}
+        <div class="card flex flex-col gap-2 p-3" data-hand={edit.text}>
+          <p class="break-words">In the document{edit.count > 1 ? ` (${String(edit.count)} times)` : ''}: {edit.text}<br />Merlit would write: {edit.next}</p>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" class="btn" disabled={blocked} onclick={() => void answer([edit], 'keep')} data-keep>Keep this text</button>
+            <button type="button" class="btn" disabled={blocked} onclick={() => void answer([edit], 'replace')} data-replace>Replace it</button>
           </div>
-          {#if missingText(work.hit)}<p class="warn" data-missing>{missingText(work.hit)}</p>{/if}
-          <div class="grid grid-cols-3 gap-2">
-            {#each [['prefix', 'Before'], ['page', 'Page'], ['suffix', 'After']] as const as [field, label] (field)}
-              <label class="flex min-w-0 flex-col items-stretch gap-1">{label}<input type="text" class="min-w-0" data-field={field} bind:value={work[field]} /></label>
-            {/each}
-          </div>
-          <label><input type="checkbox" bind:checked={work.hideAuthor} />Leave the author out</label>
-        </fieldset>
+        </div>
+      {/each}
+      {#if asked.length > 1}
+        <div class="flex flex-wrap gap-2">
+          <button type="button" class="btn" disabled={blocked} onclick={() => void answer(asked, 'keep')} data-keep-all>Keep all</button>
+          <button type="button" class="btn" disabled={blocked} onclick={() => void answer(asked, 'replace')} data-replace-all>Replace all</button>
+        </div>
+      {/if}
+    </section>
+  {/if}
+
+  {#if unknown.length > 0}
+    <section aria-labelledby="unknown" class="flex flex-col gap-2" data-unknown>
+      <h2 id="unknown">Not in your library</h2>
+      <p><small>The document has the details of these works. Add them to cite them elsewhere.</small></p>
+      {#each unknown as work (work.key)}
+        {@const no = refused[work.key]}
+        <div class="card flex flex-col items-start gap-2 p-3">
+          <span class="min-w-0 break-words"><span class="block font-medium">{name(work.shown)}</span><small>{line(work.shown)}</small></span>
+          {#if no}<p role="alert" class="warn" data-refused>{no.why}</p>{/if}
+          <button type="button" class="btn" disabled={busy !== null} onclick={() => void addUnknown(work)} data-add={work.key}>{no?.likely ? 'Add it anyway' : 'Add to the references'}</button>
+        </div>
       {/each}
     </section>
   {/if}
 
-  <button type="button" class="btn btn-primary justify-center" disabled={!doc || busy !== null || chosen.length === 0} onclick={() => void act('insert')} data-insert>
-    {busy === 'insert' ? 'Inserting...' : 'Insert at the cursor'}
-  </button>
-  <div class="flex flex-wrap gap-2">
-    <button type="button" class="btn" disabled={!doc || busy !== null} onclick={() => void act('update')} data-update>
-      {busy === 'update' ? 'Updating...' : 'Update'}
-    </button>
-    <button type="button" class="btn" disabled={!doc || busy !== null} onclick={() => void act('bibliography')} data-bibliography title="Below the paragraph of the cursor. Merlit keeps it up to date and replaces what you type in it.">
-      {busy === 'bibliography' ? 'Inserting...' : 'Insert bibliography'}
-    </button>
-  </div>
-  <p role="status" data-done>{done}</p>
-  {#if failed}<p role="alert" class="err" data-failed>{failed}</p>{/if}
-  {#each notes as note (note)}<p class="warn" data-note>{note}</p>{/each}
+  {#if stylesError}<p role="alert" class="err">{stylesError}</p>{/if}
+  {#if list}<StylePicker {list} current={style} disabled={!doc || busy !== null} onchoose={switchTo} onadded={readStyles} />{/if}
 
   <footer>
     <small>

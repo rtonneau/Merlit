@@ -30,8 +30,29 @@ pub struct DocumentCitation {
     pub version: u32,
     /// The visible text as Merlit wrote it: another text in the document was changed by hand.
     pub text: String,
+    /// What the style made of the whole text, such as superscript. Any other formatting of the whole text is the
+    /// user's and stays when the citation is written again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub look: Vec<Look>,
+    /// What of `look` the text had from the user already: it stays when the style no longer asks for it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub user_look: Vec<Look>,
+    /// The text changed by hand that the user chose to keep: it is not asked about again and not written over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<String>,
     /// At least one.
     pub items: Vec<DocumentWork>,
+}
+
+/// A formatting of text that a style asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
+#[serde(rename_all = "snake_case")]
+pub enum Look {
+    Italic,
+    Bold,
+    Superscript,
+    SmallCaps,
 }
 
 /// A work inside a citation.
@@ -90,12 +111,14 @@ mod tests {
     #[test]
     fn the_data_of_a_citation_is_read_back_as_written() {
         // what documents hold: a change here needs a new version
-        let data = json!({ "version": 1, "text": "(see Doe, 2020, p. 3)", "items": [
+        let data = json!({ "version": 1, "text": "(see Doe, 2020, p. 3)", "look": ["small_caps", "italic"], "user_look": ["italic"], "kept": "(Doe)", "items": [
             { "key": "Doe_2020", "page": "3", "prefix": "see", "hide_author": false, "work": { "kind": "article", "fields": { "author": "Doe, J.", "year": "2020" } } },
         ] });
         let read: DocumentCitation = serde_json::from_value(data.clone()).unwrap();
         assert_eq!((read.version, read.items[0].page.as_deref(), &read.items[0].suffix), (VERSION, Some("3"), &None));
         assert_eq!(serde_json::to_value(&read).unwrap(), data);
+        let plain = json!({ "version": 1, "text": "1", "items": [] });
+        assert_eq!(serde_json::to_value(serde_json::from_value::<DocumentCitation>(plain.clone()).unwrap()).unwrap(), plain);
         assert_eq!(serde_json::to_value(DocumentField::Citation).unwrap(), json!("MERLIT.CITE"));
     }
 

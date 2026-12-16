@@ -24,8 +24,7 @@ use axum::{
     Json,
 };
 use merlit_cli::references::{self as disk, Doc, LookupError, Refused};
-use merlit_core::pytext::collapse_space;
-use merlit_core::references::{self as model, import as files, Found, Known, Reference, References};
+use merlit_core::references::{self as model, import as files, Found, Known, Reference};
 use serde::Deserialize;
 
 use crate::dto::{
@@ -108,34 +107,10 @@ pub async fn list(State(st): State<AppState>) -> Response {
     }
 }
 
-/// The papers, then the Listed references.
-fn known_works(cards: &[merlit_core::index::Card], refs: &References) -> Vec<Known> {
-    let mut known = model::known_papers(cards);
-    known.extend(refs.known());
-    known
-}
-
-fn find<'a>(known: &'a [Known], r: &Reference) -> Option<Found<'a>> {
-    model::find(known, r.doi().as_deref(), r.field("title").unwrap_or_default(), r.field("year"))
-}
-
-/// The work of the papers and the Listed references that this one is, if any.
-fn duplicate_of(cards: &[merlit_core::index::Card], refs: &References, r: &Reference) -> Option<(ReferenceMatch, bool)> {
-    let known = known_works(cards, refs);
-    Some(match_of(cards, find(&known, r)?))
-}
-
-fn match_of(cards: &[merlit_core::index::Card], found: Found) -> (ReferenceMatch, bool) {
-    let (same_doi, k) = match found {
-        Found::Doi(k) => (true, k),
-        Found::Likely(k) => (false, k),
-    };
-    let paper = k.paper.then(|| cards.iter().find(|c| c.key() == k.key).map(|c| c.folder.clone())).flatten();
-    (ReferenceMatch { key: k.key.clone(), paper, same_doi }, same_doi)
-}
-
-fn used_by_card(cards: &[merlit_core::index::Card], key: &str) -> bool {
-    cards.iter().any(|c| c.key() == key)
+impl From<disk::Duplicate> for ReferenceMatch {
+    fn from(d: disk::Duplicate) -> ReferenceMatch {
+        ReferenceMatch { key: d.key, paper: d.paper, same_doi: d.same_doi }
+    }
 }
 
 #[derive(Deserialize)]
@@ -152,8 +127,8 @@ pub async fn lookup(State(st): State<AppState>, Query(p): Query<DoiParams>) -> R
         let mut found = disk::lookup(&ctx, &p.doi)?;
         let cards = disk::cards(&st.root);
         let refs = disk::read(&st.root).map(|d| d.refs).unwrap_or_default();
-        found.key = found.suggest_key(|k| used_by_card(&cards, k) || refs.get(k).is_some()).unwrap_or_default();
-        let duplicate = duplicate_of(&cards, &refs, &found).map(|(m, _)| m);
+        found.key = found.suggest_key(|k| disk::used_by_card(&cards, k) || refs.get(k).is_some()).unwrap_or_default();
+        let duplicate = disk::duplicate_of(&cards, &refs, &found).map(Into::into);
         Ok(ReferenceLookup { reference: view(&found, None), duplicate })
     })
     .await;
@@ -220,35 +195,12 @@ pub struct SaveBody {
     accept_likely: bool,
 }
 
-/// The fields a body gives as they are written in the file: white space collapsed, the empty ones left out.
 fn fields_of(body: &[FieldBody]) -> Result<Vec<(String, String)>, No> {
-    let mut out: Vec<(String, String)> = Vec::new();
-    for f in body {
-        let name = f.name.trim().to_lowercase();
-        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
-            return Err(No::refused(format!("'{}' is no field name", f.name)));
-        }
-        let value = collapse_space(f.value.trim());
-        if value.is_empty() {
-            continue;
-        }
-        if !model::valid_value(&value) {
-            return Err(No::refused(format!("the braces of '{name}' do not match, or a backslash ends it")));
-        }
-        if out.iter().any(|(n, _)| *n == name) {
-            return Err(No::refused(format!("the field '{name}' is given twice")));
-        }
-        out.push((name, format!("{{{value}}}")));
-    }
-    Ok(out)
+    disk::fields_of(body.iter().map(|f| (f.name.as_str(), f.value.as_str()))).map_err(No::refused)
 }
 
 fn reference_of(key: &str, body: &SaveBody) -> Result<Reference, No> {
     Ok(Reference { key: key.to_string(), kind: body.kind.trim().to_lowercase(), fields: fields_of(&body.fields)? })
-}
-
-fn valid_key(key: &str) -> bool {
-    !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || "_-:.+".contains(c))
 }
 
 fn shown(r: &Reference) -> String {
@@ -268,23 +220,14 @@ pub async fn add(State(st): State<AppState>, Json(body): Json<SaveBody>) -> Resp
             if !missing.is_empty() {
                 return Err(No::refused(format!("details missing for the type {}: {}", model::type_of(&r.kind).map_or("", |t| t.name), missing.join(", "))));
             }
-            if let Some((found, same_doi)) = duplicate_of(&cards, refs, &r) {
-                let (what, owner) = match &found.paper {
-                    Some(folder) => ("the paper", folder.clone()),
-                    None => ("the Listed reference", found.key.clone()),
-                };
-                if same_doi {
-                    return Err(No::Duplicate(found, format!("nothing was added: it has the DOI of {what} {owner}")));
-                }
-                if !body.accept_likely {
-                    return Err(No::Duplicate(found, format!("it has the title and year of {what} {owner}: add it anyway to keep both")));
-                }
+            if let Some((found, why)) = disk::refused_duplicate(&cards, refs, &r, body.accept_likely) {
+                return Err(No::Duplicate(found.into(), why));
             }
             if r.key.is_empty() {
-                r.key = r.suggest_key(|k| used_by_card(&cards, k) || refs.get(k).is_some()).ok_or_else(|| No::refused("no free key: give one"))?;
-            } else if !valid_key(&r.key) {
+                r.key = r.suggest_key(|k| disk::used_by_card(&cards, k) || refs.get(k).is_some()).ok_or_else(|| No::refused("no free key: give one"))?;
+            } else if !disk::valid_key(&r.key) {
                 return Err(No::refused(format!("'{}' is no key: use letters, digits and _ - : . +", r.key)));
-            } else if used_by_card(&cards, &r.key) {
+            } else if disk::used_by_card(&cards, &r.key) {
                 return Err(No::refused(format!("the key '{}' is the key of a paper", r.key)));
             }
             refs.add(r.clone()).map_err(No::refused)?;
@@ -337,7 +280,7 @@ pub async fn import_preview(State(st): State<AppState>, body: Result<Bytes, Byte
         let file = files::read(&body)?;
         let refs = disk::read(&st.root).map_err(unusable_why)?.refs;
         let cards = disk::cards(&st.root);
-        let known = known_works(&cards, &refs);
+        let known = disk::known_works(&cards, &refs);
         // the works of the file so far, the line of each as its key
         let mut earlier: Vec<Known> = Vec::new();
         let mut entries = Vec::new();
@@ -350,9 +293,9 @@ pub async fn import_preview(State(st): State<AppState>, body: Result<Bytes, Byte
                 ReferenceTwin { line: k.key.parse().unwrap_or_default(), same_doi }
             };
             // the same DOI, in the base or in the file, says more than a title
-            let (duplicate, twin) = match (find(&known, &r), find(&earlier, &r)) {
+            let (duplicate, twin) = match (disk::find(&known, &r), disk::find(&earlier, &r)) {
                 (Some(Found::Likely(_)) | None, Some(same @ Found::Doi(_))) => (None, Some(twin(same))),
-                (Some(found), _) => (Some(match_of(&cards, found).0), None),
+                (Some(found), _) => (Some(disk::Duplicate::of(&cards, found).into()), None),
                 (None, found) => (None, found.map(twin)),
             };
             earlier.push(Known { key: line.to_string(), ..model::known_of(&r) });
@@ -399,7 +342,7 @@ pub async fn import(State(st): State<AppState>, Json(body): Json<ImportBody>) ->
         let cards = disk::cards(&st.root);
         let mut used: HashSet<String> = cards.iter().map(|c| c.key()).collect();
         let added = disk::update(&st.root, Some(&body.version), |refs| {
-            let mut known = known_works(&cards, refs);
+            let mut known = disk::known_works(&cards, refs);
             used.extend(refs.list().iter().map(|r| r.key.clone()));
             let mut keys = Vec::new();
             for e in &body.entries {
@@ -408,11 +351,11 @@ pub async fn import(State(st): State<AppState>, Json(body): Json<ImportBody>) ->
                 if title.is_empty() || model::type_of(&r.kind).is_none() {
                     return Err(No::refused(format!("nothing was imported: an entry has no title or an unknown type ('{}')", r.kind)));
                 }
-                if let Some((found, same_doi)) = find(&known, &r).map(|f| match_of(&cards, f)) {
-                    if same_doi || !e.accept_likely {
-                        let what = if same_doi { "DOI" } else { "title and year" };
+                if let Some(found) = disk::find(&known, &r).map(|f| disk::Duplicate::of(&cards, f)) {
+                    if found.same_doi || !e.accept_likely {
+                        let what = if found.same_doi { "DOI" } else { "title and year" };
                         let why = format!("nothing was imported: '{title}' has the {what} of {}", found.paper.as_ref().unwrap_or(&found.key));
-                        return Err(No::Duplicate(found, why));
+                        return Err(No::Duplicate(found.into(), why));
                     }
                 }
                 r.key = r.free_key(|k| used.contains(k));

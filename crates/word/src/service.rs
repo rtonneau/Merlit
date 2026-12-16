@@ -4,7 +4,9 @@
 //! - `GET /api/health`: which service this is and the Data root it reads.
 //! - `GET /api/search?q=&limit=`: see [`library::search`].
 //! - `GET /api/styles`: the styles to choose from.
+//! - `POST /api/styles?file=`, the body is a CSL file: see [`styles::add`].
 //! - `POST /api/format`: a whole document, see [`library::format`].
+//! - `POST /api/references`: see [`library::add`].
 
 use std::io;
 use std::net::SocketAddr;
@@ -15,7 +17,8 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use axum::extract::rejection::JsonRejection;
+use axum::body::Bytes;
+use axum::extract::rejection::{BytesRejection, JsonRejection};
 use axum::extract::{DefaultBodyLimit, Query, State};
 use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
@@ -24,6 +27,7 @@ use axum::{Json, Router};
 use merlit_cli::dataroot;
 use merlit_cli::source::DiskSource;
 use merlit_cli::word::{self, Address, CertFiles, Scheme};
+use merlit_core::document_citation::WorkDetails;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
@@ -34,10 +38,12 @@ use tokio_rustls::rustls::{crypto, ServerConfig};
 use tokio_rustls::server::TlsStream;
 use tokio_rustls::TlsAcceptor;
 
-use crate::{guard, library};
+use crate::{guard, library, styles};
 
 /// Largest request: some thousand citations, each with a copy of its works' details.
 const BODY_MAX: usize = 8 * 1024 * 1024;
+/// Largest body with one work to add.
+const WORK_MAX: usize = 256 * 1024;
 /// How long a client may take to agree on the encryption.
 const HANDSHAKE: Duration = Duration::from_secs(10);
 /// How long an open connection may be silent before it is closed.
@@ -230,8 +236,9 @@ pub fn router(data: Option<PathBuf>, address: Address, more: Router<Data>) -> Ro
     Router::new()
         .route("/api/health", get(health))
         .route("/api/search", get(search))
-        .route("/api/styles", get(styles))
+        .route("/api/styles", get(list_styles).merge(post(add_style).layer(DefaultBodyLimit::max(merlit_cite::styles::SIZE_MAX))))
         .route("/api/format", post(format))
+        .route("/api/references", post(add_work).layer(DefaultBodyLimit::max(WORK_MAX)))
         .merge(more)
         .fallback(file)
         .with_state(Arc::new(data))
@@ -260,17 +267,42 @@ fn root_of(data: &Data) -> Result<PathBuf, String> {
     Ok(root)
 }
 
-type Refusal = (StatusCode, String);
+/// Why a request gets no answer.
+#[derive(Debug)]
+pub struct Refusal {
+    pub status: StatusCode,
+    pub why: String,
+    /// The base has a work with this title and year: the user can accept it.
+    pub likely: bool,
+}
 
-/// Read the Data root on a blocking thread; 503 when there is none.
-async fn read<T: Serialize + Send + 'static>(data: Data, op: impl FnOnce(&Path) -> Result<T, Refusal> + Send + 'static) -> Response {
+impl Refusal {
+    pub fn new(status: StatusCode, why: String) -> Refusal {
+        Refusal { status, why, likely: false }
+    }
+}
+
+impl IntoResponse for Refusal {
+    fn into_response(self) -> Response {
+        #[derive(Serialize)]
+        struct No {
+            error: String,
+            #[serde(skip_serializing_if = "std::ops::Not::not")]
+            likely: bool,
+        }
+        (self.status, Json(No { error: self.why, likely: self.likely })).into_response()
+    }
+}
+
+/// Work on the Data root on a blocking thread; 503 when there is none.
+async fn on_root<T: Serialize + Send + 'static>(data: Data, op: impl FnOnce(&Path) -> Result<T, Refusal> + Send + 'static) -> Response {
     let answer = tokio::task::spawn_blocking(move || {
-        let root = root_of(&data).map_err(|why| (StatusCode::SERVICE_UNAVAILABLE, why))?;
+        let root = root_of(&data).map_err(|why| Refusal::new(StatusCode::SERVICE_UNAVAILABLE, why))?;
         op(&root)
     });
     match answer.await {
         Ok(Ok(answer)) => Json(answer).into_response(),
-        Ok(Err((status, why))) => error(status, why),
+        Ok(Err(no)) => no.into_response(),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
@@ -307,7 +339,7 @@ const SEARCH_LIMIT_MAX: usize = 500;
 
 async fn search(State(data): State<Data>, Query(p): Query<SearchParams>) -> Response {
     let limit = p.limit.unwrap_or(SEARCH_LIMIT).min(SEARCH_LIMIT_MAX);
-    read(data, move |root| Ok(library::search(root, &p.q, limit))).await
+    on_root(data, move |root| Ok(library::search(root, &p.q, limit))).await
 }
 
 #[derive(Serialize)]
@@ -323,12 +355,43 @@ struct UnusableStyle {
     why: String,
 }
 
-async fn styles(State(data): State<Data>) -> Response {
-    read(data, |root| {
+async fn list_styles(State(data): State<Data>) -> Response {
+    on_root(data, |root| {
         let (styles, unusable) = merlit_cite::styles::list(&DiskSource::new(root));
         Ok(Styles { styles, unusable: unusable.into_iter().map(|(file, why)| UnusableStyle { file, why }).collect() })
     })
     .await
+}
+
+#[derive(Deserialize)]
+struct AddedStyle {
+    /// The name of the user's file: only a hint for the one in `styles/`.
+    #[serde(default)]
+    file: String,
+}
+
+async fn add_style(State(data): State<Data>, Query(p): Query<AddedStyle>, body: Result<Bytes, BytesRejection>) -> Response {
+    match body {
+        Ok(bytes) => on_root(data, move |root| styles::add(root, &p.file, &bytes)).await,
+        Err(why) if why.status() == StatusCode::PAYLOAD_TOO_LARGE => error(why.status(), "the file is too large for a CSL style"),
+        Err(why) => error(why.status(), why.body_text()),
+    }
+}
+
+#[derive(Deserialize)]
+struct AddedWork {
+    key: String,
+    work: WorkDetails,
+    /// Also when the base has a work with this title and year: the user was told.
+    #[serde(default)]
+    accept_likely: bool,
+}
+
+async fn add_work(State(data): State<Data>, body: Result<Json<AddedWork>, JsonRejection>) -> Response {
+    match body {
+        Ok(Json(b)) => on_root(data, move |root| library::add(root, &b.key, &b.work, b.accept_likely)).await,
+        Err(why) => error(why.status(), why.body_text()),
+    }
 }
 
 /// 404: the style is not on this computer or cannot be used; 422: the document cannot be formatted.
@@ -337,9 +400,9 @@ async fn format(State(data): State<Data>, body: Result<Json<library::Document>, 
         Ok(Json(document)) => document,
         Err(why) => return error(why.status(), why.body_text()),
     };
-    read(data, move |root| {
-        let style = merlit_cite::styles::load(&DiskSource::new(root), &document.style).map_err(|why| (StatusCode::NOT_FOUND, why))?;
-        library::format(root, &style, &document.citations).map_err(|why| (StatusCode::UNPROCESSABLE_ENTITY, why))
+    on_root(data, move |root| {
+        let style = merlit_cite::styles::load(&DiskSource::new(root), &document.style).map_err(|why| Refusal::new(StatusCode::NOT_FOUND, why))?;
+        library::format(root, &style, &document.citations).map_err(|why| Refusal::new(StatusCode::UNPROCESSABLE_ENTITY, why))
     })
     .await
 }
@@ -396,6 +459,10 @@ mod tests {
             (fixture(), own("POST", "/api/format", unknown.to_string()), StatusCode::UNPROCESSABLE_ENTITY, "Nobody_1900"),
             (fixture(), own("POST", "/api/format", "{"), StatusCode::BAD_REQUEST, "JSON"),
             (fixture(), own("POST", "/api/format", " ".repeat(BODY_MAX + 1)), StatusCode::PAYLOAD_TOO_LARGE, "limit"),
+            (fixture(), own("POST", "/api/styles?file=x.csl", "<html/>"), StatusCode::UNPROCESSABLE_ENTITY, "x.csl cannot be used"),
+            (fixture(), own("POST", "/api/styles?file=x.csl", " ".repeat(merlit_cite::styles::SIZE_MAX + 1)), StatusCode::PAYLOAD_TOO_LARGE, "too large for a CSL style"),
+            (fixture(), own("POST", "/api/references", " ".repeat(WORK_MAX + 1)), StatusCode::PAYLOAD_TOO_LARGE, "limit"),
+            (fixture(), own("POST", "/api/references", r#"{"key":"X","work":{"kind":"misc","fields":{}}}"#), StatusCode::UNPROCESSABLE_ENTITY, "no title"),
             (fixture().join("gone"), own("GET", "/api/search?q=a", ""), StatusCode::SERVICE_UNAVAILABLE, "gone"),
             (fixture(), own("GET", "/api/nothing", ""), StatusCode::NOT_FOUND, "no such page"),
         ];
@@ -404,6 +471,26 @@ mod tests {
             let error = serde_json::from_str::<Value>(&body).unwrap()["error"].as_str().unwrap().to_string();
             assert!(status == expected && error.contains(why), "{expected} {why}: {status} {body}");
         }
+    }
+
+    #[tokio::test]
+    async fn an_added_style_and_an_added_work_are_there_for_the_next_request() {
+        let root = std::env::temp_dir().join(format!("merlit-word-added-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let (status, _, body) = ask(root.clone(), own("POST", "/api/styles?file=..%2Fmine.csl", crate::styles::tests::PLAIN)).await;
+        assert_eq!((status, &serde_json::from_str::<Value>(&body).unwrap()["id"]), (StatusCode::OK, &json!("mine.csl")), "{body}");
+        let work = json!({ "kind": "misc", "fields": { "title": "Far away", "year": "1999" } });
+        let mut add = json!({ "key": "Far_1999", "work": work });
+        assert_eq!(ask(root.clone(), own("POST", "/api/references", add.to_string())).await.0, StatusCode::OK);
+        let document = json!({ "style": "mine.csl", "citations": [{ "items": [{ "key": "Far_1999", "work": work }] }] });
+        let (_, _, body) = ask(root.clone(), own("POST", "/api/format", document.to_string())).await;
+        let text: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!((&text["citations"][0]["runs"][0]["text"], &text["works"][0]["shown"]["source"]), (&json!("<Far away>"), &json!("listed")), "{body}");
+        add["key"] = json!("Other");
+        let (status, _, body) = ask(root.clone(), own("POST", "/api/references", add.to_string())).await;
+        assert!(status == StatusCode::UNPROCESSABLE_ENTITY && body.ends_with(",\"likely\":true}"), "{body}");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     // scenario: word-citations/Foreign page is refused
@@ -415,6 +502,8 @@ mod tests {
             ("GET", "/api/health"),
             ("GET", "/api/search?q=testauthor"),
             ("GET", "/api/styles"),
+            ("POST", "/api/styles?file=x.csl"),
+            ("POST", "/api/references"),
             ("POST", "/api/format"),
             ("OPTIONS", "/api/format"),
             ("GET", "/nothing"),

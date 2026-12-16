@@ -15,7 +15,8 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use merlit_core::index::Card;
-use merlit_core::references::{self, Reference, References};
+use merlit_core::pytext::collapse_space;
+use merlit_core::references::{self, Found, Known, Reference, References};
 use merlit_core::{index, papers};
 use sha2::{Digest, Sha256};
 
@@ -115,6 +116,95 @@ pub fn update<T, E>(root: &Path, base: Option<&str>, change: impl FnOnce(&mut Re
         }
     }
     Ok((done, Doc { version: version_of(text.as_bytes()), refs }))
+}
+
+// ---- What may be added ----
+
+/// The work of the base that another one is.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Duplicate {
+    pub key: String,
+    /// The folder of the paper; None for a Listed reference.
+    pub paper: Option<String>,
+    /// The same DOI; else the same title and year.
+    pub same_doi: bool,
+}
+
+impl Duplicate {
+    pub fn of(cards: &[Card], found: Found) -> Duplicate {
+        let (same_doi, k) = match found {
+            Found::Doi(k) => (true, k),
+            Found::Likely(k) => (false, k),
+        };
+        let paper = k.paper.then(|| cards.iter().find(|c| c.key() == k.key).map(|c| c.folder.clone())).flatten();
+        Duplicate { key: k.key.clone(), paper, same_doi }
+    }
+}
+
+/// The papers, then the Listed references.
+pub fn known_works(cards: &[Card], refs: &References) -> Vec<Known> {
+    let mut known = references::known_papers(cards);
+    known.extend(refs.known());
+    known
+}
+
+/// The one of `known` that this work is, if any.
+pub fn find<'a>(known: &'a [Known], r: &Reference) -> Option<Found<'a>> {
+    references::find(known, r.doi().as_deref(), r.field("title").unwrap_or_default(), r.field("year"))
+}
+
+/// The work of the papers and the Listed references that this one is, if any.
+pub fn duplicate_of(cards: &[Card], refs: &References, r: &Reference) -> Option<Duplicate> {
+    let known = known_works(cards, refs);
+    Some(Duplicate::of(cards, find(&known, r)?))
+}
+
+/// Why a work that the base already has is not added: one with the same DOI never, one with the same title and
+/// year not before the user accepts it.
+pub fn refused_duplicate(cards: &[Card], refs: &References, r: &Reference, accept_likely: bool) -> Option<(Duplicate, String)> {
+    let found = duplicate_of(cards, refs, r).filter(|d| d.same_doi || !accept_likely)?;
+    let owner = match &found.paper {
+        Some(folder) => format!("the paper {folder}"),
+        None => format!("the Listed reference {}", found.key),
+    };
+    let why = if found.same_doi {
+        format!("nothing was added: it has the DOI of {owner}")
+    } else {
+        format!("it has the title and year of {owner}: add it anyway to keep both")
+    };
+    Some((found, why))
+}
+
+pub fn used_by_card(cards: &[Card], key: &str) -> bool {
+    cards.iter().any(|c| c.key() == key)
+}
+
+pub fn valid_key(key: &str) -> bool {
+    !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || "_-:.+".contains(c))
+}
+
+/// These `(name, value)` as they are written in the file: white space collapsed, the empty ones left out. Err: why
+/// one cannot be written.
+pub fn fields_of<'a>(given: impl IntoIterator<Item = (&'a str, &'a str)>) -> Result<Vec<(String, String)>, String> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for (given, value) in given {
+        let name = given.trim().to_lowercase();
+        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+            return Err(format!("'{given}' is no field name"));
+        }
+        let value = collapse_space(value.trim());
+        if value.is_empty() {
+            continue;
+        }
+        if !references::valid_value(&value) {
+            return Err(format!("the braces of '{name}' do not match, or a backslash ends it"));
+        }
+        if out.iter().any(|(n, _)| *n == name) {
+            return Err(format!("the field '{name}' is given twice"));
+        }
+        out.push((name, format!("{{{value}}}")));
+    }
+    Ok(out)
 }
 
 // ---- Crossref ----

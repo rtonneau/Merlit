@@ -3,7 +3,7 @@
 //! the User config, shows at once. It builds no index.
 //!
 //! [`service`] has the listener and the routes; [`guard`] refuses every request that is not the pane's;
-//! [`library`] finds the works and formats a document.
+//! [`library`] finds the works, formats a document and adds a work to the Listed references; [`styles`] adds a style.
 
 use std::path::PathBuf;
 
@@ -14,6 +14,7 @@ mod check;
 mod guard;
 mod library;
 mod service;
+mod styles;
 
 /// The options of `merlit word serve`. The Data root is the command's global `--data`.
 #[derive(clap::Args)]
