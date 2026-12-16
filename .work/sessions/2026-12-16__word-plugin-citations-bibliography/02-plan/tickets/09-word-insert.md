@@ -1,4 +1,4 @@
-# Ticket 08: word-insert
+# Ticket 09: word-insert
 
 **Acceptance Criteria:**
 - [ ] `word-citations/Several works in one citation`
@@ -19,6 +19,7 @@
 - `dashboard/web/src/word/wordAdapter.ts`
 - `dashboard/web/src/word/fakeDocument.ts`
 - `dashboard/web/test/word.test.ts`
+- `tools/word-live-check.ps1`
 
 **Verification Step:**
 
@@ -28,8 +29,8 @@ cargo test -p merlit-core && cargo test -p merlit-dashboard && cargo test -p mer
 ```
 
 Expected:
-All pass. Then a live check in Word through the debug HTTP mode: insert a citation of two works in the body and one in a footnote, save, reopen: both keep their data.
+All pass.
 
 **Notes:**
 
-Proven calls: `insertField('End', 'Addin', ...)`, then `field.data` and `field.result.insertText`. Here an inserted citation is formatted on its own; ticket 9 formats the whole document. All Office.js calls stay in `wordAdapter.ts`. For the live check, register the debug manifest and remove it afterwards; close only documents the check opened.
+Proven calls: `insertField('End', 'Addin', ...)`, then `field.data` and `field.result.insertText`. Here an inserted citation is formatted on its own; ticket 10 formats the whole document. All Office.js calls stay in `wordAdapter.ts`. This ticket also writes `tools/word-live-check.ps1`, which later tickets extend: it starts the debug service over plain HTTP on a made-up Data root, registers the debug manifest, opens a test document that shows the pane, lets the pane run its steps by itself and report to the service, then always closes its documents and removes the registration. The throwaway test in `.scratch/tests/2026-12-16__word-plugin-citations-bibliography/word-proof` did exactly this and can be reused. The self-running steps exist in debug builds only. Live check, under the plan's rule for live checks: insert a citation of two works in the body and one in a footnote, save, reopen: both keep their data.

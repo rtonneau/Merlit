@@ -7,7 +7,8 @@
 - [ ] Search finds papers and Listed references by author, title, year and key; a paper hides the Listed reference with its DOI
 - [ ] A second start on the same port ends quietly when the first is the Word service, and says which program holds the port otherwise
 - [ ] The service follows a change of Data root and of its files without a restart
-- [ ] A hidden plain HTTP mode exists in debug builds only
+- [ ] A test client that trusts only the test certificate loads the page and gets an answer over HTTPS, and one that does not trust it is refused; no certificate store is touched
+- [ ] The scheme (HTTPS) is set in one place, used by the service, the guard and the manifest; a hidden plain HTTP mode exists in debug builds only
 
 **Files to Touch:**
 - `crates/word/Cargo.toml`

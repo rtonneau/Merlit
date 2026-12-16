@@ -4,7 +4,7 @@
 - [ ] A document (ordered citations, each with its works, page, prefix, suffix and hidden author) is formatted into the text of each citation and the bibliography, as runs with italic, bold, superscript and small capitals
 - [ ] Numeric ranges such as [1-3], author-year suffixes such as 2020a and 2020b, pages, prefix and suffix are right in the stored expected output of every bundled style
 - [ ] Names stored as `Surname I.` and as `Surname, Given` both come out with the surname as the surname
-- [ ] Bundled: Vancouver, IEEE, APA, Chicago author-date, Harvard, Elsevier numeric, Elsevier Harvard, Nature, ACS and Springer basic (a style that fails its expected output is left out and reported)
+- [ ] Bundled: Vancouver, IEEE, APA, Chicago author-date, Harvard, Elsevier numeric, Elsevier Harvard, Nature, ACS and Springer basic ; a style whose output is wrong is left out and named in Review Notes, and Vancouver, IEEE, APA and Elsevier numeric at least are right
 - [ ] User styles are read from `styles/` of the Data root
 - [ ] `word-citations/Unusable style file is refused`
 - [ ] A test fixes the list of bundled styles, so none is dropped unnoticed
@@ -32,4 +32,4 @@ All tests pass and the workspace builds.
 
 **Notes:**
 
-New crate with `hayagriva` 0.10.1, so the core stays free of it. Use `BibliographyDriver` over the whole document: `standalone_citation` does no year suffixes. Trap: the cards and `library.bib` hold `Champion C.`, which BibTeX rules read as given name Champion; convert to `Champion, C.` first, with care for `Tran H. N.`, `Germond J.-F.`, particles and organisations. Hidden author maps to a `CitePurpose`; it has no effect in numeric styles. Dependent CSL styles (only a link to a parent) must be refused with a reason that names the parent.
+New crate with `hayagriva` 0.10.1, so the core stays free of it. Use `BibliographyDriver` over the whole document: `standalone_citation` does no year suffixes. Trap: the cards and `library.bib` hold `Champion C.`, which BibTeX rules read as given name Champion; convert to `Champion, C.` first, with care for `Tran H. N.`, `Germond J.-F.`, particles and organisations. Hidden author maps to a `CitePurpose`; it has no effect in numeric styles. The expected output must not come from `hayagriva` itself: take it from a reference CSL processor (citeproc-js) run in the scratch folder on the same made-up works, store only its text in the tests, and do not add that program to the repository. Dependent CSL styles (only a link to a parent) must be refused with a reason that names the parent.

@@ -1,4 +1,4 @@
-# Ticket 10: word-edit-styles
+# Ticket 11: word-edit-styles
 
 **Acceptance Criteria:**
 - [ ] `word-citations/Existing citation is edited`
@@ -16,6 +16,7 @@
 - `dashboard/web/src/word/update.ts`
 - `dashboard/web/src/word/wordAdapter.ts`
 - `dashboard/web/test/word.test.ts`
+- `tools/word-live-check.ps1`
 - `crates/word/src/service.rs`
 
 **Verification Step:**
@@ -26,8 +27,8 @@ cargo test -p merlit-word && cd dashboard/web && npm run build && npm test && np
 ```
 
 Expected:
-All pass. Then a live check in Word through the debug HTTP mode: edit a citation with the cursor in it, change the style, type over a citation and Update.
+All pass.
 
 **Notes:**
 
-`getSelection().fields` does not find the field around the cursor: read the fields of the cursor's paragraph and compare locations (proven, in footnotes too). Keep the style and the automatic switch in the document settings. A hand edit is found by comparing the visible text with the one stored in the field data.
+`getSelection().fields` does not find the field around the cursor: read the fields of the cursor's paragraph and compare locations (proven, in footnotes too). Keep the style and the automatic switch in the document settings. A hand edit is found by comparing the visible text with the one stored in the field data. Live check, under the plan's rule for live checks: edit a citation with the cursor in it, change the style, type over a citation and Update.

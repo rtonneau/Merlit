@@ -64,6 +64,16 @@
       "detail": {
         "tickets": 13
       }
+    },
+    {
+      "at": "2026-12-16T13:48:28.589Z",
+      "event": "auto_started",
+      "phase": "ship",
+      "detail": {
+        "target": "finish",
+        "steps": "ship → finish",
+        "shipMode": "delegate"
+      }
     }
   ],
   "start_commit": "3fb5c5e83c2522756b8d09450bcf1c45bbf329c7",

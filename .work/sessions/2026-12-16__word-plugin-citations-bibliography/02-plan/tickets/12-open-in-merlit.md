@@ -1,4 +1,4 @@
-# Ticket 11: open-in-merlit
+# Ticket 12: open-in-merlit
 
 **Acceptance Criteria:**
 - [ ] `word-citations/Pane opens the paper in Merlit`: with the window closed, the app starts on the paper; with it open, the window comes forward on the paper

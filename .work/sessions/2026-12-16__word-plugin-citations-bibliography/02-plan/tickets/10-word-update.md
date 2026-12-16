@@ -1,4 +1,4 @@
-# Ticket 09: word-update
+# Ticket 10: word-update
 
 **Acceptance Criteria:**
 - [ ] `word-citations/Moved citations are renumbered`
@@ -16,6 +16,7 @@
 - `dashboard/web/src/word/wordAdapter.ts`
 - `dashboard/web/src/word/fakeDocument.ts`
 - `dashboard/web/test/word.test.ts`
+- `tools/word-live-check.ps1`
 
 **Verification Step:**
 
@@ -25,8 +26,8 @@ cargo test -p merlit-word && cd dashboard/web && npm run build && npm test && np
 ```
 
 Expected:
-All pass. Then a live check in Word through the debug HTTP mode: three citations, one in a footnote, and the bibliography; move one and Update; the numbers follow the document order.
+All pass.
 
 **Notes:**
 
-Compute everything first, then write in one `Word.run`, and only the citations whose text or data changed: 100 citations took about 4 s to insert and 0.7 s to update. `compareLocationWith` orders footnotes against the body (proven).
+Compute everything first, then write in one `Word.run`, and only the citations whose text or data changed: 100 citations took about 4 s to insert and 0.7 s to update. `compareLocationWith` orders footnotes against the body (proven). Live check, under the plan's rule for live checks: three citations, one in a footnote, and the bibliography; move one and Update; the numbers follow the document order.
