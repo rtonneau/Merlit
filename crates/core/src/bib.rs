@@ -72,7 +72,8 @@ pub fn scan(text: &str) -> Scan {
         }
         i
     };
-    let line = |at: usize| 1 + s[..at].iter().filter(|&&c| c == '\n').count();
+    let breaks: Vec<usize> = s.iter().enumerate().filter(|(_, &c)| c == '\n').map(|(i, _)| i).collect();
+    let line = |at: usize| 1 + breaks.partition_point(|&b| b < at);
     let mut out = Scan::default();
     let mut pos = 0;
     while let Some(off) = s[pos.min(n)..].iter().position(|&c| c == '@') {

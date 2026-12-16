@@ -1166,7 +1166,7 @@ fn agent_rule(method: &Method, route: Option<&str>) -> AgentRule {
         ("DELETE", "/api/authors/{name}") => Closed(AUTHOR_REMOVAL_REASON),
         ("DELETE", "/api/collections/{id}") => Closed(COLLECTION_REMOVAL_REASON),
         ("GET", "/api/references/lookup" | "/api/references/search")
-        | ("POST", "/api/references")
+        | ("POST", "/api/references" | "/api/references/import" | "/api/references/import/preview")
         | ("PUT" | "DELETE", "/api/references/{key}") => Closed(REFERENCES_REASON),
         ("POST", "/api/tasks/from-issues") => Closed(BULK_TASKS_REASON),
         ("POST", "/api/ingest/upload" | "/api/ingest/remove") => Closed(PDF_FILES_REASON),
@@ -2238,6 +2238,8 @@ pub(crate) mod tests {
             get("/api/references/lookup", "/api/references/lookup?doi=10.0000%2Fx", Closed(REFERENCES_REASON)),
             get("/api/references/search", "/api/references/search?q=x", Closed(REFERENCES_REASON)),
             row("POST", "/api/references", "/api/references", Some(json!({ "version": "", "kind": "misc", "fields": [] })), Closed(REFERENCES_REASON)),
+            row("POST", "/api/references/import/preview", "/api/references/import/preview", Some(json!({})), Closed(REFERENCES_REASON)),
+            row("POST", "/api/references/import", "/api/references/import", Some(json!({ "version": "", "entries": [] })), Closed(REFERENCES_REASON)),
             row("PUT", "/api/references/{key}", "/api/references/Doe_2020", Some(json!({ "version": "", "kind": "misc", "fields": [] })), Closed(REFERENCES_REASON)),
             row("DELETE", "/api/references/{key}", "/api/references/Doe_2020?version=", None, Closed(REFERENCES_REASON)),
             get("/api/viewers", "/api/viewers", Read(200)),

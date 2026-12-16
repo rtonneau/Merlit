@@ -391,6 +391,8 @@ const NAMES: &[Named] = &[
     named("POST", "/api/collections/{id}/papers/add", "Add papers to collection {}"),
     named("POST", "/api/collections/{id}/papers/remove", "Remove papers from collection {}"),
     named("POST", "/api/references", "Add Listed reference"),
+    named("POST", "/api/references/import/preview", "Read a file of references"),
+    named("POST", "/api/references/import", "Import Listed references"),
     named("PUT", "/api/references/{key}", "Edit Listed reference {}"),
     named("DELETE", "/api/references/{key}", "Remove Listed reference {}"),
     named("POST", "/api/issues/{id}/ruling", "Save the Ruling of issue {}"),

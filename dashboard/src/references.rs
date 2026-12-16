@@ -6,32 +6,41 @@
 //! A change carries the `version` of the list the view read. When the file changed since, it is refused
 //! with 409 and the answer holds the current list, so the view shows it and keeps the user's input. A
 //! work that a paper or another Listed reference has (the same DOI) is not added: 422 and the answer
-//! says which; the same title and year is refused too until the caller sends `accept_likely`. Crossref
+//! says which; the same title and year is refused too until the caller sends `accept_likely`. A BibTeX or
+//! RIS file is read and shown first ([`import_preview`]), then the entries the user confirmed are added in
+//! one write ([`import`]), all or none. Crossref
 //! is only asked to look up a work; whatever it answers, nothing is saved before an explicit add.
 //! Agents cannot change Listed references in this version (the agent gate, link.rs).
 //!
 //! Field values are BibTeX text as `references.bib` holds them, without the outer braces.
 
+use std::collections::HashSet;
+
 use axum::{
-    extract::{Path as UrlPath, Query, State},
+    body::Bytes,
+    extract::{rejection::BytesRejection, Path as UrlPath, Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
     Json,
 };
 use merlit_cli::references::{self as disk, Doc, LookupError, Refused};
 use merlit_core::pytext::collapse_space;
-use merlit_core::references::{self as model, Found, Known, Reference, References};
+use merlit_core::references::{self as model, import as files, Found, Known, Reference, References};
 use serde::Deserialize;
 
 use crate::dto::{
-    self, ReferenceCandidate, ReferenceCandidates, ReferenceDuplicate, ReferenceField, ReferenceList, ReferenceLookup, ReferenceMatch,
-    ReferenceSaved, ReferenceStale, ReferenceView,
+    self, ReferenceCandidate, ReferenceCandidates, ReferenceDuplicate, ReferenceField, ReferenceImport, ReferenceImportEntry, ReferenceList,
+    ReferenceLookup, ReferenceMatch, ReferenceSaved, ReferenceStale, ReferenceTwin, ReferenceUnreadable, ReferenceView, ReferencesImported,
 };
 use crate::{error, link, locked, AppState};
 
 /// Most candidates one title search gives.
 const ROWS_MAX: u32 = 10;
 const ROWS_DEFAULT: u32 = 5;
+/// Largest file to import: some thousand entries with their abstracts.
+pub const IMPORT_FILE_MAX: usize = 5 * 1024 * 1024;
+/// Largest body of the confirmed entries: the JSON of a file of short entries is longer than the file.
+pub const IMPORT_BODY_MAX: usize = 4 * IMPORT_FILE_MAX;
 
 /// The folder of the paper that has the DOI of this reference: it took the reference over.
 fn taken_by(cards: &[merlit_core::index::Card], r: &Reference) -> Option<String> {
@@ -54,8 +63,12 @@ fn list_of(doc: &Doc, cards: &[merlit_core::index::Card]) -> ReferenceList {
     ReferenceList { version: doc.version.clone(), references: doc.refs.list().iter().map(|r| view(r, taken_by(cards, r))).collect() }
 }
 
+fn unusable_why(why: Vec<String>) -> String {
+    format!("{} cannot be used ({}); fix the file by hand", model::FILE, why.join("; "))
+}
+
 fn unusable(why: Vec<String>) -> Response {
-    error(StatusCode::UNPROCESSABLE_ENTITY, format!("{} cannot be used ({}); fix the file by hand", model::FILE, why.join("; ")))
+    error(StatusCode::UNPROCESSABLE_ENTITY, unusable_why(why))
 }
 
 /// Why a change was not made, apart from the file: the status and the answer.
@@ -95,17 +108,30 @@ pub async fn list(State(st): State<AppState>) -> Response {
     }
 }
 
+/// The papers, then the Listed references.
+fn known_works(cards: &[merlit_core::index::Card], refs: &References) -> Vec<Known> {
+    let mut known = model::known_papers(cards);
+    known.extend(refs.known());
+    known
+}
+
+fn find<'a>(known: &'a [Known], r: &Reference) -> Option<Found<'a>> {
+    model::find(known, r.doi().as_deref(), r.field("title").unwrap_or_default(), r.field("year"))
+}
+
 /// The work of the papers and the Listed references that this one is, if any.
 fn duplicate_of(cards: &[merlit_core::index::Card], refs: &References, r: &Reference) -> Option<(ReferenceMatch, bool)> {
-    let mut known: Vec<Known> = model::known_papers(cards);
-    known.extend(refs.known());
-    let found = model::find(&known, r.doi().as_deref(), r.field("title").unwrap_or_default(), r.field("year"))?;
+    let known = known_works(cards, refs);
+    Some(match_of(cards, find(&known, r)?))
+}
+
+fn match_of(cards: &[merlit_core::index::Card], found: Found) -> (ReferenceMatch, bool) {
     let (same_doi, k) = match found {
         Found::Doi(k) => (true, k),
         Found::Likely(k) => (false, k),
     };
     let paper = k.paper.then(|| cards.iter().find(|c| c.key() == k.key).map(|c| c.folder.clone())).flatten();
-    Some((ReferenceMatch { key: k.key.clone(), paper, same_doi }, same_doi))
+    (ReferenceMatch { key: k.key.clone(), paper, same_doi }, same_doi)
 }
 
 fn used_by_card(cards: &[merlit_core::index::Card], key: &str) -> bool {
@@ -194,24 +220,6 @@ pub struct SaveBody {
     accept_likely: bool,
 }
 
-fn balanced(value: &str) -> bool {
-    let mut depth = 0i64;
-    let mut escaped = false;
-    for c in value.chars() {
-        match c {
-            _ if escaped => escaped = false,
-            '\\' => escaped = true,
-            '{' => depth += 1,
-            '}' => depth -= 1,
-            _ => {}
-        }
-        if depth < 0 {
-            return false;
-        }
-    }
-    depth == 0
-}
-
 /// The fields a body gives as they are written in the file: white space collapsed, the empty ones left out.
 fn fields_of(body: &[FieldBody]) -> Result<Vec<(String, String)>, No> {
     let mut out: Vec<(String, String)> = Vec::new();
@@ -224,8 +232,8 @@ fn fields_of(body: &[FieldBody]) -> Result<Vec<(String, String)>, No> {
         if value.is_empty() {
             continue;
         }
-        if !balanced(&value) {
-            return Err(No::refused(format!("the braces of '{name}' do not match")));
+        if !model::valid_value(&value) {
+            return Err(No::refused(format!("the braces of '{name}' do not match, or a backslash ends it")));
         }
         if out.iter().any(|(n, _)| *n == name) {
             return Err(No::refused(format!("the field '{name}' is given twice")));
@@ -309,6 +317,118 @@ pub async fn edit(State(st): State<AppState>, UrlPath(key): UrlPath<String>, Jso
         match changed {
             Ok((r, doc)) => link::noted((StatusCode::OK, dto::sorted(&ReferenceSaved { key: r.key.clone(), list: list_of(&doc, &disk::cards(&st.root)) })).into_response(), shown(&r)),
             Err(r) => refusal(r, &disk::cards(&st.root)),
+        }
+    })
+    .await
+}
+
+/// `POST /api/references/import/preview`, the body is a BibTeX or RIS file: its entries, each with the work
+/// of the base or the earlier entry of the file that it already is, and those that cannot be read. Saves
+/// nothing. 422: the file as a whole cannot be used; 413: it is too large.
+pub async fn import_preview(State(st): State<AppState>, body: Result<Bytes, BytesRejection>) -> Response {
+    let body = match body {
+        Ok(b) => b,
+        Err(e) if e.status() == StatusCode::PAYLOAD_TOO_LARGE => {
+            return error(e.status(), format!("the file is larger than {} MB: export it in parts", IMPORT_FILE_MAX / (1024 * 1024)));
+        }
+        Err(e) => return error(e.status(), e.body_text()),
+    };
+    let res = tokio::task::spawn_blocking(move || {
+        let file = files::read(&body)?;
+        let refs = disk::read(&st.root).map_err(unusable_why)?.refs;
+        let cards = disk::cards(&st.root);
+        let known = known_works(&cards, &refs);
+        // the works of the file so far, the line of each as its key
+        let mut earlier: Vec<Known> = Vec::new();
+        let mut entries = Vec::new();
+        for (line, r) in file.entries {
+            let twin = |found: Found| {
+                let (same_doi, k) = match found {
+                    Found::Doi(k) => (true, k),
+                    Found::Likely(k) => (false, k),
+                };
+                ReferenceTwin { line: k.key.parse().unwrap_or_default(), same_doi }
+            };
+            // the same DOI, in the base or in the file, says more than a title
+            let (duplicate, twin) = match (find(&known, &r), find(&earlier, &r)) {
+                (Some(Found::Likely(_)) | None, Some(same @ Found::Doi(_))) => (None, Some(twin(same))),
+                (Some(found), _) => (Some(match_of(&cards, found).0), None),
+                (None, found) => (None, found.map(twin)),
+            };
+            earlier.push(Known { key: line.to_string(), ..model::known_of(&r) });
+            entries.push(ReferenceImportEntry { duplicate, line, reference: view(&r, None), twin });
+        }
+        let unreadable = file.unreadable.into_iter().map(|(line, error)| ReferenceUnreadable { error, line }).collect();
+        Ok::<_, String>(ReferenceImport { entries, format: file.format.into(), unreadable, windows_1252: file.windows_1252 })
+    })
+    .await;
+    match res {
+        Ok(Ok(found)) => dto::sorted(&found).into_response(),
+        Ok(Err(why)) => error(StatusCode::UNPROCESSABLE_ENTITY, why),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportEntry {
+    kind: String,
+    fields: Vec<FieldBody>,
+    /// Save also a work with the title and year of one already listed: the user saw it and ticked it.
+    #[serde(default)]
+    accept_likely: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportBody {
+    /// The version of the list the caller read.
+    version: String,
+    /// The entries of the preview the user confirmed.
+    entries: Vec<ImportEntry>,
+}
+
+/// `POST /api/references/import`: add the confirmed entries of a preview, each with the key of its first
+/// author and year, in one write: when one is refused, none is added. The details of a type are not
+/// demanded, as for an edit: the list says what is missing. 201 with the keys and the new list.
+pub async fn import(State(st): State<AppState>, Json(body): Json<ImportBody>) -> Response {
+    if body.entries.is_empty() {
+        return error(StatusCode::UNPROCESSABLE_ENTITY, "no entry to import was given");
+    }
+    locked(st, move |st| {
+        let cards = disk::cards(&st.root);
+        let mut used: HashSet<String> = cards.iter().map(|c| c.key()).collect();
+        let added = disk::update(&st.root, Some(&body.version), |refs| {
+            let mut known = known_works(&cards, refs);
+            used.extend(refs.list().iter().map(|r| r.key.clone()));
+            let mut keys = Vec::new();
+            for e in &body.entries {
+                let mut r = Reference { key: String::new(), kind: e.kind.clone(), fields: fields_of(&e.fields)? };
+                let title = r.field("title").unwrap_or_default().to_string();
+                if title.is_empty() || model::type_of(&r.kind).is_none() {
+                    return Err(No::refused(format!("nothing was imported: an entry has no title or an unknown type ('{}')", r.kind)));
+                }
+                if let Some((found, same_doi)) = find(&known, &r).map(|f| match_of(&cards, f)) {
+                    if same_doi || !e.accept_likely {
+                        let what = if same_doi { "DOI" } else { "title and year" };
+                        let why = format!("nothing was imported: '{title}' has the {what} of {}", found.paper.as_ref().unwrap_or(&found.key));
+                        return Err(No::Duplicate(found, why));
+                    }
+                }
+                r.key = r.free_key(|k| used.contains(k));
+                used.insert(r.key.clone());
+                keys.push(r.key.clone());
+                known.push(model::known_of(&r));
+                refs.add(r).map_err(No::refused)?;
+            }
+            Ok(keys)
+        });
+        match added {
+            Ok((keys, doc)) => {
+                let note = format!("{} added: {}", keys.len(), keys.iter().take(10).cloned().collect::<Vec<_>>().join(", "));
+                link::noted((StatusCode::CREATED, dto::sorted(&ReferencesImported { keys, list: list_of(&doc, &cards) })).into_response(), note)
+            }
+            Err(r) => refusal(r, &cards),
         }
     })
     .await
@@ -554,6 +674,86 @@ mod tests {
         let (st, _) = add(&app, "", "misc", &[("title", "T"), ("url", "u"), ("year", "2000")]).await;
         assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(text(&root), "@misc{k, title={x}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    async fn preview(app: &Router, file: impl Into<axum::body::Body>) -> (StatusCode, Value) {
+        send(app, axum::http::Request::post("/api/references/import/preview").body(file.into()).unwrap()).await
+    }
+
+    /// The entry of a preview as the view sends it back.
+    fn confirmed(entry: &Value, accept_likely: bool) -> Value {
+        json!({ "kind": entry["reference"]["kind"], "fields": entry["reference"]["fields"], "accept_likely": accept_likely })
+    }
+
+    // scenario: reference-list/Imported from a file
+    #[tokio::test]
+    async fn a_file_is_shown_first_and_only_the_confirmed_entries_are_saved() {
+        let (root, app) = bed("import");
+        let listed = [("title", "Listed work"), ("author", "Doe, J."), ("journal", "J"), ("year", "2001"), ("doi", "10.1/listed")];
+        add(&app, &version(&app).await, "article", &listed).await;
+        let before = snapshot(&root);
+        let file = "@article{a, title={New {DNA} one}, author={M{\\\"u}ller, J. and Roe, R.}, year=2001, pages={1--9}, doi={10.1/new}, file={C:/private.pdf}}
+@article{b, title={Other}, doi={https://doi.org/10.1/LISTED}, year=2001}
+@article{c, title={A paper}, author={Doe, J.}, year=2099}
+@article{d, title={Any}, doi={10.0000/T_2099}}
+@article{e, title={New one again}, doi={10.1/NEW}}
+@article{f, title={Open, year=2001}
+@misc{g, title={New DNA one}, author={Müller, K.}, year=2001}
+";
+        let (st, seen) = preview(&app, file).await;
+        assert_eq!(st, StatusCode::OK, "{seen}");
+        assert_eq!((seen["format"].as_str(), seen["windows_1252"].as_bool()), (Some("BibTeX"), Some(false)));
+        let e = seen["entries"].as_array().unwrap();
+        let state: Vec<Value> = e.iter().map(|e| json!([e["line"], e["duplicate"], e["twin"]])).collect();
+        assert_eq!(
+            state,
+            [
+                json!([1, null, null]),
+                json!([2, { "key": "Doe_2001", "paper": null, "same_doi": true }, null]),
+                json!([3, { "key": "T_2099", "paper": "2099_T_p", "same_doi": false }, null]),
+                json!([4, { "key": "T_2099", "paper": "2099_T_p", "same_doi": true }, null]),
+                json!([5, null, { "line": 1, "same_doi": true }]),
+                json!([7, null, { "line": 1, "same_doi": false }]),
+            ]
+        );
+        assert_eq!(seen["unreadable"], json!([{ "error": "entry 'f': it is not closed: a brace is missing", "line": 6 }]));
+        assert_eq!(snapshot(&root), before, "the preview saves nothing");
+        // a refused entry: none is added
+        let send_all = |v: String, entries: Value| json!({ "version": v, "entries": entries });
+        for (one, why) in [(confirmed(&e[1], true), "DOI"), (confirmed(&e[4], true), "DOI"), (confirmed(&e[5], false), "title and year")] {
+            let body = send_all(version(&app).await, json!([confirmed(&e[0], false), one]));
+            let (st, no) = ask(&app, "POST", "/api/references/import", Some(body)).await;
+            assert_eq!((st, no["error"].as_str().unwrap().contains(why)), (StatusCode::UNPROCESSABLE_ENTITY, true), "{no}");
+        }
+        let (st, _) = ask(&app, "POST", "/api/references/import", Some(send_all(version(&app).await, json!([])))).await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+        let (st, _) = ask(&app, "POST", "/api/references/import", Some(send_all("old".into(), json!([confirmed(&e[0], false)])))).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        assert_eq!(snapshot(&root), before);
+        // the new one, and the one the user ticked although it looks like it
+        let body = send_all(version(&app).await, json!([confirmed(&e[0], false), confirmed(&e[5], true)]));
+        let (st, saved) = ask(&app, "POST", "/api/references/import", Some(body)).await;
+        assert_eq!(st, StatusCode::CREATED, "{saved}");
+        assert_eq!((saved["keys"].clone(), saved["list"]["references"].as_array().unwrap().len()), (json!(["Muller_2001", "Muller_2001a"]), 3));
+        assert_eq!(saved["list"]["version"], version(&app).await);
+        let now = text(&root);
+        assert!(now.contains("  title = {New {DNA} one},\n  author = {Müller, J. and Roe, R.},") && now.contains("pages = {1-9}") && !now.contains("private"), "{now}");
+        let log = log_of(&app).await;
+        assert_eq!((log[0]["name"].as_str(), log[0]["outcome"].as_str()), (Some("Import Listed references"), Some("done")));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_file_that_cannot_be_imported_is_refused_with_the_reason() {
+        let (root, app) = bed("import-no");
+        let (st, no) = preview(&app, "just text").await;
+        assert_eq!((st, no["error"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("no BibTeX or RIS entry was found in the file")));
+        let (st, no) = preview(&app, vec![b' '; IMPORT_FILE_MAX + 1]).await;
+        assert_eq!((st, no["error"].as_str()), (StatusCode::PAYLOAD_TOO_LARGE, Some("the file is larger than 5 MB: export it in parts")));
+        let (st, v) = preview(&app, b"TY  - JOUR\nAU  - Lef\xe8vre, Z.\nTI  - T\nER  - \n".to_vec()).await;
+        assert_eq!((st, v["windows_1252"].as_bool(), v["format"].as_str()), (StatusCode::OK, Some(true), Some("RIS")), "{v}");
+        assert_eq!(v["entries"][0]["reference"]["fields"][1]["value"], "Lefèvre, Z.");
         let _ = fs::remove_dir_all(&root);
     }
 

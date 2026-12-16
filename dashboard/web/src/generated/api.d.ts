@@ -1287,6 +1287,68 @@ export interface ReferenceDuplicate {
 }
 
 /**
+ * An entry of a file to import that an earlier entry of the same file already is.
+ */
+export interface ReferenceTwin {
+    /**
+     * The line of the earlier entry.
+     */
+    line: number;
+    /**
+     * The same DOI; else the same title and year.
+     */
+    same_doi: boolean;
+}
+
+/**
+ * An entry of a BibTeX or RIS file that can be read. It is new when it has neither `duplicate` nor `twin`.
+ */
+export interface ReferenceImportEntry {
+    /**
+     * The work of the base it already is, if any.
+     */
+    duplicate: ReferenceMatch | null;
+    line: number;
+    /**
+     * Its key is empty: the import gives one.
+     */
+    reference: ReferenceView;
+    twin: ReferenceTwin | null;
+}
+
+/**
+ * An entry that cannot be read.
+ */
+export interface ReferenceUnreadable {
+    error: string;
+    line: number;
+}
+
+/**
+ * `POST /api/references/import/preview`: what a BibTeX or RIS file holds, in file order.
+ */
+export interface ReferenceImport {
+    entries: ReferenceImportEntry[];
+    /**
+     * `BibTeX` or `RIS`.
+     */
+    format: string;
+    unreadable: ReferenceUnreadable[];
+    /**
+     * The file was not UTF-8 and was read as Windows-1252.
+     */
+    windows_1252: boolean;
+}
+
+/**
+ * The answer to an import: the keys of the references it added, and the list now.
+ */
+export interface ReferencesImported {
+    keys: string[];
+    list: ReferenceList;
+}
+
+/**
  * A PDF of an upload that was refused, or saved but not recorded.
  */
 export interface UploadError {

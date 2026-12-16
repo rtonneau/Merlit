@@ -7,7 +7,7 @@
 //! rewrite never drops what it could not read), [`References::dump`], [`References::add`],
 //! [`References::replace`] and [`References::remove`], the key a new entry gets ([`new_key`],
 //! [`Reference::suggest_key`]), the details each type needs ([`TYPES`], [`Reference::missing`]) and the
-//! match with the papers and the other Listed references ([`find`]).
+//! match with the papers and the other Listed references ([`find`]). [`import`] reads BibTeX and RIS files.
 
 use std::io;
 
@@ -17,7 +17,10 @@ use crate::bib;
 use crate::dedup;
 use crate::frontmatter::py_get;
 use crate::index::Card;
+use crate::pytext::collapse_space;
 use crate::source::FileSource;
+
+pub mod import;
 
 pub const FILE: &str = "references.bib";
 
@@ -74,10 +77,41 @@ impl Reference {
         new_key(surname, year, used)
     }
 
+    /// [`Reference::suggest_key`], with a number when the suffixes run out: an import may hold more works
+    /// of one name and year than there are letters.
+    pub fn free_key(&self, used: impl Fn(&str) -> bool) -> String {
+        self.suggest_key(&used).unwrap_or_else(|| {
+            let base = self.suggest_key(|_| false).unwrap_or_default();
+            (1..).map(|n| format!("{base}_{n}")).find(|k| !used(k)).expect("a free number")
+        })
+    }
+
     /// Its DOI, cleaned as [`dedup::clean_doi`] cleans one (a `https://doi.org/` prefix is dropped).
     pub fn doi(&self) -> Option<String> {
         self.field("doi").and_then(doi_of)
     }
+}
+
+/// Whether this text, put in braces, is one value of the file: its braces match and no backslash at its
+/// end escapes the closing one.
+pub fn valid_value(value: &str) -> bool {
+    let mut depth = 0i64;
+    let mut chars = value.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => drop(chars.next()),
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            _ => {}
+        }
+        if depth < 0 {
+            return false;
+        }
+    }
+    // the reader of the file takes every brace after a backslash as escaped
+    let read = bib::scan(&format!("@x{{k, v = {{{value}}}}}"));
+    let field = ("v".to_string(), collapse_space(&format!("{{{value}}}")));
+    depth == 0 && read.unreadable.is_empty() && matches!(&read.entries[..], [(_, _, (_, fields))] if fields[..] == [field])
 }
 
 /// The text around one reference in the file: what stands before it, and its own text for as long as
@@ -247,8 +281,18 @@ impl References {
 
     /// What [`find`] compares: these references, after the papers in the list it is given.
     pub fn known(&self) -> Vec<Known> {
-        let year = |r: &Reference| r.field("year").map(str::to_string);
-        self.list.iter().map(|r| Known { key: r.key.clone(), title: r.field("title").unwrap_or_default().to_string(), year: year(r), doi: r.doi(), paper: false }).collect()
+        self.list.iter().map(known_of).collect()
+    }
+}
+
+/// A Listed reference as a [`Known`] work.
+pub fn known_of(r: &Reference) -> Known {
+    Known {
+        key: r.key.clone(),
+        title: dedup::normalise(r.field("title").unwrap_or_default()),
+        year: r.field("year").map(str::to_string),
+        doi: r.doi(),
+        paper: false,
     }
 }
 
@@ -266,6 +310,7 @@ fn doi_of(value: &str) -> Option<String> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Known {
     pub key: String,
+    /// Normalised, see [`dedup::normalise`].
     pub title: String,
     pub year: Option<String>,
     /// Cleaned, see [`dedup::clean_doi`].
@@ -282,7 +327,7 @@ pub fn known_papers(cards: &[Card]) -> Vec<Known> {
             let year = py_get(&c.fm, "year");
             Known {
                 key: c.key(),
-                title: py_get(&c.fm, "title"),
+                title: dedup::normalise(&py_get(&c.fm, "title")),
                 year: (!year.is_empty()).then_some(year),
                 doi: doi_of(&py_get(&c.fm, "doi")),
                 paper: true,
@@ -311,7 +356,7 @@ pub fn find<'a>(known: &'a [Known], doi: Option<&str>, title: &str, year: Option
     if title.is_empty() || year.is_none() {
         return None;
     }
-    known.iter().find(|k| dedup::normalise(&k.title) == title && k.year.as_deref() == year).map(Found::Likely)
+    known.iter().find(|k| k.title == title && k.year.as_deref() == year).map(Found::Likely)
 }
 
 /// The key `Surname_Year` for a new reference, with the first of the suffixes a, b, ... that
@@ -419,12 +464,14 @@ mod tests {
         assert_eq!(new_key("Müller", "2020", used).as_deref(), Some("Muller_2020"));
         assert_eq!(new_key("", "2020", used).as_deref(), Some("Anon_2020"));
         assert_eq!(new_key("Doe", "2020", |_| true), None);
+        let doe = Reference::new("", "misc", &[("author", "Doe, J."), ("year", "2020")]);
+        assert_eq!(doe.free_key(|k| k.len() < 10), "Doe_2020_1");
     }
 
     #[test]
     fn matching_finds_a_doi_first_then_the_same_title_and_year() {
         let refs = parse(TEXT).unwrap();
-        let mut known = vec![Known { key: "Paper_2020".into(), title: "Other".into(), year: Some("2020".into()), doi: Some("10.1/x".into()), paper: true }];
+        let mut known = vec![Known { key: "Paper_2020".into(), title: "other".into(), year: Some("2020".into()), doi: Some("10.1/x".into()), paper: true }];
         known.extend(refs.known());
         assert!(matches!(find(&known, Some("https://doi.org/10.1/X"), "", None), Some(Found::Doi(k)) if k.key == "Paper_2020"));
         assert!(matches!(find(&known, None, "z", Some("2019")), Some(Found::Likely(k)) if k.key == "Roe_2019"));

@@ -1,0 +1,45 @@
+Provider: an invented library
+
+TY  - JOUR
+AU  - Müller, Jane Q.
+AU  - Doe, John, Jr.
+AU  - Nowhere Institute of Physics and Chemistry,
+AB  - An abstract that breaks before
+ER - alpha, and goes on.
+DA  - 2030/05/01/
+DO  - 10.99999/ris.1
+IS  - 4
+JF  - Journal of Invented Chemistry
+JO  - J. Invented Chem.
+KW  - one
+two
+PY  - 2030
+SP  - 101
+EP  - 109
+TI  - A title that goes on
+over the next line
+VL  - 8
+ID  - 12
+ER  -
+
+
+TY  - CHAP
+A2  - Roe, R.
+AU  - Doe, J.
+CY  - Nowhere
+PB  - Invented Press
+PY  - 2029
+SP  - 1-20
+T2  - The Big Book of Nothing
+TI  - A chapter
+ER  -
+
+
+TY  - THES
+AU  - Poe, P.
+M3  - Master's thesis
+PB  - University of Nowhere
+PY  - 2028
+TI  - A thesis
+ER  -
+

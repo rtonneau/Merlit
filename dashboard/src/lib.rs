@@ -1557,6 +1557,11 @@ fn router(
         .route("/api/references", get(references::list).post(references::add))
         .route("/api/references/lookup", get(references::lookup))
         .route("/api/references/search", get(references::search))
+        .route(
+            "/api/references/import/preview",
+            post(references::import_preview).layer(DefaultBodyLimit::max(references::IMPORT_FILE_MAX)),
+        )
+        .route("/api/references/import", post(references::import).layer(DefaultBodyLimit::max(references::IMPORT_BODY_MAX)))
         .route("/api/references/{key}", put(references::edit).delete(references::remove))
         .route("/api/viewers", get(list_viewers))
         .route("/api/search", get(search))

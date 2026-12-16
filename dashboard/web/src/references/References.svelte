@@ -1,6 +1,7 @@
 <script lang="ts">
   // The Listed references (references.bib): the works the user cites that have no paper in the base.
-  // Add by DOI, by a title search or by hand, edit, filter, remove. Every change carries the version of
+  // Add by DOI, by a title search, by hand or from a BibTeX or RIS file (shown first, then imported), edit,
+  // filter, remove. Every change carries the version of
   // the list this view read: when the file changed since, the server refuses, this view shows the new
   // list and keeps what was typed.
   import { errorText } from '../shared/errors.js';
@@ -8,15 +9,33 @@
     ReferenceCandidate,
     ReferenceCandidates,
     ReferenceDuplicate,
+    ReferenceImport,
     ReferenceList,
     ReferenceLookup,
     ReferenceMatch,
     ReferenceSaved,
     ReferenceStale,
     ReferenceView,
+    ReferencesImported,
   } from '../generated/api.js';
   import type { Check, ViewControls, Views } from '../screen/index.js';
-  import { TYPES, doiHref, fieldsOf, formFields, matches, safeHref, summary, typeOf, valuesOf, type Values } from './references.js';
+  import {
+    IMPORT_FILE_MAX,
+    TYPES,
+    doiHref,
+    fieldsOf,
+    formFields,
+    importBody,
+    importNote,
+    importState,
+    importTicks,
+    matches,
+    safeHref,
+    summary,
+    typeOf,
+    valuesOf,
+    type Values,
+  } from './references.js';
 
   // views: the registry of the agent's screen commands (src/screen; desktop only).
   // onopen: shows a paper of the base in the Library.
@@ -38,7 +57,8 @@
   }
 
   async function api<T>(method: string, url: string, body?: object): Promise<T> {
-    const r = await fetch(url, { method, headers: body ? { 'content-type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined });
+    const file = body instanceof Blob;
+    const r = await fetch(url, { method, headers: body && !file ? { 'content-type': 'application/json' } : undefined, body: file ? body : body && JSON.stringify(body) });
     let data: unknown = null;
     try {
       data = await r.json();
@@ -63,6 +83,15 @@
     anyway: boolean;
   }
 
+  /** A file read for import, shown until the user imports the ticked entries or cancels. */
+  interface Importing {
+    name: string;
+    file: Blob;
+    found: ReferenceImport;
+    /** One per entry. */
+    ticks: boolean[];
+  }
+
   let list = $state<ReferenceList | null>(null);
   let loading = $state(true);
   let failure = $state('');
@@ -77,6 +106,8 @@
   let candidates = $state<ReferenceCandidate[] | null>(null);
   let draft = $state<Draft | null>(null);
   let removing = $state<string | null>(null);
+  let importing = $state<Importing | null>(null);
+  let picker = $state<HTMLInputElement>();
 
   const snapshot = (d: Pick<Draft, 'key' | 'kind' | 'values'>) => JSON.stringify([d.key, d.kind, fieldsOf(d.kind, d.values)]);
 
@@ -213,13 +244,65 @@
     }
   }
 
+  const preview = (file: Blob) => api<ReferenceImport>('POST', '/api/references/import/preview', file);
+
+  /** Shows what a chosen file holds; nothing is saved. */
+  async function choose(picked: File | undefined) {
+    if (!picked) return;
+    clear();
+    if (picked.size > IMPORT_FILE_MAX) {
+      error = `${picked.name} is larger than ${String(IMPORT_FILE_MAX / (1024 * 1024))} MB: export it in parts.`;
+      return;
+    }
+    busy = true;
+    try {
+      // the content as it is now: the file may change before the import
+      const file = new Blob([await picked.arrayBuffer()]);
+      const found = await preview(file);
+      importing = { name: picked.name, file, found, ticks: importTicks(found.entries) };
+      by = null;
+      draft = null;
+      removing = null;
+    } catch (e) {
+      error = `Cannot import ${picked.name}: ${errorText(e)}. Nothing was saved.`;
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function importTicked() {
+    const i = importing;
+    if (!i || !list) return;
+    busy = true;
+    clear();
+    try {
+      const saved = await api<ReferencesImported>('POST', '/api/references/import', { version: list.version, entries: importBody(i.found.entries, i.ticks) });
+      list = saved.list;
+      notice = `Imported ${String(saved.keys.length)} reference${saved.keys.length === 1 ? '' : 's'} from ${i.name}.`;
+      importing = null;
+    } catch (e) {
+      failed(e);
+      if (e instanceof Refusal && (e.status === 409 || e.status === 422)) {
+        // the base changed since the preview: compare the same file with it again
+        try {
+          const found = await preview(i.file);
+          importing = { ...i, found, ticks: importTicks(found.entries, { entries: i.found.entries, ticks: i.ticks }) };
+        } catch {
+          // the preview stays as it was, with the reason of the refusal
+        }
+      }
+    } finally {
+      busy = false;
+    }
+  }
+
   const dirty = (d: Draft | null) => d !== null && snapshot(d) !== d.start;
 
   const controls: ViewControls & { state(): Record<string, never> } = {
     ready: () => firstLoad as Promise<void>,
     state: () => ({}),
     unsaved: () =>
-      busy || doi.trim() || query.trim() || dirty(draft) ? 'the References view has unsaved input' : null,
+      busy || doi.trim() || query.trim() || dirty(draft) || importing ? 'the References view has unsaved input' : null,
     // Loads the list again; the form and what is typed stay.
     async refresh(check: Check) {
       const now = await api<ReferenceList>('GET', '/api/references');
@@ -238,8 +321,8 @@
   let shownRefs = $derived((list?.references ?? []).filter((r) => matches(r, filter)));
   // a type the form does not offer (mastersthesis, a type of the user's file) stays selectable
   let kinds = $derived(draft?.editing ? [list?.references.find((r) => r.key === draft?.editing)?.kind ?? draft.kind].filter((k) => !TYPES.some((t) => t.kind === k)) : []);
-  // Opening another form would drop what is typed in this one.
-  let held = $derived(busy || dirty(draft));
+  // Opening another form would drop what is typed in this one, or the ticks of an import.
+  let held = $derived(busy || dirty(draft) || importing !== null);
 </script>
 
 {#snippet link(href: string | null, text: string)}
@@ -274,7 +357,59 @@
     <button class="btn" disabled={held} onclick={() => { clear(); draft = null; by = 'doi'; }}>Add by DOI</button>
     <button class="btn" disabled={held} onclick={() => { clear(); draft = null; by = 'title'; }}>Find by title</button>
     <button class="btn" disabled={held} onclick={startHand}>Type by hand</button>
+    <button class="btn" disabled={held} onclick={() => picker?.click()}>Import a file</button>
+    <input type="file" class="hidden" accept=".bib,.bibtex,.ris,.txt" bind:this={picker} aria-label="BibTeX or RIS file to import"
+      onchange={(e) => { void choose(e.currentTarget.files?.[0]); e.currentTarget.value = ''; }} />
   </div>
+
+  {#if importing}
+    {@const { found, ticks, name } = importing}
+    {@const count = ticks.filter(Boolean).length}
+    {@const states = found.entries.map(importState)}
+    {@const of = (state: string) => states.filter((s) => s === state).length}
+    <form class="card mb-4 p-4" onsubmit={(e) => { e.preventDefault(); void importTicked(); }}>
+      <p class="font-medium text-slate-800 dark:text-slate-100">Import {name} ({found.format})</p>
+      <p class="mt-1">{of('new')} new, {of('duplicate')} duplicate, {of('likely')} likely duplicate, {found.unreadable.length} unreadable. Nothing is saved before you import.</p>
+      {#if found.windows_1252}<p class="warn mt-2">The file is not UTF-8: it was read as Windows-1252. Check the accents.</p>{/if}
+      {#if found.unreadable.length}
+        <div class="warn mt-2 max-h-48 overflow-auto">
+          <p class="font-medium">These entries cannot be read and are left out:</p>
+          <ul>
+            {#each found.unreadable as u, i (i)}<li>line {u.line}: {u.error}</li>{/each}
+          </ul>
+        </div>
+      {/if}
+      {#if found.entries.length}
+        <div class="mt-3 max-h-[50vh] overflow-auto">
+          <table>
+            <thead><tr><th class="w-12">Import</th><th class="w-16">Line</th><th>Reference</th><th class="w-72">State</th></tr></thead>
+            <tbody>
+              {#each found.entries as e, i (i)}
+                {@const s = summary(e.reference)}
+                <tr>
+                  <td><input type="checkbox" bind:checked={importing.ticks[i]} disabled={busy || states[i] === 'duplicate'} aria-label="Import {s.title}" /></td>
+                  <td>{e.line}</td>
+                  <td>
+                    <div>{s.authors} {s.year ? `(${s.year})` : ''} <span class="font-medium">{s.title}</span></div>
+                    <span class="badge">{typeOf(e.reference.kind)?.name ?? e.reference.kind}</span>
+                    {#if e.reference.missing.length}<span class="badge warning">missing: {e.reference.missing.join(', ')}</span>{/if}
+                  </td>
+                  <td>
+                    <span class="badge" class:warning={states[i] !== 'new'}>{states[i] === 'likely' ? 'likely duplicate' : states[i]}</span>
+                    <small>{importNote(e)}</small>
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      {/if}
+      <div class="mt-3 flex gap-2">
+        <button class="btn btn-primary" type="submit" disabled={busy || !count}>Import {count} reference{count === 1 ? '' : 's'}</button>
+        <button class="btn" type="button" disabled={busy} onclick={() => { importing = null; clear(); }}>Cancel</button>
+      </div>
+    </form>
+  {/if}
 
   {#if by === 'doi'}
     <form class="card mb-4 flex flex-wrap items-center gap-3 p-4" onsubmit={(e) => { e.preventDefault(); void lookup(doi); }}>

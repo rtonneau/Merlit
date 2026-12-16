@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
-import { doiHref, fieldsOf, formFields, matches, safeHref, TYPES, typeOf, valuesOf } from '../src/references/references.js';
-import type { ReferenceView } from '../src/generated/api.js';
+import { doiHref, fieldsOf, formFields, IMPORT_FILE_MAX, importBody, importNote, importState, importTicks, matches, safeHref, TYPES, typeOf, valuesOf } from '../src/references/references.js';
+import type { ReferenceImportEntry, ReferenceView } from '../src/generated/api.js';
 
 const ref: ReferenceView = {
   key: 'Doe_2020',
@@ -51,6 +51,47 @@ test('the filter takes every word, in the key and in the values', () => {
   assert.ok(matches(ref, 'doe radiolysis'));
   assert.ok(matches(ref, 'DOE_2020'));
   assert.ok(!matches(ref, 'doe 1999'));
+});
+
+const entry = (line: number, more: Partial<ReferenceImportEntry> = {}): ReferenceImportEntry => ({ line, reference: { ...ref, key: '' }, duplicate: null, twin: null, ...more });
+
+// scenario: reference-list/Imported from a file
+test('an import ticks the new entries only, and sends what is ticked', () => {
+  const entries = [
+    entry(1),
+    entry(5, { duplicate: { key: 'Doe_2020', paper: null, same_doi: true } }),
+    entry(9, { duplicate: { key: 'T_2099', paper: '2099_T_p', same_doi: false } }),
+    entry(12, { twin: { line: 1, same_doi: true } }),
+    entry(15, { twin: { line: 1, same_doi: false } }),
+  ];
+  assert.deepEqual(entries.map(importState), ['new', 'duplicate', 'likely', 'duplicate', 'likely']);
+  assert.deepEqual(entries.map(importNote), [
+    '',
+    'same DOI as the listed reference Doe_2020',
+    'same title and year as the paper 2099_T_p',
+    'same DOI as line 1 of this file',
+    'same title and year as line 1 of this file',
+  ]);
+  const ticks = importTicks(entries);
+  assert.deepEqual(ticks, [true, false, false, false, false]);
+  ticks[2] = true;
+  assert.deepEqual(importBody(entries, ticks), [
+    { kind: 'article', fields: ref.fields, accept_likely: false },
+    { kind: 'article', fields: ref.fields, accept_likely: true },
+  ]);
+});
+
+test('after the base changed, the ticks stay but for the entries that became a duplicate', () => {
+  const likely = { duplicate: { key: 'A_2000', paper: null, same_doi: false } };
+  const before = { entries: [entry(1), entry(2), entry(3), entry(4, likely), entry(5)], ticks: [true, true, true, true, false] };
+  const now = [entry(1), entry(2, { duplicate: { key: 'B_2000', paper: null, same_doi: true } }), entry(3, likely), entry(4, likely), entry(5)];
+  assert.deepEqual(importTicks(now, before), [true, false, false, true, false]);
+});
+
+test('the size limit of an import is that of the server', () => {
+  const rust = readFileSync(new URL('../../src/references.rs', import.meta.url), 'utf8');
+  const factors = /IMPORT_FILE_MAX: usize = ([\d* ]+);/.exec(rust)?.[1].split('*').map(Number) ?? [];
+  assert.equal(factors.reduce((a, b) => a * b, 1), IMPORT_FILE_MAX);
 });
 
 test('the types are those of the core', () => {

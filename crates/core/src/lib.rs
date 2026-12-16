@@ -26,7 +26,8 @@
 //! - [`citations`]: `base_papers` and `for_paper` (citations inside the base);
 //! - [`check`]: the base check (`check`: every rule of the base, as `Failure`s with a paper and a kind);
 //! - [`tags`]: `load` and `list` (`tags.toml` and the cards using each tag);
-//! - [`references`]: `references.bib`, the Listed references (`load`, `parse`, `dump`, `find`, `new_key`);
+//! - [`references`]: `references.bib`, the Listed references (`load`, `parse`, `dump`, `find`, `new_key`),
+//!   and the works read from a BibTeX or RIS file (`references::import::read`, with [`ris`]);
 //! - [`collections`]: `collections.toml` (`load`, `parse`, `dump`), the edits of the Collections, and the papers
 //!   each of them and each fixed entry of the Side bar shows;
 //! - [`authors`]: `list` and `load` (the Author entries and `authors.toml`), `validate` and `dump`;
@@ -59,6 +60,7 @@ pub mod pytext;
 pub mod records;
 pub mod references;
 pub mod records_db;
+pub mod ris;
 pub mod search;
 pub mod source;
 pub mod strip;

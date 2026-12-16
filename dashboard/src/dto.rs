@@ -305,6 +305,56 @@ pub struct ReferenceDuplicate {
     pub error: String,
 }
 
+/// An entry of a file to import that an earlier entry of the same file already is.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct ReferenceTwin {
+    /// The line of the earlier entry.
+    pub line: usize,
+    /// The same DOI; else the same title and year.
+    pub same_doi: bool,
+}
+
+/// An entry of a BibTeX or RIS file that can be read. It is new when it has neither `duplicate` nor `twin`.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct ReferenceImportEntry {
+    /// The work of the base it already is, if any.
+    pub duplicate: Option<ReferenceMatch>,
+    pub line: usize,
+    /// Its key is empty: the import gives one.
+    pub reference: ReferenceView,
+    pub twin: Option<ReferenceTwin>,
+}
+
+/// An entry that cannot be read.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct ReferenceUnreadable {
+    pub error: String,
+    pub line: usize,
+}
+
+/// `POST /api/references/import/preview`: what a BibTeX or RIS file holds, in file order.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct ReferenceImport {
+    pub entries: Vec<ReferenceImportEntry>,
+    /// `BibTeX` or `RIS`.
+    pub format: String,
+    pub unreadable: Vec<ReferenceUnreadable>,
+    /// The file was not UTF-8 and was read as Windows-1252.
+    pub windows_1252: bool,
+}
+
+/// The answer to an import: the keys of the references it added, and the list now.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct ReferencesImported {
+    pub keys: Vec<String>,
+    pub list: ReferenceList,
+}
+
 /// A PDF of an upload that was refused, or saved but not recorded.
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(tsify::Tsify))]
@@ -642,6 +692,11 @@ mod typegen {
             <super::ReferenceSaved as Tsify>::DECL,
             <super::ReferenceStale as Tsify>::DECL,
             <super::ReferenceDuplicate as Tsify>::DECL,
+            <super::ReferenceTwin as Tsify>::DECL,
+            <super::ReferenceImportEntry as Tsify>::DECL,
+            <super::ReferenceUnreadable as Tsify>::DECL,
+            <super::ReferenceImport as Tsify>::DECL,
+            <super::ReferencesImported as Tsify>::DECL,
             <super::UploadError as Tsify>::DECL,
             <super::UploadAnswer as Tsify>::DECL,
             <super::PdfRemoved as Tsify>::DECL,
