@@ -172,10 +172,34 @@
         "ticket": "04-log-view",
         "commit": "fba840f"
       }
+    },
+    {
+      "at": "2026-12-16T12:41:26.397Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/05-page-log-entries.md",
+        "03-implement/05-page-log-entries/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "05-page-log-entries"
+      }
+    },
+    {
+      "at": "2026-12-16T12:51:21.211Z",
+      "event": "ticket_done",
+      "phase": "finish-pending",
+      "files": [
+        "03-implement/05-page-log-entries/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "05-page-log-entries",
+        "commit": "38a907f"
+      }
     }
   ],
   "start_commit": "fa7e1e568b899c26acc5f0a6905078de46e136e8",
-  "current_phase": "ship",
+  "current_phase": "finish-pending",
   "git": {
     "branch": "feat/log-view",
     "base_branch": "main",
