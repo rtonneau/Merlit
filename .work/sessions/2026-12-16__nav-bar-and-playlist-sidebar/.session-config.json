@@ -265,6 +265,30 @@
         "ticket": "08-add-papers-to-collections",
         "commit": "0f975f0"
       }
+    },
+    {
+      "at": "2026-12-16T09:33:49.943Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/09-smart-collections.md",
+        "03-implement/09-smart-collections/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "09-smart-collections"
+      }
+    },
+    {
+      "at": "2026-12-16T09:54:13.347Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/09-smart-collections/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "09-smart-collections",
+        "commit": "1077d7c"
+      }
     }
   ],
   "start_commit": "2f4d83e65c9c545c00cc25b5cc92759932a4c1cd",
