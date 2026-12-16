@@ -271,8 +271,8 @@ written over: fix it by hand (`merlit check` names the same reasons).
   refusal names.
 - Each edit answers `{id}`. 404 for an unknown Collection or paper, 422 with the reason for a refused edit.
 - An agent may read them, create a Collection (also a Smart one), rename one, and add or remove papers: these apply at
-  once. Closed to it (403 with the reason): `move` and `filters` of the `PUT`, and the `DELETE`. A name, or a text of the
-  filters, with a hidden character (a control or invisible one) is refused too.
+  once. Closed to it (403 with the reason): `move` and `filters` of the `PUT`, and the `DELETE`, which
+  needs a Confirm request. A name, or a text of the filters, with a hidden character (a control or invisible one) is refused too.
 
 ## Add papers (Ingest runs)
 
@@ -562,10 +562,10 @@ releases its channel and takes one again when it is focused or when one is free.
 | Semantic search | `search_semantic`, `search_hybrid`, `find_related` | reads only; run in the MCP process itself, so they work without the Dashboard (ADR 0012) |
 | Screen | `screen_view`, `screen_filter`, `screen_search`, `screen_open_collection`, `screen_open_paper`, `screen_open_issue`, `screen_refresh` | moves the target tab at once |
 | Apply at once | `edit_card`, `edit_author`, `fetch_author_details` (asks OpenAlex and Crossref, writes nothing), `save_author_proposals`, `add_tag`, `describe_tag`, `create_collection`, `rename_collection`, `add_to_collection`, `remove_from_collection`, `make_issue_task`, `select_tasks`, `open_pdf` | runs without a click |
-| Confirm requests | `confirm_ingest`, `confirm_batch`, `confirm_ruling`, `confirm_mark_done`, `confirm_tag_rename`, `confirm_tag_remove`, `confirm_author_rename` | runs only after the user's click |
+| Confirm requests | `confirm_ingest`, `confirm_batch`, `confirm_ruling`, `confirm_mark_done`, `confirm_tag_rename`, `confirm_tag_remove`, `confirm_author_rename`, `confirm_collection_remove` | runs only after the user's click |
 | Outcome | `confirm_outcome` | reads a Confirm request's state and result |
 
-No tool reads or changes the settings or API keys, uploads or removes a PDF, deletes an Author entry, moves or deletes a
+No tool reads or changes the settings or API keys, uploads or removes a PDF, deletes an Author entry, moves a
 Collection, changes the saved filters of a Smart one, makes the tasks of all decided issues at once, pauses or resumes,
 or accepts or rejects a Confirm request. An agent's ingest scan never sends old uploads to the Recycle Bin.
 
@@ -584,7 +584,8 @@ changed. A view that holds unsaved input is not loaded again: the notice says it
 **Confirm requests.** One waits or runs at a time, and asking needs a target tab. That tab shows a panel with what will
 run: for an Ingest run the PDFs and the budget; for a Batch every
 task the launcher would run (the Selection and the tasks already queued) and the OCR page cap; for a tag or
-author change the cards it changes; for a Ruling the issue and the agent's draft, which the user may edit; for Mark
+author change the cards it changes; for the deletion of a Collection that one and every one inside it, which all go
+(the papers stay); for a Ruling the issue and the agent's draft, which the user may edit; for Mark
 done the issue and its decision. Accepting runs the code of the Dashboard's own button, once. It takes a **mouse (or
 touch) click only**: Enter and Space do not accept and Escape does nothing, so a request cannot be accepted from the
 keyboard. The buttons take a click only 1.5 s after the panel appears or the window comes back. A request ends without
@@ -625,7 +626,7 @@ Agent routes:
   answer in time.
 - `GET /api/link/screen`: `{tab, screen}`, with the same errors.
 - `POST /api/link/confirm` with `{"action": "ingest" | "batch" | "ruling" | "done" | "tag_rename" |
-  "tag_remove" | "author_rename", ...}`: the request, `pending`, with its `preview`.
+  "tag_remove" | "author_rename" | "collection_remove", ...}`: the request, `pending`, with its `preview`.
 - `GET /api/link/confirm/{id}`: the request now; `state` is `pending`, `running`, `done` (with `result`), `failed`,
   `rejected`, `expired`, `stale` or `cancelled` (with `reason`).
 
@@ -697,7 +698,7 @@ and key order stay as they were. The views import these types (`import type { Pa
 generated one (`screen/screen.ts`, `link/link.ts`, `confirm/confirm.ts`), never a copy of the shape. The
 `preview` and `result` of a Confirm request are generated too: `confirm.rs` builds each preview from one struct
 per action (`dto::IngestPreview`, `BatchPreview`, `RulingPreview`, `DonePreview`,
-`TagRenamePreview`, `TagRemovePreview`, `AuthorRenamePreview`) through `dto::to_value`, which gives the same
+`TagRenamePreview`, `TagRemovePreview`, `AuthorRenamePreview`, `CollectionRemovePreview`) through `dto::to_value`, which gives the same
 sorted `Value` the old `json!` did (`dto::preview_bytes` tests it), and `Confirm['result']` is the union of the
 written / started answers. `ConfirmDialog.svelte` and `confirm/confirm.ts` only narrow those unions by action.
 Not generated, because the Rust side only passes them through as JSON: the Ingest scan and status (`merlit ingest

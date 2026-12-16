@@ -21,7 +21,7 @@ use merlit_core::collections::{self, Collection, Collections, Content, EditError
 use merlit_core::{papers, tags};
 use serde::Deserialize;
 
-use crate::dto::{self, CollectionKind, CollectionList, CollectionSaved, CollectionView};
+use crate::dto::{self, CollectionGone, CollectionKind, CollectionList, CollectionSaved, CollectionView};
 use crate::source::DiskSource;
 use crate::{confirm, error, link, locked, AppState};
 
@@ -183,17 +183,21 @@ fn apply(root: &Path, op: impl FnOnce(&Path, &mut Collections) -> Result<Edited,
     Ok(edited)
 }
 
-/// Run one edit under the write lock and answer with the id of its Collection.
+/// Run one edit (the write lock held: see `locked`) and answer with the id of its Collection.
+fn edit_locked(st: &AppState, ok: StatusCode, op: impl FnOnce(&Path, &mut Collections) -> Result<Edited, Fault>) -> Response {
+    match apply(&st.root, op) {
+        Ok((id, what)) => link::noted((ok, dto::sorted(&CollectionSaved { id })).into_response(), what),
+        Err((status, why)) => error(status, why),
+    }
+}
+
+/// Run one edit under the write lock, then answer with the id of its Collection.
 async fn edit(
     st: AppState,
     ok: StatusCode,
     op: impl FnOnce(&Path, &mut Collections) -> Result<Edited, Fault> + Send + 'static,
 ) -> Response {
-    locked(st, move |st| match apply(&st.root, op) {
-        Ok((id, what)) => link::noted((ok, dto::sorted(&CollectionSaved { id })).into_response(), what),
-        Err((status, why)) => error(status, why),
-    })
-    .await
+    locked(st, move |st| edit_locked(st, ok, op)).await
 }
 
 /// Why a name and filters an agent gives are refused: a character the Dashboard does not show.
@@ -298,14 +302,33 @@ pub async fn change(
     .await
 }
 
-/// Delete a Collection and everything inside it; the papers stay.
-pub async fn delete(State(st): State<AppState>, UrlPath(id): UrlPath<String>) -> Response {
-    edit(st, StatusCode::OK, move |_, all| {
-        let what = name_of(all, &id);
-        all.delete(&id).map_err(edit_fault)?;
-        Ok((id, what))
+/// What the delete of a Collection takes away: itself, then everything inside it.
+pub fn preview_delete(root: &Path, id: &str) -> Result<Vec<CollectionGone>, Fault> {
+    let all = load(root)?;
+    let asked = all.get(id).ok_or_else(|| unknown_collection(id))?;
+    let gone = |c: &Collection| CollectionGone {
+        name: c.name.clone(),
+        papers: match &c.content {
+            Content::Papers(own) => Some(own.len()),
+            Content::Filters(_) => None,
+        },
+        parent: c.parent.as_deref().and_then(|p| all.get(p)).map(|p| p.name.clone()),
+    };
+    Ok(std::iter::once(asked).chain(all.inside(id)).map(gone).collect())
+}
+
+/// Delete a Collection and everything inside it (the write lock held: see `locked`); the papers stay.
+pub fn delete_locked(st: &AppState, id: &str) -> Response {
+    edit_locked(st, StatusCode::OK, |_, all| {
+        let what = name_of(all, id);
+        all.delete(id).map_err(edit_fault)?;
+        Ok((id.to_string(), what))
     })
-    .await
+}
+
+/// Delete a Collection and everything inside it. An agent asks for it with a Confirm request.
+pub async fn delete(State(st): State<AppState>, UrlPath(id): UrlPath<String>) -> Response {
+    locked(st, move |st| delete_locked(st, &id)).await
 }
 
 #[derive(Deserialize)]

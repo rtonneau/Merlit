@@ -166,6 +166,7 @@ pub const MARK_DONE_REASON: &str = needs_confirm!("Mark done");
 pub const TAG_RENAME_REASON: &str = needs_confirm!("a tag rename");
 pub const TAG_REMOVAL_REASON: &str = needs_confirm!("a tag removal");
 pub const AUTHOR_RENAME_REASON: &str = needs_confirm!("an author rename or merge");
+pub const COLLECTION_REMOVAL_REASON: &str = needs_confirm!("deleting a Collection");
 
 #[cfg_attr(test, derive(tsify::Tsify))]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -264,7 +265,7 @@ pub struct Confirm {
     /// What the action answered, once done; null otherwise.
     #[cfg_attr(
         test,
-        tsify(type = "IngestStarted | BatchStarted | IssueWritten | TagsWritten | AuthorsWritten | null")
+        tsify(type = "IngestStarted | BatchStarted | IssueWritten | TagsWritten | AuthorsWritten | CollectionSaved | null")
     )]
     pub result: Value,
     /// Ms since 1970.
@@ -276,7 +277,7 @@ pub struct Confirm {
     #[cfg_attr(
         test,
         tsify(
-            type = "IngestPreview | BatchPreview | RulingPreview | DonePreview | TagRenamePreview | TagRemovePreview | AuthorRenamePreview"
+            type = "IngestPreview | BatchPreview | RulingPreview | DonePreview | TagRenamePreview | TagRemovePreview | AuthorRenamePreview | CollectionRemovePreview"
         )
     )]
     pub preview: Value,
@@ -961,7 +962,7 @@ fn epoch_ms() -> u64 {
 }
 
 /// `text`, cut to `max` characters.
-fn bounded(text: String, max: usize) -> String {
+pub(crate) fn bounded(text: String, max: usize) -> String {
     if text.chars().nth(max).is_none() {
         return text;
     }
@@ -1160,6 +1161,7 @@ fn agent_rule(method: &Method, route: Option<&str>) -> AgentRule {
         ("POST", "/api/issues/{id}/done") => Closed(MARK_DONE_REASON),
         ("DELETE", "/api/tags/{name}") => Closed(TAG_REMOVAL_REASON),
         ("DELETE", "/api/authors/{name}") => Closed(AUTHOR_REMOVAL_REASON),
+        ("DELETE", "/api/collections/{id}") => Closed(COLLECTION_REMOVAL_REASON),
         ("POST", "/api/tasks/from-issues") => Closed(BULK_TASKS_REASON),
         ("POST", "/api/ingest/upload" | "/api/ingest/remove") => Closed(PDF_FILES_REASON),
         ("POST", "/api/maintenance/{command}") => Closed(MAINTENANCE_REASON),
@@ -2213,7 +2215,7 @@ pub(crate) mod tests {
             row("POST", "/api/collections/{id}/papers/add", "/api/collections/one/papers/add", Some(json!({ "papers": ["2098_U_q"] })), Write(200)),
             row("POST", "/api/collections/{id}/papers/remove", "/api/collections/one/papers/remove", Some(json!({ "papers": ["2099_T_p"] })), Write(200)),
             // not open to agents
-            row("DELETE", "/api/collections/{id}", "/api/collections/one", None, Closed(NOT_OPEN_REASON)),
+            row("DELETE", "/api/collections/{id}", "/api/collections/one", None, Closed(COLLECTION_REMOVAL_REASON)),
             get("/api/viewers", "/api/viewers", Read(200)),
             get("/api/search", "/api/search?q=First", Read(200)),
             // no q / key: the 400 comes before any model load
@@ -2420,7 +2422,8 @@ pub(crate) mod tests {
         let refusals = [
             NOT_OPEN_REASON, SETTINGS_REASON, PDF_FILES_REASON, AUTHOR_REMOVAL_REASON, BULK_TASKS_REASON,
             FIGURE_BUTTON_REASON, VERIFY_REASON, MAINTENANCE_REASON, INGEST_REASON, BATCH_REASON, RULING_REASON, MARK_DONE_REASON, TAG_RENAME_REASON,
-            TAG_REMOVAL_REASON, AUTHOR_RENAME_REASON, COLLECTION_MOVE_REASON, COLLECTION_FILTERS_REASON, TAB_ONLY_REASON,
+            TAG_REMOVAL_REASON, AUTHOR_RENAME_REASON, COLLECTION_MOVE_REASON, COLLECTION_FILTERS_REASON,
+            COLLECTION_REMOVAL_REASON, TAB_ONLY_REASON,
         ];
         for r in every_route() {
             // the channel never ends, and these two wait for a tab that is not there
@@ -2455,7 +2458,7 @@ pub(crate) mod tests {
         }
         for reason in [
             INGEST_REASON, BATCH_REASON, RULING_REASON, MARK_DONE_REASON, TAG_RENAME_REASON,
-            TAG_REMOVAL_REASON, AUTHOR_RENAME_REASON,
+            TAG_REMOVAL_REASON, AUTHOR_RENAME_REASON, COLLECTION_REMOVAL_REASON,
         ] {
             assert!(reason.contains("Confirm request"), "{reason}");
         }

@@ -783,6 +783,31 @@ export interface AuthorRenamePreview {
     name: string;
 }
 
+/**
+ * A Collection that a `collection_remove` request deletes.
+ */
+export interface CollectionGone {
+    name: string;
+    /**
+     * How many papers were added to it by hand; null for a Smart collection.
+     */
+    papers: number | null;
+    /**
+     * The name of the Collection it is in; null at the top level.
+     */
+    parent: string | null;
+}
+
+/**
+ * Preview of `collection_remove`.
+ */
+export interface CollectionRemovePreview {
+    /**
+     * The one asked for, then everything inside it, each one before what it contains.
+     */
+    collections: CollectionGone[];
+}
+
 export type Outcome = "ok" | "refused" | "failed";
 
 /**
@@ -863,7 +888,7 @@ export interface Confirm {
     /**
      * What the action answered, once done; null otherwise.
      */
-    result: IngestStarted | BatchStarted | IssueWritten | TagsWritten | AuthorsWritten | null;
+    result: IngestStarted | BatchStarted | IssueWritten | TagsWritten | AuthorsWritten | CollectionSaved | null;
     /**
      * Ms since 1970.
      */
@@ -876,7 +901,7 @@ export interface Confirm {
     /**
      * What the tab shows (confirm.rs).
      */
-    preview: IngestPreview | BatchPreview | RulingPreview | DonePreview | TagRenamePreview | TagRemovePreview | AuthorRenamePreview;
+    preview: IngestPreview | BatchPreview | RulingPreview | DonePreview | TagRenamePreview | TagRemovePreview | AuthorRenamePreview | CollectionRemovePreview;
 }
 
 /**

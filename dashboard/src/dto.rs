@@ -123,6 +123,25 @@ pub struct AuthorRenamePreview {
     pub name: String,
 }
 
+/// A Collection that a `collection_remove` request deletes.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct CollectionGone {
+    pub name: String,
+    /// How many papers were added to it by hand; null for a Smart collection.
+    pub papers: Option<usize>,
+    /// The name of the Collection it is in; null at the top level.
+    pub parent: Option<String>,
+}
+
+/// Preview of `collection_remove`.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct CollectionRemovePreview {
+    /// The one asked for, then everything inside it, each one before what it contains.
+    pub collections: Vec<CollectionGone>,
+}
+
 /// The `Value` of a preview, as `json!` made it (keys sorted).
 pub fn to_value<T: Serialize>(preview: &T) -> Value {
     serde_json::to_value(preview).expect("a DTO serialises to JSON")
@@ -483,6 +502,8 @@ mod typegen {
             <super::TagRenamePreview as Tsify>::DECL,
             <super::TagRemovePreview as Tsify>::DECL,
             <super::AuthorRenamePreview as Tsify>::DECL,
+            <super::CollectionGone as Tsify>::DECL,
+            <super::CollectionRemovePreview as Tsify>::DECL,
             <crate::link::Outcome as Tsify>::DECL,
             <crate::link::Activity as Tsify>::DECL,
             <crate::link::Change as Tsify>::DECL,

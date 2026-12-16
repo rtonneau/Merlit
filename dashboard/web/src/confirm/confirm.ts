@@ -124,6 +124,8 @@ export function title(request: ConfirmRequest): string {
       return 'Remove a tag';
     case 'author_rename':
       return merging(request) ? 'Merge two authors' : 'Rename an author';
+    case 'collection_remove':
+      return 'Delete a collection';
     default:
       return 'Confirm';
   }
@@ -146,6 +148,8 @@ export function acceptLabel(request: ConfirmRequest): string {
       return 'Remove the tag';
     case 'author_rename':
       return merging(request) ? 'Merge the authors' : 'Rename the author';
+    case 'collection_remove':
+      return 'Delete the collection';
     default:
       return 'Accept';
   }
@@ -167,6 +171,8 @@ export function doneText(request: ConfirmRequest): string {
       return 'The Ruling is saved; the issue is decided. Nothing is committed.';
     case 'done':
       return 'The issue is done. Nothing is committed.';
+    case 'collection_remove':
+      return 'The collection is deleted; the papers stay in the Library. Nothing is committed.';
     default:
       return `Done: ${plural((r as { changed?: unknown[] } | undefined)?.changed?.length ?? 0, 'card')} rewritten. Nothing is committed.`;
   }

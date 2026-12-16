@@ -601,6 +601,7 @@ fn samples() -> Vec<(&'static str, V, &'static str, String)> {
         ("confirm_tag_rename", j(r#"{"tag": "flash", "name": "uhdr"}"#), "POST", "/api/link/confirm".into()),
         ("confirm_tag_remove", j(r#"{"tag": "flash"}"#), "POST", "/api/link/confirm".into()),
         ("confirm_author_rename", j(r#"{"author": "Example B.", "name": "Testauthor A.", "merge": true}"#), "POST", "/api/link/confirm".into()),
+        ("confirm_collection_remove", j(r#"{"collection": "c1"}"#), "POST", "/api/link/confirm".into()),
         ("confirm_outcome", j(r#"{"id": "c1"}"#), "GET", "/api/link/confirm/c1".into()),
     ]
 }
@@ -618,9 +619,9 @@ const AT_ONCES: [&str; 13] = [
     "edit_card", "edit_author", "fetch_author_details", "save_author_proposals", "add_tag", "describe_tag", "make_issue_task",
     "select_tasks", "open_pdf",
 ];
-const CLICKS: [&str; 7] = [
+const CLICKS: [&str; 8] = [
     "confirm_ingest", "confirm_batch", "confirm_ruling", "confirm_mark_done", "confirm_tag_rename",
-    "confirm_tag_remove", "confirm_author_rename",
+    "confirm_tag_remove", "confirm_author_rename", "confirm_collection_remove",
 ];
 /// The three tools that run in the bridge itself (ADR 0012): no route, no Dashboard.
 const SEMANTICS: [&str; 3] = ["search_semantic", "search_hybrid", "find_related"];
@@ -673,8 +674,8 @@ fn the_tool_list_is_the_agreed_one_and_says_what_needs_a_click() {
     groups.sort();
     assert_eq!(sorted, want);
     assert_eq!(sorted, groups);
-    assert_eq!(names.len(), 47);
-    assert_eq!(names[44..], SEMANTICS); // the 44 others come first, in their order
+    assert_eq!(names.len(), 48);
+    assert_eq!(names[45..], SEMANTICS); // the 45 others come first, in their order
     let tool = |n: &str| tools.iter().find(|t| t.get("name").and_then(V::as_str) == Some(n)).unwrap();
     for t in &tools {
         let name = t.get("name").and_then(V::as_str).unwrap();
@@ -710,7 +711,8 @@ fn the_tool_list_is_the_agreed_one_and_says_what_needs_a_click() {
     assert!(d("read_card").contains("doi, journal, type") && d("read_card").contains("only with fields: true"));
     assert!(d("link_status").contains("refusal giving the pause reason"));
     assert!(!d("link_status").contains("whether the user paused"));
-    assert!(d("rename_collection").contains("Moving one and changing the saved filters of a Smart one are closed"));
+    assert!(d("rename_collection").contains("Moving one and changing the saved filters of a Smart one are closed") && d("rename_collection").contains("confirm_collection_remove"));
+    assert!(d("confirm_collection_remove").contains("every one inside it") && d("confirm_collection_remove").contains("papers stay"));
     for name in ["screen_filter", "screen_search"] {
         assert!(d(name).contains("Refused while the user edits"), "{name}");
     }
@@ -850,6 +852,8 @@ fn request_bodies_are_those_the_server_routes_take() {
     assert_eq!(sent(&f).dumps(), r#"{"action": "done", "issue": "i1"}"#);
     b.call("confirm_tag_remove", j(r#"{"tag": "flash"}"#));
     assert_eq!(sent(&f).dumps(), r#"{"action": "tag_remove", "tag": "flash"}"#);
+    b.call("confirm_collection_remove", j(r#"{"collection": "c1"}"#));
+    assert_eq!(sent(&f).dumps(), r#"{"action": "collection_remove", "collection": "c1"}"#);
 }
 
 #[test]

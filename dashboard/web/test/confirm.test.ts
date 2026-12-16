@@ -142,6 +142,9 @@ test('the panel names what it does and how it ended', () => {
   assert.equal(title(req({ action: 'author_rename', preview: { author: 'A', name: 'B', merge: { from: 'A', into: 'B', can_merge: true, conflicts: [], fields: [], cards: [] }, cards: [] } })), 'Merge two authors');
   assert.equal(acceptLabel(req({ action: 'ruling' })), 'Save this Ruling');
   assert.equal(acceptLabel(req({ action: 'ingest' })), 'Start the Ingest run');
+  assert.equal(title(req({ action: 'collection_remove' })), 'Delete a collection');
+  assert.equal(acceptLabel(req({ action: 'collection_remove' })), 'Delete the collection');
+  assert.equal(doneText(req({ action: 'collection_remove', result: { id: 'c1' } })), 'The collection is deleted; the papers stay in the Library. Nothing is committed.');
   assert.equal(outcome(req({ state: 'pending' })), null);
   assert.equal(outcome(req({ state: 'running' })), null);
   assert.deepEqual(outcome(req({ state: 'stale', reason: 'its files changed' })), { ok: false, text: 'Not run: it changed: its files changed' });
@@ -232,18 +235,21 @@ test('every value from the agent or a file goes through visible() in the panel',
   const source = readFileSync(new URL('../src/shared/ConfirmDialog.svelte', import.meta.url), 'utf8');
   const template = source.slice(source.indexOf('</script>'), source.indexOf('<style>'));
   // values the server computes: counts, sizes, money, booleans
-  const numbers = /^(p\.tasks\.length|p\.tasks\.filter\(\(t\) => !t\.selected\)\.length|p\.cards\.length|p\.ahead|p\.budget|p\.budgetTotal|p\.ocr_cap|p\.ocr_pages|p\.ocr_pages_total|t\.ocr_pages|stats\.\w+)/;
+  const numbers = /^(p\.tasks\.length|p\.tasks\.filter\(\(t\) => !t\.selected\)\.length|p\.cards\.length|p\.collections\.length|p\.ahead|p\.budget|p\.budgetTotal|p\.ocr_cap|p\.ocr_pages|p\.ocr_pages_total|t\.ocr_pages|stats\.\w+)/;
   const unsafe = [];
   for (const m of template.matchAll(/\{([^{}]*)\}/g)) {
     const expr = m[1].trim();
     if (/^[#/:@]/.test(expr) || !/\b(p|issue|t|f|pdf|m|c|shown|result|problem)\b/.test(expr)) continue;
-    if (/^(v|lines|size|kind|title|acceptLabel|countdown|statusClass)\(/.test(expr) || numbers.test(expr)) continue;
+    if (/^(v|lines|size|kind|holds|title|acceptLabel|countdown|statusClass)\(/.test(expr) || numbers.test(expr)) continue;
     if (/^(mergeFields\[m\.field\] \?\? v\(m\.field\))$/.test(expr)) continue;
     if (/^shown\.id$/.test(expr) || /^t\.name$/.test(expr) || /^(t\.runs|t\.selected|result\.ok|ruling|phase|text|box)\b/.test(expr)) continue;
     if (expr.includes('?') && !/\b(issue|f|pdf|m|c)\.\w+/.test(expr) && !/\bp\.(branch|from|head|subject|tag|name|author)\b/.test(expr)) continue;
     unsafe.push(expr);
   }
   assert.deepEqual(unsafe, []);
+  // a Collection's name and the one it is in: names from a file
+  assert.match(template, /\{v\(c\.name\)\}/);
+  assert.match(template, /\{v\(c\.parent\)\}/);
   // a status from a file is a class only through the fixed list
   assert.doesNotMatch(template, /class="badge \{(?!statusClass\()/);
   // the draft box grows to show all of it, with its counts
