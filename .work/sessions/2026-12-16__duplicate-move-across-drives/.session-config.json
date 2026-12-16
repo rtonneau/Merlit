@@ -1,0 +1,63 @@
+{
+  "session_id": "2026-12-16__duplicate-move-across-drives",
+  "feature_name": "duplicate-move-across-drives",
+  "scratch_dir": ".scratch/tests/2026-12-16__duplicate-move-across-drives",
+  "created_at": "2026-12-16T07:22:57.740Z",
+  "template_version": 2,
+  "history": [
+    {
+      "at": "2026-12-16T07:22:57.740Z",
+      "event": "session_started",
+      "phase": "grill",
+      "files": [
+        "01-grill/resume.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T07:27:28.397Z",
+      "event": "grill_written",
+      "phase": "plan-not-started",
+      "files": [
+        "01-grill/resume.md",
+        "01-grill/spec/ingest-runs.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T07:27:28.869Z",
+      "event": "changelog_written",
+      "phase": "plan-not-started",
+      "detail": {
+        "bump": "patch"
+      }
+    },
+    {
+      "at": "2026-12-16T07:27:29.203Z",
+      "event": "spec_merged",
+      "phase": "plan-not-started",
+      "detail": {
+        "capabilities": [
+          "ingest-runs"
+        ]
+      }
+    },
+    {
+      "at": "2026-12-16T07:27:29.192Z",
+      "event": "session_finished",
+      "phase": "finished",
+      "files": [
+        "INDEX.md"
+      ]
+    }
+  ],
+  "start_commit": "35a69c303258d9c365a5598be4ac7b7c34cb26f9",
+  "current_phase": "finished",
+  "changelog": {
+    "bump": "patch",
+    "floor": "patch",
+    "reason": null,
+    "bullets": 1,
+    "path": ".work/changelog/2026-12-16__duplicate-move-across-drives.md",
+    "written_at": "2026-12-16T07:27:28.865Z"
+  },
+  "finished_at": "2026-12-16T07:27:29.192Z"
+}
