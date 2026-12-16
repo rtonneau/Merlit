@@ -132,6 +132,30 @@
         "ticket": "02-references-server",
         "commit": "caa7cb0"
       }
+    },
+    {
+      "at": "2026-12-16T14:17:38.570Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/03-references-view.md",
+        "03-implement/03-references-view/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "03-references-view"
+      }
+    },
+    {
+      "at": "2026-12-16T14:27:13.224Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/03-references-view/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "03-references-view",
+        "commit": "7bedc4b"
+      }
     }
   ],
   "start_commit": "3fb5c5e83c2522756b8d09450bcf1c45bbf329c7",
