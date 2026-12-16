@@ -252,6 +252,30 @@
         "ticket": "07-word-setup",
         "commit": "5f8c9bc"
       }
+    },
+    {
+      "at": "2026-12-16T17:05:58.592Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/08-word-setup-surfaces.md",
+        "03-implement/08-word-setup-surfaces/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "08-word-setup-surfaces"
+      }
+    },
+    {
+      "at": "2026-12-16T17:33:34.002Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/08-word-setup-surfaces/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "08-word-setup-surfaces",
+        "commit": "67e4055"
+      }
     }
   ],
   "start_commit": "3fb5c5e83c2522756b8d09450bcf1c45bbf329c7",
