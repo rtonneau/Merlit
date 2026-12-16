@@ -193,6 +193,30 @@
         "ticket": "05-side-bar",
         "commit": "4563e56"
       }
+    },
+    {
+      "at": "2026-12-16T09:02:41.744Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/06-edit-collections.md",
+        "03-implement/06-edit-collections/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "06-edit-collections"
+      }
+    },
+    {
+      "at": "2026-12-16T09:13:01.116Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/06-edit-collections/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "06-edit-collections",
+        "commit": "4d52b16"
+      }
     }
   ],
   "start_commit": "2f4d83e65c9c545c00cc25b5cc92759932a4c1cd",
