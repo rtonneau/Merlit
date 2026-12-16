@@ -166,3 +166,41 @@ fn an_empty_tags_table_is_valid_and_a_missing_one_is_not() {
     src.insert("tags.toml", "[tags]\n");
     assert!(messages(&src).iter().any(|m| m.contains("flash")), "{:?}", messages(&src));
 }
+
+/// The messages of the `collections` errors, and the warnings, of the base with this collections.toml.
+fn collections_found(text: &str) -> (Vec<String>, Vec<String>) {
+    let mut src = base();
+    src.insert("collections.toml", text);
+    let report = check(&src, &NoEnv, &paths());
+    (report.errors.into_iter().filter(|f| f.kind == "collections").map(|f| f.message).collect(), report.warnings)
+}
+
+// scenario: base-check/Invalid collections file is an error
+#[test]
+fn an_invalid_collections_file_names_the_collection_and_the_reason() {
+    let a = "[[collections]]\nid = \"a\"\nname = \"A\"\n";
+    let b = "[[collections]]\nid = \"b\"\nname = \"B\"\nparent = \"a\"\npapers = []\n";
+    for (text, want) in [
+        ("[[collections]\n".to_string(), vec!["not valid TOML"]),
+        (format!("{a}papers = []\n{}papers = []\n", a.replace("\"A\"", "\"Other\"")), vec!["'A' and 'Other' share the id 'a'"]),
+        (b.to_string(), vec!["'B': its parent 'a' does not exist"]),
+        (format!("{a}filters = {{tag = \"flash\"}}\n{b}"), vec!["'B': its parent 'A' is a smart collection"]),
+        (format!("{a}parent = \"b\"\npapers = []\n{b}"), vec!["'A': its parent is itself or inside it", "'B': its parent is itself or inside it"]),
+        (format!("{a}parent = \"a\"\npapers = []\n"), vec!["'A': its parent is itself or inside it"]),
+        (format!("{a}papers = []\nfilters = {{tag = \"flash\"}}\n"), vec!["'A': it has both papers and filters"]),
+    ] {
+        let (errors, warnings) = collections_found(&text);
+        assert!(errors.len() == want.len() && warnings.is_empty(), "{text}: {errors:?} {warnings:?}");
+        for (e, w) in errors.iter().zip(want) {
+            assert!(e.starts_with("/base/collections.toml: ") && e.contains(w), "{w}: {e}");
+        }
+    }
+}
+
+// scenario: base-check/Missing paper is a warning
+#[test]
+fn a_missing_paper_of_a_collection_is_a_warning() {
+    let (errors, warnings) = collections_found("[[collections]]\nid = \"a\"\nname = \"A\"\npapers = [\"2020_Doe_x\", \"1999_Gone\"]\n");
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(warnings, ["/base/collections.toml: collection 'A': no paper folder '1999_Gone'"]);
+}

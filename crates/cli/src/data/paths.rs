@@ -6,7 +6,7 @@
 /// The data paths, relative to the root of an old checkout (a Data root has the same layout). One
 /// ending in `/` is a folder, every file below it; the others are single files. `env/` holds the
 /// machine settings, `env/<MACHINE>/settings.toml`.
-pub const DATA_PATHS: [&str; 13] = [
+pub const DATA_PATHS: [&str; 14] = [
     "papers/",
     "issues/",
     "tasks/",
@@ -14,6 +14,7 @@ pub const DATA_PATHS: [&str; 13] = [
     "synthesis/",
     "tags.toml",
     "authors.toml",
+    "collections.toml",
     "INDEX.md",
     "library.bib",
     "records.sql",
