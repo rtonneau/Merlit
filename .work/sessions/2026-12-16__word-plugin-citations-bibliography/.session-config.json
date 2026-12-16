@@ -156,6 +156,30 @@
         "ticket": "03-references-view",
         "commit": "7bedc4b"
       }
+    },
+    {
+      "at": "2026-12-16T14:27:14.036Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/04-references-import.md",
+        "03-implement/04-references-import/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "04-references-import"
+      }
+    },
+    {
+      "at": "2026-12-16T14:51:42.148Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/04-references-import/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "04-references-import",
+        "commit": "0a77768"
+      }
     }
   ],
   "start_commit": "3fb5c5e83c2522756b8d09450bcf1c45bbf329c7",
