@@ -76,6 +76,30 @@
       "detail": {
         "tickets": 5
       }
+    },
+    {
+      "at": "2026-12-16T11:38:08.380Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/01-collection-name-box.md",
+        "03-implement/01-collection-name-box/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "01-collection-name-box"
+      }
+    },
+    {
+      "at": "2026-12-16T11:47:38.208Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/01-collection-name-box/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "01-collection-name-box",
+        "commit": "e6a98a4"
+      }
     }
   ],
   "start_commit": "fa7e1e568b899c26acc5f0a6905078de46e136e8",
@@ -85,5 +109,6 @@
     "base_branch": "main",
     "branch_created_at": "2026-12-16T11:38:03.297Z",
     "pr_url": null
-  }
+  },
+  "ship_mode": "delegate"
 }
