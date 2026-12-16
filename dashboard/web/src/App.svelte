@@ -28,9 +28,9 @@
   let current = $state<ViewName>('Library');
   let root = $state('');
   let home = $state(0); // bumped by the Library button: closes an open paper, clears every filter
-  let add = $state(0); // bumped by the Add papers button: opens the Add papers panel
+  let panel = $state(false); // the Add papers panel of the Library shows: opened by Add papers, closed by Add papers again or by going to the Library
   // That click itself, which allows one scan that sends old uploads to the Recycle Bin. Only the
-  // button marks it: `add` stays above 0, and the agent's screen commands can remount the panel.
+  // button marks it: `panel` can stay true, and the agent's screen commands can remount the panel.
   const addClick = oneUse();
   let issues = $state<{ open: number; errors: number } | null>(null); // { open, errors } or null while unknown
   let queued = $state<number | null>(null);
@@ -116,6 +116,8 @@
     view: () => current,
     go,
     show,
+    panel: () => panel,
+    closePanel: () => { panel = false; },
     flush: tick,
     unsaved: () => screen.unsaved(),
     unsavedAll: () => screen.unsaved() ?? confirmDialog?.unsaved() ?? null,
@@ -243,8 +245,8 @@
   // 'Add papers' is the Library with its Add papers panel open.
   function go(view: ViewName | 'Add papers', to?: Entry) {
     entry = entryAfterNav(entry, view, to);
+    panel = view === 'Add papers'; // Add papers opens the panel; the Library, the logo and a side bar entry close it
     if (view === 'Add papers') {
-      add++;
       addClick.mark();
       view = 'Library';
     }
@@ -296,7 +298,7 @@
     <main class="mx-auto w-full min-w-0 max-w-[110rem] flex-1 px-6 py-6">
       <h1 class="mb-4">{current}</h1>
       {#if current === 'Library'}
-        <Library {home} {add} {addClick} {filterRequest} {openRequest} {entry} {collections} onfilter={(f: LibraryFilter) => void showLibraryFiltered(f)} onpapers={loadCollections} onchange={loadCollections} {views} />
+        <Library {home} bind:adding={panel} {addClick} {filterRequest} {openRequest} {entry} {collections} onfilter={(f: LibraryFilter) => void showLibraryFiltered(f)} onpapers={loadCollections} onchange={loadCollections} {views} />
       {:else if current === 'Issues'}
         <Issues onchange={refreshCounts} {views} />
       {:else if current === 'Tasks'}

@@ -6,7 +6,7 @@ import { createViews, type ViewName } from '../src/screen/index.js';
 /** An App that records what the page's controls were asked to do. */
 function setup(unsaved: string | null = null, answer = true) {
   const log: string[] = [];
-  const state = { view: 'Library' as ViewName };
+  const state = { view: 'Library' as ViewName, panel: false };
   const views = createViews();
   const ready = () => Promise.resolve();
   const refresh = () => Promise.resolve();
@@ -24,7 +24,13 @@ function setup(unsaved: string | null = null, answer = true) {
   const app: MenuApp = {
     views,
     view: () => state.view,
-    go(view, entry) { log.push('go ' + view + (entry ? ' ' + JSON.stringify(entry) : '')); state.view = view === 'Add papers' ? 'Library' : view; },
+    go(view, entry) {
+      log.push('go ' + view + (entry ? ' ' + JSON.stringify(entry) : ''));
+      state.view = view === 'Add papers' ? 'Library' : view;
+      state.panel = view === 'Add papers'; // the App: Add papers opens the panel, any other button closes it
+    },
+    panel: () => state.panel,
+    closePanel() { log.push('closePanel'); state.panel = false; },
     show(view) { log.push('show ' + view); state.view = view; },
     flush: () => Promise.resolve(),
     unsaved: () => unsaved,
@@ -34,7 +40,7 @@ function setup(unsaved: string | null = null, answer = true) {
     setTheme(t) { log.push('theme ' + t); return Promise.resolve(); },
     toggleLink() { log.push('link'); return Promise.resolve(); },
   };
-  return { app, run: createMenuCommands(app), log, questions, state };
+  return { app, views, run: createMenuCommands(app), log, questions, state };
 }
 
 // scenario: desktop-app/Menu command acts on the Dashboard
@@ -78,6 +84,66 @@ test('an id the page does not know does nothing', async () => {
   await t.run('constructor');
   await t.run('nope');
   assert.deepEqual(t.log, []);
+});
+
+// scenario: dashboard/Second click closes the panel
+test('Add papers closes an open panel with no question and no reset, and opens it again', async () => {
+  const t = setup('a smart filter is being edited', false);
+  t.state.panel = true;
+  await t.run('file.add_papers');
+  assert.deepEqual(t.log, ['closePanel']);
+  assert.deepEqual(t.questions, []);
+  assert.equal(t.state.panel, false);
+  // A closed panel opens: from the Library the button leaves nothing to keep only without input.
+  const free = setup();
+  await free.run('file.add_papers');
+  assert.deepEqual(free.log, ['go Add papers']);
+  assert.equal(free.state.panel, true);
+  await free.run('file.add_papers');
+  assert.deepEqual(free.log, ['go Add papers', 'closePanel']);
+  await free.run('file.add_papers');
+  assert.deepEqual(free.log, ['go Add papers', 'closePanel', 'go Add papers']);
+});
+
+// scenario: dashboard/Add papers opens from elsewhere
+test('Add papers opens the panel from another view or from an open paper', async () => {
+  const other = setup();
+  other.state.view = 'Issues';
+  other.state.panel = true; // as if left open
+  await other.run('file.add_papers');
+  assert.deepEqual(other.log, ['go Add papers']);
+  const paper = setup();
+  paper.state.panel = true;
+  paper.views.register('paper', { folder: 'a', state: () => null, refresh: () => Promise.resolve() } as never);
+  await paper.run('file.add_papers');
+  assert.deepEqual(paper.log, ['go Add papers']);
+});
+
+// scenario: dashboard/Unsaved input is kept from the nav bar
+test('Add papers that leaves a view asks first; the Library button closes the panel through go', async () => {
+  const t = setup('typed', false);
+  t.state.view = 'Tags';
+  await t.run('file.add_papers');
+  assert.deepEqual(t.log, []);
+  assert.deepEqual(t.questions, ['typed']);
+  const lib = setup();
+  lib.state.panel = true;
+  await lib.run('view.library');
+  assert.deepEqual(lib.log, ['go Library']);
+  assert.equal(lib.state.panel, false);
+});
+
+// scenario: dashboard/Second click closes the panel
+test('Scan keeps an open panel open and scans it, or opens it', async () => {
+  const open = setup('typed', false);
+  open.state.panel = true;
+  await open.run('tools.scan');
+  assert.deepEqual(open.log, ['ingest.refresh']);
+  assert.deepEqual(open.questions, []);
+  assert.equal(open.state.panel, true);
+  const closed = setup();
+  await closed.run('tools.scan');
+  assert.deepEqual(closed.log, ['go Add papers', 'ingest.refresh']);
 });
 
 // scenario: desktop-app/Unsaved input is kept from a menu command

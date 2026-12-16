@@ -48,6 +48,10 @@ export interface MenuApp {
   view(): ViewName;
   /** The nav button (`'Add papers'`: the Library with its panel open); the Library opens on `entry`, else on all papers. */
   go(view: ViewName | 'Add papers', entry?: Entry): void;
+  /** Whether the Add papers panel shows. */
+  panel(): boolean;
+  /** Hide the panel: nothing else changes, and an upload or a run goes on. */
+  closePanel(): void;
   /** Switch view without the nav button's reset of the Library. */
   show(view: ViewName): void;
   /** Applies the pending changes to the page. */
@@ -112,6 +116,9 @@ export function createMenuCommands(app: MenuApp): (id: string) => Promise<void> 
     return controls;
   }
 
+  /** Add papers on the Library with no paper open: the panel on screen. */
+  const panelShows = () => app.view() === 'Library' && !app.views.get('paper') && app.panel();
+
   const maintenance = (command: 'check' | 'rebuild' | 'vectors' | 'templates') => async () => {
     if (await open('Maintenance')) (await ready('maintenance')).run(command);
   };
@@ -123,7 +130,11 @@ export function createMenuCommands(app: MenuApp): (id: string) => Promise<void> 
   };
 
   const commands: Record<PageCommand, () => Promise<void>> = {
-    'file.add_papers': showing('Add papers'),
+    // A second click only hides the panel: no reset of the Library, nothing lost, so no question.
+    'file.add_papers': async () => {
+      if (panelShows()) app.closePanel();
+      else await open('Add papers');
+    },
     'file.settings': showing('Settings'),
     'edit.find': async () => {
       if (!(await keep(app.unsaved()))) return;
@@ -148,7 +159,7 @@ export function createMenuCommands(app: MenuApp): (id: string) => Promise<void> 
     },
     // shortcut: a panel that is already scanned is scanned a second time; the panel's own Scan button has no control to call.
     'tools.scan': async () => {
-      if (await open('Add papers')) await app.views.get('ingest')?.refresh(() => {});
+      if (panelShows() || (await open('Add papers'))) await app.views.get('ingest')?.refresh(() => {});
     },
     'tools.make_tasks': async () => {
       if (await open('Tasks')) await (await ready('tasks')).makeFromIssues();
