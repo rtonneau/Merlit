@@ -926,6 +926,66 @@ export interface Status {
 }
 
 /**
+ * Where a command is.
+ */
+export type RunState = "idle" | "running" | "done" | "failed";
+
+/**
+ * One error of the check.
+ */
+export interface CheckError {
+    message: string;
+    /**
+     * The paper folder it concerns; null when it is not about one paper.
+     */
+    paper: string | null;
+    kind: string;
+}
+
+/**
+ * One generated file of the rebuild; `error` is the reason it was not built.
+ */
+export interface BuiltFile {
+    file: string;
+    error: string | null;
+}
+
+/**
+ * What a command found or did.
+ */
+export type CommandResult = { kind: "check"; papers: number; errors: CheckError[]; warnings: string[] } | { kind: "rebuild"; files: BuiltFile[] } | { kind: "vectors"; embedded: number; total: number } | { kind: "templates"; lines: string[] };
+
+/**
+ * A command's state, when it ended and its result.
+ */
+export interface CommandStatus {
+    state: RunState;
+    /**
+     * What a running command is at.
+     */
+    progress: string | null;
+    /**
+     * When it ended, local time (`YYYY-MM-DDTHH:MM:SS`).
+     */
+    ended: string | null;
+    /**
+     * Why it failed.
+     */
+    error: string | null;
+    result: CommandResult | null;
+}
+
+/**
+ * `GET /api/maintenance`.
+ */
+export interface MaintenanceState {
+    check: CommandStatus;
+    rebuild: CommandStatus;
+    vectors: CommandStatus;
+    templates: CommandStatus;
+}
+
+/**
  * `GET /api/health`.
  */
 export interface Health {

@@ -241,6 +241,33 @@ runs `merlit tasks generate --issue issues/<id>.md` and adds the task to the Sel
   `POST /api/issues/<id>/task` (results as for `from-issues` below), `POST /api/issues/<id>/done` (409 unless decided).
 - `GET /api/pdf/<folder>` streams `<Data root>/papers/<folder>/not_to_use/<stem>.pdf`; 404 when the paper has none.
 
+## Maintenance commands
+
+The server runs four commands on the base, one at a time, in its own process (`src/maintenance.rs`): `check` (the base
+check, `merlit check`), `rebuild` (`INDEX.md`, `library.bib`, then `records.sql` and `records.sqlite`, as `merlit build`),
+`vectors` (the update of the Vector cache, `merlit embed`) and `templates` (the template files of the Data root, `merlit
+data update`). Nothing is committed.
+
+- `POST /api/maintenance/{command}` starts one and answers 202 at once with its status. 404 for another name; 409,
+  naming the command that runs, while one runs; 409 for a `rebuild`, `vectors` or `templates` while a Batch or an Ingest
+  run is live (a Batch started here, an Ingest run, or a lock of the Data root), with nothing written. The check runs
+  then. A Batch or an Ingest run is refused (409) while a `rebuild`, `vectors` or `templates` runs.
+- `GET /api/maintenance`: `check`, `rebuild`, `vectors` and `templates`, each `{state, progress, ended, error, result}`.
+  `state` is `idle`, `running` (with a `progress` text), `done` or `failed` (with `error`); `ended` is the local time it
+  ended; the state is kept in memory until the server stops. `result` is tagged by `kind`: `check` (`papers`, `errors`
+  with `message`, `paper` and `kind`, `warnings`; a check that finds errors is `done`), `rebuild` (`files`, one
+  `{file, error}` each, `error` the reason or null; `failed` when a file was not built), `vectors` (`embedded` texts out
+  of `total`; `progress` reads `N of M texts embedded`) or `templates` (`lines`, the files written).
+- The rebuild and the templates update hold the write lock (an edit waits for them). The vectors update writes the Vector
+  cache in the state folder, not the base, takes minutes and holds no lock.
+- Closed to agents: the POST is refused (403) and listed, and the GET is not open either.
+
+The Maintenance view (header tab, after Semantic) shows the four commands, each with what it does, a Run button, its
+progress and its last result with the time. It reads `GET /api/maintenance` on opening and every 1.5 s while one runs, so a
+command that was left running shows its progress on return. The check's errors are listed by paper, and a paper opens in
+the Library; the warnings follow. Vectors and templates ask first, in the page (minutes and a model download; edits to the
+template files are overwritten); Cancel sends no request. The agent's `view` command (`screen_view`) accepts `Maintenance`.
+
 ## Machine settings
 
 `env/<MACHINE>/settings.toml` (MACHINE = `COMPUTERNAME` upper-cased; one tracked file per desktop, ADR 0002)
@@ -402,6 +429,13 @@ DNS-rebinding name or a cross-site request.
   `--launcher` does for the batch.
 - `--launcher "<program> [args]"` (default `merlit tasks run`, run from the repository root,
   split on white space) replaces the command; the tests use a stub and never start a real batch.
+
+## Page frame: header or status bar
+
+A browser tab shows the header (tabs, counts, agent link, Settings). The App window (`merlit app`, known by
+`window.ipc`) has no header: a bar at the bottom shows the Data root, the open Issues (red when one is an error),
+the queued Tasks and the agent link, whose panel opens upwards; a click on a count opens its view. The agent's
+notices and the out-of-date message show at the top in both, only when there is one (`web/src/shell/`).
 
 ## Dashboard link (agents)
 

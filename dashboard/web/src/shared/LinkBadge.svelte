@@ -2,15 +2,16 @@
   import type { LinkState } from '../link/index.js';
   import { errorMessage } from './errors.js';
 
-  // The header's Dashboard link control: a badge when an agent has called recently, and a panel
+  // The Dashboard link control: a badge when an agent has called recently, and a panel
   // with Pause / Resume and the activity list. The button is always there, so that Pause can be
   // reached before any agent calls. `link` is the state of src/link.
   interface Props {
     link: LinkState;
     onpause: () => Promise<void>;
     onresume: () => Promise<void>;
+    up?: boolean; // the panel opens upwards (the status bar at the bottom)
   }
-  let { link, onpause, onresume }: Props = $props();
+  let { link, onpause, onresume, up = false }: Props = $props();
 
   let open = $state(false);
   let busy = $state(false);
@@ -73,7 +74,7 @@
     {label}
   </button>
   {#if open}
-    <div class="absolute right-0 top-full z-20 mt-2 w-96 max-w-[90vw] rounded-lg border border-slate-200 bg-white p-3 text-sm shadow-lg dark:border-slate-700 dark:bg-slate-900">
+    <div class="absolute right-0 z-20 w-96 {up ? 'bottom-full mb-2' : 'top-full mt-2'} max-w-[90vw] rounded-lg border border-slate-200 bg-white p-3 text-sm shadow-lg dark:border-slate-700 dark:bg-slate-900">
       <div class="flex items-start gap-3">
         <p class="flex-1 text-slate-700 dark:text-slate-200">{status}</p>
         <button

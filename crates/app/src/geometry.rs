@@ -21,12 +21,68 @@ pub struct Rect {
     pub h: u32,
 }
 
-/// What is saved of the window: its place when neither maximised nor minimised, and whether it
-/// was maximised when closed (it then comes back maximised, and restores to `rect`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// What is saved of the window: its place when neither maximised nor minimised, whether it
+/// was maximised when closed (it then comes back maximised, and restores to `rect`), and the
+/// zoom of the page (a file of an older version has none: 100 %).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Saved {
     pub rect: Rect,
     pub maximized: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<f64>,
+}
+
+/// The zoom levels of the View menu: the steps of a browser.
+const ZOOM_LEVELS: [f64; 13] = [0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
+
+/// A change of the zoom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Zoom {
+    In,
+    Out,
+    Reset,
+}
+
+/// The zoom after `by`: the next level above or below `current` (the first or the last one at the
+/// end of the list), or 100 %.
+pub fn zoomed(current: f64, by: Zoom) -> f64 {
+    const EPS: f64 = 1e-6;
+    match by {
+        Zoom::Reset => 1.0,
+        Zoom::In => ZOOM_LEVELS.iter().copied().find(|l| *l > current + EPS).unwrap_or(ZOOM_LEVELS[ZOOM_LEVELS.len() - 1]),
+        Zoom::Out => ZOOM_LEVELS.iter().rev().copied().find(|l| *l < current - EPS).unwrap_or(ZOOM_LEVELS[0]),
+    }
+}
+
+/// What the window was like in its normal state (not minimised, not full screen), to save at close.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Kept {
+    /// The place when neither maximised nor minimised nor full screen.
+    pub rect: Option<Rect>,
+    pub maximized: bool,
+}
+
+/// The window as the system shows it at one moment.
+#[derive(Clone, Copy, Debug)]
+pub struct Seen {
+    pub minimized: bool,
+    pub fullscreen: bool,
+    pub maximized: bool,
+    pub rect: Option<Rect>,
+}
+
+impl Kept {
+    /// Take what is seen into account. A minimised window sits at a far-off position, and a full
+    /// screen window fills the screen and may not say it is maximised: neither changes what is kept.
+    pub fn see(&mut self, seen: Seen) {
+        if seen.minimized || seen.fullscreen {
+            return;
+        }
+        self.maximized = seen.maximized;
+        if !seen.maximized {
+            self.rect = seen.rect.or(self.rect);
+        }
+    }
 }
 
 /// Where and how the window opens.
@@ -45,7 +101,9 @@ pub struct Screen {
 
 /// The saved place, or `None` when there is no file or it is damaged (the default place is used).
 pub fn load(path: &Path) -> Option<Saved> {
-    let saved: Saved = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    let mut saved: Saved = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    // a zoom outside the levels of the menu is a damaged one: 100 %
+    saved.zoom = saved.zoom.filter(|z| (ZOOM_LEVELS[0]..=ZOOM_LEVELS[ZOOM_LEVELS.len() - 1]).contains(z));
     (saved.rect.w > 0 && saved.rect.h > 0).then_some(saved)
 }
 
@@ -113,7 +171,7 @@ mod tests {
         Screen { rect: Rect { x, y, w, h }, scale }
     }
     fn saved(x: i32, y: i32, w: u32, h: u32) -> Saved {
-        Saved { rect: Rect { x, y, w, h }, maximized: false }
+        Saved { rect: Rect { x, y, w, h }, maximized: false, zoom: None }
     }
 
     // scenario: desktop-app/Window comes back where it was
@@ -193,5 +251,59 @@ mod tests {
         save(&file, &s);
         assert_eq!(load(&file), Some(s));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // scenario: desktop-app/Zoom is remembered
+    #[test]
+    fn a_file_without_a_zoom_loads_and_a_saved_zoom_comes_back() {
+        let dir = std::env::temp_dir().join(format!("merlit-zoom-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("window.json");
+        // the file of a version that did not know the zoom
+        std::fs::write(&file, r#"{"rect":{"x":1,"y":2,"w":800,"h":600},"maximized":true}"#).unwrap();
+        assert_eq!(load(&file), Some(Saved { maximized: true, ..saved(1, 2, 800, 600) }));
+        let s = Saved { zoom: Some(1.25), ..saved(1, 2, 800, 600) };
+        save(&file, &s);
+        assert_eq!(load(&file), Some(s));
+        // a damaged zoom is dropped, the place stays
+        std::fs::write(&file, r#"{"rect":{"x":1,"y":2,"w":800,"h":600},"maximized":false,"zoom":99.0}"#).unwrap();
+        assert_eq!(load(&file), Some(saved(1, 2, 800, 600)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn zoom_goes_level_by_level_and_stops_at_the_ends() {
+        assert_eq!(zoomed(1.0, Zoom::In), 1.1);
+        assert_eq!(zoomed(1.0, Zoom::Out), 0.9);
+        assert_eq!(zoomed(1.1, Zoom::Reset), 1.0);
+        assert_eq!(zoomed(3.0, Zoom::In), 3.0);
+        assert_eq!(zoomed(0.5, Zoom::Out), 0.5);
+        // a value between two levels goes to the next one
+        assert_eq!(zoomed(1.05, Zoom::In), 1.1);
+        assert_eq!(zoomed(1.05, Zoom::Out), 1.0);
+        let mut z = 1.0;
+        for _ in 0..30 {
+            z = zoomed(z, Zoom::In);
+        }
+        assert_eq!(z, 3.0);
+    }
+
+    // scenario: desktop-app/Window comes back where it was (closed in full screen)
+    #[test]
+    fn a_close_in_full_screen_keeps_the_place_it_had_before() {
+        let before = Rect { x: 100, y: 80, w: 1000, h: 700 };
+        let screen = Rect { x: 0, y: 0, w: 1920, h: 1080 };
+        let seen = |fullscreen, maximized, rect| Seen { minimized: false, fullscreen, maximized, rect: Some(rect) };
+        let mut kept = Kept { rect: None, maximized: false };
+        kept.see(seen(false, false, before));
+        kept.see(seen(true, false, screen));
+        assert_eq!(kept, Kept { rect: Some(before), maximized: false });
+        // from a maximised window: it stays maximised, and restores to the place before
+        kept.see(seen(false, true, screen));
+        kept.see(seen(true, false, screen));
+        assert_eq!(kept, Kept { rect: Some(before), maximized: true });
+        // minimised: nothing changes
+        kept.see(Seen { minimized: true, fullscreen: false, maximized: false, rect: Some(Rect { x: -32000, y: -32000, ..before }) });
+        assert_eq!(kept, Kept { rect: Some(before), maximized: true });
     }
 }

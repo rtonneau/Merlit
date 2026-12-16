@@ -282,7 +282,7 @@ impl Bridge {
                  filters)."
             ),
             obj(
-                vec![("view", string_enum("the view", &["Library", "Issues", "Tasks", "Tags", "Authors", "Semantic", "Settings"]))],
+                vec![("view", string_enum("the view", &["Library", "Issues", "Tasks", "Tags", "Authors", "Semantic", "Maintenance", "Settings"]))],
                 &["view"],
             ),
             |b, a| b.command("view", props(vec![("view", arg(a, "view").cloned().unwrap_or(V::Null))])),

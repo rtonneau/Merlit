@@ -127,6 +127,17 @@ merlit dashboard    # http://127.0.0.1:7878
 Both take `--data <path-to-data-root>` for another library and `--port <number>`.
 `./dashboard/install.ps1 -Run` builds and starts the browser version in one step. See [dashboard/README.md](dashboard/README.md).
 
+In the app window, File > Open library folder… switches to another library: choose the folder (an empty one
+becomes a library, as in `merlit setup`; one that holds other files is left unchanged and its `Merlit-data`
+subfolder is offered), and after the questions of a close (a running Batch or Ingest run, a Maintenance command
+that will stop, unsaved input) Merlit saves the folder in your User config and starts again on it, with the same
+`--port` and launchers. Cancelling at any step changes nothing. It is refused, with the reason, when the folder
+is given by `--data` or `MERLIT_DATA`, or when the window shows a `merlit dashboard` that another process serves.
+
+In the app window, Help has Documentation (this README), Report a bug and About Merlit. Report a bug opens a
+GitHub issue form in your browser with only the Merlit version and your operating system filled in. The report is
+public: write nothing private in it.
+
 ## Development
 
 [`AGENTS.md`](AGENTS.md) describes the layout, the conventions and the test commands:

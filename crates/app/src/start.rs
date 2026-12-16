@@ -1,6 +1,7 @@
 //! What happens before the window of `merlit app` opens: one window per user ([`instance`]), the
 //! library folder, and the server (this process's own, or a Dashboard that already serves the same
-//! Data root). Every reason not to open is an error text, which [`crate::run`] shows.
+//! Data root). Every reason not to open is an error text, which [`crate::run`] shows. After the
+//! window, when the user chose another library folder, Merlit starts again ([`reopen`]).
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
@@ -11,7 +12,7 @@ use std::time::Duration;
 use merlit_cli::{dataroot, setup};
 use merlit_dashboard::{canonicalize, Args, StartError};
 
-use crate::{instance, window};
+use crate::{instance, reopen, window};
 
 /// How long the program on a port may take to answer: a Dashboard that just started answers only
 /// once it has indexed its library.
@@ -50,7 +51,9 @@ pub fn run(data: Option<PathBuf>, args: &Args) -> Result<(), StartError> {
         }
         Err(e) => return Err(e),
     };
-    let shown = window::show(event_loop, args.port, &root, runtime.handle());
+    let env = std::env::var_os(dataroot::DATA_ENV).filter(|v| !v.is_empty());
+    let library = window::Library { own_server: server.is_some(), fixed: reopen::fixed_library(data.as_deref(), env.as_deref(), server.is_none()) };
+    let shown = window::show(event_loop, args.port, &root, runtime.handle(), library);
     // Free the port before the instance: the next start may be waiting for it. A joined server goes on.
     if let Some(server) = server {
         server.abort();
@@ -59,7 +62,11 @@ pub fn run(data: Option<PathBuf>, args: &Args) -> Result<(), StartError> {
     drop(instance);
     // The server dies with the window: do not wait for its blocking tasks.
     runtime.shutdown_background();
-    shown
+    // The new process needs the port and the instance: only now.
+    if shown? {
+        reopen::start_again(&exe).map_err(fail)?;
+    }
+    Ok(())
 }
 
 /// The Data root, as the Dashboard names it. With none set, the question of `merlit setup`; None

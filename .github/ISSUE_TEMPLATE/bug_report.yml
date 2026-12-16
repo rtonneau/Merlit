@@ -1,0 +1,37 @@
+name: Bug report
+description: Something in Merlit does not work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This report is public.** Do not paste anything private: no names, paths, library content, paper text or API keys.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: What you did, one step per line.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Merlit version
+      description: Filled in by Help, Report a bug.
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      description: Filled in by Help, Report a bug.

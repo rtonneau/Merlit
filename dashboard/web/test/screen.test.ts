@@ -206,6 +206,10 @@ function dashboard({ view = 'Library' }: { view?: ViewName } = {}): Dashboard {
         d.log.push(['openPaper', to]);
         s.open = to;
       },
+      focusSearch() {
+        s.open = null;
+        return Promise.resolve();
+      },
       refresh: (check, options) => reload('library', check, options),
     };
   }

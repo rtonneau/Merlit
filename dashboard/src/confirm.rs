@@ -492,6 +492,9 @@ fn prepare(st: &AppState, request: &Request, today: &str) -> Result<Prepared, Re
     let preview = match request {
         Request::Ingest { pdfs, budget } => {
             let budget = budget.unwrap_or(settings::DEFAULT_INGEST_BUDGET);
+            if let Some(busy) = st.maintenance.blocks("the Ingest run") {
+                return Err(no(busy));
+            }
             let entries = ingest::check_start(root, pdfs, &st.ingest, &st.batch).map_err(|e| no(crate::ingest_error(e)))?;
             d.num(budget.to_bits());
             let mut rows = vec![];
@@ -511,6 +514,9 @@ fn prepare(st: &AppState, request: &Request, today: &str) -> Result<Prepared, Re
         }
         Request::Batch { ocr_cap } => {
             let cap = ocr_cap.unwrap_or(0);
+            if let Some(busy) = st.maintenance.blocks("the Batch") {
+                return Err(no(busy));
+            }
             if tasks::slot_alive(&st.ingest) {
                 return Err(no(error(StatusCode::CONFLICT, crate::BATCH_INGEST_LIVE)));
             }

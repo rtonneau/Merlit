@@ -1,0 +1,293 @@
+{
+  "session_id": "2026-12-15__app-menu-bar",
+  "feature_name": "app-menu-bar",
+  "scratch_dir": ".scratch/tests/2026-12-15__app-menu-bar",
+  "created_at": "2026-12-15T20:55:21.230Z",
+  "template_version": 2,
+  "history": [
+    {
+      "at": "2026-12-15T20:55:21.230Z",
+      "event": "session_started",
+      "phase": "grill",
+      "files": [
+        "01-grill/resume.md"
+      ]
+    },
+    {
+      "at": "2026-12-15T21:02:20.658Z",
+      "event": "grill_written",
+      "phase": "plan-not-started",
+      "files": [
+        "01-grill/resume.md",
+        "01-grill/spec/desktop-app.md",
+        "01-grill/spec/dashboard.md"
+      ]
+    },
+    {
+      "at": "2026-12-15T21:02:20.885Z",
+      "event": "plan_started",
+      "phase": "plan",
+      "files": [
+        "02-plan/plan.md"
+      ]
+    },
+    {
+      "at": "2026-12-15T21:05:05.614Z",
+      "event": "branch_created",
+      "phase": "plan",
+      "detail": {
+        "branch": "feat/app-menu-bar",
+        "base": "main"
+      }
+    },
+    {
+      "at": "2026-12-15T21:05:05.683Z",
+      "event": "plan_written",
+      "phase": "ship",
+      "files": [
+        "02-plan/plan.md",
+        "02-plan/tickets/01-maintenance-server.md",
+        "02-plan/tickets/02-maintenance-view.md",
+        "02-plan/tickets/03-native-menu-bar.md",
+        "02-plan/tickets/04-shortcuts-zoom-full-screen.md",
+        "02-plan/tickets/05-status-bar.md",
+        "02-plan/tickets/06-help-and-bug-report.md",
+        "02-plan/tickets/07-open-library-folder.md"
+      ],
+      "detail": {
+        "tickets": 7
+      }
+    },
+    {
+      "at": "2026-12-15T21:05:09.411Z",
+      "event": "auto_started",
+      "phase": "ship",
+      "detail": {
+        "target": "finish",
+        "steps": "ship → finish",
+        "shipMode": "delegate"
+      }
+    },
+    {
+      "at": "2026-12-15T21:05:09.820Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/01-maintenance-server.md",
+        "03-implement/01-maintenance-server/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "01-maintenance-server"
+      }
+    },
+    {
+      "at": "2026-12-15T21:17:53.737Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/02-maintenance-view.md",
+        "03-implement/02-maintenance-view/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "02-maintenance-view"
+      }
+    },
+    {
+      "at": "2026-12-15T21:18:00.125Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/01-maintenance-server/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "01-maintenance-server",
+        "commit": "e2b2bac"
+      }
+    },
+    {
+      "at": "2026-12-15T21:23:25.074Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/02-maintenance-view/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "02-maintenance-view",
+        "commit": "781d0d2"
+      }
+    },
+    {
+      "at": "2026-12-15T21:23:26.136Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/03-native-menu-bar.md",
+        "03-implement/03-native-menu-bar/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "03-native-menu-bar"
+      }
+    },
+    {
+      "at": "2026-12-15T21:39:54.241Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/03-native-menu-bar/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "03-native-menu-bar",
+        "commit": "0ef8f28"
+      }
+    },
+    {
+      "at": "2026-12-15T21:39:55.038Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/04-shortcuts-zoom-full-screen.md",
+        "03-implement/04-shortcuts-zoom-full-screen/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "04-shortcuts-zoom-full-screen"
+      }
+    },
+    {
+      "at": "2026-12-15T21:53:56.596Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/04-shortcuts-zoom-full-screen/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "04-shortcuts-zoom-full-screen",
+        "commit": "8b6b777"
+      }
+    },
+    {
+      "at": "2026-12-15T21:53:57.442Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/05-status-bar.md",
+        "03-implement/05-status-bar/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "05-status-bar"
+      }
+    },
+    {
+      "at": "2026-12-15T22:01:18.421Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/05-status-bar/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "05-status-bar",
+        "commit": "233a90f"
+      }
+    },
+    {
+      "at": "2026-12-15T22:01:19.255Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/06-help-and-bug-report.md",
+        "03-implement/06-help-and-bug-report/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "06-help-and-bug-report"
+      }
+    },
+    {
+      "at": "2026-12-15T22:03:46.446Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/06-help-and-bug-report/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "06-help-and-bug-report",
+        "commit": "1db240d"
+      }
+    },
+    {
+      "at": "2026-12-15T22:03:47.483Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/07-open-library-folder.md",
+        "03-implement/07-open-library-folder/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "07-open-library-folder"
+      }
+    },
+    {
+      "at": "2026-12-15T22:25:38.808Z",
+      "event": "ticket_done",
+      "phase": "finish-pending",
+      "files": [
+        "03-implement/07-open-library-folder/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "07-open-library-folder",
+        "commit": "35014ac"
+      }
+    },
+    {
+      "at": "2026-12-15T22:25:53.854Z",
+      "event": "changelog_written",
+      "phase": "finish-pending",
+      "detail": {
+        "bump": "minor"
+      }
+    },
+    {
+      "at": "2026-12-15T22:26:02.544Z",
+      "event": "pr_opened",
+      "phase": "finish-pending",
+      "detail": {
+        "url": "https://github.com/rtonneau/Merlit/pull/6"
+      }
+    },
+    {
+      "at": "2026-12-15T22:26:02.582Z",
+      "event": "spec_merged",
+      "phase": "finish-pending",
+      "detail": {
+        "capabilities": [
+          "dashboard",
+          "desktop-app"
+        ]
+      }
+    },
+    {
+      "at": "2026-12-15T22:25:54.781Z",
+      "event": "session_finished",
+      "phase": "finished",
+      "files": [
+        "INDEX.md"
+      ]
+    }
+  ],
+  "start_commit": "f500addcfc13d25b2afda7036d88f01115086970",
+  "current_phase": "finished",
+  "git": {
+    "branch": "feat/app-menu-bar",
+    "base_branch": "main",
+    "branch_created_at": "2026-12-15T21:05:05.614Z",
+    "pr_url": "https://github.com/rtonneau/Merlit/pull/6"
+  },
+  "ship_mode": "delegate",
+  "changelog": {
+    "bump": "minor",
+    "floor": "minor",
+    "reason": null,
+    "bullets": 7,
+    "path": ".work/changelog/2026-12-15__app-menu-bar.md",
+    "written_at": "2026-12-15T22:25:53.831Z"
+  },
+  "finished_at": "2026-12-15T22:25:54.781Z"
+}

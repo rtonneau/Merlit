@@ -77,6 +77,7 @@
   const controls: ViewControls & { state(): Record<string, never> } = {
     ready: () => firstLoad ?? Promise.resolve(),
     state: () => ({}),
+    // eslint-disable-next-line @typescript-eslint/require-await -- a throw of check() must reject
     async refresh(check: Check) {
       check();
     },

@@ -60,18 +60,40 @@ pub fn cache_path(root: &Path) -> std::path::PathBuf {
 }
 
 /// `merlit embed [--full]`.
-pub fn embed(root: &Path, full: bool, _out: &mut dyn Write, err: &mut dyn Write) -> Result<(), String> {
+pub fn embed(root: &Path, full: bool, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), String> {
+    embed_with(root, full, out, err, None)
+}
+
+/// `embed`, calling `progress(embedded, total)` as the cache fills (the Dashboard's vectors update).
+pub fn embed_with(
+    root: &Path,
+    full: bool,
+    _out: &mut dyn Write,
+    err: &mut dyn Write,
+    progress: Option<&mut dyn FnMut(usize, usize)>,
+) -> Result<(), String> {
     // The first build of the whole base takes minutes on CPU (about 10 texts per second).
     let _ = writeln!(err, "updating the vector cache (a first build of the whole base takes several minutes)...");
-    refreshed(root, full, err).map(|_| ())
+    refreshed(root, full, err, progress).map(|_| ())
 }
 
 /// Open the cache, refresh (or rebuild) it, report on `err`; the embedder and the cache come back.
-fn refreshed(root: &Path, full: bool, err: &mut dyn Write) -> Result<(Cache, Box<dyn Embedder>), String> {
+fn refreshed(
+    root: &Path,
+    full: bool,
+    err: &mut dyn Write,
+    progress: Option<&mut dyn FnMut(usize, usize)>,
+) -> Result<(Cache, Box<dyn Embedder>), String> {
     let embedder = embedder()?;
     let mut cache = Cache::open(&cache_path(root)).map_err(|e| e.to_string())?;
     let src = DiskSource::new(root);
-    let stats = if full { cache.rebuild(&src, embedder.as_ref()) } else { cache.refresh(&src, embedder.as_ref()) }.map_err(|e| e.to_string())?;
+    let stats = match (full, progress) {
+        (true, None) => cache.rebuild(&src, embedder.as_ref()),
+        (true, Some(p)) => cache.rebuild_with(&src, embedder.as_ref(), p),
+        (false, None) => cache.refresh(&src, embedder.as_ref()),
+        (false, Some(p)) => cache.refresh_with(&src, embedder.as_ref(), p),
+    }
+    .map_err(|e| e.to_string())?;
     report(&stats, err);
     Ok((cache, embedder))
 }
@@ -130,7 +152,7 @@ pub fn search(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), String> {
-    let (cache, embedder) = refreshed(root, false, err)?;
+    let (cache, embedder) = refreshed(root, false, err, None)?;
     let vectors = cache.load(embedder.model_id(), embedder.revision()).map_err(|e| e.to_string())?;
     let reranker = if rerank { Some(reranker()?) } else { None };
     let reranker = reranker.as_deref().map(|r| r as &dyn Reranker);
@@ -150,7 +172,7 @@ pub fn search(
 
 /// `merlit related <Key> [--limit N] [--json]`.
 pub fn related(root: &Path, key: &str, limit: usize, json: bool, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), String> {
-    let (cache, embedder) = refreshed(root, false, err)?;
+    let (cache, embedder) = refreshed(root, false, err, None)?;
     let vectors = cache.load(embedder.model_id(), embedder.revision()).map_err(|e| e.to_string())?;
     let result = rank::related(&vectors, key, limit).map_err(|e| e.to_string())?;
     if json {
@@ -172,7 +194,7 @@ pub fn related(root: &Path, key: &str, limit: usize, json: bool, out: &mut dyn W
 pub fn eval(root: &Path, file: &Path, hybrid: bool, rerank: bool, json: bool, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), String> {
     let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let questions = merlit_semantic::eval::parse_questions(&text).map_err(|e| format!("{}: {e}", file.display()))?;
-    let (cache, embedder) = refreshed(root, false, err)?;
+    let (cache, embedder) = refreshed(root, false, err, None)?;
     let vectors = cache.load(embedder.model_id(), embedder.revision()).map_err(|e| e.to_string())?;
     let bm25 = hybrid.then(|| Bm25Index::build(&DiskSource::new(root)));
     let run = |reranker: Option<&dyn Reranker>| {

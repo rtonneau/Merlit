@@ -4,7 +4,7 @@
 // The views that are mounted register their controls here (`createViews`): `library`, `paper`
 // (the open paper), `ingest` (the Library's Add papers panel, refreshed with it; its `status`
 // reads the run's status only, after a confirmed Ingest run: change view "Ingest"), `issues`,
-// `tasks`, `tags`, `authors`, `semantic`, `settings`.
+// `tasks`, `tags`, `authors`, `semantic`, `maintenance`, `settings`.
 //
 // Commands (`args`) and their results; `screen` is the state below, without `selection`:
 //
@@ -34,8 +34,9 @@
 
 import type { Hit, Issue, IssueList, Library, Paper, SearchResult } from '../generated/api.js';
 import type { LinkChange } from '../link/index.js';
+import type { CommandName } from '../maintenance/maintenance.js';
 
-export const VIEWS = ['Library', 'Issues', 'Tasks', 'Tags', 'Authors', 'Semantic', 'Settings'] as const;
+export const VIEWS = ['Library', 'Issues', 'Tasks', 'Tags', 'Authors', 'Semantic', 'Maintenance', 'Settings'] as const;
 /** A view of the header's nav. */
 export type ViewName = (typeof VIEWS)[number];
 
@@ -90,6 +91,8 @@ export interface LibraryControls extends ViewControls {
   setFilters(filters: Partial<LibraryFilters>): void;
   search(text: string): Promise<Pick<SearchResult, 'total' | 'indexed_files' | 'hits'>>;
   openPaper(to: { folder: string; page: number; si: boolean; tab: string }): void;
+  /** Closes an open paper and puts the cursor in the search box (Edit > Find in library). */
+  focusSearch(): Promise<void>;
 }
 
 export interface PaperControls extends ViewControls {
@@ -110,17 +113,34 @@ export interface IngestControls extends Omit<ViewControls, 'ready'> {
   status?(): Promise<unknown>;
 }
 
+/** What the menu bar does in a view, as the view's own control would (src/menuCommands). */
+export interface TasksControls extends ViewControls {
+  makeFromIssues(): Promise<void>;
+}
+export interface AuthorsControls extends ViewControls {
+  fetchAll(): Promise<void>;
+}
+export interface MaintenanceControls extends ViewControls {
+  /** As the command's Run button: asks first for the Vector cache and the template files. */
+  run(command: CommandName): void;
+}
+export interface SettingsControls extends ViewControls {
+  /** The theme was saved elsewhere: the form follows, so that its Save does not put the old one back. */
+  themed(theme: string): void;
+}
+
 /** The controls by the name they register under. */
 export interface ViewRegistry {
   library: LibraryControls;
   paper: PaperControls;
   issues: IssuesControls;
   ingest: IngestControls;
-  tasks: ViewControls;
+  tasks: TasksControls;
   tags: ViewControls;
-  authors: ViewControls;
+  authors: AuthorsControls;
   semantic: ViewControls;
-  settings: ViewControls;
+  maintenance: MaintenanceControls;
+  settings: SettingsControls;
 }
 /** Most characters of highlighted text a screen read returns. */
 export const SELECTION_MAX = 4000;

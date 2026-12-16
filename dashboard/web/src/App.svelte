@@ -7,17 +7,23 @@
   import { Tags } from './tags/index.js';
   import { Authors } from './authors/index.js';
   import { Semantic } from './semantic/index.js';
+  import { Maintenance } from './maintenance/index.js';
   import { loadTagInfo } from './tagInfo.svelte.js';
   import { loadAuthorInfo } from './authorInfo.svelte.js';
-  import { applyTheme } from './theme.js';
+  import { applyTheme, watchTheme } from './theme.js';
   import { oneUse } from './oneUse.js';
-  import { answerClose } from './appWindow.js';
-  import { ConfirmDialog, LinkBadge, type FilterRequest, type LibraryFilter, type OpenRequest } from './shared/index.js';
+  import { errorText } from './shared/errors.js';
+  import { answerClose, forwardShortcuts, receiveCommands, sendState } from './appWindow.js';
+  import { Header, Notices, StatusBar, layoutOf } from './shell/index.js';
+  import { createMenuCommands, saveTheme } from './menuCommands.js';
+  import { ConfirmDialog, type FilterRequest, type LibraryFilter, type OpenRequest } from './shared/index.js';
   import type { ConfirmRequest } from './confirm/index.js';
   import { INITIAL, startLink, type Link, type LinkChange, type LinkState } from './link/index.js';
   import { createScreen, createViews, type Outdated, type ViewName } from './screen/index.js';
   import type { Health, IssueList, SettingsView, TaskListing } from './generated/api.js';
 
+  // The layout is decided once, before the first paint: the App window has a status bar, a browser tab the header.
+  const layout = layoutOf();
   let current = $state<ViewName>('Library');
   let root = $state('');
   let home = $state(0); // bumped by the Library button: closes an open paper, clears every filter
@@ -81,6 +87,44 @@
 
   // The App window (`merlit app`) asks before it closes; nothing in a browser.
   $effect(() => answerClose(() => screen.unsaved() ?? confirmDialog?.unsaved() ?? null));
+
+  // The App window's menu: its commands, and what it shows of the page (the theme in force, the link).
+  let theme = $state('system');
+  $effect(() => watchTheme((t) => (theme = t)));
+  $effect(() => { sendState({ theme, paused: linkState.paused }); });
+
+  // The question of a command that would lose input: { reason, answer }. A newer one declines the older.
+  let leaving = $state<{ reason: string; answer(go: boolean): void } | null>(null);
+  const menu = createMenuCommands({
+    views,
+    view: () => current,
+    go,
+    show,
+    flush: tick,
+    unsaved: () => screen.unsaved(),
+    unsavedAll: () => screen.unsaved() ?? confirmDialog?.unsaved() ?? null,
+    ask: (reason) =>
+      new Promise<boolean>((resolve) => {
+        leaving?.answer(false);
+        leaving = { reason, answer: (go) => { leaving = null; resolve(go); } };
+      }),
+    reload: () => { location.reload(); },
+    async setTheme(t) {
+      await saveTheme(t);
+      applyTheme(t);
+      views.get('settings')?.themed(t);
+    },
+    toggleLink: () => (linkState.paused ? (link as Link).resume() : (link as Link).pause()),
+  });
+  // The shortcuts the App window does not see (Windows): the page sends them on, once each.
+  $effect(() => forwardShortcuts());
+  let menuFailure = $state(''); // why the last menu command failed
+  $effect(() =>
+    receiveCommands((id) => {
+      menuFailure = '';
+      menu(id).catch((e: unknown) => { menuFailure = errorText(e); });
+    }),
+  );
 
   // The agent changed the base: say what, and load again what is on screen of it.
   async function agentChanged(writes: LinkChange[], missed: boolean) {
@@ -194,91 +238,20 @@
     switchTo('Library');
   }
 
-  const tab = 'inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors';
 </script>
 
-<div class="min-h-screen">
-  <header class="sticky top-0 z-10 border-b border-slate-200 bg-white/85 backdrop-blur dark:border-slate-800 dark:bg-slate-950/85">
-    <div class="mx-auto flex max-w-[110rem] items-center gap-6 px-6 py-3">
-      <div class="flex items-center gap-2">
-        <img src="/merlit-icon.svg" alt="" class="size-8" />
-        <strong class="font-serif text-lg tracking-wide text-indigo-600 dark:text-amber-300">Merlit</strong>
-      </div>
-      <nav class="flex flex-1 items-center gap-1">
-        <button
-          class="{tab} {current === 'Library' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'}"
-          onclick={() => { go('Library'); }}>Library</button>
-        <button
-          class="{tab} {current === 'Issues' ? 'ring-2 ring-offset-1 dark:ring-offset-slate-950' : ''} {issues == null
-            ? 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
-            : issues.errors > 0
-              ? 'bg-rose-600 text-white hover:bg-rose-500 ring-rose-600'
-              : 'bg-emerald-600 text-white hover:bg-emerald-500 ring-emerald-600'}"
-          title={issues == null ? '' : issues.errors > 0 ? `${String(issues.errors)} open error issue(s)` : 'no open error issue'}
-          onclick={() => { go('Issues'); }}>Issues ({issues?.open ?? '?'})</button>
-        <button
-          class="{tab} {current === 'Tasks' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'}"
-          title="tasks waiting to run (queued)"
-          onclick={() => { go('Tasks'); }}>
-          Tasks
-          <span
-            class="rounded-full px-1.5 text-xs {queued
-              ? 'bg-amber-400 text-amber-950'
-              : current === 'Tasks'
-                ? 'bg-white/20 dark:bg-slate-900/20'
-                : 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300'}">{queued ?? '?'}</span>
-        </button>
-        <button
-          class="{tab} {current === 'Tags' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'}"
-          title="the tag list: describe, add, rename, remove"
-          onclick={() => { go('Tags'); }}>Tags</button>
-        <button
-          class="{tab} {current === 'Authors' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'}"
-          title="the authors of the base, with their papers"
-          onclick={() => { go('Authors'); }}>Authors</button>
-        <button
-          class="{tab} {current === 'Semantic' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'}"
-          title="search the base by meaning, and find related papers"
-          onclick={() => { go('Semantic'); }}>Semantic</button>
-        <button
-          class="{tab} text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-          title="scan, upload and ingest PDFs (Library panel)"
-          onclick={() => { go('Add papers'); }}>Add papers</button>
-      </nav>
-      <LinkBadge link={linkState} onpause={() => (link as Link).pause()} onresume={() => (link as Link).resume()} />
-      <small class="hidden truncate font-mono lg:block" title={root}>{root}</small>
-      <button
-        class="grid size-9 place-items-center rounded-lg {current === 'Settings'
-          ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
-          : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'}"
-        title="Settings"
-        aria-label="Settings"
-        onclick={() => { go('Settings'); }}>
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="size-5">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M10.343 3.94c.09-.542.56-.94 1.11-.94h1.093c.55 0 1.02.398 1.11.94l.149.894c.07.424.384.764.78.93.398.164.855.142 1.205-.108l.737-.527a1.125 1.125 0 0 1 1.45.12l.773.774c.39.389.44 1.002.12 1.45l-.527.737c-.25.35-.272.806-.107 1.204.165.397.505.71.93.78l.893.15c.543.09.94.559.94 1.109v1.094c0 .55-.397 1.02-.94 1.11l-.894.149c-.424.07-.764.383-.929.78-.165.398-.143.854.107 1.204l.527.738c.32.447.269 1.06-.12 1.45l-.774.773a1.125 1.125 0 0 1-1.449.12l-.738-.527c-.35-.25-.806-.272-1.203-.107-.398.165-.71.505-.781.929l-.149.894c-.09.542-.56.94-1.11.94h-1.094c-.55 0-1.019-.398-1.11-.94l-.148-.894c-.071-.424-.384-.764-.781-.93-.398-.164-.854-.142-1.204.108l-.738.527c-.447.32-1.06.269-1.45-.12l-.773-.774a1.125 1.125 0 0 1-.12-1.45l.527-.737c.25-.35.272-.806.108-1.204-.165-.397-.506-.71-.93-.78l-.894-.15c-.542-.09-.94-.56-.94-1.109v-1.094c0-.55.398-1.02.94-1.11l.894-.149c.424-.07.765-.383.93-.78.165-.398.143-.854-.108-1.204l-.526-.738a1.125 1.125 0 0 1 .12-1.45l.773-.773a1.125 1.125 0 0 1 1.45-.12l.737.527c.35.25.807.272 1.204.107.397-.165.71-.505.78-.929l.15-.894Z" />
-          <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" />
-        </svg>
-      </button>
+<div class="flex min-h-screen flex-col">
+  {#if layout === 'header'}
+    <Header {current} {root} {issues} {queued} link={linkState} {go} onpause={() => (link as Link).pause()} onresume={() => (link as Link).resume()}>
+      {@render notices()}
+    </Header>
+  {:else if menuFailure || notes.length || outdated}
+    <div class="sticky top-0 z-10 border-b border-slate-200 bg-white/95 pt-3 backdrop-blur dark:border-slate-800 dark:bg-slate-950/95">
+      {@render notices()}
     </div>
-    {#if notes.length || outdated}
-      <div role="status" class="mx-auto flex max-w-[110rem] items-start gap-3 px-6 pb-3 text-sm">
-        <div class="min-w-0 flex-1">
-          {#each notes as note (note.id)}
-            <p class="break-words text-violet-700 dark:text-violet-300">Agent: {note.text}</p>
-          {/each}
-          {#if outdated}
-            <p class="font-medium break-words text-amber-700 dark:text-amber-400">
-              The {outdated.view} view is out of date: {outdated.reason}.
-              <button class="cursor-pointer underline" onclick={reloadOutdated}>Reload</button>
-            </p>
-          {/if}
-        </div>
-        <button class="text-slate-500 hover:text-slate-800 dark:hover:text-slate-200" aria-label="Dismiss the agent notice" onclick={dismissNotes}>✕</button>
-      </div>
-    {/if}
-  </header>
+  {/if}
 
-  <main class="mx-auto max-w-[110rem] px-6 py-6">
+  <main class="mx-auto w-full max-w-[110rem] flex-1 px-6 py-6">
     <h1 class="mb-4">{current}</h1>
     {#if current === 'Library'}
       <Library {home} {add} {addClick} {filterRequest} {openRequest} {views} />
@@ -292,10 +265,31 @@
       <Authors onfilter={showLibraryFiltered} onopen={showLibraryPaper} {views} />
     {:else if current === 'Semantic'}
       <Semantic onopen={showLibraryPaper} {views} />
+    {:else if current === 'Maintenance'}
+      <Maintenance onopen={showLibraryPaper} {views} />
     {:else}
       <Settings {views} />
     {/if}
   </main>
+
+  {#if layout === 'bar'}
+    <StatusBar {current} {root} {issues} {queued} link={linkState} {go} onpause={() => (link as Link).pause()} onresume={() => (link as Link).resume()} />
+  {/if}
+
+  {#if leaving}
+    <!-- showModal: the keyboard stays in the question, and Escape cancels it -->
+    <dialog
+      class="card m-auto max-w-md p-5 backdrop:bg-black/40"
+      aria-label="Unsaved input"
+      {@attach (box: HTMLDialogElement) => { box.showModal(); }}
+      oncancel={() => { leaving?.answer(false); }}>
+      <p class="font-medium">What you typed will be lost: {leaving.reason}.</p>
+      <div class="mt-3 flex gap-2">
+        <button class="btn" onclick={() => { leaving?.answer(false); }}>Cancel</button>
+        <button class="btn btn-primary" onclick={() => { leaving?.answer(true); }}>Discard it</button>
+      </div>
+    </dialog>
+  {/if}
 
   {#if confirmRequest}
     {#key confirmRequest.id}
@@ -310,3 +304,7 @@
     {/key}
   {/if}
 </div>
+
+{#snippet notices()}
+  <Notices {menuFailure} {notes} {outdated} ondismissmenu={() => (menuFailure = '')} ondismissnotes={dismissNotes} onreload={reloadOutdated} />
+{/snippet}

@@ -1,23 +1,29 @@
 //! The window of `merlit app`: a `tao` window with a `wry` webview on the Dashboard server.
 
 use std::cell::RefCell;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc;
 
-use crate::close;
-use crate::geometry::{self, Placement, Rect, Saved, Screen};
+use crate::close::{self, Purpose};
+use crate::help;
+use crate::reopen::{self, Next};
+use crate::geometry::{self, Kept, Placement, Rect, Saved, Screen, Seen, Zoom};
 use crate::links::{self, Decision};
+use crate::menu::{self, Handler, PageState};
 use crate::start::fail;
 
 use merlit_cli::dataroot::state_path;
-use merlit_dashboard::StartError;
+use merlit_cli::setup;
+use merlit_dashboard::{canonicalize, StartError};
 use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use tao::event::{Event, WindowEvent};
-use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder};
+use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy};
 use tao::platform::run_return::EventLoopExtRunReturn;
-use tao::window::{Icon, WindowBuilder};
+use tao::window::{Fullscreen, Icon, WindowBuilder};
 use wry::{NewWindowResponse, WebContext, WebViewBuilder};
+#[cfg(windows)]
+use wry::WebViewBuilderExtWindows;
 
 /// The `ICON` resource of `merlit.exe` (crates/merlit/build.rs).
 #[cfg(windows)]
@@ -41,17 +47,62 @@ fn window_icon() -> Option<Icon> {
 pub enum Message {
     /// A later `merlit app`: bring the window to the front.
     Forward,
-    /// The check of a close has ended: the question to ask first, or None to close.
+    /// The check of a close, or of a restart on another library, has ended: the question to ask
+    /// first, or None to go on.
     Checked(Option<String>),
-    /// The user answered that question: true to close.
+    /// The user answered that question: true to go on.
     Answered(bool),
-    /// Cmd+Q or Quit of the macOS menu: it takes the way of the close button.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    /// Open library folder: the user chose this folder (`true`: the subfolder that was offered).
+    Chosen(PathBuf, bool),
+    /// Open library folder: a step ended with no folder to use; true to ask for the folder again.
+    Again(bool),
+    /// Open library folder: the folder (as the next start names it) was made and set, or why it was not.
+    Applied(Result<PathBuf, String>),
+    /// Exit or Quit of the menu: it takes the way of the close button.
     Quit,
+    /// A menu item was chosen: its id.
+    Command(String),
+    /// The page says what the menu shows.
+    State(PageState),
+}
+
+/// What the window knows about the library it shows, for Open library folder and for a close.
+pub struct Library {
+    /// The server is this process's own: it ends with the window, and so do its Maintenance commands.
+    pub own_server: bool,
+    /// Why the library folder cannot be changed from the window ([`reopen::fixed_library`]).
+    pub fixed: Option<String>,
+}
+
+/// Where the page's answer to the close in progress goes.
+type Asked = Rc<RefCell<Option<mpsc::Sender<Option<String>>>>>;
+
+/// Ask the page what is unsaved and, on a thread, the server what runs: [`Message::Checked`] has the question.
+fn check(webview: &wry::WebView, asked: &Asked, proxy: &EventLoopProxy<Message>, port: u16, purpose: Purpose, own_server: bool) {
+    let (to, page) = mpsc::channel();
+    *asked.borrow_mut() = Some(to);
+    // an error is no answer
+    let _ = webview.evaluate_script(close::ASK_PAGE);
+    let proxy = proxy.clone();
+    std::thread::spawn(move || proxy.send_event(Message::Checked(close::question(port, &page, close::PATIENCE, purpose, own_server))));
+}
+
+/// Keep the place and the zoom of the window for the next start.
+fn save_place(file: &Path, kept: &Kept, zoom: f64) {
+    if let Some(rect) = kept.rect {
+        geometry::save(file, &Saved { rect, maximized: kept.maximized, zoom: Some(zoom) });
+    }
 }
 
 pub fn event_loop() -> EventLoop<Message> {
-    EventLoopBuilder::with_user_event().build()
+    let mut builder = EventLoopBuilder::with_user_event();
+    // the shortcuts the window itself gets: WebView2 has the other keys (menu.rs)
+    #[cfg(windows)]
+    {
+        use tao::platform::windows::EventLoopBuilderExtWindows;
+        builder.with_msg_hook(menu::msg_hook);
+    }
+    builder.build()
 }
 
 /// The screens, the primary one first, as physical rectangles of the virtual desktop.
@@ -67,15 +118,19 @@ fn screens<T>(event_loop: &EventLoop<T>) -> Vec<Screen> {
         .collect()
 }
 
-/// Show the Dashboard on `port`, which serves the Data root `root`, until the user closes the window.
-/// The question of a close waits for its answer on `runtime`.
-pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime: &tokio::runtime::Handle) -> Result<(), StartError> {
+/// Show the Dashboard on `port`, which serves the Data root `root`, until the user closes the window,
+/// or has chosen another library folder (true: the caller starts Merlit again). The questions of a
+/// close and the dialogs of Open library folder wait for their answers on `runtime`.
+pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime: &tokio::runtime::Handle, library: Library) -> Result<bool, StartError> {
     let own = format!("127.0.0.1:{port}");
     let url = format!("http://{own}");
     // The webview keeps its data (cookies, cache) in the state folder, not beside the executable.
     let web_data = state_path(root, "webview");
     let geometry_file = state_path(root, "window.json");
-    let placement = geometry::place(geometry::load(&geometry_file), &screens(&event_loop));
+    let saved = geometry::load(&geometry_file);
+    let placement = geometry::place(saved, &screens(&event_loop));
+    // the zoom of the last run: the View menu changes it, the close saves it
+    let mut zoom = saved.and_then(|s| s.zoom).unwrap_or(1.0);
     let mut builder = WindowBuilder::new().with_title("Merlit").with_window_icon(window_icon());
     builder = match placement {
         Some(Placement { rect, maximized }) => builder
@@ -88,11 +143,14 @@ pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime:
     let window = builder.build(&event_loop).map_err(|e| fail(format!("cannot open the window: {e}")))?;
     let mut context = WebContext::new(Some(web_data));
     let (nav_own, win_own) = (own.clone(), own.clone());
-    // Where the page's answer to the close in progress goes.
-    let asked: Rc<RefCell<Option<mpsc::Sender<Option<String>>>>> = Rc::default();
+    let asked = Asked::default();
     let answers = asked.clone();
-    let webview = WebViewBuilder::new_with_web_context(&mut context)
+    let proxy = event_loop.create_proxy();
+    let state_to = proxy.clone();
+    let builder = WebViewBuilder::new_with_web_context(&mut context)
         .with_url(&url)
+        // the page gets the shortcut table (menu.rs): no second copy of it in the page
+        .with_initialization_script(menu::shortcuts_script())
         // A link to another site, and a new window (`target="_blank"`), open in the browser: the
         // window shows the Dashboard only. Not `with_drag_drop_handler`: it would stop the HTML
         // drop of Add papers.
@@ -110,41 +168,98 @@ pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime:
             NewWindowResponse::Deny
         })
         .with_ipc_handler(move |message| {
-            let Some(unsaved) = close::page_answer(&message.uri().to_string(), &own, message.body()) else { return };
-            if let Some(to) = answers.borrow().as_ref() {
-                let _ = to.send(unsaved);
+            let from = message.uri().to_string();
+            if let Some(unsaved) = close::page_answer(&from, &own, message.body()) {
+                if let Some(to) = answers.borrow().as_ref() {
+                    let _ = to.send(unsaved);
+                }
+            } else if let Some(state) = menu::page_state(&from, &own, message.body()) {
+                let _ = state_to.send_event(Message::State(state));
+            } else if let Some(id) = menu::page_command(&from, &own, message.body()) {
+                // a shortcut the page saw: it runs as the menu item does
+                let _ = state_to.send_event(Message::Command(id.into()));
             }
-        })
+        });
+    // F5, Ctrl+F, Ctrl+plus and the other keys of the browser would also run its own command
+    #[cfg(windows)]
+    let builder = builder.with_browser_accelerator_keys(false);
+    let webview = builder
         .build(&window)
         .map_err(|e| fail(format!("the system webview cannot start: {e}; run `merlit dashboard` and open {url} in a browser")))?;
-    // The place to save: the last one while the window was neither maximised nor minimised (a
-    // minimised window sits at a far-off position), and whether it was maximised.
-    let mut normal = placement.map(|p| p.rect);
-    let mut maximized = placement.is_some_and(|p| p.maximized);
+    if (zoom - 1.0).abs() > f64::EPSILON {
+        let _ = webview.zoom(zoom);
+    }
+    // The place to save: the last one while the window was neither maximised, minimised nor full
+    // screen, and whether it was maximised.
+    let mut kept = Kept { rect: placement.map(|p| p.rect), maximized: placement.is_some_and(|p| p.maximized) };
     // Moved and Resized only mark the place as changed. It is read once the loop has handled the
     // whole batch: on Windows a maximising window sends Moved (to the maximised rectangle) before
     // Resized sets its maximised flag, so reading at Moved would save the maximised rectangle.
     let mut changed = false;
-    // From the close button until the window closes or the user cancels: another click changes nothing.
-    let mut closing = false;
-    let proxy = event_loop.create_proxy();
+    // From the close button, or the choice of Open library folder, until the window closes, Merlit
+    // restarts or the user cancels: another command or click changes nothing, and no second flow starts.
+    let mut busy = false;
+    // The folder chosen by Open library folder, from its check until it is made and set.
+    let mut reopen: Option<setup::Chosen> = None;
+    // The new library is set: the caller starts Merlit again.
+    let mut restart = false;
     // Kept until the loop ends: a dropped menu is gone from the menu bar.
-    #[cfg(target_os = "macos")]
-    let _menu = menu::install(proxy.clone()).map_err(|e| fail(format!("cannot make the menu: {e}")))?;
+    let mut bar = menu::install(proxy.clone(), &window).map_err(|e| fail(format!("cannot make the menu: {e}")))?;
     event_loop.run_return(|event, _, flow| {
         *flow = ControlFlow::Wait;
         match event {
             Event::WindowEvent { event: WindowEvent::Moved(_) | WindowEvent::Resized(_), .. } => changed = true,
             Event::MainEventsCleared if changed => {
                 changed = false;
-                if !window.is_minimized() {
-                    maximized = window.is_maximized();
-                    if !maximized && window.fullscreen().is_none() {
-                        if let Ok(pos) = window.outer_position() {
-                            let size = window.inner_size();
-                            normal = Some(Rect { x: pos.x, y: pos.y, w: size.width, h: size.height });
-                        }
+                let rect = window.outer_position().ok().map(|pos| {
+                    let size = window.inner_size();
+                    Rect { x: pos.x, y: pos.y, w: size.width, h: size.height }
+                });
+                kept.see(Seen { minimized: window.is_minimized(), fullscreen: window.fullscreen().is_some(), maximized: window.is_maximized(), rect });
+            }
+            Event::UserEvent(Message::State(state)) => bar.show(state),
+            // A command while a close is asked is dropped.
+            Event::UserEvent(Message::Command(id)) if !busy => {
+                // an item that took its own mark (Theme): put it back as the page says, whatever the command does
+                bar.sync();
+                match menu::command(&id).map(|c| c.handler) {
+                    // an error is no answer; the id is one of the table's
+                    Some(Handler::Page) => {
+                        let _ = webview.evaluate_script(&format!("window.merlitCommand?.({id:?})"));
                     }
+                    Some(Handler::Window) => match id.as_str() {
+                        menu::EXIT => {
+                            let _ = proxy.send_event(Message::Quit);
+                        }
+                        menu::SHOW_LIBRARY => menu::open_folder(root),
+                        menu::OPEN_LIBRARY => {
+                            busy = true;
+                            match &library.fixed {
+                                Some(why) => reopen::tell(&window, runtime, &proxy, why, false),
+                                None => reopen::pick_folder(&window, runtime, &proxy, root),
+                            }
+                        }
+                        menu::ZOOM_IN | menu::ZOOM_OUT | menu::ZOOM_RESET => {
+                            zoom = geometry::zoomed(
+                                zoom,
+                                match id.as_str() {
+                                    menu::ZOOM_IN => Zoom::In,
+                                    menu::ZOOM_OUT => Zoom::Out,
+                                    _ => Zoom::Reset,
+                                },
+                            );
+                            let _ = webview.zoom(zoom);
+                        }
+                        menu::DOCUMENTATION => links::open_in_browser(&help::documentation_url()),
+                        menu::REPORT_BUG => links::open_in_browser(&help::bug_report_url(merlit_cli::VERSION, &help::system())),
+                        // Not a blocking dialog, as for a close.
+                        menu::ABOUT => {
+                            runtime.spawn(help::about(&window));
+                        }
+                        menu::FULL_SCREEN => window.set_fullscreen(window.fullscreen().is_none().then_some(Fullscreen::Borderless(None))),
+                        _ => {}
+                    },
+                    None => {}
                 }
             }
             Event::UserEvent(Message::Forward) => {
@@ -153,32 +268,63 @@ pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime:
                 #[cfg(windows)]
                 focus_question(&window);
             }
-            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } | Event::UserEvent(Message::Quit) if !closing => {
-                closing = true;
-                let (to, page) = mpsc::channel();
-                *asked.borrow_mut() = Some(to);
-                // an error is no answer
-                let _ = webview.evaluate_script(close::ASK_PAGE);
-                let proxy = proxy.clone();
-                std::thread::spawn(move || proxy.send_event(Message::Checked(close::question(port, &page, close::PATIENCE))));
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } | Event::UserEvent(Message::Quit) if !busy => {
+                busy = true;
+                check(&webview, &asked, &proxy, port, Purpose::Close, library.own_server);
             }
+            // Open library folder: the folder window, the check of the folder (nothing is made or
+            // written), the question of the close if there is one, then the folder is made and set
+            // and this window ends; a cancel anywhere leaves everything as it was.
+            Event::UserEvent(Message::Again(true)) => reopen::pick_folder(&window, runtime, &proxy, root),
+            Event::UserEvent(Message::Again(false)) => busy = false,
+            Event::UserEvent(Message::Chosen(path, subfolder)) => match reopen::next(&path, subfolder, root) {
+                Next::Same => busy = false,
+                Next::Use(chosen) => {
+                    reopen = Some(chosen);
+                    check(&webview, &asked, &proxy, port, Purpose::Reopen, library.own_server);
+                }
+                Next::Offer(sub) => reopen::offer_subfolder(&window, runtime, &proxy, &path, sub),
+                Next::Refused(why) => reopen::tell(&window, runtime, &proxy, &why, true),
+            },
             Event::UserEvent(Message::Checked(Some(question))) => {
                 // Not a blocking dialog: the event loop goes on, so a later start still brings the window forward.
-                let answer = close::ask(&window, &question);
+                let purpose = if reopen.is_some() { Purpose::Reopen } else { Purpose::Close };
+                let answer = close::ask(&window, &question, purpose);
                 let proxy = proxy.clone();
                 runtime.spawn(async move { proxy.send_event(Message::Answered(answer.await)) });
             }
-            Event::UserEvent(Message::Answered(false)) => closing = false,
-            Event::UserEvent(Message::Checked(None) | Message::Answered(true)) => {
-                if let Some(rect) = normal {
-                    geometry::save(&geometry_file, &Saved { rect, maximized });
+            Event::UserEvent(Message::Answered(false)) => {
+                busy = false;
+                reopen = None;
+            }
+            Event::UserEvent(Message::Checked(None) | Message::Answered(true)) => match reopen.take() {
+                // Making the folder may take a moment: not on the event loop.
+                Some(chosen) => {
+                    let proxy = proxy.clone();
+                    runtime.spawn_blocking(move || {
+                        let path = chosen.path().to_path_buf();
+                        let applied = chosen.apply(&mut std::io::sink()).map(|()| canonicalize(&path).unwrap_or(path));
+                        proxy.send_event(Message::Applied(applied))
+                    });
                 }
+                None => {
+                    save_place(&geometry_file, &kept, zoom);
+                    *flow = ControlFlow::Exit;
+                }
+            },
+            Event::UserEvent(Message::Applied(Ok(next))) => {
+                save_place(&geometry_file, &kept, zoom);
+                // the state folder is per library: the window comes back as it is now, zoom included
+                save_place(&state_path(&next, "window.json"), &kept, zoom);
+                restart = true;
                 *flow = ControlFlow::Exit;
             }
+            // Nothing was set: the window stays as it was.
+            Event::UserEvent(Message::Applied(Err(why))) => reopen::tell(&window, runtime, &proxy, &why, false),
             _ => {}
         }
     });
-    Ok(())
+    Ok(restart)
 }
 
 /// The question of a close is over the window, which takes no input meanwhile: give it the keyboard.
@@ -188,49 +334,4 @@ fn focus_question(window: &tao::window::Window) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetLastActivePopup, SetForegroundWindow};
     // SAFETY: plain calls on this thread's own window; without a question it is the window itself.
     unsafe { SetForegroundWindow(GetLastActivePopup(window.hwnd() as _)) };
-}
-
-/// The standard macOS menu. A WKWebView has no Cmd+C, V, X, A or Z without one, and Cmd+Q does
-/// nothing. Quit is not the system's: it asks the loop to close, as the close button does, so the
-/// question about running work and unsaved input is not skipped.
-#[cfg(target_os = "macos")]
-mod menu {
-    use std::sync::Mutex;
-
-    use muda::accelerator::{Accelerator, Code, Modifiers};
-    use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
-    use tao::event_loop::EventLoopProxy;
-
-    use super::Message;
-
-    pub fn install(proxy: EventLoopProxy<Message>) -> muda::Result<Menu> {
-        let quit = MenuItem::new("Quit Merlit", true, Some(Accelerator::new(Modifiers::META, Code::KeyQ)));
-        let quit_id = quit.id().clone();
-        let app = Submenu::with_items("Merlit", true, &[&quit])?;
-        let edit = Submenu::with_items(
-            "Edit",
-            true,
-            &[
-                &PredefinedMenuItem::undo(None),
-                &PredefinedMenuItem::redo(None),
-                &PredefinedMenuItem::separator(),
-                &PredefinedMenuItem::cut(None),
-                &PredefinedMenuItem::copy(None),
-                &PredefinedMenuItem::paste(None),
-                &PredefinedMenuItem::select_all(None),
-            ],
-        )?;
-        let menu = Menu::with_items(&[&app, &edit])?;
-        // the handler must be Sync, whatever the proxy is
-        let proxy = Mutex::new(proxy);
-        MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
-            if event.id == quit_id {
-                if let Ok(proxy) = proxy.lock() {
-                    let _ = proxy.send_event(Message::Quit);
-                }
-            }
-        }));
-        menu.init_for_nsapp();
-        Ok(menu)
-    }
 }
