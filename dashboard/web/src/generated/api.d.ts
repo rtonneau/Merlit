@@ -659,6 +659,10 @@ export interface Settings {
      * `CROSSREF_MAILTO` overrides it (read by the shared Crossref client, `merlit crossref`).
      */
     crossref_mailto?: string;
+    /**
+     * The fixed side-bar entries switched off in Settings: "all", "recent", "uncollected"; absent: all shown.
+     */
+    side_bar_hidden?: string[];
 }
 
 /**

@@ -8,7 +8,7 @@ use std::path::Path;
 
 pub use merlit_cli::settings::{
     load, machine_name, save, Settings, DEFAULT_INGEST_BUDGET, DEFAULT_PDFCRAFT, ENV_DIR, FILE_NAME, PDFCRAFT,
-    SYSTEM, THEMES,
+    SIDE_BAR_ENTRIES, SYSTEM, THEMES,
 };
 // Only the tests build a `Viewer` or ask where the file is.
 #[cfg(test)]
@@ -48,6 +48,11 @@ pub fn validate(s: &Settings) -> Vec<(&'static str, String)> {
     if let Some(theme) = s.theme() {
         if !THEMES.contains(&theme) {
             out.push(("theme", format!("{theme} is not one of system, light, dark")));
+        }
+    }
+    for entry in &s.side_bar_hidden {
+        if !SIDE_BAR_ENTRIES.contains(&entry.as_str()) {
+            out.push(("side_bar_hidden", format!("{entry} is not a side bar entry: all, recent or uncollected")));
         }
     }
     if let Some(mailto) = s.crossref_mailto() {
@@ -174,11 +179,13 @@ mod tests {
             viewers: vec![Viewer { name: " Acrobat ".into(), exe: r"C:\A\acro.exe".into() }],
             last_viewer: Some("Acrobat".into()),
             crossref_mailto: Some(" me+lit@example.org ".into()),
+            side_bar_hidden: vec!["uncollected".into()],
         };
         save(&root, "PC", &s).unwrap();
         let back = load(&root, "PC").unwrap();
         assert_eq!(back.pdfcraft_exe, None);
         assert_eq!(back.digiplot_exe, None);
+        assert_eq!(back.side_bar_hidden, vec!["uncollected".to_string()]);
         assert_eq!(back.default_ocr_cap, Some(5));
         assert_eq!(back.ingest_budget_usd, Some(2.5));
         assert_eq!(back.ingest_budget(), 2.5);
@@ -234,6 +241,18 @@ mod tests {
         assert_eq!(validate(&s)[0].0, "theme");
         s.theme = Some("  ".into());
         assert!(validate(&s).is_empty());
+    }
+
+    // scenario: dashboard/Fixed entries can be hidden
+    #[test]
+    fn side_bar_hides_only_the_fixed_entries_it_names() {
+        let mut s = Settings::default();
+        assert!(validate(&s).is_empty());
+        assert!(!toml::to_string(&s).unwrap().contains("side_bar_hidden"));
+        s.side_bar_hidden = SIDE_BAR_ENTRIES.iter().map(|e| e.to_string()).collect();
+        assert!(validate(&s).is_empty());
+        s.side_bar_hidden = vec!["recent".into(), "Recent".into()];
+        assert_eq!(validate(&s)[0].0, "side_bar_hidden");
     }
 
     // scenario: dashboard/Bad setting is refused

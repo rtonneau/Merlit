@@ -3,12 +3,15 @@
   import { errorText } from '../shared/errors.js';
   import type { SettingsView, Viewer } from '../generated/api.js';
   import type { Check, SettingsControls, Views } from '../screen/index.js';
+  import { FIXED } from '../collections/collections.js';
   // This desktop's machine settings, env/<MACHINE>/settings.toml (ADR 0002).
   // views: the registry of the agent's screen commands (src/screen; desktop only).
+  // onsettings: the side bar's hidden entries as the server last saved or read them.
   interface Props {
     views?: Views | null;
+    onsettings?: (hidden: string[]) => void;
   }
-  let { views = null }: Props = $props();
+  let { views = null, onsettings }: Props = $props();
 
   /** What `PUT /api/settings` answers: the view, or an error body (`{error}`, with the view's problems on a refusal). */
   type SaveAnswer = Partial<SettingsView>;
@@ -60,6 +63,7 @@
     ingest_budget_usd: number | null;
     theme: string;
     viewers: Viewer[];
+    side_bar_hidden: string[];
   }
 
   // A rejection reason as text: its message, else the reason itself.
@@ -67,7 +71,7 @@
 
   let view = $state<SettingsView | null>(null); // { machine, file, settings, problems, default_pdfcraft }
   let filled = ''; // the form as last filled from the server, to tell what is typed and not saved
-  let form = $state<Form>({ pdfcraft_exe: '', digiplot_exe: '', default_ocr_cap: 0, ingest_budget_usd: 3, theme: 'system', viewers: [] });
+  let form = $state<Form>({ pdfcraft_exe: '', digiplot_exe: '', default_ocr_cap: 0, ingest_budget_usd: 3, theme: 'system', viewers: [], side_bar_hidden: [] });
   let failure = $state('');
   let saving = $state(false);
   let saveError = $state('');
@@ -83,8 +87,10 @@
       ingest_budget_usd: v.settings.ingest_budget_usd ?? 3,
       theme: v.settings.theme ?? 'system',
       viewers: (v.settings.viewers ?? []).map((x) => ({ ...x })),
+      side_bar_hidden: [...(v.settings.side_bar_hidden ?? [])].sort(),
     };
     filled = JSON.stringify(form);
+    onsettings?.([...form.side_bar_hidden]);
   }
 
   let firstLoad: Promise<unknown> | undefined;
@@ -226,6 +232,7 @@
           ingest_budget_usd: Number(form.ingest_budget_usd) || 3,
           theme: form.theme,
           viewers: form.viewers,
+          side_bar_hidden: form.side_bar_hidden,
         }),
       });
       const d = (await r.json()) as SaveAnswer;
@@ -390,6 +397,26 @@
         </select>
         {#if view.problems.theme}<p class="err">{view.problems.theme}</p>{/if}
         <small>System follows the operating system's light or dark mode.</small>
+      </div>
+      <div class="flex flex-col gap-1.5">
+        <span class="font-medium text-slate-800 dark:text-slate-100">Side bar</span>
+        <small>Which entries the side bar shows above the collections.</small>
+        {#each FIXED as f (f.entry)}
+          <label class="flex items-center gap-2">
+            <input
+              type="checkbox"
+              role="switch"
+              checked={!form.side_bar_hidden.includes(f.entry)}
+              onchange={(e) => {
+                const shown = e.currentTarget.checked;
+                form.side_bar_hidden = shown
+                  ? form.side_bar_hidden.filter((x) => x !== f.entry)
+                  : [...form.side_bar_hidden, f.entry].sort(); // one order, so that off and on again is no change
+              }} />
+            {f.name}
+          </label>
+        {/each}
+        {#if view.problems.side_bar_hidden}<p class="err">{view.problems.side_bar_hidden}</p>{/if}
       </div>
       <div class="flex items-center gap-3">
         <button class="btn btn-primary" disabled={saving} onclick={save}>{saving ? 'Saving...' : 'Save'}</button>

@@ -42,6 +42,9 @@ pub struct Settings {
     /// `CROSSREF_MAILTO` overrides it (read by the shared Crossref client, `merlit crossref`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crossref_mailto: Option<String>,
+    /// The fixed side-bar entries switched off in Settings: "all", "recent", "uncollected"; absent: all shown.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub side_bar_hidden: Vec<String>,
 }
 
 /// A PDF viewer the user added: shown under `name`, started as `exe <pdf>`.
@@ -58,6 +61,9 @@ pub const SYSTEM: &str = "system";
 
 /// The accepted values of `theme`.
 pub const THEMES: [&str; 3] = ["system", "light", "dark"];
+
+/// The names of the side bar's fixed entries, as `side_bar_hidden` holds them.
+pub const SIDE_BAR_ENTRIES: [&str; 3] = ["all", "recent", "uncollected"];
 
 impl Settings {
     /// A set string field, trimmed; None when missing or blank.
@@ -151,6 +157,7 @@ pub fn save(root: &Path, machine: &str, s: &Settings) -> Result<(), String> {
             .collect(),
         last_viewer: Settings::text(&s.last_viewer).map(String::from),
         crossref_mailto: Settings::text(&s.crossref_mailto).map(String::from),
+        side_bar_hidden: s.side_bar_hidden.clone(),
     };
     let p = path(root, machine);
     let dir = p.parent().expect("settings path has a parent");
@@ -189,6 +196,7 @@ mod tests {
             viewers: vec![Viewer { name: " Acrobat ".into(), exe: r"C:\A\acro.exe".into() }],
             last_viewer: Some("Acrobat".into()),
             crossref_mailto: Some(" me+lit@example.org ".into()),
+            side_bar_hidden: vec!["recent".into()],
         };
         save(&root, "PC", &s).unwrap();
         let back = load(&root, "PC").unwrap();
@@ -202,6 +210,7 @@ mod tests {
         assert_eq!(back.viewers, vec![Viewer { name: "Acrobat".into(), exe: r"C:\A\acro.exe".into() }]);
         assert_eq!(back.last_viewer(), Some("Acrobat"));
         assert_eq!(back.crossref_mailto.as_deref(), Some("me+lit@example.org"));
+        assert_eq!(back.side_bar_hidden, vec!["recent".to_string()]);
         assert!(root.join("env/PC/settings.toml").is_file());
         let _ = std::fs::remove_dir_all(&root);
     }

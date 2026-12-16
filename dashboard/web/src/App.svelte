@@ -40,6 +40,7 @@
   let collectionsFailure = $state('');
   let entry = $state.raw<Entry>(ALL_PAPERS);
   let collectionsAsked = 0;
+  let hidden = $state.raw<string[]>([]); // the fixed entries of the side bar that Settings hides
   let filterRequest = $state<FilterRequest | null>(null); // { tag } or { author }, plus a counter n: the Library shows that filter only
   let openRequest = $state<OpenRequest | null>(null); // { folder } plus a counter n: the Library opens that paper
   let filterCount = 0;
@@ -209,7 +210,10 @@
   // Sync the dark class with the saved theme setting (Settings applies it itself on save).
   $effect(() => {
     json<SettingsView>('/api/settings')
-      .then((d) => { applyTheme(d.settings.theme); })
+      .then((d) => {
+        applyTheme(d.settings.theme);
+        hidden = d.settings.side_bar_hidden ?? [];
+      })
       .catch(() => {});
   });
 
@@ -277,7 +281,7 @@
   </NavBar>
 
   <div class="flex flex-1">
-    <SideBar list={collections} failure={collectionsFailure} open={current === 'Library' ? entry : null} top={navHeight} onopen={(to: Entry) => void openEntry(menuApp, to)} onchange={loadCollections} />
+    <SideBar list={collections} failure={collectionsFailure} open={current === 'Library' ? entry : null} {hidden} top={navHeight} onopen={(to: Entry) => void openEntry(menuApp, to)} onchange={loadCollections} />
 
     <main class="mx-auto w-full min-w-0 max-w-[110rem] flex-1 px-6 py-6">
       <h1 class="mb-4">{current}</h1>
@@ -296,7 +300,7 @@
       {:else if current === 'Maintenance'}
         <Maintenance onopen={showLibraryPaper} {views} />
       {:else}
-        <Settings {views} />
+        <Settings {views} onsettings={(h: string[]) => (hidden = h)} />
       {/if}
     </main>
   </div>

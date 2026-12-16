@@ -210,7 +210,8 @@ and the tree of Collections, each with its number of papers. A click opens the L
 no paper open and no filter set, and marks it; it asks first when that would lose input. With no column sorted, the
 papers are in the entry's own order, so Recently added opens newest first. The logo, the Library tab, Add papers and a
 click on a tag or an author go back to all papers; Find in library and a paper opened from another view keep the open
-entry. The button at the top of the side bar collapses and shows it (remembered in the browser).
+entry. The button at the top of the side bar collapses and shows it (remembered in the browser). Settings has a switch for
+each of the three fixed entries (`side_bar_hidden`); one switched off leaves the side bar at Save.
 
 The side bar edits the Collections too. The **+** beside Collections names a new one at the top level; the **⋯** of a
 row opens its actions: Rename, New collection inside (a hand-picked one only), Move up, Move down, Move into (the places
@@ -326,14 +327,15 @@ template files are overwritten); Cancel sends no request. The agent's `view` com
 `env/<MACHINE>/settings.toml` (MACHINE = `COMPUTERNAME` upper-cased; one tracked file per desktop, ADR 0002)
 holds `pdfcraft_exe`, `default_ocr_cap`, `ingest_budget_usd` (USD per PDF for an Ingest run's agent, default 3, 0 < x ≤ 100), the optional `theme` (`system` | `light` | `dark`; absent means
 `system`), `viewers` (extra "Open with" entries, `[[viewers]]` tables with `name` and `exe`), `last_viewer` and
-`crossref_mailto` (the Crossref Contact e-mail, below). It is read on every request, so an edit applies without
+`crossref_mailto` (the Crossref Contact e-mail, below), and `side_bar_hidden` (the fixed side-bar entries switched off: `all`,
+`recent`, `uncollected`; absent means all shown). It is read on every request, so an edit applies without
 a restart. The Settings view (gear icon) edits it; nothing is committed.
 
 - `GET /api/settings` (`machine`, `file`, `settings`, `problems` per field, `default_pdfcraft`).
 - `PUT /api/settings` with `{"pdfcraft_exe": "...", "default_ocr_cap": N, "theme": "..."}`: a PdfCraft path that is not a file, or a `theme` other than `system`, `light` or
   `dark`, or a viewer with no name, a built-in name (`pdfcraft`, `system`), a duplicate name or an `exe` that is not a
-  file, is refused (422) and nothing is written. The PUT replaces the whole file, so a client must send `theme` and
-  `viewers` back (the Settings view does); a PUT without `last_viewer` or `crossref_mailto` keeps the stored one, and a
+  file, or a `side_bar_hidden` entry that is not `all`, `recent` or `uncollected`, is refused (422) and nothing is written.
+  The PUT replaces the whole file, so a client must send `theme`, `viewers` and `side_bar_hidden` back (the Settings view does); a PUT without `last_viewer` or `crossref_mailto` keeps the stored one, and a
   malformed `crossref_mailto` is refused (422).
 
 ### External services

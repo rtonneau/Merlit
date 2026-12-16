@@ -7,8 +7,8 @@
     rememberSideBar, sideBarShown, treeOf, type Entry, type Move, type Zone,
   } from './collections.js';
 
-  // The column at the left of every view: the fixed entries, then the tree of Collections, each with
-  // its number of papers. One button collapses and shows it. The Collections are edited here: a
+  // The column at the left of every view: the fixed entries not hidden in Settings, then the tree of
+  // Collections, each with its number of papers. One button collapses and shows it. The Collections are edited here: a
   // new one, a rename and a delete from the row's actions, a move by drag or by Move up, Move down
   // and Move into. The server decides what is allowed and gives the reason of a refusal.
   interface Props {
@@ -18,13 +18,15 @@
     failure: string;
     /** The entry the Library shows; null in another view. */
     open: Entry | null;
+    /** The fixed entries Settings hides (`side_bar_hidden`). */
+    hidden: string[];
     /** The height of the nav bar, under which the column stays when the page scrolls. */
     top: number;
     onopen: (entry: Entry) => void;
     /** An edit was saved or refused: read the Collections again. */
     onchange: () => Promise<void>;
   }
-  let { list, failure, open, top, onopen, onchange }: Props = $props();
+  let { list, failure, open, hidden, top, onopen, onchange }: Props = $props();
 
   let shown = $state(sideBarShown());
   let tree = $derived(treeOf(list?.collections ?? []));
@@ -150,7 +152,7 @@
     </button>
     {#if shown}
       <ul class="mt-1 list-none p-0">
-        {#each FIXED as f (f.entry)}
+        {#each FIXED.filter((f) => !hidden.includes(f.entry)) as f (f.entry)}
           <li>{@render row(f.name, list?.[f.entry].length, isFixed(open, f.entry), { entry: f.entry })}</li>
         {/each}
       </ul>
