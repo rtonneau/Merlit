@@ -104,10 +104,12 @@ on each of its records, then rebuilds `records.sql` and `records.sqlite`. Nothin
   `{"id", "panel"?}`: `{message}`, 422 with the command's reason, 404 for an unknown paper. All three are closed to agents;
   Mark verified is the user's click and has no Confirm request (a human compared the Overlay with the page).
 
-The filters combine: tag, author (the card's "Surname I." form) and year dropdowns, plus the text box. In the
+The filters combine: tag, author (the card's "Surname I." form) and year dropdowns, plus the text box. They, the
+sorting and the full-text search cover the open entry of the side bar only (see Collections); the count beside them
+names it. In the
 table, a tag badge is a button: a click shows the Library filtered by that tag. The paper view header lists the
 authors, each name a button, and its tag badges are buttons too. Clicking a tag or an author there (or in the table)
-closes the paper, clears the other filters and the text, and sets that one filter. `GET /api/papers` carries each
+closes the paper, goes back to all papers, clears the other filters and the text, and sets that one filter. `GET /api/papers` carries each
 paper's `authors`.
 
 ## Citations inside the base
@@ -134,11 +136,11 @@ paper view shows the full name, affiliation and ORCID.
 **Edit** on a row opens a side panel (Escape closes it) with Name, Full name, ORCID, Affiliation and E-mail, the
 entry's papers, and Fetch, Save and Delete (Delete only for an unused entry). Save writes `authors.toml` (AGENTS.md,
 Authors) and runs `merlit build db` (in-process: `merlit_cli::build::db`); a changed ORCID or affiliation
-gets the source `manual`. A new Name renames the author: the `authors:` line of every card using it is rewritten, then
-`merlit build index`, `bib` and `db` run (in-process). Renaming
+gets the source `manual`. A new Name renames the author: the `authors:` line of every card using it and the saved filters of the Smart
+collections using it (`collections.toml`) are rewritten, then `merlit build index`, `bib` and `db` run (in-process). Renaming
 onto a name that exists already shows a merge preview first; the merge keeps the target's non-empty fields and fills
 its empty ones, and is refused when the two have different ORCIDs or e-mails. Every write puts all touched files back
-(cards, `authors.toml`, INDEX.md, library.bib, records.sql, records.sqlite) when the rebuild fails, and nothing is
+(cards, `authors.toml`, `collections.toml`, INDEX.md, library.bib, records.sql, records.sqlite) when the rebuild fails, and nothing is
 committed. A write is refused while an Ingest run is live.
 
 **Fetch** (in the panel) and **Fetch all** (above the table) run `merlit authors fetch --json` (in-process:
@@ -163,23 +165,24 @@ conflicts (one name, different ORCIDs) and the DOIs that failed; only **Accept**
 - `POST /api/authors/accept` body `{proposals: [{name, field, proposed, source}]}`: all or nothing, 400 with
   `problems` on a bad row.
 - Every write returns `{authors, author, changed}` (`changed` = the cards whose `authors:` line was rewritten); 422 for a
-  malformed `authors.toml`, 500 when the rebuild failed.
+  malformed `authors.toml` (in a rename or merge, also for an unusable `collections.toml`), 500 when the rebuild failed.
 
 ## Tags view
 
 The **Tags** button lists the tag list, `tags.toml` (ADR 0003), in file order: the tag (its badge), its description (edit it
 in the row; **Save** appears once it differs), the number of cards that use it (hover for their keys) and the actions.
 **Add a tag** takes a kebab-case name (the check's `TAG_NAME`, `crates/core/src/tags.rs`) and an optional description; the tag goes at the end of the
-list. **Rename** rewrites the tag in the list (same place) and on every card that uses it; it is refused onto an existing
+list. **Rename** rewrites the tag in the list (same place), on every card that uses it and in the saved filters of the Smart collections that use it; it is refused onto an existing
 tag (no merging). **Remove** first shows the cards it will change, then asks for confirmation; it strips the tag
-from those cards and from the list. It is refused (409, nothing written) when a card has no other tag, because `merlit check`
+from those cards and from the list, and leaves the saved filters as they are. It is refused (409, nothing written) when a card has no other tag, because `merlit check`
 requires every card to have one (the confirmation lists those cards and disables **Remove the tag**), and when it is the
 last tag of the list (`merlit check` rejects an empty list). Tag badges in the Library table and the paper header show the description as a tooltip.
 
 `tags.toml` is written by one deterministic writer: the header comment kept, `[tags]`, then one `name = "description"`
 line per tag in list order, descriptions escaped as TOML strings. A rename or a removal rewrites only the `tags:` line of
-each affected card (the inline list `[a, b]`, a trailing `# comment` and the line endings kept). Every write then runs
-`merlit build index` and `merlit build bib` (in-process); on any failure `tags.toml`, the cards, `INDEX.md` and `library.bib` are put back and the
+each affected card (the inline list `[a, b]`, a trailing `# comment` and the line endings kept); a rename also writes
+`collections.toml` when a saved filter uses the tag. Every write then runs
+`merlit build index` and `merlit build bib` (in-process); on any failure `tags.toml`, the cards, `collections.toml`, `INDEX.md` and `library.bib` are put back and the
 error is returned. Nothing is committed. A write is refused while an Ingest run is live. (`merlit build bib` reads no tag today,
 so that run changes nothing; it is kept so both generated files are always rebuilt.)
 
@@ -193,7 +196,83 @@ so that run changes nothing; it is kept so both generated files are always rebui
 - A successful write returns `tags` (as the GET) and `changed` (the cards whose `tags:` line was rewritten). 409 while an
   Ingest run is live, 500 when the rebuild failed (everything put back).
 - Add, edit and remove read `tags.toml` strictly: a file that does not parse, has no `[tags]` table, a non-kebab-case tag
-  name or a non-string description gets 422 and nothing is written (fix the file by hand). `GET` stays lenient.
+  name or a non-string description gets 422 and nothing is written (fix the file by hand). A rename gets 422 too when
+  `collections.toml` is unusable. `GET` stays lenient.
+
+## Collections
+
+A Collection is a named group of papers: hand-picked, which can contain others, or a Smart collection, the papers that
+match saved Library filters. They live in `collections.toml` of the Data root (ADR 0022). The core holds the file format and
+the rules (`crates/core/src/collections.rs`); `src/collections.rs` serves and saves them.
+
+The **side bar**, at the left of every view (`web/src/collections/`), lists All papers, Recently added, Not in a collection
+and the tree of Collections, each with its number of papers. A click opens the Library on the papers of that entry, with
+no paper open and no filter set, and marks it; it asks first when that would lose input. With no column sorted, the
+papers are in the entry's own order, so Recently added opens newest first. The logo, the Library tab, Add papers and a
+click on a tag or an author go back to all papers; Find in library and a paper opened from another view keep the open
+entry. The button at the top of the side bar collapses and shows it (remembered in the browser). Settings has a switch for
+each of the three fixed entries (`side_bar_hidden`); one switched off leaves the side bar at Save.
+
+The side bar edits the Collections too. The **+** beside Collections names a new one at the top level; the **⋯** of a
+row opens its actions: Rename, New collection inside (a hand-picked one only), Move up, Move down, Move into (the places
+it can go) and Delete. Deleting asks first and names how many Collections inside go too; no paper is deleted, and when the
+open Collection goes the Library shows all papers. A row can also be dragged: dropped on the top quarter of another row it
+goes before it, on the bottom quarter after it, between them inside it as its last. The server refuses a move into itself, into
+a Collection inside it or into a Smart collection, and the side bar shows its reason. A drop that changes nothing asks nothing.
+
+Papers are put in a hand-picked Collection from the Library (`web/src/collections/CollectionMenu.svelte`), four ways. A box
+at each row, and one in the header for all the shown rows, tick them; **Add to collection** then lists the hand-picked
+Collections (a Smart collection is not listed). A ticked row that a filter hides is not added, and the ticks are cleared when
+another entry opens. A row dragged onto a hand-picked Collection of the side bar adds it, or all the ticked rows when it is one
+of them; a Smart collection or a fixed entry does not take the drop. A right-click (or Shift+F10 on a focused row) opens
+the same list, for the ticked rows when the row is one of them, and in an open hand-picked Collection also **Remove from this
+collection**. In the paper view, **Collections** shows which hand-picked Collections hold the paper (checked) and a click
+adds or removes it there. Each way uses `POST /api/collections/<id>/papers/add` or `.../remove` (below): a paper is added once
+and stays in its other Collections, and a paper that the open Collection shows only through one inside it is not removed: the
+menu shows the server's reason, which names the Collection that holds it. The menus open on their first item, move with the
+arrow keys, Home and End, and Escape closes them.
+
+Smart collections are saved from the Library (`web/src/collections/SmartForm.svelte`). With a filter set (tag, author, year or the
+text box), **Save as smart collection** asks for a name and a place: the top level or a hand-picked Collection, the open one by
+default. Only the text filter of the box is saved, never a full-text query. Opening a Smart collection shows its saved filters as
+a line of text and leaves the Library's own controls empty: they and the full-text search only narrow its papers and save nothing.
+**Edit filters** loads the saved filters into the controls; the Library then shows what they match within the parent (the whole
+base at the top level), the full-text search is off, and **Save** replaces the saved filters, **Save as new** makes another Smart
+collection, **Cancel** drops the edit. Leaving with edited filters not saved asks first. The side bar marks a Smart collection
+(*smart*) and says *tag gone* when its tag is no longer in the tag list. The matching rule is `matchesControls`
+(`web/src/collections/collections.ts`), tested against `web/test/fixture-extra/smart-filter-cases.json`, which the core's
+`Filters::matches` passes too.
+
+The Collections are loaded again each time the Library loads its papers, and every 10 s with the counts of the nav
+bar; when they list other papers than the Library shows (a synced file), it loads its papers again. If the file cannot be
+read, the side bar shows the reason beside the last Collections it read, and All papers goes on working. An open
+Collection that is gone gives way to all papers.
+
+The rename of a tag and the rename or merge of an author rewrite the saved filters that use the name, with their other
+files: all of them, or none. The file is then written, and put back on a failure, as in an edit (below).
+
+An edit changes this file only and rebuilds nothing. It waits for the Dashboard's other writes (the write lock), but not for a
+live Ingest run or Batch. It is saved through a temporary file renamed over the old one, so a save that fails (500) leaves the
+file as it was. A file that cannot be read or is not valid gets 422 with the reasons, for every route below, and is never
+written over: fix it by hand (`merlit check` names the same reasons).
+
+- `GET /api/collections` returns `collections`, those with the same parent in the user's order: `id`, `name`, `parent` (an id, or null), `kind`
+  (`picked` or `smart`), `filters` (`tag`, `author`, `year`, `text`, each null when not set; null for a hand-picked one), `own` (the paper
+  folders added to it) and `papers` (the folders it shows, those of the Collections inside it included), and `tag_missing` (true when its filters use a tag that is
+  no longer in the tag list). Beside them, the folders of the fixed entries: `all`, `recent` (added in the last 30 days, newest
+  first) and `uncollected` (in no hand-picked Collection).
+- `POST /api/collections` with `{"name": "...", "parent": "<id>", "filters": {"tag": "..."}}` creates one, the last of its parent: 201. Without
+  `parent` it is at the top level; with `filters` it is a Smart collection.
+- `PUT /api/collections/<id>` with any of `name`, `move` (`{"parent": "<id>" or null, "position": N}`: the place among the others
+  there, from 0; the last without it) and `filters` (they replace the saved ones). All of it is saved, or nothing.
+- `DELETE /api/collections/<id>` deletes it with every Collection inside it. The papers stay.
+- `POST /api/collections/<id>/papers/add` and `.../papers/remove` with `{"papers": ["<folder>", ...]}`: all of them, or none. Adding
+  one that is there already changes nothing; a paper shown through a Collection inside is removed in that one, which the
+  refusal names.
+- Each edit answers `{id}`. 404 for an unknown Collection or paper, 422 with the reason for a refused edit.
+- An agent may read them, create a Collection (also a Smart one), rename one, and add or remove papers: these apply at
+  once. Closed to it (403 with the reason): `move` and `filters` of the `PUT`, and the `DELETE`, which
+  needs a Confirm request. A name, or a text of the filters, with a hidden character (a control or invisible one) is refused too.
 
 ## Add papers (Ingest runs)
 
@@ -262,7 +341,7 @@ data update`). Nothing is committed.
   cache in the state folder, not the base, takes minutes and holds no lock.
 - Closed to agents: the POST is refused (403) and listed, and the GET is not open either.
 
-The Maintenance view (header tab, after Semantic) shows the four commands, each with what it does, a Run button, its
+The Maintenance view (nav bar tab, after Semantic) shows the four commands, each with what it does, a Run button, its
 progress and its last result with the time. It reads `GET /api/maintenance` on opening and every 1.5 s while one runs, so a
 command that was left running shows its progress on return. The check's errors are listed by paper, and a paper opens in
 the Library; the warnings follow. Vectors and templates ask first, in the page (minutes and a model download; edits to the
@@ -273,14 +352,15 @@ template files are overwritten); Cancel sends no request. The agent's `view` com
 `env/<MACHINE>/settings.toml` (MACHINE = `COMPUTERNAME` upper-cased; one tracked file per desktop, ADR 0002)
 holds `pdfcraft_exe`, `default_ocr_cap`, `ingest_budget_usd` (USD per PDF for an Ingest run's agent, default 3, 0 < x ≤ 100), the optional `theme` (`system` | `light` | `dark`; absent means
 `system`), `viewers` (extra "Open with" entries, `[[viewers]]` tables with `name` and `exe`), `last_viewer` and
-`crossref_mailto` (the Crossref Contact e-mail, below). It is read on every request, so an edit applies without
+`crossref_mailto` (the Crossref Contact e-mail, below), and `side_bar_hidden` (the fixed side-bar entries switched off: `all`,
+`recent`, `uncollected`; absent means all shown). It is read on every request, so an edit applies without
 a restart. The Settings view (gear icon) edits it; nothing is committed.
 
 - `GET /api/settings` (`machine`, `file`, `settings`, `problems` per field, `default_pdfcraft`).
 - `PUT /api/settings` with `{"pdfcraft_exe": "...", "default_ocr_cap": N, "theme": "..."}`: a PdfCraft path that is not a file, or a `theme` other than `system`, `light` or
   `dark`, or a viewer with no name, a built-in name (`pdfcraft`, `system`), a duplicate name or an `exe` that is not a
-  file, is refused (422) and nothing is written. The PUT replaces the whole file, so a client must send `theme` and
-  `viewers` back (the Settings view does); a PUT without `last_viewer` or `crossref_mailto` keeps the stored one, and a
+  file, or a `side_bar_hidden` entry that is not `all`, `recent` or `uncollected`, is refused (422) and nothing is written.
+  The PUT replaces the whole file, so a client must send `theme`, `viewers` and `side_bar_hidden` back (the Settings view does); a PUT without `last_viewer` or `crossref_mailto` keeps the stored one, and a
   malformed `crossref_mailto` is refused (422).
 
 ### External services
@@ -338,6 +418,8 @@ new or removed file without a restart. The index is the Core crate's (`crates/co
 
 - `GET /api/search?q=<text>&limit=<n>` (default 50, at most 500): plain text,
   case-insensitive, white space ignored on both sides (the OCR spaces formulas out).
+  With `&collection=<id>` or `&entry=all|recent|uncollected` (a fixed entry), only the files of the papers it shows are
+  searched, so no note; `total` and `limit` then count those hits alone. 404 for an unknown Collection, 400 for both.
   Answers `{query, total, indexed_files, hits}`; a hit has `file`, `paper`, `kind`
   (`lite`, `si`, `card`, `note`), `page` (PDF page of the nearest preceding marker, null
   for cards and notes), `offset` and the original text `before`, `matched`, `after`.
@@ -430,19 +512,23 @@ DNS-rebinding name or a cross-site request.
 - `--launcher "<program> [args]"` (default `merlit tasks run`, run from the repository root,
   split on white space) replaces the command; the tests use a stub and never start a real batch.
 
-## Page frame: header or status bar
+## Page frame: nav bar and status bar
 
-A browser tab shows the header (tabs, counts, agent link, Settings). The App window (`merlit app`, known by
-`window.ipc`) has no header: a bar at the bottom shows the Data root, the open Issues (red when one is an error),
-the queued Tasks and the agent link, whose panel opens upwards; a click on a count opens its view. The agent's
-notices and the out-of-date message show at the top in both, only when there is one (`web/src/shell/`).
+Every page has the nav bar at the top: the Merlit logo (a button: the full Library, with no paper and no filter),
+the tabs (Library, Issues, Tasks, Tags, Authors, Semantic, Maintenance), Add papers and Settings; the open view's tab
+is marked. The logo and the tabs go through the menu commands (`web/src/menuCommands.ts`), so a view or paper with
+unsaved input asks first. A browser tab also shows in its nav bar the counts (open Issues, red when one is an error,
+and queued Tasks), the agent link and the Data root. The App window (`merlit app`, known by `window.ipc`) keeps those
+in a status bar at the bottom, and its nav bar does not repeat them; the agent link's panel opens upwards; a click on
+a count opens its view. The agent's notices and the out-of-date message show under the nav bar, only when there is
+one (`web/src/shell/`). Below the nav bar, every view has the side bar at its left (see Collections).
 
 ## Dashboard link (agents)
 
 The Dashboard link lets an agent see and move the user's open Dashboard tab, search and read the base, and change it
 through the server ([ADR 0008](../.work/adr/0008-mcp-control-of-dashboard.md)). The agent's side is a stdio MCP server,
-`merlit mcp` (`crates/cli/src/mcp/`, the `merlit` command; it replaced `tools/base/dashboard_mcp.py` with the
-same tools, texts and answers), which calls this server and marks every request with the header
+`merlit mcp` (`crates/cli/src/mcp/`, the `merlit` command; it replaced `tools/base/dashboard_mcp.py`, whose
+tools and answers it keeps), which calls this server and marks every request with the header
 `X-Merlit-Agent: 1`. It talks to `http://127.0.0.1:7878`; set `MERLIT_DASHBOARD_URL` for another port (only
 an `http` URL of `127.0.0.1` or `localhost` with a port is accepted). It is a separate process, so its tools are there
 when the server is not running, and then say how to start it (`merlit app` or `merlit dashboard`, with the Data root).
@@ -458,7 +544,7 @@ can call every route, and can read a tab id from `/api/link/status` and accept a
 
 ### In the tab
 
-The header always has the link button: **Agent link**, **Agent connected** (an agent called in the last 5 minutes) or
+The nav bar of a browser tab (the status bar of the App window) always has the link button: **Agent link**, **Agent connected** (an agent called in the last 5 minutes) or
 **Agent paused**. It opens a panel with **Pause** / **Resume** and the activity list: the latest 50 entries (screen
 commands and screen reads, writes, Confirm requests and refusals), each with its outcome and reason. Other reads are not
 listed. The pause state and the list are held in memory, so a server restart un-pauses and empties the list.
@@ -471,20 +557,25 @@ releases its channel and takes one again when it is focused or when one is free.
 
 | Group | Tools | What happens |
 | --- | --- | --- |
-| Link and screen state | `link_status`, `screen_read` (view, open paper and pages, filters, search, open issue, unsaved input, text highlighted in the paper view) | reads only |
-| Search and read | `search`, `list_papers`, `read_card`, `read_page`, `read_text`, `list_issues`, `read_issue`, `list_tasks`, `list_tags`, `list_authors`, `list_viewers`, `ingest_scan`, `ingest_status` | reads only; no tab needed |
+| Link and screen state | `link_status`, `screen_read` (view, open paper and pages, open entry of the side bar, filters, search, open issue, unsaved input, text highlighted in the paper view) | reads only |
+| Search and read | `search`, `list_papers`, `list_collections` (with their papers), `read_card`, `read_page`, `read_text`, `list_issues`, `read_issue`, `list_tasks`, `list_tags`, `list_authors`, `list_viewers`, `ingest_scan`, `ingest_status` | reads only; no tab needed |
 | Semantic search | `search_semantic`, `search_hybrid`, `find_related` | reads only; run in the MCP process itself, so they work without the Dashboard (ADR 0012) |
-| Screen | `screen_view`, `screen_filter`, `screen_search`, `screen_open_paper`, `screen_open_issue`, `screen_refresh` | moves the target tab at once |
-| Apply at once | `edit_card`, `edit_author`, `fetch_author_details` (asks OpenAlex and Crossref, writes nothing), `save_author_proposals`, `add_tag`, `describe_tag`, `make_issue_task`, `select_tasks`, `open_pdf` | runs without a click |
-| Confirm requests | `confirm_ingest`, `confirm_batch`, `confirm_ruling`, `confirm_mark_done`, `confirm_tag_rename`, `confirm_tag_remove`, `confirm_author_rename` | runs only after the user's click |
+| Screen | `screen_view`, `screen_filter`, `screen_search`, `screen_open_collection`, `screen_open_paper`, `screen_open_issue`, `screen_refresh` | moves the target tab at once |
+| Apply at once | `edit_card`, `edit_author`, `fetch_author_details` (asks OpenAlex and Crossref, writes nothing), `save_author_proposals`, `add_tag`, `describe_tag`, `create_collection`, `rename_collection`, `add_to_collection`, `remove_from_collection`, `make_issue_task`, `select_tasks`, `open_pdf` | runs without a click |
+| Confirm requests | `confirm_ingest`, `confirm_batch`, `confirm_ruling`, `confirm_mark_done`, `confirm_tag_rename`, `confirm_tag_remove`, `confirm_author_rename`, `confirm_collection_remove` | runs only after the user's click |
 | Outcome | `confirm_outcome` | reads a Confirm request's state and result |
 
-No tool reads or changes the settings or API keys, uploads or removes a PDF, deletes an Author entry, makes the tasks
-of all decided issues at once, pauses or resumes, or accepts or rejects a Confirm request. An agent's ingest scan
-never sends old uploads to the Recycle Bin.
+No tool reads or changes the settings or API keys, uploads or removes a PDF, deletes an Author entry, moves a
+Collection, changes the saved filters of a Smart one, makes the tasks of all decided issues at once, pauses or resumes,
+or accepts or rejects a Confirm request. An agent's ingest scan never sends old uploads to the Recycle Bin.
 
 A screen tool is refused with no tab and fails when the tab gives no answer within 20 s. A screen command that would
 discard unsaved input (the card edit form, the ruling box, the author panel, the Settings or Tags forms) is refused.
+
+`screen_filter` and `screen_search` act in the open entry of the side bar and only narrow it: they never change the saved
+filters of a Smart collection, and are refused while the user edits those. Their answer and `screen_read` name the entry
+(`entry`: `{entry: all|recent|uncollected, name}` or `{collection: <id>, name}`). `screen_view` Library opens All papers, which
+leaves it.
 
 **Apply at once.** These run the same server code as the Dashboard's own controls: the same checks and rebuilds,
 nothing committed. Each one is listed in the activity list. After a success the open tabs show a notice and load what
@@ -493,7 +584,8 @@ changed. A view that holds unsaved input is not loaded again: the notice says it
 **Confirm requests.** One waits or runs at a time, and asking needs a target tab. That tab shows a panel with what will
 run: for an Ingest run the PDFs and the budget; for a Batch every
 task the launcher would run (the Selection and the tasks already queued) and the OCR page cap; for a tag or
-author change the cards it changes; for a Ruling the issue and the agent's draft, which the user may edit; for Mark
+author change the cards it changes; for the deletion of a Collection that one and every one inside it, which all go
+(the papers stay); for a Ruling the issue and the agent's draft, which the user may edit; for Mark
 done the issue and its decision. Accepting runs the code of the Dashboard's own button, once. It takes a **mouse (or
 touch) click only**: Enter and Space do not accept and Escape does nothing, so a request cannot be accepted from the
 keyboard. The buttons take a click only 1.5 s after the panel appears or the window comes back. A request ends without
@@ -519,22 +611,22 @@ already running still returns its answer, and a Confirm action the user has alre
 
 Every route is behind the Host / Origin guard (see Task stack). For a request with the agent header the server denies
 by default. Open to it are the GET routes that change nothing (health, papers, their files and figures, PDFs, search, authors,
-tags, viewers, issues, tasks, ingest scan and status), the writes behind the apply-at-once tools, and
+tags, Collections, viewers, issues, tasks, ingest scan and status), the writes behind the apply-at-once tools, and
 the agent routes below. The rest answers 403 with the reason (a protected action names the Confirm request it needs; a
-rename through `PUT /api/tags/{name}`, or a rename or merge through `PUT /api/authors/{name}`, is refused too). While
-paused an agent gets 423, and the tab-only routes still answer it 403. Errors are `{"error": "<reason>"}` (a body the
-server cannot read may get plain text). `src/link.rs` and `src/confirm.rs` document the bodies.
+rename through `PUT /api/tags/{name}`, a rename or merge through `PUT /api/authors/{name}`, or a move or new filters
+through `PUT /api/collections/{id}`, is refused too). While paused an agent gets 423, and the tab-only routes still
+answer it 403. Errors are `{"error": "<reason>"}` (a body the server cannot read may get plain text). `src/link.rs` and `src/confirm.rs` document the bodies.
 
 Agent routes:
 
 - `GET /api/link/status`: `paused`, `agentConnected`, `agentRecentMs`, `tabs`, `freeChannels`, `target`, `activity`,
   `changes`, `changesDroppedAt` and `confirm` (the request that waits or runs, or null). The tab reads it too.
-- `POST /api/link/command` with `{"command": "view" | "filter" | "search" | "open_paper" | "open_issue" | "refresh",
-  "args": {...}}`: `{tab, result}`; 409 refused, 423 paused (for any caller), 502 the tab failed or closed, 504 no
+- `POST /api/link/command` with `{"command": "view" | "filter" | "search" | "open_collection" | "open_paper" | "open_issue" |
+  "refresh", "args": {...}}`: `{tab, result}`; 409 refused, 423 paused (for any caller), 502 the tab failed or closed, 504 no
   answer in time.
 - `GET /api/link/screen`: `{tab, screen}`, with the same errors.
 - `POST /api/link/confirm` with `{"action": "ingest" | "batch" | "ruling" | "done" | "tag_rename" |
-  "tag_remove" | "author_rename", ...}`: the request, `pending`, with its `preview`.
+  "tag_remove" | "author_rename" | "collection_remove", ...}`: the request, `pending`, with its `preview`.
 - `GET /api/link/confirm/{id}`: the request now; `state` is `pending`, `running`, `done` (with `result`), `failed`,
   `rejected`, `expired`, `stale` or `cancelled` (with `reason`).
 
@@ -606,7 +698,7 @@ and key order stay as they were. The views import these types (`import type { Pa
 generated one (`screen/screen.ts`, `link/link.ts`, `confirm/confirm.ts`), never a copy of the shape. The
 `preview` and `result` of a Confirm request are generated too: `confirm.rs` builds each preview from one struct
 per action (`dto::IngestPreview`, `BatchPreview`, `RulingPreview`, `DonePreview`,
-`TagRenamePreview`, `TagRemovePreview`, `AuthorRenamePreview`) through `dto::to_value`, which gives the same
+`TagRenamePreview`, `TagRemovePreview`, `AuthorRenamePreview`, `CollectionRemovePreview`) through `dto::to_value`, which gives the same
 sorted `Value` the old `json!` did (`dto::preview_bytes` tests it), and `Confirm['result']` is the union of the
 written / started answers. `ConfirmDialog.svelte` and `confirm/confirm.ts` only narrow those unions by action.
 Not generated, because the Rust side only passes them through as JSON: the Ingest scan and status (`merlit ingest

@@ -108,9 +108,12 @@ export interface Hit {
 export interface SearchResult {
     query: string;
     /**
-     * Number of matches in the whole index (may exceed `hits.len()`).
+     * Number of matches in the files searched (may exceed `hits.len()`).
      */
     total: number;
+    /**
+     * The files searched: the whole index, or those of the papers the search is limited to.
+     */
     indexed_files: number;
     hits: Hit[];
 }
@@ -199,6 +202,16 @@ export interface TagInfo {
     description: string;
     count: number;
     cards: CardRef[];
+}
+
+/**
+ * The saved filters of a Smart collection; None is a filter that is not set.
+ */
+export interface Filters {
+    tag: string | null;
+    author: string | null;
+    year: number | null;
+    text: string | null;
 }
 
 export interface PaperRef {
@@ -646,6 +659,10 @@ export interface Settings {
      * `CROSSREF_MAILTO` overrides it (read by the shared Crossref client, `merlit crossref`).
      */
     crossref_mailto?: string;
+    /**
+     * The fixed side-bar entries switched off in Settings: "all", "recent", "uncollected"; absent: all shown.
+     */
+    side_bar_hidden?: string[];
 }
 
 /**
@@ -766,6 +783,31 @@ export interface AuthorRenamePreview {
     name: string;
 }
 
+/**
+ * A Collection that a `collection_remove` request deletes.
+ */
+export interface CollectionGone {
+    name: string;
+    /**
+     * How many papers were added to it by hand; null for a Smart collection.
+     */
+    papers: number | null;
+    /**
+     * The name of the Collection it is in; null at the top level.
+     */
+    parent: string | null;
+}
+
+/**
+ * Preview of `collection_remove`.
+ */
+export interface CollectionRemovePreview {
+    /**
+     * The one asked for, then everything inside it, each one before what it contains.
+     */
+    collections: CollectionGone[];
+}
+
 export type Outcome = "ok" | "refused" | "failed";
 
 /**
@@ -846,7 +888,7 @@ export interface Confirm {
     /**
      * What the action answered, once done; null otherwise.
      */
-    result: IngestStarted | BatchStarted | IssueWritten | TagsWritten | AuthorsWritten | null;
+    result: IngestStarted | BatchStarted | IssueWritten | TagsWritten | AuthorsWritten | CollectionSaved | null;
     /**
      * Ms since 1970.
      */
@@ -859,7 +901,7 @@ export interface Confirm {
     /**
      * What the tab shows (confirm.rs).
      */
-    preview: IngestPreview | BatchPreview | RulingPreview | DonePreview | TagRenamePreview | TagRemovePreview | AuthorRenamePreview;
+    preview: IngestPreview | BatchPreview | RulingPreview | DonePreview | TagRenamePreview | TagRemovePreview | AuthorRenamePreview | CollectionRemovePreview;
 }
 
 /**
@@ -991,6 +1033,67 @@ export interface MaintenanceState {
 export interface Health {
     root: string;
     status: string;
+}
+
+/**
+ * What a Collection holds: papers added by hand, or saved filters.
+ */
+export type CollectionKind = "picked" | "smart";
+
+/**
+ * A Collection; papers are given by their folder.
+ */
+export interface CollectionView {
+    /**
+     * The saved filters of a Smart collection.
+     */
+    filters: Filters | null;
+    id: string;
+    kind: CollectionKind;
+    name: string;
+    /**
+     * The papers the user added to it, also one that left the base; none for a Smart collection.
+     */
+    own: string[];
+    /**
+     * The papers it shows: its own and those of the Collections inside it, or those that match.
+     */
+    papers: string[];
+    /**
+     * The id of the Collection it is in; null at the top level.
+     */
+    parent: string | null;
+    /**
+     * Its filters name a tag that is no longer in the tag list.
+     */
+    tag_missing: boolean;
+}
+
+/**
+ * `GET /api/collections`: the Collections, those with the same parent in the user's order, and the
+ * paper folders of the fixed entries of the Side bar.
+ */
+export interface CollectionList {
+    /**
+     * All papers.
+     */
+    all: string[];
+    collections: CollectionView[];
+    /**
+     * Recently added, newest first.
+     */
+    recent: string[];
+    /**
+     * Not in a collection.
+     */
+    uncollected: string[];
+}
+
+/**
+ * The answer to an edit of a Collection: the one it was about.
+ */
+export interface CollectionSaved {
+    id: string;
 }
 
 /**

@@ -26,6 +26,8 @@
 //! - [`citations`]: `base_papers` and `for_paper` (citations inside the base);
 //! - [`check`]: the base check (`check`: every rule of the base, as `Failure`s with a paper and a kind);
 //! - [`tags`]: `load` and `list` (`tags.toml` and the cards using each tag);
+//! - [`collections`]: `collections.toml` (`load`, `parse`, `dump`), the edits of the Collections, and the papers
+//!   each of them and each fixed entry of the Side bar shows;
 //! - [`authors`]: `list` and `load` (the Author entries and `authors.toml`), `validate` and `dump`;
 //! - [`index`] and [`bib`]: the generated `INDEX.md` and `library.bib` (`load_cards`, `index_text`,
 //!   `bib_text`);
@@ -40,6 +42,7 @@ pub mod bib;
 pub mod check;
 pub mod citation_ref;
 pub mod citations;
+pub mod collections;
 pub mod corrections;
 pub mod dedup;
 pub mod difflib;

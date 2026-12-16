@@ -5,6 +5,7 @@
 mod authors;
 mod cardmeta;
 mod citegraph;
+mod collections;
 mod confirm;
 mod dto;
 mod figures;
@@ -96,7 +97,7 @@ struct AppState {
     ingest_launcher: Arc<tasks::Launcher>,
     /// The Ingest run launcher this server started last.
     ingest: Arc<tasks::BatchSlot>,
-    /// Serialises ruling saves, card metadata saves, tag list and author edits and task Selection / Start.
+    /// Serialises ruling saves, card metadata saves, tag list, author and Collection edits and task Selection / Start.
     write_lock: Arc<Mutex<()>>,
     /// The Maintenance commands: the state of each, and the one that runs.
     maintenance: Arc<maintenance::Maintenance>,
@@ -142,6 +143,9 @@ async fn list_papers(State(st): State<AppState>) -> Json<merlit_core::papers::Li
 struct SearchParams {
     q: Option<String>,
     limit: Option<usize>,
+    /// Search only the papers this Collection (its id) or this fixed entry of the Side bar shows.
+    collection: Option<String>,
+    entry: Option<collections::FixedEntry>,
 }
 
 /// Default and largest number of hits one search returns.
@@ -154,9 +158,13 @@ async fn search(
 ) -> Response {
     let q = p.q.unwrap_or_default();
     let limit = p.limit.unwrap_or(SEARCH_LIMIT).min(SEARCH_LIMIT_MAX);
-    let index = st.search.clone();
-    match tokio::task::spawn_blocking(move || index.search(&q, limit)).await {
-        Ok(r) => Json(r).into_response(),
+    let search = move || {
+        let scope = collections::search_scope(&st.root, p.collection.as_deref(), p.entry)?;
+        Ok(st.search.search_in(&q, limit, scope.as_ref()))
+    };
+    match tokio::task::spawn_blocking(search).await {
+        Ok(Ok(r)) => Json(r).into_response(),
+        Ok(Err((status, why))) => error(status, why),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
@@ -1512,6 +1520,10 @@ fn router(
         .route("/api/authors/{name}", put(edit_author).delete(remove_author))
         .route("/api/tags", get(list_tags).post(add_tag))
         .route("/api/tags/{name}", put(edit_tag).delete(remove_tag))
+        .route("/api/collections", get(collections::list).post(collections::create))
+        .route("/api/collections/{id}", put(collections::change).delete(collections::delete))
+        .route("/api/collections/{id}/papers/add", post(collections::add_papers))
+        .route("/api/collections/{id}/papers/remove", post(collections::remove_papers))
         .route("/api/viewers", get(list_viewers))
         .route("/api/search", get(search))
         .route("/api/semantic", get(semantic_search))

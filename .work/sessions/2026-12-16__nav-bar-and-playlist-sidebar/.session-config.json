@@ -1,0 +1,409 @@
+{
+  "session_id": "2026-12-16__nav-bar-and-playlist-sidebar",
+  "feature_name": "nav-bar-and-playlist-sidebar",
+  "scratch_dir": ".scratch/tests/2026-12-16__nav-bar-and-playlist-sidebar",
+  "created_at": "2026-12-16T07:51:36.703Z",
+  "template_version": 2,
+  "history": [
+    {
+      "at": "2026-12-16T07:51:36.703Z",
+      "event": "session_started",
+      "phase": "grill",
+      "files": [
+        "01-grill/resume.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T08:03:56.631Z",
+      "event": "grill_written",
+      "phase": "plan-not-started",
+      "files": [
+        "01-grill/resume.md",
+        "01-grill/spec/dashboard.md",
+        "01-grill/spec/desktop-app.md",
+        "01-grill/spec/base-check.md",
+        "01-grill/spec/agent-link.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T08:03:56.740Z",
+      "event": "plan_started",
+      "phase": "plan",
+      "files": [
+        "02-plan/plan.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T08:17:16.739Z",
+      "event": "auto_started",
+      "phase": "plan",
+      "detail": {
+        "target": "finish",
+        "steps": "write:plan → ship → finish",
+        "shipMode": "delegate"
+      }
+    },
+    {
+      "at": "2026-12-16T08:19:53.610Z",
+      "event": "branch_created",
+      "phase": "plan",
+      "detail": {
+        "branch": "feat/nav-bar-collections",
+        "base": "main"
+      }
+    },
+    {
+      "at": "2026-12-16T08:19:53.655Z",
+      "event": "plan_written",
+      "phase": "ship",
+      "files": [
+        "02-plan/plan.md",
+        "02-plan/tickets/01-nav-bar.md",
+        "02-plan/tickets/02-collections-core.md",
+        "02-plan/tickets/03-collections-server.md",
+        "02-plan/tickets/04-renames-reach-filters.md",
+        "02-plan/tickets/05-side-bar.md",
+        "02-plan/tickets/06-edit-collections.md",
+        "02-plan/tickets/07-side-bar-settings.md",
+        "02-plan/tickets/08-add-papers-to-collections.md",
+        "02-plan/tickets/09-smart-collections.md",
+        "02-plan/tickets/10-agent-collections.md",
+        "02-plan/tickets/11-agent-deletes-collection.md"
+      ],
+      "detail": {
+        "tickets": 11
+      }
+    },
+    {
+      "at": "2026-12-16T08:19:57.300Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/01-nav-bar.md",
+        "03-implement/01-nav-bar/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "01-nav-bar"
+      }
+    },
+    {
+      "at": "2026-12-16T08:24:55.725Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/02-collections-core.md",
+        "03-implement/02-collections-core/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "02-collections-core"
+      }
+    },
+    {
+      "at": "2026-12-16T08:25:02.375Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/01-nav-bar/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "01-nav-bar",
+        "commit": "830b69a"
+      }
+    },
+    {
+      "at": "2026-12-16T08:37:32.849Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/02-collections-core/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "02-collections-core",
+        "commit": "f3dd978"
+      }
+    },
+    {
+      "at": "2026-12-16T08:37:33.500Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/03-collections-server.md",
+        "03-implement/03-collections-server/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "03-collections-server"
+      }
+    },
+    {
+      "at": "2026-12-16T08:46:10.964Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/03-collections-server/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "03-collections-server",
+        "commit": "3cc140b"
+      }
+    },
+    {
+      "at": "2026-12-16T08:46:11.613Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/04-renames-reach-filters.md",
+        "03-implement/04-renames-reach-filters/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "04-renames-reach-filters"
+      }
+    },
+    {
+      "at": "2026-12-16T08:50:54.749Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/04-renames-reach-filters/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "04-renames-reach-filters",
+        "commit": "2580b93"
+      }
+    },
+    {
+      "at": "2026-12-16T08:50:55.386Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/05-side-bar.md",
+        "03-implement/05-side-bar/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "05-side-bar"
+      }
+    },
+    {
+      "at": "2026-12-16T09:02:41.093Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/05-side-bar/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "05-side-bar",
+        "commit": "4563e56"
+      }
+    },
+    {
+      "at": "2026-12-16T09:02:41.744Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/06-edit-collections.md",
+        "03-implement/06-edit-collections/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "06-edit-collections"
+      }
+    },
+    {
+      "at": "2026-12-16T09:13:01.116Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/06-edit-collections/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "06-edit-collections",
+        "commit": "4d52b16"
+      }
+    },
+    {
+      "at": "2026-12-16T09:13:01.709Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/07-side-bar-settings.md",
+        "03-implement/07-side-bar-settings/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "07-side-bar-settings"
+      }
+    },
+    {
+      "at": "2026-12-16T09:20:31.209Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/07-side-bar-settings/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "07-side-bar-settings",
+        "commit": "a0c2c69"
+      }
+    },
+    {
+      "at": "2026-12-16T09:20:31.786Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/08-add-papers-to-collections.md",
+        "03-implement/08-add-papers-to-collections/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "08-add-papers-to-collections"
+      }
+    },
+    {
+      "at": "2026-12-16T09:33:49.353Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/08-add-papers-to-collections/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "08-add-papers-to-collections",
+        "commit": "0f975f0"
+      }
+    },
+    {
+      "at": "2026-12-16T09:33:49.943Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/09-smart-collections.md",
+        "03-implement/09-smart-collections/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "09-smart-collections"
+      }
+    },
+    {
+      "at": "2026-12-16T09:54:13.347Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/09-smart-collections/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "09-smart-collections",
+        "commit": "1077d7c"
+      }
+    },
+    {
+      "at": "2026-12-16T09:54:14.005Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/10-agent-collections.md",
+        "03-implement/10-agent-collections/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "10-agent-collections"
+      }
+    },
+    {
+      "at": "2026-12-16T10:22:44.592Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/10-agent-collections/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "10-agent-collections",
+        "commit": "dafbf03"
+      }
+    },
+    {
+      "at": "2026-12-16T10:22:45.281Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/11-agent-deletes-collection.md",
+        "03-implement/11-agent-deletes-collection/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "11-agent-deletes-collection"
+      }
+    },
+    {
+      "at": "2026-12-16T10:35:56.748Z",
+      "event": "ticket_done",
+      "phase": "finish-pending",
+      "files": [
+        "03-implement/11-agent-deletes-collection/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "11-agent-deletes-collection",
+        "commit": "dda1124"
+      }
+    },
+    {
+      "at": "2026-12-16T10:36:04.208Z",
+      "event": "changelog_written",
+      "phase": "finish-pending",
+      "detail": {
+        "bump": "minor"
+      }
+    },
+    {
+      "at": "2026-12-16T10:36:14.511Z",
+      "event": "pr_opened",
+      "phase": "finish-pending",
+      "detail": {
+        "url": "https://github.com/rtonneau/Merlit/pull/7"
+      }
+    },
+    {
+      "at": "2026-12-16T10:36:14.533Z",
+      "event": "spec_merged",
+      "phase": "finish-pending",
+      "detail": {
+        "capabilities": [
+          "agent-link",
+          "base-check",
+          "dashboard",
+          "desktop-app"
+        ]
+      }
+    },
+    {
+      "at": "2026-12-16T10:36:07.287Z",
+      "event": "session_finished",
+      "phase": "finished",
+      "files": [
+        "INDEX.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T10:36:14.619Z",
+      "event": "scratch_cleaned",
+      "phase": "finished",
+      "detail": {
+        "policy": "build-artifacts",
+        "removed": [
+          ".scratch/tests/2026-12-16__nav-bar-and-playlist-sidebar/browser/node_modules"
+        ],
+        "freedBytes": 14147974
+      }
+    }
+  ],
+  "start_commit": "2f4d83e65c9c545c00cc25b5cc92759932a4c1cd",
+  "current_phase": "finished",
+  "git": {
+    "branch": "feat/nav-bar-collections",
+    "base_branch": "main",
+    "branch_created_at": "2026-12-16T08:19:53.610Z",
+    "pr_url": "https://github.com/rtonneau/Merlit/pull/7"
+  },
+  "ship_mode": "delegate",
+  "changelog": {
+    "bump": "minor",
+    "floor": "minor",
+    "reason": null,
+    "bullets": 8,
+    "path": ".work/changelog/2026-12-16__nav-bar-and-playlist-sidebar.md",
+    "written_at": "2026-12-16T10:36:04.200Z"
+  },
+  "finished_at": "2026-12-16T10:36:07.287Z"
+}

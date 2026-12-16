@@ -12,15 +12,21 @@
 //   filter      { tag?, author?, year?, text? }  { screen }   those given are set, "" clears one
 //   search      { text }            { screen, total, indexedFiles, hits: [{ file, paper, kind,
 //                                     page, before, matched, after }] }
+//   open_collection { collection (id) }  { screen }   as a click on it in the side bar
 //   open_paper  { paper (folder or key), page?, tab? (card|text|bibliography),
 //                 part? (main|supplement) }      { screen }
 //   open_issue  { issue }           { screen }
 //   refresh     {}                  { screen }
 //   state       {}                  the state:
 //     { view, paper: { folder, key, tab, part, pdfPage, textPage } | null,
+//       entry: { entry: all|recent|uncollected, name } | { collection: id, name } | null,
 //       filters: { tag, author, year, text } | null, search: { text, total, shown } | null,
 //       issue: id | null, unsaved: reason | null,
 //       selection: { pane: card|text|bibliography, text, truncated } | null }
+//
+// `entry` is the entry of the side bar the Library shows. `filter` and `search` keep it and act in
+// its papers only; they are refused while the user edits the saved filters of a Smart collection,
+// which the filter controls then hold. `view` Library opens All papers.
 //
 // A command checks what it names before it moves the screen. It throws an error: with
 // `refused: true` (`refused`) when it will not run (unknown target or argument, unsaved input),
@@ -32,7 +38,8 @@
 // screen shows of it, through the same `refresh` controls. It never discards input: a view that
 // holds unsaved input is left as it is, and is reported as out of date.
 
-import type { Hit, Issue, IssueList, Library, Paper, SearchResult } from '../generated/api.js';
+import type { Entry } from '../collections/index.js';
+import type { CollectionList, Hit, Issue, IssueList, Library, Paper, SearchResult } from '../generated/api.js';
 import type { LinkChange } from '../link/index.js';
 import type { CommandName } from '../maintenance/maintenance.js';
 
@@ -87,6 +94,8 @@ export interface LibraryControls extends ViewControls {
     filters: LibraryFilters;
     search: { text: string; total: number; shown: number } | null;
   };
+  /** Why the filter controls are the user's for now (the saved filters of a Smart collection are edited in them), or null. */
+  editing(): string | null;
   take(list: PapersList): void;
   setFilters(filters: Partial<LibraryFilters>): void;
   search(text: string): Promise<Pick<SearchResult, 'total' | 'indexed_files' | 'hits'>>;
@@ -154,6 +163,9 @@ const nameOf = <V extends ViewName>(view: V): Lowercase<V> => view.toLowerCase()
 /** A screen command: it runs with its arguments and a `check`. */
 type Command = (args: Args, check: Check) => Promise<unknown>;
 
+/** An entry of the side bar, and the name it shows. */
+export type NamedEntry = Entry & { name: string };
+
 /** What a screen read returns (without `selection`). */
 export interface ScreenState {
   view: ViewName;
@@ -165,6 +177,8 @@ export interface ScreenState {
     pdfPage: number;
     textPage: number;
   } | null;
+  /** The open entry of the side bar; null outside the Library. */
+  entry: NamedEntry | null;
   filters: LibraryFilters | null;
   search: { text: string; total: number; shown: number } | null;
   issue: string | null;
@@ -183,6 +197,10 @@ export interface ScreenApp {
   view(): ViewName;
   go(view: ViewName): void;
   show(view: ViewName): void;
+  /** The entry of the side bar the Library shows, also while another view is on screen. */
+  entry(): NamedEntry;
+  /** As a click on this Collection of the side bar; `list` is the one it was found in. */
+  openCollection(id: string, list: CollectionList): void;
   refresh(): void;
   dropAddClick?(): void;
 }
@@ -285,7 +303,7 @@ const moved = (): Error =>
 
 /**
  * `app`: `view()` (the current view), `go(view)` (the nav button), `show(view)` (switch without
- * resetting the view), `refresh()` (the header's counts and tooltips) and `dropAddClick()`
+ * resetting the view), `entry()` and `openCollection(id, list)` (the side bar), `refresh()` (the header's counts and tooltips) and `dropAddClick()`
  * (forget an Add papers click whose scan has not run, so that nothing the agent does leads to the
  * scan that removes old uploads). `flush` applies the pending changes to the page (Svelte's
  * `tick`). `selection` and `pane` give the browser's selection and the pane whose highlighted
@@ -318,8 +336,9 @@ export function createScreen({
   /** Why leaving what is on screen would lose input, or null. */
   function unsaved(): string | null {
     const view = app.view();
-    const controls: ViewControls | null = view === 'Library' ? views.get('paper') : views.get(nameOf(view));
-    return controls?.unsaved?.() ?? null;
+    // The Library holds input too: the filters of a Smart collection that are being edited.
+    if (view === 'Library') return views.get('paper')?.unsaved?.() ?? views.get('library')?.unsaved?.() ?? null;
+    return views.get(nameOf(view))?.unsaved?.() ?? null;
   }
 
   /** Right before a change that closes what is on screen. */
@@ -329,6 +348,13 @@ export function createScreen({
     if (why) {
       throw refused(`it would discard unsaved input: ${why}; the user must save or cancel it first`);
     }
+  }
+
+  /** Right before a change of the Library's filters, which are the user's while a Smart collection is edited. */
+  function keepFilters(controls: LibraryControls, check: Check): void {
+    keepInput(check);
+    const why = controls.editing();
+    if (why) throw refused(why);
   }
 
   async function show<V extends ViewName>(view: V, check: Check): Promise<ViewRegistry[Lowercase<V>]> {
@@ -356,6 +382,7 @@ export function createScreen({
             textPage: paper.textPage,
           }
         : null,
+      entry: view === 'Library' ? app.entry() : null,
       filters: library?.filters ?? null,
       search: library?.search ?? null,
       issue: (view === 'Issues' ? views.get('issues')?.state().issue : null) ?? null,
@@ -404,7 +431,7 @@ export function createScreen({
         throw refused(`no paper of the Library has the year "${year}"`);
       }
       const controls = await show('Library', check);
-      keepInput(check);
+      keepFilters(controls, check);
       controls.take(library);
       controls.setFilters(want);
       await flush();
@@ -415,7 +442,7 @@ export function createScreen({
       onlyArgs(args, ['text']);
       const text = textArg(args, 'text');
       const controls = await show('Library', check);
-      keepInput(check);
+      keepFilters(controls, check);
       const found = await controls.search(text);
       await flush();
       if (views.get('library') !== controls || controls.state().folder) throw moved();
@@ -433,6 +460,20 @@ export function createScreen({
           after,
         })),
       };
+    },
+
+    async open_collection(args, check) {
+      onlyArgs(args, ['collection']);
+      const id = textArg(args, 'collection');
+      const list = await get<CollectionList>('/api/collections');
+      if (!list.collections.some((c) => c.id === id)) throw refused(`unknown collection "${id}"; give the id of a Collection`);
+      keepInput(check);
+      app.openCollection(id, list);
+      await flush();
+      await ready('library');
+      const { entry } = state();
+      if (!entry || !('collection' in entry) || entry.collection !== id) throw moved();
+      return { screen: state() };
     },
 
     async open_paper(args, check) {

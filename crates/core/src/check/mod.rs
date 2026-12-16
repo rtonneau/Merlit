@@ -16,7 +16,8 @@
 //! their `figure.file`. `INDEX.md` and `library.bib` must
 //! equal a fresh build; so must `records.sql` and `records.sqlite` once the base has a
 //! `records.yaml`. `authors.toml` must be valid ([`crate::authors::validate`]); an entry no card
-//! lists is a warning. Every `tasks/*.md` and `issues/*.md` but README.md follows its README's
+//! lists is a warning. So must `collections.toml` when there is one ([`crate::collections`]); a paper
+//! folder it names that does not exist is a warning. Every `tasks/*.md` and `issues/*.md` but README.md follows its README's
 //! format; every `synthesis/*.md` but README.md is a synthesis page whose `[@...]` citations follow
 //! synthesis/README.md. No OneDrive conflict copy of a file may be left.
 //!
@@ -30,6 +31,7 @@
 //! Where check.py stopped with a Python exception (a card, task or issue that is not UTF-8, a list
 //! card key, a folder named like a `.md` file), this check reports an error and goes on.
 
+mod collections;
 mod corrections;
 mod files;
 mod generated;
@@ -45,6 +47,7 @@ use crate::frontmatter;
 use crate::pytext::universal_newlines;
 use crate::source::FileSource;
 
+pub use collections::collections_problems;
 pub use corrections::correction_errors;
 pub use files::task_text_errors;
 pub use generated::{authors_problems, load_authors};
@@ -77,7 +80,7 @@ pub struct Failure {
     pub paper: Option<String>,
     /// What failed: `card-field`, `stale-tag`, `correction-stale`, `correction`, `card`, `lite`,
     /// `markers`, `records`, `figures`, `assets`, `layout`, `tags-list`, `task`, `issue`, `generated`,
-    /// `authors`, `synthesis` or `tracked`.
+    /// `authors`, `collections`, `synthesis` or `tracked`.
     pub kind: &'static str,
 }
 
@@ -99,7 +102,7 @@ pub struct Report {
     pub errors: Vec<Failure>,
     /// The number of paper folders (every sub-folder of `papers/`).
     pub papers: usize,
-    /// The warnings (an authors.toml entry no card lists).
+    /// The warnings (an authors.toml entry no card lists, a paper of collections.toml that does not exist).
     pub warnings: Vec<String>,
 }
 
@@ -236,7 +239,7 @@ pub fn paper_by_key(src: &dyn FileSource, paths: &Paths, paper: &str) -> Option<
 
 /// Run every check of the base, in check.py's order: the tag list, the layout, each paper folder
 /// (card, texts and their page markers, supplement, corrections, records, assets), the tasks, the
-/// issues, the generated files, authors.toml, the records database, the synthesis pages and the
+/// issues, the generated files, authors.toml, collections.toml, the records database, the synthesis pages and the
 /// OneDrive conflict copies.
 pub fn check(src: &dyn FileSource, env: &dyn Env, paths: &Paths) -> Report {
     let mut errors = Vec::new();
@@ -257,8 +260,11 @@ pub fn check(src: &dyn FileSource, env: &dyn Env, paths: &Paths) -> Report {
     errors.extend(files::task_errors(src, paths));
     errors.extend(files::issue_errors(src, paths));
     errors.extend(generated::generated_errors(src, paths));
-    let (author_errors, warnings) = authors_problems(src, paths);
+    let (author_errors, mut warnings) = authors_problems(src, paths);
     errors.extend(author_errors);
+    let (collection_errors, missing_papers) = collections_problems(src, paths);
+    errors.extend(collection_errors);
+    warnings.extend(missing_papers);
     errors.extend(generated::records_db_errors(src, env, paths));
     errors.extend(synthesis::synthesis_errors(src, paths, &keys, &tags_ok));
     let mut machines = vec![env.machine_name()];

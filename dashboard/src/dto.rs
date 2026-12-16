@@ -21,6 +21,7 @@ use serde_json::Value;
 use crate::authors::MergePreview;
 use crate::settings::Settings;
 use crate::tasks::{Generated, LockHolder, LogTail, Task, TaskError};
+use merlit_core::collections::Filters;
 use merlit_core::issues::Issue;
 
 /// An answer as the Dashboard has always written it: through a `serde_json::Value`, whose maps sort
@@ -122,6 +123,25 @@ pub struct AuthorRenamePreview {
     pub name: String,
 }
 
+/// A Collection that a `collection_remove` request deletes.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct CollectionGone {
+    pub name: String,
+    /// How many papers were added to it by hand; null for a Smart collection.
+    pub papers: Option<usize>,
+    /// The name of the Collection it is in; null at the top level.
+    pub parent: Option<String>,
+}
+
+/// Preview of `collection_remove`.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct CollectionRemovePreview {
+    /// The one asked for, then everything inside it, each one before what it contains.
+    pub collections: Vec<CollectionGone>,
+}
+
 /// The `Value` of a preview, as `json!` made it (keys sorted).
 pub fn to_value<T: Serialize>(preview: &T) -> Value {
     serde_json::to_value(preview).expect("a DTO serialises to JSON")
@@ -133,6 +153,55 @@ pub fn to_value<T: Serialize>(preview: &T) -> Value {
 pub struct Health {
     pub root: String,
     pub status: String,
+}
+
+/// What a Collection holds: papers added by hand, or saved filters.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+#[serde(rename_all = "lowercase")]
+pub enum CollectionKind {
+    Picked,
+    Smart,
+}
+
+/// A Collection; papers are given by their folder.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct CollectionView {
+    /// The saved filters of a Smart collection.
+    pub filters: Option<Filters>,
+    pub id: String,
+    pub kind: CollectionKind,
+    pub name: String,
+    /// The papers the user added to it, also one that left the base; none for a Smart collection.
+    pub own: Vec<String>,
+    /// The papers it shows: its own and those of the Collections inside it, or those that match.
+    pub papers: Vec<String>,
+    /// The id of the Collection it is in; null at the top level.
+    pub parent: Option<String>,
+    /// Its filters name a tag that is no longer in the tag list.
+    pub tag_missing: bool,
+}
+
+/// `GET /api/collections`: the Collections, those with the same parent in the user's order, and the
+/// paper folders of the fixed entries of the Side bar.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct CollectionList {
+    /// All papers.
+    pub all: Vec<String>,
+    pub collections: Vec<CollectionView>,
+    /// Recently added, newest first.
+    pub recent: Vec<String>,
+    /// Not in a collection.
+    pub uncollected: Vec<String>,
+}
+
+/// The answer to an edit of a Collection: the one it was about.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct CollectionSaved {
+    pub id: String,
 }
 
 /// A PDF of an upload that was refused, or saved but not recorded.
@@ -367,7 +436,7 @@ mod typegen {
 
     /// Every exported type, in the order of the file: the Core crate's, then the server's.
     fn declarations() -> Vec<&'static str> {
-        use merlit_core::{api, authors, citations, issues, papers, search, tags};
+        use merlit_core::{api, authors, citations, collections, issues, papers, search, tags};
         vec![
             // read side (crates/core)
             <papers::Paper as Tsify>::DECL,
@@ -387,6 +456,7 @@ mod typegen {
             <issues::Context as Tsify>::DECL,
             <tags::CardRef as Tsify>::DECL,
             <tags::TagInfo as Tsify>::DECL,
+            <collections::Filters as Tsify>::DECL,
             <authors::PaperRef as Tsify>::DECL,
             <authors::AuthorInfo as Tsify>::DECL,
             <api::TagList as Tsify>::DECL,
@@ -432,6 +502,8 @@ mod typegen {
             <super::TagRenamePreview as Tsify>::DECL,
             <super::TagRemovePreview as Tsify>::DECL,
             <super::AuthorRenamePreview as Tsify>::DECL,
+            <super::CollectionGone as Tsify>::DECL,
+            <super::CollectionRemovePreview as Tsify>::DECL,
             <crate::link::Outcome as Tsify>::DECL,
             <crate::link::Activity as Tsify>::DECL,
             <crate::link::Change as Tsify>::DECL,
@@ -447,6 +519,10 @@ mod typegen {
             <crate::maintenance::CommandStatus as Tsify>::DECL,
             <crate::maintenance::MaintenanceState as Tsify>::DECL,
             <super::Health as Tsify>::DECL,
+            <super::CollectionKind as Tsify>::DECL,
+            <super::CollectionView as Tsify>::DECL,
+            <super::CollectionList as Tsify>::DECL,
+            <super::CollectionSaved as Tsify>::DECL,
             <super::UploadError as Tsify>::DECL,
             <super::UploadAnswer as Tsify>::DECL,
             <super::PdfRemoved as Tsify>::DECL,

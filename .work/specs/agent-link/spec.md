@@ -95,7 +95,7 @@ The agent SHALL be able to read what the Dashboard shows and to open a view, a p
 
 ### Requirement: Small edits apply at once and are announced
 
-The agent SHALL be able to edit a card's fields and an author's details, save fetched author details, add or describe a tag, make the task of one decided issue, set the Selection and open a PDF without a click. These SHALL follow the same checks as the user's own edits, SHALL be listed, and SHALL be announced in the open Dashboard.
+The agent SHALL be able to edit a card's fields and an author's details, save fetched author details, add or describe a tag, make the task of one decided issue, set the Selection, create or rename a collection, add papers to it or remove them, and open a PDF without a click. These SHALL follow the same checks as the user's own edits, SHALL be listed, and SHALL be announced in the open Dashboard.
 
 #### Scenario: Edit is checked, listed and announced
 
@@ -114,12 +114,12 @@ The agent SHALL be able to edit a card's fields and an author's details, save fe
 
 ### Requirement: Larger actions wait for the user's click
 
-Starting an Ingest run or a Batch, a Ruling, Mark done, a tag rename or removal, and an author rename or merge SHALL run for an agent only after the user accepts a Confirm request that shows what will happen. An action the user could not do either SHALL be refused without a request. An accepted one SHALL run once, as the user's own action would.
+Starting an Ingest run or a Batch, a Ruling, Mark done, a tag rename or removal, an author rename or merge, and the deletion of a collection SHALL run for an agent only after the user accepts a Confirm request that shows what will happen. An action the user could not do either SHALL be refused without a request. An accepted one SHALL run once, as the user's own action would.
 
 #### Scenario: Request shows what will run
 
 - WHEN the agent asks for one of these actions
-- THEN the user sees the PDFs and the budget, or every task the batch would run with the OCR page cap, or the cards that change, or the issue with its draft or decision
+- THEN the user sees the PDFs and the budget, or every task the batch would run with the OCR page cap, or the cards that change, or the issue with its draft or decision, or the collections that go
 
 #### Scenario: Only the user's accept runs it, once
 
@@ -213,3 +213,22 @@ The Dashboard SHALL always show whether an agent used it in the last five minute
 
 - WHEN the Dashboard is started again
 - THEN the link is not paused and the list is empty
+
+### Requirement: The agent reads and opens collections
+
+The agent SHALL be able to list the collections with their papers, and to open one in the Dashboard.
+
+#### Scenario: Collections are listed with their papers
+
+- WHEN the agent asks for the collections
+- THEN it gets each one's id, name, parent, kind, filters and papers
+
+#### Scenario: Agent opens a collection
+
+- WHEN the agent opens a collection
+- THEN the Library shows it, and the screen read names it, while an unknown collection is refused and nothing moves
+
+#### Scenario: Agent edits a collection
+
+- WHEN the agent creates or renames a collection, or adds or removes papers
+- THEN it applies at once under the user's own checks, is listed, and is announced in every open Dashboard window

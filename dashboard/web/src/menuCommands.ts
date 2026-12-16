@@ -3,6 +3,7 @@
 // does, through the same code: the nav button, the view's own button, the Settings form's save.
 // `PAGE_COMMANDS` is the ids the window leaves to the page: a test of menu.rs reads this list.
 
+import type { Entry } from './collections/collections.js';
 import type { SettingsView } from './generated/api.js';
 import type { ViewName, Views } from './screen/index.js';
 
@@ -34,12 +35,19 @@ export type PageCommand = (typeof PAGE_COMMANDS)[number];
 
 export type Theme = 'system' | 'light' | 'dark';
 
+/** The command of the menu (and of the nav bar) that opens a view. */
+export function viewCommand(view: ViewName | 'Add papers'): PageCommand {
+  if (view === 'Add papers') return 'file.add_papers';
+  if (view === 'Settings') return 'file.settings';
+  return `view.${view.toLowerCase()}` as PageCommand;
+}
+
 /** What the commands need of the App. */
 export interface MenuApp {
   views: Views;
   view(): ViewName;
-  /** The nav button (`'Add papers'`: the Library with its panel open). */
-  go(view: ViewName | 'Add papers'): void;
+  /** The nav button (`'Add papers'`: the Library with its panel open); the Library opens on `entry`, else on all papers. */
+  go(view: ViewName | 'Add papers', entry?: Entry): void;
   /** Switch view without the nav button's reset of the Library. */
   show(view: ViewName): void;
   /** Applies the pending changes to the page. */
@@ -54,6 +62,12 @@ export interface MenuApp {
   setTheme(theme: Theme): Promise<void>;
   /** Pause the Dashboard link, or resume it when it is paused. */
   toggleLink(): Promise<void>;
+}
+
+/** A click on an entry of the side bar: the Library on its papers. Asks first when that leaves input, as the Library's button does. */
+export async function openEntry(app: MenuApp, entry: Entry): Promise<void> {
+  const unsaved = app.unsaved();
+  if (unsaved === null || (await app.ask(unsaved))) app.go('Library', entry);
 }
 
 /** Save the theme with the other machine settings as they are (the Settings form's save sends all of them). */

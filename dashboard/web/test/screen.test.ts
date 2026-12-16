@@ -7,6 +7,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 
+import { ALL_PAPERS, entryAfterNav, entryName, type Entry as BarEntry } from '../src/collections/collections.js';
+import type { CollectionList, CollectionView } from '../src/generated/api.js';
 import type { LinkChange } from '../src/link/index.js';
 import {
   SELECTION_MAX,
@@ -36,12 +38,17 @@ const PAPERS = [
   { folder: '2099_A_one', key: 'A_2099', year: 2099, tags: ['flash'], authors: ['Author A.'] },
   { folder: '2098_B_two', key: 'B_2098', year: 2098, tags: ['pfas'], authors: ['Other B.'] },
 ];
+const collection = (id: string, name: string, filters: CollectionView['filters'] = null): CollectionView => ({
+  id, name, parent: null, kind: filters ? 'smart' : 'picked', filters, own: [], papers: ['2099_A_one'], tag_missing: false,
+});
+const COLLECTIONS = [collection('c1', 'One'), collection('c2', 'Recent', { tag: null, author: null, year: 2099, text: null })];
 const ISSUES = [{ id: 'first' }, { id: 'second' }];
 
 interface LibraryState {
   open: { folder: string; page: number; si: boolean; tab?: string } | null;
   filters: LibraryFilters;
   search: { text: string; total: number; shown: number } | null;
+  editing?: string | null; // the user edits the filters of a Smart collection
 }
 
 interface PaperState {
@@ -79,6 +86,7 @@ type Entry = [string, ...unknown[]];
 
 interface Dashboard {
   view: ViewName;
+  entry: BarEntry;
   views: Views;
   log: Entry[]; // what the screen was told to do
   fetched: string[];
@@ -117,6 +125,7 @@ function dashboard({ view = 'Library' }: { view?: ViewName } = {}): Dashboard {
   const out = new Map<string, [unknown, () => void]>(); // name -> [state it controls, unregister]
   const d: Dashboard = {
     view,
+    entry: ALL_PAPERS,
     views: createViews(),
     log: [],
     fetched: [],
@@ -187,6 +196,7 @@ function dashboard({ view = 'Library' }: { view?: ViewName } = {}): Dashboard {
     return {
       ready: () => Promise.resolve(),
       state: () => ({ folder: s.open?.folder ?? null, filters: { ...s.filters }, search: s.search }),
+      editing: () => s.editing ?? null,
       take: () => {},
       setFilters(f) {
         d.log.push(['filters', f]);
@@ -276,10 +286,20 @@ function dashboard({ view = 'Library' }: { view?: ViewName } = {}): Dashboard {
     out.delete(name);
   }
 
+  const list: CollectionList = { collections: COLLECTIONS, all: PAPERS.map((p) => p.folder), recent: [], uncollected: [] };
+
   d.app = {
     view: () => d.view,
+    entry: () => ({ ...d.entry, name: entryName(d.entry, list) }),
+    openCollection(id) {
+      d.log.push(['open collection', id]);
+      d.entry = { collection: id };
+      d.library = null;
+      d.view = 'Library';
+    },
     go(v) {
       d.log.push(['go', v]);
+      d.entry = entryAfterNav(d.entry, v);
       if (v === 'Library' && d.library) d.library = null; // the button clears the Library
       d.view = v;
     },
@@ -297,6 +317,7 @@ function dashboard({ view = 'Library' }: { view?: ViewName } = {}): Dashboard {
     '/api/papers/2098_B_two': { si_file: null },
     '/api/tags': { tags: [{ name: 'flash' }, { name: 'pfas' }, { name: 'review' }] },
     '/api/issues': { issues: ISSUES, errors: [] },
+    '/api/collections': list,
   };
 
   d.screen = createScreen({
@@ -393,6 +414,34 @@ test('a search during which the user moves away fails', async () => {
   await assert.rejects(d.run('search', { text: 'x' }), (e: Error & { refused?: boolean }) => !e.refused && /view changed/.test(e.message));
 });
 
+// scenario: agent-link/Agent opens a collection
+test('open_collection shows it in the Library and names it, and an unknown one moves nothing', async () => {
+  const d = await dashboard({ view: 'Tasks' }).start();
+  assert.equal((await d.run('state')).entry, null);
+  await refusedUntouched(d, 'open_collection', { collection: 'One' }, /unknown collection "One"; give the id/);
+  await refusedUntouched(d, 'open_collection', {}, /"collection" must be a non-empty string/);
+  const { screen } = await d.run('open_collection', { collection: 'c1' });
+  assert.equal(screen.view, 'Library');
+  assert.deepEqual(screen.entry, { collection: 'c1', name: 'One' });
+  // the filters and the search act in it and name it, also from another view
+  assert.deepEqual((await d.run('filter', { tag: 'flash' })).screen.entry, { collection: 'c1', name: 'One' });
+  await d.run('view', { view: 'Tags' });
+  assert.deepEqual((await d.run('search', { text: 'x' })).screen.entry, { collection: 'c1', name: 'One' });
+  // the Library view is all papers, which leaves it
+  assert.deepEqual((await d.run('view', { view: 'Library' })).screen.entry, { entry: 'all', name: 'All papers' });
+});
+
+// scenario: agent-link/Agent opens a collection
+test('filter and search are refused while the user edits the filters of a smart collection', async () => {
+  const d = await dashboard().start();
+  await d.run('open_collection', { collection: 'c2' });
+  mounted(d.library).editing = 'the user is editing the saved filters';
+  await refusedUntouched(d, 'filter', { tag: 'flash' }, /is editing the saved filters/);
+  await refusedUntouched(d, 'search', { text: 'x' }, /is editing the saved filters/);
+  mounted(d.library).editing = null;
+  assert.deepEqual((await d.run('filter', { tag: 'flash' })).screen.entry, { collection: 'c2', name: 'Recent' });
+});
+
 // scenario: agent-link/Agent opens a paper at a page
 test('open_paper opens a paper by folder or key at a page, tab and part', async () => {
   const d = await dashboard({ view: 'Authors' }).start();
@@ -469,6 +518,7 @@ const LEAVING: [string, Record<string, unknown>][] = [
   ['view', { view: 'Library' }],
   ['filter', { tag: 'flash' }],
   ['search', { text: 'x' }],
+  ['open_collection', { collection: 'c1' }],
   ['open_paper', { paper: 'B_2098' }],
   ['open_issue', { issue: 'second' }],
 ];
@@ -618,6 +668,7 @@ test('a screen read reports the whole state', async () => {
   assert.deepEqual(await d.run('state'), {
     view: 'Library',
     paper: null,
+    entry: { entry: 'all', name: 'All papers' },
     filters: { tag: '', author: '', year: '', text: '' },
     search: null,
     issue: null,

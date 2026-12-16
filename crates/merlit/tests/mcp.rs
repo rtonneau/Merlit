@@ -332,6 +332,19 @@ fn standard_routes() -> Vec<(&'static str, String, Handler)> {
                 j(r#"{"authors": [{"name": "Testauthor A.", "full_name": "Ann Testauthor"}, {"name": "Example B.", "full_name": null}]}"#),
             ),
         ),
+        (
+            "GET",
+            "/api/collections".into(),
+            constant(
+                200,
+                js(serde_json::json!({"all": [FOLDER], "recent": [], "uncollected": [], "collections": [
+                    {"id": "c1", "name": "One", "parent": null, "kind": "picked", "filters": null, "own": [FOLDER], "papers": [FOLDER], "tag_missing": false}]})),
+            ),
+        ),
+        ("POST", "/api/collections".into(), constant(201, j(r#"{"id": "c2"}"#))),
+        ("PUT", "/api/collections/c1".into(), constant(200, j(r#"{"id": "c1"}"#))),
+        ("POST", "/api/collections/c1/papers/add".into(), constant(200, j(r#"{"id": "c1"}"#))),
+        ("POST", "/api/collections/c1/papers/remove".into(), constant(200, j(r#"{"id": "c1"}"#))),
         ("GET", "/api/viewers".into(), constant(200, js(serde_json::json!({"viewers": [{"id": "pdfcraft"}], "last": "pdfcraft"})))),
         ("GET", "/api/ingest/scan".into(), constant(200, js(serde_json::json!({"papers": [], "supplements": [], "budget": 3})))),
         ("GET", "/api/ingest/status".into(), constant(200, js(serde_json::json!({"run": null})))),
@@ -545,11 +558,13 @@ fn samples() -> Vec<(&'static str, V, &'static str, String)> {
         ("screen_view", j(r#"{"view": "Semantic"}"#), "POST", "/api/link/command".into()),
         ("screen_filter", j(r#"{"tag": "flash"}"#), "POST", "/api/link/command".into()),
         ("screen_search", j(r#"{"text": "radiolysis"}"#), "POST", "/api/link/command".into()),
+        ("screen_open_collection", j(r#"{"collection": "c1"}"#), "POST", "/api/link/command".into()),
         ("screen_open_paper", js(serde_json::json!({"paper": KEY, "page": 2, "tab": "text", "part": "main"})), "POST", "/api/link/command".into()),
         ("screen_open_issue", j(r#"{"issue": "i1"}"#), "POST", "/api/link/command".into()),
         ("screen_refresh", empty(), "POST", "/api/link/command".into()),
         ("search", j(r#"{"query": "flash"}"#), "GET", "/api/search".into()),
         ("list_papers", j(r#"{"tag": "flash"}"#), "GET", "/api/papers".into()),
+        ("list_collections", empty(), "GET", "/api/collections".into()),
         ("read_card", js(serde_json::json!({"paper": KEY, "fields": true})), "GET", format!("{pp}/meta")),
         ("read_page", js(serde_json::json!({"paper": KEY, "page": 1})), "GET", format!("{pp}/page")),
         ("read_text", js(serde_json::json!({"paper": FOLDER, "supplement": true})), "GET", format!("{pp}/text")),
@@ -572,6 +587,10 @@ fn samples() -> Vec<(&'static str, V, &'static str, String)> {
         ),
         ("add_tag", j(r#"{"name": "new-tag", "description": "d"}"#), "POST", "/api/tags".into()),
         ("describe_tag", j(r#"{"name": "flash", "description": "FLASH effect"}"#), "PUT", "/api/tags/flash".into()),
+        ("create_collection", j(r#"{"name": "New", "parent": "c1"}"#), "POST", "/api/collections".into()),
+        ("rename_collection", j(r#"{"collection": "c1", "name": "Two"}"#), "PUT", "/api/collections/c1".into()),
+        ("add_to_collection", js(serde_json::json!({"collection": "c1", "papers": [KEY]})), "POST", "/api/collections/c1/papers/add".into()),
+        ("remove_from_collection", js(serde_json::json!({"collection": "c1", "papers": [KEY]})), "POST", "/api/collections/c1/papers/remove".into()),
         ("make_issue_task", j(r#"{"issue": "i1"}"#), "POST", "/api/issues/i1/task".into()),
         ("select_tasks", j(r#"{"tasks": ["a", "b"]}"#), "PUT", "/api/tasks/selection".into()),
         ("open_pdf", js(serde_json::json!({"paper": KEY, "supplement": true})), "POST", format!("{pp}/open")),
@@ -582,22 +601,27 @@ fn samples() -> Vec<(&'static str, V, &'static str, String)> {
         ("confirm_tag_rename", j(r#"{"tag": "flash", "name": "uhdr"}"#), "POST", "/api/link/confirm".into()),
         ("confirm_tag_remove", j(r#"{"tag": "flash"}"#), "POST", "/api/link/confirm".into()),
         ("confirm_author_rename", j(r#"{"author": "Example B.", "name": "Testauthor A.", "merge": true}"#), "POST", "/api/link/confirm".into()),
+        ("confirm_collection_remove", j(r#"{"collection": "c1"}"#), "POST", "/api/link/confirm".into()),
         ("confirm_outcome", j(r#"{"id": "c1"}"#), "GET", "/api/link/confirm/c1".into()),
     ]
 }
 
-const READS: [&str; 16] = [
+const READS: [&str; 17] = [
+    "list_collections",
     "link_status", "screen_read", "search", "list_papers", "read_card", "read_page", "read_text", "list_issues", "read_issue",
     "list_tasks", "list_tags", "list_authors", "list_viewers", "ingest_scan", "ingest_status", "confirm_outcome",
 ];
-const SCREENS: [&str; 6] = ["screen_view", "screen_filter", "screen_search", "screen_open_paper", "screen_open_issue", "screen_refresh"];
-const AT_ONCES: [&str; 9] = [
+const SCREENS: [&str; 7] = [
+    "screen_view", "screen_filter", "screen_search", "screen_open_collection", "screen_open_paper", "screen_open_issue", "screen_refresh",
+];
+const AT_ONCES: [&str; 13] = [
+    "create_collection", "rename_collection", "add_to_collection", "remove_from_collection",
     "edit_card", "edit_author", "fetch_author_details", "save_author_proposals", "add_tag", "describe_tag", "make_issue_task",
     "select_tasks", "open_pdf",
 ];
-const CLICKS: [&str; 7] = [
+const CLICKS: [&str; 8] = [
     "confirm_ingest", "confirm_batch", "confirm_ruling", "confirm_mark_done", "confirm_tag_rename",
-    "confirm_tag_remove", "confirm_author_rename",
+    "confirm_tag_remove", "confirm_author_rename", "confirm_collection_remove",
 ];
 /// The three tools that run in the bridge itself (ADR 0012): no route, no Dashboard.
 const SEMANTICS: [&str; 3] = ["search_semantic", "search_hybrid", "find_related"];
@@ -650,8 +674,8 @@ fn the_tool_list_is_the_agreed_one_and_says_what_needs_a_click() {
     groups.sort();
     assert_eq!(sorted, want);
     assert_eq!(sorted, groups);
-    assert_eq!(names.len(), 41);
-    assert_eq!(names[38..], SEMANTICS); // the 38 others come first, in their order
+    assert_eq!(names.len(), 48);
+    assert_eq!(names[45..], SEMANTICS); // the 45 others come first, in their order
     let tool = |n: &str| tools.iter().find(|t| t.get("name").and_then(V::as_str) == Some(n)).unwrap();
     for t in &tools {
         let name = t.get("name").and_then(V::as_str).unwrap();
@@ -679,7 +703,7 @@ fn the_tool_list_is_the_agreed_one_and_says_what_needs_a_click() {
     }
     assert!(AT_ONCE.contains("Applies at once, without the user's click"));
     assert!(CLICK.contains("Needs the user's click") && CLICK.contains("Returns the request id at once"));
-    for name in ["screen_read", "screen_search", "search", "read_card", "read_page", "read_text", "read_issue", "list_issues"] {
+    for name in ["screen_read", "screen_search", "search", "read_card", "read_page", "read_text", "read_issue", "list_issues", "list_collections"] {
         assert!(tool(name).get("description").and_then(V::as_str).unwrap().contains(DATA_NOTE), "{name}");
     }
     let d = |n: &str| tool(n).get("description").and_then(V::as_str).unwrap().to_string();
@@ -687,6 +711,11 @@ fn the_tool_list_is_the_agreed_one_and_says_what_needs_a_click() {
     assert!(d("read_card").contains("doi, journal, type") && d("read_card").contains("only with fields: true"));
     assert!(d("link_status").contains("refusal giving the pause reason"));
     assert!(!d("link_status").contains("whether the user paused"));
+    assert!(d("rename_collection").contains("Moving one and changing the saved filters of a Smart one are closed") && d("rename_collection").contains("confirm_collection_remove"));
+    assert!(d("confirm_collection_remove").contains("every one inside it") && d("confirm_collection_remove").contains("papers stay"));
+    for name in ["screen_filter", "screen_search"] {
+        assert!(d(name).contains("Refused while the user edits"), "{name}");
+    }
 }
 
 #[test]
@@ -789,6 +818,17 @@ fn request_bodies_are_those_the_server_routes_take() {
     assert_eq!(sent(&f), j(r#"{"command": "refresh"}"#));
     b.call("screen_filter", j(r#"{"year": "2099", "text": ""}"#));
     assert_eq!(sent(&f).dumps(), r#"{"command": "filter", "args": {"year": "2099", "text": ""}}"#);
+    b.call("screen_open_collection", j(r#"{"collection": "c1"}"#));
+    assert_eq!(sent(&f).dumps(), r#"{"command": "open_collection", "args": {"collection": "c1"}}"#);
+    b.call("create_collection", j(r#"{"name": "Recent", "filters": {"year": 2099, "tag": "flash"}}"#));
+    assert_eq!(sent(&f).dumps(), r#"{"name": "Recent", "filters": {"year": 2099, "tag": "flash"}}"#);
+    b.call("rename_collection", j(r#"{"collection": "c1", "name": "Two"}"#));
+    assert_eq!(sent(&f).dumps(), r#"{"name": "Two"}"#);
+    // a key becomes its folder; what the Library does not know goes as given, for the server to judge
+    for tool in ["add_to_collection", "remove_from_collection"] {
+        b.call(tool, js(serde_json::json!({"collection": "c1", "papers": [KEY, FOLDER, "gone"]})));
+        assert_eq!(sent(&f), js(serde_json::json!({"papers": [FOLDER, FOLDER, "gone"]})));
+    }
     b.call("edit_author", j(r#"{"name": "Testauthor A.", "email": "", "affiliation": "Lab"}"#));
     assert_eq!(sent(&f).dumps(), r#"{"affiliation": "Lab", "email": ""}"#); // never a name or merge: a rename needs a click
     b.call("describe_tag", j(r#"{"name": "flash", "description": "x"}"#));
@@ -812,6 +852,8 @@ fn request_bodies_are_those_the_server_routes_take() {
     assert_eq!(sent(&f).dumps(), r#"{"action": "done", "issue": "i1"}"#);
     b.call("confirm_tag_remove", j(r#"{"tag": "flash"}"#));
     assert_eq!(sent(&f).dumps(), r#"{"action": "tag_remove", "tag": "flash"}"#);
+    b.call("confirm_collection_remove", j(r#"{"collection": "c1"}"#));
+    assert_eq!(sent(&f).dumps(), r#"{"action": "collection_remove", "collection": "c1"}"#);
 }
 
 #[test]
@@ -852,6 +894,26 @@ fn reads_are_shaped_and_filtered() {
     assert!(done.get("preview").is_none());
     let with = body(&b.call("confirm_outcome", j(r#"{"id": "c1", "preview": true}"#)));
     assert_eq!(with.get("preview"), Some(&j(r#"{"files": []}"#)));
+}
+
+// scenario: agent-link/Collections are listed with their papers
+#[test]
+fn collections_are_listed_with_their_papers_and_one_has_its_papers_paged() {
+    let f = fake();
+    let mut b = Proc::started(&f.url);
+    let all = body(&b.call("list_collections", empty()));
+    let one = &all.get("collections").and_then(V::as_arr).unwrap()[0];
+    assert_eq!((one.get("name"), one.get("papers")), (Some(&V::str("One")), Some(&V::Arr(vec![V::str(FOLDER)]))));
+
+    let papers: Vec<String> = (0..700).map(|i| format!("2099_P{i:04}")).collect();
+    let list = serde_json::json!({"collections": [{"id": "big", "name": "Big", "kind": "picked", "own": papers, "papers": papers}]});
+    f.set("GET", "/api/collections", constant(200, js(list)));
+    let next = body(&b.call("list_collections", j(r#"{"collection": "big", "offset": 400, "limit": 200}"#)));
+    assert_eq!((next.get("total"), next.get("next_offset"), next.get("name")), (Some(&V::Int(700)), Some(&V::Int(600)), Some(&V::str("Big"))));
+    assert_eq!(next.get("papers").and_then(V::as_arr).unwrap()[0], V::str("2099_P0400"));
+    assert!(next.get("own").is_none() && next.get("truncated").is_none());
+    let r = b.call("list_collections", j(r#"{"collection": "Big"}"#));
+    assert!(is_error(&r) && text(&r).contains("unknown collection 'Big': give an id of list_collections"), "{}", text(&r));
 }
 
 #[test]
@@ -998,6 +1060,8 @@ fn path_parameters_are_encoded_and_traversal_is_refused() {
         ("describe_tag", j(r#"{"name": "..", "description": ""}"#)),
         ("confirm_outcome", j(r#"{"id": "../c1"}"#)),
         ("edit_author", j(r#"{"name": "..", "email": ""}"#)),
+        ("rename_collection", j(r#"{"collection": "..", "name": "x"}"#)),
+        ("add_to_collection", j(r#"{"collection": "..", "papers": ["x"]}"#)),
         ("edit_author", j(r#"{"name": "a\nb", "email": ""}"#)),
         ("read_issue", j(r#"{"issue": "i1\u0000"}"#)),
     ] {
@@ -1112,6 +1176,9 @@ fn invalid_arguments_are_refused_before_any_request() {
         ("edit_author", j(r#"{"name": "A."}"#), "at least one of"),
         ("edit_card", js(serde_json::json!({"paper": KEY, "fields": {}})), "at least one field"),
         ("select_tasks", j(r#"{"tasks": [1]}"#), "want a string"),
+        ("create_collection", j(r#"{"name": "x", "filters": {"colour": "red"}}"#), "unknown field"),
+        ("rename_collection", j(r#"{"collection": "c1", "name": "x", "parent": "c2"}"#), "unknown field"),
+        ("add_to_collection", j(r#"{"collection": "c1", "papers": []}"#), "at least 1"),
     ] {
         let r = b.call(tool, args);
         assert!(is_error(&r) && text(&r).contains(words), "{tool}: {}", text(&r));

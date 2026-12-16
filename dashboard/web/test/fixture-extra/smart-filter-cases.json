@@ -1,0 +1,33 @@
+{
+  "about": "The filters of the Library and of a Smart collection, and the folders of the papers they match, in the order of `papers`. Run against the core by crates/core/src/collections.rs.",
+  "papers": [
+    { "folder": "2020_Cui_flash-sparing", "key": "Cui_2020", "title": "Normal tissue sparing at UHDR", "year": 2020, "tags": ["flash", "proton"], "authors": ["Cui J.", "Müller K."], "added": "2026-11-23" },
+    { "folder": "2021_Gao_pfoa", "key": "Gao_2021a", "title": "Electron-beam degradation of PFOA (C8)", "year": 2021, "tags": ["pfas"], "authors": ["Gao P."], "added": "2026-12-01" },
+    { "folder": "2021_Cui_dose", "key": "Cui_2021", "title": "Dose rate, $\\gamma$ and the G-value", "year": 2021, "tags": ["flash"], "authors": ["Cui J."], "added": null },
+    { "folder": "preprint_Sato", "key": "Sato_p", "title": "ÉTUDE of oxygen", "year": 2019, "tags": [], "authors": ["Sato T."], "added": null },
+    { "folder": "undated_note", "key": "Note_x", "title": "Anonymous notes", "year": null, "tags": [], "authors": [], "added": null }
+  ],
+  "cases": [
+    { "name": "a tag", "filters": { "tag": "flash" }, "folders": ["2020_Cui_flash-sparing", "2021_Cui_dose"] },
+    { "name": "part of a tag is not the tag", "filters": { "tag": "fla" }, "folders": [] },
+    { "name": "an author", "filters": { "author": "Cui J." }, "folders": ["2020_Cui_flash-sparing", "2021_Cui_dose"] },
+    { "name": "a surname alone is not the author", "filters": { "author": "Cui" }, "folders": [] },
+    { "name": "a year", "filters": { "year": 2021 }, "folders": ["2021_Gao_pfoa", "2021_Cui_dose"] },
+    { "name": "a paper must match every filter", "filters": { "tag": "flash", "author": "Cui J.", "year": 2021, "text": "dose" }, "folders": ["2021_Cui_dose"] },
+    { "name": "one filter that does not match is enough", "filters": { "tag": "pfas", "author": "Cui J." }, "folders": [] },
+    { "name": "text in the key", "filters": { "text": "gao_2021A" }, "folders": ["2021_Gao_pfoa"] },
+    { "name": "text in the title, ignoring case", "filters": { "text": "TISSUE Sparing" }, "folders": ["2020_Cui_flash-sparing"] },
+    { "name": "text in the folder", "filters": { "text": "2021_c" }, "folders": ["2021_Cui_dose"] },
+    { "name": "text in a tag", "filters": { "text": "Proto" }, "folders": ["2020_Cui_flash-sparing"] },
+    { "name": "text in an author, accent and case", "filters": { "text": "MÜLLER k" }, "folders": ["2020_Cui_flash-sparing"] },
+    { "name": "an accent counts", "filters": { "text": "muller" }, "folders": [] },
+    { "name": "an upper-case accent in the title", "filters": { "text": "étude" }, "folders": ["preprint_Sato"] },
+    { "name": "space around the text is ignored", "filters": { "text": "  pfoa " }, "folders": ["2021_Gao_pfoa"] },
+    { "name": "words are one text", "filters": { "text": "sparing tissue" }, "folders": [] },
+    { "name": "text is not a pattern: brackets", "filters": { "text": "(c8)" }, "folders": ["2021_Gao_pfoa"] },
+    { "name": "text is not a pattern: a dot", "filters": { "text": "p.oa" }, "folders": [] },
+    { "name": "a backslash and dollars", "filters": { "text": "$\\GAMMA$" }, "folders": ["2021_Cui_dose"] },
+    { "name": "the year field is not searched", "filters": { "text": "2019" }, "folders": [] },
+    { "name": "the added date is not searched", "filters": { "text": "2026-11" }, "folders": [] }
+  ]
+}

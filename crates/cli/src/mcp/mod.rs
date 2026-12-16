@@ -6,10 +6,10 @@
 //!
 //! It is meant to be started by an MCP client (mcp-hub on this machine). It speaks newline-delimited
 //! JSON-RPC 2.0 on stdin and stdout, UTF-8 whatever the console code page, and writes nothing else on
-//! stdout (log lines go to stderr). It does not depend on the current directory. The server name,
-//! version, instructions, the first 38 of the 41 tools (names, descriptions, input schemas, in order)
-//! and every answer and error text of those are those of dashboard_mcp.py; the protocol loop is written
-//! by hand (no MCP SDK), so that the bytes on stdout stay the same. The last three tools
+//! stdout (log lines go to stderr). It does not depend on the current directory. The server name and
+//! version, the tools that script had (names, input schemas, in order) and every answer and error text
+//! of those are those of dashboard_mcp.py; the protocol loop is written by hand (no MCP SDK), so that
+//! the bytes on stdout stay the same. The seven tools of the Collections are newer. The last three tools
 //! (`search_semantic`, `search_hybrid`, `find_related`, in `semantic.rs`) are the exception of
 //! ADR 0012: they run the embedding model in this process and never call the Dashboard.
 //!

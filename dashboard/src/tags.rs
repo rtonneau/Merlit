@@ -2,7 +2,8 @@
 //! (the check's `load_tag_table`). Reading it, and the cards that use each tag, is the core's
 //! (`merlit_core::tags`, through a `DiskSource`).
 //! This module edits it: add a tag, describe or rename one, remove one. A rename or a removal
-//! rewrites only the `tags:` line of the cards that use the tag. Every edit rebuilds INDEX.md and
+//! rewrites only the `tags:` line of the cards that use the tag; a rename also rewrites the saved filters
+//! of `collections.toml` that use it (a removal leaves them). Every edit rebuilds INDEX.md and
 //! library.bib through `cardmeta::write_and_rebuild` (which puts every file back when it fails)
 //! and commits nothing.
 //!
@@ -19,6 +20,7 @@ use merlit_core::frontmatter::{self, Value};
 pub use merlit_core::tags::{is_kebab, CardRef, TagInfo, FILE};
 
 use crate::cardmeta::{self, Builder};
+use crate::collections;
 use crate::source::DiskSource;
 
 /// Longest description the editor accepts (characters).
@@ -142,23 +144,25 @@ struct CardEdit {
 
 /// What a rename or a removal would write, without writing it (a Confirm request shows it and
 /// checks it again before it runs): the cards whose `tags:` line changes, and the current bytes of
-/// `tags.toml` and of those cards (None: the file is missing).
+/// `tags.toml`, of those cards and, when a saved filter changes, of `collections.toml` (None: the
+/// file is missing).
 #[derive(Debug)]
 pub struct Planned {
     pub cards: Vec<CardRef>,
     pub files: Vec<(PathBuf, Option<Vec<u8>>)>,
 }
 
-/// The tag list a write leaves and its card edits.
-type Plan = (Vec<(String, String)>, Vec<CardEdit>);
+/// The tag list a write leaves, its card edits and that of `collections.toml`.
+type Plan = (Vec<(String, String)>, Vec<CardEdit>, Option<collections::FileEdit>);
 
-fn planned(root: &Path, cards: Vec<CardEdit>) -> Planned {
+fn planned(root: &Path, (_, cards, filters): Plan) -> Planned {
     let mut files = vec![(root.join(FILE), fs::read(root.join(FILE)).ok())];
     let mut refs = vec![];
     for c in cards {
         files.push((c.path, Some(c.before)));
         refs.push(c.who);
     }
+    files.extend(filters.map(|f| (root.join(merlit_core::collections::FILE), Some(f.before))));
     Planned { cards: refs, files }
 }
 
@@ -195,16 +199,16 @@ fn plan_cards(root: &Path, f: impl Fn(&[String]) -> Option<Vec<String>>) -> Resu
     Ok(out)
 }
 
-/// Write `tags.toml` (from `tags`) and the edited cards, then rebuild; put everything back on failure.
-fn commit(root: &Path, builder: &Builder, tags: &[(String, String)], cards: Vec<CardEdit>) -> Result<TagsWritten, TagError> {
+/// Write `tags.toml`, the edited cards and `collections.toml`, then rebuild; put everything back on failure.
+fn commit(root: &Path, builder: &Builder, (tags, cards, filters): Plan) -> Result<TagsWritten, TagError> {
     let existing = fs::read_to_string(root.join(FILE)).ok();
-    let text = render(existing.as_deref(), tags);
+    let text = render(existing.as_deref(), &tags);
     // The file must read back as the list we mean.
     let back: Option<Vec<(String, String)>> = text.parse::<toml::Table>().ok().and_then(|d| {
         let t = d.get("tags")?.as_table()?;
         Some(t.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or("\u{0}").to_string())).collect())
     });
-    if back.as_deref() != Some(tags) {
+    if back.as_ref() != Some(&tags) {
         return Err(TagError::Failed("internal: tags.toml does not read back as intended; nothing saved".into()));
     }
     let mut files = vec![(root.join(FILE), text.into_bytes())];
@@ -213,6 +217,7 @@ fn commit(root: &Path, builder: &Builder, tags: &[(String, String)], cards: Vec<
         files.push((c.path, c.bytes));
         changed.push(c.who);
     }
+    files.extend(filters.map(|f| (root.join(merlit_core::collections::FILE), f.after)));
     cardmeta::write_and_rebuild(root, builder, &files, &["bib".to_string()], false).map_err(TagError::Failed)?;
     Ok(TagsWritten { tags: merlit_core::tags::list(&DiskSource::new(root)), changed })
 }
@@ -238,7 +243,7 @@ pub fn add(root: &Path, builder: &Builder, live: bool, name: &str, description: 
         return Err(TagError::Conflict(format!("the tag '{name}' exists already")));
     }
     tags.push((name.to_string(), description.to_string()));
-    commit(root, builder, &tags, vec![])
+    commit(root, builder, (tags, vec![], None))
 }
 
 /// The new name an edit of the tag `name` that asks for `requested` gives it: a rename.
@@ -246,7 +251,7 @@ pub fn new_name<'a>(name: &str, requested: Option<&'a str>) -> Option<&'a str> {
     requested.map(str::trim).filter(|n| *n != name)
 }
 
-/// Change the description of a tag, rename it (every card using it is rewritten), or both.
+/// Change the description of a tag, rename it (every card and saved filter using it is rewritten), or both.
 pub fn update(
     root: &Path,
     builder: &Builder,
@@ -256,8 +261,7 @@ pub fn update(
     description: Option<&str>,
 ) -> Result<TagsWritten, TagError> {
     guard(live)?;
-    let (tags, cards) = plan_update(root, name, requested, description)?;
-    commit(root, builder, &tags, cards)
+    commit(root, builder, plan_update(root, name, requested, description)?)
 }
 
 /// What a rename of `name` to `new` would write, refused as `update` would refuse it.
@@ -266,18 +270,16 @@ pub fn preview_rename(root: &Path, live: bool, name: &str, new: &str) -> Result<
     if new_name(name, Some(new)).is_none() {
         return Err(TagError::Invalid(format!("'{name}' is the name of the tag already: nothing to rename")));
     }
-    let (_, cards) = plan_update(root, name, Some(new), None)?;
-    Ok(planned(root, cards))
+    Ok(planned(root, plan_update(root, name, Some(new), None)?))
 }
 
 /// What a removal of `name` would write, refused as `remove` would refuse it.
 pub fn preview_remove(root: &Path, live: bool, name: &str) -> Result<Planned, TagError> {
     guard(live)?;
-    let (_, cards) = plan_remove(root, name)?;
-    Ok(planned(root, cards))
+    Ok(planned(root, plan_remove(root, name)?))
 }
 
-/// The tag list and the card edits of `update`.
+/// What `update` writes.
 fn plan_update(
     root: &Path,
     name: &str,
@@ -291,7 +293,7 @@ fn plan_update(
         check_description(d)?;
         tags[at].1 = d.to_string();
     }
-    let mut cards = vec![];
+    let (mut cards, mut filters) = (vec![], None);
     if let Some(new) = new_name(name, requested) {
         check_name(new)?;
         if tags.iter().any(|(n, _)| n == new) {
@@ -310,19 +312,24 @@ fn plan_update(
                 out
             })
         })?;
+        filters = collections::rename_in_filters(root, |f| {
+            if f.tag.as_deref() == Some(name) {
+                f.tag = Some(new.to_string());
+            }
+        })
+        .map_err(|(_, why)| TagError::Invalid(why))?;
     }
-    Ok((tags, cards))
+    Ok((tags, cards, filters))
 }
 
 /// Remove a tag from the list and strip it from every card that uses it. Refused (nothing written)
 /// when a card would be left with no tag or the list would be empty.
 pub fn remove(root: &Path, builder: &Builder, live: bool, name: &str) -> Result<TagsWritten, TagError> {
     guard(live)?;
-    let (tags, cards) = plan_remove(root, name)?;
-    commit(root, builder, &tags, cards)
+    commit(root, builder, plan_remove(root, name)?)
 }
 
-/// The tag list and the card edits of `remove`.
+/// What `remove` writes: the saved filters that use the tag stay.
 fn plan_remove(root: &Path, name: &str) -> Result<Plan, TagError> {
     let mut tags = load_strict(root)?;
     let at = tags.iter().position(|(n, _)| n == name).ok_or(TagError::NotFound)?;
@@ -342,7 +349,7 @@ fn plan_remove(root: &Path, name: &str) -> Result<Plan, TagError> {
             blocked.join(", ")
         )));
     }
-    Ok((tags, cards))
+    Ok((tags, cards, None))
 }
 
 #[cfg(test)]

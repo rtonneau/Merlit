@@ -10,7 +10,7 @@
   // `accept(request, text)`, `reject(request)`, `read(id)`: the link module's. `onclose()`: dismiss.
   import { untrack } from 'svelte';
   import { ARM_MS, MARGIN_MS, acceptGuard, acceptLabel, countdown, draftStats, outcome, size, statusClass, title, visible, type ConfirmRequest } from '../confirm/index.js';
-  import type { AuthorRenamePreview, BatchPreview, DonePreview, IngestPreview, RulingPreview, TagRemovePreview, TagRenamePreview } from '../generated/api.js';
+  import type { AuthorRenamePreview, BatchPreview, CollectionGone, CollectionRemovePreview, DonePreview, IngestPreview, RulingPreview, TagRemovePreview, TagRenamePreview } from '../generated/api.js';
   import { errorMessage } from './errors.js';
 
   interface Props {
@@ -135,6 +135,7 @@
   }
 
   const kind = (pdf: { kind: string; target: string | null }) => (pdf.kind === 'si' ? `supplement of ${v(pdf.target)}` : 'new paper');
+  const holds = (c: CollectionGone) => (c.papers === null ? 'smart collection' : `${String(c.papers)} paper(s) of its own`);
   const mergeFields: Partial<Record<string, string>> = { full_name: 'Full name', orcid: 'ORCID', affiliation: 'Affiliation', email: 'E-mail' };
   // Text from the agent or a file, as shown: hidden and control characters as their codes.
   function v(t: string | number | null | undefined) {
@@ -254,6 +255,15 @@
         </ul>
       {/if}
       <p class="mt-2 text-xs text-slate-500">INDEX.md and library.bib are rebuilt; nothing is committed.</p>
+    {:else if shown.action === 'collection_remove'}
+      {@const p = shown.preview as CollectionRemovePreview}
+      <p>{p.collections.length} collection(s) to delete:</p>
+      <ul class="mt-1 list-none space-y-1 pl-0" data-collections-gone>
+        {#each p.collections as c, i (i)}
+          <li class="break-words"><bdi class="font-medium">{v(c.name)}</bdi> <span class="text-slate-500">{holds(c)}{#if c.parent !== null}, in <bdi>{v(c.parent)}</bdi>{/if}</span></li>
+        {/each}
+      </ul>
+      <p class="mt-2">No paper is deleted: every paper stays in the Library. Nothing is committed.</p>
     {/if}
   </div>
 

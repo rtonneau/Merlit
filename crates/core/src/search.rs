@@ -10,9 +10,9 @@
 //! found. The index has no watcher of its own: whoever owns the files calls
 //! [`SearchIndex::update_path`] when one changes (the server's file watcher does).
 //!
-//! Entry point: [`SearchIndex`] (`build`, `update_path`, `search`).
+//! Entry point: [`SearchIndex`] (`build`, `update_path`, `search`, `search_in`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::RwLock;
 
 use serde::Serialize;
@@ -70,8 +70,9 @@ pub struct Hit {
 #[derive(Debug, Serialize, PartialEq)]
 pub struct SearchResult {
     pub query: String,
-    /// Number of matches in the whole index (may exceed `hits.len()`).
+    /// Number of matches in the files searched (may exceed `hits.len()`).
     pub total: usize,
+    /// The files searched: the whole index, or those of the papers the search is limited to.
     pub indexed_files: usize,
     pub hits: Vec<Hit>,
 }
@@ -240,18 +241,24 @@ impl SearchIndex {
 
     /// Plain-text, case-insensitive search. `limit` caps the hits returned, not `total`.
     pub fn search(&self, q: &str, limit: usize) -> SearchResult {
+        self.search_in(q, limit, None)
+    }
+
+    /// As [`search`](Self::search), in the files of `papers` (paper folders) only; None: in every file, the notes included.
+    pub fn search_in(&self, q: &str, limit: usize, papers: Option<&HashSet<String>>) -> SearchResult {
         let docs = self.docs.read().unwrap_or_else(|e| e.into_inner());
+        let searched = |doc: &Doc| papers.is_none_or(|within| doc.paper.as_ref().is_some_and(|p| within.contains(p)));
         let mut result = SearchResult {
             query: q.to_string(),
             total: 0,
-            indexed_files: docs.len(),
+            indexed_files: docs.values().filter(|doc| searched(doc)).count(),
             hits: Vec::new(),
         };
         let needle = query_key(q);
         if needle.is_empty() {
             return result;
         }
-        for (rel, doc) in docs.iter() {
+        for (rel, doc) in docs.iter().filter(|(_, doc)| searched(doc)) {
             let mut i = 0;
             while i + needle.len() <= doc.key.len() {
                 if doc.key[i] == needle[0] && doc.key[i..i + needle.len()] == needle[..] {
@@ -428,6 +435,22 @@ mod tests {
         let r = idx.search("mylar", 2);
         assert_eq!(r.total, 4);
         assert_eq!(r.hits.len(), 2);
+    }
+
+    // scenario: dashboard/Open collection limits the search
+    #[test]
+    fn a_search_in_some_papers_counts_and_returns_only_theirs() {
+        let mut src = fixture();
+        src.insert("papers/2099_B_y/card.md", "Mylar and mylar.\n");
+        let idx = SearchIndex::build(&src);
+        assert_eq!(idx.search("mylar", 100).total, 6);
+        // the limit applies after: the first file of the index is not of this paper
+        let within = |folder: &str| HashSet::from([folder.to_string()]);
+        let r = idx.search_in("mylar", 1, Some(&within("2099_B_y")));
+        assert_eq!((r.total, r.indexed_files, r.hits.len()), (2, 1, 1));
+        assert_eq!(r.hits[0].paper.as_deref(), Some("2099_B_y"));
+        assert_eq!(idx.search_in("mylar", 100, Some(&within("2099_A_x"))).total, 3, "the note is of no paper");
+        assert_eq!(idx.search_in("mylar", 100, Some(&HashSet::new())).total, 0);
     }
 
     #[test]

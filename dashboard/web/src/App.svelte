@@ -14,15 +14,16 @@
   import { oneUse } from './oneUse.js';
   import { errorText } from './shared/errors.js';
   import { answerClose, forwardShortcuts, receiveCommands, sendState } from './appWindow.js';
-  import { Header, Notices, StatusBar, layoutOf } from './shell/index.js';
-  import { createMenuCommands, saveTheme } from './menuCommands.js';
+  import { NavBar, Notices, StatusBar, layoutOf } from './shell/index.js';
+  import { createMenuCommands, openEntry, saveTheme, viewCommand, type MenuApp } from './menuCommands.js';
   import { ConfirmDialog, type FilterRequest, type LibraryFilter, type OpenRequest } from './shared/index.js';
   import type { ConfirmRequest } from './confirm/index.js';
   import { INITIAL, startLink, type Link, type LinkChange, type LinkState } from './link/index.js';
   import { createScreen, createViews, type Outdated, type ViewName } from './screen/index.js';
-  import type { Health, IssueList, SettingsView, TaskListing } from './generated/api.js';
+  import { ALL_PAPERS, SideBar, entryAfterLoad, entryAfterNav, entryName, type Entry } from './collections/index.js';
+  import type { ApiError, CollectionList, Health, IssueList, SettingsView, TaskListing } from './generated/api.js';
 
-  // The layout is decided once, before the first paint: the App window has a status bar, a browser tab the header.
+  // The layout is decided once, before the first paint: the App window has a status bar, a browser tab the counts in its nav bar.
   const layout = layoutOf();
   let current = $state<ViewName>('Library');
   let root = $state('');
@@ -33,6 +34,13 @@
   const addClick = oneUse();
   let issues = $state<{ open: number; errors: number } | null>(null); // { open, errors } or null while unknown
   let queued = $state<number | null>(null);
+  let navHeight = $state(0);
+  // The Collections as last read, why they cannot be read now, and the entry of the side bar the Library shows.
+  let collections = $state.raw<CollectionList | null>(null);
+  let collectionsFailure = $state('');
+  let entry = $state.raw<Entry>(ALL_PAPERS);
+  let collectionsAsked = 0;
+  let hidden = $state.raw<string[]>([]); // the fixed entries of the side bar that Settings hides
   let filterRequest = $state<FilterRequest | null>(null); // { tag } or { author }, plus a counter n: the Library shows that filter only
   let openRequest = $state<OpenRequest | null>(null); // { folder } plus a counter n: the Library opens that paper
   let filterCount = 0;
@@ -57,6 +65,14 @@
       view: () => current,
       go,
       show,
+      entry: () => ({ ...entry, name: entryName(entry, collections) }),
+      openCollection(id, list) {
+        // A load on its way may be older than a Collection the agent just made, and would leave it.
+        collectionsAsked++;
+        collections = list;
+        collectionsFailure = '';
+        go('Library', { collection: id });
+      },
       refresh() {
         void refreshCounts();
         void loadTagInfo();
@@ -95,7 +111,7 @@
 
   // The question of a command that would lose input: { reason, answer }. A newer one declines the older.
   let leaving = $state<{ reason: string; answer(go: boolean): void } | null>(null);
-  const menu = createMenuCommands({
+  const menuApp: MenuApp = {
     views,
     view: () => current,
     go,
@@ -115,7 +131,13 @@
       views.get('settings')?.themed(t);
     },
     toggleLink: () => (linkState.paused ? (link as Link).resume() : (link as Link).pause()),
-  });
+  };
+  const menu = createMenuCommands(menuApp);
+  // The nav bar and the status bar go through the menu's command: it asks before it leaves unsaved input.
+  function navigate(view: ViewName | 'Add papers') {
+    menuFailure = '';
+    menu(viewCommand(view)).catch((e: unknown) => { menuFailure = errorText(e); });
+  }
   // The shortcuts the App window does not see (Windows): the page sends them on, once each.
   $effect(() => forwardShortcuts());
   let menuFailure = $state(''); // why the last menu command failed
@@ -156,12 +178,28 @@
 
   async function json<T>(url: string): Promise<T> {
     const r = await fetch(url);
-    if (!r.ok) throw new Error('HTTP ' + String(r.status));
-    return r.json() as Promise<T>;
+    const d = (await r.json()) as T & Partial<ApiError>;
+    if (!r.ok) throw new Error(d.error || 'HTTP ' + String(r.status));
+    return d;
   }
 
-  // Counts on the nav: open issues (red when one of them is an error) and queued tasks.
+  // The side bar's Collections; when they cannot be read, the last ones stay beside the reason.
+  async function loadCollections() {
+    const mine = ++collectionsAsked;
+    try {
+      const list = await json<CollectionList>('/api/collections');
+      if (mine !== collectionsAsked) return; // a later load replaces this one
+      collections = list;
+      collectionsFailure = '';
+      entry = entryAfterLoad(entry, list);
+    } catch (e) {
+      if (mine === collectionsAsked) collectionsFailure = errorText(e);
+    }
+  }
+
+  // Counts on the nav: open issues (red when one of them is an error) and queued tasks; and those of the side bar.
   async function refreshCounts() {
+    void loadCollections();
     try {
       const d = await json<IssueList>('/api/issues');
       const open = d.issues.filter((i) => i.status === 'open');
@@ -180,7 +218,10 @@
   // Sync the dark class with the saved theme setting (Settings applies it itself on save).
   $effect(() => {
     json<SettingsView>('/api/settings')
-      .then((d) => { applyTheme(d.settings.theme); })
+      .then((d) => {
+        applyTheme(d.settings.theme);
+        hidden = d.settings.side_bar_hidden ?? [];
+      })
       .catch(() => {});
   });
 
@@ -200,7 +241,8 @@
   });
 
   // 'Add papers' is the Library with its Add papers panel open.
-  function go(view: ViewName | 'Add papers') {
+  function go(view: ViewName | 'Add papers', to?: Entry) {
+    entry = entryAfterNav(entry, view, to);
     if (view === 'Add papers') {
       add++;
       addClick.mark();
@@ -225,8 +267,11 @@
     void refreshCounts();
   }
 
-  // The Authors view opens the Library filtered by one author.
-  function showLibraryFiltered(f: LibraryFilter) {
+  // A click on a tag or an author, in any view, shows all its papers; asks first when that leaves input.
+  async function showLibraryFiltered(f: LibraryFilter) {
+    const unsaved = screen.unsaved();
+    if (unsaved !== null && !(await menuApp.ask(unsaved))) return;
+    entry = ALL_PAPERS;
     filterRequest = { ...f, n: ++filterCount };
     switchTo('Library');
   }
@@ -241,39 +286,37 @@
 </script>
 
 <div class="flex min-h-screen flex-col">
-  {#if layout === 'header'}
-    <Header {current} {root} {issues} {queued} link={linkState} {go} onpause={() => (link as Link).pause()} onresume={() => (link as Link).resume()}>
-      {@render notices()}
-    </Header>
-  {:else if menuFailure || notes.length || outdated}
-    <div class="sticky top-0 z-10 border-b border-slate-200 bg-white/95 pt-3 backdrop-blur dark:border-slate-800 dark:bg-slate-950/95">
-      {@render notices()}
-    </div>
-  {/if}
+  <NavBar bind:height={navHeight} counts={layout === 'header'} {current} {root} {issues} {queued} link={linkState} go={navigate} onpause={() => (link as Link).pause()} onresume={() => (link as Link).resume()}>
+    {@render notices()}
+  </NavBar>
 
-  <main class="mx-auto w-full max-w-[110rem] flex-1 px-6 py-6">
-    <h1 class="mb-4">{current}</h1>
-    {#if current === 'Library'}
-      <Library {home} {add} {addClick} {filterRequest} {openRequest} {views} />
-    {:else if current === 'Issues'}
-      <Issues onchange={refreshCounts} {views} />
-    {:else if current === 'Tasks'}
-      <Tasks onchange={refreshCounts} {views} />
-    {:else if current === 'Tags'}
-      <Tags {views} />
-    {:else if current === 'Authors'}
-      <Authors onfilter={showLibraryFiltered} onopen={showLibraryPaper} {views} />
-    {:else if current === 'Semantic'}
-      <Semantic onopen={showLibraryPaper} {views} />
-    {:else if current === 'Maintenance'}
-      <Maintenance onopen={showLibraryPaper} {views} />
-    {:else}
-      <Settings {views} />
-    {/if}
-  </main>
+  <div class="flex flex-1">
+    <SideBar list={collections} failure={collectionsFailure} open={current === 'Library' ? entry : null} {hidden} top={navHeight} onopen={(to: Entry) => void openEntry(menuApp, to)} onchange={loadCollections} />
+
+    <main class="mx-auto w-full min-w-0 max-w-[110rem] flex-1 px-6 py-6">
+      <h1 class="mb-4">{current}</h1>
+      {#if current === 'Library'}
+        <Library {home} {add} {addClick} {filterRequest} {openRequest} {entry} {collections} onfilter={(f: LibraryFilter) => void showLibraryFiltered(f)} onpapers={loadCollections} onchange={loadCollections} {views} />
+      {:else if current === 'Issues'}
+        <Issues onchange={refreshCounts} {views} />
+      {:else if current === 'Tasks'}
+        <Tasks onchange={refreshCounts} {views} />
+      {:else if current === 'Tags'}
+        <Tags {views} />
+      {:else if current === 'Authors'}
+        <Authors onfilter={(f: LibraryFilter) => void showLibraryFiltered(f)} onopen={showLibraryPaper} {views} />
+      {:else if current === 'Semantic'}
+        <Semantic onopen={showLibraryPaper} {views} />
+      {:else if current === 'Maintenance'}
+        <Maintenance onopen={showLibraryPaper} {views} />
+      {:else}
+        <Settings {views} onsettings={(h: string[]) => (hidden = h)} />
+      {/if}
+    </main>
+  </div>
 
   {#if layout === 'bar'}
-    <StatusBar {current} {root} {issues} {queued} link={linkState} {go} onpause={() => (link as Link).pause()} onresume={() => (link as Link).resume()} />
+    <StatusBar {current} {root} {issues} {queued} link={linkState} go={navigate} onpause={() => (link as Link).pause()} onresume={() => (link as Link).resume()} />
   {/if}
 
   {#if leaving}

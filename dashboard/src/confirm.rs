@@ -14,6 +14,7 @@
 //! | `tag_rename` | `tag`, `name` | renaming the tag (every card that uses it) |
 //! | `tag_remove` | `tag` | removing the tag (from every card that uses it) |
 //! | `author_rename` | `author`, `name`, `merge` (true to merge into an existing author) | renaming or merging the author |
+//! | `collection_remove` | `collection` (its id) | deleting the Collection and every one inside it; the papers stay |
 //!
 //! What runs is the Dashboard button's own code, checks and all-or-nothing behaviour included
 //! (lib.rs, the `*_locked` functions), with the parameters fixed when it was asked (the budget and
@@ -44,7 +45,7 @@ use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{Map, Value};
 
 use crate::link::{self, Changed, Confirm, ConfirmState, Link, Outcome};
-use crate::{authors, dto, error, ingest, issues, settings, tags, tasks, AppState};
+use crate::{authors, collections, dto, error, ingest, issues, settings, tags, tasks, AppState};
 
 /// Largest body of a request or of an answer: a Ruling's text of `RULING_MAX` characters fits,
 /// whatever they are (JSON escapes one in at most 12 bytes).
@@ -52,10 +53,11 @@ const BODY_MAX: usize = 256 * 1024;
 /// Longest Ruling text, in characters.
 const RULING_MAX: usize = 20_000;
 /// Longest tag or author name: short enough that a summary holding two of them is never cut
-/// (`link::SUMMARY_MAX`; `ask` checks the summary too).
+/// (`link::SUMMARY_MAX`; `ask` checks the summary too). A Collection's name, which comes from the file,
+/// is cut to it in the summary; the panel's body shows it whole.
 const NAME_MAX: usize = 60;
 /// Longest issue id: more than any `file_issue` makes (`YYYY-MM-DD_` + a slug of at most 60
-/// characters + a `-N` suffix), and a summary holds one only.
+/// characters + a `-N` suffix), and a summary holds one only. Also that of a Collection's id.
 const ISSUE_MAX: usize = 100;
 /// Longest PDF path (shown in the panel's body only).
 const PATH_MAX: usize = 300;
@@ -63,8 +65,8 @@ const PATH_MAX: usize = 300;
 const PDFS_MAX: usize = 200;
 
 /// The kinds, as `action` names them.
-pub const ACTIONS: [&str; 7] =
-    ["ingest", "batch", "ruling", "done", "tag_rename", "tag_remove", "author_rename"];
+pub const ACTIONS: [&str; 8] =
+    ["ingest", "batch", "ruling", "done", "tag_rename", "tag_remove", "author_rename", "collection_remove"];
 
 /// What the agent asked for, with what is fixed when it is asked.
 #[derive(Clone, Debug, PartialEq)]
@@ -79,6 +81,8 @@ pub enum Request {
     TagRename { tag: String, name: String },
     TagRemove { tag: String },
     AuthorRename { author: String, name: String, merge: bool },
+    /// `collection`: its id.
+    CollectionRemove { collection: String },
 }
 
 #[derive(Deserialize)]
@@ -129,6 +133,12 @@ struct AuthorAsk {
     merge: bool,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CollectionAsk {
+    collection: String,
+}
+
 fn fields<T: DeserializeOwned>(rest: Value) -> Result<T, String> {
     serde_json::from_value(rest).map_err(|e| e.to_string())
 }
@@ -165,7 +175,7 @@ pub fn hidden(c: char) -> bool {
 }
 
 /// Why `text` cannot be shown as itself: a control character (but those `allowed`) or a hidden one.
-fn unseen(what: &str, text: &str, allowed: &[char]) -> Result<(), String> {
+pub(crate) fn unseen(what: &str, text: &str, allowed: &[char]) -> Result<(), String> {
     match text.chars().find(|c| (c.is_control() && !allowed.contains(c)) || hidden(*c)) {
         Some(c) => Err(format!(
             "\"{what}\" holds U+{:04X}, a control, format or invisible character the Dashboard does not show; leave it out",
@@ -173,6 +183,13 @@ fn unseen(what: &str, text: &str, allowed: &[char]) -> Result<(), String> {
         )),
         None => Ok(()),
     }
+}
+
+/// `text` from a file with the characters `unseen` refuses as their codes, as the panel shows them
+/// (confirm.ts `visible`): a summary is also shown in the activity list and in the tabs' notices.
+fn visible(text: &str) -> String {
+    let shown = |c: char| if c.is_control() || hidden(c) { format!("⟦U+{:04X}⟧", c as u32) } else { c.to_string() };
+    text.chars().map(shown).collect()
 }
 
 /// A name the request gives: not empty, not too long, nothing hidden in it.
@@ -254,6 +271,11 @@ impl Request {
                 name("name", &a.name)?;
                 Request::AuthorRename { author: a.author, name: a.name, merge: a.merge }
             }
+            "collection_remove" => {
+                let a: CollectionAsk = fields(rest)?;
+                limited("collection", &a.collection, ISSUE_MAX)?;
+                Request::CollectionRemove { collection: a.collection }
+            }
             other => return Err(format!("unknown action {other:?}; it is one of {}", ACTIONS.join(", "))),
         };
         Ok(request)
@@ -268,6 +290,7 @@ impl Request {
             Request::TagRename { .. } => "tag_rename",
             Request::TagRemove { .. } => "tag_remove",
             Request::AuthorRename { .. } => "author_rename",
+            Request::CollectionRemove { .. } => "collection_remove",
         }
     }
 
@@ -281,6 +304,7 @@ impl Request {
             Request::TagRename { tag, name } => format!("rename tag {tag} to {}", name.trim()),
             Request::TagRemove { tag } => format!("remove tag {tag}"),
             Request::AuthorRename { author, name, .. } => format!("rename author {author} to {name}"),
+            Request::CollectionRemove { collection } => format!("delete collection {collection}"),
         }
     }
 
@@ -311,6 +335,15 @@ impl Request {
                     format!("merge author {from} into {into} ({})", cards())
                 }
             }
+            Request::CollectionRemove { .. } => {
+                let gone = preview["collections"].as_array().map_or(&[][..], Vec::as_slice);
+                let name = gone.first().and_then(|c| c["name"].as_str()).unwrap_or("");
+                let inside = match gone.len().saturating_sub(1) {
+                    0 => String::new(),
+                    n => format!(" and the {} inside it", count(n, "collection")),
+                };
+                format!("delete collection '{}'{inside}", link::bounded(visible(name), NAME_MAX))
+            }
         }
     }
 
@@ -340,6 +373,7 @@ impl Request {
             Request::Ruling { .. } | Request::Done { .. } => &["Issues"],
             Request::TagRename { .. } | Request::TagRemove { .. } => &["Library", "Tags"],
             Request::AuthorRename { .. } => &["Library", "Authors"],
+            Request::CollectionRemove { .. } => &["Library"],
         };
         let papers = preview["cards"]
             .as_array()
@@ -580,6 +614,12 @@ fn prepare(st: &AppState, request: &Request, today: &str) -> Result<Prepared, Re
                 name: authors::normalise(name),
             })
         }
+        Request::CollectionRemove { collection } => {
+            // The whole file, read before what is shown: a change between the two ends the request.
+            d.file(&root.join(merlit_core::collections::FILE));
+            let gone = collections::preview_delete(root, collection).map_err(|(status, why)| no(error(status, why)))?;
+            dto::to_value(&dto::CollectionRemovePreview { collections: gone })
+        }
     };
     Ok(Prepared { preview, digest: d.finish() })
 }
@@ -606,6 +646,7 @@ fn execute(st: &AppState, request: &Request, text: Option<&str>, today: &str, st
             let body = authors::Update { name: Some(name.clone()), merge: *merge, ..authors::Update::default() };
             authors::update(root, b, live, author, &body)
         }),
+        Request::CollectionRemove { collection } => collections::delete_locked(st, collection),
     }
 }
 
@@ -1265,6 +1306,44 @@ mod tests {
         assert!(s["changes"].as_array().unwrap().iter().all(|c| !c["what"].as_str().unwrap().starts_with("the user confirmed")));
     }
 
+    // scenario: agent-link/Changed base ends the request
+    #[tokio::test]
+    async fn a_rename_that_changes_a_saved_filter_rests_on_the_collections_file() {
+        let bed = bed("stale-filters", LONG);
+        let tab = open_tab(&bed.app, 1).await;
+        let accept = |id: &Value| answer_(id.as_str().unwrap(), "accept", json!({ "tab": tab.id }));
+        let picked = file(&bed, "collections.toml");
+        let smart = |filter: &str| format!("{picked}\n[[collections]]\nid = \"s\"\nname = \"S\"\nfilters = {{ {filter} }}\n");
+        fs::create_dir_all(bed.root.join("papers/2097_V_r")).unwrap();
+        fs::write(bed.root.join("papers/2097_V_r/card.md"), file(&bed, "papers/2098_U_q/card.md").replace("U_2098", "V_2097").replace("Author A.", "Third C.")).unwrap();
+        for (request, filter) in [
+            (json!({ "action": "tag_rename", "tag": "pfas", "name": "pfoa" }), "tag = \"pfas\""),
+            (json!({ "action": "author_rename", "author": "Other B.", "name": "New N." }), "author = \"Other B.\""),
+            (json!({ "action": "author_rename", "author": "Third C.", "name": "Author A.", "merge": true }), "author = \"Third C.\""),
+        ] {
+            // asked with a filter that uses the name, or before there is one: the file changes since
+            for (shown, now) in [(smart(filter), smart(filter) + "# more\n"), (picked.clone(), smart(filter))] {
+                fs::write(bed.root.join("collections.toml"), shown).unwrap();
+                let asked = ask_ok(&bed, request.clone()).await;
+                fs::write(bed.root.join("collections.toml"), now).unwrap();
+                let before = snapshot(&bed.root);
+                let (_, v) = send(&bed.app, accept(&asked["id"])).await;
+                assert_eq!(v["state"], "stale", "{request}: {v}");
+                assert!(v["reason"].as_str().unwrap().contains("the content of a file"), "{v}");
+                assert_eq!(snapshot(&bed.root), before);
+            }
+            // a file the rename does not change does not end the request
+            fs::write(bed.root.join("collections.toml"), &picked).unwrap();
+            let asked = ask_ok(&bed, request.clone()).await;
+            fs::write(bed.root.join("collections.toml"), format!("{picked}# more\n")).unwrap();
+            assert_eq!(send(&bed.app, accept(&asked["id"])).await.1["state"], "done", "{request}");
+        }
+        fs::write(bed.root.join("collections.toml"), smart("tag = \"pfoa\"")).unwrap();
+        let asked = ask_ok(&bed, json!({ "action": "tag_rename", "tag": "pfoa", "name": "pfas" })).await;
+        assert_eq!(send(&bed.app, accept(&asked["id"])).await.1["state"], "done");
+        assert!(file(&bed, "collections.toml").contains("tag = \"pfas\""));
+    }
+
     // scenario: agent-link/Request shows what will run
     // scenario: agent-link/User edits the drafted Ruling
     #[tokio::test]
@@ -1344,6 +1423,157 @@ mod tests {
         assert!(file(&bed, "papers/2097_V_r/card.md").contains("authors: [Author A.]"));
     }
 
+    /// A hand-picked Collection `one` with a Smart one and another hand-picked one inside it, and `two` beside it.
+    const TREE: &str = r#"[[collections]]
+id = "one"
+name = "One"
+papers = ["2099_T_p"]
+
+[[collections]]
+id = "two"
+name = "Two"
+papers = ["2098_U_q"]
+
+[[collections]]
+id = "in"
+name = "Inside"
+parent = "one"
+papers = []
+
+[[collections]]
+id = "deep"
+name = "Deep"
+parent = "in"
+filters = { tag = "flash" }
+"#;
+
+    fn remove_(id: &str) -> Value {
+        json!({ "action": "collection_remove", "collection": id })
+    }
+
+    // scenario: agent-link/Request shows what will run
+    // scenario: agent-link/Only the user's accept runs it, once
+    // scenario: agent-link/One request at a time
+    // scenario: agent-link/Agent learns the outcome
+    #[tokio::test]
+    async fn a_collection_is_deleted_once_after_the_users_accept_with_all_it_showed() {
+        let bed = bed("collection", LONG);
+        let mut tab = open_tab(&bed.app, 1).await;
+        fs::write(bed.root.join("collections.toml"), TREE).unwrap();
+        let before = snapshot(&bed.root);
+        // a direct delete is refused and names the Confirm request
+        let (st, v) = send(&bed.app, json_("DELETE", "/api/collections/one", None, true)).await;
+        assert_eq!((st, &v["error"]), (StatusCode::FORBIDDEN, &json!(link::COLLECTION_REMOVAL_REASON)));
+
+        let asked = ask_ok(&bed, remove_("one")).await;
+        assert_eq!(tab.until("confirm").await, asked);
+        assert_eq!(asked["summary"], "delete collection 'One' and the 2 collections inside it");
+        assert_eq!(
+            asked["preview"],
+            json!({ "collections": [
+                { "name": "One", "papers": 1, "parent": null },
+                { "name": "Inside", "papers": 0, "parent": "One" },
+                { "name": "Deep", "papers": null, "parent": "Inside" },
+            ] })
+        );
+        let id = asked["id"].as_str().unwrap();
+        // another one is refused while it waits, and no agent answers it
+        let (st, v) = send(&bed.app, ask_(remove_("two"))).await;
+        assert_eq!((st, &v["error"]), (StatusCode::CONFLICT, &json!(link::CONFIRM_BUSY_REASON)));
+        for verb in ["accept", "reject"] {
+            let req = json_("POST", &format!("/api/link/confirm/{id}/{verb}"), Some(json!({ "tab": tab.id })), true);
+            assert_eq!(send(&bed.app, req).await.0, StatusCode::FORBIDDEN);
+        }
+        assert_eq!(read_(&bed, id).await["state"], "pending");
+        assert_eq!(snapshot(&bed.root), before, "nothing ran");
+
+        let accepts: Vec<_> = (0..4).map(|_| waiting(&bed.app, answer_(id, "accept", json!({ "tab": tab.id })))).collect();
+        let mut ran = 0;
+        for a in accepts {
+            let (st, v) = soon(a).await;
+            assert!(st == StatusCode::CONFLICT || v["state"] == "done", "{v}");
+            ran += usize::from(st == StatusCode::OK);
+        }
+        assert_eq!(ran, 1);
+        let v = read_(&bed, id).await;
+        assert_eq!((&v["state"], &v["result"]), (&json!("done"), &json!({ "id": "one" })));
+        // the Collections that were shown are gone; nothing else changed, the papers included
+        let after = snapshot(&bed.root);
+        let changed: Vec<_> = before.iter().filter(|(path, bytes)| after.get(*path) != Some(bytes)).map(|(path, _)| path.clone()).collect();
+        assert_eq!((changed, after.len()), (vec![bed.root.join("collections.toml")], before.len()));
+        let (_, list) = send(&bed.app, json_("GET", "/api/collections", None, true)).await;
+        assert_eq!(list["collections"].as_array().unwrap().iter().map(|c| &c["id"]).collect::<Vec<_>>(), ["two"]);
+        let change = status_of(&bed.app).await["changes"].as_array().unwrap().last().unwrap().clone();
+        assert_eq!(change["what"], "the user confirmed: delete collection 'One' and the 2 collections inside it");
+        assert_eq!(change["views"], json!(["Library"]));
+    }
+
+    // scenario: agent-link/Request that ends runs nothing
+    // scenario: agent-link/Changed base ends the request
+    #[tokio::test]
+    async fn a_collection_stays_when_its_request_ends_or_the_file_changed() {
+        let toml = "collections.toml";
+        {
+            let bed = bed("collection-expired", Duration::from_millis(300));
+            let _tab = open_tab(&bed.app, 1).await;
+            let before = file(&bed, toml);
+            let asked = ask_ok(&bed, remove_("one")).await;
+            until_state(&bed, asked["id"].as_str().unwrap(), "expired").await;
+            assert_eq!(file(&bed, toml), before);
+        }
+        let bed = bed("collection-ended", LONG);
+        let tab = open_tab(&bed.app, 1).await;
+        let answer = |asked: &Value, verb: &str| answer_(asked["id"].as_str().unwrap(), verb, json!({ "tab": tab.id }));
+        // the file as it was asked on, and as it is when the user accepts
+        let more = format!("{TREE}\n[[collections]]\nid = \"new\"\nname = \"New\"\nparent = \"one\"\npapers = []\n");
+        for (now, part) in [
+            (more.as_str(), "its collections changed"),
+            (&TREE.replace("2098_U_q", "2099_T_p"), "the content of a file"),
+            (&format!("{TREE}# a comment\n"), "the content of a file"),
+            ("", "no collection has the id 'one'"),
+            ("[[collections]\n", "collections.toml cannot be used"),
+        ] {
+            fs::write(bed.root.join(toml), TREE).unwrap();
+            let asked = ask_ok(&bed, remove_("one")).await;
+            fs::write(bed.root.join(toml), now).unwrap();
+            let (_, v) = send(&bed.app, answer(&asked, "accept")).await;
+            assert_eq!(v["state"], "stale", "{v}");
+            assert!(v["reason"].as_str().unwrap().contains(part), "{part}: {v}");
+            assert_eq!(file(&bed, toml), now, "nothing was deleted");
+        }
+        fs::write(bed.root.join(toml), TREE).unwrap();
+        let asked = ask_ok(&bed, remove_("one")).await;
+        assert_eq!(send(&bed.app, answer(&asked, "reject")).await.1["state"], "rejected");
+        assert_eq!(send(&bed.app, answer(&asked, "accept")).await.0, StatusCode::CONFLICT);
+        let asked = ask_ok(&bed, remove_("one")).await;
+        drop(tab);
+        until_state(&bed, asked["id"].as_str().unwrap(), "cancelled").await;
+        assert_eq!(file(&bed, toml), TREE);
+    }
+
+    // scenario: agent-link/Hidden characters cannot mislead
+    #[tokio::test]
+    async fn a_collection_name_from_the_file_hides_nothing() {
+        let bed = bed("collection-unseen", LONG);
+        let tab = open_tab(&bed.app, 1).await;
+        let (st, v) = send(&bed.app, ask_(remove_("one\u{202E}"))).await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(v["error"].as_str().unwrap().contains("U+202E"), "{v}");
+        let long = "n".repeat(300);
+        for (name, shown) in [
+            ("a\u{202E}b\u{200B}\u{7}", "a\u{27E6}U+202E\u{27E7}b\u{27E6}U+200B\u{27E7}\u{27E6}U+0007\u{27E7}".to_string()),
+            // cut in the summary only
+            (long.as_str(), format!("{}...", "n".repeat(NAME_MAX - 3))),
+        ] {
+            fs::write(bed.root.join("collections.toml"), TREE.replace("\"One\"", &json!(name).to_string())).unwrap();
+            let asked = ask_ok(&bed, remove_("one")).await;
+            assert_eq!(asked["summary"], format!("delete collection '{shown}' and the 2 collections inside it"));
+            // the panel shows it whole, its hidden characters as codes (confirm.ts `visible`)
+            assert_eq!((&asked["preview"]["collections"][0]["name"], &asked["preview"]["collections"][1]["parent"]), (&json!(name), &json!(name)));
+            send(&bed.app, answer_(asked["id"].as_str().unwrap(), "reject", json!({ "tab": tab.id }))).await;
+        }
+    }
+
     #[tokio::test]
     async fn a_request_is_refused_as_its_action_would_be_and_shows_nothing() {
         let bed = bed("refused", LONG);
@@ -1378,6 +1608,10 @@ mod tests {
             (json!({ "action": "author_rename", "author": "Other B.", "name": "Other  B." }), 400),
             (json!({ "action": "author_rename", "author": "Nobody N.", "name": "x" }), 404),
             (json!({ "action": "author_rename", "author": "Other B.", "name": "A, B" }), 400),
+            (json!({ "action": "collection_remove" }), 422),
+            (json!({ "action": "collection_remove", "collection": " " }), 422),
+            (json!({ "action": "collection_remove", "collection": "one", "papers": true }), 422),
+            (json!({ "action": "collection_remove", "collection": "One" }), 404),
         ] {
             let (st, v) = send(&bed.app, ask_(body.clone())).await;
             assert_eq!(st.as_u16(), status, "{body}: {v}");

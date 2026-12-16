@@ -1522,3 +1522,28 @@ fn json_output_carries_paper_and_kind() {
     assert!(code == 1 && got["papers"] == 1 && got["warnings"] == serde_json::json!([]), "{out}");
     assert!(got["errors"].as_array().unwrap().iter().all(|e| e["paper"] == FOLDER), "{out}");
 }
+
+// ---- collections.toml ---------------------------------------------------------------------
+
+// scenario: base-check/Invalid collections file is an error
+#[test]
+fn collections_check_fails_on_an_invalid_file_and_passes_without_one() {
+    let base = Base::new("collections-invalid");
+    assert!(!base.path("collections.toml").exists());
+    assert_eq!(base.run(&["check"]).0, 0);
+    base.write("collections.toml", "[[collections]]\nid = \"a\"\nname = \"To read\"\nparent = \"b\"\npapers = []\n");
+    let (code, out) = base.run(&["check"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("ERROR ") && out.contains("collections.toml: collection 'To read': its parent 'b' does not exist"), "{out}");
+}
+
+// scenario: base-check/Missing paper is a warning
+#[test]
+fn collections_check_warns_about_a_missing_paper_and_still_passes() {
+    let base = Base::new("collections-missing-paper");
+    base.write("collections.toml", &format!("[[collections]]\nid = \"a\"\nname = \"To read\"\npapers = [\"{FOLDER}\", \"1999_Gone\"]\n"));
+    let (code, out) = base.run(&["check"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("WARNING ") && out.contains("collections.toml: collection 'To read': no paper folder '1999_Gone'"), "{out}");
+    assert!(!out.contains(&format!("no paper folder '{FOLDER}'")), "{out}");
+}

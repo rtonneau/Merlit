@@ -75,6 +75,7 @@ env/<MACHINE>/settings.toml   the machine settings of each desktop (see The `mer
 tags.toml                     the tag list (see Tags)
 library.bib                   BibTeX of the papers in this base, one entry per paper
 authors.toml                  author details: full name, ORCID, affiliation, e-mail (see Authors)
+collections.toml              optional: the user's collections of papers (see Collections)
 records.sqlite                all records.yaml as a SQLite database (generated, binary)
 records.sql                   the same database as sorted SQL text (generated)
 ```
@@ -203,7 +204,7 @@ When the user asks about what is on their screen, to be shown something in the D
 for a Dashboard action, use the Dashboard's MCP tools (`merlit mcp`; server
 `merlit` in mcp-hub) and start with `link_status`; otherwise read the files as above.
 Writes over the link follow the same rules as editing files (Writing into the base, Records,
-Issues, Tags, Authors). Some apply at once, so make them only when the task calls for them; the
+Issues, Tags, Collections, Authors). Some apply at once, so make them only when the task calls for them; the
 server rebuilds the generated files. A `confirm_*` tool only asks: nothing
 runs until the user clicks in the tab, so read `confirm_outcome` before saying it was done.
 Never get around a refusal or a pause by calling the Dashboard's API or doing the action
@@ -229,8 +230,8 @@ another way. The Dashboard's own documentation is in the software repository.
 Agents write only these: `card.md` (including its `## Known issues` section),
 a paper's `corrections.yaml` and `records.yaml`, its `figures.yaml` (only through
 `merlit figures tag` and `merlit figures import`, see Figures), its `digitised/` folder (only through
-`merlit figures import` or `merlit digitise`, see Records), `authors.toml` (see Authors), `notes/`,
-`synthesis/` pages and new files in `issues/` and `tasks/` (see their READMEs).
+`merlit figures import` or `merlit digitise`, see Records), `authors.toml` (see Authors), `collections.toml` (only
+when the user asks, see Collections), `notes/`, `synthesis/` pages and new files in `issues/` and `tasks/` (see their READMEs).
 `INDEX.md` and `library.bib` are generated from the cards: never edit them by
 hand. After changing a card, run `merlit build index` and
 `merlit build bib`; `merlit check` fails when either
@@ -516,6 +517,37 @@ tags from it in cards and `INDEX.md`; add a new tag there (by hand or in the
 Dashboard Tags view) before using it. The order of a card's `tags:` matters only for the
 first one, the Primary tag (the paper's subject); the Dashboard card editor sets it with ★
 and keeps the other tags sorted. A new subject is a new tag: no code change is needed.
+
+## Collections
+
+`collections.toml` at the root of the Data root holds the user's **collections**: named groups of papers,
+made in the Dashboard. It refers to papers and never holds them: a paper can be in several, and
+removing a collection removes no paper. There is no file until the user makes the first one. One
+`[[collections]]` table per collection; those with the same parent are in the user's order:
+
+```toml
+[[collections]]
+id = "c1"                                  # never changes, unique in the file
+name = "Oxygen depletion"
+papers = ["<folder>", "<folder>"]          # hand-picked: paper folders of papers/, not keys
+
+[[collections]]
+id = "c2"
+name = "Recent models"
+parent = "c1"                              # optional: the id of the hand-picked collection it is in
+filters = { tag = "flash", year = 2025 }   # smart: every paper that matches all that are set
+```
+
+- A collection has either `papers` or `filters`. A hand-picked one also shows the papers of the
+  hand-picked collections inside it. A smart one takes `tag`, `author` (as the cards write it), `year` and
+  `text` (found, ignoring case, in the key, title, folder, tags or authors); inside another collection it matches
+  only the papers of that one, and it contains no collection.
+- Read the file when the user names a collection ("the papers of my Oxygen depletion collection").
+  **Edit it only when the user asks for that change**, never as a side effect of other work such as an
+  ingest. The Dashboard rewrites the file at each edit, so comments in it are lost.
+- `merlit check` fails on a file that does not parse, a field it does not know, an id used twice, a
+  parent that is missing, smart or inside its own child, and a collection with both `papers` and `filters` or
+  neither. A paper folder that does not exist is only a warning.
 
 ## Authors
 

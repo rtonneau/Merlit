@@ -186,6 +186,18 @@ fn smoke_against_a_real_dashboard_server() {
     let r = call(&b, "describe_tag", j(r#"{"name": "smoke-tag", "description": "described"}"#));
     assert!(!is_error(&r), "{}", text(&r));
     assert!(tags_file().contains(r#"smoke-tag = "described""#));
+    // a Collection, from its creation to the papers it shows; what is closed to agents has no tool
+    let made = body(&call(&b, "create_collection", j(r#"{"name": "Smoke"}"#)));
+    let id = s(&made, "id").unwrap().to_string();
+    let with = |field: &str, value: V| V::obj([("collection", V::Str(id.clone())), (field, value)]);
+    body(&call(&b, "rename_collection", with("name", V::str("Renamed"))));
+    body(&call(&b, "add_to_collection", with("papers", V::Arr(vec![V::str(KEY)]))));
+    let listed = body(&call(&b, "list_collections", with("limit", V::Int(5))));
+    assert_eq!((s(&listed, "name"), rows(&listed, "papers").as_slice()), (Some("Renamed"), &[V::str(FOLDER)][..]));
+    body(&call(&b, "remove_from_collection", with("papers", V::Arr(vec![V::str(KEY)]))));
+    assert!(rows(&body(&call(&b, "list_collections", j("{}"))), "collections").iter().all(|c| rows(c, "papers").is_empty()));
+    let r = call(&b, "create_collection", V::obj([("name", V::str("a\u{200b}b"))]));
+    assert!(is_error(&r) && text(&r).contains("U+200B"), "{}", text(&r));
     // an author name with a space and a slash reaches its route whole
     let r = call(&b, "edit_author", j(r#"{"name": "No/Such Author", "email": ""}"#));
     assert!(is_error(&r) && text(&r).contains("no such author"), "{}", text(&r));

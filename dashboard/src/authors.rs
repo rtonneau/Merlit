@@ -1,5 +1,5 @@
-//! Authors of the base, write side: `authors.toml` (the author details, ADR 0004) and the
-//! `authors:` line of the cards. The read side is the core's (`merlit_core::authors`, through a
+//! Authors of the base, write side: `authors.toml` (the author details, ADR 0004), the
+//! `authors:` line of the cards and, in a rename or merge, the saved filters of `collections.toml`. The read side is the core's (`merlit_core::authors`, through a
 //! `DiskSource`): the author list from the cards and `library.bib`, by the same rule as the
 //! `authors` table of records.sqlite, and the parser of `authors.toml`. A write ends with the step
 //! `db`, `merlit build db` run in-process; a test here compares the list's rule with the
@@ -18,6 +18,7 @@ use merlit_core::pytext;
 use merlit_core::tags::CardRef;
 
 use crate::cardmeta::{self, Builder};
+use crate::collections;
 use crate::source::DiskSource;
 
 // ---- authors.toml: the author details (ADR 0004; its reader, rules and writer are the core's) ----
@@ -34,7 +35,7 @@ pub enum AuthorError {
     Conflict(String),
     /// A rename onto an existing name: needs `merge: true`, or is refused when `can_merge` is false.
     Merge(Box<MergePreview>),
-    /// authors.toml cannot be read; fix it by hand first. Nothing was written.
+    /// authors.toml, or collections.toml in a rename or merge, cannot be read; fix it by hand first. Nothing was written.
     Unreadable(String),
     /// Reading, writing or the rebuild failed; the files were put back.
     Failed(String),
@@ -208,7 +209,8 @@ struct CardEdit {
 
 /// What an author rename or merge would write, without writing it (a Confirm request shows it and
 /// checks it again before it runs): the cards whose `authors:` line changes, what a merge keeps,
-/// and the current bytes of authors.toml and of those cards (None: the file is missing).
+/// and the current bytes of authors.toml, of those cards and, when a saved filter changes, of
+/// collections.toml (None: the file is missing).
 #[derive(Debug)]
 pub struct Planned {
     pub cards: Vec<CardRef>,
@@ -216,10 +218,12 @@ pub struct Planned {
     pub files: Vec<(PathBuf, Option<Vec<u8>>)>,
 }
 
-/// What `update` writes: the details, the card edits, the name shown after, what a merge keeps.
+/// What `update` writes: the details, the card edits, that of collections.toml, the name shown after,
+/// what a merge keeps.
 struct UpdatePlan {
     details: BTreeMap<String, Entry>,
     edits: Vec<CardEdit>,
+    filters: Option<collections::FileEdit>,
     shown: String,
     merge: Option<MergePreview>,
 }
@@ -266,7 +270,7 @@ fn plan_cards(root: &Path, cards: &[CardAuthors], old: &str, new: &str) -> Resul
     Ok(out)
 }
 
-/// Write authors.toml (when its text changes) and the edited cards, then rebuild (`index`, `bib`
+/// Write authors.toml (when its text changes), the edited cards and collections.toml, then rebuild (`index`, `bib`
 /// and `db` when cards changed, `db` alone otherwise; `db` runs in-process, see
 /// [`cardmeta::write_and_run`]); everything is put back on failure.
 fn commit(
@@ -274,6 +278,7 @@ fn commit(
     builder: &Builder,
     details: &BTreeMap<String, Entry>,
     cards: Vec<CardEdit>,
+    filters: Option<collections::FileEdit>,
     shown: Option<&str>,
 ) -> Result<AuthorsWritten, AuthorError> {
     let text = dump(details);
@@ -296,6 +301,7 @@ fn commit(
         files.push((c.path, c.bytes));
         changed.push(c.who);
     }
+    files.extend(filters.map(|f| (root.join(merlit_core::collections::FILE), f.after)));
     if !files.is_empty() {
         let mut steps: Vec<Vec<String>> = vec![];
         if with_cards {
@@ -311,13 +317,13 @@ fn commit(
 }
 
 /// Save the details of `name`, and rename it when the body carries another name (the `authors:` line
-/// of every card using it is rewritten). A rename onto an existing author needs `merge: true`: the
+/// of every card and the saved filters using it are rewritten). A rename onto an existing author needs `merge: true`: the
 /// target's non-empty fields win, its empty ones are filled; two different ORCIDs or e-mails refuse
 /// the merge. A changed ORCID or affiliation gets the source `manual`.
 pub fn update(root: &Path, builder: &Builder, live: bool, name: &str, body: &Update) -> Result<AuthorsWritten, AuthorError> {
     guard(live)?;
     let plan = plan_update(root, name, body)?;
-    commit(root, builder, &plan.details, plan.edits, Some(&plan.shown))
+    commit(root, builder, &plan.details, plan.edits, plan.filters, Some(&plan.shown))
 }
 
 /// What renaming `name` to `new` (a merge with `merge` when `new` exists) would write, refused as
@@ -336,6 +342,7 @@ pub fn preview_rename(root: &Path, live: bool, name: &str, new: &str, merge: boo
         files.push((c.path, Some(c.before)));
         cards.push(c.who);
     }
+    files.extend(plan.filters.map(|f| (root.join(merlit_core::collections::FILE), Some(f.before))));
     Ok(Planned { cards, merge: plan.merge, files })
 }
 
@@ -390,9 +397,15 @@ fn plan_update(root: &Path, name: &str, body: &Update) -> Result<UpdatePlan, Aut
         } else {
             details.insert(name.clone(), entry);
         }
-        return Ok(UpdatePlan { details, edits: vec![], shown: name, merge: None });
+        return Ok(UpdatePlan { details, edits: vec![], filters: None, shown: name, merge: None });
     };
     let edits = plan_cards(root, &cards, &name, &new)?;
+    let filters = collections::rename_in_filters(root, |f| {
+        if f.author.as_ref() == Some(&name) {
+            f.author = Some(new.clone());
+        }
+    })
+    .map_err(|(_, why)| AuthorError::Unreadable(why))?;
     let mut merge = None;
     if known(&new) {
         let target = details.get(&new).cloned().unwrap_or_default();
@@ -415,7 +428,7 @@ fn plan_update(root: &Path, name: &str, body: &Update) -> Result<UpdatePlan, Aut
     if !entry.is_empty() {
         details.insert(new.clone(), entry);
     }
-    Ok(UpdatePlan { details, edits, shown: new, merge })
+    Ok(UpdatePlan { details, edits, filters, shown: new, merge })
 }
 
 /// Remove the details of `name` from authors.toml; refused while a card lists the name.
@@ -432,7 +445,7 @@ pub fn remove(root: &Path, builder: &Builder, live: bool, name: &str) -> Result<
     if details.remove(&name).is_none() {
         return Err(AuthorError::NotFound);
     }
-    commit(root, builder, &details, vec![], None)
+    commit(root, builder, &details, vec![], None, None)
 }
 
 /// Write accepted proposals of `merlit authors fetch` (orcid, affiliation, full_name) with their source;
@@ -480,7 +493,7 @@ pub fn accept(root: &Path, builder: &Builder, live: bool, rows: &[Accepted]) -> 
             entry.set(&format!("{}_source", r.field), r.source.clone());
         }
     }
-    commit(root, builder, &details, vec![], None)
+    commit(root, builder, &details, vec![], None, None)
 }
 
 /// An ORCID's check character is `X`, never `x`; other fields are kept as typed.

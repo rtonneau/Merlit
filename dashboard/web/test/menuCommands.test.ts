@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
-import { PAGE_COMMANDS, createMenuCommands, saveTheme, type MenuApp, type PageCommand } from '../src/menuCommands.js';
+import { PAGE_COMMANDS, createMenuCommands, openEntry, saveTheme, viewCommand, type MenuApp, type PageCommand } from '../src/menuCommands.js';
 import { createViews, type ViewName } from '../src/screen/index.js';
 
 /** An App that records what the page's controls were asked to do. */
@@ -13,7 +13,7 @@ function setup(unsaved: string | null = null, answer = true) {
   views.register('library', {
     ready, refresh,
     state: () => ({ folder: null, filters: { tag: '', author: '', year: '', text: '' }, search: null }),
-    take() {}, setFilters() {}, search: () => Promise.reject(new Error('no')), openPaper() {},
+    editing: () => null, take() {}, setFilters() {}, search: () => Promise.reject(new Error('no')), openPaper() {},
     focusSearch: () => { log.push('focusSearch'); return Promise.resolve(); },
   });
   views.register('ingest', { refresh: () => { log.push('ingest.refresh'); return Promise.resolve(); } });
@@ -24,7 +24,7 @@ function setup(unsaved: string | null = null, answer = true) {
   const app: MenuApp = {
     views,
     view: () => state.view,
-    go(view) { log.push('go ' + view); state.view = view === 'Add papers' ? 'Library' : view; },
+    go(view, entry) { log.push('go ' + view + (entry ? ' ' + JSON.stringify(entry) : '')); state.view = view === 'Add papers' ? 'Library' : view; },
     show(view) { log.push('show ' + view); state.view = view; },
     flush: () => Promise.resolve(),
     unsaved: () => unsaved,
@@ -34,7 +34,7 @@ function setup(unsaved: string | null = null, answer = true) {
     setTheme(t) { log.push('theme ' + t); return Promise.resolve(); },
     toggleLink() { log.push('link'); return Promise.resolve(); },
   };
-  return { run: createMenuCommands(app), log, questions, state };
+  return { app, run: createMenuCommands(app), log, questions, state };
 }
 
 // scenario: desktop-app/Menu command acts on the Dashboard
@@ -113,6 +113,25 @@ test('a command that leaves nothing does not ask', async () => {
   assert.deepEqual(t.questions, []);
 });
 
+// scenario: dashboard/Entry opens the Library on its papers
+test('an entry of the side bar opens the Library on it, and asks first when input would be lost', async () => {
+  for (const view of ['Library', 'Issues'] as const) {
+    const free = setup();
+    free.state.view = view;
+    await openEntry(free.app, { collection: 'flash' });
+    assert.deepEqual(free.log, ['go Library {"collection":"flash"}']);
+    assert.deepEqual(free.questions, []);
+    const declined = setup('typed', false);
+    declined.state.view = view;
+    await openEntry(declined.app, { entry: 'recent' });
+    assert.deepEqual(declined.log, []);
+    assert.deepEqual(declined.questions, ['typed']);
+    const accepted = setup('typed', true);
+    await openEntry(accepted.app, { entry: 'recent' });
+    assert.deepEqual(accepted.log, ['go Library {"entry":"recent"}']);
+  }
+});
+
 // scenario: desktop-app/Menu command acts on the Dashboard
 test('the theme is saved with the other settings kept', async () => {
   const calls: { url: string; init?: RequestInit }[] = [];
@@ -130,4 +149,10 @@ test('a theme the server refuses is reported', async () => {
   const fetchJson = ((_: string, init?: RequestInit) =>
     Promise.resolve(init ? Response.json({ error: 'bad theme' }, { status: 422 }) : Response.json({ settings: {} }))) as typeof fetch;
   await assert.rejects(saveTheme('dark', fetchJson), /bad theme/);
+});
+
+// scenario: dashboard/Tab opens its view
+test('every nav tab, Add papers and Settings has a page command', () => {
+  const views = ['Library', 'Issues', 'Tasks', 'Tags', 'Authors', 'Semantic', 'Maintenance', 'Settings', 'Add papers'] as const;
+  for (const v of views) assert.ok((PAGE_COMMANDS as readonly string[]).includes(viewCommand(v)), v);
 });

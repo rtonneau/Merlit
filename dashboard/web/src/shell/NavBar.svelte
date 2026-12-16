@@ -5,9 +5,11 @@
   import type { ViewName } from '../screen/index.js';
   import { issueTitle, issueTone, type IssueCount } from './shell.js';
 
-  // The header of a browser tab: the tabs, the counts, the agent link and Settings. `children` is what
-  // the page says under it (the notices). The App window has the StatusBar instead.
+  // The nav bar at the top of every page: the logo, the tabs and Settings. A browser tab (`counts`) also
+  // shows the counts, the Data root and the agent link; the App window has them in the StatusBar.
+  // `children` is what the page says under it (the notices).
   interface Props {
+    counts: boolean;
     current: ViewName;
     root: string;
     issues: IssueCount;
@@ -17,8 +19,10 @@
     onpause: () => Promise<void>;
     onresume: () => Promise<void>;
     children?: Snippet;
+    /** The height of the bar in pixels, for what stays under it. */
+    height?: number;
   }
-  let { current, root, issues, queued, link, go, onpause, onresume, children }: Props = $props();
+  let { counts, current, root, issues, queued, link, go, onpause, onresume, children, height = $bindable(0) }: Props = $props();
   let tone = $derived(issueTone(issues));
 
   const tab = 'inline-flex items-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-sm font-medium transition-colors';
@@ -34,35 +38,41 @@
   ];
 </script>
 
-<header class="sticky top-0 z-10 border-b border-slate-200 bg-white/85 backdrop-blur dark:border-slate-800 dark:bg-slate-950/85">
+<header bind:offsetHeight={height} class="sticky top-0 z-10 border-b border-slate-200 bg-white/85 backdrop-blur dark:border-slate-800 dark:bg-slate-950/85">
   <div class="mx-auto flex max-w-[110rem] items-center gap-3 px-4 py-3">
-    <div class="flex shrink-0 items-center gap-2">
+    <button
+      class="flex shrink-0 items-center gap-2 rounded-lg"
+      aria-label="Merlit: back to the Library"
+      title="Back to the Library"
+      onclick={() => { go('Library'); }}>
       <img src="/merlit-icon.svg" alt="" class="size-8" />
       <strong class="font-serif text-lg tracking-wide text-indigo-600 dark:text-amber-300">Merlit</strong>
-    </div>
+    </button>
     <nav class="flex min-w-0 flex-1 flex-wrap items-center gap-1">
       {#each plain.slice(0, 1) as t (t.view)}
         <button class="{tab} {current === t.view ? on : off}" onclick={() => { go(t.view); }}>{t.view}</button>
       {/each}
       <button
-        class="{tab} {current === 'Issues' ? 'ring-2 ring-offset-1 dark:ring-offset-slate-950' : ''} {tone === 'unknown'
+        class="{tab} {current === 'Issues' ? 'ring-2 ring-offset-1 dark:ring-offset-slate-950' : ''} {!counts
+          ? current === 'Issues' ? on : off
+          : tone === 'unknown'
           ? off
           : tone === 'error'
             ? 'bg-rose-600 text-white hover:bg-rose-500 ring-rose-600'
             : 'bg-emerald-600 text-white hover:bg-emerald-500 ring-emerald-600'}"
-        title={issueTitle(issues)}
-        onclick={() => { go('Issues'); }}>Issues ({issues?.open ?? '?'})</button>
+        title={counts ? issueTitle(issues) : ''}
+        onclick={() => { go('Issues'); }}>Issues{counts ? ` (${String(issues?.open ?? '?')})` : ''}</button>
       <button
         class="{tab} {current === 'Tasks' ? on : off}"
-        title="tasks waiting to run (queued)"
+        title={counts ? 'tasks waiting to run (queued)' : ''}
         onclick={() => { go('Tasks'); }}>
         Tasks
-        <span
+        {#if counts}<span
           class="rounded-full px-1.5 text-xs {queued
             ? 'bg-amber-400 text-amber-950'
             : current === 'Tasks'
               ? 'bg-white/20 dark:bg-slate-900/20'
-              : 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300'}">{queued ?? '?'}</span>
+              : 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300'}">{queued ?? '?'}</span>{/if}
       </button>
       {#each plain.slice(1) as t (t.view)}
         <button class="{tab} {current === t.view ? on : off}" title={t.title} onclick={() => { go(t.view); }}>{t.view}</button>
@@ -72,8 +82,10 @@
         title="scan, upload and ingest PDFs (Library panel)"
         onclick={() => { go('Add papers'); }}>Add papers</button>
     </nav>
-    <div class="shrink-0"><LinkBadge {link} {onpause} {onresume} /></div>
-    <small class="hidden min-w-0 max-w-[16rem] truncate font-mono 2xl:block" title={root}>{root}</small>
+    {#if counts}
+      <div class="shrink-0"><LinkBadge {link} {onpause} {onresume} /></div>
+      <small class="hidden min-w-0 max-w-[16rem] truncate font-mono 2xl:block" title={root}>{root}</small>
+    {/if}
     <button
       class="grid size-9 shrink-0 place-items-center rounded-lg {current === 'Settings' ? on : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'}"
       title="Settings"
