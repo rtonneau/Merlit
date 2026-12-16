@@ -2799,7 +2799,7 @@ dependencies = [
 
 [[package]]
 name = "merlit"
-version = "0.5.0-rc.1"
+version = "0.5.0"
 dependencies = [
  "axoupdater",
  "chrono",
@@ -2821,7 +2821,7 @@ dependencies = [
 
 [[package]]
 name = "merlit-app"
-version = "0.5.0-rc.1"
+version = "0.5.0"
 dependencies = [
  "merlit-cli",
  "merlit-dashboard",
@@ -2837,7 +2837,7 @@ dependencies = [
 
 [[package]]
 name = "merlit-cli"
-version = "0.5.0-rc.1"
+version = "0.5.0"
 dependencies = [
  "chrono",
  "clap",
@@ -2866,7 +2866,7 @@ dependencies = [
 
 [[package]]
 name = "merlit-core"
-version = "0.5.0-rc.1"
+version = "0.5.0"
 dependencies = [
  "regex",
  "serde",
@@ -2879,7 +2879,7 @@ dependencies = [
 
 [[package]]
 name = "merlit-dashboard"
-version = "0.5.0-rc.1"
+version = "0.5.0"
 dependencies = [
  "axum",
  "chrono",
@@ -2907,7 +2907,7 @@ dependencies = [
 
 [[package]]
 name = "merlit-semantic"
-version = "0.5.0-rc.1"
+version = "0.5.0"
 dependencies = [
  "candle-core",
  "candle-nn",

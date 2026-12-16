@@ -2,7 +2,7 @@
 
 All notable changes to this project. Versions follow [semantic versioning](https://semver.org/).
 
-## Unreleased
+## 0.5.0 (2026-12-16)
 
 - `dashboard/update.ps1` updates an installed Merlit after `git pull`: it refuses to run while `merlit` (the Dashboard included) is running (Windows locks the .exe; `-StopRunning` stops them), rebuilds through `install.ps1`, runs `merlit data update` on the Data root (`-Data`, `-SkipData`), and prints the build before and after and the changelog's upgrade steps.
 - The software is renamed Merlit. The command is `merlit`, the crates are `merlit-core`, `merlit-cli`, `merlit-semantic` and `merlit-dashboard`, the Dashboard front end is `merlit-dashboard-web`, and the MCP server is `merlit`.
@@ -14,6 +14,63 @@ All notable changes to this project. Versions follow [semantic versioning](https
 - The science-themed banner (`merlit-science-nuclear.svg`) is split into named Inkscape layers (Background, Frame, Sorceress, Table and props, Leaves (front), Wordmark, Science icons). Its Sorceress and Wordmark layers are linked images of `merlit-logo.svg` and `merlit-wordmark_for_dark.svg` (the wordmark now light-coloured, text as paths), so edits to those files show in the banner; they are not drawn where SVGs cannot load other files, such as a README on GitHub.
 - The Dashboard wears the Merlit brand: the palette of `merlit-palette.svg` replaces the slate and indigo look (parchment and midnight backgrounds, oxblood primary buttons and links, house gold, forest green and plum accents), headings are set in a serif, and the header and the browser tab show the app icon.
 - After upgrading: API keys saved in the OS keyring under the old name are not found; enter them again with `merlit apikeys set openalex|crossref`. Set the Data root again (`merlit settings set-data <path>`), since the old config folder is not read. Run `merlit build index`, `build bib`, `build db` and `authors dump` once on the Data root: the generated files now name `merlit` in their headers.
+- Every Python tool is replaced by the `literarthur` command (Rust). Install or update it with `dashboard/install.ps1`, which also refreshes the pre-commit hook. Python is no longer needed to use the base; `python -m keyring` is kept only to store the Mistral key.
+- Command changes: `python tools/base/check.py` → `literarthur check`; `build.py index|bib|db|migrate|lite` → `literarthur build index|bib|db|migrate|lite`; `authors.py fetch|dump` → `literarthur authors fetch|dump|validate`; `tasks.py` → `literarthur tasks list|generate|backfill|run|accept|reject`; `tools/ocr/mistral-ocr.py` and `mistral-trim-md.py` → `literarthur ocr` and `literarthur trim-md`; `ingest.py` → `literarthur ingest`; `page.py`, `review.py`, `digitise.py`, `flatten.py`, `dedup.py`, `issues.py`, `apikeys.py`, `crossref.py`, `openalex.py`, `install-hooks.py` → `literarthur page|review|digitise|flatten|dedup|issue file|apikeys|crossref|openalex|install-hooks`.
+- The pre-commit hook runs `literarthur check`, and says how to install the command when it is missing or too old. Re-run `dashboard/install.ps1` (or `literarthur install-hooks`) in each clone after updating.
+- The Dashboard link's MCP server is now `literarthur mcp` (same tools); the mcp-hub `literarthur` entry runs it.
+- `literarthur check --json` gives machine-readable failures; `literarthur records validate|parse` check one `records.yaml`.
+- The Dashboard refuses to start a Batch, make a task or start an Ingest run when the installed `literarthur` is from another build, and says how to update it.
+- Task files whose status line cannot be rewritten (lone CR line endings, two `status:` lines) are now reported as invalid instead of breaking or repeating a Batch; `tasks accept` refuses a batch with no report.
+- A missing or outdated `literarthur` no longer files one issue per paper when generating tasks.
+- The mobile Dashboard answers every request through the same Rust core as the desktop server (compiled to WebAssembly), so both show the same results; the Pi needs the updated `pi-setup.sh` once.
+- The INDEX.md, library.bib, records.sql and authors.toml headers now name the `literarthur` commands that generate them.
+- Semantic search with the Hugging Face model all-MiniLM-L6-v2, run in Rust (candle), as in endnote-mcp: one vector per card and per ~150-word window of each page, kept in a gitignored per-machine Vector cache.
+- New commands `literarthur embed [--full]`, `literarthur semantic <query> [--hybrid]` and `literarthur related <Key>`; results are papers with their best passages cited as `[@Key, PDF p. N]`.
+- New MCP tools `search_semantic`, `search_hybrid` and `find_related`, which work without the Dashboard running.
+- New Dashboard Semantic view (Semantic/Hybrid switch, Related papers) and the `/api/semantic` and `/api/related` routes.
+- Each paper can have a `figures.yaml` Figure list: the figures worth digitising (tagged by an agent at ingest or by `literarthur figures tasks --tag` backfill Tasks), with the metadata of every Digitisation; `literarthur check` validates it and records.sqlite gains `figures` and `digitisations` tables.
+- digiplot is linked: `literarthur figures prepare|open` builds a digiplot Working project with 300 dpi crops of the PDF page and pre-filled metadata and opens the window (new `digiplot_exe` Machine setting); `literarthur figures import` stores the Export, Overlay and digiplot Figure under `digitised/`, writes records when a record type fits, and refuses to replace verified or cited records without `--force`.
+- Auto digitisation: `literarthur figures tasks --digitise` makes Batch Tasks whose agent drives digiplot-mcp; its records stay unverified.
+- The Dashboard Paper view has a Figures tab: Open in digiplot, Import, the Overlay next to the PDF page, and Mark verified (the user's click only).
+- Semantic search now uses the BAAI/bge-small-en-v1.5 model (reads up to 512 word-pieces instead of 256); the Vector cache rebuilds itself once per machine.
+- Card vectors no longer lose the end of long cards: each card gets a summary vector plus one vector per Key finding.
+- Semantic and Hybrid search rerank their top 30 results with a cross-encoder, on by default (about 2.5 s per query on CPU); turn it off with `--no-rerank`, MCP `rerank: false` or the Dashboard toggle.
+- New `literarthur semantic-eval` scores the search on a question set (`eval/semantic-questions.yaml`): recall@5, recall@10 and MRR, with and without reranking.
+- The paper base now lives in a Data root, a plain folder outside git (for example a OneDrive folder). Commands find it from `--data`, the `MERLIT_DATA` variable, or `data_root` in the User config (`merlit settings set-data <path>`); per-machine caches and state move to `%LOCALAPPDATA%\merlit`.
+- `merlit data init <path>` creates a Data root with the content agent instructions and skills; `merlit data update` refreshes those template files.
+- `merlit data migrate` copies an old checkout's data and its PDF store into a new Data root, verifies every file by SHA-256 and runs `check`; it deletes the sources only with `--delete-sources` and a passing verification.
+- PDFs and `ocr.json` now sit in each paper folder (`not_to_use/`, `assets/`). The separate PDF store, the `pdf_store` setting, `ingest store` and `flatten` are gone.
+- Batches run in a local Staging copy of the Data root; each task leaves a Change set that `tasks accept` copies in (refusing files changed since) and `tasks reject` drops. No git branches are used.
+- A lock file in the Data root stops a second desktop from starting a Batch or an Ingest run at the same time; `tasks unlock --force` clears a stale one.
+- `check --added-since YYYY-MM-DD` replaces `check --new`, and `check` reports OneDrive conflict copies.
+- Removed: Dashboard Publish, the pre-commit hook and `install-hooks`, and the Mobile Dashboard (with its wasm build and Pi scripts).
+- Opening a paper in the Dashboard is much faster: about 1 s before, now about 15 ms (98 papers). The "cited by" matching normalises each title once, and the Dashboard keeps the citation graph of the base between requests, building it again only when a card or a reference list is added, removed or changed (also by an agent or a OneDrive sync).
+- Merlit is one program: the Dashboard is started with `merlit dashboard` (same options as before: `--port`, `--data`/`--root`, `--launcher`, `--ingest-launcher`, `--generator`), and the separate `merlit-dashboard` executable is gone. `dashboard/install.ps1` builds the front end and installs this one `merlit` (`cargo install --path crates/merlit`); `-Run` starts `merlit dashboard`. The binary is the new `merlit` crate (`crates/merlit`), which also holds the CLI integration tests; `merlit-cli` and `merlit-dashboard` are libraries.
+- New `merlit doctor` checks the setup in one line each (`ok`, `warn`, `fail`): merlit version and path, the Data root and its marker, the state dir, the `claude` CLI, and the Mistral, OpenAlex and Crossref keys (set or not, never the value). Each line that is not ok names the command or link that fixes it; the exit code is non-zero only when there is no Data root.
+- Installers: each `v*` tag builds a GitHub Release with cargo-dist (`dist-workspace.toml`, `.github/workflows/release.yml`) for Windows x64 and macOS (Intel and Apple silicon): a one-line PowerShell installer, a one-line shell installer, an MSI, and the archives. No Rust or Node.js is needed to install. `docs/INSTALL.md` gives the steps (SmartScreen and Gatekeeper notes, `merlit doctor`, Claude Code, the API keys, updates); the README links it.
+- New `merlit self-update` replaces a script-installed `merlit` with the newest GitHub Release (via axoupdater); `--check` only reports whether a newer version exists. A copy without an install receipt (the MSI, `cargo install`) gets the steps to update and exit code 0.
+- macOS: the Dashboard's search index now notices removed files and a `papers/` or `notes/` folder created after start when the Data root is reached through a resolved path (`/var` → `/private/var`, or a symlink).
+- The Merlit app has a menu bar: File, Edit, View, Tools and Help, native on Windows and macOS, with shortcuts (Ctrl+1 to Ctrl+7 for the views, Ctrl+O to add papers, Ctrl+F to search the library, Ctrl+comma for the settings, F5, F11). A menu command asks first when it would lose something you typed.
+- In the app a status bar at the bottom replaces the header: the library folder, the open issues (red when one is an error), the queued tasks and the agent link. The browser version keeps its header.
+- New Maintenance view, in the app and the browser: check the base, rebuild the generated files, update the semantic vectors and update the library templates, with progress and the last result. A check error opens its paper. Vectors and templates ask first.
+- File > Open library folder restarts Merlit on another library, after the questions of a close.
+- The app has zoom, which it remembers, and full screen.
+- Help > Report a bug opens a GitHub issue form with only the Merlit version and the operating system filled in. Help also has the documentation and About.
+- Closing the app during a maintenance command warns that the command will stop.
+- New `merlit setup` chooses your library folder (the Data root): a folder window on Windows and macOS, typed questions without a desktop. A new or empty folder becomes a library, an existing library is used unchanged, and a folder with other files is never touched: setup offers a `Merlit-data` subfolder in it. `merlit setup --data <path>` asks nothing.
+- The MSI asks for the library folder: **Finish** on its last page opens the `merlit setup` window, on upgrades too. Cancelling keeps the current folder and leaves Merlit installed.
+- A silent MSI install keeps the current folder, or sets the one given as `MERLITDATA="<full path>"`; an unusable folder fails it (exit code 1603) and undoes the install.
+- `dashboard/install.ps1` and `dashboard/update.ps1` ask for the library folder once per run. `-Data <path>` skips the question and saves that folder (`update.ps1` used it for that run only before); `-SkipSetup` (install) and `-SkipData` (update) leave the question out.
+- `merlit doctor` names `merlit setup` as the fix when no usable library folder is set.
+- Merlit is now an app on Windows and macOS: `merlit app`, or the Merlit icon, opens the Dashboard in its own window, with no browser and no terminal. `merlit dashboard` still serves it to a browser.
+- There is one app window: starting Merlit again brings it to the front. It remembers its size and position, and opens links to other sites in your browser. If `merlit dashboard` already serves the same library, the window shows that Dashboard.
+- Closing the window ends Merlit. It asks first when you typed something that is not saved, or when a Batch or an Ingest run is active (the run continues without the window).
+- The MSI adds Merlit to the Start menu. For the other installs, `merlit setup` makes the icon: a Start menu entry on Windows, `~/Applications/Merlit.app` on macOS. After upgrading one of those, run `merlit setup` once to get it.
+- On Windows the app window needs the Microsoft Edge WebView2 Runtime, which Windows 11 has; a message says so when it is missing.
+- When Merlit is not running, the agents' tools now say to start it with `merlit app` or `merlit dashboard`.
+- `merlit ingest duplicate` now works when the library and the state folder (`%LOCALAPPDATA%\merlit`) are on different drives: the folder is copied, checked, then removed from `papers/`. It failed before, and the duplicate stayed in the library.
+- CI now also runs the tests of `dashboard/install.ps1` and `dashboard/update.ps1`; nothing changes in the program.
+- More tests of the safety refusals (a Batch during an Ingest run, two saves at once, an unusable PDF); nothing changes in the program.
 
 ## 0.4.0 (2026-12-05)
 
