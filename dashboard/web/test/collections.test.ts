@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import {
@@ -8,7 +9,13 @@ import {
   pickedTree,
   deleteQuestion,
   dropMove,
+  controlsOf,
   editCollection,
+  filtersLine,
+  matchesControls,
+  papersOfParent,
+  sameAsSaved,
+  savedFilters,
   insideCount,
   moveInto,
   moveStep,
@@ -187,4 +194,38 @@ test('papers are added and removed through the routes of the server, whose reaso
     ['/api/collections/a%2Fb/papers/add', 'POST', { papers: ['p1', 'p2'] }],
     ['/api/collections/a/papers/remove', 'POST', { papers: ['p1'] }],
   ]);
+});
+
+// The table the core's `Filters::matches` passes too (crates/core/src/collections.rs).
+test('the Library text filter passes the shared table of cases', () => {
+  const table = JSON.parse(readFileSync(new URL('./fixture-extra/smart-filter-cases.json', import.meta.url), 'utf8')) as {
+    papers: { folder: string; key: string; title: string; year: number | null; tags: string[]; authors: string[] }[];
+    cases: { name: string; filters: { tag?: string; author?: string; year?: number; text?: string }; folders: string[] }[];
+  };
+  assert.ok(table.cases.length > 10);
+  for (const c of table.cases) {
+    const controls = { tag: c.filters.tag ?? '', author: c.filters.author ?? '', year: c.filters.year === undefined ? '' : String(c.filters.year), text: c.filters.text ?? '' };
+    assert.deepEqual(table.papers.filter((p) => matchesControls(p, controls)).map((p) => p.folder), c.folders, c.name);
+  }
+});
+
+test('the controls and the saved filters round-trip; only a set filter is saved', () => {
+  const none = { tag: '', author: '', year: '', text: '  ' };
+  assert.equal(savedFilters(none), null);
+  const f = savedFilters({ tag: 'flash', author: '', year: '2021', text: ' dose ' });
+  assert.ok(f);
+  assert.deepEqual(f, { tag: 'flash', author: null, year: 2021, text: 'dose' });
+  assert.deepEqual(controlsOf(f), { tag: 'flash', author: '', year: '2021', text: 'dose' });
+  assert.ok(sameAsSaved({ tag: 'flash', author: '', year: '2021', text: 'dose  ' }, f));
+  assert.ok(!sameAsSaved({ tag: 'flash', author: '', year: '', text: 'dose' }, f));
+  assert.ok(sameAsSaved(controlsOf({ ...f, text: ' dose ' }), { ...f, text: ' dose ' }));
+  assert.equal(filtersLine(f), 'tag flash, year 2021, text \u201cdose\u201d');
+});
+
+test('the filters of a Smart collection are matched within its parent, the whole base at the top level', () => {
+  const rows = ['a', 'b', 'c', 'd'].map((folder) => ({ folder }));
+  const list: CollectionList = { all: [], recent: [], uncollected: [], collections: [collection('p', null, ['a', 'c']), { ...collection('s', 'p'), kind: 'smart' }, { ...collection('t', null), kind: 'smart' }] };
+  const smart = (id: string) => list.collections.find((c) => c.id === id) as CollectionView;
+  assert.deepEqual(papersOfParent(rows, smart('s'), list).map((p) => p.folder), ['a', 'c']);
+  assert.deepEqual(papersOfParent(rows, smart('t'), list).map((p) => p.folder), ['a', 'b', 'c', 'd']);
 });

@@ -259,8 +259,10 @@
     void refreshCounts();
   }
 
-  // A click on a tag or an author, in any view, shows all its papers.
-  function showLibraryFiltered(f: LibraryFilter) {
+  // A click on a tag or an author, in any view, shows all its papers; asks first when that leaves input.
+  async function showLibraryFiltered(f: LibraryFilter) {
+    const unsaved = screen.unsaved();
+    if (unsaved !== null && !(await menuApp.ask(unsaved))) return;
     entry = ALL_PAPERS;
     filterRequest = { ...f, n: ++filterCount };
     switchTo('Library');
@@ -286,7 +288,7 @@
     <main class="mx-auto w-full min-w-0 max-w-[110rem] flex-1 px-6 py-6">
       <h1 class="mb-4">{current}</h1>
       {#if current === 'Library'}
-        <Library {home} {add} {addClick} {filterRequest} {openRequest} {entry} {collections} onfilter={showLibraryFiltered} onpapers={loadCollections} onchange={loadCollections} {views} />
+        <Library {home} {add} {addClick} {filterRequest} {openRequest} {entry} {collections} onfilter={(f: LibraryFilter) => void showLibraryFiltered(f)} onpapers={loadCollections} onchange={loadCollections} {views} />
       {:else if current === 'Issues'}
         <Issues onchange={refreshCounts} {views} />
       {:else if current === 'Tasks'}
@@ -294,7 +296,7 @@
       {:else if current === 'Tags'}
         <Tags {views} />
       {:else if current === 'Authors'}
-        <Authors onfilter={showLibraryFiltered} onopen={showLibraryPaper} {views} />
+        <Authors onfilter={(f: LibraryFilter) => void showLibraryFiltered(f)} onopen={showLibraryPaper} {views} />
       {:else if current === 'Semantic'}
         <Semantic onopen={showLibraryPaper} {views} />
       {:else if current === 'Maintenance'}

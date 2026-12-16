@@ -318,8 +318,9 @@ export function createScreen({
   /** Why leaving what is on screen would lose input, or null. */
   function unsaved(): string | null {
     const view = app.view();
-    const controls: ViewControls | null = view === 'Library' ? views.get('paper') : views.get(nameOf(view));
-    return controls?.unsaved?.() ?? null;
+    // The Library holds input too: the filters of a Smart collection that are being edited.
+    if (view === 'Library') return views.get('paper')?.unsaved?.() ?? views.get('library')?.unsaved?.() ?? null;
+    return views.get(nameOf(view))?.unsaved?.() ?? null;
   }
 
   /** Right before a change that closes what is on screen. */

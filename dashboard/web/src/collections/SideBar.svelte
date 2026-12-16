@@ -143,16 +143,18 @@
   </form>
 {/snippet}
 
-{#snippet row(name: string, count: number | undefined, marked: boolean, entry: Entry)}
+{#snippet row(name: string, count: number | undefined, marked: boolean, entry: Entry, c?: CollectionView)}
   <button
     class="flex w-full items-center gap-2 rounded-lg px-2.5 py-1 text-left text-sm disabled:cursor-default disabled:opacity-50 {marked
       ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
       : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'}"
-    title={name}
+    title={name + (c?.kind === 'smart' ? ' (smart collection)' : '') + (c?.tag_missing ? ': its tag no longer exists' : '')}
     aria-current={marked ? 'page' : undefined}
     disabled={count === undefined && !('entry' in entry && entry.entry === 'all')}
     onclick={() => { onopen(entry); }}>
     <span class="min-w-0 flex-1 truncate">{name}</span>
+    {#if c?.kind === 'smart'}<span class="rounded border border-current px-1 text-[0.65rem] leading-4 uppercase opacity-70">smart</span>{/if}
+    {#if c?.tag_missing}<span class="rounded border border-amber-500 px-1 text-[0.65rem] leading-4 text-amber-600 dark:text-amber-400">tag gone</span>{/if}
     <span class="text-xs tabular-nums opacity-70">{count ?? '?'}</span>
   </button>
 {/snippet}
@@ -212,7 +214,7 @@
                 {@render nameForm('Name of the collection', c.name)}
               {:else}
                 <div class="flex items-center">
-                  <div class="min-w-0 flex-1">{@render row(c.name, c.papers.length, isCollection(open, c.id), { collection: c.id })}</div>
+                  <div class="min-w-0 flex-1">{@render row(c.name, c.papers.length, isCollection(open, c.id), { collection: c.id }, c)}</div>
                   <button
                     data-actions={c.id}
                     class="ml-0.5 grid size-6 shrink-0 place-items-center rounded-md text-slate-500 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"

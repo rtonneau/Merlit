@@ -5,9 +5,11 @@
   import Ingest from '../ingest/Ingest.svelte';
   import { tagTitle } from '../tagInfo.svelte.js';
   import type { OneUse } from '../oneUse.js';
-  import { ALL_PAPERS, PAPERS_TYPE, actedOn, entryName, isFixed, papersChanged, papersIn, searchUrl, type Entry } from '../collections/collections.js';
+  import { ALL_PAPERS, PAPERS_TYPE, actedOn, controlsOf, editCollection, entryName, filtersLine, isFixed, matchesControls, papersChanged, papersIn, papersOfParent, sameAsSaved, savedFilters, searchUrl, type Entry } from '../collections/collections.js';
+  import SmartForm from '../collections/SmartForm.svelte';
+  import { errorText } from '../shared/errors.js';
   import CollectionMenu from '../collections/CollectionMenu.svelte';
-  import type { ApiError, CollectionList, Library as LibraryList, Paper as PaperRow, SearchResult } from '../generated/api.js';
+  import type { ApiError, CollectionList, CollectionView, Filters, Library as LibraryList, Paper as PaperRow, SearchResult } from '../generated/api.js';
   import type { LibraryFilter, FilterRequest, OpenRequest } from '../shared/types.js';
   import type { Check, LibraryControls, PapersList, Views } from '../screen/index.js';
 
@@ -50,6 +52,9 @@
     tag = f.tag ?? '';
     author = f.author ?? '';
     searchFailure = '';
+    editing = null;
+    saving = false;
+    smartFailure = '';
   }
 
   $effect(() => {
@@ -112,29 +117,25 @@
     if (collections && !untrack(() => loading || !papersChanged(papers, collections))) void loadPapers();
   });
 
+  // The open Smart collection, and the one whose saved filters are being edited (the controls then
+  // hold them, and match within its parent). `saving`: the form of a new Smart collection is open.
+  let openSmart = $derived('collection' in entry ? collections?.collections.find((c) => c.id === entry.collection && c.kind === 'smart' && c.filters) : undefined);
+  let editing = $state<string | null>(null);
+  let editedSmart = $derived<CollectionView | undefined>(editing === null ? undefined : collections?.collections.find((c) => c.id === editing));
+  let saving = $state(false);
+  let smartFailure = $state('');
+  let controlValues = $derived({ tag, author, year, text: q });
+  let filtersSet = $derived(savedFilters(controlValues));
+
   // What the open entry shows: the filters, the sorting and the search cover these papers only.
-  let inEntry = $derived(papersIn(papers, entry, collections));
+  let inEntry = $derived(editedSmart ? papersOfParent(papers, editedSmart, collections) : papersIn(papers, entry, collections));
 
   const uniq = <T,>(xs: T[]) => [...new Set(xs)].sort();
   let tags = $derived(uniq(inEntry.flatMap((p) => p.tags)));
   let authorNames = $derived(uniq(inEntry.flatMap((p) => p.authors)));
   let years = $derived(uniq(inEntry.map((p) => p.year).filter((y) => y != null)));
-  let needle = $derived(q.trim().toLowerCase());
-  // Filters combine: a paper must match every one that is set; the box matches key, title, tags, authors.
-  let shown = $derived(
-    inEntry.filter(
-      (p) =>
-        (!tag || p.tags.includes(tag)) &&
-        (!author || p.authors.includes(author)) &&
-        (!year || String(p.year) === year) &&
-        (!needle ||
-          p.key.toLowerCase().includes(needle) ||
-          p.title.toLowerCase().includes(needle) ||
-          p.folder.toLowerCase().includes(needle) ||
-          p.tags.some((t) => t.toLowerCase().includes(needle)) ||
-          p.authors.some((a) => a.toLowerCase().includes(needle)))
-    )
-  );
+  // Filters combine: a paper must match every one that is set; the box matches key, title, folder, tags, authors.
+  let shown = $derived(inEntry.filter((p) => matchesControls(p, controlValues)));
   // Column sort: a header click sorts ascending, a second click descending. With no
   // column chosen the server's order stays (folders; in an entry of the side bar, its own). No year (or added date) sorts last; ties by key.
   type SortCol = '' | 'key' | 'year' | 'added' | 'title';
@@ -215,10 +216,49 @@
     if (result && result.url !== url) result = null;
   });
 
+  function edit(smart: CollectionView & { filters: Filters }) {
+    const c = controlsOf(smart.filters);
+    tag = c.tag;
+    author = c.author;
+    year = c.year;
+    q = c.text;
+    result = null;
+    searchFailure = '';
+    smartFailure = '';
+    saving = false;
+    editing = smart.id;
+  }
+
+  function stopEditing() {
+    editing = null;
+    saving = false;
+    smartFailure = '';
+    tag = author = year = q = '';
+  }
+
+  async function saveEdit() {
+    if (!editedSmart || !filtersSet) return;
+    smartFailure = '';
+    try {
+      await editCollection('PUT', `/api/collections/${encodeURIComponent(editedSmart.id)}`, { filters: filtersSet });
+      stopEditing();
+    } catch (e) {
+      smartFailure = errorText(e);
+    }
+    await onchange();
+  }
+
+  // A new Smart collection was saved: the controls stay as the user left them, except after an edit, which ends (the saved ones are untouched).
+  async function savedNew() {
+    if (editing !== null) stopEditing();
+    saving = false;
+    await onchange();
+  }
+
   // Returns the result shown, { error }, or null when a later search replaced this one.
   async function fullText(): Promise<SearchResult | { error: string } | null> {
     const query = q.trim();
-    if (!query) return null;
+    if (!query || editedSmart) return null;
     const asked = url;
     const mine = ++seq;
     busy = true;
@@ -242,6 +282,7 @@
   const controls: LibraryControls = {
     // The first load has ended (a failed one shows in the view).
     ready: () => firstLoad as Promise<void>,
+    unsaved: () => (editedSmart?.filters && !sameAsSaved(controlValues, editedSmart.filters) ? `the filters of the smart collection \u201c${editedSmart.name}\u201d are edited and not saved` : null),
     state: () => ({
       folder: open?.folder ?? null,
       filters: { tag, author, year, text: q },
@@ -251,6 +292,7 @@
     // Closes an open paper and sets the filters given.
     setFilters(f) {
       open = null;
+      if (editing !== null) stopEditing(); // nothing edited is lost: the screen command refuses unsaved input
       tag = f.tag ?? tag;
       author = f.author ?? author;
       year = f.year ?? year;
@@ -258,6 +300,7 @@
     },
     async search(text) {
       open = null;
+      if (editing !== null) stopEditing();
       q = text;
       const found = await fullText();
       if (!found) throw new Error('another search replaced this one before it ended');
@@ -316,7 +359,7 @@
         onkeydown={(e) => e.key === 'Enter' && fullText()}
       />
     </div>
-    <button class="btn" disabled={!q.trim() || busy} onclick={fullText}>{busy ? 'Searching...' : 'Full text'}</button>
+    <button class="btn" disabled={!q.trim() || busy || !!editedSmart} title={editedSmart ? 'The full-text search is off while the filters are edited' : undefined} onclick={fullText}>{busy ? 'Searching...' : 'Full text'}</button>
     <select bind:value={tag}>
       <option value="">All tags</option>
       {#each tags as t, i (i)}<option value={t}>{t}</option>{/each}
@@ -333,10 +376,29 @@
       {#each years as y, i (i)}<option value={String(y)}>{y}</option>{/each}
       {#if year && !years.some((y) => String(y) === year)}<option value={year}>{year}</option>{/if}
     </select>
-    <small>{shown.length} of {inEntry.length} papers{isFixed(entry, 'all') ? '' : ` in “${entryName(entry, collections)}”`}</small>
+    <small>{shown.length} of {inEntry.length} papers{editedSmart ? (editedSmart.parent ? ` in “${entryName({ collection: editedSmart.parent }, collections)}”` : '') : isFixed(entry, 'all') ? '' : ` in “${entryName(entry, collections)}”`}</small>
+    {#if !editedSmart && filtersSet}<button class="btn" onclick={() => (saving = true)}>Save as smart collection</button>{/if}
     <CollectionMenu label="Add to collection" list={collections} folders={tickedShown} disabled={tickedShown.length === 0} {onchange} />
     {#if tickedShown.length}<small>{tickedShown.length} ticked</small>{/if}
   </div>
+
+  {#if saving && filtersSet}
+    <SmartForm list={collections} filters={filtersSet} parent={editedSmart ? editedSmart.parent : openPicked} onsaved={savedNew} oncancel={() => (saving = false)} />
+  {/if}
+  {#if editedSmart}
+    <div class="card mb-4 flex flex-wrap items-center gap-3 p-3">
+      <span>Editing the filters of “{editedSmart.name}”; they match within {editedSmart.parent ? `“${entryName({ collection: editedSmart.parent }, collections)}”` : 'the whole base'}.</span>
+      <button class="btn" disabled={!filtersSet} onclick={() => void saveEdit()}>Save</button>
+      <button class="btn" disabled={!filtersSet} onclick={() => (saving = true)}>Save as new…</button>
+      <button class="btn" onclick={stopEditing}>Cancel</button>
+      {#if smartFailure}<span class="err" role="alert">{smartFailure}</span>{/if}
+    </div>
+  {:else if openSmart?.filters}
+    <div class="card mb-4 flex flex-wrap items-center gap-3 p-3">
+      <span>Smart collection, saved filters: <strong>{filtersLine(openSmart.filters)}</strong>{#if openSmart.tag_missing} (its tag no longer exists){/if}</span>
+      <button class="btn" onclick={() => { if (openSmart.filters) edit({ ...openSmart, filters: openSmart.filters }); }}>Edit filters</button>
+    </div>
+  {/if}
 
   {#if errors.length}
     <div class="err mb-4">
@@ -348,7 +410,7 @@
   {/if}
 
   {#if searchFailure}<p class="err mb-4">Search failed: {searchFailure}</p>{/if}
-  {#if result}
+  {#if result && !editedSmart}
     <section class="card mb-4 p-4">
       <div class="mb-2 flex items-baseline gap-3">
         <h2 class="m-0">Full-text matches for “{result.query}”</h2>

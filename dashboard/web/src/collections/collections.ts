@@ -2,7 +2,7 @@
 // Library has open, and the papers it shows. The server resolves which papers each entry shows
 // (`GET /api/collections`); nothing here computes that again.
 
-import type { CollectionList, CollectionView } from '../generated/api.js';
+import type { CollectionList, CollectionView, Filters } from '../generated/api.js';
 import type { ViewName } from '../screen/index.js';
 
 /** An entry of the side bar that is no Collection; the names are those of `/api/search`. */
@@ -172,6 +172,68 @@ export function entryAfterLoad(open: Entry, list: CollectionList): Entry {
 export function searchUrl(query: string, entry: Entry): string {
   const limit = isFixed(entry, 'all') ? '' : '&' + new URLSearchParams(entry).toString();
   return '/api/search?q=' + encodeURIComponent(query) + limit;
+}
+
+/** The Library's filter controls, as the page holds them: '' is a filter that is not set. */
+export interface Controls {
+  tag: string;
+  author: string;
+  year: string;
+  text: string;
+}
+
+/** What the filters read of a paper. */
+export interface Matchable {
+  folder: string;
+  key: string;
+  title: string;
+  year: number | null;
+  tags: string[];
+  authors: string[];
+}
+
+/** Does the paper match every filter that is set? The same rule as the core's (`Filters::matches`): the text is looked for, ignoring case, in the key, title, folder, tags and authors. */
+export function matchesControls(p: Matchable, c: Controls): boolean {
+  const needle = c.text.trim().toLowerCase();
+  return (
+    (!c.tag || p.tags.includes(c.tag)) &&
+    (!c.author || p.authors.includes(c.author)) &&
+    (!c.year || String(p.year) === c.year) &&
+    (!needle || [p.key, p.title, p.folder, ...p.tags, ...p.authors].some((f) => f.toLowerCase().includes(needle)))
+  );
+}
+
+/** The filters a Smart collection saves from the controls (text trimmed); null when none is set. */
+export function savedFilters(c: Controls): Filters | null {
+  const set = (v: string) => v.trim() || null;
+  const year = Number(c.year);
+  const f: Filters = { tag: set(c.tag), author: set(c.author), year: c.year.trim() && Number.isInteger(year) ? year : null, text: set(c.text) };
+  return f.tag || f.author || f.year !== null || f.text ? f : null;
+}
+
+/** The controls that show saved filters. */
+export function controlsOf(f: Filters): Controls {
+  return { tag: f.tag ?? '', author: f.author ?? '', year: f.year === null ? '' : String(f.year), text: f.text ?? '' };
+}
+
+/** Do the controls hold exactly the saved filters? */
+export function sameAsSaved(c: Controls, saved: Filters): boolean {
+  return JSON.stringify(savedFilters(c)) === JSON.stringify(savedFilters(controlsOf(saved)));
+}
+
+/** The saved filters as a line of text. */
+export function filtersLine(f: Filters): string {
+  return [
+    f.tag && `tag ${f.tag}`,
+    f.author && `author ${f.author}`,
+    f.year !== null && `year ${String(f.year)}`,
+    f.text && `text \u201c${f.text}\u201d`,
+  ].filter(Boolean).join(', ');
+}
+
+/** The papers the filters of a Smart collection are matched against while they are edited: those of its parent (the whole base at the top level). */
+export function papersOfParent<P extends { folder: string }>(papers: P[], smart: CollectionView, list: CollectionList | null): P[] {
+  return smart.parent === null ? papers : papersIn(papers, { collection: smart.parent }, list);
 }
 
 // Collapsed or shown, remembered in the browser as Keep synced is.

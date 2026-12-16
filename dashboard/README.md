@@ -232,6 +232,17 @@ and stays in its other Collections, and a paper that the open Collection shows o
 menu shows the server's reason, which names the Collection that holds it. The menus open on their first item, move with the
 arrow keys, Home and End, and Escape closes them.
 
+Smart collections are saved from the Library (`web/src/collections/SmartForm.svelte`). With a filter set (tag, author, year or the
+text box), **Save as smart collection** asks for a name and a place: the top level or a hand-picked Collection, the open one by
+default. Only the text filter of the box is saved, never a full-text query. Opening a Smart collection shows its saved filters as
+a line of text and leaves the Library's own controls empty: they and the full-text search only narrow its papers and save nothing.
+**Edit filters** loads the saved filters into the controls; the Library then shows what they match within the parent (the whole
+base at the top level), the full-text search is off, and **Save** replaces the saved filters, **Save as new** makes another Smart
+collection, **Cancel** drops the edit. Leaving with edited filters not saved asks first. The side bar marks a Smart collection
+(*smart*) and says *tag gone* when its tag is no longer in the tag list. The matching rule is `matchesControls`
+(`web/src/collections/collections.ts`), tested against `web/test/fixture-extra/smart-filter-cases.json`, which the core's
+`Filters::matches` passes too.
+
 The Collections are loaded again each time the Library loads its papers, and every 10 s with the counts of the nav
 bar; when they list other papers than the Library shows (a synced file), it loads its papers again. If the file cannot be
 read, the side bar shows the reason beside the last Collections it read, and All papers goes on working. An open
