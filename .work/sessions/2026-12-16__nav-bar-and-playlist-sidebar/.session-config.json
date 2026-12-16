@@ -73,6 +73,42 @@
       "detail": {
         "tickets": 11
       }
+    },
+    {
+      "at": "2026-12-16T08:19:57.300Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/01-nav-bar.md",
+        "03-implement/01-nav-bar/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "01-nav-bar"
+      }
+    },
+    {
+      "at": "2026-12-16T08:24:55.725Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/02-collections-core.md",
+        "03-implement/02-collections-core/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "02-collections-core"
+      }
+    },
+    {
+      "at": "2026-12-16T08:25:02.375Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/01-nav-bar/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "01-nav-bar",
+        "commit": "830b69a"
+      }
     }
   ],
   "start_commit": "2f4d83e65c9c545c00cc25b5cc92759932a4c1cd",
@@ -82,5 +118,6 @@
     "base_branch": "main",
     "branch_created_at": "2026-12-16T08:19:53.610Z",
     "pr_url": null
-  }
+  },
+  "ship_mode": "delegate"
 }
