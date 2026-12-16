@@ -1176,6 +1176,113 @@ export interface CollectionSaved {
 }
 
 /**
+ * One field of a Listed reference: its name (lower case) and its BibTeX text without the outer braces.
+ */
+export interface ReferenceField {
+    name: string;
+    value: string;
+}
+
+/**
+ * A Listed reference (`references.bib`).
+ */
+export interface ReferenceView {
+    /**
+     * Its fields in file order.
+     */
+    fields: ReferenceField[];
+    key: string;
+    /**
+     * The BibTeX type, lower case.
+     */
+    kind: string;
+    /**
+     * The details its type needs and it lacks.
+     */
+    missing: string[];
+}
+
+/**
+ * `GET /api/references`: the Listed references in file order, and the version of the file that a
+ * change must send back.
+ */
+export interface ReferenceList {
+    references: ReferenceView[];
+    version: string;
+}
+
+/**
+ * The work of the base that a reference is: a paper (its folder) or a Listed reference.
+ */
+export interface ReferenceMatch {
+    key: string;
+    /**
+     * The folder of the paper; null for a Listed reference.
+     */
+    paper: string | null;
+    /**
+     * The same DOI; else the same title and year.
+     */
+    same_doi: boolean;
+}
+
+/**
+ * `GET /api/references/lookup`: what Crossref has of a DOI, with the key it would get.
+ */
+export interface ReferenceLookup {
+    /**
+     * The work of the base it already is, if any.
+     */
+    duplicate: ReferenceMatch | null;
+    reference: ReferenceView;
+}
+
+/**
+ * A work Crossref found for a search.
+ */
+export interface ReferenceCandidate {
+    container: string | null;
+    doi: string;
+    first_author: string | null;
+    title: string | null;
+    year: string | null;
+}
+
+/**
+ * `GET /api/references/search`.
+ */
+export interface ReferenceCandidates {
+    candidates: ReferenceCandidate[];
+}
+
+/**
+ * The answer to an add, an edit or a removal: the reference it was about, and the list now.
+ */
+export interface ReferenceSaved {
+    key: string;
+    list: ReferenceList;
+}
+
+/**
+ * 409: the file changed since the version sent; nothing was saved.
+ */
+export interface ReferenceStale {
+    /**
+     * The list as it is now.
+     */
+    current: ReferenceList;
+    error: string;
+}
+
+/**
+ * 422: the work is already in the base.
+ */
+export interface ReferenceDuplicate {
+    duplicate: ReferenceMatch;
+    error: string;
+}
+
+/**
  * A PDF of an upload that was refused, or saved but not recorded.
  */
 export interface UploadError {

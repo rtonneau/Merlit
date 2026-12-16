@@ -56,9 +56,13 @@ pub struct Scan {
     /// `(line, what)` of each `@` that opens no entry, each stray text inside an entry and each entry
     /// that is not closed: what [`parse`] drops.
     pub unreadable: Vec<(usize, String)>,
+    /// `(start, end)` of each entry of `entries`, in characters of the text: from its `@` to after its
+    /// closing brace (the end of the text for an entry that is not closed).
+    pub spans: Vec<(usize, usize)>,
 }
 
-/// [`parse`] with line numbers, every entry and what it drops.
+/// [`parse`] with line numbers, every entry and what it drops. An `@` in a comment line (the first
+/// character that is no white space is `%`) outside an entry is part of the comment.
 pub fn scan(text: &str) -> Scan {
     let s: Vec<char> = text.chars().collect();
     let n = s.len();
@@ -73,6 +77,11 @@ pub fn scan(text: &str) -> Scan {
     let mut pos = 0;
     while let Some(off) = s[pos.min(n)..].iter().position(|&c| c == '@') {
         let at = pos + off;
+        let line_start = s[..at].iter().rposition(|&c| c == '\n').map_or(0, |p| p + 1);
+        if s[line_start..at].iter().find(|&&c| !is_space(c)) == Some(&'%') {
+            pos = at + 1;
+            continue;
+        }
         // @(\w+)\s*\{\s*([^,\s]+)\s*,
         let mut i = at + 1;
         let t0 = i;
@@ -156,6 +165,7 @@ pub fn scan(text: &str) -> Scan {
             fields.push((name, collapse_space(&raw)));
         }
         out.entries.push((line(at), key, (etype, fields)));
+        out.spans.push((at, i.min(n)));
         pos = i;
     }
     out

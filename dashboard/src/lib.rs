@@ -17,6 +17,7 @@ mod link;
 mod log;
 mod maintenance;
 mod papers;
+mod references;
 mod search;
 mod semantic;
 mod settings;
@@ -1553,6 +1554,10 @@ fn router(
         .route("/api/collections/{id}", put(collections::change).delete(collections::delete))
         .route("/api/collections/{id}/papers/add", post(collections::add_papers))
         .route("/api/collections/{id}/papers/remove", post(collections::remove_papers))
+        .route("/api/references", get(references::list).post(references::add))
+        .route("/api/references/lookup", get(references::lookup))
+        .route("/api/references/search", get(references::search))
+        .route("/api/references/{key}", put(references::edit).delete(references::remove))
         .route("/api/viewers", get(list_viewers))
         .route("/api/search", get(search))
         .route("/api/semantic", get(semantic_search))

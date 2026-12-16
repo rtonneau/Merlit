@@ -30,6 +30,7 @@ pub mod page;
 pub mod pdftext;
 pub mod pyjson;
 pub mod records;
+pub mod references;
 pub mod review;
 pub mod semantic;
 pub mod setup;

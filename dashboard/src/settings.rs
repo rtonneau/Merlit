@@ -138,6 +138,20 @@ pub mod test_net {
                     "institutions": [{"display_name": "Univ.  Test", "country_code": "FR"}]}]}"#;
                 return Ok(ok(vec![], body));
             }
+            // the References view: a work to add, a search, and a Crossref that cannot be reached
+            if url.starts_with("https://api.crossref.org/works/10.1234/listed.2020") {
+                let body = r#"{"message": {"DOI": "10.1234/listed.2020", "type": "journal-article", "title": ["A listed work"], "container-title": ["J. Listed"],
+                    "author": [{"family": "Listed", "given": "Jane Quinn"}], "issued": {"date-parts": [[2020]]}, "volume": "3", "page": "1-9", "publisher": "P"}}"#;
+                return Ok(ok(vec![], body));
+            }
+            if url.starts_with("https://api.crossref.org/works/10.9999/down") {
+                return Err("connection refused".into());
+            }
+            if url.starts_with("https://api.crossref.org/works?query.bibliographic=") {
+                let body = r#"{"message": {"items": [{"DOI": "10.1234/listed.2020", "title": ["A listed work"], "issued": {"date-parts": [[2020]]},
+                    "author": [{"family": "Listed", "given": "Jane Quinn", "sequence": "first"}], "container-title": ["J. Listed"]}, {"title": ["No DOI"]}]}}"#;
+                return Ok(ok(vec![], body));
+            }
             if let Some(doi) = url.strip_prefix("https://api.crossref.org/works/10.") {
                 if !doi.starts_with("0000/fixture.2099.001") {
                     return Ok(not_found());

@@ -1,10 +1,13 @@
 //! Listed references: the works the user cites that have no paper in the base, kept in
 //! `references.bib` of the Data root (ADR 0024), never in the generated `library.bib`. The file is
-//! hand-editable BibTeX; a rewrite keeps every entry as it is.
+//! hand-editable BibTeX; a rewrite keeps every entry that was not edited, and the text between the
+//! entries (comments, blank lines), as it is.
 //!
 //! Entry points: [`load`] and [`parse`] (strict: a text that cannot be read whole is refused, so a
-//! rewrite never drops what it could not read), [`References::dump`] and [`References::add`], the key a new
-//! entry gets ([`new_key`]) and the match with the papers and the other Listed references ([`find`]).
+//! rewrite never drops what it could not read), [`References::dump`], [`References::add`],
+//! [`References::replace`] and [`References::remove`], the key a new entry gets ([`new_key`],
+//! [`Reference::suggest_key`]), the details each type needs ([`TYPES`], [`Reference::missing`]) and the
+//! match with the papers and the other Listed references ([`find`]).
 
 use std::io;
 
@@ -42,16 +45,94 @@ impl Reference {
         self.fields.iter().rev().find(|(n, _)| n == name).map(|(_, v)| bib::strip_delimiters(v))
     }
 
+    /// The entry as BibTeX, from `@` to its closing brace.
+    fn text(&self) -> String {
+        let mut out = format!("@{}{{{},\n", self.kind, self.key);
+        for (name, value) in &self.fields {
+            out.push_str(&format!("  {name} = {value},\n"));
+        }
+        out.push('}');
+        out
+    }
+
+    /// The names of the details its type needs and it lacks, in the order of [`TYPES`]; none for a type
+    /// that is not one of them.
+    pub fn missing(&self) -> Vec<&'static str> {
+        let Some(t) = type_of(&self.kind) else { return Vec::new() };
+        t.required.iter().copied().filter(|f| self.field(f).is_none_or(|v| v.trim().is_empty())).collect()
+    }
+
+    /// The key `Surname_Year` of its first author and year (`nd` without a year), with the first free
+    /// suffix, see [`new_key`].
+    pub fn suggest_key(&self, used: impl Fn(&str) -> bool) -> Option<String> {
+        let first = self.field("author").and_then(|a| a.split(" and ").next()).unwrap_or_default();
+        let surname = match first.split_once(',') {
+            Some((family, _)) => family,
+            None => first.split_whitespace().last().unwrap_or_default(),
+        };
+        let year = self.field("year").and_then(|y| y.split(|c: char| !c.is_ascii_digit()).find(|d| d.len() == 4)).unwrap_or("nd");
+        new_key(surname, year, used)
+    }
+
     /// Its DOI, cleaned as [`dedup::clean_doi`] cleans one (a `https://doi.org/` prefix is dropped).
     pub fn doi(&self) -> Option<String> {
         self.field("doi").and_then(doi_of)
     }
 }
 
-/// The Listed references of a valid `references.bib`, in file order.
-#[derive(Debug, Clone, Default, PartialEq)]
+/// The text around one reference in the file: what stands before it, and its own text for as long as
+/// it is not edited.
+#[derive(Debug, Clone, Default)]
+struct Piece {
+    before: String,
+    raw: Option<String>,
+}
+
+/// A type of work the form offers: the BibTeX types it stands for (the first is the one a new
+/// reference gets) and the details it needs before it is saved. One list for the form and for the
+/// notice of a Listed reference that lacks details.
+#[derive(Debug, PartialEq)]
+pub struct Type {
+    pub name: &'static str,
+    pub kinds: &'static [&'static str],
+    pub required: &'static [&'static str],
+}
+
+pub const TYPES: [Type; 6] = [
+    Type { name: "article", kinds: &["article"], required: &["author", "title", "journal", "year"] },
+    Type { name: "book", kinds: &["book"], required: &["author", "title", "publisher", "year"] },
+    Type { name: "chapter", kinds: &["incollection", "inbook"], required: &["author", "title", "booktitle", "publisher", "year"] },
+    Type { name: "thesis", kinds: &["phdthesis", "mastersthesis"], required: &["author", "title", "school", "year"] },
+    Type { name: "report", kinds: &["techreport"], required: &["author", "title", "institution", "year"] },
+    Type { name: "web page", kinds: &["misc"], required: &["title", "url", "year"] },
+];
+
+/// The type that stands for this BibTeX type (lower case).
+pub fn type_of(kind: &str) -> Option<&'static Type> {
+    TYPES.iter().find(|t| t.kinds.contains(&kind))
+}
+
+/// The Listed references of a valid `references.bib`, in file order, with the text between them.
+#[derive(Debug, Clone)]
 pub struct References {
     list: Vec<Reference>,
+    /// One per reference.
+    pieces: Vec<Piece>,
+    /// What follows the last reference.
+    tail: String,
+}
+
+impl Default for References {
+    fn default() -> Self {
+        References { list: Vec::new(), pieces: Vec::new(), tail: HEADER.to_string() }
+    }
+}
+
+/// Equal when they list the same references: the text between them is not compared.
+impl PartialEq for References {
+    fn eq(&self, other: &References) -> bool {
+        self.list == other.list
+    }
 }
 
 /// The Listed references of the Data root; none when it has no `references.bib`. Err as [`parse`],
@@ -70,17 +151,23 @@ pub fn parse(text: &str) -> Result<References, Vec<String>> {
     let scan = bib::scan(text);
     let mut errors: Vec<(usize, String)> = scan.unreadable;
     let mut list: Vec<Reference> = Vec::new();
+    let mut pieces: Vec<Piece> = Vec::new();
     let mut lines: Vec<usize> = Vec::new();
-    for (line, key, (kind, fields)) in scan.entries {
+    // byte offset of each character, and of the end
+    let at: Vec<usize> = text.char_indices().map(|(b, _)| b).chain([text.len()]).collect();
+    let mut end = 0;
+    for ((line, key, (kind, fields)), (from, to)) in scan.entries.into_iter().zip(scan.spans) {
         if let Some(i) = list.iter().position(|r| r.key == key) {
             errors.push((line, format!("the key '{key}' is used twice (first at line {})", lines[i])));
             continue;
         }
         lines.push(line);
         list.push(Reference { key, kind, fields });
+        pieces.push(Piece { before: text[at[end]..at[from]].to_string(), raw: Some(text[at[from]..at[to]].to_string()) });
+        end = to;
     }
     if errors.is_empty() {
-        return Ok(References { list });
+        return Ok(References { list, pieces, tail: text[at[end]..].to_string() });
     }
     errors.sort_by_key(|e| e.0);
     Err(errors.into_iter().map(|(line, what)| format!("line {line}: {what}")).collect())
@@ -100,20 +187,61 @@ impl References {
         if self.get(&new.key).is_some() {
             return Err(format!("the key '{}' is already used by a Listed reference", new.key));
         }
+        let tail = std::mem::replace(&mut self.tail, "\n".to_string());
+        let before = if tail.is_empty() && self.list.is_empty() {
+            String::new()
+        } else if tail.ends_with("\n\n") {
+            tail
+        } else if tail.ends_with('\n') {
+            tail + "\n"
+        } else {
+            tail + "\n\n"
+        };
         self.list.push(new);
+        self.pieces.push(Piece { before, raw: None });
         Ok(())
+    }
+
+    /// Put `new` in place of the reference with its key; its position and the text around it stay, and
+    /// so does every other entry. Err (nothing changed) when no reference has the key.
+    pub fn replace(&mut self, new: Reference) -> Result<(), String> {
+        let i = self.position(&new.key)?;
+        if self.list[i] != new {
+            self.list[i] = new;
+            self.pieces[i].raw = None;
+        }
+        Ok(())
+    }
+
+    /// Remove the reference with this key and give it back. The comments that stood before it stay.
+    pub fn remove(&mut self, key: &str) -> Result<Reference, String> {
+        let i = self.position(key)?;
+        let gone = self.list.remove(i);
+        let before = self.pieces.remove(i).before;
+        if !before.trim().is_empty() {
+            match self.pieces.get_mut(i) {
+                Some(next) => next.before.insert_str(0, &before),
+                None => self.tail.insert_str(0, &before),
+            }
+        }
+        Ok(gone)
+    }
+
+    fn position(&self, key: &str) -> Result<usize, String> {
+        self.list.iter().position(|r| r.key == key).ok_or_else(|| format!("no Listed reference has the key '{key}'"))
     }
 
     /// The text of `references.bib`; [`parse`] reads the same references back.
     pub fn dump(&self) -> String {
-        let mut out = String::from(HEADER);
-        for r in &self.list {
-            out.push_str(&format!("\n@{}{{{},\n", r.kind, r.key));
-            for (name, value) in &r.fields {
-                out.push_str(&format!("  {name} = {value},\n"));
+        let mut out = String::new();
+        for (r, p) in self.list.iter().zip(&self.pieces) {
+            out.push_str(&p.before);
+            match &p.raw {
+                Some(raw) => out.push_str(raw),
+                None => out.push_str(&r.text()),
             }
-            out.push_str("}\n");
         }
+        out.push_str(&self.tail);
         out
     }
 
@@ -236,6 +364,52 @@ mod tests {
         refs.add(Reference::new("Poe_2021", "MISC", &[("title", "T")])).unwrap();
         assert_eq!(refs.list().len(), 3);
         assert_eq!(parse(&refs.dump()).unwrap().get("Poe_2021").unwrap().field("title"), Some("T"));
+    }
+
+    const HAND: &str = "% my own header, mail me at me@example.org\n\n@article{a_1, title={A}}\n\n% about b (see x@y.org)\n@book{b_2,\n  title = {B},\n  year = 2001\n}\n\n% the end\n";
+
+    #[test]
+    fn a_rewrite_keeps_the_text_between_entries_and_the_entries_it_did_not_touch() {
+        // a comment line with an '@' (an e-mail address) is no invalid text
+        let mut refs = parse(HAND).unwrap();
+        assert_eq!(refs.dump(), HAND);
+        refs.add(Reference::new("c_3", "misc", &[("title", "C")])).unwrap();
+        refs.replace(Reference::new("a_1", "article", &[("title", "A2")])).unwrap();
+        let text = refs.dump();
+        assert_eq!(
+            text,
+            "% my own header, mail me at me@example.org\n\n@article{a_1,\n  title = {A2},\n}\n\n% about b (see x@y.org)\n@book{b_2,\n  title = {B},\n  year = 2001\n}\n\n% the end\n\n@misc{c_3,\n  title = {C},\n}\n"
+        );
+        assert_eq!(parse(&text).unwrap(), refs);
+        // a removed entry leaves the comment that stood before it
+        refs.remove("b_2").unwrap();
+        let text = refs.dump();
+        assert!(text.contains("% about b (see x@y.org)\n") && !text.contains("book") && text.contains("@misc{c_3"), "{text}");
+        assert_eq!(parse(&text).unwrap(), refs);
+        // an edit that changes nothing leaves the entry as typed
+        let mut refs = parse(HAND).unwrap();
+        refs.replace(refs.get("b_2").unwrap().clone()).unwrap();
+        assert_eq!(refs.dump(), HAND);
+        assert!(refs.replace(Reference::new("none", "misc", &[])).is_err() && refs.remove("none").is_err());
+        // a file with no comment line: the first entry is not preceded by the header twice
+        assert!(References::default().dump().starts_with(HEADER));
+        let mut empty = parse("").unwrap();
+        empty.add(Reference::new("k", "misc", &[])).unwrap();
+        assert_eq!(empty.dump(), "@misc{k,\n}\n");
+    }
+
+    #[test]
+    fn each_type_needs_its_details_and_a_key_comes_from_the_first_author() {
+        let mut book = Reference::new("k", "book", &[("title", "T"), ("author", " "), ("year", "1999")]);
+        assert_eq!(book.missing(), ["author", "publisher"]);
+        book.fields.push(("publisher".into(), "{P}".into()));
+        book.fields.push(("author".into(), "{Doe, Jane and Roe, R.}".into()));
+        assert!(book.missing().is_empty());
+        assert_eq!(book.suggest_key(|_| false).as_deref(), Some("Doe_1999"));
+        let other = Reference::new("k", "misc", &[("author", "Jane van Roe"), ("title", "T")]);
+        assert_eq!((other.suggest_key(|k| k == "Roe_nd").as_deref(), other.missing()), (Some("Roe_nda"), vec!["url", "year"]));
+        assert!(Reference::new("k", "inproceedings", &[]).missing().is_empty());
+        assert_eq!(type_of("phdthesis").map(|t| t.name), Some("thesis"));
     }
 
     #[test]

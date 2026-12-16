@@ -142,6 +142,12 @@ pub struct CollectionRemovePreview {
     pub collections: Vec<CollectionGone>,
 }
 
+/// An answer with a status of its own, sorted as [`sorted`].
+pub fn status<T: Serialize>(status: axum::http::StatusCode, answer: &T) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    (status, sorted(answer)).into_response()
+}
+
 /// The `Value` of a preview, as `json!` made it (keys sorted).
 pub fn to_value<T: Serialize>(preview: &T) -> Value {
     serde_json::to_value(preview).expect("a DTO serialises to JSON")
@@ -202,6 +208,99 @@ pub struct CollectionList {
 #[cfg_attr(test, derive(tsify::Tsify))]
 pub struct CollectionSaved {
     pub id: String,
+}
+
+/// One field of a Listed reference: its name (lower case) and its BibTeX text without the outer braces.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct ReferenceField {
+    pub name: String,
+    pub value: String,
+}
+
+/// A Listed reference (`references.bib`).
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct ReferenceView {
+    /// Its fields in file order.
+    pub fields: Vec<ReferenceField>,
+    pub key: String,
+    /// The BibTeX type, lower case.
+    pub kind: String,
+    /// The details its type needs and it lacks.
+    pub missing: Vec<String>,
+}
+
+/// `GET /api/references`: the Listed references in file order, and the version of the file that a
+/// change must send back.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct ReferenceList {
+    pub references: Vec<ReferenceView>,
+    pub version: String,
+}
+
+/// The work of the base that a reference is: a paper (its folder) or a Listed reference.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct ReferenceMatch {
+    pub key: String,
+    /// The folder of the paper; null for a Listed reference.
+    pub paper: Option<String>,
+    /// The same DOI; else the same title and year.
+    pub same_doi: bool,
+}
+
+/// `GET /api/references/lookup`: what Crossref has of a DOI, with the key it would get.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct ReferenceLookup {
+    /// The work of the base it already is, if any.
+    pub duplicate: Option<ReferenceMatch>,
+    pub reference: ReferenceView,
+}
+
+/// A work Crossref found for a search.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct ReferenceCandidate {
+    pub container: Option<String>,
+    pub doi: String,
+    pub first_author: Option<String>,
+    pub title: Option<String>,
+    pub year: Option<String>,
+}
+
+/// `GET /api/references/search`.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct ReferenceCandidates {
+    pub candidates: Vec<ReferenceCandidate>,
+}
+
+/// The answer to an add, an edit or a removal: the reference it was about, and the list now.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct ReferenceSaved {
+    pub key: String,
+    pub list: ReferenceList,
+}
+
+/// 409: the file changed since the version sent; nothing was saved.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct ReferenceStale {
+    /// The list as it is now.
+    pub current: ReferenceList,
+    pub error: String,
+}
+
+/// 422: the work is already in the base.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct ReferenceDuplicate {
+    pub duplicate: ReferenceMatch,
+    pub error: String,
 }
 
 /// A PDF of an upload that was refused, or saved but not recorded.
@@ -531,6 +630,16 @@ mod typegen {
             <super::CollectionView as Tsify>::DECL,
             <super::CollectionList as Tsify>::DECL,
             <super::CollectionSaved as Tsify>::DECL,
+            <super::ReferenceField as Tsify>::DECL,
+            <super::ReferenceView as Tsify>::DECL,
+            <super::ReferenceList as Tsify>::DECL,
+            <super::ReferenceMatch as Tsify>::DECL,
+            <super::ReferenceLookup as Tsify>::DECL,
+            <super::ReferenceCandidate as Tsify>::DECL,
+            <super::ReferenceCandidates as Tsify>::DECL,
+            <super::ReferenceSaved as Tsify>::DECL,
+            <super::ReferenceStale as Tsify>::DECL,
+            <super::ReferenceDuplicate as Tsify>::DECL,
             <super::UploadError as Tsify>::DECL,
             <super::UploadAnswer as Tsify>::DECL,
             <super::PdfRemoved as Tsify>::DECL,
