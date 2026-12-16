@@ -109,6 +109,11 @@ export async function editCollection(method: 'POST' | 'PUT' | 'DELETE', url: str
   throw new Error(d?.error ?? 'HTTP ' + String(r.status));
 }
 
+/** Does a blur close the name box? Only an empty or unchanged one, and not when the focus went to the box's own Add or Cancel. */
+export function closesOnBlur(text: string, was: string, toOwnButton: boolean): boolean {
+  return !toOwnButton && (text.trim() === '' || text === was);
+}
+
 /** What a drag of rows carries, from the Library to a Collection of the side bar: a JSON list of paper folders. */
 export const PAPERS_TYPE = 'application/x-merlit-papers';
 

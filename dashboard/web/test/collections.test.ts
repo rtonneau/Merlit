@@ -5,6 +5,7 @@ import {
   ALL_PAPERS,
   actedOn,
   changePapers,
+  closesOnBlur,
   holdsAll,
   pickedTree,
   deleteQuestion,
@@ -151,11 +152,24 @@ test('the question before a delete names how many Collections inside go too', ()
   assert.match(deleteQuestion([collection('p', null), collection('q', 'p')], 'p'), /The 1 collection inside it goes too/);
 });
 
+// scenario: dashboard/Refused name stays in the box
+// scenario: dashboard/New collection asks for its name
 test('a refused edit shows the reason of the server', async () => {
   const reply = (status: number, body: unknown) => () => Promise.resolve(new Response(JSON.stringify(body), { status }));
   await editCollection('PUT', '/api/collections/a', { name: 'x' }, reply(200, { id: 'a' }));
   await assert.rejects(editCollection('PUT', '/api/collections/a', {}, reply(422, { error: "'A' cannot be moved into itself" })), { message: "'A' cannot be moved into itself" });
   await assert.rejects(editCollection('DELETE', '/api/collections/a', undefined, reply(500, 'no json')), { message: 'HTTP 500' });
+});
+
+// scenario: dashboard/Typed name survives a click elsewhere
+// scenario: dashboard/Empty box closes
+test('a blur closes the name box only when it is empty or unchanged and the focus did not go to its buttons', () => {
+  assert.equal(closesOnBlur('Alpha', '', false), false);
+  assert.equal(closesOnBlur('', '', false), true);
+  assert.equal(closesOnBlur('  ', '', false), true);
+  assert.equal(closesOnBlur('Old', 'Old', false), true);
+  assert.equal(closesOnBlur('New', 'Old', false), false);
+  assert.equal(closesOnBlur('', '', true), false);
 });
 
 // scenario: dashboard/Papers are added from the list
