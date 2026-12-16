@@ -103,6 +103,10 @@ _Avoid_: footer, header
 One of the four commands the Dashboard's Maintenance view runs on the base: check the base, rebuild the generated files, update the Vector cache, update the template files. A run belongs to the Dashboard server and ends with it, unlike a Batch or an Ingest run.
 _Avoid_: job, task (a Task is something else), batch
 
+**Log**:
+The Dashboard's record of what was asked of Merlit and how it went, shown in the Log view and kept per machine in the state folder: one entry per action (by the user, an agent or Merlit itself), per error, and per Detail (a button pressed, a box opened or cancelled).
+_Avoid_: activity list (the Dashboard link's list of the agent's actions), history, journal, batch log (the output of a Batch)
+
 **Ruling**:
 The user's decision on an Issue: its status set to `decided` and a dated `## Decision` section appended to its body, carried out later by an agent.
 _Avoid_: answer, resolution

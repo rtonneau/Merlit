@@ -1,0 +1,89 @@
+{
+  "session_id": "2026-12-16__activity-log-and-collection-plus-button",
+  "feature_name": "activity log and collection plus button",
+  "scratch_dir": ".scratch/tests/2026-12-16__activity-log-and-collection-plus-button",
+  "created_at": "2026-12-16T11:24:06.445Z",
+  "template_version": 2,
+  "history": [
+    {
+      "at": "2026-12-16T11:24:06.445Z",
+      "event": "session_started",
+      "phase": "grill",
+      "files": [
+        "01-grill/resume.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T11:35:10.118Z",
+      "event": "grill_written",
+      "phase": "plan-not-started",
+      "files": [
+        "01-grill/resume.md",
+        "01-grill/spec/dashboard.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T11:35:10.321Z",
+      "event": "plan_started",
+      "phase": "plan",
+      "files": [
+        "02-plan/plan.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T11:36:14.722Z",
+      "event": "spec_amended",
+      "phase": "plan",
+      "files": [
+        "01-grill/spec/dashboard.md"
+      ],
+      "detail": {
+        "capability": "dashboard",
+        "replaced": true
+      }
+    },
+    {
+      "at": "2026-12-16T11:38:02.872Z",
+      "event": "auto_started",
+      "phase": "plan",
+      "detail": {
+        "target": "finish",
+        "steps": "write:plan → ship → finish",
+        "shipMode": "delegate"
+      }
+    },
+    {
+      "at": "2026-12-16T11:38:03.297Z",
+      "event": "branch_created",
+      "phase": "plan",
+      "detail": {
+        "branch": "feat/log-view",
+        "base": "main"
+      }
+    },
+    {
+      "at": "2026-12-16T11:38:03.347Z",
+      "event": "plan_written",
+      "phase": "ship",
+      "files": [
+        "02-plan/plan.md",
+        "02-plan/tickets/01-collection-name-box.md",
+        "02-plan/tickets/02-add-papers-closes.md",
+        "02-plan/tickets/03-server-log.md",
+        "02-plan/tickets/04-log-view.md",
+        "02-plan/tickets/05-page-log-entries.md"
+      ],
+      "detail": {
+        "tickets": 5
+      }
+    }
+  ],
+  "start_commit": "fa7e1e568b899c26acc5f0a6905078de46e136e8",
+  "current_phase": "ship",
+  "git": {
+    "branch": "feat/log-view",
+    "base_branch": "main",
+    "branch_created_at": "2026-12-16T11:38:03.297Z",
+    "pr_url": null
+  }
+}
