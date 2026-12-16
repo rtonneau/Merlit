@@ -204,6 +204,30 @@
         "ticket": "05-citation-styles",
         "commit": "5bf2073"
       }
+    },
+    {
+      "at": "2026-12-16T15:48:45.506Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/06-word-service.md",
+        "03-implement/06-word-service/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "06-word-service"
+      }
+    },
+    {
+      "at": "2026-12-16T16:23:45.321Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/06-word-service/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "06-word-service",
+        "commit": "86083b6"
+      }
     }
   ],
   "start_commit": "3fb5c5e83c2522756b8d09450bcf1c45bbf329c7",
