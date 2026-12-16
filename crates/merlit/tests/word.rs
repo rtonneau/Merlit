@@ -10,7 +10,7 @@ fn bin() -> Command {
 #[cfg(not(windows))]
 #[test]
 fn the_word_pane_is_for_windows() {
-    for action in ["serve", "enable", "disable", "status"] {
+    for action in ["serve", "enable", "disable", "status", "stop", "start"] {
         let out = bin().args(["word", action]).output().unwrap();
         assert_eq!(out.status.code(), Some(1), "{action}");
         assert!(String::from_utf8_lossy(&out.stderr).contains("Windows only"), "{action}");
@@ -202,7 +202,7 @@ mod serve {
     fn under_cargo_the_account_of_the_user_is_out_of_reach() {
         let sandbox = Sandbox::new("account");
         // `status` first: it changes nothing, and stops the test when the refusal is gone
-        for action in ["status", "enable", "disable"] {
+        for action in ["status", "enable", "disable", "stop", "start"] {
             let out = super::bin()
                 .args(["word", action])
                 .env("MERLIT_CONFIG_DIR", sandbox.dir.join("cfg"))

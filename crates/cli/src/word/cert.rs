@@ -56,11 +56,16 @@ pub fn expires(cert: &Cert) -> Option<DateTime<Utc>> {
     DateTime::from_timestamp(parsed.validity().not_after.timestamp(), 0)
 }
 
+/// Is it close to its end, or past it?
+pub fn ends_soon(cert: &Cert, now: DateTime<Utc>) -> bool {
+    expires(cert).is_none_or(|end| end <= now + Duration::days(RENEW_DAYS))
+}
+
 /// Is this the key of the certificate, and is it valid for some time still?
 pub fn usable(cert: &Cert, key: &str, now: DateTime<Utc>) -> bool {
     let Ok((_, parsed)) = X509Certificate::from_der(&cert.der) else { return false };
     let its_key = KeyPair::from_pem(key).is_ok_and(|k| k.subject_public_key_info() == parsed.public_key().raw);
-    its_key && expires(cert).is_some_and(|end| end > now + Duration::days(RENEW_DAYS))
+    its_key && !ends_soon(cert, now)
 }
 
 #[cfg(test)]

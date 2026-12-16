@@ -408,6 +408,7 @@ const NAMES: &[Named] = &[
     named("POST", "/api/ingest/start", "Start an Ingest run"),
     named("PUT", "/api/settings", "Save settings"),
     named("PUT", "/api/settings/data-root", "Change the Data root"),
+    named("PUT", "/api/settings/word", "Turn the Word pane on or off"),
     // the key is in the body and the typed value may be in the reason
     Named { quiet: true, ..named("PUT", "/api/keys/{name}", "Set API key {}") },
     named("DELETE", "/api/keys/{name}", "Clear API key {}"),

@@ -29,6 +29,8 @@ pub struct Status {
     pub certificate: bool,
     /// The end of the certificate, when there is one.
     pub expires: Option<DateTime<Utc>>,
+    /// The certificate is close to its end, or past it: [`Action::Enable`] renews it.
+    pub ends_soon: bool,
     /// Word knows the add-in.
     pub registered: bool,
     /// This program starts the service at sign-in.
@@ -46,24 +48,82 @@ impl Status {
     pub fn on(&self) -> bool {
         self.certificate && self.registered && self.sign_in && self.running
     }
+
+    /// Did the user turn it on? Also when a part of it is missing; not when only a question of Windows is left over.
+    pub fn turned_on(&self) -> bool {
+        self.certificate || self.registered || self.sign_in || self.running
+    }
 }
 
 /// Turn the Word pane on or off, or look at it; the answer is the state after it. Blocks, for minutes when
 /// Windows asks the user about the certificate. An error says what went wrong and what is left to do.
 #[cfg(windows)]
 pub fn run(action: Action) -> Result<Status, String> {
-    let sys = super::windows::Windows::new(action != Action::Status)?;
+    account(action != Action::Status, |sys, place| {
+        let notes = match action {
+            Action::Enable => enable(sys, place, Utc::now())?,
+            Action::Disable => disable(sys, place).map(|()| Vec::new())?,
+            Action::Status => Vec::new(),
+        };
+        let mut status = status(sys, place, Utc::now())?;
+        status.notes.splice(0..0, notes);
+        Ok(status)
+    })
+}
+
+/// `work` on the account of the user; `change`: while no other process of Merlit changes the Word pane.
+#[cfg(windows)]
+fn account<T>(change: bool, work: impl FnOnce(&dyn System, &Place) -> Result<T, String>) -> Result<T, String> {
+    let sys = super::windows::Windows::new(change)?;
     let files = super::cert_files()?;
     let exe = std::env::current_exe().map_err(|e| format!("cannot find this copy of merlit: {e}"))?;
-    let place = Place { dir: files.cert.parent().expect("a file in a folder"), exe: &exe };
-    let notes = match action {
-        Action::Enable => enable(&sys, &place, Utc::now())?,
-        Action::Disable => disable(&sys, &place).map(|()| Vec::new())?,
-        Action::Status => Vec::new(),
-    };
-    let mut status = status(&sys, &place, Utc::now())?;
-    status.notes.splice(0..0, notes);
-    Ok(status)
+    work(&sys, &Place { dir: files.cert.parent().expect("a file in a folder"), exe: &exe })
+}
+
+/// Replace the program file with the Word service stopped: see [`stopped_during`]. With the Word pane off, only
+/// the update runs.
+#[cfg(windows)]
+pub fn during_update<T>(update: impl FnOnce() -> T) -> Result<(T, Option<String>), String> {
+    // a process that may not look at the account must still be able to update
+    if super::windows::refusal().is_err() {
+        return Ok((update(), None));
+    }
+    match account(false, service)? {
+        Some(_) => account(true, |sys, place| stopped_during(sys, place, update)),
+        None => Ok((update(), None)),
+    }
+}
+
+#[cfg(not(windows))]
+pub fn during_update<T>(update: impl FnOnce() -> T) -> Result<(T, Option<String>), String> {
+    Ok((update(), None))
+}
+
+/// [`stop`] on the account of the user. Err also when a Merlit holds the port that cannot be told to be the
+/// service: its program file stays in use.
+#[cfg(windows)]
+pub fn stop_service() -> Result<bool, String> {
+    account(false, stuck)?;
+    match account(false, service)? {
+        Some(_) => account(true, |sys, place| Ok(stop(sys, place)?.is_some())),
+        None => Ok(false),
+    }
+}
+
+/// [`start`] on the account of the user.
+#[cfg(windows)]
+pub fn start_service() -> Result<bool, String> {
+    account(false, start)
+}
+
+#[cfg(not(windows))]
+pub fn stop_service() -> Result<bool, String> {
+    Err(super::WINDOWS_ONLY.into())
+}
+
+#[cfg(not(windows))]
+pub fn start_service() -> Result<bool, String> {
+    Err(super::WINDOWS_ONLY.into())
 }
 
 #[cfg(not(windows))]
@@ -172,10 +232,64 @@ impl Place<'_> {
 
     /// Who holds the port. The service may still be the one of a copy of Merlit that has moved since.
     fn holder(&self, sys: &dyn System, sign_in: Option<&str>) -> Holder {
-        let before = sign_in.and_then(|c| c.strip_prefix('"')?.split('"').next()).map(PathBuf::from);
-        let programs: Vec<_> = std::iter::once(self.exe.to_path_buf()).chain(before).collect();
+        let programs: Vec<_> = std::iter::once(self.exe.to_path_buf()).chain(sign_in.and_then(program)).collect();
         sys.holder(&[self.cert(), self.asked()], &programs)
     }
+}
+
+/// The program in the command that starts the service at sign-in.
+fn program(sign_in: &str) -> Option<PathBuf> {
+    sign_in.strip_prefix('"')?.split('"').next().map(PathBuf::from)
+}
+
+/// The Word service that runs: its process and its program.
+fn service(sys: &dyn System, place: &Place) -> Result<Option<(u32, PathBuf)>, String> {
+    Ok(match place.holder(sys, sys.value(Value::SignIn)?.as_deref()) {
+        Holder::Service { pid, exe } => Some((pid, exe)),
+        _ => None,
+    })
+}
+
+fn does_not_answer(name: &str) -> String {
+    format!("{name} uses port {} but does not answer as the Word service: close it yourself", super::PORT)
+}
+
+/// Err when our program holds the port and does not answer as the service.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn stuck(sys: &dyn System, place: &Place) -> Result<(), String> {
+    match place.holder(sys, sys.value(Value::SignIn)?.as_deref()) {
+        Holder::Other { name, merlit: true } => Err(does_not_answer(&name)),
+        _ => Ok(()),
+    }
+}
+
+/// Stop the Word service, which keeps its program file in use; its program, when it ran. Nothing else of the Word
+/// pane changes.
+pub fn stop(sys: &dyn System, place: &Place) -> Result<Option<PathBuf>, String> {
+    let Some((pid, exe)) = service(sys, place)? else { return Ok(None) };
+    sys.stop(pid, &exe)?;
+    Ok(Some(exe))
+}
+
+/// Start the Word service, as at sign-in, when the Word pane is turned on and it does not run; did it start?
+/// Windows asks nothing.
+pub fn start(sys: &dyn System, place: &Place) -> Result<bool, String> {
+    let sign_in = sys.value(Value::SignIn)?;
+    let Some(exe) = sign_in.as_deref().and_then(program) else { return Ok(false) };
+    match place.holder(sys, sign_in.as_deref()) {
+        Holder::Nobody => sys.start(&exe, &place.cert()).map(|()| true),
+        Holder::Service { .. } => Ok(false),
+        Holder::Other { name, .. } => Err(format!("port {} of the Word service is used by {name}", super::PORT)),
+    }
+}
+
+/// Run `update` with the Word service stopped, and start it again when it ran, also when the update failed. Err:
+/// it could not be stopped, and the update did not run. The text: why the service does not run again.
+pub fn stopped_during<T>(sys: &dyn System, place: &Place, update: impl FnOnce() -> T) -> Result<(T, Option<String>), String> {
+    let stopped = stop(sys, place)?;
+    let done = update();
+    let failed = stopped.and_then(|exe| sys.start(&exe, &place.cert()).err());
+    Ok((done, failed.map(|why| format!("the Word service does not run again: {why}; `merlit word enable` repairs it"))))
 }
 
 /// The bytes of a file; None when there is none.
@@ -363,7 +477,7 @@ pub fn disable(sys: &dyn System, place: &Place) -> Result<(), String> {
     });
     match place.holder(sys, sign_in.as_deref()) {
         Holder::Service { pid, exe } => left.extend(sys.stop(pid, &exe).err()),
-        Holder::Other { name, merlit: true } => left.push(format!("{name} uses port {} but does not answer as the Word service: close it yourself", super::PORT)),
+        Holder::Other { name, merlit: true } => left.push(does_not_answer(&name)),
         _ => {}
     }
     for value in [Value::SignIn, Value::AddIn] {
@@ -437,6 +551,7 @@ pub fn status(sys: &dyn System, place: &Place, now: DateTime<Utc>) -> Result<Sta
     Ok(Status {
         certificate,
         expires: current.as_ref().and_then(cert::expires),
+        ends_soon: current.as_ref().is_some_and(|c| cert::ends_soon(c, now)),
         registered,
         sign_in: starts_this,
         running,
@@ -746,14 +861,40 @@ mod tests {
         assert_eq!((pc.disable(), pc.all()), (Ok(()), NOTHING()));
     }
 
+    // scenario: word-citations/Expiring certificate is renewed
     #[test]
     fn an_old_installation_is_replaced() {
         let pc = Fake::old("replaced");
         let old = pc.text("cert.pem");
+        let status = pc.status();
+        assert!(status.ends_soon && status.turned_on() && !status.certificate && status.expires.unwrap() > Utc::now(), "{status:?}");
         assert_eq!(pc.enable(), Ok(vec![]));
-        assert!(pc.status().on() && pc.text("cert.pem") != old && pc.text("asked.pem") == pc.text("cert.pem"));
+        assert!(!pc.status().ends_soon && pc.status().on() && pc.text("cert.pem") != old && pc.text("asked.pem") == pc.text("cert.pem"));
         let world = pc.world.borrow().clone();
         assert_eq!((world.trusted.len(), world.running.unwrap().0), (1, PathBuf::from(NEW)));
+    }
+
+    #[test]
+    fn the_service_stops_and_starts_without_a_question_and_a_pane_that_is_off_stays_off() {
+        let pc = Fake::new("update");
+        let place = Place { dir: &pc.dir, exe: Path::new(NEW) };
+        assert_eq!((stop(&pc, &place), start(&pc, &place), pc.all()), (Ok(None), Ok(false), NOTHING()));
+        assert!(!pc.status().turned_on());
+
+        pc.enable().unwrap();
+        let on = pc.all();
+        assert_eq!((start(&pc, &place), pc.all()), (Ok(false), on.clone()), "it runs already");
+        assert_eq!(stop(&pc, &place), Ok(Some(NEW.into())));
+        assert_eq!((pc.world.borrow().running.clone(), pc.status().turned_on()), (None, true));
+        assert_eq!((start(&pc, &place), pc.all(), pc.questions.get()), (Ok(true), on, 1));
+
+        // something else took the port meanwhile
+        pc.world.borrow_mut().running = Some((r"C:\other\server.exe".into(), "its own".into()));
+        assert_eq!((stop(&pc, &place), stuck(&pc, &place)), (Ok(None), Ok(())));
+        assert!(start(&pc, &place).unwrap_err().contains("used by some.exe"));
+        // our own program, which does not answer with our certificate
+        pc.world.borrow_mut().running = Some((NEW.into(), "another".into()));
+        assert!(stuck(&pc, &place).unwrap_err().contains("close it yourself"));
     }
 
     #[test]

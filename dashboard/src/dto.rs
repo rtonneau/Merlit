@@ -554,6 +554,30 @@ pub struct SettingsView {
     pub settings: Settings,
 }
 
+/// `GET` and `PUT /api/settings/word`: the Word pane on this account (`merlit word status`).
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct WordPaneView {
+    /// False on another system than Windows: there is nothing to turn on.
+    pub available: bool,
+    /// It is being turned on or off; the rest is then not looked at.
+    pub busy: bool,
+    /// The user turned it on, be every part in place or not.
+    pub turned_on: bool,
+    /// Every part is in place.
+    pub complete: bool,
+    /// The certificate is trusted and not close to its end.
+    pub certificate: bool,
+    pub registered: bool,
+    pub sign_in: bool,
+    pub running: bool,
+    /// The certificate is close to its end, or past it: turning on again renews it.
+    pub ends_soon: bool,
+    /// The last day of the certificate (YYYY-MM-DD).
+    pub expires: Option<String>,
+    pub notes: Vec<String>,
+}
+
 /// A refused card or author write (400 or 422): one problem per field.
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(tsify::Tsify))]
@@ -718,6 +742,7 @@ mod typegen {
             <super::ReviewSettled as Tsify>::DECL,
             <super::IssueWritten as Tsify>::DECL,
             <super::SettingsView as Tsify>::DECL,
+            <super::WordPaneView as Tsify>::DECL,
             <super::FieldProblems as Tsify>::DECL,
             <super::MergeRefused as Tsify>::DECL,
         ]

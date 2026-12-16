@@ -226,6 +226,10 @@ enum WordCommand {
     Disable,
     /// Print whether the Word pane is on, and each of its parts
     Status,
+    /// Stop the Word service until `start` or the next sign-in, so that its program file can be replaced (the install scripts do it)
+    Stop,
+    /// Start the Word service again when the Word pane is on and it does not run
+    Start,
     /// Serve the Word pane on this computer until the process ends; ends at once when it is served already
     Serve(merlit_word::Args),
 }
@@ -1191,6 +1195,18 @@ fn run_word(data: Option<PathBuf>, action: &WordCommand) -> Result<(), String> {
             print_word(word::setup::run(Action::Disable)?)
         }
         WordCommand::Status => print_word(word::setup::run(Action::Status)?),
+        WordCommand::Stop => {
+            if word::setup::stop_service()? {
+                println!("The Word service is stopped");
+            }
+            Ok(())
+        }
+        WordCommand::Start => {
+            if word::setup::start_service()? {
+                println!("The Word service runs again");
+            }
+            Ok(())
+        }
         WordCommand::Serve(args) => {
             // Windows without `consoleAllocationPolicy` (before 11 24H2) opens a console for the start at sign-in: close it.
             #[cfg(windows)]
@@ -1209,7 +1225,11 @@ fn print_word(status: word::setup::Status) -> Result<(), String> {
     });
     if status.present {
         let until = status.expires.map(|end| format!(" (until {})", end.format("%Y-%m-%d"))).unwrap_or_default();
-        println!("  certificate trusted: {}{until}", yes(status.certificate));
+        if status.ends_soon {
+            println!("  certificate:         close to its end or past it{until}: `merlit word enable` renews it");
+        } else {
+            println!("  certificate trusted: {}{until}", yes(status.certificate));
+        }
         println!("  add-in registered:   {}", yes(status.registered));
         println!("  starts at sign-in:   {}", yes(status.sign_in));
         println!("  service running:     {}", yes(status.running));

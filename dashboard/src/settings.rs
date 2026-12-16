@@ -5,6 +5,16 @@
 //! restart. Writing it never commits.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use merlit_cli::word::setup::{Action, Status};
+
+use crate::dto::{sorted, WordPaneView};
 
 pub use merlit_cli::settings::{
     load, machine_name, save, Settings, DEFAULT_INGEST_BUDGET, DEFAULT_PDFCRAFT, ENV_DIR, FILE_NAME, PDFCRAFT,
@@ -61,6 +71,100 @@ pub fn validate(s: &Settings) -> Vec<(&'static str, String)> {
         }
     }
     out
+}
+
+// ---- The Word pane (Settings view): `merlit_cli::word::setup`, the function of `merlit word` ----
+
+/// Turns the Word pane on or off, or looks at it. Turning it on can wait for minutes on a question of Windows.
+pub type WordSetup = fn(Action) -> Result<Status, String>;
+
+#[cfg(not(test))]
+const WORD_SETUP: WordSetup = merlit_cli::word::setup::run;
+/// In tests: never the account of the user.
+#[cfg(test)]
+const WORD_SETUP: WordSetup = |_| Err("the tests have no Word pane".into());
+
+pub struct WordPane {
+    setup: WordSetup,
+    /// Word and its pane are on Windows only; elsewhere the Settings view does not show them.
+    available: bool,
+    /// It is being turned on or off.
+    busy: AtomicBool,
+}
+
+impl Default for WordPane {
+    fn default() -> Self {
+        WordPane { setup: WORD_SETUP, available: cfg!(windows), busy: AtomicBool::new(false) }
+    }
+}
+
+/// The only change that runs; its end lets the next one start, also when it panics.
+struct Change(Arc<WordPane>);
+
+impl Change {
+    fn begin(pane: &Arc<WordPane>) -> Option<Change> {
+        (!pane.busy.swap(true, Ordering::AcqRel)).then(|| Change(pane.clone()))
+    }
+}
+
+impl Drop for Change {
+    fn drop(&mut self) {
+        self.0.busy.store(false, Ordering::Release);
+    }
+}
+
+fn word_view(pane: &WordPane, s: Option<Status>, busy: bool) -> WordPaneView {
+    WordPaneView {
+        available: pane.available,
+        busy,
+        turned_on: s.as_ref().is_some_and(Status::turned_on),
+        complete: s.as_ref().is_some_and(Status::on),
+        certificate: s.as_ref().is_some_and(|s| s.certificate),
+        registered: s.as_ref().is_some_and(|s| s.registered),
+        sign_in: s.as_ref().is_some_and(|s| s.sign_in),
+        running: s.as_ref().is_some_and(|s| s.running),
+        ends_soon: s.as_ref().is_some_and(|s| s.ends_soon),
+        expires: s.as_ref().and_then(|s| s.expires).map(|end| end.format("%Y-%m-%d").to_string()),
+        notes: s.map(|s| s.notes).unwrap_or_default(),
+    }
+}
+
+fn word_answer(view: Result<Result<WordPaneView, String>, tokio::task::JoinError>) -> Response {
+    match view.unwrap_or_else(|e| Err(e.to_string())) {
+        Ok(view) => sorted(&view).into_response(),
+        Err(why) => crate::error(StatusCode::INTERNAL_SERVER_ERROR, why),
+    }
+}
+
+/// The Word pane as it is now.
+pub async fn word_pane(State(pane): State<Arc<WordPane>>) -> Response {
+    let look = move || {
+        // not looked at during a change: its parts come and go
+        let busy = pane.busy.load(Ordering::Acquire);
+        let status = if pane.available && !busy { Some((pane.setup)(Action::Status)?) } else { None };
+        Ok(word_view(&pane, status, busy))
+    };
+    word_answer(tokio::task::spawn_blocking(look).await)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WordBody {
+    on: bool,
+}
+
+/// Turn the Word pane on (also to renew or repair it) or off; refused (409) while a change runs. The change goes on
+/// to its end when the page stops waiting.
+pub async fn set_word_pane(State(pane): State<Arc<WordPane>>, Json(body): Json<WordBody>) -> Response {
+    let Some(change) = Change::begin(&pane) else {
+        return crate::error(StatusCode::CONFLICT, "the Word pane is being turned on or off already; answer the window of Windows first");
+    };
+    let run = move || {
+        let change = change;
+        let status = (change.0.setup)(if body.on { Action::Enable } else { Action::Disable })?;
+        Ok(word_view(&change.0, Some(status), false))
+    };
+    word_answer(tokio::task::spawn_blocking(run).await)
 }
 
 // ---- External services (Settings view): API keys, Crossref, OpenAlex (`merlit_cli`) ----
@@ -177,6 +281,89 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    fn pane_state(on: bool) -> Status {
+        Status { certificate: on, expires: None, ends_soon: false, registered: on, sign_in: on, running: on, present: on, notes: vec![] }
+    }
+
+    fn word_app(setup: WordSetup, available: bool) -> axum::Router {
+        let pane = Arc::new(WordPane { setup, available, busy: AtomicBool::new(false) });
+        axum::Router::new().route("/w", axum::routing::get(word_pane).put(set_word_pane)).with_state(pane)
+    }
+
+    async fn word_call(app: &axum::Router, on: Option<bool>) -> (StatusCode, serde_json::Value) {
+        use http_body_util::BodyExt;
+        use tower::ServiceExt;
+        let req = axum::http::Request::builder().uri("/w").header("content-type", "application/json");
+        let req = match on {
+            Some(on) => req.method("PUT").body(axum::body::Body::from(format!("{{\"on\":{on}}}"))),
+            None => req.body(axum::body::Body::empty()),
+        };
+        let res = app.clone().oneshot(req.unwrap()).await.unwrap();
+        let status = res.status();
+        (status, serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap())
+    }
+
+    // scenario: word-citations/Enabling sets everything up
+    // scenario: word-citations/Disabling removes everything
+    #[tokio::test]
+    async fn the_word_switch_calls_the_one_function_and_shows_its_state_and_its_failure() {
+        let app = word_app(|action| match action {
+            Action::Enable => Ok(pane_state(true)),
+            Action::Disable => Err("the certificate is still trusted".into()),
+            Action::Status => Ok(Status { certificate: false, ends_soon: true, expires: Some(Default::default()), ..pane_state(true) }),
+        }, true);
+        let (st, v) = word_call(&app, Some(true)).await;
+        assert_eq!((st, &v["turned_on"], &v["complete"], &v["busy"]), (StatusCode::OK, &true.into(), &true.into(), &false.into()));
+        let (st, v) = word_call(&app, Some(false)).await;
+        assert_eq!((st, &v["error"]), (StatusCode::INTERNAL_SERVER_ERROR, &"the certificate is still trusted".into()));
+        // a failed change does not block the next look; a certificate close to its end is still a pane that is on
+        let (_, v) = word_call(&app, None).await;
+        assert_eq!((&v["turned_on"], &v["complete"], &v["ends_soon"], &v["expires"]), (&true.into(), &false.into(), &true.into(), &"1970-01-01".into()));
+    }
+
+    #[tokio::test]
+    async fn the_word_pane_is_not_looked_for_on_another_system() {
+        let (st, v) = word_call(&word_app(|_| panic!("looked at"), false), None).await;
+        assert_eq!((st, &v["available"]), (StatusCode::OK, &false.into()));
+    }
+
+    #[tokio::test]
+    async fn one_word_change_at_a_time_and_it_goes_on_without_the_page() {
+        use std::sync::{Condvar, Mutex};
+        /// (the change has begun, Windows is answered)
+        static ASKED: (Mutex<(bool, bool)>, Condvar) = (Mutex::new((false, false)), Condvar::new());
+        let app = word_app(|action| {
+            if action == Action::Enable {
+                let mut asked = ASKED.0.lock().unwrap();
+                asked.0 = true;
+                let _answered = ASKED.1.wait_while(asked, |a| !a.1).unwrap();
+            }
+            Ok(pane_state(true))
+        }, true);
+        let first = tokio::spawn({
+            let app = app.clone();
+            async move { word_call(&app, Some(true)).await }
+        });
+        while !ASKED.0.lock().unwrap().0 {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        // the server answers others meanwhile
+        assert_eq!(word_call(&app, None).await.1["busy"], true);
+        // the page that asked is gone: the change is not
+        first.abort();
+        let _ = first.await;
+        for on in [true, false] {
+            let (st, v) = word_call(&app, Some(on)).await;
+            assert!(st == StatusCode::CONFLICT && v["error"].as_str().unwrap().contains("already"), "{v}");
+        }
+        ASKED.0.lock().unwrap().1 = true;
+        ASKED.1.notify_all();
+        while word_call(&app, None).await.1["busy"] == true {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        assert_eq!(word_call(&app, Some(true)).await.0, StatusCode::OK);
     }
 
     // scenario: dashboard/Bad setting is refused

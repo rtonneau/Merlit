@@ -31,7 +31,7 @@ use std::sync::{Arc, Mutex};
 
 use axum::{
     body::Body,
-    extract::{DefaultBodyLimit, Multipart, Path as UrlPath, State},
+    extract::{DefaultBodyLimit, FromRef, Multipart, Path as UrlPath, State},
     http::{header, HeaderMap, StatusCode, Uri},
     response::{IntoResponse, Response},
     routing::{get, post, put},
@@ -111,6 +111,14 @@ struct AppState {
     keys: merlit_cli::apikeys::Keys,
     /// The network of the Settings view's tests (canned answers in tests).
     net: settings::NetFactory,
+    /// The Word pane of this account (nothing in tests).
+    word: Arc<settings::WordPane>,
+}
+
+impl FromRef<AppState> for Arc<settings::WordPane> {
+    fn from_ref(st: &AppState) -> Self {
+        st.word.clone()
+    }
 }
 
 fn error(status: StatusCode, msg: impl Into<String>) -> Response {
@@ -1532,6 +1540,7 @@ fn router(
         remover: ingest::REMOVER,
         keys,
         net: settings::NET,
+        word: Arc::default(),
     };
     Router::new()
         .route("/api/health", get(health))
@@ -1597,6 +1606,7 @@ fn router(
         .route("/api/pdf/{folder}", get(get_pdf))
         .route("/api/settings", get(get_settings).put(save_settings))
         .route("/api/settings/data-root", put(save_data_root))
+        .route("/api/settings/word", get(settings::word_pane).put(settings::set_word_pane))
         .route("/api/keys", get(list_keys))
         .route("/api/keys/{name}", put(set_key).delete(clear_key))
         .route("/api/crossref", get(crossref_status))

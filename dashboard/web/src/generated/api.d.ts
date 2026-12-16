@@ -1582,6 +1582,44 @@ export interface SettingsView {
 }
 
 /**
+ * `GET` and `PUT /api/settings/word`: the Word pane on this account (`merlit word status`).
+ */
+export interface WordPaneView {
+    /**
+     * False on another system than Windows: there is nothing to turn on.
+     */
+    available: boolean;
+    /**
+     * It is being turned on or off; the rest is then not looked at.
+     */
+    busy: boolean;
+    /**
+     * The user turned it on, be every part in place or not.
+     */
+    turned_on: boolean;
+    /**
+     * Every part is in place.
+     */
+    complete: boolean;
+    /**
+     * The certificate is trusted and not close to its end.
+     */
+    certificate: boolean;
+    registered: boolean;
+    sign_in: boolean;
+    running: boolean;
+    /**
+     * The certificate is close to its end, or past it: turning on again renews it.
+     */
+    ends_soon: boolean;
+    /**
+     * The last day of the certificate (YYYY-MM-DD).
+     */
+    expires: string | null;
+    notes: string[];
+}
+
+/**
  * A refused card or author write (400 or 422): one problem per field.
  */
 export interface FieldProblems {

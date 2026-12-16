@@ -2272,6 +2272,9 @@ pub(crate) mod tests {
             get("/api/settings", "/api/settings", Closed(SETTINGS_REASON)),
             row("PUT", "/api/settings", "/api/settings", Some(json!({ "theme": "dark" })), Closed(SETTINGS_REASON)),
             row("PUT", "/api/settings/data-root", "/api/settings/data-root", Some(json!({ "path": "x" })), Closed(SETTINGS_REASON)),
+            // turning the Word pane on or off is the user's
+            get("/api/settings/word", "/api/settings/word", Closed(SETTINGS_REASON)),
+            row("PUT", "/api/settings/word", "/api/settings/word", Some(json!({ "on": true })), Closed(SETTINGS_REASON)),
             get("/api/keys", "/api/keys", Closed(SETTINGS_REASON)),
             row("PUT", "/api/keys/{name}", "/api/keys/openalex", Some(json!({ "value": "k" })), Closed(SETTINGS_REASON)),
             row("DELETE", "/api/keys/{name}", "/api/keys/crossref", None, Closed(SETTINGS_REASON)),

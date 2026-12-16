@@ -43,7 +43,7 @@ const START: Duration = Duration::from_secs(30);
 const LOCK_FILE: &str = "word-setup.lock";
 
 /// Err when this process may not touch the account's own certificates, add-ins and sign-in programs.
-fn refusal() -> Result<(), String> {
+pub fn refusal() -> Result<(), String> {
     match cfg!(debug_assertions) || cfg!(test) || std::env::var_os("CARGO_MANIFEST_DIR").is_some() {
         true => Err("a debug build, or a program that cargo started, does not touch the certificates and the registry of the account; use an installed Merlit".into()),
         false => Ok(()),
