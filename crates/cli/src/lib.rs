@@ -25,6 +25,7 @@ pub mod lock;
 pub mod mcp;
 pub mod net;
 pub mod ocr;
+pub mod open;
 pub mod openalex;
 pub mod page;
 pub mod pdftext;

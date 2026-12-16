@@ -9,10 +9,12 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
+use merlit_cli::open::Target;
 use merlit_cli::{dataroot, setup};
 use merlit_dashboard::{canonicalize, Args, StartError};
 
-use crate::{instance, reopen, window};
+use crate::instance::{self, Open};
+use crate::{reopen, window};
 
 /// How long the program on a port may take to answer: a Dashboard that just started answers only
 /// once it has indexed its library.
@@ -22,13 +24,17 @@ pub fn fail(message: impl Into<String>) -> StartError {
     StartError { message: message.into(), code: 1 }
 }
 
-pub fn run(data: Option<PathBuf>, args: &Args) -> Result<(), StartError> {
+pub fn run(data: Option<PathBuf>, args: &Args, open: Option<&str>) -> Result<(), StartError> {
     // First: on macOS it must make the application before a system dialog does. What a later start
     // asks before the window is open waits in its queue.
     let event_loop = window::event_loop();
     let proxy = event_loop.create_proxy();
     let state = dataroot::state_dir().map_err(fail)?;
-    let Some(instance) = instance::claim(&state, move || proxy.send_event(window::Message::Forward).is_ok()).map_err(fail)? else {
+    // a malformed target, or one of a library that is not set, is left out: the start is then a plain one
+    let target = open.and_then(Target::parse);
+    let asked = target.as_ref().and_then(|t| dataroot::resolve(data.as_deref()).ok().map(|root| open_in(&root, t)));
+    let forward = move |open: Option<Open>| proxy.send_event(open.map_or(window::Message::Forward, window::Message::Open)).is_ok();
+    let Some(instance) = instance::claim(&state, asked.as_ref(), forward).map_err(fail)? else {
         println!("Merlit is already open: its window comes to the front");
         return Ok(());
     };
@@ -53,7 +59,7 @@ pub fn run(data: Option<PathBuf>, args: &Args) -> Result<(), StartError> {
     };
     let env = std::env::var_os(dataroot::DATA_ENV).filter(|v| !v.is_empty());
     let library = window::Library { own_server: server.is_some(), fixed: reopen::fixed_library(data.as_deref(), env.as_deref(), server.is_none()) };
-    let shown = window::show(event_loop, args.port, &root, runtime.handle(), library);
+    let shown = window::show(event_loop, args.port, &root, runtime.handle(), library, target.map(|t| open_in(&root, &t)));
     // Free the port before the instance: the next start may be waiting for it. A joined server goes on.
     if let Some(server) = server {
         server.abort();
@@ -67,6 +73,19 @@ pub fn run(data: Option<PathBuf>, args: &Args) -> Result<(), StartError> {
         reopen::start_again(&exe).map_err(fail)?;
     }
     Ok(())
+}
+
+fn open_in(root: &Path, target: &Target) -> Open {
+    Open { root: canonicalize(root).unwrap_or_else(|_| root.into()).display().to_string(), target: target.to_string() }
+}
+
+/// What the window on the library `root` shows for `open`: None when it is of another library, malformed or
+/// unknown. Reads the disk. The library is compared as text: a path that another program sent is not opened.
+pub fn target_here(open: &Open, root: &Path) -> Option<Target> {
+    if open.root != root.display().to_string() {
+        return None;
+    }
+    Target::parse(&open.target).filter(|t| t.is_in(root))
 }
 
 /// The Data root, as the Dashboard names it. With none set, the question of `merlit setup`; None
@@ -247,6 +266,20 @@ mod tests {
         std::fs::rename(&chosen, tmp.join("moved")).unwrap();
         assert!(library(None, never).unwrap_err().message.contains("My library"));
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn only_a_work_of_the_library_on_screen_is_shown() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixture");
+        let root = canonicalize(&fixture).unwrap();
+        let paper = Target::Paper("2099_Testauthor_synthetic_paper".into());
+        // named another way by the later start, it is the same library
+        let open = open_in(&fixture, &paper);
+        assert_eq!(target_here(&open, &root), Some(paper));
+        assert_eq!(target_here(&Open { root: std::env::temp_dir().display().to_string(), ..open.clone() }, &root), None);
+        for target in ["paper:2098_Nobody", "paper:../papers", "reference:Nobody_1900", "", "https://x.example"] {
+            assert_eq!(target_here(&Open { target: target.into(), ..open.clone() }, &root), None, "{target}");
+        }
     }
 
     // scenario: desktop-app/Missing webview is explained

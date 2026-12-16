@@ -4,6 +4,7 @@ import {
   answerClose,
   forwardShortcuts,
   receiveCommands,
+  receiveOpen,
   sendState,
   type AppWindowHost,
   type KeyEventLike,
@@ -42,6 +43,22 @@ test('the App window sends the page its menu commands and gets the menu state', 
   assert.deepEqual(sent.map((m) => JSON.parse(m) as unknown), [{ state: { theme: 'dark', paused: true } }]);
   stop();
   assert.equal(host.merlitCommand, undefined);
+});
+
+// scenario: word-citations/Pane opens the paper in Merlit
+test('the App window says which work to show, and anything else is ignored', () => {
+  const host: AppWindowHost = { ipc: { postMessage() {} } };
+  const opened: unknown[] = [];
+  const stop = receiveOpen((target) => opened.push(target), host);
+  host.merlitOpen?.({ paper: '2020_Doe' });
+  host.merlitOpen?.({ reference: 'Roe_2005' });
+  for (const bad of [null, undefined, 'paper:2020_Doe', {}, { paper: '' }, { paper: 3 }, { reference: ['x'] }, { url: 'https://x.example' }]) host.merlitOpen?.(bad);
+  assert.deepEqual(opened, [{ paper: '2020_Doe' }, { reference: 'Roe_2005' }]);
+  stop();
+  assert.equal(host.merlitOpen, undefined);
+  const browser: AppWindowHost = {};
+  receiveOpen(() => {}, browser)();
+  assert.deepEqual(browser, {});
 });
 
 test('a browser neither receives commands nor sends state', () => {

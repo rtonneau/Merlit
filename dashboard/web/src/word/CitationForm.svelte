@@ -3,7 +3,7 @@
   import { missingText, type Chosen } from './document.js';
   import type { Hit } from './service.js';
 
-  let { chosen = $bindable(), busy }: { chosen: Chosen[]; busy: boolean } = $props();
+  let { chosen = $bindable(), busy, onopen }: { chosen: Chosen[]; busy: boolean; onopen: (hit: Hit) => void } = $props();
 
   const name = (hit: Hit): string => hit.title ?? hit.key;
   const line = (hit: Hit): string => [hit.authors?.replaceAll(' and ', '; '), hit.year, hit.container].filter(Boolean).join(' · ');
@@ -34,6 +34,9 @@
         <label class="flex min-w-0 flex-col items-stretch gap-1">{label}<input type="text" class="min-w-0" data-field={field} bind:value={work[field]} /></label>
       {/each}
     </div>
+    {#if work.hit.source !== 'document'}
+      <button type="button" class="btn self-start" aria-label={`Open ${name(work.hit)} in Merlit`} data-open={work.hit.key} onclick={() => { onopen(work.hit); }}>Open in Merlit</button>
+    {/if}
     <label><input type="checkbox" data-hide bind:checked={work.hideAuthor} />Leave the author out</label>
   </fieldset>
 {/each}

@@ -210,7 +210,13 @@ enum Command {
     /// Serve the Dashboard on http://127.0.0.1:<port> over the Data root (--data, MERLIT_DATA or the User config)
     Dashboard(merlit_dashboard::Args),
     /// Show the Dashboard in a window of its own (Windows and macOS), over the Data root (--data, MERLIT_DATA or the User config); ends when the window closes
-    App(merlit_dashboard::Args),
+    App {
+        #[command(flatten)]
+        args: merlit_dashboard::Args,
+        /// Open on this work, also in a window that is open already: `paper:<folder>`, or `reference:<key>` for a Listed reference. One that this library does not have is ignored
+        #[arg(long, value_name = "WORK", require_equals = true)]
+        open: Option<std::ffi::OsString>,
+    },
     /// The Word pane (Windows): citations and the bibliography of Word documents from this library
     Word {
         #[command(subcommand)]
@@ -1173,7 +1179,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         | Command::Doctor
         | Command::SelfUpdate { .. }
         | Command::Dashboard(_)
-        | Command::App(_)
+        | Command::App { .. }
         | Command::Word { .. } => {
             unreachable!("handled in main")
         }
@@ -1305,7 +1311,7 @@ fn main() -> ExitCode {
             merlit_dashboard::run(cli.data.clone(), a);
             Some(Ok(0))
         }
-        Command::App(a) => Some(merlit_app::run(cli.data.clone(), a).map(|()| 0).map_err(|e| Failure { message: e.message, code: e.code as u8 })),
+        Command::App { args, open } => Some(merlit_app::run(cli.data.clone(), args, open.as_ref().and_then(|o| o.to_str())).map(|()| 0).map_err(|e| Failure { message: e.message, code: e.code as u8 })),
         Command::Word { action } => Some(run_word(cli.data.clone(), action).map(|()| 0).map_err(Failure::from)),
         Command::Crossref { action } => Some(run_crossref(&cli, action)),
         Command::Openalex { action: OpenalexCommand::Test { json } } => {

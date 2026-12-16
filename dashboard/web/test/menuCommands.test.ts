@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
-import { PAGE_COMMANDS, createMenuCommands, openEntry, saveTheme, viewCommand, type MenuApp, type PageCommand } from '../src/menuCommands.js';
+import { PAGE_COMMANDS, createMenuCommands, openEntry, openTarget, saveTheme, viewCommand, type MenuApp, type PageCommand } from '../src/menuCommands.js';
 import { createViews, type ViewName } from '../src/screen/index.js';
 
 /** An App that records what the page's controls were asked to do. */
@@ -32,6 +32,8 @@ function setup(unsaved: string | null = null, answer = true) {
     panel: () => state.panel,
     closePanel() { log.push('closePanel'); state.panel = false; },
     show(view) { log.push('show ' + view); state.view = view; },
+    openPaper(folder) { log.push('paper ' + folder); state.view = 'Library'; },
+    openReference(key) { log.push('reference ' + key); state.view = 'References'; },
     flush: () => Promise.resolve(),
     unsaved: () => unsaved,
     unsavedAll: () => unsaved,
@@ -42,6 +44,32 @@ function setup(unsaved: string | null = null, answer = true) {
   };
   return { app, views, run: createMenuCommands(app), log, questions, state };
 }
+
+// scenario: word-citations/Pane opens the paper in Merlit
+test('a work asked for in Word opens, after the question when something typed would be lost', async () => {
+  const free = setup();
+  await openTarget(free.app, { paper: '2020_Doe' });
+  await openTarget(free.app, { reference: 'Roe_2005' });
+  assert.deepEqual([free.log, free.questions], [['paper 2020_Doe', 'reference Roe_2005'], []]);
+  for (const target of [{ paper: '2020_Doe' }, { reference: 'Roe_2005' }]) {
+    const kept = setup('a ruling', false);
+    await openTarget(kept.app, target);
+    assert.deepEqual([kept.log, kept.questions], [[], ['a ruling']]);
+    const left = setup('a ruling', true);
+    await openTarget(left.app, target);
+    assert.equal(left.log.length, 1);
+  }
+});
+
+test('the paper on screen and the References view keep what is typed, with no question', async () => {
+  const t = setup('typed');
+  t.views.register('paper', { folder: '2020_Doe' } as never);
+  await openTarget(t.app, { paper: '2020_Doe' });
+  assert.deepEqual([t.log, t.questions], [[], []]);
+  t.state.view = 'References';
+  await openTarget(t.app, { reference: 'Roe_2005' });
+  assert.deepEqual([t.log, t.questions], [['reference Roe_2005'], []]);
+});
 
 // scenario: desktop-app/Menu command acts on the Dashboard
 test('every page command does what its control does', async () => {

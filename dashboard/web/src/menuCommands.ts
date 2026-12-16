@@ -3,6 +3,7 @@
 // does, through the same code: the nav button, the view's own button, the Settings form's save.
 // `PAGE_COMMANDS` is the ids the window leaves to the page: a test of menu.rs reads this list.
 
+import type { Target } from './appWindow.js';
 import type { Entry } from './collections/collections.js';
 import type { SettingsView } from './generated/api.js';
 import type { ViewName, Views } from './screen/index.js';
@@ -56,6 +57,10 @@ export interface MenuApp {
   closePanel(): void;
   /** Switch view without the nav button's reset of the Library. */
   show(view: ViewName): void;
+  /** The Library with this paper open. */
+  openPaper(folder: string): void;
+  /** The References view on this Listed reference only. */
+  openReference(key: string): void;
   /** Applies the pending changes to the page. */
   flush(): Promise<void>;
   /** Why leaving the view on screen would lose input, or null. */
@@ -74,6 +79,21 @@ export interface MenuApp {
 export async function openEntry(app: MenuApp, entry: Entry): Promise<void> {
   const unsaved = app.unsaved();
   if (unsaved === null || (await app.ask(unsaved))) app.go('Library', entry);
+}
+
+/** Show a work, as asked in the Word pane. Asks first when that leaves input; what is on screen already stays as it is. */
+export async function openTarget(app: MenuApp, target: Target): Promise<void> {
+  if ('paper' in target) {
+    if (app.view() === 'Library' && app.views.get('paper')?.folder === target.paper) return;
+  } else if (app.view() === 'References') {
+    // only its filter changes: what is typed there stays
+    app.openReference(target.reference);
+    return;
+  }
+  const unsaved = app.unsaved();
+  if (unsaved !== null && !(await app.ask(unsaved))) return;
+  if ('paper' in target) app.openPaper(target.paper);
+  else app.openReference(target.reference);
 }
 
 /** Save the theme with the other machine settings as they are (the Settings form's save sends all of them). */

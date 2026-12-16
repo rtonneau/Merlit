@@ -7,7 +7,9 @@
 //! - `POST /api/styles?file=`, the body is a CSL file: see [`styles::add`].
 //! - `POST /api/format`: a whole document, see [`library::format`].
 //! - `POST /api/references`: see [`library::add`].
+//! - `POST /api/open`: the App window opens on a work of the base, `{"key": ...}`.
 
+use std::ffi::OsString;
 use std::io;
 use std::net::SocketAddr;
 use std::future::{Future, IntoFuture};
@@ -25,6 +27,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use merlit_cli::dataroot;
+use merlit_cli::open::{self, Target};
 use merlit_cli::source::DiskSource;
 use merlit_cli::word::{self, Address, CertFiles, Scheme};
 use merlit_core::document_citation::WorkDetails;
@@ -42,7 +45,7 @@ use crate::{guard, library, styles};
 
 /// Largest request: some thousand citations, each with a copy of its works' details.
 const BODY_MAX: usize = 8 * 1024 * 1024;
-/// Largest body with one work to add.
+/// Largest body with one work to add or to open.
 const WORK_MAX: usize = 256 * 1024;
 /// How long a client may take to agree on the encryption.
 const HANDSHAKE: Duration = Duration::from_secs(10);
@@ -239,6 +242,7 @@ pub fn router(data: Option<PathBuf>, address: Address, more: Router<Data>) -> Ro
         .route("/api/styles", get(list_styles).merge(post(add_style).layer(DefaultBodyLimit::max(merlit_cite::styles::SIZE_MAX))))
         .route("/api/format", post(format))
         .route("/api/references", post(add_work).layer(DefaultBodyLimit::max(WORK_MAX)))
+        .route("/api/open", post(open_work).layer(DefaultBodyLimit::max(WORK_MAX)))
         .merge(more)
         .fallback(file)
         .with_state(Arc::new(data))
@@ -394,6 +398,37 @@ async fn add_work(State(data): State<Data>, body: Result<Json<AddedWork>, JsonRe
     }
 }
 
+#[derive(Deserialize)]
+struct OpenedWork {
+    key: String,
+}
+
+/// Starts `merlit app`: it opens the window, or brings the open one forward, on the work. It outlives this service.
+/// The key only picks a work of the base: nothing of the request gets to the command line. 404: no such work.
+async fn open_work(State(data): State<Data>, body: Result<Json<OpenedWork>, JsonRejection>) -> Response {
+    let key = match body {
+        Ok(Json(b)) => b.key,
+        Err(why) => return error(why.status(), why.body_text()),
+    };
+    on_root(data.clone(), move |root| {
+        let target = library::target(root, &key).ok_or_else(|| Refusal::new(StatusCode::NOT_FOUND, "this work is not in your library any more".into()))?;
+        std::env::current_exe()
+            .and_then(|merlit| merlit_cli::spawn::gui(&merlit, app_arguments(data.as_deref(), &target)))
+            .map_err(|e| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, format!("Merlit cannot be started: {e}")))
+    })
+    .await
+}
+
+/// `data`: the `--data` of this service, if any; else the window finds the library as this service does.
+fn app_arguments(data: Option<&Path>, target: &Target) -> Vec<OsString> {
+    let mut arguments = vec!["app".into()];
+    if let Some(data) = data {
+        arguments.extend(["--data".into(), data.into()]);
+    }
+    arguments.push(format!("{}{target}", open::OPTION).into());
+    arguments
+}
+
 /// 404: the style is not on this computer or cannot be used; 422: the document cannot be formatted.
 async fn format(State(data): State<Data>, body: Result<Json<library::Document>, JsonRejection>) -> Response {
     let document = match body {
@@ -463,6 +498,8 @@ mod tests {
             (fixture(), own("POST", "/api/styles?file=x.csl", " ".repeat(merlit_cite::styles::SIZE_MAX + 1)), StatusCode::PAYLOAD_TOO_LARGE, "too large for a CSL style"),
             (fixture(), own("POST", "/api/references", " ".repeat(WORK_MAX + 1)), StatusCode::PAYLOAD_TOO_LARGE, "limit"),
             (fixture(), own("POST", "/api/references", r#"{"key":"X","work":{"kind":"misc","fields":{}}}"#), StatusCode::UNPROCESSABLE_ENTITY, "no title"),
+            (fixture(), own("POST", "/api/open", r#"{"key":"--data=x"}"#), StatusCode::NOT_FOUND, "not in your library"),
+            (fixture(), own("POST", "/api/open", r#"{"target":"paper:x"}"#), StatusCode::UNPROCESSABLE_ENTITY, "key"),
             (fixture().join("gone"), own("GET", "/api/search?q=a", ""), StatusCode::SERVICE_UNAVAILABLE, "gone"),
             (fixture(), own("GET", "/api/nothing", ""), StatusCode::NOT_FOUND, "no such page"),
         ];
@@ -493,6 +530,14 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    // scenario: word-citations/Pane opens the paper in Merlit
+    #[test]
+    fn the_window_is_started_with_one_argument_for_the_work() {
+        let target = Target::Paper("--data x \"y".into());
+        assert_eq!(app_arguments(None, &target), ["app", "--open=paper:--data x \"y"]);
+        assert_eq!(app_arguments(Some(Path::new("D:\\base")), &target), ["app", "--data", "D:\\base", "--open=paper:--data x \"y"]);
+    }
+
     // scenario: word-citations/Foreign page is refused
     #[tokio::test]
     async fn a_foreign_page_gets_nothing_from_any_route() {
@@ -504,6 +549,7 @@ mod tests {
             ("GET", "/api/styles"),
             ("POST", "/api/styles?file=x.csl"),
             ("POST", "/api/references"),
+            ("POST", "/api/open"),
             ("POST", "/api/format"),
             ("OPTIONS", "/api/format"),
             ("GET", "/nothing"),

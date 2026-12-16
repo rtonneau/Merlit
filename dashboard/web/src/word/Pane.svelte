@@ -3,7 +3,7 @@
   import { errorText } from '../shared/errors.js';
   import { chosenFrom, DEFAULT_STYLE, insertCitation, itemOf, notices, readCitation, type Chosen, type Place, type Settings, type WordDocument } from './document.js';
   import { updateDocument, type Answer, type HandEdit, type Options, type Updated } from './update.js';
-  import { addWork, format, health, Refused, search, styles, type Hit, type Hits, type Styles } from './service.js';
+  import { addWork, format, health, openWork, Refused, search, styles, type Hit, type Hits, type Styles } from './service.js';
   import CitationForm from './CitationForm.svelte';
   import StylePicker from './StylePicker.svelte';
 
@@ -254,6 +254,20 @@
       return `${name(work.shown)} is now in the references of your library.`;
     });
 
+  let showing = $state(false);
+  async function openInMerlit(hit: Hit): Promise<void> {
+    if (showing) return;
+    showing = true;
+    failed = done = '';
+    try {
+      await openWork(hit.key);
+      done = `${name(hit)} opens in Merlit.`;
+    } catch (e) {
+      failed = `Merlit did not open: ${errorText(e)}`;
+    }
+    showing = false;
+  }
+
   const name = (hit: Hit): string => hit.title ?? hit.key;
   const line = (hit: Hit): string => [hit.authors?.replaceAll(' and ', '; '), hit.year, hit.container].filter(Boolean).join(' · ');
   function total({ hits, total }: Hits): string {
@@ -279,10 +293,10 @@
     {#if found.hits.length > 0}
       <ul class="card max-h-64 list-none divide-y divide-slate-200 overflow-auto pl-0 dark:divide-slate-700" aria-label="Works found">
         {#each found.hits as hit (hit.key)}
-          <li>
+          <li class="flex items-start">
             <button
               type="button"
-              class="w-full px-3 py-2 text-left hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-slate-800"
+              class="min-w-0 grow px-3 py-2 text-left hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-slate-800"
               disabled={busy !== null || chosen.some((c) => c.hit.key === hit.key)}
               data-key={hit.key}
               onclick={() => { choose(hit); }}
@@ -290,6 +304,7 @@
               <span class="block font-medium">{name(hit)}</span>
               <small>{line(hit)}{hit.source === 'listed' ? ' · without a paper' : ''}</small>
             </button>
+            <button type="button" class="btn m-2 shrink-0" disabled={busy !== null || showing} aria-label={`Open ${name(hit)} in Merlit`} title="Open in Merlit" data-open={hit.key} onclick={() => void openInMerlit(hit)}>Open</button>
           </li>
         {/each}
       </ul>
@@ -303,7 +318,7 @@
         <button type="button" class="btn" disabled={busy !== null} onclick={clear} data-cancel>Cancel</button>
       </div>
       {#if editing?.byHand}<p class="warn" data-by-hand>Its text was changed by hand. Saving replaces that text.</p>{/if}
-      <CitationForm bind:chosen busy={busy !== null} />
+      <CitationForm bind:chosen busy={busy !== null} onopen={(hit: Hit) => void openInMerlit(hit)} />
       {#if chosen.length === 0}<p class="warn">A citation needs a work. To take the citation out, delete it in the text.</p>{/if}
     </section>
   {/if}

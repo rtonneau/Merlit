@@ -1,6 +1,8 @@
-// The App window (`merlit app`, crates/app) and the page talk through two functions and one message:
+// The App window (`merlit app`, crates/app) and the page talk through three functions and some messages:
 // - before it closes, the window calls `merlitUnsaved()`, and the page answers with `{unsaved}`, the
 //   reason something typed is not saved or null (crates/app/src/close.rs);
+// - a work to show, asked for in the Word pane, reaches it as `merlitOpen(target)`, after the page sent its
+//   `{state}`; the window has looked it up in the library (crates/cli/src/open.rs);
 // - a menu item the page handles reaches it as `merlitCommand(id)` (src/menuCommands.ts);
 // - the page tells the window what the menu shows, `{state}` (crates/app/src/menu.rs);
 // - on Windows the page sends the shortcuts the window does not see as `{command}` (below).
@@ -17,6 +19,7 @@ export interface AppWindowHost {
   ipc?: { postMessage(message: string): void };
   merlitUnsaved?: () => void;
   merlitCommand?: (id: string) => void;
+  merlitOpen?: (target: unknown) => void;
   merlitShortcuts?: Shortcuts;
 }
 
@@ -57,6 +60,30 @@ export function receiveCommands(
   host.merlitCommand = run;
   return () => {
     delete host.merlitCommand;
+  };
+}
+
+/** A work to show: a paper by its folder, or a Listed reference by its key. */
+export type Target = { paper: string } | { reference: string };
+
+function targetOf(value: unknown): Target | null {
+  const { paper, reference } = (value ?? {}) as Record<string, unknown>;
+  if (typeof paper === 'string' && paper) return { paper };
+  return typeof reference === 'string' && reference ? { reference } : null;
+}
+
+/** Show the works the App window is asked to open on; anything else is ignored. Returns the function that stops it. */
+export function receiveOpen(
+  open: (target: Target) => void,
+  host: AppWindowHost = window as unknown as AppWindowHost,
+): () => void {
+  if (!host.ipc) return () => {};
+  host.merlitOpen = (value) => {
+    const target = targetOf(value);
+    if (target) open(target);
+  };
+  return () => {
+    delete host.merlitOpen;
   };
 }
 

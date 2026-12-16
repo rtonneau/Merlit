@@ -4,6 +4,7 @@
   // filter, remove. Every change carries the version of
   // the list this view read: when the file changed since, the server refuses, this view shows the new
   // list and keeps what was typed.
+  import { untrack } from 'svelte';
   import { errorText } from '../shared/errors.js';
   import type {
     ReferenceCandidate,
@@ -38,12 +39,14 @@
   } from './references.js';
 
   // views: the registry of the agent's screen commands (src/screen; desktop only).
+  // request: the key of a reference to show alone, plus a counter n.
   // onopen: shows a paper of the base in the Library.
   interface Props {
+    request?: { key: string; n: number } | null;
     onopen?: (folder: string) => void;
     views?: Views | null;
   }
-  let { onopen = () => {}, views = null }: Props = $props();
+  let { request = null, onopen = () => {}, views = null }: Props = $props();
 
   /** A refused request: its status and what the server answered. */
   class Refusal extends Error {
@@ -317,6 +320,17 @@
     },
   };
   $effect(() => views?.register('references', controls));
+
+  $effect(() => {
+    if (!request) return;
+    const { key } = request;
+    filter = key;
+    untrack(async () => {
+      await firstLoad;
+      // added after this list was read, in the Word pane
+      if (list && !list.references.some((r) => r.key === key)) await controls.refresh(() => {});
+    }).catch((e: unknown) => { error = errorText(e); });
+  });
 
   let shownRefs = $derived((list?.references ?? []).filter((r) => matches(r, filter)));
   // a type the form does not offer (mastersthesis, a type of the user's file) stays selectable

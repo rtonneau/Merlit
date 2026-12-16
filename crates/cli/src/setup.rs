@@ -403,14 +403,20 @@ mod window {
     }
 
     /// Does nobody read standard error? An icon start has none (nor has a console just closed by
-    /// [`leave_own_console`]); a terminal, a pipe and a file are read.
+    /// [`leave_own_console`]), and a start from the Word pane has the null device ([`crate::spawn::gui`]);
+    /// a terminal, a pipe and a file are read.
     #[cfg(windows)]
     pub fn errors_unread() -> bool {
         use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
-        use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE};
+        use windows_sys::Win32::Storage::FileSystem::{GetFileType, FILE_TYPE_CHAR};
+        use windows_sys::Win32::System::Console::{GetConsoleMode, GetStdHandle, STD_ERROR_HANDLE};
+        let mut mode = 0;
         // SAFETY: only reads this process's own handle.
-        let handle = unsafe { GetStdHandle(STD_ERROR_HANDLE) };
-        handle.is_null() || handle == INVALID_HANDLE_VALUE
+        unsafe {
+            let handle = GetStdHandle(STD_ERROR_HANDLE);
+            // a character device that is no console: the null device
+            handle.is_null() || handle == INVALID_HANDLE_VALUE || (GetFileType(handle) == FILE_TYPE_CHAR && GetConsoleMode(handle, &mut mode) == 0)
+        }
     }
 
     /// Does nobody read standard error? The Finder gives an app `/dev/null`.

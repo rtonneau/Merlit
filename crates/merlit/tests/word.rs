@@ -149,6 +149,54 @@ mod serve {
         assert!(sandbox.service.as_mut().unwrap().try_wait().unwrap().is_none(), "the first one goes on");
     }
 
+    // scenario: word-citations/Pane opens the paper in Merlit
+    // The test holds the place of the open window, so that none opens: it gets what the started `merlit app` sends.
+    #[test]
+    fn open_in_merlit_calls_the_window_with_the_paper() {
+        use std::io::{Read, Write};
+        let mut sandbox = Sandbox::new("open");
+        sandbox.certificate();
+        let window = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let token = "0123456789abcdef0123456789abcdef";
+        let info = format!(r#"{{"pid":{},"port":{},"token":"{token}"}}"#, std::process::id(), window.local_addr().unwrap().port());
+        sandbox.write("state/app.json", &info);
+        let lock = std::fs::File::create(sandbox.dir.join("state/app.lock")).unwrap();
+        lock.lock().unwrap();
+        sandbox.service = Some(sandbox.serve().spawn().unwrap());
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while sandbox.title().is_none() {
+            assert!(Instant::now() < deadline, "the service does not answer");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let origin = format!("https://localhost:{}", sandbox.port);
+        let ask = |key: &str| {
+            let request = sandbox.client().post(format!("{origin}/api/open")).header("origin", &origin).header("content-type", "application/json");
+            request.body(format!(r#"{{"key":"{key}"}}"#)).send().unwrap().status().as_u16()
+        };
+        assert_eq!(ask("Nobody_1900"), 404);
+        assert_eq!(ask("Doe_2020"), 200);
+        window.set_nonblocking(true).unwrap();
+        let (mut call, _) = loop {
+            match window.accept() {
+                Ok(call) => break call,
+                Err(_) => assert!(Instant::now() < deadline, "merlit app does not call"),
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        call.set_nonblocking(false).unwrap();
+        call.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        let mut sent = [0; 32];
+        call.read_exact(&mut sent).unwrap();
+        assert_eq!(sent, token.as_bytes());
+        call.write_all(b"ok").unwrap();
+        let mut rest = String::new();
+        call.read_to_string(&mut rest).unwrap();
+        let open: Value = serde_json::from_str(&rest).unwrap();
+        assert_eq!(open["target"], "paper:doe", "{open}");
+        assert!(open["root"].as_str().unwrap().ends_with("first"), "{open}");
+        assert!(window.accept().is_err(), "nothing for the unknown key");
+    }
+
     #[test]
     fn a_port_held_by_another_program_names_it() {
         let sandbox = Sandbox::new("held");

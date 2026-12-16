@@ -88,5 +88,8 @@ export const styles = (): Promise<Styles> => ask('/api/styles');
 /** Keep a CSL file of the user in the library. */
 export const addStyle = (file: File): Promise<StyleInfo> => ask(`/api/styles?file=${encodeURIComponent(file.name)}`, { method: 'POST', body: file });
 
+/** Show a work of the library in the Merlit window, which is started if needed. */
+export const openWork = (key: string): Promise<null> => send('/api/open', { key });
+
 /** Add a work that only the document has to the Listed references. */
 export const addWork = (key: string, { kind, fields }: WorkDetails, accept_likely: boolean): Promise<string> => send('/api/references', { key, work: { kind, fields }, accept_likely });

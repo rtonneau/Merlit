@@ -8,6 +8,7 @@ use std::path::Path;
 
 use merlit_cite::{Citation, CitedWork, Run, Style, Work};
 use axum::http::StatusCode;
+use merlit_cli::open::Target;
 use merlit_cli::references::{self as disk, Refused};
 use merlit_core::authors::fold;
 use merlit_core::document_citation::{DocumentWork, WorkDetails};
@@ -31,6 +32,8 @@ struct Entry {
     work: Work,
     known: Known,
     source: Source,
+    /// The folder of a paper.
+    folder: Option<String>,
     /// The paper with the DOI of this Listed reference, which takes over.
     paper: Option<usize>,
 }
@@ -49,7 +52,7 @@ impl Library {
         let mut entries = Vec::new();
         for (card, known) in cards.iter().zip(references::known_papers(&cards)) {
             match Work::from_card(card, bib.get(&card.key())) {
-                Ok(work) => entries.push(Entry { work, known, source: Source::Paper, paper: None }),
+                Ok(work) => entries.push(Entry { work, known, source: Source::Paper, folder: Some(card.folder.clone()), paper: None }),
                 Err(why) => problems.push(why),
             }
         }
@@ -59,7 +62,7 @@ impl Library {
                 for r in doc.refs.list() {
                     let known = references::known_of(r);
                     let paper = entries[..papers].iter().position(|p| known.doi.is_some() && p.known.doi == known.doi);
-                    entries.push(Entry { work: Work::from(r), known, source: Source::Listed, paper });
+                    entries.push(Entry { work: Work::from(r), known, source: Source::Listed, folder: None, paper });
                 }
             }
             Err(why) => problems.push(format!("{} cannot be used ({}); fix the file by hand", references::FILE, why.join("; "))),
@@ -153,6 +156,13 @@ pub fn search(root: &Path, q: &str, limit: usize) -> Hits {
     let total = hits.len();
     hits.truncate(limit);
     Hits { hits, total, problems: library.problems }
+}
+
+/// What the App window shows for the work `key` of the base: a paper, also for the Listed reference with its DOI.
+pub fn target(root: &Path, key: &str) -> Option<Target> {
+    let library = Library::read(root);
+    let e = &library.entries[library.find(key, None)?];
+    Some(e.folder.clone().map_or_else(|| Target::Reference(e.work.key.clone()), Target::Paper))
 }
 
 /// [`Reference::missing`], where a BibLaTeX name stands for the BibTeX one.
@@ -401,6 +411,20 @@ mod tests {
         assert_eq!((one.hits.len(), one.total), (1, 2));
         let muller = &search(&base.0, "muller", 9).hits[0];
         assert_eq!((muller.title.as_deref(), muller.authors.as_deref(), muller.source), (Some("Chemistry of H2O"), Some("Müller, Ann"), Source::Listed));
+    }
+
+    // scenario: word-citations/Pane opens the paper in Merlit
+    #[test]
+    fn a_work_is_opened_as_its_paper_or_its_listed_reference() {
+        let base = Base::new("target");
+        base.file("papers/2019_Poe_notes/card.md", "---\nkey: Poe_2019\ntitle: \"Notes\"\nauthors: [Poe E.]\nyear: 2019\n---\n");
+        let opened = |key| target(&base.0, key).map(|t| t.to_string());
+        assert_eq!(opened("Poe_2019").as_deref(), Some("paper:2019_Poe_notes"));
+        assert_eq!(opened("Muller_2001").as_deref(), Some("reference:Muller_2001"));
+        assert_eq!(opened("Doe_2020x").as_deref(), Some("paper:Doe_2020"), "the paper with its DOI");
+        for unknown in ["Nobody_1900", "", "2019_Poe_notes", "paper:Doe_2020", "../Doe_2020", "--data=x"] {
+            assert_eq!(opened(unknown), None, "{unknown}");
+        }
     }
 
     // scenario: word-citations/Missing detail is shown

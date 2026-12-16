@@ -7,13 +7,15 @@ use std::sync::mpsc;
 
 use crate::close::{self, Purpose};
 use crate::help;
+use crate::instance::Open;
 use crate::reopen::{self, Next};
 use crate::geometry::{self, Kept, Placement, Rect, Saved, Screen, Seen, Zoom};
 use crate::links::{self, Decision};
 use crate::menu::{self, Handler, PageState};
-use crate::start::fail;
+use crate::start::{self, fail};
 
 use merlit_cli::dataroot::state_path;
+use merlit_cli::open::Target;
 use merlit_cli::setup;
 use merlit_dashboard::{canonicalize, StartError};
 use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
@@ -47,6 +49,10 @@ fn window_icon() -> Option<Icon> {
 pub enum Message {
     /// A later `merlit app`: bring the window to the front.
     Forward,
+    /// What a later `merlit app`, or this one, was asked to show: to be looked up first.
+    Open(Open),
+    /// It is in the library: the page shows it, once it is there.
+    Show(Target),
     /// The check of a close, or of a restart on another library, has ended: the question to ask
     /// first, or None to go on.
     Checked(Option<String>),
@@ -87,6 +93,13 @@ fn check(webview: &wry::WebView, asked: &Asked, proxy: &EventLoopProxy<Message>,
     std::thread::spawn(move || proxy.send_event(Message::Checked(close::question(port, &page, close::PATIENCE, purpose, own_server))));
 }
 
+/// The page asks first when this leaves unsaved input (dashboard/web/src/appWindow.ts).
+fn show_in_page(webview: &wry::WebView, target: &Target) {
+    // JSON is JavaScript: no name can end the string it is in
+    let target = serde_json::to_string(target).expect("plain data");
+    let _ = webview.evaluate_script(&format!("window.merlitOpen?.({target})"));
+}
+
 /// Keep the place and the zoom of the window for the next start.
 fn save_place(file: &Path, kept: &Kept, zoom: f64) {
     if let Some(rect) = kept.rect {
@@ -120,8 +133,9 @@ fn screens<T>(event_loop: &EventLoop<T>) -> Vec<Screen> {
 
 /// Show the Dashboard on `port`, which serves the Data root `root`, until the user closes the window,
 /// or has chosen another library folder (true: the caller starts Merlit again). The questions of a
-/// close and the dialogs of Open library folder wait for their answers on `runtime`.
-pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime: &tokio::runtime::Handle, library: Library) -> Result<bool, StartError> {
+/// close and the dialogs of Open library folder wait for their answers on `runtime`. `open`: what the
+/// window opens on.
+pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime: &tokio::runtime::Handle, library: Library, open: Option<Open>) -> Result<bool, StartError> {
     let own = format!("127.0.0.1:{port}");
     let url = format!("http://{own}");
     // The webview keeps its data (cookies, cache) in the state folder, not beside the executable.
@@ -204,6 +218,13 @@ pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime:
     // The new library is set: the caller starts Merlit again.
     let mut restart = false;
     // Kept until the loop ends: a dropped menu is gone from the menu bar.
+    // A page answers scripts once it has sent its state; what to show waits here until then.
+    let (mut page_there, mut waiting) = (false, None);
+    if let Some(open) = open {
+        // Windows may leave the window of a start by a background program, the Word service, behind the others
+        window.set_focus();
+        let _ = proxy.send_event(Message::Open(open));
+    }
     let mut bar = menu::install(proxy.clone(), &window).map_err(|e| fail(format!("cannot make the menu: {e}")))?;
     event_loop.run_return(|event, _, flow| {
         *flow = ControlFlow::Wait;
@@ -217,7 +238,26 @@ pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime:
                 });
                 kept.see(Seen { minimized: window.is_minimized(), fullscreen: window.fullscreen().is_some(), maximized: window.is_maximized(), rect });
             }
-            Event::UserEvent(Message::State(state)) => bar.show(state),
+            Event::UserEvent(Message::State(state)) => {
+                bar.show(state);
+                page_there = true;
+                if let Some(target) = waiting.take() {
+                    show_in_page(&webview, &target);
+                }
+            }
+            Event::UserEvent(Message::Open(open)) => {
+                let (proxy, root) = (proxy.clone(), root.to_path_buf());
+                // reads the disk: not on the event loop
+                runtime.spawn_blocking(move || start::target_here(&open, &root).map(|t| proxy.send_event(Message::Show(t))));
+            }
+            // Dropped while a close is asked, as a command is.
+            Event::UserEvent(Message::Show(target)) if !busy => {
+                if page_there {
+                    show_in_page(&webview, &target);
+                } else {
+                    waiting = Some(target);
+                }
+            }
             // A command while a close is asked is dropped.
             Event::UserEvent(Message::Command(id)) if !busy => {
                 // an item that took its own mark (Theme): put it back as the page says, whatever the command does

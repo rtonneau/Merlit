@@ -58,7 +58,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 # `tasks run`: Ctrl-C caught by a console handler (SetConsoleCtrlHandler).
 # `setup`: is there an interactive window station (GetProcessWindowStation, GetUserObjectInformationW)? Close a console of its own (FreeConsole).
 # `word`: the program that holds the port of the Word service (GetExtendedTcpTable, QueryFullProcessImageNameW).
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_Console", "Win32_System_StationsAndDesktops", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_System_Console", "Win32_System_StationsAndDesktops", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock"] }
 
 # `app_icon`: the Start menu entry is a .lnk, written through the shell API (IShellLinkW);
 # the folder of the MSI's copy is read from the registry (RegGetValueW).
