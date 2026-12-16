@@ -196,15 +196,58 @@
         "ticket": "05-page-log-entries",
         "commit": "38a907f"
       }
+    },
+    {
+      "at": "2026-12-16T12:51:29.024Z",
+      "event": "changelog_written",
+      "phase": "finish-pending",
+      "detail": {
+        "bump": "minor"
+      }
+    },
+    {
+      "at": "2026-12-16T12:51:36.689Z",
+      "event": "pr_opened",
+      "phase": "finish-pending",
+      "detail": {
+        "url": "https://github.com/rtonneau/Merlit/pull/8"
+      }
+    },
+    {
+      "at": "2026-12-16T12:51:36.750Z",
+      "event": "spec_merged",
+      "phase": "finish-pending",
+      "detail": {
+        "capabilities": [
+          "dashboard"
+        ]
+      }
+    },
+    {
+      "at": "2026-12-16T12:51:30.040Z",
+      "event": "session_finished",
+      "phase": "finished",
+      "files": [
+        "INDEX.md"
+      ]
     }
   ],
   "start_commit": "fa7e1e568b899c26acc5f0a6905078de46e136e8",
-  "current_phase": "finish-pending",
+  "current_phase": "finished",
   "git": {
     "branch": "feat/log-view",
     "base_branch": "main",
     "branch_created_at": "2026-12-16T11:38:03.297Z",
-    "pr_url": null
+    "pr_url": "https://github.com/rtonneau/Merlit/pull/8"
   },
-  "ship_mode": "delegate"
+  "ship_mode": "delegate",
+  "changelog": {
+    "bump": "minor",
+    "floor": "minor",
+    "reason": null,
+    "bullets": 5,
+    "path": ".work/changelog/2026-12-16__activity-log-and-collection-plus-button.md",
+    "written_at": "2026-12-16T12:51:29.013Z"
+  },
+  "finished_at": "2026-12-16T12:51:30.040Z"
 }
