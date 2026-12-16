@@ -45,7 +45,7 @@ const IDLE: Duration = Duration::from_secs(60);
 /// Most connections open at once, those still agreeing on the encryption included.
 const CONNECTIONS: usize = 64;
 
-pub fn run(data: Option<PathBuf>, address: Address) -> Result<(), String> {
+pub fn run(address: Address, router: Router) -> Result<(), String> {
     let files = word::cert_files()?;
     let tls = match address.scheme {
         Scheme::Https => Some(certificate(&files)?),
@@ -88,7 +88,7 @@ pub fn run(data: Option<PathBuf>, address: Address) -> Result<(), String> {
                 listeners.push(TcpListener::from_std(l)?);
             }
             println!("Word service on {}", address.origin());
-            serve(listeners, tls, router(data, address)).await
+            serve(listeners, tls, router).await
         })
         .map_err(failed)
 }
@@ -223,14 +223,16 @@ impl axum::serve::Listener for Encrypted {
 }
 
 /// `--data`, when given.
-type Data = Arc<Option<PathBuf>>;
+pub type Data = Arc<Option<PathBuf>>;
 
-fn router(data: Option<PathBuf>, address: Address) -> Router {
+/// `more`: routes besides these, behind the same guard (the live check of debug builds).
+pub fn router(data: Option<PathBuf>, address: Address, more: Router<Data>) -> Router {
     Router::new()
         .route("/api/health", get(health))
         .route("/api/search", get(search))
         .route("/api/styles", get(styles))
         .route("/api/format", post(format))
+        .merge(more)
         .fallback(file)
         .with_state(Arc::new(data))
         .layer(DefaultBodyLimit::max(BODY_MAX))
@@ -356,7 +358,7 @@ mod tests {
     }
 
     async fn ask(root: PathBuf, request: Request<Body>) -> (StatusCode, HeaderMap, String) {
-        let answer = router(Some(root), Address::default()).oneshot(request).await.unwrap();
+        let answer = router(Some(root), Address::default(), Router::new()).oneshot(request).await.unwrap();
         let (status, headers) = (answer.status(), answer.headers().clone());
         (status, headers, String::from_utf8_lossy(&answer.into_body().collect().await.unwrap().to_bytes()).into_owned())
     }
@@ -467,7 +469,7 @@ mod tests {
         let listener = runtime.block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
         let address = Address { port: listener.local_addr().unwrap().port(), ..Address::default() };
         let config = certificate(&files).unwrap();
-        runtime.spawn(serve(vec![listener], Some(config), router(Some(fixture()), address)));
+        runtime.spawn(serve(vec![listener], Some(config), router(Some(fixture()), address, Router::new())));
         // a client that never speaks holds up nobody
         let _silent = std::net::TcpStream::connect(address.socket()).unwrap();
 

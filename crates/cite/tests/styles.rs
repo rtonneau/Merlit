@@ -7,6 +7,7 @@
 //! bibliography entry.
 
 use merlit_cite::{format, styles, Citation, CitedWork, Formatted, Run, Style, Work};
+use merlit_core::document_citation::WorkDetails;
 use merlit_core::source::MemSource;
 
 /// `(style, citeproc-js, ours)`: where ours is right too. Chicago keeps given names as they are, and `J.-F.` is one;
@@ -55,6 +56,17 @@ fn every_bundled_style_writes_what_the_reference_processor_writes() {
         assert_eq!(expected.lines().count(), got.lines().count(), "{}", s.id);
     }
     assert!(wrong.is_empty(), "{wrong}");
+}
+
+#[test]
+fn the_details_a_document_carries_give_the_same_text() {
+    let document: Vec<Citation> = serde_json::from_str(include_str!("document.json")).unwrap();
+    let carried = |w: &Work| Work { fields: WorkDetails::to_carry(&w.kind, &w.fields).fields, ..w.clone() };
+    let copies: Vec<Work> = works().iter().map(carried).collect();
+    for s in styles::bundled() {
+        let style = styles::load(&MemSource::new(), &s.id).unwrap();
+        assert_eq!(format(&style, &copies, &document), format(&style, &works(), &document), "{}", s.id);
+    }
 }
 
 #[test]

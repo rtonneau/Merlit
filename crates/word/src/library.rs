@@ -9,6 +9,7 @@ use std::path::Path;
 use merlit_cite::{Citation, CitedWork, Run, Style, Work};
 use merlit_cli::references as disk;
 use merlit_core::authors::fold;
+use merlit_core::document_citation::{DocumentWork, WorkDetails};
 use merlit_core::references::{self, Known, Reference};
 use merlit_core::{bib, dedup};
 use serde::{Deserialize, Serialize};
@@ -105,6 +106,8 @@ pub struct Hit {
     pub title: Option<String>,
     pub year: Option<String>,
     pub container: Option<String>,
+    /// The details its type needs and it lacks, by their BibTeX names.
+    pub missing: Vec<&'static str>,
 }
 
 /// The papers and Listed references that have every word of `q` in their key, authors, title or year, without
@@ -124,6 +127,7 @@ pub fn search(root: &Path, q: &str, limit: usize) -> Hits {
             title: text(&["title"]),
             year: text(&["year", "date"]),
             container: text(&["journal", "journaltitle", "booktitle", "publisher", "school", "institution"]),
+            missing: missing(&e.work),
             source: e.source,
             kind: e.work.kind.clone(),
             key: e.work.key.clone(),
@@ -142,6 +146,18 @@ pub fn search(root: &Path, q: &str, limit: usize) -> Hits {
     Hits { hits, total, problems: library.problems }
 }
 
+/// [`Reference::missing`], where a BibLaTeX name stands for the BibTeX one.
+fn missing(work: &Work) -> Vec<&'static str> {
+    let fields: Vec<(&str, &str)> = work.fields.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+    let other = |name: &'static str| match name {
+        "year" => "date",
+        "journal" => "journaltitle",
+        "school" => "institution",
+        name => name,
+    };
+    Reference::new(&work.key, &work.kind, &fields).missing().into_iter().filter(|n| work.text(other(n)).is_none()).collect()
+}
+
 // ---- Formatting ----
 
 /// A whole document, as the pane sends it.
@@ -155,23 +171,8 @@ pub struct Document {
 
 #[derive(Debug, Deserialize)]
 pub struct DocumentCitation {
+    /// As the document holds them; a work chosen in the pane has no copy of its details yet.
     pub items: Vec<DocumentWork>,
-}
-
-/// A work inside a citation: what [`CitedWork`] has, and the copy of its details that the document carries. A
-/// work chosen in the pane has no copy yet.
-#[derive(Debug, Deserialize)]
-pub struct DocumentWork {
-    #[serde(flatten)]
-    pub cited: CitedWork,
-    #[serde(default)]
-    pub work: Option<WorkCopy>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct WorkCopy {
-    pub kind: String,
-    pub fields: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -196,8 +197,9 @@ pub struct FormattedCitation {
 
 #[derive(Debug, Serialize)]
 pub struct UsedWork {
+    pub key: String,
     #[serde(flatten)]
-    pub work: Work,
+    pub work: WorkDetails,
     pub source: Source,
 }
 
@@ -218,7 +220,7 @@ pub fn format(root: &Path, style: &Style, citations: &[DocumentCitation]) -> Res
     for (n, citation) in citations.iter().enumerate() {
         let mut items = Vec::new();
         for item in &citation.items {
-            let key = item.cited.key.as_str();
+            let key = item.key.as_str();
             let copy = item.work.as_ref().map(|c| reference_of(key, c));
             let known = copy.as_ref().map(references::known_of);
             let base = library.find(key, known.as_ref());
@@ -239,7 +241,13 @@ pub fn format(root: &Path, style: &Style, citations: &[DocumentCitation]) -> Res
                 }),
                 (None, None) => return Err(format!("citation {} cites '{key}', which is not in this library, and the document has no details of it", n + 1)),
             };
-            items.push(CitedWork { key: used[i].work.key.clone(), ..item.cited.clone() });
+            items.push(CitedWork {
+                key: used[i].work.key.clone(),
+                page: item.page.clone(),
+                prefix: item.prefix.clone(),
+                suffix: item.suffix.clone(),
+                hide_author: item.hide_author,
+            });
         }
         cited.push(Citation { items });
     }
@@ -250,12 +258,19 @@ pub fn format(root: &Path, style: &Style, citations: &[DocumentCitation]) -> Res
         citations: text.citations.into_iter().zip(keys).map(|(runs, keys)| FormattedCitation { runs, keys }).collect(),
         bibliography: text.bibliography,
         hanging_indent: text.hanging_indent,
-        works: used.into_iter().map(|u| UsedWork { work: u.work, source: u.base.map_or(Source::Document, |b| library.entries[b].source) }).collect(),
+        works: used
+            .into_iter()
+            .map(|u| UsedWork {
+                work: WorkDetails::to_carry(&u.work.kind, &u.work.fields),
+                key: u.work.key,
+                source: u.base.map_or(Source::Document, |b| library.entries[b].source),
+            })
+            .collect(),
         problems: library.problems,
     })
 }
 
-fn reference_of(key: &str, copy: &WorkCopy) -> Reference {
+fn reference_of(key: &str, copy: &WorkDetails) -> Reference {
     let fields: Vec<(&str, &str)> = copy.fields.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
     Reference::new(key, &copy.kind, &fields)
 }
@@ -284,7 +299,7 @@ mod tests {
         }
     }
 
-    const LISTED: &str = "@book{Muller_2001,\n  author = {M{\\\"u}ller, Ann},\n  title = {Chemistry of {H2O}},\n  publisher = {Press},\n  year = {2001},\n}\n\n\
+    const LISTED: &str = "@book{Muller_2001,\n  author = {M{\\\"u}ller, Ann},\n  title = {Chemistry of {H2O}},\n  publisher = {Press},\n  note = {my own note},\n  file = {C:/me/h2o.pdf},\n  year = {2001},\n}\n\n\
         @article{Doe_2020x,\n  author = {Doe, J.},\n  title = {Old details of water},\n  journal = {J},\n  year = {2020},\n  doi = {https://doi.org/10.1/WATER},\n}\n\n\
         @misc{Roe_2005,\n  author = {Roe, R.},\n  title = {Pulse radiolysis handbook},\n  url = {http://x.example},\n  year = {2005},\n}\n";
 
@@ -344,6 +359,28 @@ mod tests {
         assert_eq!((one.hits.len(), one.total), (1, 2));
         let muller = &search(&base.0, "muller", 9).hits[0];
         assert_eq!((muller.title.as_deref(), muller.authors.as_deref(), muller.source), (Some("Chemistry of H2O"), Some("Müller, Ann"), Source::Listed));
+    }
+
+    // scenario: word-citations/Missing detail is shown
+    #[test]
+    fn a_hit_says_which_details_its_type_needs_and_it_lacks() {
+        let base = Base::new("missing");
+        base.file("references.bib", "@article{Gap_2001,\n  author = {Gap, A.},\n  title = {Gaps},\n  year = {},\n}\n\n@article{Full_2002,\n  author = {Gap, A.},\n  title = {Gaps},\n  journaltitle = {J},\n  date = {2002-01},\n}\n");
+        let found = search(&base.0, "gap", 9);
+        let missing: Vec<_> = found.hits.iter().map(|h| (h.key.as_str(), h.missing.clone())).collect();
+        assert_eq!(missing, [("Full_2002", vec![]), ("Gap_2001", vec!["journal", "year"])]);
+        assert_eq!(search(&base.0, "smith", 9).hits[0].missing, [""; 0], "a paper");
+    }
+
+    #[test]
+    fn the_details_for_the_document_hold_nothing_private_and_give_the_same_text() {
+        let base = Base::new("private");
+        let (texts, answer) = base.apa(json!([cite("Muller_2001", None)]));
+        let work = &answer["works"][0];
+        assert_eq!(work["fields"].as_object().unwrap().keys().collect::<Vec<_>>(), ["author", "publisher", "title", "year"]);
+        std::fs::remove_file(base.0.join("references.bib")).unwrap();
+        let (alone, from_copy) = base.apa(json!([{ "items": [{ "key": "Muller_2001", "work": work }] }]));
+        assert_eq!((texts, &answer["bibliography"]), (alone, &from_copy["bibliography"]));
     }
 
     #[test]

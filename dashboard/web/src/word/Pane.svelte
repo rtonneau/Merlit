@@ -1,30 +1,165 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { errorText } from '../shared/errors.js';
+  import { insertCitation, missingText, notices, type Chosen, type WordDocument } from './document.js';
+  import { format, health, search, type Hit, type Hits } from './service.js';
 
-  /** `GET /api/health` of the Word service. */
-  interface Health {
-    root: string | null;
-    problem: string | null;
+  let { opening }: { opening: Promise<WordDocument> } = $props();
+
+  let doc = $state.raw<WordDocument | null>(null);
+  /** Why nothing can be inserted here. */
+  let closed = $state('');
+  let left = $state.raw<string[]>([]);
+  let count = $state<number | null>(null);
+
+  let query = $state('');
+  let found = $state.raw<Hits | null>(null);
+  let searchError = $state('');
+  let chosen = $state<Chosen[]>([]);
+
+  let busy = $state(false);
+  let failed = $state('');
+  let done = $state('');
+
+  /** Count the citations and say which are left alone. */
+  async function look(open: WordDocument): Promise<void> {
+    try {
+      const data = await open.citations();
+      count = data.length;
+      left = notices(data);
+    } catch (e) {
+      failed ||= `Merlit could not read the citations of this document: ${errorText(e)}`;
+    }
   }
 
-  async function health(): Promise<Health> {
-    const res = await fetch('/api/health');
-    if (!res.ok) throw new Error(`the Word service answered ${String(res.status)}`);
-    return (await res.json()) as Health;
+  async function start(): Promise<void> {
+    try {
+      doc = await opening;
+    } catch (e) {
+      closed = errorText(e);
+      return;
+    }
+    await look(doc);
+  }
+  void untrack(start);
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let asked = 0;
+  function typed(): void {
+    clearTimeout(timer);
+    timer = setTimeout(() => void find(query.trim()), 200);
+  }
+  async function find(q: string): Promise<void> {
+    const mine = ++asked;
+    try {
+      const hits = q ? await search(q) : null;
+      if (mine === asked) [found, searchError] = [hits, ''];
+    } catch (e) {
+      if (mine === asked) [found, searchError] = [null, errorText(e)];
+    }
+  }
+
+  function choose(hit: Hit): void {
+    chosen.push({ hit, page: '', prefix: '', suffix: '', hideAuthor: false });
+    failed = done = '';
+  }
+
+  async function insert(): Promise<void> {
+    if (!doc || busy || chosen.length === 0) return;
+    busy = true;
+    failed = done = '';
+    try {
+      await insertCitation(doc, format, $state.snapshot(chosen));
+      chosen = [];
+      done = 'Citation inserted.';
+    } catch (e) {
+      failed = `The citation was not inserted: ${errorText(e)}`;
+    }
+    await look(doc);
+    busy = false;
+  }
+
+  const name = (hit: Hit): string => hit.title ?? hit.key;
+  const line = (hit: Hit): string => [hit.authors?.replaceAll(' and ', '; '), hit.year, hit.container].filter(Boolean).join(' · ');
+  function total({ hits, total }: Hits): string {
+    if (total === 0) return 'No work found';
+    return hits.length < total ? `The first ${String(hits.length)} of ${String(total)} works found` : `${String(total)} found`;
   }
 </script>
 
-<main class="p-4">
-  <h1 class="mb-3 flex items-center gap-2"><img src="/merlit-icon.svg" alt="" class="h-6 w-6" />Merlit</h1>
-  {#await health()}
-    <p role="status">Opening your library...</p>
-  {:then found}
-    {#if found.problem === null}
-      <p>Library: <span class="break-all">{found.root}</span></p>
-    {:else}
-      <p role="alert">{found.problem}</p>
+<main class="flex flex-col gap-3 p-4">
+  <h1 class="flex items-center gap-2"><img src="/merlit-icon.svg" alt="" class="h-6 w-6" />Merlit</h1>
+
+  {#if closed}<p role="alert" class="warn">{closed}</p>{/if}
+  {#each left as notice (notice)}<p class="warn" data-notice>{notice}</p>{/each}
+
+  <label class="flex flex-col items-stretch gap-1">
+    Find a work
+    <input type="search" bind:value={query} oninput={typed} placeholder="Author, title, year or key" />
+  </label>
+  {#if searchError}<p role="alert" class="err">{searchError}</p>{/if}
+  {#if found}
+    {#each found.problems as problem (problem)}<p class="warn">{problem}</p>{/each}
+    <p role="status"><small>{total(found)}</small></p>
+    {#if found.hits.length > 0}
+      <ul class="card max-h-64 list-none divide-y divide-slate-200 overflow-auto pl-0 dark:divide-slate-700" aria-label="Works found">
+        {#each found.hits as hit (hit.key)}
+          <li>
+            <button
+              type="button"
+              class="w-full px-3 py-2 text-left hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-slate-800"
+              disabled={busy || chosen.some((c) => c.hit.key === hit.key)}
+              data-key={hit.key}
+              onclick={() => { choose(hit); }}
+            >
+              <span class="block font-medium">{name(hit)}</span>
+              <small>{line(hit)}{hit.source === 'listed' ? ' · without a paper' : ''}</small>
+            </button>
+          </li>
+        {/each}
+      </ul>
     {/if}
-  {:catch e}
-    <p role="alert">Merlit does not answer: {errorText(e)}</p>
-  {/await}
+  {/if}
+
+  {#if chosen.length > 0}
+    <section aria-labelledby="chosen" class="flex flex-col gap-2">
+      <h2 id="chosen">Citation</h2>
+      {#each chosen as work, i (work.hit.key)}
+        <fieldset class="card flex min-w-0 flex-col gap-2 p-3" disabled={busy} data-chosen={work.hit.key}>
+          <legend class="sr-only">{name(work.hit)}</legend>
+          <div class="flex items-start justify-between gap-2">
+            <span class="min-w-0">
+              <span class="block font-medium">{name(work.hit)}</span>
+              <small>{line(work.hit)}</small>
+            </span>
+            <button type="button" class="btn" aria-label={`Remove ${name(work.hit)}`} onclick={() => { chosen.splice(i, 1); }}>Remove</button>
+          </div>
+          {#if missingText(work.hit)}<p class="warn" data-missing>{missingText(work.hit)}</p>{/if}
+          <div class="grid grid-cols-3 gap-2">
+            {#each [['prefix', 'Before'], ['page', 'Page'], ['suffix', 'After']] as const as [field, label] (field)}
+              <label class="flex min-w-0 flex-col items-stretch gap-1">{label}<input type="text" class="min-w-0" data-field={field} bind:value={work[field]} /></label>
+            {/each}
+          </div>
+          <label><input type="checkbox" bind:checked={work.hideAuthor} />Leave the author out</label>
+        </fieldset>
+      {/each}
+    </section>
+  {/if}
+
+  <button type="button" class="btn btn-primary justify-center" disabled={!doc || busy || chosen.length === 0} onclick={() => void insert()} data-insert>
+    {busy ? 'Inserting...' : 'Insert at the cursor'}
+  </button>
+  {#if failed}<p role="alert" class="err" data-failed>{failed}</p>{/if}
+  <p role="status">{done}</p>
+
+  <footer>
+    <small>
+      {#if count !== null}<span class="block" data-count={count}>{count === 1 ? '1 citation' : `${String(count)} citations`} in this document</span>{/if}
+      {#await health() then { root, problem }}
+        {#if problem === null}Library: <span class="break-all">{root}</span>{:else}<span role="alert">{problem}</span>{/if}
+      {:catch e}
+        <span role="alert">Merlit does not answer: {errorText(e)}</span>
+      {/await}
+    </small>
+  </footer>
 </main>

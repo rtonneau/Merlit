@@ -9,6 +9,8 @@ use std::path::PathBuf;
 
 use merlit_cli::word::{self, Address};
 
+#[cfg(debug_assertions)]
+mod check;
 mod guard;
 mod library;
 mod service;
@@ -23,6 +25,10 @@ pub struct Args {
     #[cfg(debug_assertions)]
     #[arg(long, hide = true)]
     http: bool,
+    /// Run the live check in Word, with this folder (debug builds only, see `tools/word-live-check.ps1`)
+    #[cfg(debug_assertions)]
+    #[arg(long, hide = true)]
+    check: Option<PathBuf>,
 }
 
 impl Args {
@@ -39,5 +45,12 @@ impl Args {
 /// runs at this address. `data`: the `--data` given; without it MERLIT_DATA or the User config is read at each
 /// request.
 pub fn run(data: Option<PathBuf>, args: &Args) -> Result<(), String> {
-    service::run(data, args.address())
+    #[cfg(debug_assertions)]
+    if let Some(dir) = &args.check {
+        let address = args.address();
+        let routes = check::routes(dir.clone(), &address)?;
+        return service::run(address, check::logged(service::router(data, address, routes), dir));
+    }
+    let address = args.address();
+    service::run(address, service::router(data, address, axum::Router::new()))
 }

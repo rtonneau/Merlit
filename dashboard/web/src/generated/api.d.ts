@@ -292,6 +292,61 @@ export interface ApiError {
 }
 
 /**
+ * The fields Merlit puts in a document, by the first word of their code after `ADDIN`.
+ */
+export type DocumentField = "MERLIT.CITE";
+
+/**
+ * The data of one citation.
+ */
+export interface DocumentCitation {
+    /**
+     * [`VERSION`] of the Merlit that wrote it.
+     */
+    version: 1;
+    /**
+     * The visible text as Merlit wrote it: another text in the document was changed by hand.
+     */
+    text: string;
+    /**
+     * At least one.
+     */
+    items: DocumentWork[];
+}
+
+/**
+ * A work inside a citation.
+ */
+export interface DocumentWork {
+    key: string;
+    /**
+     * The page or pages, without `p.`
+     */
+    page?: string;
+    prefix?: string;
+    suffix?: string;
+    hide_author?: boolean;
+    /**
+     * The copy of its details. Always there in a document; only a work just chosen in the pane has none yet.
+     */
+    work?: WorkDetails;
+}
+
+/**
+ * The details of a work that a document carries.
+ */
+export interface WorkDetails {
+    /**
+     * Its BibTeX type, lower case.
+     */
+    kind: string;
+    /**
+     * BibTeX text without the outer braces.
+     */
+    fields: Record<string, string>;
+}
+
+/**
  * Which text of a paper a Passage comes from.
  */
 export type Source = "main" | "si";

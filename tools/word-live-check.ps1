@@ -1,0 +1,228 @@
+#Requires -Version 7
+<#
+.SYNOPSIS
+Checks the Word pane in the real Word on this computer, with made-up data and without any click.
+
+.DESCRIPTION
+Starts the debug build of the Word service over plain HTTP on a made-up Data root, registers the pane under an add-in
+id of its own, and opens a made-up document that shows the pane. The pane runs the steps of word-live-check.js and
+reports; the document is then saved, opened again and read again. All is judged here.
+
+It changes one thing outside its folder (.scratch/word-live-check): its own value below
+HKCU\Software\Microsoft\Office\16.0\WEF\Developer, removed at the end. It refuses to run while Word is open, closes only
+its own document, and quits Word only when nothing else is open in it. It never touches the installed pane, the
+certificate store, the User config or a real Data root.
+
+Build first: `npm run build` in dashboard/web, then `cargo build`.
+
+.EXAMPLE
+pwsh tools/word-live-check.ps1
+#>
+param(
+    [int]$Port = 7899,
+    # For each of the two openings of the document
+    [int]$TimeoutSeconds = 120
+)
+$ErrorActionPreference = 'Stop'
+$repo = Split-Path $PSScriptRoot
+$merlit = Join-Path $repo 'target/debug/merlit.exe'
+$dir = Join-Path $repo '.scratch/word-live-check'
+$developer = 'HKCU:\Software\Microsoft\Office\16.0\WEF\Developer'
+
+if (Get-Process WINWORD -ErrorAction SilentlyContinue) { throw 'Word is open: close it first. Nothing was changed.' }
+if ((Get-Process -Id $PID).SessionId -eq 0 -or -not [Environment]::UserInteractive) { throw 'no desktop to show Word on. Nothing was changed.' }
+if (-not (Test-Path $merlit)) { throw "no debug build: $merlit" }
+$winword = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\Winword.exe').'(default)'
+
+if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
+$null = New-Item -ItemType Directory -Force $dir, "$dir/state", "$dir/config"
+$report = "$dir/report.jsonl"
+
+# ---- The made-up Data root and the steps ----
+Copy-Item "$repo/tests/fixture" "$dir/base" -Recurse
+Set-Content "$dir/base/references.bib" @'
+@article{Gap_2001,
+  author = {Gap, Ann},
+  title = {A work with a gap},
+  year = {2001},
+}
+
+@book{Roe_2005,
+  author = {Roe, Richard},
+  title = {A made-up handbook},
+  publisher = {Press},
+  year = {2005},
+  note = {PRIVATE NOTE},
+}
+'@
+Push-Location "$repo/dashboard/web"
+try { npx --no-install rolldown ../../tools/word-live-check.js --file "$dir/steps.js" --log-level warn } finally { Pop-Location }
+if ($LASTEXITCODE -ne 0) { throw 'the steps cannot be bundled' }
+
+# ---- The document: it opens the pane by itself, and holds a citation of EndNote and one of a newer Merlit ----
+function New-Document([string]$Path, [string]$Id) {
+    $w = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    $package = 'http://schemas.openxmlformats.org/package/2006/relationships'
+    $office = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+    $text = { param($t) "<w:r><w:t xml:space=`"preserve`">$t</w:t></w:r>" }
+    $field = { param($code, $bytes, $shown)
+        # Word reads the data whole only with a line end behind it
+        $data = [Convert]::ToBase64String($bytes, 'InsertLineBreaks') + "`r`n"
+        "<w:r><w:fldChar w:fldCharType=`"begin`"><w:fldData xml:space=`"preserve`">$data</w:fldData></w:fldChar></w:r><w:r><w:instrText xml:space=`"preserve`"> ADDIN $code </w:instrText></w:r>" +
+        "<w:r><w:fldChar w:fldCharType=`"separate`"/></w:r>$(& $text $shown)<w:r><w:fldChar w:fldCharType=`"end`"/></w:r>" }
+    $endnote = [Text.Encoding]::UTF8.GetBytes('<EndNote><Cite><Author>Other</Author><Year>1999</Year><RecNum>1</RecNum><DisplayText>[1]</DisplayText></Cite></EndNote>')
+    $newer = [Text.Encoding]::Unicode.GetBytes('{"version":2,"works":"elsewhere"}')
+    $paragraphs = @(
+        (& $text 'First paragraph.'),
+        ((& $text 'Another tool ') + (& $field 'EN.CITE' $endnote '[1]')),
+        ((& $text 'A newer Merlit ') + (& $field 'MERLIT.CITE' $newer '(Later, 2200)')),
+        (& $text 'Before after.'),
+        (& $text 'Formatted '),
+        (& $text 'Row '),
+        (& $text 'Last paragraph ')
+    )
+    $head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    $parts = [ordered]@{
+        '[Content_Types].xml'                       = "$head<Types xmlns=`"http://schemas.openxmlformats.org/package/2006/content-types`"><Default Extension=`"rels`" ContentType=`"application/vnd.openxmlformats-package.relationships+xml`"/><Default Extension=`"xml`" ContentType=`"application/xml`"/><Override PartName=`"/word/document.xml`" ContentType=`"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml`"/><Override PartName=`"/word/webextensions/taskpanes.xml`" ContentType=`"application/vnd.ms-office.webextensiontaskpanes+xml`"/><Override PartName=`"/word/webextensions/webextension1.xml`" ContentType=`"application/vnd.ms-office.webextension+xml`"/></Types>"
+        '_rels/.rels'                               = "$head<Relationships xmlns=`"$package`"><Relationship Id=`"rId1`" Type=`"$office/officeDocument`" Target=`"word/document.xml`"/><Relationship Id=`"rId2`" Type=`"http://schemas.microsoft.com/office/2011/relationships/webextensiontaskpanes`" Target=`"word/webextensions/taskpanes.xml`"/></Relationships>"
+        'word/document.xml'                         = "$head<w:document $w><w:body>$(($paragraphs | ForEach-Object { "<w:p>$_</w:p>" }) -join '')</w:body></w:document>"
+        'word/webextensions/taskpanes.xml'          = "$head<wetp:taskpanes xmlns:wetp=`"http://schemas.microsoft.com/office/webextensions/taskpanes/2010/11`"><wetp:taskpane dockstate=`"right`" visibility=`"1`" width=`"350`" row=`"4`"><wetp:webextensionref xmlns:r=`"$office`" r:id=`"rId1`"/></wetp:taskpane></wetp:taskpanes>"
+        'word/webextensions/_rels/taskpanes.xml.rels' = "$head<Relationships xmlns=`"$package`"><Relationship Id=`"rId1`" Type=`"http://schemas.microsoft.com/office/2011/relationships/webextension`" Target=`"webextension1.xml`"/></Relationships>"
+        'word/webextensions/webextension1.xml'      = "$head<we:webextension xmlns:we=`"http://schemas.microsoft.com/office/webextensions/webextension/2010/11`" id=`"{$($Id.ToUpper())}`"><we:reference id=`"$Id`" version=`"1.0.0.0`" store=`"developer`" storeType=`"Registry`"/><we:alternateReferences/><we:properties><we:property name=`"Office.AutoShowTaskpaneWithDocument`" value=`"true`"/></we:properties><we:bindings/></we:webextension>"
+    }
+    $zip = [IO.Compression.ZipFile]::Open($Path, 'Create')
+    try {
+        foreach ($name in $parts.Keys) {
+            $writer = [IO.StreamWriter]::new($zip.CreateEntry($name).Open())
+            try { $writer.Write($parts[$name]) } finally { $writer.Dispose() }
+        }
+    } finally { $zip.Dispose() }
+}
+
+# ---- What the steps report ----
+function Wait-Report([string]$What) {
+    $end = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $end) {
+        if ((Test-Path $report) -and (Select-String -Path $report -Pattern '"name":"done"' -Quiet)) {
+            $steps = @{}
+            foreach ($line in Get-Content $report) { $step = $line | ConvertFrom-Json; $steps[$step.name] = $step.value }
+            Move-Item $report "$dir/report-$What.jsonl"
+            return $steps
+        }
+        Start-Sleep -Milliseconds 500
+    }
+    throw "the pane did not finish in $TimeoutSeconds s ($What); see $dir"
+}
+$script:wrong = 0
+function Confirm-That([string]$What, [bool]$Holds, $Seen) {
+    Write-Host "$($Holds ? 'ok    ' : 'FAILED') $What"
+    if (-not $Holds) { $script:wrong++; Write-Host "       $($Seen | ConvertTo-Json -Depth 8 -Compress)" }
+}
+
+# Close our document, and Word when nothing else is open in it
+function Close-Word {
+    $script:doc.Close(0)
+    $script:doc = $null
+    foreach ($recent in @($script:word.RecentFiles)) { if ($recent.Name -eq 'live-check.docx') { $recent.Delete() } }
+    if ($script:word.Documents.Count -eq 0) { $script:word.Quit(0) }
+    $script:word = $null
+    foreach ($used in 'between', 'runs', 'font', 'recent') { Set-Variable $used $null -Scope Script }
+    [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+}
+
+$service = $word = $doc = $value = $null
+$keyWasThere = Test-Path $developer
+try {
+    # below `merlit word serve`, only these folders: never the real User config and state folder
+    $env:MERLIT_CONFIG_DIR = "$dir/config"
+    $env:MERLIT_STATE_DIR = "$dir/state"
+    $arguments = @('--data', "`"$dir/base`"", 'word', 'serve', '--http', '--port', $Port, '--check', "`"$dir`"")
+    $service = Start-Process $merlit $arguments -PassThru -WindowStyle Hidden -RedirectStandardOutput "$dir/service.log" -RedirectStandardError "$dir/service.err"
+    $origin = "http://localhost:$Port"
+    for ($i = 0; ; $i++) {
+        try { $null = Invoke-RestMethod "$origin/api/health" -Headers @{ Origin = $origin } -TimeoutSec 2; break }
+        catch { if ($i -ge 20 -or $service.HasExited) { throw "the service does not answer: $(Get-Content "$dir/service.err" -Raw)" }; Start-Sleep -Milliseconds 500 }
+    }
+    $id = ([xml](Get-Content "$dir/manifest.xml" -Raw)).OfficeApp.Id
+    $path = (Join-Path $dir 'live-check.docx').Replace('/', '\')
+    New-Document $path $id
+
+    if (-not $keyWasThere) { $null = New-Item $developer }
+    $null = New-ItemProperty $developer -Name $id -Value ("$dir\manifest.xml".Replace('/', '\'))
+    $value = $id
+
+    $null = Start-Process $winword "/q `"$path`""
+    $first = Wait-Report 'first'
+    $doc = [Runtime.InteropServices.Marshal]::BindToMoniker($path)
+    $word = $doc.Application
+    $word.DisplayAlerts = 0
+
+    Confirm-That 'the pane works behind the guard' ($first.pane.ok -and $first.pane.value.library) $first.pane
+    Confirm-That 'data of a newer Merlit is told' ($first.pane.value.count -eq 1 -and $first.pane.value.notice -match 'newer version of Merlit') $first.pane
+    $two = $first['two works in the text']
+    Confirm-That 'two works are inserted as one citation' ($two.ok -and $two.value.said -match '^Citation inserted') $two
+    Confirm-That 'a missing detail is told' (-not $two.value.missing[0] -and $two.value.missing[1] -match 'journal') $two
+    Confirm-That 'a citation is inserted in a footnote' ($first['one work in a footnote'].value -match '^Citation inserted') $first['one work in a footnote']
+    Confirm-That 'nothing is inserted inside a citation of another tool' ($first['inside a citation of another tool'].value -match 'inside another citation') $first['inside a citation of another tool']
+    $edge = $first['at the edge of a citation of another tool']
+    Confirm-That 'a citation goes behind the one of another tool' ($edge.value -match '^Citation inserted' -and $doc.Paragraphs.Item(2).Range.Text -eq "Another tool [1](Gap, 2001)`r" -and $doc.Paragraphs.Item(2).Range.Fields.Item(1).Result.Text -eq '[1]') $edge
+    Confirm-That 'nothing is inserted in a header' ($first['in a header'].value -match 'header') $first['in a header']
+    Confirm-That 'a citation is inserted between two words' ($first['one work between two words'].value -match '^Citation inserted') $first['one work between two words']
+    $row = $first['two citations in a row']
+    Confirm-That 'an insert that fails leaves nothing behind' ($first['an insert that fails'].value -eq 'Last paragraph  0') $first['an insert that fails']
+    Confirm-That 'a second citation follows the first' (@($row.value -match '^Citation inserted').Count -eq 2) $row
+
+    # typing goes on behind the citation, not in it
+    $word.Selection.TypeText(' typed')
+    $between = $doc.Paragraphs.Item(4).Range
+    Confirm-That 'typing goes on after the citation' ($between.Fields.Count -eq 1 -and $between.Fields.Item(1).Result.Text -eq '(Roe, 2005)' -and $between.Text -match 'typed after\.') $between.Text
+    $runs = $doc.Paragraphs.Item(5).Range.Fields.Item(1).Result
+    $look = foreach ($at in 2, 5, 12) { $font = $runs.Characters.Item($at).Font; "$($font.Superscript)/$($font.Italic)" }
+    Confirm-That 'each run has its own formatting' ($runs.Text -eq 'up plain slanted' -and ($look -join ' ') -eq '-1/0 0/0 0/-1') @($runs.Text, $look)
+
+    $expected = '(Roe, 2005)', '(Gap, 2001)', 'newer', '(Roe, 2005)', 'up plain slanted', '(Roe, 2005)', '(Gap, 2001)', '(Gap, 2001; see Testauthor & Example, 2099, p. 3)'
+    $order = { param($steps) @($steps.citations.value | ForEach-Object { $_ -is [string] ? $_ : $_.text }) }
+    $seen = & $order $first
+    Confirm-That 'the citations are in document order, the footnote first' (($seen -join '|') -eq ($expected -join '|')) $first.citations
+
+    # a document shows its pane by itself when Word starts with it, not when a program opens it
+    $doc.Save()
+    Close-Word
+    $end = (Get-Date).AddSeconds(30)
+    while (Get-Process WINWORD -ErrorAction SilentlyContinue) {
+        if ((Get-Date) -gt $end) { throw 'Word does not end' }
+        Start-Sleep -Milliseconds 500
+    }
+    $null = Start-Process $winword "/q `"$path`""
+    $again = Wait-Report 'again'
+    $doc = [Runtime.InteropServices.Marshal]::BindToMoniker($path)
+    $word = $doc.Application
+    Confirm-That 'after saving and opening again the data is the same' ((ConvertTo-Json $again.citations -Depth 9) -eq (ConvertTo-Json $first.citations -Depth 9)) $again.citations
+    Confirm-That 'and so is the visible text, also that of the other tool' (($again.visible.value -join '|') -eq ($first.visible.value -join '|') -and $again.visible.value -contains '[1]' -and $again.visible.value -contains '(Later, 2200)') @($first.visible, $again.visible)
+
+    $asked = Get-Content "$dir/requests.log"
+    Confirm-That 'the guard refused nothing of Word' (-not ($asked -match '^403')) @($asked -match '^403')
+    if (Get-Process LogonUI -ErrorAction SilentlyContinue) {
+        Write-Host 'not run: the ribbon icons (the screen is locked, so Word draws no ribbon)'
+    } else {
+        Confirm-That 'Word loaded the ribbon icons' ([bool]($asked -match '^200 GET /word/icon-')) @($asked -match 'icon')
+    }
+} finally {
+    $problems = @()
+    try {
+        # when the check failed early, Word may still hold the document
+        if (-not $doc -and (Get-Process WINWORD -ErrorAction SilentlyContinue) -and $path) {
+            $doc = [Runtime.InteropServices.Marshal]::BindToMoniker($path)
+        }
+        if ($doc) {
+            $word ??= $doc.Application
+            Close-Word
+        }
+    } catch { $problems += "Word may still show the document of the check ($_)" }
+    if ($value) { Remove-ItemProperty $developer -Name $value }
+    if (-not $keyWasThere -and (Test-Path $developer) -and -not (Get-Item $developer).ValueCount -and -not (Get-Item $developer).SubKeyCount) { Remove-Item $developer }
+    if ($service -and -not $service.HasExited) { Stop-Process -Id $service.Id }
+    $problems | ForEach-Object { Write-Warning $_ }
+}
+if ($script:wrong) { Write-Host "$($script:wrong) checks failed; see $dir"; exit 1 }
+Write-Host 'All checks passed'

@@ -611,7 +611,7 @@ mod typegen {
 
     /// Every exported type, in the order of the file: the Core crate's, then the server's.
     fn declarations() -> Vec<&'static str> {
-        use merlit_core::{api, authors, citations, collections, issues, papers, search, tags};
+        use merlit_core::{api, authors, citations, collections, document_citation, issues, papers, search, tags};
         vec![
             // read side (crates/core)
             <papers::Paper as Tsify>::DECL,
@@ -640,6 +640,11 @@ mod typegen {
             <api::PageText as Tsify>::DECL,
             <api::FullText as Tsify>::DECL,
             <api::ApiError as Tsify>::DECL,
+            // what the Word pane keeps in a document
+            <document_citation::DocumentField as Tsify>::DECL,
+            <document_citation::DocumentCitation as Tsify>::DECL,
+            <document_citation::DocumentWork as Tsify>::DECL,
+            <document_citation::WorkDetails as Tsify>::DECL,
             // semantic search (crates/semantic)
             <merlit_semantic::Source as Tsify>::DECL,
             <merlit_semantic::PassageHit as Tsify>::DECL,
@@ -775,6 +780,13 @@ mod typegen {
             committed == fresh,
             "{FILE} is stale: regenerate it with `GENERATE_API_TYPES=1 cargo test -p merlit-dashboard generated_api_types` and commit it"
         );
+    }
+
+    /// The pane compares the version of a document's data with this literal type.
+    #[test]
+    fn the_version_of_a_document_citation_is_the_one_in_rust() {
+        let decl = <merlit_core::document_citation::DocumentCitation as Tsify>::DECL;
+        assert!(decl.contains(&format!("version: {};", merlit_core::document_citation::VERSION)), "{decl}");
     }
 
     /// Two types with one name would be one declaration in the file (and a TypeScript error).

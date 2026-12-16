@@ -28,6 +28,7 @@
 //! - [`tags`]: `load` and `list` (`tags.toml` and the cards using each tag);
 //! - [`references`]: `references.bib`, the Listed references (`load`, `parse`, `dump`, `find`, `new_key`),
 //!   and the works read from a BibTeX or RIS file (`references::import::read`, with [`ris`]);
+//! - [`document_citation`]: the citations Merlit keeps in a Word document, with the details of their works;
 //! - [`collections`]: `collections.toml` (`load`, `parse`, `dump`), the edits of the Collections, and the papers
 //!   each of them and each fixed entry of the Side bar shows;
 //! - [`authors`]: `list` and `load` (the Author entries and `authors.toml`), `validate` and `dump`;
@@ -49,6 +50,7 @@ pub mod corrections;
 pub mod dedup;
 pub mod difflib;
 pub mod digitise;
+pub mod document_citation;
 pub mod figures;
 pub mod frontmatter;
 pub mod index;
