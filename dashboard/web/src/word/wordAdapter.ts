@@ -2,7 +2,7 @@
 import { BIBLIOGRAPHY, CITATION, isCitation, LOOKS, merged, readCitation, readSettings, SETTINGS, withUserLook, type Changes, type DocumentState, type Place, type WordDocument } from './document.js';
 import { newBibliography, rewritten } from './bibliography.js';
 import type { Look } from '../generated/api.js';
-import type { Run } from './service.js';
+import { DOCUMENT_MAX, type Run } from './service.js';
 
 // The part of Office.js that is used. A property can be read after `load` and `sync`.
 interface Loads {
@@ -72,6 +72,7 @@ interface Note {
   reference: Range;
 }
 interface Context {
+  application: { createDocument: (base64: string) => { open: () => void } };
   document: Loads & {
     body: Body;
     changeTrackingMode: string;
@@ -83,13 +84,30 @@ interface Context {
   };
   sync: () => Promise<void>;
 }
+/** What Office gives to a callback. */
+interface Result<T> {
+  status: string;
+  value: T;
+  error: { message: string } | null;
+}
+type Callback<T> = (result: Result<T>) => void;
+interface OfficeFile {
+  size: number;
+  sliceCount: number;
+  getSliceAsync: (index: number, done: Callback<{ data: ArrayLike<number> }>) => void;
+  closeAsync: (done: Callback<unknown>) => void;
+}
+export interface OfficeDocument {
+  addHandlerAsync: (event: 'documentSelectionChanged', handler: () => void) => void;
+  getFileAsync: (type: 'compressed', options: { sliceSize: number }, done: Callback<OfficeFile>) => void;
+}
 declare global {
   interface Window {
     Office?: {
       onReady: () => Promise<{ host: string | null }>;
       context: {
         requirements: { isSetSupported: (set: string, version: string) => boolean };
-        document: { addHandlerAsync: (event: 'documentSelectionChanged', handler: () => void) => void };
+        document: OfficeDocument;
       };
     };
     Word?: { run: <T>(batch: (context: Context) => Promise<T>) => Promise<T> };
@@ -124,7 +142,37 @@ export async function openDocument(): Promise<WordDocument> {
     watch: (moved) => {
       office.context.document.addHandlerAsync('documentSelectionChanged', moved);
     },
+    file: () => fileOf(office.context.document),
+    openCopy: (file) =>
+      run(async (context) => {
+        context.application.createDocument(file).open();
+        await context.sync();
+      }),
   };
+}
+
+const answered = <T>(call: (done: Callback<T>) => void): Promise<T> =>
+  new Promise((resolve, reject) => {
+    call(({ status, value, error }) => {
+      if (status === 'failed') reject(new Error(error?.message ?? 'Word gave no reason'));
+      else resolve(value);
+    });
+  });
+
+/** The whole file, which Word gives in slices. It keeps at most two open, so this one is closed whatever happens. */
+export async function fileOf(document: Pick<OfficeDocument, 'getFileAsync'>): Promise<Blob> {
+  // the largest slice there is
+  const file = await answered<OfficeFile>((done) => { document.getFileAsync('compressed', { sliceSize: 4 * 1024 * 1024 }, done); });
+  try {
+    if (file.size > DOCUMENT_MAX) throw new Error(`the document is larger than ${String(DOCUMENT_MAX / 1024 / 1024)} MB`);
+    const slices: Uint8Array<ArrayBuffer>[] = [];
+    for (let i = 0; i < file.sliceCount; i++) {
+      slices.push(new Uint8Array((await answered<{ data: ArrayLike<number> }>((done) => { file.getSliceAsync(i, done); })).data));
+    }
+    return new Blob(slices);
+  } finally {
+    await answered((done) => { file.closeAsync(done); }).catch(() => undefined);
+  }
 }
 
 /** A place in the text, with the Merlit citations that stand there. */

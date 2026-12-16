@@ -19,6 +19,7 @@ use merlit_core::document_citation::{DocumentCitation, DocumentWork, Look, WorkD
 use merlit_core::index::Card;
 use merlit_core::pytext::collapse_space;
 use merlit_core::references::{import, known_of, Known, Reference, References};
+use serde::Serialize;
 
 use crate::docx::{edited, written, Edits, Field, Fields, Kind, Package, What, Xml};
 
@@ -61,7 +62,7 @@ pub struct Matched {
 }
 
 /// A citation that was not converted.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Left {
     /// Its visible text.
     pub text: String,

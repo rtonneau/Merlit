@@ -3,7 +3,7 @@
 // in the document: put the cursor somewhere, add a footnote.
 import { openDocument } from '../dashboard/web/src/word/wordAdapter.ts';
 import { BIBLIOGRAPHY, CITATION, isCitation, readCitation } from '../dashboard/web/src/word/document.ts';
-import { format } from '../dashboard/web/src/word/service.ts';
+import { addWork, format, search } from '../dashboard/web/src/word/service.ts';
 import { updateDocument } from '../dashboard/web/src/word/update.ts';
 
 const post = (name, value) => fetch('/api/check/report', { method: 'POST', body: JSON.stringify({ name, value }) });
@@ -700,6 +700,79 @@ async function reopened() {
   });
 }
 
+// ---- The conversion of an EndNote document ----
+
+/** A picture that cannot be made small, so that Word gives the file in more than one piece. */
+function noise() {
+  const canvas = Object.assign(document.createElement('canvas'), { width: 1600, height: 1400 });
+  const to = canvas.getContext('2d');
+  const image = to.createImageData(canvas.width, canvas.height);
+  for (let i = 0; i < image.data.length; i++) image.data[i] = i % 4 === 3 ? 255 : Math.random() * 256;
+  to.putImageData(image, 0, 0);
+  return canvas.toDataURL('image/png').split(',')[1];
+}
+
+async function converting() {
+  const doc = await openDocument();
+  const fresh = async () => (await search('Fresh')).total;
+  const all = (selector) => [...document.querySelectorAll(selector)].map((e) => e.textContent.replace(/\s+/g, ' ').trim());
+  const text = () => run(async (c) => {
+    c.document.body.load('text');
+    c.document.body.fields.load('items/code');
+    await c.sync();
+    return [c.document.body.text, c.document.body.fields.items.map((f) => f.code)];
+  });
+  await step('a preview', async () => {
+    await run(async (c) => {
+      const picture = (await paragraph(c, 'Tail')).getRange('End').insertInlinePictureFromBase64(noise(), 'End');
+      picture.width = 400;
+      await c.sync();
+    });
+    const said = await press('[data-preview-conversion]');
+    const keys = [...document.querySelectorAll('[data-matched]')].map((e) => e.dataset.matched);
+    const out = { said, count: $('[data-converted]')?.dataset.converted, matched: keys, new: all('[data-new]').join(' '), asks: all('[data-asks]'), left: all('[data-left]').length, kept: $('[data-list-kept]')?.textContent };
+    $('[data-cancel-conversion]').click();
+    await pause(100);
+    return { ...out, cancelled: $('[data-preview]') === null, found: await fresh(), size: (await doc.file()).size };
+  });
+  await step('a library that changed', async () => {
+    await press('[data-preview-conversion]');
+    // the key of the preview goes to another work
+    await addWork('New_2011', { kind: 'misc', fields: { title: 'In between', year: '2011' } }, false);
+    return { said: await press('[data-convert]'), found: await fresh(), gone: $('[data-preview]') === null };
+  });
+  await step('a conversion', async () => {
+    const before = JSON.stringify([await text(), await doc.read()]);
+    await press('[data-preview-conversion]');
+    const said = await press('[data-convert]');
+    return { said, same: JSON.stringify([await text(), await doc.read()]) === before };
+  });
+}
+
+async function converted() {
+  const doc = await openDocument();
+  const look = async () => {
+    const { citations, bibliographies } = await doc.read();
+    return { texts: citations.map((c) => c.text), bibliographies };
+  };
+  const told = () => [...document.querySelectorAll('[data-notice]')].map((e) => e.textContent).join(' ');
+  await step('a converted document', async () => {
+    const count = (await until('the count', () => $('[data-count]'))).dataset.count;
+    const notice = told();
+    const said = await press('[data-update]');
+    const ask = $('[data-asked]')?.textContent;
+    const updated = await look();
+    await press('[data-replace]');
+    const lines = await run(async (c) => {
+      const { paragraphs } = c.document.body;
+      paragraphs.load('items/text');
+      await c.sync();
+      return paragraphs.items.map((p) => p.text);
+    });
+    return { count, notice, said, ask, updated, replaced: await look(), lines, notices: told(), unknown: $('[data-unknown]')?.textContent ?? null };
+  });
+}
+
 /** Word's XML of paragraphs that each cite another work, which is in no library. */
 function many(count) {
   const coded = (data) => {
@@ -727,6 +800,7 @@ if (localStorage.getItem('merlit.word.style') !== null) {
 const open = await citations();
 if (await run((c) => paragraph(c, 'Update styles'))) await (open.length > 0 ? reopened() : styling());
 else if (await run((c) => paragraph(c, 'Update check'))) await updating();
+else if (await run((c) => paragraph(c, 'Convert check'))) await (open.length > 0 ? converted() : converting());
 else if (!open.some((c) => c.text)) await first();
 await step('citations', citations);
 await step('visible', () =>

@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { chosenFrom, CITATION, insertCitation, isCitation, itemOf, lookOf, merged, missingText, notices, readCitation, readSettings, VERSION, withUserLook, type Chosen } from '../src/word/document.js';
 import { paragraphsFor, renumbered } from '../src/word/bibliography.js';
 import { updateDocument, type Options } from '../src/word/update.js';
-import { writeOrTakeBack } from '../src/word/wordAdapter.js';
+import { convert, previewOf } from '../src/word/conversion.js';
+import { fileOf, writeOrTakeBack } from '../src/word/wordAdapter.js';
 import { FakeDocument, type FakeField, type Piece } from '../src/word/fakeDocument.js';
-import type { Formatted, Hit, Run } from '../src/word/service.js';
+import { DOCUMENT_MAX, Refused, type Formatted, type Hit, type Preview, type Run } from '../src/word/service.js';
 import type { DocumentCitation, DocumentWork } from '../src/generated/api.js';
 
 const hit = (key: string, missing: string[] = []): Hit => ({ key, source: 'paper', kind: 'article', authors: null, title: null, year: null, container: null, missing });
@@ -71,6 +72,7 @@ test('data of a newer Merlit and citations of other tools are left as they are',
   const doc = new FakeDocument([{ ...other }, { ...newer }]);
   await insertCitation(doc, format, [chosen('A')]);
   assert.deepEqual(doc.body.slice(0, 2), [other, newer]);
+  await doc.configure({ style: 'apa' });
   const state = await doc.read();
   assert.equal(state.citations.length, 2, 'the citation of the other tool is not one of ours');
   assert.deepEqual(state.citations.map((c) => readCitation(c.data).state), ['newer', 'read']);
@@ -575,4 +577,91 @@ test('a write that fails before the first change takes nothing back', async () =
   const changes = { citations: [], bibliography: null, added: null, settings: null };
   await assert.rejects(writeOrTakeBack(run, read, seen, changes), TypeError);
   assert.equal(runs, 1, 'no undo, no second run');
+});
+
+// ---- The conversion of an EndNote document ----
+
+const preview = (more: Partial<Preview> = {}): Preview => ({
+  id: 'p1',
+  converted: 1,
+  matched: [{ key: 'A', title: 'About A', paper: true, same_doi: true }],
+  to_add: [{ key: 'B', kind: 'book', fields: [['title', 'About B']], missing: ['year'] }],
+  left: [],
+  asks: [],
+  list_kept: null,
+  problems: [],
+  ...more,
+});
+
+// scenario: word-citations/Preview before converting
+// scenario: word-citations/Cancelled conversion
+// scenario: word-citations/Confirmed conversion
+test('a conversion sends the previewed document, opens the copy and leaves the document as it is', async () => {
+  const doc = new FakeDocument(['Text ', { ...other }]);
+  const before = await (await doc.file()).text();
+  const shown = await previewOf(doc, async (file) => preview({ left: [{ text: await file.text(), place: 'the text', why: '' }] }));
+  assert.equal(shown.preview.left[0].text, before);
+  assert.deepEqual([doc.opened, doc.writes], [[], []], 'a preview that is cancelled did nothing');
+
+  doc.body.push('typed after the preview');
+  const sent: string[] = [];
+  const said = await convert(doc, shown, async (file, id) => {
+    sent.push(await file.text(), id);
+    return { document: 'UEs=' };
+  });
+  assert.deepEqual([sent, doc.opened, doc.writes], [[before, 'p1'], ['UEs='], []]);
+  assert.match(said, /unchanged.*1 new work is in the references.*new window.*Update/);
+  assert.equal(doc.body.length, 3);
+});
+
+test('a conversion that fails opens nothing and says what is in the library', async () => {
+  const doc = new FakeDocument(['Text']);
+  const file = await doc.file();
+  const fails = (why: Error, more = {}): Promise<string> => convert(doc, { file, preview: preview(more) }, () => Promise.reject(why));
+  await assert.rejects(fails(new Refused('your library changed since the preview', false)), /changed since the preview\. Nothing was added.*Preview the conversion again/);
+  await assert.rejects(fails(new TypeError('Failed to fetch')), /may be in your library already.*no work is added twice/);
+  await assert.rejects(fails(new TypeError('Failed to fetch'), { to_add: [] }), /Nothing was added/);
+  assert.deepEqual(doc.opened, []);
+  doc.openCopy = () => Promise.reject(new Error('no window'));
+  const made = (): Promise<{ document: string }> => Promise.resolve({ document: 'UEs=' });
+  await assert.rejects(convert(doc, { file, preview: preview() }, made), /did not open the copy \(no window\)\. 1 new work is in the references.*Preview the conversion again/);
+});
+
+test('a converted document says what to do until it is updated', async () => {
+  const doc = await made();
+  doc.settings = null;
+  const asked = doc.body[1] as FakeField;
+  asked.text = 'B (2020)'; // as the converter leaves a form that Merlit has not
+  assert.match(notices(await doc.read()).join('\n'), /before Merlit converted them.*click Update.*\n.*1 citation.*Update asks/);
+  const { asked: asks } = await updateDocument(doc, numbered());
+  assert.deepEqual(asks.map((a) => a.text), ['B (2020)']);
+  assert.doesNotMatch(notices(await doc.read()).join(), /converted/);
+  assert.deepEqual(notices(await new FakeDocument(['x']).read()), []);
+  assert.doesNotMatch(notices(await new FakeDocument([newer]).read()).join(), /converted/);
+});
+
+test('the file of the document is put together from its slices and always closed', async () => {
+  const parts = [[1, 2], [3]];
+  let closed = 0;
+  const word = (size: number, bad = -1): Parameters<typeof fileOf>[0] => ({
+    getFileAsync: (_type, _options, done) => {
+      done({
+        status: 'succeeded',
+        error: null,
+        value: {
+          size,
+          sliceCount: parts.length,
+          getSliceAsync: (i, slice) => { slice(i === bad ? { status: 'failed', value: { data: [] }, error: { message: 'no slice' } } : { status: 'succeeded', value: { data: parts[i] }, error: null }); },
+          closeAsync: (end) => {
+            closed += 1;
+            end({ status: 'succeeded', value: null, error: null });
+          },
+        },
+      });
+    },
+  });
+  assert.deepEqual([...new Uint8Array(await (await fileOf(word(3))).arrayBuffer())], [1, 2, 3]);
+  await assert.rejects(fileOf(word(3, 1)), /no slice/);
+  await assert.rejects(fileOf(word(DOCUMENT_MAX + 1)), /larger than 100 MB/);
+  assert.equal(closed, 3);
 });

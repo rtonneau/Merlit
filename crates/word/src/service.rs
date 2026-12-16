@@ -7,6 +7,8 @@
 //! - `POST /api/styles?file=`, the body is a CSL file: see [`styles::add`].
 //! - `POST /api/format`: a whole document, see [`library::format`].
 //! - `POST /api/references`: see [`library::add`].
+//! - `POST /api/convert/preview`, the body is a Word file: see [`convert::preview`].
+//! - `POST /api/convert?preview=<id>`, the same: see [`convert::confirm`].
 //! - `POST /api/open`: the App window opens on a work of the base, `{"key": ...}`.
 
 use std::ffi::OsString;
@@ -41,7 +43,8 @@ use tokio_rustls::rustls::{crypto, ServerConfig};
 use tokio_rustls::server::TlsStream;
 use tokio_rustls::TlsAcceptor;
 
-use crate::{guard, library, styles};
+use crate::docx::FILE_MAX;
+use crate::{convert, guard, library, styles};
 
 /// Largest request: some thousand citations, each with a copy of its works' details.
 const BODY_MAX: usize = 8 * 1024 * 1024;
@@ -243,6 +246,8 @@ pub fn router(data: Option<PathBuf>, address: Address, more: Router<Data>) -> Ro
         .route("/api/format", post(format))
         .route("/api/references", post(add_work).layer(DefaultBodyLimit::max(WORK_MAX)))
         .route("/api/open", post(open_work).layer(DefaultBodyLimit::max(WORK_MAX)))
+        .route("/api/convert/preview", post(preview_conversion).layer(DefaultBodyLimit::max(FILE_MAX)))
+        .route("/api/convert", post(confirm_conversion).layer(DefaultBodyLimit::max(FILE_MAX)))
         .merge(more)
         .fallback(file)
         .with_state(Arc::new(data))
@@ -375,11 +380,32 @@ struct AddedStyle {
 }
 
 async fn add_style(State(data): State<Data>, Query(p): Query<AddedStyle>, body: Result<Bytes, BytesRejection>) -> Response {
+    on_file(data, body, "the file is too large for a CSL style", move |root, file| styles::add(root, &p.file, file)).await
+}
+
+/// Work on the Data root with the file that is the body.
+async fn on_file<T: Serialize + Send + 'static>(data: Data, body: Result<Bytes, BytesRejection>, too_large: &str, op: impl FnOnce(&Path, &[u8]) -> Result<T, Refusal> + Send + 'static) -> Response {
     match body {
-        Ok(bytes) => on_root(data, move |root| styles::add(root, &p.file, &bytes)).await,
-        Err(why) if why.status() == StatusCode::PAYLOAD_TOO_LARGE => error(why.status(), "the file is too large for a CSL style"),
+        Ok(bytes) => on_root(data, move |root| op(root, &bytes)).await,
+        Err(why) if why.status() == StatusCode::PAYLOAD_TOO_LARGE => error(why.status(), too_large),
         Err(why) => error(why.status(), why.body_text()),
     }
+}
+
+const DOCUMENT_TOO_LARGE: &str = "the document is too large to convert";
+
+async fn preview_conversion(State(data): State<Data>, body: Result<Bytes, BytesRejection>) -> Response {
+    on_file(data, body, DOCUMENT_TOO_LARGE, convert::preview).await
+}
+
+#[derive(Deserialize)]
+struct Confirmed {
+    /// The id of the preview.
+    preview: String,
+}
+
+async fn confirm_conversion(State(data): State<Data>, Query(p): Query<Confirmed>, body: Result<Bytes, BytesRejection>) -> Response {
+    on_file(data, body, DOCUMENT_TOO_LARGE, move |root, file| convert::confirm(root, file, &p.preview)).await
 }
 
 #[derive(Deserialize)]
@@ -500,6 +526,9 @@ mod tests {
             (fixture(), own("POST", "/api/references", r#"{"key":"X","work":{"kind":"misc","fields":{}}}"#), StatusCode::UNPROCESSABLE_ENTITY, "no title"),
             (fixture(), own("POST", "/api/open", r#"{"key":"--data=x"}"#), StatusCode::NOT_FOUND, "not in your library"),
             (fixture(), own("POST", "/api/open", r#"{"target":"paper:x"}"#), StatusCode::UNPROCESSABLE_ENTITY, "key"),
+            (fixture(), own("POST", "/api/convert/preview", "PK"), StatusCode::UNPROCESSABLE_ENTITY, "not a Word document"),
+            (fixture(), own("POST", "/api/convert/preview", vec![0; FILE_MAX + 1]), StatusCode::PAYLOAD_TOO_LARGE, "too large to convert"),
+            (fixture(), own("POST", "/api/convert?preview=x", convert::tests::document(false)), StatusCode::CONFLICT, "changed since the preview"),
             (fixture().join("gone"), own("GET", "/api/search?q=a", ""), StatusCode::SERVICE_UNAVAILABLE, "gone"),
             (fixture(), own("GET", "/api/nothing", ""), StatusCode::NOT_FOUND, "no such page"),
         ];
@@ -530,6 +559,24 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    // scenario: word-citations/Confirmed conversion
+    #[tokio::test]
+    async fn a_document_larger_than_other_requests_is_converted_after_its_preview() {
+        let root = convert::tests::base("route");
+        // stands for the images of a document: bytes before the zip are no part of it
+        let file = [vec![0; BODY_MAX + 1], convert::tests::document(false)].concat();
+        let (status, _, body) = ask(root.clone(), own("POST", "/api/convert/preview", file.clone())).await;
+        let seen: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!((status, &seen["to_add"][0]["key"], &seen["converted"]), (StatusCode::OK, &json!("Doe_2019"), &json!(1)), "{body}");
+        let confirm = format!("/api/convert?preview={}", seen["id"].as_str().unwrap());
+        let (status, _, body) = ask(root.clone(), own("POST", &confirm, file)).await;
+        assert!(status == StatusCode::OK && body.starts_with("{\"document\":\""), "{}", &body[..200.min(body.len())]);
+        assert!(root.join("references.bib").is_file());
+        std::fs::remove_dir_all(&root).unwrap();
+        // the pane refuses a larger file before it reads it
+        assert!(include_str!("../../../dashboard/web/src/word/service.ts").contains(&format!("DOCUMENT_MAX = {} * 1024 * 1024;", FILE_MAX >> 20)));
+    }
+
     // scenario: word-citations/Pane opens the paper in Merlit
     #[test]
     fn the_window_is_started_with_one_argument_for_the_work() {
@@ -550,6 +597,8 @@ mod tests {
             ("POST", "/api/styles?file=x.csl"),
             ("POST", "/api/references"),
             ("POST", "/api/open"),
+            ("POST", "/api/convert/preview"),
+            ("POST", "/api/convert?preview=x"),
             ("POST", "/api/format"),
             ("OPTIONS", "/api/format"),
             ("GET", "/nothing"),

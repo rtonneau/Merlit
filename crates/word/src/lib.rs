@@ -4,7 +4,8 @@
 //!
 //! [`service`] has the listener and the routes; [`guard`] refuses every request that is not the pane's;
 //! [`library`] finds the works, formats a document and adds a work to the Listed references; [`styles`] adds a style;
-//! [`endnote`] turns the EndNote citations of a document into Merlit's, in a copy, on [`docx`].
+//! [`endnote`] turns the EndNote citations of a document into Merlit's, in a copy, on [`docx`], and [`convert`] does that for
+//! the pane.
 
 use std::path::PathBuf;
 
@@ -12,6 +13,7 @@ use merlit_cli::word::{self, Address};
 
 #[cfg(debug_assertions)]
 mod check;
+mod convert;
 mod docx;
 pub mod endnote;
 mod guard;

@@ -65,7 +65,7 @@ impl Library {
                     entries.push(Entry { work: Work::from(r), known, source: Source::Listed, folder: None, paper });
                 }
             }
-            Err(why) => problems.push(format!("{} cannot be used ({}); fix the file by hand", references::FILE, why.join("; "))),
+            Err(why) => problems.push(unusable(&why)),
         }
         Library { entries, problems }
     }
@@ -78,6 +78,11 @@ impl Library {
         let found = found.or_else(|| self.entries.iter().position(|e| e.work.key == key).filter(|i| copy.is_none_or(|c| same_work(&self.entries[*i].known, c))));
         found.map(|i| self.entries[i].paper.unwrap_or(i))
     }
+}
+
+/// The Listed references cannot be read: the reasons, for the user.
+pub fn unusable(why: &[String]) -> String {
+    format!("{} cannot be used ({}); fix the file by hand", references::FILE, why.join("; "))
 }
 
 /// Are two works of one key the same one? Details get corrected, so a title may differ a little; another DOI
@@ -166,7 +171,7 @@ pub fn target(root: &Path, key: &str) -> Option<Target> {
 }
 
 /// [`Reference::missing`], where a BibLaTeX name stands for the BibTeX one.
-fn missing(work: &Work) -> Vec<&'static str> {
+pub fn missing(work: &Work) -> Vec<&'static str> {
     let fields: Vec<(&str, &str)> = work.fields.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
     let other = |name: &'static str| match name {
         "year" => "date",
@@ -316,7 +321,7 @@ pub fn add(root: &Path, key: &str, copy: &WorkDetails, accept_likely: bool) -> R
     match added {
         Ok(_) => Ok(key.to_string()),
         Err(Refused::Change(no)) => Err(no),
-        Err(Refused::Unreadable(why)) => Err(refused(format!("{} cannot be used ({}); fix the file by hand", references::FILE, why.join("; ")))),
+        Err(Refused::Unreadable(why)) => Err(refused(unusable(&why))),
         Err(Refused::Stale(_)) => Err(refused(format!("{} changed. {AGAIN}", references::FILE))),
         Err(Refused::Failed(why)) => Err(Refusal { status: StatusCode::INTERNAL_SERVER_ERROR, ..refused(why) }),
     }

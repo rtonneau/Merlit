@@ -5,6 +5,7 @@
   import { updateDocument, type Answer, type HandEdit, type Options, type Updated } from './update.js';
   import { addWork, format, health, openWork, Refused, search, styles, type Hit, type Hits, type Styles } from './service.js';
   import CitationForm from './CitationForm.svelte';
+  import Convert from './Convert.svelte';
   import StylePicker from './StylePicker.svelte';
 
   let { opening }: { opening: Promise<WordDocument> } = $props();
@@ -254,6 +255,8 @@
       return `${name(work.shown)} is now in the references of your library.`;
     });
 
+  const convertingAct = (failure: string, run: (open: WordDocument) => Promise<string>): Promise<void> => act('other', failure, run);
+
   let showing = $state(false);
   async function openInMerlit(hit: Hit): Promise<void> {
     if (showing) return;
@@ -386,6 +389,8 @@
 
   {#if stylesError}<p role="alert" class="err">{stylesError}</p>{/if}
   {#if list}<StylePicker {list} current={style} disabled={!doc || busy !== null} onchoose={switchTo} onadded={readStyles} />{/if}
+
+  <Convert disabled={!doc || busy !== null} act={convertingAct} />
 
   <footer>
     <small>

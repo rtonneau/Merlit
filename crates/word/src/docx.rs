@@ -12,7 +12,8 @@ use quick_xml::Reader;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
-const FILE_MAX: usize = 100 << 20;
+/// `DOCUMENT_MAX` of `dashboard/web/src/word/service.ts` is the same.
+pub const FILE_MAX: usize = 100 << 20;
 const ENTRIES_MAX: usize = 10_000;
 /// All XML parts together, expanded.
 const XML_MAX: u64 = 128 << 20;

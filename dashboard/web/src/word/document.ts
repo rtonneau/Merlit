@@ -72,6 +72,10 @@ export interface WordDocument {
   atCursor: () => Promise<Place | null>;
   /** Call `moved` each time the cursor moved. */
   watch: (moved: () => void) => void;
+  /** The document as Word would save it now, as a Word file. */
+  file: () => Promise<Blob>;
+  /** Open a Word file, in base64, as a new document that is not saved. */
+  openCopy: (file: string) => Promise<void>;
 }
 
 export const textOf = (runs: Run[]): string => runs.map((r) => r.text).join('');
@@ -133,7 +137,7 @@ function isWork(value: unknown): boolean {
 const citationsOf = (n: number): string => `${String(n)} ${n === 1 ? 'citation' : 'citations'} of this document`;
 
 /** What the pane says about what it leaves as it is. */
-export function notices({ citations, bibliographies }: DocumentState): string[] {
+export function notices({ citations, bibliographies, settings }: DocumentState): string[] {
   const read = citations.filter((c) => c.text !== '').map((c) => ({ text: c.text, ...readCitation(c.data) }));
   const count = (state: Read['state']): number => read.filter((r) => r.state === state).length;
   const [newer, unreadable] = [count('newer'), count('unreadable')];
@@ -142,6 +146,10 @@ export function notices({ citations, bibliographies }: DocumentState): string[] 
   const out: string[] = [];
   if (newer > 0) out.push(`Written by a newer version of Merlit and left unchanged: ${citationsOf(newer)}. Update Merlit to work with ${newer === 1 ? 'it' : 'them'}.`);
   if (unreadable > 0) out.push(`Data that Merlit cannot read, left unchanged: ${citationsOf(unreadable)}.`);
+  // every other way to get a citation names the style of the document
+  if (settings.style === null && read.length > 0 && newer + unreadable === 0) {
+    out.push('The citations and the bibliography look as they did before Merlit converted them. Choose the style of this document below if it is not the one you want, then click Update.');
+  }
   if (byHand > 0) out.push(`Text changed by hand: ${citationsOf(byHand)}. Update asks what to do with ${byHand === 1 ? 'it' : 'them'}.`);
   if (kept > 0) out.push(`Your own text is kept in ${citationsOf(kept)}: Merlit does not renumber or reformat ${kept === 1 ? 'it' : 'them'}. To change that, put the cursor in the citation and save it here.`);
   if (bibliographies.length > 1) out.push(`This document has ${String(bibliographies.length)} copies of its bibliography. Delete those you do not need.`);

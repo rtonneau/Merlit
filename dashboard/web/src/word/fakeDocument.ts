@@ -19,6 +19,8 @@ export class FakeDocument implements WordDocument {
   inside: FakeField | null = null;
   /** The changes that were written. */
   writes: Changes[] = [];
+  /** The documents that were opened. */
+  opened: string[] = [];
 
   constructor(readonly body: Piece[]) {
     this.cursor = { pieces: body, at: body.length };
@@ -78,5 +80,14 @@ export class FakeDocument implements WordDocument {
 
   watch(): void {
     // the tests move the cursor themselves
+  }
+
+  file(): Promise<Blob> {
+    return Promise.resolve(new Blob([JSON.stringify(this.body)]));
+  }
+
+  openCopy(file: string): Promise<void> {
+    this.opened.push(file);
+    return Promise.resolve();
   }
 }

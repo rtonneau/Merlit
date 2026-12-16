@@ -7,9 +7,11 @@ Checks the Word pane in the real Word on this computer, with made-up data and wi
 Starts the debug build of the Word service over plain HTTP on a made-up Data root, registers the pane under an add-in
 id of its own, and opens a made-up document that shows the pane. The pane runs the steps of word-live-check.js and
 reports; the document is then saved, opened again and read again. In a second document citations are moved and
-updated, in a third they are changed and put in other styles. All is judged here.
+updated, in a third they are changed and put in other styles, and a made-up EndNote document is converted. All is judged
+here.
 
-It changes one thing outside its folder (.scratch/word-live-check): its own value below
+It changes one thing outside its folder (a new one for each run, .scratch/word-live-check-<time>, removed at the end when
+all checks pass, unless -Keep is given): its own value below
 HKCU\Software\Microsoft\Office\16.0\WEF\Developer, removed at the end. It refuses to run while Word is open, closes only
 its own document, and quits Word only when nothing else is open in it. It never touches the installed pane, the
 certificate store, the User config or a real Data root.
@@ -22,14 +24,16 @@ pwsh tools/word-live-check.ps1
 param(
     [int]$Port = 7899,
     # For each opening of a document
-    [int]$TimeoutSeconds = 120
+    [int]$TimeoutSeconds = 120,
+    # Keep the folder, with the documents and what the pane reported
+    [switch]$Keep
 )
 $ErrorActionPreference = 'Stop'
 # one that has ended may stay in the list for a while
 function Get-Word { Get-Process WINWORD -ErrorAction SilentlyContinue | Where-Object { -not $_.HasExited } }
 $repo = Split-Path $PSScriptRoot
 $merlit = Join-Path $repo 'target/debug/merlit.exe'
-$dir = Join-Path $repo '.scratch/word-live-check'
+$dir = Join-Path $repo ".scratch/word-live-check-$(Get-Date -Format yyyyMMdd-HHmmss)"
 $developer = 'HKCU:\Software\Microsoft\Office\16.0\WEF\Developer'
 
 if (Get-Word) { throw 'Word is open: close it first. Nothing was changed.' }
@@ -37,7 +41,8 @@ if ((Get-Process -Id $PID).SessionId -eq 0 -or -not [Environment]::UserInteracti
 if (-not (Test-Path $merlit)) { throw "no debug build: $merlit" }
 $winword = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\Winword.exe').'(default)'
 
-if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
+# those of earlier runs; a Word that hangs on to a file of one does not stop this run
+Get-ChildItem (Join-Path $repo '.scratch') -Directory -Filter 'word-live-check*' -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 $null = New-Item -ItemType Directory -Force $dir, "$dir/state", "$dir/config"
 $report = "$dir/report.jsonl"
 
@@ -63,7 +68,7 @@ try { npx --no-install rolldown ../../tools/word-live-check.js --file "$dir/step
 if ($LASTEXITCODE -ne 0) { throw 'the steps cannot be bundled' }
 
 # ---- A document: it opens the pane by itself, and holds a citation of EndNote and one of a newer Merlit ----
-function New-Document([string]$Path, [string]$Id, [string]$ForUpdate) {
+function New-Document([string]$Path, [string]$Id, [string]$ForUpdate, [switch]$ToConvert) {
     $w = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
     $package = 'http://schemas.openxmlformats.org/package/2006/relationships'
     $office = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -94,6 +99,24 @@ function New-Document([string]$Path, [string]$Id, [string]$ForUpdate) {
             (& $text 'Tail')
         )
     }
+    if ($ToConvert) {
+        # as EndNote writes them: a work that the library has, one that it has not, and that one with its author in the text
+        $record = { param($type, $author, $title, $year, $more) "<record><ref-type name=`"$type`"/><contributors><authors><author>$author</author></authors></contributors><titles><title>$title</title></titles><dates><year>$year</year></dates>$more<research-notes>SECRET</research-notes></record>" }
+        $cite = { param($attributes, $parts, $record, $shown) [Text.Encoding]::UTF8.GetBytes("<EndNote><Cite$attributes>$parts<DisplayText>$shown</DisplayText>$record</Cite></EndNote>") }
+        $known = & $record 'Book' 'Roe, Richard' 'A made-up handbook' '2005'
+        $new = & $record 'Journal Article' 'New, Ned' 'Fresh &amp; made up' '2011' '<periodical><full-title>Journal of Nothing</full-title></periodical><volume>7</volume><electronic-resource-num>10.1000/new.7</electronic-resource-num>'
+        $mark = { param($type) "<w:r><w:fldChar w:fldCharType=`"$type`"/></w:r>" }
+        $paragraphs = @(
+            (& $text 'Convert check'),
+            ((& $text 'Alpha ') + (& $field 'EN.CITE' (& $cite '' '<Prefix>see </Prefix><Pages>12</Pages>' $known '(see Roe 2005: 12)') '(see Roe 2005: 12)') + (& $text ' goes on.')),
+            ((& $text 'Beta ') + (& $field 'EN.CITE' (& $cite '' '' $new '(New 2011)') '(New 2011)')),
+            ((& $text 'Gamma ') + (& $field 'EN.CITE' (& $cite ' AuthorYear="1"' '' $new 'New (2011)') 'New (2011)')),
+            ((& $mark 'begin') + '<w:r><w:instrText xml:space="preserve"> ADDIN EN.REFLIST </w:instrText></w:r>' + (& $mark 'separate') + (& $text 'New, N. 2011. Fresh, as EndNote writes it.')),
+            (& $text 'Roe, R. 2005. Handbook, as EndNote writes it.'),
+            (& $mark 'end'),
+            (& $text 'Tail')
+        )
+    }
     $head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
     $parts = [ordered]@{
         '[Content_Types].xml'                       = "$head<Types xmlns=`"http://schemas.openxmlformats.org/package/2006/content-types`"><Default Extension=`"rels`" ContentType=`"application/vnd.openxmlformats-package.relationships+xml`"/><Default Extension=`"xml`" ContentType=`"application/xml`"/><Override PartName=`"/word/document.xml`" ContentType=`"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml`"/><Override PartName=`"/word/webextensions/taskpanes.xml`" ContentType=`"application/vnd.ms-office.webextensiontaskpanes+xml`"/><Override PartName=`"/word/webextensions/webextension1.xml`" ContentType=`"application/vnd.ms-office.webextension+xml`"/></Types>"
@@ -110,6 +133,22 @@ function New-Document([string]$Path, [string]$Id, [string]$ForUpdate) {
             try { $writer.Write($parts[$name]) } finally { $writer.Dispose() }
         }
     } finally { $zip.Dispose() }
+}
+
+# Word leaves the pane out of a copy. Put in the one of `$From`, as if the user had opened it there
+function Add-Pane([string]$Path, [string]$From) {
+    $source = [IO.Compression.ZipFile]::OpenRead($From)
+    $zip = [IO.Compression.ZipFile]::Open($Path, 'Update')
+    try {
+        $read = { param($archive, $name) $reader = [IO.StreamReader]::new($archive.GetEntry($name).Open()); try { $reader.ReadToEnd() } finally { $reader.Dispose() } }
+        $write = { param($name, $text) $zip.GetEntry($name)?.Delete(); $writer = [IO.StreamWriter]::new($zip.CreateEntry($name).Open()); try { $writer.Write($text) } finally { $writer.Dispose() } }
+        foreach ($entry in $source.Entries | Where-Object { $_.FullName -like '*webextensions*' }) { & $write $entry.FullName (& $read $source $entry.FullName) }
+        foreach ($name in '[Content_Types].xml', '_rels/.rels') {
+            # the lines of the pane, under an id of their own
+            $lines = ([regex]::Matches((& $read $source $name), '<(Override|Relationship) [^>]*webextension[^>]*>').Value -join '').Replace('rId2', 'rIdPane')
+            & $write $name ((& $read $zip $name) -replace '</(Types|Relationships)>$', "$lines</`$1>")
+        }
+    } finally { $zip.Dispose(); $source.Dispose() }
 }
 
 # ---- What the steps report ----
@@ -136,7 +175,7 @@ function Confirm-That([string]$What, [bool]$Holds, $Seen) {
 function Close-Word {
     $script:doc.Close(0)
     $script:doc = $null
-    foreach ($recent in @($script:word.RecentFiles)) { if ($recent.Name -in 'live-check.docx', 'live-check-update.docx', 'live-check-styles.docx') { $recent.Delete() } }
+    foreach ($recent in @($script:word.RecentFiles)) { if ($recent.Name -like 'live-check*.docx') { $recent.Delete() } }
     if ($script:word.Documents.Count -eq 0) { $script:word.Quit(0) }
     $script:word = $null
     foreach ($used in 'between', 'runs', 'font', 'recent') { Set-Variable $used $null -Scope Script }
@@ -312,6 +351,51 @@ try {
     Confirm-That 'a style that is missing is asked for, and nothing can be done before' ($missing.value.told -match 'not in this library' -and $missing.value.off.update -and $missing.value.off.insert -and $missing.value.off.chosen -eq '' -and $missing.value.before[0] -eq '[1]') $missing
     Confirm-That 'another one puts the document in order' (-not ($missing.value.after -notmatch '^\(') -and $missing.value.settings.style -eq 'apa' -and -not $missing.value.still) $missing
 
+    # ---- Converting an EndNote document ----
+    Close-Word
+    Wait-WordEnd
+    $path = (Join-Path $dir 'live-check-endnote.docx').Replace('/', '\')
+    New-Document $path $id -ToConvert
+    $null = Start-Process $winword "/q `"$path`""
+    $convert = Wait-Report 'convert'
+    $doc = [Runtime.InteropServices.Marshal]::BindToMoniker($path)
+    $word = $doc.Application
+    $word.DisplayAlerts = 0
+
+    Write-Host "       EndNote's add-in in this Word: $(($word.COMAddIns | Where-Object ProgID -like 'EndNote*' | ForEach-Object { $_.Connect ? 'loaded' : 'not loaded' }) ?? 'none')"
+    $seen = $convert['a preview']
+    Confirm-That 'the preview names the works and every detail to add' ($seen.ok -and $seen.value.count -eq '3' -and ($seen.value.matched -join ' ') -eq 'Roe_2005' -and $seen.value.new -match 'New_2011.*title: Fresh & made up.*author: New, Ned.*year: 2011.*journal: Journal of Nothing.*volume: 7.*doi: 10\.1000/new\.7' -and $seen.value.new -notmatch 'SECRET') $seen
+    Confirm-That 'it tells which texts Update will ask about, and that nothing is left' (($seen.value.asks -join '|') -eq 'New (2011)' -and $seen.value.left -eq 0 -and -not $seen.value.kept) $seen
+    Confirm-That 'a cancelled preview adds nothing' ($seen.value.cancelled -and $seen.value.found -eq 0) $seen
+    Write-Host "       the file Word gave: $($seen.value.size) bytes"
+    $late = $convert['a library that changed']
+    Confirm-That 'a library that changed since the preview stops the conversion' ($late.ok -and $late.value.said -match 'changed since the preview. Nothing was added' -and $late.value.found -eq 0 -and $late.value.gone) $late
+    $done = $convert['a conversion']
+    Confirm-That 'a confirmed one says what it did and what to do next' ($done.ok -and $done.value.said -match 'open in a new window.*1 new work is in the references.*click Update') $done
+    $refs = Get-Content "$dir/base/references.bib" -Raw
+    Confirm-That 'the new work is in the Listed references, once' (([regex]::Matches($refs, 'Fresh').Count) -eq 1 -and $refs -match '@article\{New_2011a,' -and $refs -notmatch 'SECRET') $refs
+    Confirm-That 'the original is unchanged' ($done.value.same -and -not ($doc.Fields | Where-Object { $_.Code.Text -match 'MERLIT' }) -and $doc.FullName -eq $path) $done
+    $copies = @($word.Documents | Where-Object { $_.FullName -ne $path })
+    $copy = $copies[0]
+    $codes = @($copy.Fields | ForEach-Object { $_.Code.Text.Trim() })
+    Confirm-That 'the copy is open, not saved, with Merlit citations that look as before' ($copies.Count -eq 1 -and -not $copy.Path -and ($codes -join '|') -eq 'ADDIN MERLIT.CITE|ADDIN MERLIT.CITE|ADDIN MERLIT.CITE' -and (@($copy.Fields | ForEach-Object { $_.Result.Text }) -join '|') -eq '(see Roe 2005: 12)|(New 2011)|New (2011)' -and $copy.InlineShapes.Count -eq 1) @($copies.Count, $codes, $copy.Path)
+    $original = $path
+    $path = (Join-Path $dir 'live-check-converted.docx').Replace('/', '\')
+    if ($copy) { $copy.SaveAs2($path, 16); $copy.Close(0) }
+    $copy = $copies = $null
+    Close-Word
+    Wait-WordEnd
+    Add-Pane $path $original
+    $null = Start-Process $winword "/q `"$path`""
+    $converted = (Wait-Report 'converted')['a converted document']
+    $doc = [Runtime.InteropServices.Marshal]::BindToMoniker($path)
+    $word = $doc.Application
+    $word.DisplayAlerts = 0
+    Confirm-That 'the pane of the copy says what to do' ($converted.ok -and $converted.value.notice -match 'before Merlit converted them.*click Update' -and $converted.value.count -eq '3') $converted
+    Confirm-That 'Update writes the citations, pages and prefixes kept, and asks about the one in another form' (($converted.value.updated.texts -join '|') -eq '(see Roe, 2005, p. 12)|(New, 2011)|New (2011)' -and $converted.value.ask -match 'New \(2011\)\s*Merlit would write: \(New, 2011\)') $converted
+    Confirm-That 'the list of EndNote is now the bibliography of Merlit, at its place' (@($converted.value.updated.bibliographies).Count -eq 1 -and ($converted.value.updated.bibliographies[0] -join '|') -match '^New, N\. \(2011\)\. Fresh.*\|Roe, R\. \(2005\)' -and $converted.value.lines[-3] -match '^Roe' -and $doc.Content.Text -notmatch 'as EndNote writes it') $converted
+    Confirm-That 'nothing more is asked or told after the answer' ($converted.value.replaced.texts[2] -eq '(New, 2011)' -and -not $converted.value.notices -and -not $converted.value.unknown) $converted
+
     $asked = Get-Content "$dir/requests.log"
     Confirm-That 'the guard refused nothing of Word' (-not ($asked -match '^403')) @($asked -match '^403')
     if (Get-Process LogonUI -ErrorAction SilentlyContinue) {
@@ -338,3 +422,4 @@ try {
 }
 if ($script:wrong) { Write-Host "$($script:wrong) checks failed; see $dir"; exit 1 }
 Write-Host 'All checks passed'
+if (-not $Keep) { Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue }

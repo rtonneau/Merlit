@@ -56,6 +56,25 @@ export interface Formatted {
   works: ({ key: string; shown: Hit } & WorkDetails)[];
 }
 
+/** Largest document that is converted: `FILE_MAX` in crates/word/src/docx.rs. */
+export const DOCUMENT_MAX = 100 * 1024 * 1024;
+
+/** `POST /api/convert/preview`: what the conversion of an EndNote document would do. */
+export interface Preview {
+  /** To confirm it with. */
+  id: string;
+  converted: number;
+  /** `title`: as the document has it. `same_doi`: else the same title and year. */
+  matched: { key: string; title: string; paper: boolean; same_doi: boolean }[];
+  /** `fields`: every detail that will be added. */
+  to_add: { key: string; kind: string; fields: [string, string][]; missing: string[] }[];
+  left: { text: string; place: string; why: string }[];
+  /** The texts that the first update asks about. */
+  asks: string[];
+  list_kept: string | null;
+  problems: string[];
+}
+
 /** A refusal of the service; `likely`: the base seems to have the work, and the user may add it all the same. */
 export class Refused extends Error {
   constructor(
@@ -87,6 +106,11 @@ export const styles = (): Promise<Styles> => ask('/api/styles');
 
 /** Keep a CSL file of the user in the library. */
 export const addStyle = (file: File): Promise<StyleInfo> => ask(`/api/styles?file=${encodeURIComponent(file.name)}`, { method: 'POST', body: file });
+
+export const previewConversion = (file: Blob): Promise<Preview> => ask('/api/convert/preview', { method: 'POST', body: file });
+
+/** Add the works of a preview to the Listed references and give the converted copy, in base64. */
+export const makeCopy = (file: Blob, preview: string): Promise<{ document: string }> => ask(`/api/convert?preview=${encodeURIComponent(preview)}`, { method: 'POST', body: file });
 
 /** Show a work of the library in the Merlit window, which is started if needed. */
 export const openWork = (key: string): Promise<null> => send('/api/open', { key });
