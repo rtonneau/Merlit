@@ -396,6 +396,30 @@
         "ticket": "13-endnote-converter",
         "commit": "c9d1454"
       }
+    },
+    {
+      "at": "2026-12-16T22:15:47.642Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/14-endnote-pane.md",
+        "03-implement/14-endnote-pane/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "14-endnote-pane"
+      }
+    },
+    {
+      "at": "2026-12-16T22:49:42.711Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/14-endnote-pane/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "14-endnote-pane",
+        "commit": "43a2a86"
+      }
     }
   ],
   "start_commit": "3fb5c5e83c2522756b8d09450bcf1c45bbf329c7",
