@@ -217,6 +217,30 @@
         "ticket": "06-edit-collections",
         "commit": "4d52b16"
       }
+    },
+    {
+      "at": "2026-12-16T09:13:01.709Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/07-side-bar-settings.md",
+        "03-implement/07-side-bar-settings/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "07-side-bar-settings"
+      }
+    },
+    {
+      "at": "2026-12-16T09:20:31.209Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/07-side-bar-settings/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "07-side-bar-settings",
+        "commit": "a0c2c69"
+      }
     }
   ],
   "start_commit": "2f4d83e65c9c545c00cc25b5cc92759932a4c1cd",
