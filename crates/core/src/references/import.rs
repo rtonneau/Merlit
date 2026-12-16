@@ -391,9 +391,15 @@ fn draft(kind: &str, raw: Fields) -> Draft {
 
 /// A BibTeX value as plain text: accents and symbols become their letters, commands that only set the
 /// type go. Math, an unknown command and the braces that protect a name or capitals stay. `link`: a DOI
-/// or an address, where `~` and `-` mean themselves.
-fn untex(value: &str, link: bool) -> String {
-    let s: Vec<char> = value.chars().collect();
+/// or an address, where `~` and `-` mean themselves. The braces of a text that nests them deeper than
+/// `DEPTH_MAX` are dropped, so the recursion is bounded.
+pub fn untex(value: &str, link: bool) -> String {
+    let mut depth = 0usize;
+    let deep = value.chars().any(|c| {
+        depth = if c == '{' { depth + 1 } else { depth.saturating_sub(usize::from(c == '}')) };
+        depth > DEPTH_MAX
+    });
+    let s: Vec<char> = value.chars().filter(|c| !deep || !matches!(c, '{' | '}')).collect();
     Tex { s: &s, i: 0, link }.run(false)
 }
 
@@ -715,6 +721,7 @@ mod tests {
         ] {
             assert_eq!(untex(tex, false), text, "{tex}");
         }
+        assert_eq!(untex(&format!("{}a{}", "{".repeat(100_000), "}".repeat(100_000)), false), "a");
         assert_eq!(untex("10.1/a{\\_}b\\_c--d~e", true), "10.1/a_b_c--d~e");
     }
 

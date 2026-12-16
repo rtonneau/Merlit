@@ -1,0 +1,19 @@
+[package]
+name = "merlit-cite"
+version.workspace = true
+edition.workspace = true
+description = "Citation styles of Merlit: formats the citations and the bibliography of a document with CSL styles"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# Kept out of the core crate, which stays free of the CSL processor. No file-system, network or Word code here.
+[dependencies]
+merlit-core = { path = "../core" }
+# `csl-json`: works are handed over as CSL variables, the form the processor itself is tested with; not its
+# own BibTeX reader, which takes `Champion C.` for a given name.
+hayagriva = { version = "0.10.1", default-features = false, features = ["archive", "csl-json"] }
+# The checks of a style file before the processor sees it.
+quick-xml = "0.38"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

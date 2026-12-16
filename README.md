@@ -151,6 +151,7 @@ cd dashboard/web && npm install && npm run build && npm test && npm run typechec
 | Crate | Role |
 |---|---|
 | `crates/core` | Pure library: parsers, rules and the check. No disk, network or async code. |
+| `crates/cite` | Citation styles: the citations and bibliography of a document, formatted with CSL styles. |
 | `crates/cli` | The commands of `merlit`, and the file-system and network modules. |
 | `crates/app` | `merlit app`: the Dashboard in its own window (Windows, macOS). |
 | `crates/merlit` | The `merlit` binary: the command line, the installers and `self-update`. |
@@ -160,6 +161,25 @@ cd dashboard/web && npm install && npm run build && npm test && npm run typechec
 ## License
 
 [MIT](LICENSE), copyright Romain Tonneau.
+
+The bundled citation styles come from the [Citation Style Language project](https://citationstyles.org/)
+([styles repository](https://github.com/citation-style-language/styles)), as the
+[hayagriva](https://github.com/typst/hayagriva) crate packs them with the CSL locales. Styles and locales are
+licensed under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/), not MIT. Merlit adjusts the
+styles when it runs them.
+
+| Style | Authors |
+|---|---|
+| [Vancouver (NLM)](http://www.zotero.org/styles/nlm-citation-sequence) | Michael Berkowitz, Andrew Dunning |
+| [IEEE](http://www.zotero.org/styles/ieee) | Michael Berkowitz |
+| [APA 7th edition](http://www.zotero.org/styles/apa) | Brenton M. Wiernik, Andrew Dunning |
+| [Chicago 18th edition (author-date)](http://www.zotero.org/styles/chicago-author-date) | Andrew Dunning |
+| [Harvard (Cite Them Right)](http://www.zotero.org/styles/harvard-cite-them-right) | Patrick O'Brien |
+| [Elsevier (numeric, with titles)](http://www.zotero.org/styles/elsevier-with-titles) | Richard Karnesky |
+| [Elsevier (Harvard, with titles)](http://www.zotero.org/styles/elsevier-harvard) | David Kaplan |
+| [Nature](http://www.zotero.org/styles/nature) | Michael Berkowitz |
+| [ACS (American Chemical Society)](http://www.zotero.org/styles/american-chemical-society) | Julian Onions |
+| [Springer Basic (numeric, brackets)](http://www.zotero.org/styles/springer-basic-brackets) | Charles Parnot |
 
 <p align="center">
   <img src="assets/branding/merlit-logo.svg" alt="Merlit mascot" width="96">

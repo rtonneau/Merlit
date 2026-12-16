@@ -1,0 +1,42 @@
+(1)
+(1–3)
+(3)
+(see 2 and elsewhere,4)
+(2)
+(4–8)
+(9,10)
+(11)
+(1,12)
+(1–4,but see 5–8)
+(10, a reply,12)
+(13,14)
+(1,see also 2,13)
+(1,10)
+(3,15)
+(1,2,15,16)
+(6 for a review,17,as in 18,19)
+(1,16,19)
+(20–22)
+
+Zola_2020: 1.	Zola AB, de Vroe C. Zeta yields of invented radicals in water. Journal of Invented Chemistry. 2020;12(3):251–8. doi:10.99999/jic.2020.1
+Zola_2020a: 2.	Zola AB, de Vroe C. Alpha yields of invented radicals in ice. Journal of Invented Chemistry. 2020;14:e13790. doi:10.99999/jic.2020.2
+Tran_2018: 3.	Tran HN, Germond JF, Castro Novais J, Müller Ø, Poe P, Roe R, et al. Simulating H2O2 with a model of the DNA. Physics in Imagined Medicine & Biology. 2018;63(10):105014. doi:10.99999/pimb.63
+Doe_2015: 4.	Doe J, Roe R. Handbook of made-up dosimetry. 2nd ed. Nowhere: Nowhere Press; 2015.
+Crowd_2021: 5.	Aa A, Bb B, Cc C, Dd D, Ee E, Ff F, et al. A large trial that never took place. Imaginary Medicine. 2021;7(1–2):1–9.
+Poe_2017: 6.	Poe P. Tracks that nobody measured. In: Dane J, Vale V, editors. Advances in imaginary radiation. Nowhere: Nowhere Press; 2017. p. 101–32.
+Vale_2012: 7.	Vale V. On the absence of evidence [PhD thesis]. University of Nowhere; 2012.
+Agency_2010: 8.	Agency for Invented Standards. Absorbed dose in an invented beam. Agency for Invented Standards; 2010. Report no.: 398.
+Toolkit_2023: 9.	Toolkit Collaboration. Manual of a toolkit that does not exist [Internet]. 2023. Available from: https://example.org/manual
+Smith_2019: 10.	Smith J. One view of nothing. Imaginary Medicine. 2019 Mar;5(2):11–9. doi:10.99999/im.5.11
+Smith_2019a: 11.	Smith A. Another view of nothing. Imaginary Medicine. 2019;5(4):301–2. doi:10.99999/im.5.301
+Roe_2016: 12.	Roe R, Smith J, Doe J. A talk nobody gave. In: Proceedings of the Nowhere Meeting. Nowhere Press; 2016. p. 7–10.
+Levy_2022: 13.	Levy K. A preprint that was never posted. inventRxiv; 2022. doi:10.99999/2022.12.12
+Anon_nd: 14.	A page that names nobody [Internet]. Available from: https://example.org/page
+Tran_2018a: 15.	Tran HN, Poe P, Vale VM, Roe R. Yields of nothing at all: what is left? Imaginary Letters B: Section 2. 2018 Nov;3(2):77–81.
+Zola_2020b: 16.	Zola AB, de Vroe C. DNA as a dream. 3rd ed. Nowhere: Nowhere Press; 2020. (Lectures in Imagined Physics; no. 7).
+deVroe_2014: 17.	de Vroe C. The method named bioNothing and its pH. Invented Data. 2014;1001–10.
+King_2001: 18.	King M Jr, Doe J. A short note. Invented Data. 2001;1:S3.
+Poe_2011: 19.	Poe P. Small steps towards nothing [Master’s thesis]. University of Nowhere; 2011.
+Vroom_2005: 20.	Vroom P. One more invented book. Nowhere Press; 2005.
+Vroom_2006: 21.	Vroom P, Duval JP. Still one more invented book. Nowhere Press; 2006.
+King_2007: 22.	King Z. The last invented book. Nowhere Press; 2007.

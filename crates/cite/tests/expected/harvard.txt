@@ -1,0 +1,42 @@
+(Zola and de Vroe, 2020c)
+(Tran, Germond, <i>et al.</i>, 2018; Zola and de Vroe, 2020c, 2020a)
+(Tran, Germond, <i>et al.</i>, 2018, p. 12)
+(Doe and Roe, 2015; see Zola and de Vroe, 2020a, pp. 3–5 and elsewhere)
+(2020a, p. 4)
+(Agency for Invented Standards, 2010; Vale, 2012; Doe and Roe, 2015; Poe, 2017; Aa <i>et al.</i>, 2021)
+(J. Smith, 2019; Toolkit Collaboration, 2023)
+(A. Smith, 2019)
+(Roe, Smith and Doe, 2016; Zola and de Vroe, 2020c)
+(Agency for Invented Standards, 2010; Vale, 2012; Doe and Roe, 2015; Poe, 2017; Tran, Germond, <i>et al.</i>, 2018, p. 7; Zola and de Vroe, 2020c, 2020a; but see Aa <i>et al.</i>, 2021)
+(Roe, Smith and Doe, 2016; J. Smith, 2019, a reply)
+(Levy, 2022; <i>A page that names nobody</i>, no date)
+(Zola and de Vroe, 2020c, see also 2020a; Levy, 2022, p. 5(2))
+(J. Smith, 2019; 2020c)
+(Tran, Germond, <i>et al.</i>, 2018; Tran, Poe, <i>et al.</i>, 2018)
+(Tran, Poe, <i>et al.</i>, 2018, p. 78; Zola and de Vroe, 2020b, pp. 10–12, 2020a, 2020c, p. 252)
+(as in King and Doe, 2001; Poe, 2011, 2017 for a review; de Vroe, 2014)
+(2011; Zola and de Vroe, 2020c, 2020b)
+(Vroom, 2005; Vroom and Duval, 2006; King, 2007)
+
+Anon_nd: <i>A page that names nobody</i> (no date). Available at: https://example.org/page.
+Crowd_2021: Aa, A. <i>et al.</i> (2021) “A large trial that never took place,” <i>Imaginary Medicine</i>, 7(1–2), pp. 1–9.
+Agency_2010: Agency for Invented Standards (2010) <i>Absorbed dose in an invented beam</i>. 398. Agency for Invented Standards.
+Doe_2015: Doe, J. and Roe, R. (2015) <i>Handbook of made-up dosimetry</i>. 2nd ed. Nowhere: Nowhere Press.
+King_2001: King, M., Jr. and Doe, J. (2001) “A short note,” <i>Invented Data</i>, 1, p. S3.
+King_2007: King, Z. (2007) <i>The last invented book</i>. Nowhere Press.
+Levy_2022: Levy, K. (2022) “A preprint that was never posted.” inventRxiv. Available at: https://doi.org/10.99999/2022.12.12.
+Poe_2011: Poe, P. (2011) <i>Small steps towards nothing</i>. Master’s thesis. University of Nowhere.
+Poe_2017: Poe, P. (2017) “Tracks that nobody measured,” in J. Dane and V. Vale (eds.) <i>Advances in imaginary radiation</i>. Nowhere: Nowhere Press, pp. 101–132.
+Roe_2016: Roe, R., Smith, J. and Doe, J. (2016) “A talk nobody gave,” in <i>Proceedings of the Nowhere Meeting</i>. Nowhere Press, pp. 7–10.
+Smith_2019a: Smith, A. (2019) “Another view of nothing,” <i>Imaginary Medicine</i>, 5(4), pp. 301–302. Available at: https://doi.org/10.99999/im.5.301.
+Smith_2019: Smith, J. (2019) “One view of nothing,” <i>Imaginary Medicine</i>, 5(2), pp. 11–19. Available at: https://doi.org/10.99999/im.5.11.
+Toolkit_2023: Toolkit Collaboration (2023) <i>Manual of a toolkit that does not exist</i>. Available at: https://example.org/manual.
+Tran_2018: Tran, H.N., Germond, J.-F., <i>et al.</i> (2018) “Simulating H2O2 with a model of the DNA,” <i>Physics in Imagined Medicine & Biology</i>, 63(10), p. 105014. Available at: https://doi.org/10.99999/pimb.63.
+Tran_2018a: Tran, H.N., Poe, P., <i>et al.</i> (2018) “Yields of nothing at all: what is left?,” <i>Imaginary Letters B: Section 2</i>, 3(2), pp. 77–81.
+Vale_2012: Vale, V. (2012) <i>On the absence of evidence</i>. PhD thesis. University of Nowhere.
+deVroe_2014: de Vroe, C. (2014) “The method named bioNothing and its pH,” <i>Invented Data</i>, pp. 1001–1010.
+Vroom_2005: Vroom, P. (2005) <i>One more invented book</i>. Nowhere Press.
+Vroom_2006: Vroom, P. and Duval, J.-P. (2006) <i>Still one more invented book</i>. Nowhere Press.
+Zola_2020a: Zola, A.B. and de Vroe, C. (2020a) “Alpha yields of invented radicals in ice,” <i>Journal of Invented Chemistry</i>, 14, p. e13790. Available at: https://doi.org/10.99999/jic.2020.2.
+Zola_2020b: Zola, A.B. and de Vroe, C. (2020b) <i>DNA as a dream</i>. 3rd ed. Nowhere: Nowhere Press (Lectures in Imagined Physics, 7).
+Zola_2020: Zola, A.B. and de Vroe, C. (2020c) “Zeta yields of invented radicals in water,” <i>Journal of Invented Chemistry</i>, 12(3), pp. 251–258. Available at: https://doi.org/10.99999/jic.2020.1.
