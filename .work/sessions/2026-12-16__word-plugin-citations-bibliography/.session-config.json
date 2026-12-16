@@ -348,6 +348,30 @@
         "ticket": "11-word-edit-styles",
         "commit": "268a5be"
       }
+    },
+    {
+      "at": "2026-12-16T21:12:36.093Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/12-open-in-merlit.md",
+        "03-implement/12-open-in-merlit/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "12-open-in-merlit"
+      }
+    },
+    {
+      "at": "2026-12-16T21:28:12.980Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/12-open-in-merlit/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "12-open-in-merlit",
+        "commit": "9bae841"
+      }
     }
   ],
   "start_commit": "3fb5c5e83c2522756b8d09450bcf1c45bbf329c7",
