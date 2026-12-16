@@ -277,7 +277,7 @@
   </NavBar>
 
   <div class="flex flex-1">
-    <SideBar list={collections} failure={collectionsFailure} open={current === 'Library' ? entry : null} top={navHeight} onopen={(to: Entry) => void openEntry(menuApp, to)} />
+    <SideBar list={collections} failure={collectionsFailure} open={current === 'Library' ? entry : null} top={navHeight} onopen={(to: Entry) => void openEntry(menuApp, to)} onchange={loadCollections} />
 
     <main class="mx-auto w-full min-w-0 max-w-[110rem] flex-1 px-6 py-6">
       <h1 class="mb-4">{current}</h1>

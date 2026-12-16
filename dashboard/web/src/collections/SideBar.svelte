@@ -1,9 +1,16 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import type { CollectionList } from '../generated/api.js';
-  import { FIXED, isCollection, isFixed, rememberSideBar, sideBarShown, treeOf, type Entry } from './collections.js';
+  import { errorText } from '../shared/errors.js';
+  import {
+    FIXED, deleteQuestion, dropMove, editCollection, isCollection, isFixed, moveInto, moveStep, moveTargets,
+    rememberSideBar, sideBarShown, treeOf, type Entry, type Move, type Zone,
+  } from './collections.js';
 
   // The column at the left of every view: the fixed entries, then the tree of Collections, each with
-  // its number of papers. One button collapses and shows it.
+  // its number of papers. One button collapses and shows it. The Collections are edited here: a
+  // new one, a rename and a delete from the row's actions, a move by drag or by Move up, Move down
+  // and Move into. The server decides what is allowed and gives the reason of a refusal.
   interface Props {
     /** The last list that could be read; null before the first. */
     list: CollectionList | null;
@@ -14,8 +21,10 @@
     /** The height of the nav bar, under which the column stays when the page scrolls. */
     top: number;
     onopen: (entry: Entry) => void;
+    /** An edit was saved or refused: read the Collections again. */
+    onchange: () => Promise<void>;
   }
-  let { list, failure, open, top, onopen }: Props = $props();
+  let { list, failure, open, top, onopen, onchange }: Props = $props();
 
   let shown = $state(sideBarShown());
   let tree = $derived(treeOf(list?.collections ?? []));
@@ -24,7 +33,95 @@
     shown = !shown;
     rememberSideBar(shown);
   }
+
+  // The edit in progress: a name typed for a new Collection (in `parent`, null at the top level) or
+  // for a rename; the Collection whose actions are open; the one dragged and where a drop would go.
+  let editing = $state<{ new: true; parent: string | null } | { new: false; id: string } | null>(null);
+  let menuFor = $state<string | null>(null);
+  let dragging = $state<string | null>(null);
+  let over = $state<{ id: string; zone: Zone } | null>(null);
+  let editFailure = $state('');
+
+  async function edit(task: () => Promise<void>) {
+    editFailure = '';
+    try {
+      await task();
+    } catch (e) {
+      editFailure = errorText(e);
+    }
+    await onchange();
+  }
+
+  function focusActions(id: string) {
+    document.querySelector<HTMLElement>(`[data-actions="${CSS.escape(id)}"]`)?.focus();
+  }
+
+  function submit(event: SubmitEvent) {
+    event.preventDefault();
+    const name = new FormData(event.currentTarget as HTMLFormElement).get('name') as string;
+    const was = editing;
+    editing = null;
+    if (!was) return;
+    void edit(() => (was.new ? editCollection('POST', '/api/collections', { name, parent: was.parent }) : editCollection('PUT', `/api/collections/${encodeURIComponent(was.id)}`, { name })));
+  }
+
+  // Close the actions; the keyboard stays on the row.
+  function closeMenu() {
+    if (menuFor !== null) focusActions(menuFor);
+    menuFor = null;
+  }
+
+  async function moveTo(id: string, move: Move | null) {
+    closeMenu();
+    if (!move) return;
+    await edit(() => editCollection('PUT', `/api/collections/${encodeURIComponent(id)}`, { move }));
+    await tick();
+    // a row that changes place in the page loses the focus
+    if (document.activeElement === document.body) focusActions(id);
+  }
+
+  function remove(id: string) {
+    closeMenu();
+    if (list && confirm(deleteQuestion(list.collections, id))) void edit(() => editCollection('DELETE', `/api/collections/${encodeURIComponent(id)}`));
+  }
+
+  function zoneAt(event: DragEvent): Zone {
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const at = (event.clientY - box.top) / box.height;
+    return at < 0.25 ? 'before' : at > 0.75 ? 'after' : 'into';
+  }
+
+  function dragOver(event: DragEvent, id: string) {
+    if (!dragging) return;
+    event.preventDefault();
+    over = { id, zone: zoneAt(event) };
+  }
+
+  function drop(event: DragEvent, id: string) {
+    if (!dragging || !list) return;
+    event.preventDefault();
+    const move = dropMove(list.collections, dragging, id, zoneAt(event));
+    const dragged = dragging;
+    dragging = over = null;
+    void moveTo(dragged, move);
+  }
 </script>
+
+<svelte:window onkeydown={(e: KeyboardEvent) => { if (e.key === 'Escape') closeMenu(); }} />
+
+{#snippet nameForm(label: string, value: string)}
+  <form class="px-1 py-0.5" onsubmit={submit}>
+    <input
+      name="name"
+      class="w-full"
+      aria-label={label}
+      {value}
+      required
+      {@attach (box: HTMLInputElement) => { box.focus(); box.select(); }}
+      onblur={() => (editing = null)}
+      onkeydown={(e) => { if (e.key === 'Escape') editing = null; }} />
+  </form>
+{/snippet}
 
 {#snippet row(name: string, count: number | undefined, marked: boolean, entry: Entry)}
   <button
@@ -58,13 +155,89 @@
         {/each}
       </ul>
       {#if failure}<p class="err mt-2 text-xs break-words" role="alert">Cannot load the collections: {failure}</p>{/if}
+      {#if editFailure}<p class="err mt-2 text-xs break-words" role="alert">{editFailure}</p>{/if}
+      <div class="mt-2 flex items-center justify-between border-t border-slate-200 pt-2 pl-2.5 dark:border-slate-800">
+        <span class="text-xs font-medium tracking-wide text-slate-500 uppercase dark:text-slate-400">Collections</span>
+        <button
+          class="grid size-6 place-items-center rounded-md text-slate-500 hover:bg-slate-100 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-slate-800"
+          title="New collection"
+          aria-label="New collection"
+          disabled={!list}
+          onclick={() => (editing = { new: true, parent: null })}>+</button>
+      </div>
       {#if tree.length}
-        <ul class="mt-2 list-none border-t border-slate-200 p-0 pt-2 dark:border-slate-800">
+        <ul class="list-none p-0">
           {#each tree as { collection: c, depth } (c.id)}
-            <li aria-level={depth + 1} style:padding-left="{depth}rem">{@render row(c.name, c.papers.length, isCollection(open, c.id), { collection: c.id })}</li>
+            {@const marks = over?.id === c.id && dragging !== null ? over.zone : null}
+            <li
+              class="group relative rounded-lg border-y-2 border-transparent {marks === 'before' ? 'border-t-sky-500' : ''} {marks === 'after' ? 'border-b-sky-500' : ''} {marks === 'into' ? 'bg-sky-100 dark:bg-sky-900/40' : ''}"
+              aria-level={depth + 1}
+              style:padding-left="{depth}rem"
+              draggable={editing === null}
+              ondragstart={(e) => {
+                dragging = c.id;
+                menuFor = null;
+                e.dataTransfer?.setData('application/x-merlit-collection', c.id);
+                if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+              }}
+              ondragover={(e) => { dragOver(e, c.id); }}
+              ondragleave={() => { if (over?.id === c.id) over = null; }}
+              ondrop={(e) => { drop(e, c.id); }}
+              ondragend={() => { dragging = over = null; }}
+              onfocusout={(e) => { if (menuFor === c.id && !e.currentTarget.contains(e.relatedTarget as Node | null)) menuFor = null; }}>
+              {#if editing && !editing.new && editing.id === c.id}
+                {@render nameForm('Name of the collection', c.name)}
+              {:else}
+                <div class="flex items-center">
+                  <div class="min-w-0 flex-1">{@render row(c.name, c.papers.length, isCollection(open, c.id), { collection: c.id })}</div>
+                  <button
+                    data-actions={c.id}
+                    class="ml-0.5 grid size-6 shrink-0 place-items-center rounded-md text-slate-500 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
+                    title="Actions"
+                    aria-label="Actions for {c.name}"
+                    aria-expanded={menuFor === c.id}
+                    onclick={() => (menuFor = menuFor === c.id ? null : c.id)}>⋯</button>
+                </div>
+              {/if}
+              {#if menuFor === c.id}
+                {@const targets = moveTargets(list?.collections ?? [], c.id)}
+                <div
+                  class="card mt-1 mb-1 flex flex-col gap-0.5 p-1 text-sm"
+                  role="group"
+                  aria-label="Actions for {c.name}">
+                  <button class="btn" onclick={() => { menuFor = null; editing = { new: false, id: c.id }; }}>Rename</button>
+                  {#if c.kind === 'picked'}
+                    <button class="btn" onclick={() => { menuFor = null; editing = { new: true, parent: c.id }; }}>New collection inside</button>
+                  {/if}
+                  <button class="btn" onclick={() => { void moveTo(c.id, list && moveStep(list.collections, c.id, -1)); }}>Move up</button>
+                  <button class="btn" onclick={() => { void moveTo(c.id, list && moveStep(list.collections, c.id, 1)); }}>Move down</button>
+                  <!-- The button sends it: an arrow key on a closed select changes its value at once. -->
+                  <form
+                    class="flex gap-0.5"
+                    onsubmit={(e) => {
+                      e.preventDefault();
+                      const target = targets.at(Number(new FormData(e.currentTarget).get('target')));
+                      if (list && target) void moveTo(c.id, moveInto(list.collections, c.id, target.parent));
+                    }}>
+                    <select name="target" class="min-w-0 flex-1" aria-label="Move into" required>
+                      <option value="" selected disabled>Move into…</option>
+                      {#each targets as target, i (target.parent ?? '')}
+                        <option value={i}>{target.name}</option>
+                      {/each}
+                    </select>
+                    <button class="btn">Move</button>
+                  </form>
+                  <button class="btn" onclick={() => { remove(c.id); }}>Delete…</button>
+                </div>
+              {/if}
+              {#if editing?.new && editing.parent === c.id}
+                <div style:padding-left="1rem">{@render nameForm('Name of the new collection', '')}</div>
+              {/if}
+            </li>
           {/each}
         </ul>
       {/if}
+      {#if editing?.new && editing.parent === null}{@render nameForm('Name of the new collection', '')}{/if}
     {/if}
   </nav>
 </div>

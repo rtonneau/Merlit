@@ -212,6 +212,13 @@ papers are in the entry's own order, so Recently added opens newest first. The l
 click on a tag or an author go back to all papers; Find in library and a paper opened from another view keep the open
 entry. The button at the top of the side bar collapses and shows it (remembered in the browser).
 
+The side bar edits the Collections too. The **+** beside Collections names a new one at the top level; the **⋯** of a
+row opens its actions: Rename, New collection inside (a hand-picked one only), Move up, Move down, Move into (the places
+it can go) and Delete. Deleting asks first and names how many Collections inside go too; no paper is deleted, and when the
+open Collection goes the Library shows all papers. A row can also be dragged: dropped on the top quarter of another row it
+goes before it, on the bottom quarter after it, between them inside it as its last. The server refuses a move into itself, into
+a Collection inside it or into a Smart collection, and the side bar shows its reason. A drop that changes nothing asks nothing.
+
 The Collections are loaded again each time the Library loads its papers, and every 10 s with the counts of the nav
 bar; when they list other papers than the Library shows (a synced file), it loads its papers again. If the file cannot be
 read, the side bar shows the reason beside the last Collections it read, and All papers goes on working. An open

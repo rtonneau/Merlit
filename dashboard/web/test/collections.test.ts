@@ -2,6 +2,13 @@ import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import {
   ALL_PAPERS,
+  deleteQuestion,
+  dropMove,
+  editCollection,
+  insideCount,
+  moveInto,
+  moveStep,
+  moveTargets,
   entryAfterLoad,
   entryAfterNav,
   entryName,
@@ -79,4 +86,63 @@ test('the full-text search names the open entry', () => {
 test('an entry has the name the side bar shows', () => {
   assert.equal(entryName({ entry: 'recent' }, null), 'Recently added');
   assert.equal(entryName({ collection: 'recent' }, list), 'RECENT');
+});
+
+// The tree of the edits: a, b (with b1, b2), s (smart), c, in file order.
+const smart = { ...collection('s', null), kind: 'smart' as const };
+const edits = [collection('a', null), collection('b', null), collection('b1', 'b'), collection('b2', 'b'), smart, collection('c', null)];
+
+// scenario: dashboard/Collection moves with its children
+test('a drop says the parent and the place among the others there', () => {
+  assert.deepEqual(dropMove(edits, 'c', 'a', 'before'), { parent: null, position: 0 });
+  assert.deepEqual(dropMove(edits, 'a', 'c', 'after'), { parent: null, position: 3 });
+  assert.deepEqual(dropMove(edits, 'a', 'b', 'after'), { parent: null, position: 1 });
+  assert.deepEqual(dropMove(edits, 'c', 'b2', 'before'), { parent: 'b', position: 1 });
+  assert.deepEqual(dropMove(edits, 'c', 'b', 'into'), { parent: 'b', position: 2 });
+  assert.deepEqual(dropMove(edits, 'b1', 'b', 'into'), { parent: 'b', position: 1 });
+  assert.deepEqual(dropMove(edits, 'b1', 'a', 'into'), { parent: 'a', position: 0 });
+  // The server refuses these, with the reason: they are asked, not kept back here.
+  assert.deepEqual(dropMove(edits, 'b', 'b1', 'into'), { parent: 'b1', position: 0 });
+  assert.deepEqual(dropMove(edits, 'b', 's', 'into'), { parent: 's', position: 0 });
+});
+
+test('a drop that changes nothing asks nothing', () => {
+  assert.equal(dropMove(edits, 'a', 'a', 'before'), null);
+  assert.equal(dropMove(edits, 'a', 'b', 'before'), null);
+  assert.equal(dropMove(edits, 'b', 'a', 'after'), null);
+  assert.equal(dropMove(edits, 'b2', 'b', 'into'), null);
+  assert.equal(dropMove(edits, 'a', 'gone', 'into'), null);
+});
+
+test('Move up and Move down step among the Collections of the same parent', () => {
+  assert.deepEqual(moveStep(edits, 'b', 1), { parent: null, position: 2 });
+  assert.deepEqual(moveStep(edits, 'b', -1), { parent: null, position: 0 });
+  assert.deepEqual(moveStep(edits, 'b2', -1), { parent: 'b', position: 0 });
+  assert.equal(moveStep(edits, 'a', -1), null);
+  assert.equal(moveStep(edits, 'c', 1), null);
+  assert.equal(moveStep(edits, 'b2', 1), null);
+});
+
+test('Move into lists the places a Collection can go, and makes it the last there', () => {
+  assert.deepEqual(moveTargets(edits, 'b1').map((t) => t.parent), [null, 'a', 'b2', 'c']);
+  assert.deepEqual(moveTargets(edits, 'b').map((t) => t.parent), ['a', 'c']);
+  assert.equal(moveTargets(edits, 'b1')[0]?.name, 'Top level');
+  assert.deepEqual(moveInto(edits, 'a', 'b'), { parent: 'b', position: 2 });
+  assert.deepEqual(moveInto(edits, 'b1', null), { parent: null, position: 4 });
+});
+
+// scenario: dashboard/Deleting asks and keeps the papers
+test('the question before a delete names how many Collections inside go too', () => {
+  assert.equal(insideCount(edits, 'b'), 2);
+  assert.match(deleteQuestion(edits, 'b'), /^Delete \u201cB\u201d\? The 2 collections inside it go too\. Every paper stays/);
+  assert.match(deleteQuestion([...edits, collection('b3', 'b1')], 'b'), /The 3 collections inside/);
+  assert.match(deleteQuestion(edits, 'b1'), /^Delete \u201cB1\u201d\? Every paper stays/);
+  assert.match(deleteQuestion([collection('p', null), collection('q', 'p')], 'p'), /The 1 collection inside it goes too/);
+});
+
+test('a refused edit shows the reason of the server', async () => {
+  const reply = (status: number, body: unknown) => () => Promise.resolve(new Response(JSON.stringify(body), { status }));
+  await editCollection('PUT', '/api/collections/a', { name: 'x' }, reply(200, { id: 'a' }));
+  await assert.rejects(editCollection('PUT', '/api/collections/a', {}, reply(422, { error: "'A' cannot be moved into itself" })), { message: "'A' cannot be moved into itself" });
+  await assert.rejects(editCollection('DELETE', '/api/collections/a', undefined, reply(500, 'no json')), { message: 'HTTP 500' });
 });
