@@ -374,6 +374,16 @@ the one of the request. What a Confirm request makes run is the agent's: `Confir
   failed), a text search over the lines, and Copy, which copies the lines shown as tab-separated text. The tab's red count is
   the errors above the last id the view showed, kept in `localStorage`, so a trimmed Log does not disturb it; the page reads
   it with the other counts every 10 s. When the Log cannot be read, the view says why.
+- What the page reports (`web/src/log/record.ts`, installed by `main.ts`; one `POST /api/log` a second at most, and a send when
+  the page is hidden). Details: one capture-phase `click` listener on the document, so a press with the pointer or the keyboard
+  on a button (`button`, `role=button`, an `input` of type button, submit or reset) reads `Clicked: <label>`, the label being
+  its aria-label, else its text (a count in it stays: `Clicked: Tasks 1`), else its title, else `unlabelled button`; the value
+  of an input, a select or a text area is never read. A native menu command reads `Menu: <id>` (`view.log`), the collection name
+  box `Name box opened` / `cancelled` (Cancel, Escape) / `closed`, the Add papers panel `Add papers panel opened` / `closed`.
+  Errors: a script error, an unhandled rejection and a `fetch` of the App's counts that fails (`Server unreachable`; a failed
+  GET the server answers, or a refused action, is the server's own entry). What cannot be sent is held in memory (the newest
+  100; an identical error held counts up to 20 times) and sent in order when the server answers again; a failed send makes no
+  entry. A page reload loses what is held.
 - The newest 1,000 actions and errors and, apart, the newest 1,000 details are kept, in memory and in
   `log/log.jsonl` of the state folder of the Data root (one JSON line each; a line that does not parse is skipped; the
   file is rewritten when it holds about twice that). A file that cannot be written stops nothing: the entries stay in memory.

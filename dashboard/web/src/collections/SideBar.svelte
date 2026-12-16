@@ -2,6 +2,7 @@
   import { tick } from 'svelte';
   import type { CollectionList, CollectionView } from '../generated/api.js';
   import { errorText } from '../shared/errors.js';
+  import { record } from '../log/index.js';
   import {
     FIXED, PAPERS_TYPE, changePapers, closesOnBlur, deleteQuestion, dropMove, editCollection, isCollection, isFixed, moveInto, moveStep, moveTargets,
     rememberSideBar, sideBarShown, treeOf, type Entry, type Move, type Zone,
@@ -67,8 +68,11 @@
     editFailure = '';
     typed = name;
     editing = box;
+    record.detail('Name box opened');
   }
-  function closeBox() {
+  // Cancel and Escape cancel; an empty box left, or a name the server took, closes it.
+  function closeBox(how: 'closed' | 'cancelled' = 'closed') {
+    if (editing) record.detail('Name box ' + how);
     editing = null;
     editFailure = '';
   }
@@ -164,10 +168,10 @@
         const form = e.currentTarget.form;
         if (closesOnBlur(typed, value, !!form && form.contains(e.relatedTarget as Node | null))) closeBox();
       }}
-      onkeydown={(e) => { if (e.key === 'Escape') closeBox(); }} />
+      onkeydown={(e) => { if (e.key === 'Escape') closeBox('cancelled'); }} />
     {#if editFailure}<p class="err text-xs break-words" role="alert">{editFailure}</p>{/if}
     <div class="flex justify-end gap-1">
-      <button type="button" class="btn" onclick={closeBox}>Cancel</button>
+      <button type="button" class="btn" onclick={() => { closeBox('cancelled'); }}>Cancel</button>
       <button class="btn btn-primary">{button}</button>
     </div>
   </form>

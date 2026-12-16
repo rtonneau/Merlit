@@ -8,7 +8,7 @@
   import { Authors } from './authors/index.js';
   import { Semantic } from './semantic/index.js';
   import { Maintenance } from './maintenance/index.js';
-  import { Log, newErrors, seenId } from './log/index.js';
+  import { Log, newErrors, record, seenId } from './log/index.js';
   import { loadTagInfo } from './tagInfo.svelte.js';
   import { loadAuthorInfo } from './authorInfo.svelte.js';
   import { applyTheme, watchTheme } from './theme.js';
@@ -30,6 +30,11 @@
   let root = $state('');
   let home = $state(0); // bumped by the Library button: closes an open paper, clears every filter
   let panel = $state(false); // the Add papers panel of the Library shows: opened by Add papers, closed by Add papers again or by going to the Library
+  let panelWas = false;
+  $effect(() => {
+    if (panel !== panelWas) record.detail(panel ? 'Add papers panel opened' : 'Add papers panel closed');
+    panelWas = panel;
+  });
   // That click itself, which allows one scan that sends old uploads to the Recycle Bin. Only the
   // button marks it: `panel` can stay true, and the agent's screen commands can remount the panel.
   const addClick = oneUse();
@@ -147,6 +152,7 @@
   let menuFailure = $state(''); // why the last menu command failed
   $effect(() =>
     receiveCommands((id) => {
+      record.detail('Menu: ' + id);
       menuFailure = '';
       menu(id).catch((e: unknown) => { menuFailure = errorText(e); });
     }),
@@ -182,7 +188,12 @@
   }
 
   async function json<T>(url: string): Promise<T> {
-    const r = await fetch(url);
+    // A fetch that fails is the server out of reach, which only the page can tell the Log; any answer shows it is back.
+    const r = await fetch(url).catch((e: unknown) => {
+      record.error('Server unreachable', errorText(e));
+      throw e;
+    });
+    record.retry();
     const d = (await r.json()) as T & Partial<ApiError>;
     if (!r.ok) throw new Error(d.error || 'HTTP ' + String(r.status));
     return d;
