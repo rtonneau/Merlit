@@ -3,7 +3,8 @@
 //! the User config, shows at once. It builds no index.
 //!
 //! [`service`] has the listener and the routes; [`guard`] refuses every request that is not the pane's;
-//! [`library`] finds the works, formats a document and adds a work to the Listed references; [`styles`] adds a style.
+//! [`library`] finds the works, formats a document and adds a work to the Listed references; [`styles`] adds a style;
+//! [`endnote`] turns the EndNote citations of a document into Merlit's, in a copy, on [`docx`].
 
 use std::path::PathBuf;
 
@@ -11,6 +12,8 @@ use merlit_cli::word::{self, Address};
 
 #[cfg(debug_assertions)]
 mod check;
+mod docx;
+pub mod endnote;
 mod guard;
 mod library;
 mod service;

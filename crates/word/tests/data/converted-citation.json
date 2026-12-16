@@ -1,0 +1,4 @@
+{
+  "code": " ADDIN MERLIT.CITE ",
+  "data": "{\"version\":1,\"text\":\"(see Doe and Roe, 2019, p. 12-14 for details)\",\"items\":[{\"key\":\"Doe_2019\",\"page\":\"12-14\",\"prefix\":\"see\",\"suffix\":\"for details\",\"hide_author\":false,\"work\":{\"kind\":\"article\",\"fields\":{\"author\":\"Doe, Jane and Roe, R.\",\"doi\":\"10.1000/DOE.7\",\"journal\":\"Journal of Made Up Results\",\"number\":\"2\",\"pages\":\"101-110\",\"title\":\"Yield of H2O2 & é < 5\",\"url\":\"https://example.org/doe\",\"volume\":\"4\",\"year\":\"2019\"}}}]}"
+}

@@ -3147,12 +3147,14 @@ name = "merlit-word"
 version = "0.5.0"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "clap",
  "http-body-util",
  "merlit-cite",
  "merlit-cli",
  "merlit-core",
  "merlit-dashboard",
+ "quick-xml",
  "rcgen",
  "reqwest 0.12.28",
  "serde",
@@ -3160,6 +3162,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tower",
+ "zip",
 ]
 
 [[package]]
