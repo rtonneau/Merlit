@@ -4,12 +4,13 @@
   import PdfPage from '../shared/PdfPage.svelte';
   import TextScroll from './TextScroll.svelte';
   import Figures from './Figures.svelte';
+  import CollectionMenu from '../collections/CollectionMenu.svelte';
   import { tagTitle } from '../tagInfo.svelte.js';
   import { toggleTag as toggled, makePrimary } from '../primaryTag.js';
   import { authorTitle, loadAuthorInfo } from '../authorInfo.svelte.js';
   import { Marked } from 'marked';
   import { errorText } from '../shared/errors.js';
-  import type { ApiError, CardMeta, CardSaved, Cite, Detail, FieldProblems, FolderOpened, PdfOpened, ViewerChoice, ViewerList } from '../generated/api.js';
+  import type { ApiError, CardMeta, CollectionList, CardSaved, Cite, Detail, FieldProblems, FolderOpened, PdfOpened, ViewerChoice, ViewerList } from '../generated/api.js';
   import type { LibraryFilter } from '../shared/types.js';
   import type { Check, PaperControls, Views } from '../screen/index.js';
 
@@ -26,12 +27,15 @@
     si?: boolean;
     tab?: string;
     views?: Views | null;
+    /** The Collections as last read, for the Collections button. */
+    collections?: CollectionList | null;
+    onchange?: () => Promise<void>;
     onclose: () => void;
     onsaved?: () => void;
     onfilter?: (filter: LibraryFilter) => void;
     onopen?: (folder: string) => void;
   }
-  let { folder, page: startPage = 1, si: startSi = false, tab: startTab = 'card', views = null, onclose, onsaved = () => {}, onfilter = () => {}, onopen = () => {} }: Props = $props();
+  let { folder, page: startPage = 1, si: startSi = false, tab: startTab = 'card', views = null, collections = null, onchange = () => Promise.resolve(), onclose, onsaved = () => {}, onfilter = () => {}, onopen = () => {} }: Props = $props();
 
   /** The card's metadata fields as the server has them (`GET /api/papers/<folder>/meta`). */
   type MetaFields = CardMeta['fields'];
@@ -410,6 +414,7 @@
     </label>
     <div class="ml-auto flex items-center gap-2">
       {#if openMsg}<small class="text-emerald-700 dark:text-emerald-300">{openMsg}</small>{/if}
+      <CollectionMenu label="Collections" toggle alignRight list={collections} folders={[folder]} {onchange} />
       <button class="btn" onclick={revealFolder} title="Open the paper's folder (card, markdown text, assets) in the file explorer">Open folder</button>
       <div class="relative flex" data-openwith>
         <button class="btn btn-primary rounded-r-none" onclick={() => openWith(chosen)} title="Open the PDF with {chosenLabel}">Open with {chosenLabel}</button>

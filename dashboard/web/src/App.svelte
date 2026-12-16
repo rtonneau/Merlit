@@ -286,7 +286,7 @@
     <main class="mx-auto w-full min-w-0 max-w-[110rem] flex-1 px-6 py-6">
       <h1 class="mb-4">{current}</h1>
       {#if current === 'Library'}
-        <Library {home} {add} {addClick} {filterRequest} {openRequest} {entry} {collections} onfilter={showLibraryFiltered} onpapers={loadCollections} {views} />
+        <Library {home} {add} {addClick} {filterRequest} {openRequest} {entry} {collections} onfilter={showLibraryFiltered} onpapers={loadCollections} onchange={loadCollections} {views} />
       {:else if current === 'Issues'}
         <Issues onchange={refreshCounts} {views} />
       {:else if current === 'Tasks'}

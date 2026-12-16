@@ -2,6 +2,10 @@ import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import {
   ALL_PAPERS,
+  actedOn,
+  changePapers,
+  holdsAll,
+  pickedTree,
   deleteQuestion,
   dropMove,
   editCollection,
@@ -145,4 +149,42 @@ test('a refused edit shows the reason of the server', async () => {
   await editCollection('PUT', '/api/collections/a', { name: 'x' }, reply(200, { id: 'a' }));
   await assert.rejects(editCollection('PUT', '/api/collections/a', {}, reply(422, { error: "'A' cannot be moved into itself" })), { message: "'A' cannot be moved into itself" });
   await assert.rejects(editCollection('DELETE', '/api/collections/a', undefined, reply(500, 'no json')), { message: 'HTTP 500' });
+});
+
+// scenario: dashboard/Papers are added from the list
+test('a drag, a right-click or an add is about the ticked rows when the row is one of them', () => {
+  const shown = ['a', 'b', 'c', 'd'];
+  assert.deepEqual(actedOn(shown, new Set(['d', 'b']), 'd'), ['b', 'd']);
+  assert.deepEqual(actedOn(shown, new Set(['d', 'b']), 'c'), ['c']);
+  assert.deepEqual(actedOn(shown, new Set(), 'a'), ['a']);
+  // A ticked row that a filter hides is not among the shown ones, so it is not added.
+  assert.deepEqual(actedOn(['a', 'b'], new Set(['b', 'z']), 'a'), ['a']);
+  assert.deepEqual(actedOn(['a', 'b'], new Set(['b', 'z']), 'b'), ['b']);
+});
+
+test('only the hand-picked Collections take papers, in tree order', () => {
+  assert.deepEqual(pickedTree(edits).map((r) => [r.collection.id, r.depth]), [['a', 0], ['b', 0], ['b1', 1], ['b2', 1], ['c', 0]]);
+});
+
+// scenario: dashboard/Paper view shows and changes its collections
+test('a Collection holds a paper when it is among its own, not when one inside it holds it', () => {
+  const outer = collection('outer', null, ['a', 'c']);
+  assert.equal(holdsAll({ ...outer, own: ['a'] }, ['a']), true);
+  assert.equal(holdsAll({ ...outer, own: ['a'] }, ['a', 'b']), false);
+  assert.equal(holdsAll({ ...outer, own: [] }, ['a']), false, 'it shows a through a Collection inside it');
+  assert.equal(holdsAll(outer, []), false);
+});
+
+test('papers are added and removed through the routes of the server, whose reason of a refusal is kept', async () => {
+  const asked: [string, string, unknown][] = [];
+  const reply = (status: number, body: unknown) => (url: string | URL | Request, init?: RequestInit) => {
+    asked.push([url as string, init?.method ?? '', JSON.parse(init?.body as string)]);
+    return Promise.resolve(new Response(JSON.stringify(body), { status }));
+  };
+  await changePapers('add', 'a/b', ['p1', 'p2'], reply(200, { id: 'a/b' }));
+  await assert.rejects(changePapers('remove', 'a', ['p1'], reply(422, { error: "the paper 'p1' is in 'C', inside 'A': remove it there" })), { message: /inside 'A'/ });
+  assert.deepEqual(asked, [
+    ['/api/collections/a%2Fb/papers/add', 'POST', { papers: ['p1', 'p2'] }],
+    ['/api/collections/a/papers/remove', 'POST', { papers: ['p1'] }],
+  ]);
 });

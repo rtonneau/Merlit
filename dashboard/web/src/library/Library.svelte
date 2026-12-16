@@ -1,10 +1,12 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
   import Paper from '../paper/Paper.svelte';
   import Ingest from '../ingest/Ingest.svelte';
   import { tagTitle } from '../tagInfo.svelte.js';
   import type { OneUse } from '../oneUse.js';
-  import { ALL_PAPERS, entryName, isFixed, papersChanged, papersIn, searchUrl, type Entry } from '../collections/collections.js';
+  import { ALL_PAPERS, PAPERS_TYPE, actedOn, entryName, isFixed, papersChanged, papersIn, searchUrl, type Entry } from '../collections/collections.js';
+  import CollectionMenu from '../collections/CollectionMenu.svelte';
   import type { ApiError, CollectionList, Library as LibraryList, Paper as PaperRow, SearchResult } from '../generated/api.js';
   import type { LibraryFilter, FilterRequest, OpenRequest } from '../shared/types.js';
   import type { Check, LibraryControls, PapersList, Views } from '../screen/index.js';
@@ -34,9 +36,11 @@
     collections?: CollectionList | null;
     onfilter: (filter: LibraryFilter) => void;
     onpapers: () => unknown;
+    /** A Collection was edited, or the edit was refused: read the Collections again. */
+    onchange?: () => Promise<void>;
     views?: Views | null;
   }
-  let { home = 0, add = 0, addClick = null, filterRequest = null, openRequest = null, entry = ALL_PAPERS, collections = null, onfilter, onpapers, views = null }: Props = $props();
+  let { home = 0, add = 0, addClick = null, filterRequest = null, openRequest = null, entry = ALL_PAPERS, collections = null, onfilter, onpapers, onchange = () => Promise.resolve(), views = null }: Props = $props();
 
   // Close the paper, clear every other filter and the text, set the requested filter.
   function applyFilter(f: LibraryFilter) {
@@ -170,6 +174,39 @@
     ['title', 'Title'],
   ];
 
+  // The ticked rows, by folder: cleared when another entry opens. A ticked row that a filter hides
+  // stays ticked but is not acted on. A drag or a right-click on a ticked row is about all of them.
+  const ticked = new SvelteSet<string>();
+  $effect(() => {
+    void JSON.stringify(entry);
+    ticked.clear();
+  });
+  let shownFolders = $derived(sorted.map((p) => p.folder));
+  let tickedShown = $derived(shownFolders.filter((f) => ticked.has(f)));
+  let allTicked = $derived(shownFolders.length > 0 && tickedShown.length === shownFolders.length);
+  function tickAll(on: boolean) {
+    for (const f of shownFolders) {
+      if (on) ticked.add(f);
+      else ticked.delete(f);
+    }
+  }
+  function tick1(folder: string, on: boolean) {
+    if (on) ticked.add(folder);
+    else ticked.delete(folder);
+  }
+
+  // The right-click menu: the row, and where the pointer was.
+  let context = $state<{ folder: string; x: number; y: number } | null>(null);
+  async function closeContext(refocus: boolean) {
+    const folder = context?.folder;
+    context = null;
+    if (!refocus) return;
+    await tick();
+    document.querySelector<HTMLElement>(`tr[data-folder="${CSS.escape(folder ?? '')}"]`)?.focus();
+  }
+  // The open Collection, when hand-picked: the papers can be taken out of it.
+  let openPicked = $derived('collection' in entry && collections?.collections.find((c) => c.id === entry.collection)?.kind === 'picked' ? entry.collection : null);
+
   let byFolder = $derived<Partial<Record<string, PaperRow>>>(Object.fromEntries(papers.map((p) => [p.folder, p])));
 
   // A new query or another entry clears the full-text hits of the old one.
@@ -259,7 +296,7 @@
 
 {#if open}
   {#key open.folder}
-    <Paper folder={open.folder} page={open.page} si={open.si} tab={open.tab} {views} onclose={() => (open = null)} onsaved={loadPapers} {onfilter} onopen={(f: string) => (open = { folder: f, page: 1, si: false })} />
+    <Paper folder={open.folder} page={open.page} si={open.si} tab={open.tab} {views} {collections} {onchange} onclose={() => (open = null)} onsaved={loadPapers} {onfilter} onopen={(f: string) => (open = { folder: f, page: 1, si: false })} />
   {/key}
 {:else if loading}
   <p>Loading...</p>
@@ -297,6 +334,8 @@
       {#if year && !years.some((y) => String(y) === year)}<option value={year}>{year}</option>{/if}
     </select>
     <small>{shown.length} of {inEntry.length} papers{isFixed(entry, 'all') ? '' : ` in “${entryName(entry, collections)}”`}</small>
+    <CollectionMenu label="Add to collection" list={collections} folders={tickedShown} disabled={tickedShown.length === 0} {onchange} />
+    {#if tickedShown.length}<small>{tickedShown.length} ticked</small>{/if}
   </div>
 
   {#if errors.length}
@@ -347,6 +386,14 @@
     <table>
       <thead>
         <tr>
+          <th class="w-8">
+            <input
+              type="checkbox"
+              aria-label="Tick all the shown papers"
+              checked={allTicked}
+              indeterminate={tickedShown.length > 0 && !allTicked}
+              onchange={(e) => { tickAll(e.currentTarget.checked); }} />
+          </th>
           {#each sortCols as [col, label], i (i)}
             <th aria-sort={sortBy === col ? (sortDir > 0 ? 'ascending' : 'descending') : 'none'}>
               <button
@@ -363,7 +410,21 @@
       </thead>
       <tbody>
         {#each sorted as p (p.folder)}
-          <tr class="cursor-pointer" onclick={() => (open = { folder: p.folder, page: 1, si: false })}>
+          <tr
+            class="cursor-pointer"
+            data-folder={p.folder}
+            tabindex="0"
+            draggable="true"
+            onclick={() => (open = { folder: p.folder, page: 1, si: false })}
+            onkeydown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) open = { folder: p.folder, page: 1, si: false }; }}
+            oncontextmenu={(e) => { e.preventDefault(); context = { folder: p.folder, x: e.clientX, y: e.clientY }; }}
+            ondragstart={(e) => {
+              e.dataTransfer?.setData(PAPERS_TYPE, JSON.stringify(actedOn(shownFolders, ticked, p.folder)));
+              if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copy';
+            }}>
+            <td onclick={(e) => { e.stopPropagation(); }}>
+              <input type="checkbox" aria-label="Tick {p.key}" checked={ticked.has(p.folder)} onchange={(e) => { tick1(p.folder, e.currentTarget.checked); }} />
+            </td>
             <td class="font-medium whitespace-nowrap text-indigo-700 dark:text-indigo-300">{p.key}</td>
             <td>{p.year ?? ''}</td>
             <td class="whitespace-nowrap tabular-nums">{p.added ?? ''}</td>
@@ -378,9 +439,12 @@
                   }}>{t}</button>{/each}</div></td>
           </tr>
         {:else}
-          <tr><td colspan="6">{inEntry.length ? 'No paper matches the filters.' : 'No paper here.'}</td></tr>
+          <tr><td colspan="7">{inEntry.length ? 'No paper matches the filters.' : 'No paper here.'}</td></tr>
         {/each}
       </tbody>
     </table>
   </div>
+  {#if context}
+    <CollectionMenu list={collections} folders={actedOn(shownFolders, ticked, context.folder)} at={context} removeFrom={openPicked} {onchange} onclose={(refocus: boolean) => { void closeContext(refocus); }} />
+  {/if}
 {/if}

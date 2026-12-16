@@ -220,6 +220,18 @@ open Collection goes the Library shows all papers. A row can also be dragged: dr
 goes before it, on the bottom quarter after it, between them inside it as its last. The server refuses a move into itself, into
 a Collection inside it or into a Smart collection, and the side bar shows its reason. A drop that changes nothing asks nothing.
 
+Papers are put in a hand-picked Collection from the Library (`web/src/collections/CollectionMenu.svelte`), four ways. A box
+at each row, and one in the header for all the shown rows, tick them; **Add to collection** then lists the hand-picked
+Collections (a Smart collection is not listed). A ticked row that a filter hides is not added, and the ticks are cleared when
+another entry opens. A row dragged onto a hand-picked Collection of the side bar adds it, or all the ticked rows when it is one
+of them; a Smart collection or a fixed entry does not take the drop. A right-click (or Shift+F10 on a focused row) opens
+the same list, for the ticked rows when the row is one of them, and in an open hand-picked Collection also **Remove from this
+collection**. In the paper view, **Collections** shows which hand-picked Collections hold the paper (checked) and a click
+adds or removes it there. Each way uses `POST /api/collections/<id>/papers/add` or `.../remove` (below): a paper is added once
+and stays in its other Collections, and a paper that the open Collection shows only through one inside it is not removed: the
+menu shows the server's reason, which names the Collection that holds it. The menus open on their first item, move with the
+arrow keys, Home and End, and Escape closes them.
+
 The Collections are loaded again each time the Library loads its papers, and every 10 s with the counts of the nav
 bar; when they list other papers than the Library shows (a synced file), it loads its papers again. If the file cannot be
 read, the side bar shows the reason beside the last Collections it read, and All papers goes on working. An open

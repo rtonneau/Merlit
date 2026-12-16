@@ -1,9 +1,9 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import type { CollectionList } from '../generated/api.js';
+  import type { CollectionList, CollectionView } from '../generated/api.js';
   import { errorText } from '../shared/errors.js';
   import {
-    FIXED, deleteQuestion, dropMove, editCollection, isCollection, isFixed, moveInto, moveStep, moveTargets,
+    FIXED, PAPERS_TYPE, changePapers, deleteQuestion, dropMove, editCollection, isCollection, isFixed, moveInto, moveStep, moveTargets,
     rememberSideBar, sideBarShown, treeOf, type Entry, type Move, type Zone,
   } from './collections.js';
 
@@ -42,6 +42,7 @@
   let menuFor = $state<string | null>(null);
   let dragging = $state<string | null>(null);
   let over = $state<{ id: string; zone: Zone } | null>(null);
+  let overPapers = $state<string | null>(null); // the Collection that rows of the Library are dragged over
   let editFailure = $state('');
 
   async function edit(task: () => Promise<void>) {
@@ -85,6 +86,23 @@
   function remove(id: string) {
     closeMenu();
     if (list && confirm(deleteQuestion(list.collections, id))) void edit(() => editCollection('DELETE', `/api/collections/${encodeURIComponent(id)}`));
+  }
+
+  // Rows dragged from the Library: only a hand-picked Collection takes them, so a Smart collection
+  // does not accept the drop (no preventDefault) and the fixed entries have no handler.
+  const carriesPapers = (event: DragEvent) => !!event.dataTransfer?.types.includes(PAPERS_TYPE);
+
+  function dropPapers(event: DragEvent, c: CollectionView) {
+    overPapers = null;
+    if (c.kind !== 'picked') return;
+    event.preventDefault();
+    let folders: unknown;
+    try {
+      folders = JSON.parse(event.dataTransfer?.getData(PAPERS_TYPE) ?? '');
+    } catch {
+      return;
+    }
+    if (Array.isArray(folders) && folders.length) void edit(() => changePapers('add', c.id, folders as string[]));
   }
 
   function zoneAt(event: DragEvent): Zone {
@@ -172,7 +190,7 @@
           {#each tree as { collection: c, depth } (c.id)}
             {@const marks = over?.id === c.id && dragging !== null ? over.zone : null}
             <li
-              class="group relative rounded-lg border-y-2 border-transparent {marks === 'before' ? 'border-t-sky-500' : ''} {marks === 'after' ? 'border-b-sky-500' : ''} {marks === 'into' ? 'bg-sky-100 dark:bg-sky-900/40' : ''}"
+              class="group relative rounded-lg border-y-2 border-transparent {marks === 'before' ? 'border-t-sky-500' : ''} {marks === 'after' ? 'border-b-sky-500' : ''} {marks === 'into' || overPapers === c.id ? 'bg-sky-100 dark:bg-sky-900/40' : ''}"
               aria-level={depth + 1}
               style:padding-left="{depth}rem"
               draggable={editing === null}
@@ -182,9 +200,12 @@
                 e.dataTransfer?.setData('application/x-merlit-collection', c.id);
                 if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
               }}
-              ondragover={(e) => { dragOver(e, c.id); }}
-              ondragleave={() => { if (over?.id === c.id) over = null; }}
-              ondrop={(e) => { drop(e, c.id); }}
+              ondragover={(e) => {
+                if (!carriesPapers(e)) dragOver(e, c.id);
+                else if (c.kind === 'picked') { e.preventDefault(); overPapers = c.id; }
+              }}
+              ondragleave={() => { if (over?.id === c.id) over = null; if (overPapers === c.id) overPapers = null; }}
+              ondrop={(e) => { if (carriesPapers(e)) dropPapers(e, c); else drop(e, c.id); }}
               ondragend={() => { dragging = over = null; }}
               onfocusout={(e) => { if (menuFor === c.id && !e.currentTarget.contains(e.relatedTarget as Node | null)) menuFor = null; }}>
               {#if editing && !editing.new && editing.id === c.id}

@@ -109,6 +109,29 @@ export async function editCollection(method: 'POST' | 'PUT' | 'DELETE', url: str
   throw new Error(d?.error ?? 'HTTP ' + String(r.status));
 }
 
+/** What a drag of rows carries, from the Library to a Collection of the side bar: a JSON list of paper folders. */
+export const PAPERS_TYPE = 'application/x-merlit-papers';
+
+/** The hand-picked Collections in tree order: the only ones that take papers. */
+export function pickedTree(collections: CollectionView[]): { collection: CollectionView; depth: number }[] {
+  return treeOf(collections).filter(({ collection }) => collection.kind === 'picked');
+}
+
+/** The papers an action on `row` is about: the ticked rows when `row` is one of them (in the order shown), else `row` alone. */
+export function actedOn(shown: string[], ticked: ReadonlySet<string>, row: string): string[] {
+  return ticked.has(row) ? shown.filter((f) => ticked.has(f)) : [row];
+}
+
+/** Does the hand-picked Collection hold every one of these papers itself (not through one inside it)? */
+export function holdsAll(collection: CollectionView, folders: string[]): boolean {
+  return folders.length > 0 && folders.every((f) => collection.own.includes(f));
+}
+
+/** Add papers to, or remove them from, a hand-picked Collection; the server leaves the others alone and adds none twice. */
+export function changePapers(what: 'add' | 'remove', id: string, folders: string[], send?: typeof fetch): Promise<void> {
+  return editCollection('POST', `/api/collections/${encodeURIComponent(id)}/papers/${what}`, { papers: folders }, send);
+}
+
 export function entryName(entry: Entry, list: CollectionList | null): string {
   if ('entry' in entry) return FIXED.find((f) => f.entry === entry.entry)?.name ?? '';
   return list?.collections.find((c) => c.id === entry.collection)?.name ?? '';
