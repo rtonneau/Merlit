@@ -228,6 +228,30 @@
         "ticket": "06-word-service",
         "commit": "86083b6"
       }
+    },
+    {
+      "at": "2026-12-16T16:23:46.150Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/07-word-setup.md",
+        "03-implement/07-word-setup/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "07-word-setup"
+      }
+    },
+    {
+      "at": "2026-12-16T17:05:55.554Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/07-word-setup/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "07-word-setup",
+        "commit": "5f8c9bc"
+      }
     }
   ],
   "start_commit": "3fb5c5e83c2522756b8d09450bcf1c45bbf329c7",
