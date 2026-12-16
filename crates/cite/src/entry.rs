@@ -50,7 +50,7 @@ impl Work {
     }
 
     /// The field as plain text; None when it is missing or empty.
-    fn text(&self, name: &str) -> Option<String> {
+    pub fn text(&self, name: &str) -> Option<String> {
         let raw = self.fields.get(name)?;
         let link = matches!(name, "doi" | "url");
         let text = clean(&untex(raw, link));

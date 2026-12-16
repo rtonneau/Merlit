@@ -32,6 +32,7 @@ merlit-core = { path = "../core" }
 merlit-cli = { path = "../cli" }
 merlit-dashboard = { path = "../../dashboard" }
 merlit-app = { path = "../app" }
+merlit-word = { path = "../word" }
 clap = { version = "4", features = ["derive"] }
 rpassword = "7"
 axoupdater = { version = "0.10", default-features = false, features = ["github_releases", "blocking"] }
@@ -48,4 +49,7 @@ regex = "1"
 sha2 = "0.11"
 rusqlite = { version = "0.40", default-features = false, features = ["bundled", "serialize"] }
 hayro = "0.9.0"
+# `word`: the certificate the Word service is tested with, and a client that trusts only that one.
+rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 digiplot-core = { git = "https://github.com/rtonneau/digiplot", tag = "v1.0.0" }

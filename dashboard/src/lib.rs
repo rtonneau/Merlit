@@ -1287,14 +1287,19 @@ async fn get_pdf(
     res
 }
 
+/// An embedded file of the front end (`web/dist`) with its content type; None when there is none at this path.
+/// The Word service (crates/word) serves the page of the Word pane from here.
+pub fn web_file(path: &str) -> Option<Response> {
+    let file = Assets::get(path)?;
+    let mime = mime_guess::from_path(path).first_or_octet_stream();
+    Some(([(header::CONTENT_TYPE, mime.to_string())], file.data).into_response())
+}
+
 async fn static_handler(uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
     let path = if path.is_empty() { "index.html" } else { path };
-    match Assets::get(path) {
-        Some(file) => {
-            let mime = mime_guess::from_path(path).first_or_octet_stream();
-            ([(header::CONTENT_TYPE, mime.to_string())], file.data).into_response()
-        }
+    match web_file(path) {
+        Some(file) => file,
         None if path.starts_with("api/") || path.contains('.') => {
             StatusCode::NOT_FOUND.into_response()
         }

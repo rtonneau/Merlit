@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["dashboard", "crates/core", "crates/cite", "crates/cli", "crates/semantic", "crates/app", "crates/merlit"]
+members = ["dashboard", "crates/core", "crates/cite", "crates/cli", "crates/semantic", "crates/word", "crates/app", "crates/merlit"]
 
 # Shared by every member (`version.workspace = true` and so on): one version for the release.
 [workspace.package]

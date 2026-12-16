@@ -210,6 +210,17 @@ enum Command {
     Dashboard(merlit_dashboard::Args),
     /// Show the Dashboard in a window of its own (Windows and macOS), over the Data root (--data, MERLIT_DATA or the User config); ends when the window closes
     App(merlit_dashboard::Args),
+    /// The Word pane (Windows): citations and the bibliography of Word documents from this library
+    Word {
+        #[command(subcommand)]
+        action: WordCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum WordCommand {
+    /// Serve the Word pane on this computer until the process ends; ends at once when it is served already
+    Serve(merlit_word::Args),
 }
 
 #[derive(Subcommand)]
@@ -1151,11 +1162,26 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         | Command::Doctor
         | Command::SelfUpdate { .. }
         | Command::Dashboard(_)
-        | Command::App(_) => {
+        | Command::App(_)
+        | Command::Word { .. } => {
             unreachable!("handled in main")
         }
     }
     Ok(())
+}
+
+fn run_word(data: Option<PathBuf>, action: &WordCommand) -> Result<(), String> {
+    if !cfg!(windows) {
+        return Err("the Word pane is for Word on Windows only".into());
+    }
+    match action {
+        WordCommand::Serve(args) => {
+            // Windows without `consoleAllocationPolicy` (before 11 24H2) opens a console for the start at sign-in: close it.
+            #[cfg(windows)]
+            setup::leave_own_console();
+            merlit_word::run(data, args)
+        }
+    }
 }
 
 fn main() -> ExitCode {
@@ -1224,6 +1250,7 @@ fn main() -> ExitCode {
             Some(Ok(0))
         }
         Command::App(a) => Some(merlit_app::run(cli.data.clone(), a).map(|()| 0).map_err(|e| Failure { message: e.message, code: e.code as u8 })),
+        Command::Word { action } => Some(run_word(cli.data.clone(), action).map(|()| 0).map_err(Failure::from)),
         Command::Crossref { action } => Some(run_crossref(&cli, action)),
         Command::Openalex { action: OpenalexCommand::Test { json } } => {
             let root = net::api_root(openalex::API_ENV, openalex::API_ROOT);

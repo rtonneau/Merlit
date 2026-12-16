@@ -38,6 +38,7 @@ pub mod settings;
 pub mod source;
 pub mod spawn;
 pub mod tasks;
+pub mod word;
 
 /// The version `merlit --version` prints after `merlit `: the package version and the
 /// build id of the sources (`build.rs`). The Dashboard links this library and runs the installed

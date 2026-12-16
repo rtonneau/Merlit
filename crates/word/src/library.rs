@@ -1,0 +1,419 @@
+//! The works the pane can cite, read from the Data root at each request, and the formatting of a document.
+//!
+//! shortcut: every card is read again for each request, as the Dashboard's Library does; keep the cards of
+//! unchanged files when a base of some thousand papers makes the search slow.
+
+use std::cmp::Reverse;
+use std::path::Path;
+
+use merlit_cite::{Citation, CitedWork, Run, Style, Work};
+use merlit_cli::references as disk;
+use merlit_core::authors::fold;
+use merlit_core::references::{self, Known, Reference};
+use merlit_core::{bib, dedup};
+use serde::{Deserialize, Serialize};
+
+/// Where the details of a work come from.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Source {
+    Paper,
+    Listed,
+    /// The copy the document carries: this base does not have the work.
+    Document,
+}
+
+struct Entry {
+    work: Work,
+    known: Known,
+    source: Source,
+    /// The paper with the DOI of this Listed reference, which takes over.
+    paper: Option<usize>,
+}
+
+struct Library {
+    /// The papers, then the Listed references.
+    entries: Vec<Entry>,
+    /// What could not be read, for the user.
+    problems: Vec<String>,
+}
+
+impl Library {
+    fn read(root: &Path) -> Library {
+        let (cards, mut problems) = disk::cards_and_problems(root);
+        let bib = std::fs::read(root.join("library.bib")).map(|b| bib::parse(&String::from_utf8_lossy(&b))).unwrap_or_default();
+        let mut entries = Vec::new();
+        for (card, known) in cards.iter().zip(references::known_papers(&cards)) {
+            match Work::from_card(card, bib.get(&card.key())) {
+                Ok(work) => entries.push(Entry { work, known, source: Source::Paper, paper: None }),
+                Err(why) => problems.push(why),
+            }
+        }
+        match disk::read(root) {
+            Ok(doc) => {
+                let papers = entries.len();
+                for r in doc.refs.list() {
+                    let known = references::known_of(r);
+                    let paper = entries[..papers].iter().position(|p| known.doi.is_some() && p.known.doi == known.doi);
+                    entries.push(Entry { work: Work::from(r), known, source: Source::Listed, paper });
+                }
+            }
+            Err(why) => problems.push(format!("{} cannot be used ({}); fix the file by hand", references::FILE, why.join("; "))),
+        }
+        Library { entries, problems }
+    }
+
+    /// The work of the base that a citation names; `copy`: the details the document carries. The DOI decides
+    /// first. A key alone does not when there is a copy: a document from another base can use it for another work.
+    fn find(&self, key: &str, copy: Option<&Known>) -> Option<usize> {
+        let doi = copy.and_then(|c| c.doi.as_ref());
+        let found = doi.and_then(|d| self.entries.iter().position(|e| e.known.doi.as_ref() == Some(d)));
+        let found = found.or_else(|| self.entries.iter().position(|e| e.work.key == key).filter(|i| copy.is_none_or(|c| same_work(&self.entries[*i].known, c))));
+        found.map(|i| self.entries[i].paper.unwrap_or(i))
+    }
+}
+
+/// Are two works of one key the same one? Details get corrected, so a title may differ a little; another DOI
+/// with another title is another work.
+fn same_work(a: &Known, b: &Known) -> bool {
+    if a.doi.is_some() && b.doi.is_some() {
+        return a.doi == b.doi || (a.title == b.title && !a.title.is_empty());
+    }
+    let start = |t: &str| t.chars().take(300).collect::<Vec<_>>();
+    a.title.is_empty() || b.title.is_empty() || dedup::ratio(&start(&a.title), &start(&b.title)) >= 0.6
+}
+
+// ---- Search ----
+
+#[derive(Debug, Serialize)]
+pub struct Hits {
+    pub hits: Vec<Hit>,
+    /// The works found, also those beyond the limit.
+    pub total: usize,
+    pub problems: Vec<String>,
+}
+
+/// A work to cite: its key is all that [`format`] needs.
+#[derive(Debug, Serialize)]
+pub struct Hit {
+    pub key: String,
+    pub source: Source,
+    /// Its BibTeX type.
+    pub kind: String,
+    /// As BibTeX joins them, with ` and `.
+    pub authors: Option<String>,
+    pub title: Option<String>,
+    pub year: Option<String>,
+    pub container: Option<String>,
+}
+
+/// The papers and Listed references that have every word of `q` in their key, authors, title or year, without
+/// regard to case and accents: the one with this key first, then the newest first. A Listed reference with the
+/// DOI of a paper is left out. No word, no hit.
+pub fn search(root: &Path, q: &str, limit: usize) -> Hits {
+    let words: Vec<String> = q.split_whitespace().map(fold).filter(|w| !w.is_empty()).collect();
+    if words.is_empty() {
+        return Hits { hits: Vec::new(), total: 0, problems: Vec::new() };
+    }
+    let library = Library::read(root);
+    let mut hits: Vec<Hit> = Vec::new();
+    for e in library.entries.into_iter().filter(|e| e.paper.is_none()) {
+        let text = |names: &[&str]| names.iter().find_map(|n| e.work.text(n));
+        let hit = Hit {
+            authors: text(&["author"]),
+            title: text(&["title"]),
+            year: text(&["year", "date"]),
+            container: text(&["journal", "journaltitle", "booktitle", "publisher", "school", "institution"]),
+            source: e.source,
+            kind: e.work.kind.clone(),
+            key: e.work.key.clone(),
+        };
+        let fields = [Some(&hit.key), hit.authors.as_ref(), hit.title.as_ref(), hit.year.as_ref()];
+        // word by word, so that no match runs over the end of one
+        let have: Vec<String> = fields.into_iter().flatten().flat_map(|f| f.split_whitespace()).map(fold).collect();
+        if words.iter().all(|w| have.iter().any(|h| h.contains(w))) {
+            hits.push(hit);
+        }
+    }
+    let asked = words.concat();
+    hits.sort_by_cached_key(|h| (fold(&h.key) != asked, Reverse(h.year.clone()), h.key.clone()));
+    let total = hits.len();
+    hits.truncate(limit);
+    Hits { hits, total, problems: library.problems }
+}
+
+// ---- Formatting ----
+
+/// A whole document, as the pane sends it.
+#[derive(Debug, Deserialize)]
+pub struct Document {
+    /// The id of the style.
+    pub style: String,
+    /// All citations, in document order.
+    pub citations: Vec<DocumentCitation>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DocumentCitation {
+    pub items: Vec<DocumentWork>,
+}
+
+/// A work inside a citation: what [`CitedWork`] has, and the copy of its details that the document carries. A
+/// work chosen in the pane has no copy yet.
+#[derive(Debug, Deserialize)]
+pub struct DocumentWork {
+    #[serde(flatten)]
+    pub cited: CitedWork,
+    #[serde(default)]
+    pub work: Option<WorkCopy>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct WorkCopy {
+    pub kind: String,
+    pub fields: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct FormattedDocument {
+    /// One per citation of the request, in the same order.
+    pub citations: Vec<FormattedCitation>,
+    pub bibliography: Vec<merlit_cite::BibliographyEntry>,
+    pub hanging_indent: bool,
+    /// The details used for each work cited, once: what the document has to carry now.
+    pub works: Vec<UsedWork>,
+    /// What of the base could not be read, for the user.
+    pub problems: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct FormattedCitation {
+    pub runs: Vec<Run>,
+    /// One per work of the citation, in the order of the request: its key in `works`. It differs from the one
+    /// asked when the base has the work under another key, or another work under that key.
+    pub keys: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct UsedWork {
+    #[serde(flatten)]
+    pub work: Work,
+    pub source: Source,
+}
+
+struct Used {
+    work: Work,
+    known: Known,
+    /// Its place in the library; None: from the document.
+    base: Option<usize>,
+}
+
+/// Format a whole document. The details of a work are those of the base when it has the work (a paper before the
+/// Listed reference with its DOI), else those the document carries. Err, with nothing formatted: a work with
+/// neither, or what [`merlit_cite::format`] refuses.
+pub fn format(root: &Path, style: &Style, citations: &[DocumentCitation]) -> Result<FormattedDocument, String> {
+    let library = Library::read(root);
+    let mut used: Vec<Used> = Vec::new();
+    let mut cited: Vec<Citation> = Vec::new();
+    for (n, citation) in citations.iter().enumerate() {
+        let mut items = Vec::new();
+        for item in &citation.items {
+            let key = item.cited.key.as_str();
+            let copy = item.work.as_ref().map(|c| reference_of(key, c));
+            let known = copy.as_ref().map(references::known_of);
+            let base = library.find(key, known.as_ref());
+            let i = match (base, known) {
+                (Some(b), _) => used.iter().position(|u| u.base == Some(b)).unwrap_or_else(|| {
+                    let e = &library.entries[b];
+                    used.push(Used { work: e.work.clone(), known: e.known.clone(), base });
+                    used.len() - 1
+                }),
+                (None, Some(known)) => used.iter().position(|u| u.base.is_none() && same_copy(u, key, &known)).unwrap_or_else(|| {
+                    let mut copy = copy.expect("known is made from it");
+                    let taken = |k: &str| library.entries.iter().any(|e| e.work.key == k) || used.iter().any(|u| u.work.key == k);
+                    if key.is_empty() || taken(key) {
+                        copy.key = copy.free_key(taken);
+                    }
+                    used.push(Used { work: Work::from(&copy), known, base });
+                    used.len() - 1
+                }),
+                (None, None) => return Err(format!("citation {} cites '{key}', which is not in this library, and the document has no details of it", n + 1)),
+            };
+            items.push(CitedWork { key: used[i].work.key.clone(), ..item.cited.clone() });
+        }
+        cited.push(Citation { items });
+    }
+    let works: Vec<Work> = used.iter().map(|u| u.work.clone()).collect();
+    let text = merlit_cite::format(style, &works, &cited)?;
+    let keys = cited.into_iter().map(|c| c.items.into_iter().map(|i| i.key).collect());
+    Ok(FormattedDocument {
+        citations: text.citations.into_iter().zip(keys).map(|(runs, keys)| FormattedCitation { runs, keys }).collect(),
+        bibliography: text.bibliography,
+        hanging_indent: text.hanging_indent,
+        works: used.into_iter().map(|u| UsedWork { work: u.work, source: u.base.map_or(Source::Document, |b| library.entries[b].source) }).collect(),
+        problems: library.problems,
+    })
+}
+
+fn reference_of(key: &str, copy: &WorkCopy) -> Reference {
+    let fields: Vec<(&str, &str)> = copy.fields.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+    Reference::new(key, &copy.kind, &fields)
+}
+
+/// Is this copy (`key`, `known`) of a work that another citation of the document already brought?
+fn same_copy(used: &Used, key: &str, known: &Known) -> bool {
+    if known.doi.is_some() && known.doi == used.known.doi {
+        return true;
+    }
+    let same_title = known.title == used.known.title && known.year == used.known.year;
+    (key == used.known.key || key == used.work.key || (same_title && !known.title.is_empty())) && same_work(&used.known, known)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, Value};
+    use std::path::PathBuf;
+
+    /// A base with two papers and three Listed references, removed when the test ends.
+    struct Base(PathBuf);
+
+    impl Drop for Base {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    const LISTED: &str = "@book{Muller_2001,\n  author = {M{\\\"u}ller, Ann},\n  title = {Chemistry of {H2O}},\n  publisher = {Press},\n  year = {2001},\n}\n\n\
+        @article{Doe_2020x,\n  author = {Doe, J.},\n  title = {Old details of water},\n  journal = {J},\n  year = {2020},\n  doi = {https://doi.org/10.1/WATER},\n}\n\n\
+        @misc{Roe_2005,\n  author = {Roe, R.},\n  title = {Pulse radiolysis handbook},\n  url = {http://x.example},\n  year = {2005},\n}\n";
+
+    impl Base {
+        fn new(name: &str) -> Base {
+            let base = Base(std::env::temp_dir().join(format!("merlit-word-base-{name}-{}", std::process::id())));
+            let _ = std::fs::remove_dir_all(&base.0);
+            base.card("Doe_2020", "[Doe J.]", "Radiolysis of water", "2020", "10.1/water");
+            base.card("Smith_2021", "[Smith A., Doe J.]", "Electron beams", "2021", "10.1/beams");
+            base.file("references.bib", LISTED);
+            base
+        }
+
+        fn file(&self, path: &str, text: &str) {
+            let path = self.0.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+
+        fn card(&self, key: &str, authors: &str, title: &str, year: &str, doi: &str) {
+            let text = format!("---\nkey: {key}\ntitle: \"{title}\"\nauthors: {authors}\nyear: {year}\njournal: \"Water J.\"\ndoi: {doi}\ntype: article\n---\n");
+            self.file(&format!("papers/{key}/card.md"), &text);
+        }
+
+        fn keys(&self, q: &str) -> Vec<String> {
+            search(&self.0, q, 50).hits.into_iter().map(|h| h.key).collect()
+        }
+
+        /// The document formatted in APA: the text of each citation, and the answer.
+        fn apa(&self, citations: Value) -> (Vec<String>, Value) {
+            let citations: Vec<DocumentCitation> = serde_json::from_value(citations).unwrap();
+            let style = merlit_cite::styles::load(&merlit_cli::source::DiskSource::new(&self.0), "apa").unwrap();
+            let done = format(&self.0, &style, &citations).unwrap();
+            let text = |runs: &[Run]| runs.iter().map(|r| r.text.as_str()).collect::<String>();
+            (done.citations.iter().map(|c| text(&c.runs)).collect(), serde_json::to_value(&done).unwrap())
+        }
+    }
+
+    fn cite(key: &str, copy: Option<(&str, &str, &str, &str)>) -> Value {
+        let work = copy.map(|(author, title, year, doi)| json!({ "kind": "article", "fields": { "author": author, "title": title, "year": year, "journal": "J", "doi": doi } }));
+        json!({ "items": [{ "key": key, "work": work }] })
+    }
+
+    #[test]
+    fn search_finds_by_author_title_year_and_key_and_a_paper_hides_its_listed_reference() {
+        let base = Base::new("search");
+        assert_eq!(base.keys("muller"), ["Muller_2001"], "author, without the accent");
+        assert_eq!(base.keys("MÜLLER h2o"), ["Muller_2001"]);
+        assert_eq!(base.keys("2005"), ["Roe_2005"]);
+        assert_eq!(base.keys("smith_2021"), ["Smith_2021"]);
+        assert_eq!(base.keys("doe"), ["Smith_2021", "Doe_2020"], "newest first, the Listed reference of the paper hidden");
+        assert_eq!(base.keys("old details"), [""; 0]);
+        assert_eq!(base.keys("radiolysis"), ["Doe_2020", "Roe_2005"]);
+        assert_eq!(base.keys("doe handbook"), [""; 0], "every word");
+        assert_eq!(base.keys(" - "), [""; 0]);
+        let one = search(&base.0, "radiolysis", 1);
+        assert_eq!((one.hits.len(), one.total), (1, 2));
+        let muller = &search(&base.0, "muller", 9).hits[0];
+        assert_eq!((muller.title.as_deref(), muller.authors.as_deref(), muller.source), (Some("Chemistry of H2O"), Some("Müller, Ann"), Source::Listed));
+    }
+
+    #[test]
+    fn a_card_that_is_not_text_is_told_and_the_other_papers_are_found() {
+        let base = Base::new("badcard");
+        std::fs::create_dir_all(base.0.join("papers/Bad_2000")).unwrap();
+        std::fs::write(base.0.join("papers/Bad_2000/card.md"), [0x2d, 0xff, 0xfe, 0x80]).unwrap();
+        let found = search(&base.0, "radiolysis", 9);
+        assert_eq!(found.hits.iter().map(|h| h.key.as_str()).collect::<Vec<_>>(), ["Doe_2020", "Roe_2005"]);
+        assert!(found.problems.len() == 1 && found.problems[0].contains("Bad_2000"), "{:?}", found.problems);
+        assert_eq!(disk::cards(&base.0).len(), 2);
+    }
+
+    #[test]
+    fn a_change_of_the_files_shows_in_the_next_request() {
+        let base = Base::new("changes");
+        base.card("New_2022", "[New N.]", "Fresh paper", "2022", "10.1/new");
+        assert_eq!(base.keys("fresh"), ["New_2022"]);
+        base.file("references.bib", "@book{X_2000,\n  title = {Fresh book},\n  year = {2000},\n}\n");
+        assert_eq!(base.keys("fresh"), ["New_2022", "X_2000"]);
+        // a file that cannot be read is told, and the papers are still found
+        base.file("references.bib", "@book{X_2000");
+        let found = search(&base.0, "fresh", 9);
+        assert!(found.hits.len() == 1 && found.problems[0].contains("references.bib cannot be used"), "{found:?}");
+    }
+
+    #[test]
+    fn the_base_has_the_last_word_on_a_work_it_knows() {
+        let base = Base::new("details");
+        let old = Some(("Doe, J.", "Radiolisis of water", "2019", "10.1/WATER"));
+        // the paper: by its key, by the DOI of the copy, and for its Listed reference
+        let (texts, answer) = base.apa(json!([cite("Doe_2020", None), cite("Other_1", old), cite("Doe_2020x", None), cite("Roe_2005", None)]));
+        assert_eq!(texts, ["(Doe, 2020)", "(Doe, 2020)", "(Doe, 2020)", "(Roe, 2005)"]);
+        assert_eq!(answer["citations"][1]["keys"], json!(["Doe_2020"]));
+        let works = answer["works"].as_array().unwrap();
+        assert_eq!(works.iter().map(|w| (w["key"].as_str().unwrap(), w["source"].as_str().unwrap())).collect::<Vec<_>>(), [("Doe_2020", "paper"), ("Roe_2005", "listed")]);
+        assert_eq!(works[0]["fields"]["title"], "Radiolysis of water");
+        assert_eq!(answer["bibliography"].as_array().unwrap().len(), 2);
+        // a Listed reference without DOI whose title was corrected
+        let (_, answer) = base.apa(json!([cite("Roe_2005", Some(("Roe, R.", "Pulse radiolysis handbok", "2005", "")))]));
+        assert_eq!(answer["works"][0]["source"], "listed");
+    }
+
+    #[test]
+    fn a_work_this_base_does_not_have_is_formatted_from_the_copy() {
+        let base = Base::new("copies");
+        let far = Some(("Far, F.", "Work from elsewhere", "1999", "10.9/far"));
+        // the key of a paper, for another work: it gets a key of its own and the paper keeps its one
+        let twin = Some(("Doe, Z.", "Something else entirely", "2020", "10.9/twin"));
+        let (texts, answer) = base.apa(json!([cite("Far_1999", far), cite("Doe_2020", twin), cite("Doe_2020", None), cite("Doe_2020", twin), cite("Far", far)]));
+        assert!(texts[0] == "(Far, 1999)" && texts[0] == texts[4] && texts[1] == texts[3] && texts[1] != texts[2], "{texts:?}");
+        let keys: Vec<&Value> = answer["citations"].as_array().unwrap().iter().map(|c| &c["keys"][0]).collect();
+        assert_eq!(keys, ["Far_1999", "Doe_2020a", "Doe_2020", "Doe_2020a", "Far_1999"]);
+        assert_eq!(answer["works"].as_array().unwrap().iter().filter(|w| w["source"] == "document").count(), 2);
+
+        // the answer given back, as the pane keeps it, changes nothing more; also in a base without any work
+        let works = answer["works"].as_array().unwrap();
+        let kept: Vec<Value> = keys.iter().map(|k| json!({ "items": [{ "key": k, "work": works.iter().find(|w| w["key"] == **k) }] })).collect();
+        assert_eq!(base.apa(json!(kept)).1, answer);
+        let empty = Base(std::env::temp_dir().join(format!("merlit-word-base-empty-{}", std::process::id())));
+        std::fs::create_dir_all(&empty.0).unwrap();
+        assert_eq!(empty.apa(json!(kept)).0, texts);
+    }
+
+    #[test]
+    fn a_work_without_details_fails_the_whole_document() {
+        let base = Base::new("unknown");
+        let citations: Vec<DocumentCitation> = serde_json::from_value(json!([cite("Doe_2020", None), cite("Nobody_1900", None)])).unwrap();
+        let style = merlit_cite::styles::load(&merlit_cli::source::DiskSource::new(&base.0), "apa").unwrap();
+        let why = format(&base.0, &style, &citations).unwrap_err();
+        assert!(why.contains("citation 2") && why.contains("Nobody_1900"), "{why}");
+    }
+}

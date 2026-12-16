@@ -55,11 +55,19 @@ pub fn read(root: &Path) -> Result<Doc, Vec<String>> {
     doc_of(&bytes(root).map_err(|e| vec![format!("cannot read {FILE} ({e})")])?)
 }
 
-/// The cards of the base that read, for the match of a new reference with the papers.
+/// The cards of the base that read, for the match of a new reference with the papers. A card that cannot be read
+/// is left out, not the others.
 pub fn cards(root: &Path) -> Vec<Card> {
+    cards_and_problems(root).0
+}
+
+/// [`cards`], and a line for each card that cannot be read.
+pub fn cards_and_problems(root: &Path) -> (Vec<Card>, Vec<String>) {
     let src = DiskSource::new(root);
-    let folders: Vec<String> = papers::scan(&src).papers.into_iter().map(|p| p.folder).collect();
-    index::load_cards(&src, &folders).unwrap_or_default()
+    let scanned = papers::scan(&src);
+    let problems = scanned.errors.iter().map(|e| format!("papers/{}/card.md cannot be read ({}): the paper is left out", e.folder, e.error)).collect();
+    let folders: Vec<String> = scanned.papers.into_iter().map(|p| p.folder).collect();
+    (index::load_cards(&src, &folders).unwrap_or_default(), problems)
 }
 
 /// Why a change was not made.
