@@ -289,6 +289,30 @@
         "ticket": "09-smart-collections",
         "commit": "1077d7c"
       }
+    },
+    {
+      "at": "2026-12-16T09:54:14.005Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/10-agent-collections.md",
+        "03-implement/10-agent-collections/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "10-agent-collections"
+      }
+    },
+    {
+      "at": "2026-12-16T10:22:44.592Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/10-agent-collections/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "10-agent-collections",
+        "commit": "dafbf03"
+      }
     }
   ],
   "start_commit": "2f4d83e65c9c545c00cc25b5cc92759932a4c1cd",
