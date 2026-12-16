@@ -372,6 +372,30 @@
         "ticket": "12-open-in-merlit",
         "commit": "9bae841"
       }
+    },
+    {
+      "at": "2026-12-16T21:28:17.500Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/13-endnote-converter.md",
+        "03-implement/13-endnote-converter/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "13-endnote-converter"
+      }
+    },
+    {
+      "at": "2026-12-16T22:15:43.650Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/13-endnote-converter/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "13-endnote-converter",
+        "commit": "c9d1454"
+      }
     }
   ],
   "start_commit": "3fb5c5e83c2522756b8d09450bcf1c45bbf329c7",
