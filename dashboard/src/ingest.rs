@@ -192,7 +192,8 @@ pub fn check_start(root: &Path, pdfs: &[String], ingest: &BatchSlot, batch: &Bat
 
 /// Write the status file of the chosen PDFs and launch `<launcher> run <status> --budget B`.
 /// Refused while an Ingest run or a Batch started from this server is live, or while the
-/// launcher's lock file exists.
+/// launcher's lock file exists. `on_end` is told how the launcher ended.
+#[allow(clippy::too_many_arguments)]
 pub fn start(
     root: &Path,
     launcher: &Launcher,
@@ -201,6 +202,7 @@ pub fn start(
     ingest: &BatchSlot,
     batch: &BatchSlot,
     stamp: &str,
+    on_end: Option<tasks::EndHook>,
 ) -> Result<IngestStarted, IngestError> {
     let entries = check_start(root, pdfs, ingest, batch)?;
     // the installed CLI must be this server's build (see `tasks::checked_launcher`)
@@ -223,7 +225,7 @@ pub fn start(
     let (child, warning) = tasks::spawn_detached_args(root, &launcher.program, &args, &log)
         .map_err(|e| IngestError::Io(format!("the launcher did not start: {e}")))?;
 
-    *ingest.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
+    *ingest.lock().unwrap_or_else(|e| e.into_inner()) = Some(tasks::Run::new(child, on_end));
     Ok(IngestStarted { status: rel, warnings: warning.into_iter().collect() })
 }
 /// An Ingest run is live: the launcher this server started runs, or the lock file exists.
@@ -466,18 +468,18 @@ mod tests {
         let (ingest, batch) = (Mutex::new(None), Mutex::new(None));
         let l = stub(&root);
         let pdfs = vec!["papers/a.pdf".to_string(), "papers/2020_Old_paper/s.pdf".to_string()];
-        assert!(matches!(start(&root, &l, &[], 3.0, &ingest, &batch, "t0"), Err(IngestError::Invalid(_))));
+        assert!(matches!(start(&root, &l, &[], 3.0, &ingest, &batch, "t0", None), Err(IngestError::Invalid(_))));
         assert!(matches!(
-            start(&root, &l, &["papers/../x.pdf".into()], 3.0, &ingest, &batch, "t0"),
+            start(&root, &l, &["papers/../x.pdf".into()], 3.0, &ingest, &batch, "t0", None),
             Err(IngestError::Invalid(_))
         ));
-        let s = start(&root, &l, &pdfs, 2.5, &ingest, &batch, "t1").unwrap();
+        let s = start(&root, &l, &pdfs, 2.5, &ingest, &batch, "t1", None).unwrap();
         assert_eq!(s.status, state_file(&root, "ingest-t1.json").to_string_lossy());
         let v: Value = serde_json::from_slice(&fs::read(root.join(&s.status)).unwrap()).unwrap();
         assert_eq!(v["entries"][0]["kind"], "paper");
         assert_eq!(v["entries"][1]["target"], "2020_Old_paper");
         assert_eq!(v["budget"], 2.5);
-        assert!(matches!(start(&root, &l, &pdfs, 3.0, &ingest, &batch, "t2"), Err(IngestError::Conflict(_))));
+        assert!(matches!(start(&root, &l, &pdfs, 3.0, &ingest, &batch, "t2", None), Err(IngestError::Conflict(_))));
         let st = status(&root, &ingest);
         assert_eq!(st["live"], true);
         assert_eq!(st["run"]["entries"][0]["state"], "queued");
@@ -504,11 +506,11 @@ mod tests {
         let pdfs = vec!["papers/a.pdf".to_string()];
         fs::create_dir_all(state_dir(&root)).unwrap();
         fs::write(state_file(&root, LOCK_NAME), "1").unwrap();
-        assert!(matches!(start(&root, &l, &pdfs, 3.0, &ingest, &batch, "a"), Err(IngestError::Conflict(_))));
+        assert!(matches!(start(&root, &l, &pdfs, 3.0, &ingest, &batch, "a", None), Err(IngestError::Conflict(_))));
         fs::remove_file(state_file(&root, LOCK_NAME)).unwrap();
         let child = Command::new("python").args(["-c", "import time; time.sleep(3)"]).spawn().unwrap();
-        *batch.lock().unwrap() = Some(child);
-        assert!(matches!(start(&root, &l, &pdfs, 3.0, &ingest, &batch, "a"), Err(IngestError::Conflict(_))));
+        *batch.lock().unwrap() = Some(child.into());
+        assert!(matches!(start(&root, &l, &pdfs, 3.0, &ingest, &batch, "a", None), Err(IngestError::Conflict(_))));
         assert_eq!(status(&root, &ingest), json!({ "run": null, "lock": null }));
     }
 
@@ -525,7 +527,7 @@ mod tests {
             "machine = \"OTHER\"\nkind = \"batch\"\nstarted = \"2026-12-11T09:00:00\"\npid = 7\n",
         )
         .unwrap();
-        let Err(IngestError::Conflict(why)) = start(&root, &stub(&root), &pdfs, 3.0, &ingest, &batch, "a") else {
+        let Err(IngestError::Conflict(why)) = start(&root, &stub(&root), &pdfs, 3.0, &ingest, &batch, "a", None) else {
             panic!("start must be refused")
         };
         assert!(why.contains("OTHER") && why.contains("batch"), "{why}");

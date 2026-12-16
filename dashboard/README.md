@@ -347,6 +347,47 @@ command that was left running shows its progress on return. The check's errors a
 the Library; the warnings follow. Vectors and templates ask first, in the page (minutes and a model download; edits to the
 template files are overwritten); Cancel sends no request. The agent's `view` command (`screen_view`) accepts `Maintenance`.
 
+## Log
+
+The server keeps a Log of what was asked of it and how it went (`src/log.rs`; not the agent activity list of the
+Dashboard link, which is unchanged). It has three kinds of entry: an **action** (a request that changes or starts
+something, with a plain name such as `Create collection` or `Save card <folder>`, who asked, `user` or `agent` by the
+agent header, and `done`, `refused` (a 4xx answer) or `failed` (a 5xx one) with what was done or the server's reason), an **error** (a
+failed `GET`, with its path and no query string, or an error the page reports; an identical one with no action since raises
+`count` and `last`) and a **detail** (a button or box of the page that sent nothing). A Maintenance command, a Batch and an
+Ingest run also leave an entry when this server sees them end (`Maintenance check ended`, `Batch ended`, `Ingest run
+ended`, with the error, the exit of the launcher and, for an Ingest run, its final result); the entry of their start is
+the one of the request. What a Confirm request makes run is the agent's: `Confirmed for the agent: <summary>`.
+
+- `GET /api/log`: `{entries}`, newest first, each `{id, time, kind, name, source, outcome, reason, count, last}`.
+- `POST /api/log` with `{"entries": [{"kind": "detail" | "error", "label": "...", "message": "..."}]}` (at most 50;
+  `message` only for an error): 204. A label or message over its limit is cut; another kind, a field or an empty label is
+  refused (422). The page's own calls of these two routes, and of the tabs' focus and result routes, are not logged.
+- Closed to agents: both are refused (403), and the refusal is in the Log and in the activity list.
+- Every route that is not a `GET` has a name in `NAMES` of `log.rs` or is in its list of bookkeeping routes; a test fails
+  otherwise, so a new route is named when it is added. The reason of a request that takes a secret or typed text (an API
+  key, the Contact e-mail) is not kept, and neither a body nor a query string is ever read.
+- The Log view (nav bar tab after Maintenance; View > Log in the App window's menu; the agent's `view` command accepts
+  `Log`) lists the entries newest first with the time, action, source (`You` or `Agent`), result, reason and count, and reads
+  the Log again every 3 s while it is open. Entries of the details (a button or box that sent nothing) show only with Show
+  details on, which the browser remembers. All or Errors only (the entries of kind `error` and the actions refused or
+  failed), a text search over the lines, and Copy, which copies the lines shown as tab-separated text. The tab's red count is
+  the errors above the last id the view showed, kept in `localStorage`, so a trimmed Log does not disturb it; the page reads
+  it with the other counts every 10 s. When the Log cannot be read, the view says why.
+- What the page reports (`web/src/log/record.ts`, installed by `main.ts`; one `POST /api/log` a second at most, and a send when
+  the page is hidden). Details: one capture-phase `click` listener on the document, so a press with the pointer or the keyboard
+  on a button (`button`, `role=button`, an `input` of type button, submit or reset) reads `Clicked: <label>`, the label being
+  its aria-label, else its text (a count in it stays: `Clicked: Tasks 1`), else its title, else `unlabelled button`; the value
+  of an input, a select or a text area is never read. A native menu command reads `Menu: <id>` (`view.log`), the collection name
+  box `Name box opened` / `cancelled` (Cancel, Escape) / `closed`, the Add papers panel `Add papers panel opened` / `closed`.
+  Errors: a script error, an unhandled rejection and a `fetch` of the App's counts that fails (`Server unreachable`; a failed
+  GET the server answers, or a refused action, is the server's own entry). What cannot be sent is held in memory (the newest
+  100; an identical error held counts up to 20 times) and sent in order when the server answers again; a failed send makes no
+  entry. A page reload loses what is held.
+- The newest 1,000 actions and errors and, apart, the newest 1,000 details are kept, in memory and in
+  `log/log.jsonl` of the state folder of the Data root (one JSON line each; a line that does not parse is skipped; the
+  file is rewritten when it holds about twice that). A file that cannot be written stops nothing: the entries stay in memory.
+
 ## Machine settings
 
 `env/<MACHINE>/settings.toml` (MACHINE = `COMPUTERNAME` upper-cased; one tracked file per desktop, ADR 0002)
@@ -515,9 +556,9 @@ DNS-rebinding name or a cross-site request.
 ## Page frame: nav bar and status bar
 
 Every page has the nav bar at the top: the Merlit logo (a button: the full Library, with no paper and no filter),
-the tabs (Library, Issues, Tasks, Tags, Authors, Semantic, Maintenance), Add papers and Settings; the open view's tab
+the tabs (Library, Issues, Tasks, Tags, Authors, Semantic, Maintenance, Log), Add papers and Settings; the open view's tab
 is marked. The logo and the tabs go through the menu commands (`web/src/menuCommands.ts`), so a view or paper with
-unsaved input asks first. A browser tab also shows in its nav bar the counts (open Issues, red when one is an error,
+unsaved input asks first. The Log tab carries a red count of the errors logged since the Log view was last opened, in the App window too. A browser tab also shows in its nav bar the counts (open Issues, red when one is an error,
 and queued Tasks), the agent link and the Data root. The App window (`merlit app`, known by `window.ipc`) keeps those
 in a status bar at the bottom, and its nav bar does not repeat them; the agent link's panel opens upwards; a click on
 a count opens its view. The agent's notices and the out-of-date message show under the nav bar, only when there is

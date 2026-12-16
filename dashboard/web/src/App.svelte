@@ -8,6 +8,7 @@
   import { Authors } from './authors/index.js';
   import { Semantic } from './semantic/index.js';
   import { Maintenance } from './maintenance/index.js';
+  import { Log, newErrors, record, seenId } from './log/index.js';
   import { loadTagInfo } from './tagInfo.svelte.js';
   import { loadAuthorInfo } from './authorInfo.svelte.js';
   import { applyTheme, watchTheme } from './theme.js';
@@ -21,19 +22,25 @@
   import { INITIAL, startLink, type Link, type LinkChange, type LinkState } from './link/index.js';
   import { createScreen, createViews, type Outdated, type ViewName } from './screen/index.js';
   import { ALL_PAPERS, SideBar, entryAfterLoad, entryAfterNav, entryName, type Entry } from './collections/index.js';
-  import type { ApiError, CollectionList, Health, IssueList, SettingsView, TaskListing } from './generated/api.js';
+  import type { ApiError, CollectionList, Health, IssueList, LogView, SettingsView, TaskListing } from './generated/api.js';
 
   // The layout is decided once, before the first paint: the App window has a status bar, a browser tab the counts in its nav bar.
   const layout = layoutOf();
   let current = $state<ViewName>('Library');
   let root = $state('');
   let home = $state(0); // bumped by the Library button: closes an open paper, clears every filter
-  let add = $state(0); // bumped by the Add papers button: opens the Add papers panel
+  let panel = $state(false); // the Add papers panel of the Library shows: opened by Add papers, closed by Add papers again or by going to the Library
+  let panelWas = false;
+  $effect(() => {
+    if (panel !== panelWas) record.detail(panel ? 'Add papers panel opened' : 'Add papers panel closed');
+    panelWas = panel;
+  });
   // That click itself, which allows one scan that sends old uploads to the Recycle Bin. Only the
-  // button marks it: `add` stays above 0, and the agent's screen commands can remount the panel.
+  // button marks it: `panel` can stay true, and the agent's screen commands can remount the panel.
   const addClick = oneUse();
   let issues = $state<{ open: number; errors: number } | null>(null); // { open, errors } or null while unknown
   let queued = $state<number | null>(null);
+  let logErrors = $state(0); // the errors of the Log since its view was last opened
   let navHeight = $state(0);
   // The Collections as last read, why they cannot be read now, and the entry of the side bar the Library shows.
   let collections = $state.raw<CollectionList | null>(null);
@@ -116,6 +123,8 @@
     view: () => current,
     go,
     show,
+    panel: () => panel,
+    closePanel: () => { panel = false; },
     flush: tick,
     unsaved: () => screen.unsaved(),
     unsavedAll: () => screen.unsaved() ?? confirmDialog?.unsaved() ?? null,
@@ -143,6 +152,7 @@
   let menuFailure = $state(''); // why the last menu command failed
   $effect(() =>
     receiveCommands((id) => {
+      record.detail('Menu: ' + id);
       menuFailure = '';
       menu(id).catch((e: unknown) => { menuFailure = errorText(e); });
     }),
@@ -169,6 +179,7 @@
   function switchTo(view: ViewName) {
     if (view !== current) leaveOutdated();
     current = view;
+    if (view === 'Log') logErrors = 0;
   }
 
   function leaveOutdated() {
@@ -177,7 +188,12 @@
   }
 
   async function json<T>(url: string): Promise<T> {
-    const r = await fetch(url);
+    // A fetch that fails is the server out of reach, which only the page can tell the Log; any answer shows it is back.
+    const r = await fetch(url).catch((e: unknown) => {
+      record.error('Server unreachable', errorText(e));
+      throw e;
+    });
+    record.retry();
     const d = (await r.json()) as T & Partial<ApiError>;
     if (!r.ok) throw new Error(d.error || 'HTTP ' + String(r.status));
     return d;
@@ -213,6 +229,13 @@
     } catch {
       queued = null;
     }
+    try {
+      const { entries } = await json<LogView>('/api/log');
+      // While the view is open it is the one that marks them seen, as it reads.
+      logErrors = current === 'Log' ? 0 : newErrors(entries, seenId());
+    } catch {
+      // the Log's own view says why it cannot be read; the count stays as it was
+    }
   }
 
   // Sync the dark class with the saved theme setting (Settings applies it itself on save).
@@ -243,8 +266,8 @@
   // 'Add papers' is the Library with its Add papers panel open.
   function go(view: ViewName | 'Add papers', to?: Entry) {
     entry = entryAfterNav(entry, view, to);
+    panel = view === 'Add papers'; // Add papers opens the panel; the Library, the logo and a side bar entry close it
     if (view === 'Add papers') {
-      add++;
       addClick.mark();
       view = 'Library';
     }
@@ -286,7 +309,7 @@
 </script>
 
 <div class="flex min-h-screen flex-col">
-  <NavBar bind:height={navHeight} counts={layout === 'header'} {current} {root} {issues} {queued} link={linkState} go={navigate} onpause={() => (link as Link).pause()} onresume={() => (link as Link).resume()}>
+  <NavBar bind:height={navHeight} counts={layout === 'header'} {current} {root} {issues} {queued} {logErrors} link={linkState} go={navigate} onpause={() => (link as Link).pause()} onresume={() => (link as Link).resume()}>
     {@render notices()}
   </NavBar>
 
@@ -296,7 +319,7 @@
     <main class="mx-auto w-full min-w-0 max-w-[110rem] flex-1 px-6 py-6">
       <h1 class="mb-4">{current}</h1>
       {#if current === 'Library'}
-        <Library {home} {add} {addClick} {filterRequest} {openRequest} {entry} {collections} onfilter={(f: LibraryFilter) => void showLibraryFiltered(f)} onpapers={loadCollections} onchange={loadCollections} {views} />
+        <Library {home} bind:adding={panel} {addClick} {filterRequest} {openRequest} {entry} {collections} onfilter={(f: LibraryFilter) => void showLibraryFiltered(f)} onpapers={loadCollections} onchange={loadCollections} {views} />
       {:else if current === 'Issues'}
         <Issues onchange={refreshCounts} {views} />
       {:else if current === 'Tasks'}
@@ -309,6 +332,8 @@
         <Semantic onopen={showLibraryPaper} {views} />
       {:else if current === 'Maintenance'}
         <Maintenance onopen={showLibraryPaper} {views} />
+      {:else if current === 'Log'}
+        <Log onseen={() => (logErrors = 0)} {views} />
       {:else}
         <Settings {views} onsettings={(h: string[]) => (hidden = h)} />
       {/if}

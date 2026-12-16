@@ -23,14 +23,14 @@
   let q = $state('');
   let searchBox = $state<HTMLInputElement>();
   let open = $state<{ folder: string; page: number; si: boolean; tab?: string } | null>(null); // the paper view
-  // home, add: bumped by the top-nav Library and Add papers buttons (home: also by an entry of the side
-  // bar). filterRequest: { tag } or { author } plus a counter n, from any tag or author clicked.
+  // home: bumped by the top-nav Library button (and by an entry of the side bar). adding: whether the
+  // Add papers panel shows (the App owns it). filterRequest: { tag } or { author } plus a counter n, from any tag or author clicked.
   // entry: the entry of the side bar whose papers are shown; collections: what each entry holds.
   // onfilter: a tag or an author was clicked; onpapers: the papers were loaded.
   // views: the registry of the agent's screen commands (src/screen; desktop only).
   interface Props {
     home?: number;
-    add?: number;
+    adding?: boolean;
     addClick?: OneUse | null;
     filterRequest?: FilterRequest | null;
     openRequest?: OpenRequest | null;
@@ -42,7 +42,7 @@
     onchange?: () => Promise<void>;
     views?: Views | null;
   }
-  let { home = 0, add = 0, addClick = null, filterRequest = null, openRequest = null, entry = ALL_PAPERS, collections = null, onfilter, onpapers, onchange = () => Promise.resolve(), views = null }: Props = $props();
+  let { home = 0, adding = $bindable(false), addClick = null, filterRequest = null, openRequest = null, entry = ALL_PAPERS, collections = null, onfilter, onpapers, onchange = () => Promise.resolve(), views = null }: Props = $props();
 
   // Close the paper, clear every other filter and the text, set the requested filter.
   function applyFilter(f: LibraryFilter) {
@@ -354,7 +354,7 @@
 {:else if failure}
   <p class="err">Cannot load papers: {failure}</p>
 {:else}
-  <Ingest {papers} reveal={add} click={addClick} ondone={loadPapers} {views} />
+  <Ingest {papers} bind:open={adding} click={addClick} ondone={loadPapers} {views} />
   <div class="card mb-4 flex flex-wrap items-center gap-3 p-3">
     <div class="relative min-w-[20rem] flex-1">
       <svg class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-slate-400 dark:text-slate-500" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M9 3.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11ZM2 9a7 7 0 1 1 12.45 4.39l3.08 3.08a.75.75 0 1 1-1.06 1.06l-3.08-3.08A7 7 0 0 1 2 9Z" clip-rule="evenodd" /></svg>

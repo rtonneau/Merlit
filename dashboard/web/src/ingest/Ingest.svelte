@@ -7,15 +7,15 @@
   // Add papers: scan for loose PDFs and supplements, upload PDFs, start an Ingest run on the
   // ticked rows, and follow its progress (status file polled while the run is live).
   // views: the registry of the agent's screen commands (src/screen; desktop only).
-  // reveal: bumped to open the panel; click: the user's click behind it (oneUse.ts)
+  // open: whether the panel shows (the App owns it: a click on Add papers opens or closes it); click: the user's click behind it (oneUse.ts)
   interface Props {
     papers?: { folder: string; key: string }[];
-    reveal?: number;
+    open?: boolean;
     click?: OneUse | null;
     ondone?: () => unknown;
     views?: Views | null;
   }
-  let { papers = [], reveal = 0, click = null, ondone, views = null }: Props = $props();
+  let { papers = [], open = $bindable(false), click = null, ondone, views = null }: Props = $props();
 
   /** A loose PDF or supplement the scan found (src/ingest.rs). */
   interface ScanRow {
@@ -66,7 +66,6 @@
     log?: string | null;
   }
 
-  let open = $state(false);
   let scan = $state<Scan | null>(null); // { rate, papers, supplements, backfill, budget }
   let scanFailure = $state('');
   let scanning = $state(false);
@@ -132,7 +131,6 @@
   $effect(() => {
     void refreshStatus().then(() => {
       for (const e of status?.run?.entries ?? []) if (e.state === 'done') doneSeen.add(e.pdf);
-      if (status?.live) open = true;
     });
   });
   $effect(() => {
@@ -165,9 +163,8 @@
 
   let panel: HTMLDivElement | undefined;
   $effect(() => {
-    if (!reveal) return;
+    if (!open) return;
     if (untrack(() => scan)) click?.take();
-    open = true;
     panel?.scrollIntoView({ block: 'start' });
   });
 

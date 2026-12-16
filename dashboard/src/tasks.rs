@@ -430,7 +430,53 @@ pub struct BatchStarted {
 }
 
 /// The launcher this server started last. A second Start is refused while it is alive.
-pub type BatchSlot = Mutex<Option<Child>>;
+pub type BatchSlot = Mutex<Option<Run>>;
+
+/// What runs when a launcher ends: its exit status (None when it could not be read).
+pub type EndHook = Box<dyn FnOnce(Option<std::process::ExitStatus>) + Send>;
+
+/// A launcher this server started, and what to tell when it ends. [`Run::alive`] is the one place
+/// that takes the exit status of the child, so whoever asks first (a Start, a Maintenance command,
+/// the watcher of [`watch`]) hands it to `on_end` and nobody else loses it.
+pub struct Run {
+    child: Child,
+    on_end: Option<EndHook>,
+}
+
+impl From<Child> for Run {
+    fn from(child: Child) -> Self {
+        Run { child, on_end: None }
+    }
+}
+
+impl Run {
+    /// A run of `child` that tells `on_end` how it ended.
+    pub fn new(child: Child, on_end: Option<EndHook>) -> Self {
+        Run { child, on_end }
+    }
+
+    fn alive(&mut self) -> bool {
+        match self.child.try_wait() {
+            Ok(None) => true,
+            ended => {
+                if let Some(hook) = self.on_end.take() {
+                    hook(ended.ok().flatten());
+                }
+                false
+            }
+        }
+    }
+}
+
+/// Ask `slot` now and then until its run has ended, so that its `on_end` is called also when no
+/// request asks (the thread ends with the run; a Batch or an Ingest run outlives the server).
+pub fn watch(slot: std::sync::Arc<BatchSlot>) {
+    std::thread::spawn(move || {
+        while slot_alive(&slot) {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+    });
+}
 
 /// Start's refusal with an empty Selection.
 pub const NOTHING_SELECTED: &str = "no task is selected";
@@ -511,29 +557,28 @@ fn put_back(originals: &[(PathBuf, String)]) {
 /// selected file of the Data root (nothing is committed: the base is not in git), spawns the
 /// launcher (by its resolved path) detached with stdout and stderr appended to `batch-<date>.log`
 /// in the Dashboard state folder and clears the Selection. When the launcher does not start, the
-/// files are put back as they were and the Selection is kept.
+/// files are put back as they were and the Selection is kept. `on_end` is told how the launcher ended.
 pub fn start(
     root: &Path,
     launcher: &Launcher,
     date: &str,
     ocr_cap: u32,
     slot: &BatchSlot,
+    on_end: Option<EndHook>,
 ) -> Result<BatchStarted, StartError> {
     let names = selection(root);
     if names.is_empty() {
         return Err(StartError::Invalid(NOTHING_SELECTED.into()));
     }
     let mut last = slot.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(child) = last.as_mut() {
-        match child.try_wait() {
-            Ok(None) => {
-                return Err(StartError::Conflict(format!(
-                    "a batch started from this dashboard is still running (process {}); wait for it to end",
-                    child.id()
-                )))
-            }
-            _ => *last = None,
+    if let Some(run) = last.as_mut() {
+        if run.alive() {
+            return Err(StartError::Conflict(format!(
+                "a batch started from this dashboard is still running (process {}); wait for it to end",
+                run.child.id()
+            )));
         }
+        *last = None;
     }
     let files = task_files(root);
     let mut paths: Vec<(String, PathBuf)> = Vec::new();
@@ -590,7 +635,7 @@ pub fn start(
         }
     };
     let mut warnings: Vec<String> = warning.into_iter().collect();
-    *last = Some(child);
+    *last = Some(Run::new(child, on_end));
     if let Err(e) = save_selection(root, &[]) {
         warnings.push(format!("the batch started, but the Selection could not be cleared: {e}"));
     }
@@ -707,9 +752,9 @@ pub fn spawn_detached_args(
 /// True while the child this server started last is still running.
 pub fn slot_alive(slot: &BatchSlot) -> bool {
     let mut last = slot.lock().unwrap_or_else(|e| e.into_inner());
-    match last.as_mut().map(|c| c.try_wait()) {
-        Some(Ok(None)) => true,
-        Some(_) => {
+    match last.as_mut().map(Run::alive) {
+        Some(true) => true,
+        Some(false) => {
             *last = None;
             false
         }
@@ -1150,6 +1195,28 @@ pub(crate) fn test_change_set(root: &Path, date: &str, task: &str, seq: usize, s
 mod tests {
     use super::*;
 
+    /// The exit of a run is told once to the hook whoever asks first (here the caller of `slot_alive`,
+    /// then nobody but the watcher), and the slot is free after.
+    #[test]
+    fn the_end_of_a_run_is_told_once_whoever_reaps_it() {
+        use std::sync::{mpsc, Arc};
+        for asked_here in [true, false] {
+            let child = Command::new(std::env::current_exe().unwrap()).arg("--list").stdout(Stdio::null()).spawn().unwrap();
+            let (tx, rx) = mpsc::channel();
+            let slot: Arc<BatchSlot> = Arc::new(Mutex::new(Some(Run::new(child, Some(Box::new(move |exit| tx.send(exit).unwrap()))))));
+            watch(slot.clone());
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            while asked_here && slot_alive(&slot) {
+                assert!(std::time::Instant::now() < end, "the run does not end");
+            }
+            let exit = rx.recv_timeout(std::time::Duration::from_secs(60)).expect("the hook is called");
+            assert!(exit.is_some_and(|e| e.success()), "{exit:?}");
+            assert!(rx.recv_timeout(std::time::Duration::from_millis(1200)).is_err(), "the hook is called once");
+            assert!(!slot_alive(&slot));
+            assert!(slot.lock().unwrap().is_none());
+        }
+    }
+
     // How a task file is read (status, paper, OCR pages, validity) is the runner's own code, the
     // core's `Task` and `task_errors`; the core's `a_task_is_read_as_tasks_py_read_it` holds that
     // reading against the one tools/base/tasks.py made of the samples this module tested it with.
@@ -1235,7 +1302,7 @@ mod tests {
         // Start (its launcher a stand-in that does nothing), then the runner on what Start queued
         let slot = Mutex::new(None);
         let stub = Launcher { program: std::env::current_exe().unwrap().display().to_string(), args: vec![] };
-        start(&root, &stub, date, cap, &slot).unwrap();
+        start(&root, &stub, date, cap, &slot, None).unwrap();
         let mut hooks = NoAgent { exe: std::env::current_exe().unwrap(), ran: vec![] };
         let options = merlit_cli::tasks::run::Options { ocr_cap: i64::from(cap), date: Some(date.into()), ..Default::default() };
         let mut out = Vec::new();
@@ -1425,7 +1492,7 @@ mod tests {
         fs::write(root.join(".lock"), LOCK_TEXT.replace("{M}", "OTHER-DESKTOP")).unwrap();
         set_selection(&root, &["a".to_string()]).unwrap();
         let slot = Mutex::new(None);
-        match start(&root, &run_launcher(&root.join("none")), "2099-01-03", 0, &slot) {
+        match start(&root, &run_launcher(&root.join("none")), "2099-01-03", 0, &slot, None) {
             Err(StartError::Conflict(m)) => assert!(m.contains("OTHER-DESKTOP") && m.contains("ingest"), "{m}"),
             Err(_) => panic!("refused, but not as a lock Conflict"),
             Ok(_) => panic!("started"),
@@ -1447,7 +1514,7 @@ mod tests {
         set_selection(&root, &["a".to_string()]).unwrap();
         let stale = fake_cli(&root.join(".scratch/bin"), "merlit 0.0.9 (build 1)");
         let slot = Mutex::new(None);
-        match start(&root, &run_launcher(&stale), "2099-01-02", 0, &slot) {
+        match start(&root, &run_launcher(&stale), "2099-01-02", 0, &slot, None) {
             Err(StartError::Invalid(m)) => assert!(m.contains("another build of merlit"), "{m}"),
             Err(_) => panic!("refused, but not as a stale launcher"),
             Ok(_) => panic!("started"),

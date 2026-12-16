@@ -1,0 +1,253 @@
+{
+  "session_id": "2026-12-16__activity-log-and-collection-plus-button",
+  "feature_name": "activity log and collection plus button",
+  "scratch_dir": ".scratch/tests/2026-12-16__activity-log-and-collection-plus-button",
+  "created_at": "2026-12-16T11:24:06.445Z",
+  "template_version": 2,
+  "history": [
+    {
+      "at": "2026-12-16T11:24:06.445Z",
+      "event": "session_started",
+      "phase": "grill",
+      "files": [
+        "01-grill/resume.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T11:35:10.118Z",
+      "event": "grill_written",
+      "phase": "plan-not-started",
+      "files": [
+        "01-grill/resume.md",
+        "01-grill/spec/dashboard.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T11:35:10.321Z",
+      "event": "plan_started",
+      "phase": "plan",
+      "files": [
+        "02-plan/plan.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T11:36:14.722Z",
+      "event": "spec_amended",
+      "phase": "plan",
+      "files": [
+        "01-grill/spec/dashboard.md"
+      ],
+      "detail": {
+        "capability": "dashboard",
+        "replaced": true
+      }
+    },
+    {
+      "at": "2026-12-16T11:38:02.872Z",
+      "event": "auto_started",
+      "phase": "plan",
+      "detail": {
+        "target": "finish",
+        "steps": "write:plan → ship → finish",
+        "shipMode": "delegate"
+      }
+    },
+    {
+      "at": "2026-12-16T11:38:03.297Z",
+      "event": "branch_created",
+      "phase": "plan",
+      "detail": {
+        "branch": "feat/log-view",
+        "base": "main"
+      }
+    },
+    {
+      "at": "2026-12-16T11:38:03.347Z",
+      "event": "plan_written",
+      "phase": "ship",
+      "files": [
+        "02-plan/plan.md",
+        "02-plan/tickets/01-collection-name-box.md",
+        "02-plan/tickets/02-add-papers-closes.md",
+        "02-plan/tickets/03-server-log.md",
+        "02-plan/tickets/04-log-view.md",
+        "02-plan/tickets/05-page-log-entries.md"
+      ],
+      "detail": {
+        "tickets": 5
+      }
+    },
+    {
+      "at": "2026-12-16T11:38:08.380Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/01-collection-name-box.md",
+        "03-implement/01-collection-name-box/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "01-collection-name-box"
+      }
+    },
+    {
+      "at": "2026-12-16T11:47:38.208Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/01-collection-name-box/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "01-collection-name-box",
+        "commit": "e6a98a4"
+      }
+    },
+    {
+      "at": "2026-12-16T11:47:39.016Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/02-add-papers-closes.md",
+        "03-implement/02-add-papers-closes/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "02-add-papers-closes"
+      }
+    },
+    {
+      "at": "2026-12-16T11:53:55.739Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/02-add-papers-closes/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "02-add-papers-closes",
+        "commit": "326e6f8"
+      }
+    },
+    {
+      "at": "2026-12-16T11:53:56.461Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/03-server-log.md",
+        "03-implement/03-server-log/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "03-server-log"
+      }
+    },
+    {
+      "at": "2026-12-16T12:27:05.686Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/03-server-log/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "03-server-log",
+        "commit": "6130b09"
+      }
+    },
+    {
+      "at": "2026-12-16T12:27:06.319Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/04-log-view.md",
+        "03-implement/04-log-view/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "04-log-view"
+      }
+    },
+    {
+      "at": "2026-12-16T12:41:22.629Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/04-log-view/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "04-log-view",
+        "commit": "fba840f"
+      }
+    },
+    {
+      "at": "2026-12-16T12:41:26.397Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/05-page-log-entries.md",
+        "03-implement/05-page-log-entries/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "05-page-log-entries"
+      }
+    },
+    {
+      "at": "2026-12-16T12:51:21.211Z",
+      "event": "ticket_done",
+      "phase": "finish-pending",
+      "files": [
+        "03-implement/05-page-log-entries/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "05-page-log-entries",
+        "commit": "38a907f"
+      }
+    },
+    {
+      "at": "2026-12-16T12:51:29.024Z",
+      "event": "changelog_written",
+      "phase": "finish-pending",
+      "detail": {
+        "bump": "minor"
+      }
+    },
+    {
+      "at": "2026-12-16T12:51:36.689Z",
+      "event": "pr_opened",
+      "phase": "finish-pending",
+      "detail": {
+        "url": "https://github.com/rtonneau/Merlit/pull/8"
+      }
+    },
+    {
+      "at": "2026-12-16T12:51:36.750Z",
+      "event": "spec_merged",
+      "phase": "finish-pending",
+      "detail": {
+        "capabilities": [
+          "dashboard"
+        ]
+      }
+    },
+    {
+      "at": "2026-12-16T12:51:30.040Z",
+      "event": "session_finished",
+      "phase": "finished",
+      "files": [
+        "INDEX.md"
+      ]
+    }
+  ],
+  "start_commit": "fa7e1e568b899c26acc5f0a6905078de46e136e8",
+  "current_phase": "finished",
+  "git": {
+    "branch": "feat/log-view",
+    "base_branch": "main",
+    "branch_created_at": "2026-12-16T11:38:03.297Z",
+    "pr_url": "https://github.com/rtonneau/Merlit/pull/8"
+  },
+  "ship_mode": "delegate",
+  "changelog": {
+    "bump": "minor",
+    "floor": "minor",
+    "reason": null,
+    "bullets": 5,
+    "path": ".work/changelog/2026-12-16__activity-log-and-collection-plus-button.md",
+    "written_at": "2026-12-16T12:51:29.013Z"
+  },
+  "finished_at": "2026-12-16T12:51:30.040Z"
+}

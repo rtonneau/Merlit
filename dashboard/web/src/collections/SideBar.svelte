@@ -2,8 +2,9 @@
   import { tick } from 'svelte';
   import type { CollectionList, CollectionView } from '../generated/api.js';
   import { errorText } from '../shared/errors.js';
+  import { record } from '../log/index.js';
   import {
-    FIXED, PAPERS_TYPE, changePapers, deleteQuestion, dropMove, editCollection, isCollection, isFixed, moveInto, moveStep, moveTargets,
+    FIXED, PAPERS_TYPE, changePapers, closesOnBlur, deleteQuestion, dropMove, editCollection, isCollection, isFixed, moveInto, moveStep, moveTargets,
     rememberSideBar, sideBarShown, treeOf, type Entry, type Move, type Zone,
   } from './collections.js';
 
@@ -45,27 +46,50 @@
   let overPapers = $state<string | null>(null); // the Collection that rows of the Library are dragged over
   let editFailure = $state('');
 
-  async function edit(task: () => Promise<void>) {
+  /** Run an edit; true when the server accepted it. */
+  async function edit(task: () => Promise<void>): Promise<boolean> {
     editFailure = '';
+    let accepted = true;
     try {
       await task();
     } catch (e) {
       editFailure = errorText(e);
+      accepted = false;
     }
     await onchange();
+    return accepted;
+  }
+
+  // The name box: it stays open until the server accepted the name, Cancel or Escape, or a blur of an empty
+  // (for a rename: unchanged) box.
+  let saving = false;
+  let typed = $state(''); // kept here: a collapsed side bar takes the box off the page
+  function openBox(box: NonNullable<typeof editing>, name = '') {
+    editFailure = '';
+    typed = name;
+    editing = box;
+    record.detail('Name box opened');
+  }
+  // Cancel and Escape cancel; an empty box left, or a name the server took, closes it.
+  function closeBox(how: 'closed' | 'cancelled' = 'closed') {
+    if (editing) record.detail('Name box ' + how);
+    editing = null;
+    editFailure = '';
   }
 
   function focusActions(id: string) {
     document.querySelector<HTMLElement>(`[data-actions="${CSS.escape(id)}"]`)?.focus();
   }
 
-  function submit(event: SubmitEvent) {
+  async function submit(event: SubmitEvent) {
     event.preventDefault();
-    const name = new FormData(event.currentTarget as HTMLFormElement).get('name') as string;
     const was = editing;
-    editing = null;
-    if (!was) return;
-    void edit(() => (was.new ? editCollection('POST', '/api/collections', { name, parent: was.parent }) : editCollection('PUT', `/api/collections/${encodeURIComponent(was.id)}`, { name })));
+    if (!was || saving) return;
+    const name = typed;
+    saving = true;
+    const accepted = await edit(() => (was.new ? editCollection('POST', '/api/collections', { name, parent: was.parent }) : editCollection('PUT', `/api/collections/${encodeURIComponent(was.id)}`, { name })));
+    saving = false;
+    if (accepted && editing === was) closeBox();
   }
 
   // Close the actions; the keyboard stays on the row.
@@ -129,17 +153,27 @@
 
 <svelte:window onkeydown={(e: KeyboardEvent) => { if (e.key === 'Escape') closeMenu(); }} />
 
-{#snippet nameForm(label: string, value: string)}
-  <form class="px-1 py-0.5" onsubmit={submit}>
+{#snippet nameForm(label: string, value: string, button: string)}
+  <form class="my-1 flex flex-col gap-1.5 rounded-lg border border-slate-300 p-1.5 dark:border-slate-600" onsubmit={submit}>
     <input
+      type="text"
       name="name"
       class="w-full"
       aria-label={label}
-      {value}
+      placeholder="Name of the collection"
+      bind:value={typed}
       required
       {@attach (box: HTMLInputElement) => { box.focus(); box.select(); }}
-      onblur={() => (editing = null)}
-      onkeydown={(e) => { if (e.key === 'Escape') editing = null; }} />
+      onblur={(e) => {
+        const form = e.currentTarget.form;
+        if (closesOnBlur(typed, value, !!form && form.contains(e.relatedTarget as Node | null))) closeBox();
+      }}
+      onkeydown={(e) => { if (e.key === 'Escape') closeBox('cancelled'); }} />
+    {#if editFailure}<p class="err text-xs break-words" role="alert">{editFailure}</p>{/if}
+    <div class="flex justify-end gap-1">
+      <button type="button" class="btn" onclick={() => { closeBox('cancelled'); }}>Cancel</button>
+      <button class="btn btn-primary">{button}</button>
+    </div>
   </form>
 {/snippet}
 
@@ -177,7 +211,7 @@
         {/each}
       </ul>
       {#if failure}<p class="err mt-2 text-xs break-words" role="alert">Cannot load the collections: {failure}</p>{/if}
-      {#if editFailure}<p class="err mt-2 text-xs break-words" role="alert">{editFailure}</p>{/if}
+      {#if editFailure && !editing}<p class="err mt-2 text-xs break-words" role="alert">{editFailure}</p>{/if}
       <div class="mt-2 flex items-center justify-between border-t border-slate-200 pt-2 pl-2.5 dark:border-slate-800">
         <span class="text-xs font-medium tracking-wide text-slate-500 uppercase dark:text-slate-400">Collections</span>
         <button
@@ -185,7 +219,7 @@
           title="New collection"
           aria-label="New collection"
           disabled={!list}
-          onclick={() => (editing = { new: true, parent: null })}>+</button>
+          onclick={() => { if (!(editing?.new && editing.parent === null)) openBox({ new: true, parent: null }); }}>+</button>
       </div>
       {#if tree.length}
         <ul class="list-none p-0">
@@ -211,7 +245,7 @@
               ondragend={() => { dragging = over = null; }}
               onfocusout={(e) => { if (menuFor === c.id && !e.currentTarget.contains(e.relatedTarget as Node | null)) menuFor = null; }}>
               {#if editing && !editing.new && editing.id === c.id}
-                {@render nameForm('Name of the collection', c.name)}
+                {@render nameForm('Name of the collection', c.name, 'Save')}
               {:else}
                 <div class="flex items-center">
                   <div class="min-w-0 flex-1">{@render row(c.name, c.papers.length, isCollection(open, c.id), { collection: c.id }, c)}</div>
@@ -230,9 +264,9 @@
                   class="card mt-1 mb-1 flex flex-col gap-0.5 p-1 text-sm"
                   role="group"
                   aria-label="Actions for {c.name}">
-                  <button class="btn" onclick={() => { menuFor = null; editing = { new: false, id: c.id }; }}>Rename</button>
+                  <button class="btn" onclick={() => { menuFor = null; openBox({ new: false, id: c.id }, c.name); }}>Rename</button>
                   {#if c.kind === 'picked'}
-                    <button class="btn" onclick={() => { menuFor = null; editing = { new: true, parent: c.id }; }}>New collection inside</button>
+                    <button class="btn" onclick={() => { menuFor = null; openBox({ new: true, parent: c.id }); }}>New collection inside</button>
                   {/if}
                   <button class="btn" onclick={() => { void moveTo(c.id, list && moveStep(list.collections, c.id, -1)); }}>Move up</button>
                   <button class="btn" onclick={() => { void moveTo(c.id, list && moveStep(list.collections, c.id, 1)); }}>Move down</button>
@@ -256,13 +290,13 @@
                 </div>
               {/if}
               {#if editing?.new && editing.parent === c.id}
-                <div style:padding-left="1rem">{@render nameForm('Name of the new collection', '')}</div>
+                <div style:padding-left="1rem">{@render nameForm('Name of the new collection', '', 'Add')}</div>
               {/if}
             </li>
           {/each}
         </ul>
       {/if}
-      {#if editing?.new && editing.parent === null}{@render nameForm('Name of the new collection', '')}{/if}
+      {#if editing?.new && editing.parent === null}{@render nameForm('Name of the new collection', '', 'Add')}{/if}
     {/if}
   </nav>
 </div>

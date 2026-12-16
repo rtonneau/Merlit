@@ -111,7 +111,8 @@ and the refresh) and runs `merlit data update` on it. Close a running Dashboard 
 ## Dashboard
 
 The Dashboard is where you browse the library, read papers beside their cards and PDFs, edit cards, tags and
-authors, review issues and run batches of tasks. On Windows and macOS it is an app with its own window: click the
+authors, review issues and run batches of tasks. Its Log tab lists what was done and how it went, with the errors counted
+on the tab. On Windows and macOS it is an app with its own window: click the
 Merlit icon, or run
 
 ```bash
