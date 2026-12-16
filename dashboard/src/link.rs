@@ -2057,6 +2057,7 @@ pub(crate) mod tests {
         put("papers/loose.pdf", "%PDF-1.7 x");
         put("tags.toml", "[tags]\nflash = \"\"\npfas = \"\"\nspare = \"\"\n");
         put("authors.toml", "[\"Gone G.\"]\nemail = \"g@example.org\"\n");
+        put("collections.toml", "[[collections]]\nid = \"one\"\nname = \"One\"\npapers = [\"2099_T_p\"]\n");
         put("issues/open.md", "---\nstatus: open\npaper: 2099_T_p\n---\n# Open\n\nSee PDF p. 1.\n");
         put("issues/decided.md", "---\nstatus: decided\npaper: 2099_T_p\n---\n# Decided\n\n## Decision\n\nDo it.\n");
         put("tasks/t1.md", "---\nstatus: done\npaper: 2099_T_p\n---\nbody\n");
@@ -2190,6 +2191,13 @@ pub(crate) mod tests {
             row("POST", "/api/tags", "/api/tags", Some(json!({ "name": "new-tag" })), Write(201)),
             row("PUT", "/api/tags/{name}", "/api/tags/pfas", Some(json!({ "description": "d" })), Write(200)),
             row("DELETE", "/api/tags/{name}", "/api/tags/spare", None, Closed(TAG_REMOVAL_REASON)),
+            // not open to agents
+            get("/api/collections", "/api/collections", Closed(NOT_OPEN_REASON)),
+            row("POST", "/api/collections", "/api/collections", Some(json!({ "name": "New" })), Closed(NOT_OPEN_REASON)),
+            row("PUT", "/api/collections/{id}", "/api/collections/one", Some(json!({ "name": "Renamed" })), Closed(NOT_OPEN_REASON)),
+            row("POST", "/api/collections/{id}/papers/add", "/api/collections/one/papers/add", Some(json!({ "papers": ["2098_U_q"] })), Closed(NOT_OPEN_REASON)),
+            row("POST", "/api/collections/{id}/papers/remove", "/api/collections/one/papers/remove", Some(json!({ "papers": ["2099_T_p"] })), Closed(NOT_OPEN_REASON)),
+            row("DELETE", "/api/collections/{id}", "/api/collections/one", None, Closed(NOT_OPEN_REASON)),
             get("/api/viewers", "/api/viewers", Read(200)),
             get("/api/search", "/api/search?q=First", Read(200)),
             // no q / key: the 400 comes before any model load

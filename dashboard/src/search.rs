@@ -3,6 +3,7 @@
 //! the watcher (`notify`) that re-indexes a changed file without a restart. Indexed files,
 //! matching and snippets: see the core module.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -48,8 +49,14 @@ impl SearchIndex {
     }
 
     /// Plain-text, case-insensitive search. `limit` caps the hits returned, not `total`.
+    #[cfg(test)]
     pub fn search(&self, q: &str, limit: usize) -> SearchResult {
         self.index.search(q, limit)
+    }
+
+    /// As `search`, in the files of `papers` (paper folders) only; None: in every file.
+    pub fn search_in(&self, q: &str, limit: usize, papers: Option<&HashSet<String>>) -> SearchResult {
+        self.index.search_in(q, limit, papers)
     }
 
     /// `path` relative to the root, `/`-separated (through the canonical paths when the root is

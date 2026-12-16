@@ -195,6 +195,33 @@ so that run changes nothing; it is kept so both generated files are always rebui
 - Add, edit and remove read `tags.toml` strictly: a file that does not parse, has no `[tags]` table, a non-kebab-case tag
   name or a non-string description gets 422 and nothing is written (fix the file by hand). `GET` stays lenient.
 
+## Collections
+
+A Collection is a named group of papers: hand-picked, which can contain others, or a Smart collection, the papers that
+match saved Library filters. They live in `collections.toml` of the Data root (ADR 0022). The core holds the file format and
+the rules (`crates/core/src/collections.rs`); `src/collections.rs` serves and saves them.
+
+An edit changes this file only and rebuilds nothing. It waits for the Dashboard's other writes (the write lock), but not for a
+live Ingest run or Batch. It is saved through a temporary file renamed over the old one, so a save that fails (500) leaves the
+file as it was. A file that cannot be read or is not valid gets 422 with the reasons, for every route below, and is never
+written over: fix it by hand (`merlit check` names the same reasons).
+
+- `GET /api/collections` returns `collections`, those with the same parent in the user's order: `id`, `name`, `parent` (an id, or null), `kind`
+  (`picked` or `smart`), `filters` (`tag`, `author`, `year`, `text`, each null when not set; null for a hand-picked one), `own` (the paper
+  folders added to it) and `papers` (the folders it shows, those of the Collections inside it included), and `tag_missing` (true when its filters use a tag that is
+  no longer in the tag list). Beside them, the folders of the fixed entries: `all`, `recent` (added in the last 30 days, newest
+  first) and `uncollected` (in no hand-picked Collection).
+- `POST /api/collections` with `{"name": "...", "parent": "<id>", "filters": {"tag": "..."}}` creates one, the last of its parent: 201. Without
+  `parent` it is at the top level; with `filters` it is a Smart collection.
+- `PUT /api/collections/<id>` with any of `name`, `move` (`{"parent": "<id>" or null, "position": N}`: the place among the others
+  there, from 0; the last without it) and `filters` (they replace the saved ones). All of it is saved, or nothing.
+- `DELETE /api/collections/<id>` deletes it with every Collection inside it. The papers stay.
+- `POST /api/collections/<id>/papers/add` and `.../papers/remove` with `{"papers": ["<folder>", ...]}`: all of them, or none. Adding
+  one that is there already changes nothing; a paper shown through a Collection inside is removed in that one, which the
+  refusal names.
+- Each edit answers `{id}`. 404 for an unknown Collection or paper, 422 with the reason for a refused edit.
+- All of them are closed to agents.
+
 ## Add papers (Ingest runs)
 
 The **Add papers** panel (opened by the nav's **Add papers** button, shown above the Library, **Close** hides it) scans for loose `papers/*.pdf` and supplements (PDFs inside a paper folder),
@@ -338,6 +365,8 @@ new or removed file without a restart. The index is the Core crate's (`crates/co
 
 - `GET /api/search?q=<text>&limit=<n>` (default 50, at most 500): plain text,
   case-insensitive, white space ignored on both sides (the OCR spaces formulas out).
+  With `&collection=<id>` or `&entry=all|recent|uncollected` (a fixed entry), only the files of the papers it shows are
+  searched, so no note; `total` and `limit` then count those hits alone. 404 for an unknown Collection, 400 for both.
   Answers `{query, total, indexed_files, hits}`; a hit has `file`, `paper`, `kind`
   (`lite`, `si`, `card`, `note`), `page` (PDF page of the nearest preceding marker, null
   for cards and notes), `offset` and the original text `before`, `matched`, `after`.

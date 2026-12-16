@@ -13,6 +13,7 @@ use std::collections::HashSet;
 use std::fmt;
 use std::io;
 
+use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
 use crate::papers::Paper;
@@ -29,7 +30,9 @@ const HEADER: &str = "# Collections of papers: one [[collections]] table each; t
 const RECENT_DAYS: i64 = 30;
 
 /// The saved filters of a Smart collection; None is a filter that is not set.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Filters {
     pub tag: Option<String>,
     pub author: Option<String>,
