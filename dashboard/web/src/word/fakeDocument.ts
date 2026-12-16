@@ -1,5 +1,5 @@
-// A document in memory, for the tests: text, fields and notes in order, and a cursor.
-import { CITATION, isCitation, type WordDocument } from './document.js';
+// A document in memory, for the tests: text, fields, notes and bibliographies in order, and a cursor.
+import { CITATION, isCitation, textOf, type Changes, type DocumentState, type WordDocument } from './document.js';
 import type { Run } from './service.js';
 
 export interface FakeField {
@@ -7,28 +7,56 @@ export interface FakeField {
   data: string;
   text: string;
 }
-export type Piece = string | FakeField | { note: Piece[] };
+export type Piece = string | FakeField | { note: Piece[] } | { bibliography: string[] };
 
 export class FakeDocument implements WordDocument {
   /** Where the next citation goes: before the piece `at` of this list. */
   cursor: { pieces: Piece[]; at: number };
+  tracked = false;
+  /** The changes that were written. */
+  writes: Changes[] = [];
 
   constructor(readonly body: Piece[]) {
     this.cursor = { pieces: body, at: body.length };
   }
 
-  citations(): Promise<string[]> {
-    const data = (pieces: Piece[]): string[] =>
-      pieces.flatMap((p) => {
-        if (typeof p === 'string') return [];
-        if ('note' in p) return data(p.note);
-        return isCitation(p.code) ? [p.data] : [];
-      });
-    return Promise.resolve(data(this.body));
+  private fields(pieces: Piece[] = this.body): FakeField[] {
+    return pieces.flatMap((p) => {
+      if (typeof p === 'string' || 'bibliography' in p) return [];
+      if ('note' in p) return this.fields(p.note);
+      return isCitation(p.code) ? [p] : [];
+    });
+  }
+
+  private get bibliographies(): { bibliography: string[] }[] {
+    return this.body.filter((p) => typeof p !== 'string' && 'bibliography' in p);
+  }
+
+  read(): Promise<DocumentState> {
+    return Promise.resolve({
+      citations: this.fields().map(({ data, text }) => ({ data, text })),
+      bibliographies: this.bibliographies.map((b) => [...b.bibliography]),
+      tracked: this.tracked,
+    });
+  }
+
+  async write(seen: DocumentState, changes: Changes): Promise<boolean> {
+    if (JSON.stringify(await this.read()) !== JSON.stringify(seen)) return false;
+    this.writes.push(changes);
+    const { bibliography, added } = changes;
+    this.fields().forEach((field, i) => {
+      const change = changes.citations[i];
+      if (!change) return;
+      field.data = change.data;
+      if (change.runs) field.text = textOf(change.runs);
+    });
+    if (bibliography) for (const b of this.bibliographies) b.bibliography = bibliography.map(textOf);
+    if (added) this.body.splice(this.cursor.at, 0, { bibliography: added.lines.map(textOf) });
+    return true;
   }
 
   insert(data: string, runs: Run[]): Promise<void> {
-    this.cursor.pieces.splice(this.cursor.at, 0, { code: ` ADDIN ${CITATION} `, data, text: runs.map((r) => r.text).join('') });
+    this.cursor.pieces.splice(this.cursor.at, 0, { code: ` ADDIN ${CITATION} `, data, text: textOf(runs) });
     return Promise.resolve();
   }
 }

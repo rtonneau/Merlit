@@ -445,6 +445,54 @@ mod tests {
         assert_eq!(empty.apa(json!(kept)).0, texts);
     }
 
+    // scenario: word-citations/Opened without Merlit
+    #[test]
+    fn a_document_is_formatted_the_same_from_its_own_data_with_an_empty_base() {
+        let base = Base::new("alone");
+        let mut document = json!([
+            { "items": [{ "key": "Smith_2021", "page": "3-5", "prefix": "see" }, { "key": "Muller_2001", "suffix": "and others" }] },
+            { "items": [{ "key": "Doe_2020x", "hide_author": true }] },
+            { "items": [{ "key": "Roe_2005" }] },
+        ]);
+        let (texts, answer) = base.apa(document.clone());
+        // what the pane keeps in the document
+        for (c, citation) in document.as_array_mut().unwrap().iter_mut().enumerate() {
+            for (i, item) in citation["items"].as_array_mut().unwrap().iter_mut().enumerate() {
+                let key = &answer["citations"][c]["keys"][i];
+                item["key"] = key.clone();
+                item["work"] = answer["works"].as_array().unwrap().iter().find(|w| w["key"] == *key).unwrap().clone();
+            }
+        }
+        std::fs::remove_dir_all(&base.0).unwrap();
+        std::fs::create_dir_all(&base.0).unwrap();
+        let (alone, from_document) = base.apa(document);
+        assert_eq!(alone, texts);
+        assert_eq!((&from_document["citations"], &from_document["bibliography"]), (&answer["citations"], &answer["bibliography"]));
+        assert_eq!(from_document["bibliography"].as_array().unwrap().len(), 4);
+        assert!(from_document["works"].as_array().unwrap().iter().all(|w| w["source"] == "document"));
+    }
+
+    // scenario: word-citations/Changed details reach the document
+    // scenario: reference-list/Ingested paper takes over
+    #[test]
+    fn corrected_details_and_then_the_paper_reach_a_document_that_cites_the_work() {
+        let base = Base::new("ingested");
+        let listed = |title: &str, year: &str| format!("@article{{Late_2022,\n  author = {{Late, L.}},\n  title = {{{title}}},\n  journal = {{J}},\n  year = {{{year}}},\n  doi = {{10.1/late}},\n}}\n");
+        base.file("references.bib", &listed("Before", "2022"));
+        let (_, answer) = base.apa(json!([cite("Late_2022", None)]));
+        let held = json!([{ "items": [{ "key": "Late_2022", "work": answer["works"][0] }] }]);
+        base.file("references.bib", &listed("Corrected", "2023"));
+        let (texts, answer) = base.apa(held.clone());
+        assert_eq!((texts[0].as_str(), &answer["works"][0]["source"]), ("(Late, 2023)", &json!("listed")));
+        assert!(answer["bibliography"][0].to_string().contains("Corrected"));
+        // its paper is ingested, under another key
+        base.card("Late_2024", "[Late L.]", "As published", "2024", "10.1/LATE");
+        let (texts, answer) = base.apa(held);
+        assert_eq!((texts[0].as_str(), &answer["citations"][0]["keys"][0]), ("(Late, 2024)", &json!("Late_2024")));
+        assert_eq!((&answer["works"][0]["source"], &answer["works"][0]["fields"]["title"]), (&json!("paper"), &json!("As published")));
+        assert!(answer["bibliography"][0].to_string().contains("As published"));
+    }
+
     #[test]
     fn a_work_without_details_fails_the_whole_document() {
         let base = Base::new("unknown");

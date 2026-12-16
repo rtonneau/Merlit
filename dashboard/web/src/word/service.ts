@@ -36,9 +36,14 @@ export interface Run {
   small_caps?: boolean;
 }
 
-/** `POST /api/format`: one citation per citation sent, and the details of each work cited. */
+/** `POST /api/format`: one citation per citation sent, the bibliography, and the details of each work cited. */
 export interface Formatted {
   citations: { runs: Run[]; keys: string[] }[];
+  bibliography: { key: string; runs: Run[] }[];
+  /** The lines of an entry after its first are indented. */
+  hanging_indent: boolean;
+  /** What of the base could not be read. */
+  problems: string[];
   works: ({ key: string } & WorkDetails)[];
 }
 

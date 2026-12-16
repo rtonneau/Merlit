@@ -8,16 +8,45 @@ import type { Formatted, Hit, Run } from './service.js';
 export const CITATION: DocumentField = 'MERLIT.CITE';
 /** The newest format this Merlit reads, and the one it writes. The type is the version set in Rust. */
 export const VERSION: DocumentCitation['version'] = 1;
+/** The tag of the content control that holds the bibliography, one paragraph per work. */
+export const BIBLIOGRAPHY = 'MERLIT.BIBLIOGRAPHY';
 /** shortcut: every document is in this style, until the user can choose one for each document (ticket 11). */
 export const STYLE = 'apa';
 
+/** What the document holds of Merlit. */
+export interface DocumentState {
+  /** The citations in document order: a note counts where its mark is. `text`: what is visible, empty when the user
+   * deleted it with track changes on. */
+  citations: { data: string; text: string }[];
+  /** The text of each paragraph of each bibliography: one bibliography, unless the user copied it. */
+  bibliographies: string[][];
+  /** Track changes is on. */
+  tracked: boolean;
+}
+
+/** The formatted text of a bibliography, one line per work. */
+export type Lines = Run[][];
+
+export interface Changes {
+  /** For each citation read, what becomes of it; null: nothing. `runs` null: its visible text stays. */
+  citations: ({ data: string; runs: Run[] | null } | null)[];
+  /** The text of every bibliography; null: nothing changes. */
+  bibliography: Lines | null;
+  /** A bibliography to make below the paragraph of the cursor. */
+  added: { lines: Lines; hanging: boolean } | null;
+}
+
 /** The open document. Every change is whole: when one fails, the document is as before. */
 export interface WordDocument {
-  /** The data of the Merlit citations, in document order: a note counts where its mark is. */
-  citations: () => Promise<string[]>;
+  read: () => Promise<DocumentState>;
+  /** Write all changes at once, without marking them as tracked changes. False, and nothing written: the document is
+   * no longer as `seen`. */
+  write: (seen: DocumentState, changes: Changes) => Promise<boolean>;
   /** Put a citation at the cursor, in the text or in a note, after what is selected. */
   insert: (data: string, runs: Run[]) => Promise<void>;
 }
+
+export const textOf = (runs: Run[]): string => runs.map((r) => r.text).join('');
 
 /** Is this the code of a Merlit citation? The fields of other tools are never touched. */
 export function isCitation(code: string): boolean {
@@ -54,14 +83,19 @@ function isWork(value: unknown): boolean {
   return texts && typeof kind === 'string' && isRecord(fields) && Object.values(fields).every((f) => typeof f === 'string');
 }
 
-/** What the pane says about the citations it leaves as they are. */
-export function notices(data: string[]): string[] {
-  const count = (state: Read['state']): number => data.filter((d) => readCitation(d).state === state).length;
-  const of = (n: number): string => `${String(n)} ${n === 1 ? 'citation' : 'citations'} of this document`;
+const citationsOf = (n: number): string => `${String(n)} ${n === 1 ? 'citation' : 'citations'} of this document`;
+
+/** What the pane says about what it leaves as it is. */
+export function notices({ citations, bibliographies }: DocumentState): string[] {
+  const read = citations.filter((c) => c.text !== '').map((c) => ({ text: c.text, ...readCitation(c.data) }));
+  const count = (state: Read['state']): number => read.filter((r) => r.state === state).length;
   const [newer, unreadable] = [count('newer'), count('unreadable')];
+  const byHand = read.filter((r) => r.state === 'read' && r.citation.text !== r.text).length;
   const out: string[] = [];
-  if (newer > 0) out.push(`Written by a newer version of Merlit and left unchanged: ${of(newer)}. Update Merlit to work with ${newer === 1 ? 'it' : 'them'}.`);
-  if (unreadable > 0) out.push(`Data that Merlit cannot read, left unchanged: ${of(unreadable)}.`);
+  if (newer > 0) out.push(`Written by a newer version of Merlit and left unchanged: ${citationsOf(newer)}. Update Merlit to work with ${newer === 1 ? 'it' : 'them'}.`);
+  if (unreadable > 0) out.push(`Data that Merlit cannot read, left unchanged: ${citationsOf(unreadable)}.`);
+  if (byHand > 0) out.push(`Text changed by hand, left unchanged: ${citationsOf(byHand)}.`);
+  if (bibliographies.length > 1) out.push(`This document has ${String(bibliographies.length)} copies of its bibliography. Delete those you do not need.`);
   return out;
 }
 
@@ -84,28 +118,32 @@ function itemOf(c: Chosen): DocumentWork {
   return { key: c.hit.key, ...typed('page'), ...typed('prefix'), ...typed('suffix'), hide_author: c.hideAuthor };
 }
 
-/** Put the chosen works at the cursor as one citation, formatted on its own. */
-export async function insertCitation(
-  doc: WordDocument,
-  format: (style: string, citations: { items: DocumentWork[] }[]) => Promise<Formatted>,
-  chosen: Chosen[],
-): Promise<void> {
-  const items = chosen.map(itemOf);
-  const { citations, works } = await format(STYLE, [{ items }]);
-  const written = citations.at(0);
-  const text = written?.runs.map((r) => r.text).join('') ?? '';
-  if (!written || !text.trim()) throw new Error('the style writes no text for this citation');
+export type Format = (style: string, citations: { items: DocumentWork[] }[]) => Promise<Formatted>;
+
+/** Citation `i` of a formatted document as it goes into a document; `old`: what it holds now. */
+export function written(old: { items: DocumentWork[] }, { citations, works }: Formatted, i: number): { data: string; text: string; runs: Run[] } {
+  const made = citations.at(i);
+  const text = textOf(made?.runs ?? []);
+  if (!made || !text.trim()) throw new Error(`the style writes no text for the citation of ${old.items.map((item) => item.key).join(', ')}`);
   const data: DocumentCitation = {
+    ...old,
     version: VERSION,
     text,
-    items: items.map((item, i) => {
+    items: old.items.map((item, n) => {
       // the base may have the work under another key
-      const work = works.find((w) => w.key === written.keys[i]);
+      const work = works.find((w) => w.key === made.keys[n]);
       if (!work) throw new Error(`the Word service gave no details of ${item.key}`);
       return { ...item, key: work.key, work: { kind: work.kind, fields: work.fields } };
     }),
   };
-  await doc.insert(JSON.stringify(data), written.runs);
+  return { data: JSON.stringify(data), text, runs: made.runs };
+}
+
+/** Put the chosen works at the cursor as one citation, formatted on its own. */
+export async function insertCitation(doc: WordDocument, format: Format, chosen: Chosen[]): Promise<void> {
+  const items = chosen.map(itemOf);
+  const { data, runs } = written({ items }, await format(STYLE, [{ items }]), 0);
+  await doc.insert(data, runs);
 }
 
 /** One list in document order from two that are. `before` tells, for each pair, whether the first stands before the

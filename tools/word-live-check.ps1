@@ -6,7 +6,8 @@ Checks the Word pane in the real Word on this computer, with made-up data and wi
 .DESCRIPTION
 Starts the debug build of the Word service over plain HTTP on a made-up Data root, registers the pane under an add-in
 id of its own, and opens a made-up document that shows the pane. The pane runs the steps of word-live-check.js and
-reports; the document is then saved, opened again and read again. All is judged here.
+reports; the document is then saved, opened again and read again. In a second document citations are moved and
+updated. All is judged here.
 
 It changes one thing outside its folder (.scratch/word-live-check): its own value below
 HKCU\Software\Microsoft\Office\16.0\WEF\Developer, removed at the end. It refuses to run while Word is open, closes only
@@ -20,7 +21,7 @@ pwsh tools/word-live-check.ps1
 #>
 param(
     [int]$Port = 7899,
-    # For each of the two openings of the document
+    # For each opening of a document
     [int]$TimeoutSeconds = 120
 )
 $ErrorActionPreference = 'Stop'
@@ -59,8 +60,8 @@ Push-Location "$repo/dashboard/web"
 try { npx --no-install rolldown ../../tools/word-live-check.js --file "$dir/steps.js" --log-level warn } finally { Pop-Location }
 if ($LASTEXITCODE -ne 0) { throw 'the steps cannot be bundled' }
 
-# ---- The document: it opens the pane by itself, and holds a citation of EndNote and one of a newer Merlit ----
-function New-Document([string]$Path, [string]$Id) {
+# ---- A document: it opens the pane by itself, and holds a citation of EndNote and one of a newer Merlit ----
+function New-Document([string]$Path, [string]$Id, [switch]$ForUpdate) {
     $w = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
     $package = 'http://schemas.openxmlformats.org/package/2006/relationships'
     $office = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -81,6 +82,16 @@ function New-Document([string]$Path, [string]$Id) {
         (& $text 'Row '),
         (& $text 'Last paragraph ')
     )
+    if ($ForUpdate) {
+        $paragraphs = @(
+            (& $text 'Update check'),
+            ((& $text 'Another tool ') + (& $field 'EN.CITE' $endnote '[1]')),
+            (& $text 'One '),
+            (& $text 'Two '),
+            (& $text 'Three '),
+            (& $text 'Tail')
+        )
+    }
     $head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
     $parts = [ordered]@{
         '[Content_Types].xml'                       = "$head<Types xmlns=`"http://schemas.openxmlformats.org/package/2006/content-types`"><Default Extension=`"rels`" ContentType=`"application/vnd.openxmlformats-package.relationships+xml`"/><Default Extension=`"xml`" ContentType=`"application/xml`"/><Override PartName=`"/word/document.xml`" ContentType=`"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml`"/><Override PartName=`"/word/webextensions/taskpanes.xml`" ContentType=`"application/vnd.ms-office.webextensiontaskpanes+xml`"/><Override PartName=`"/word/webextensions/webextension1.xml`" ContentType=`"application/vnd.ms-office.webextension+xml`"/></Types>"
@@ -123,11 +134,18 @@ function Confirm-That([string]$What, [bool]$Holds, $Seen) {
 function Close-Word {
     $script:doc.Close(0)
     $script:doc = $null
-    foreach ($recent in @($script:word.RecentFiles)) { if ($recent.Name -eq 'live-check.docx') { $recent.Delete() } }
+    foreach ($recent in @($script:word.RecentFiles)) { if ($recent.Name -in 'live-check.docx', 'live-check-update.docx') { $recent.Delete() } }
     if ($script:word.Documents.Count -eq 0) { $script:word.Quit(0) }
     $script:word = $null
     foreach ($used in 'between', 'runs', 'font', 'recent') { Set-Variable $used $null -Scope Script }
     [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+}
+function Wait-WordEnd {
+    $end = (Get-Date).AddSeconds(30)
+    while (Get-Process WINWORD -ErrorAction SilentlyContinue) {
+        if ((Get-Date) -gt $end) { throw 'Word does not end' }
+        Start-Sleep -Milliseconds 500
+    }
 }
 
 $service = $word = $doc = $value = $null
@@ -161,6 +179,7 @@ try {
     Confirm-That 'data of a newer Merlit is told' ($first.pane.value.count -eq 1 -and $first.pane.value.notice -match 'newer version of Merlit') $first.pane
     $two = $first['two works in the text']
     Confirm-That 'two works are inserted as one citation' ($two.ok -and $two.value.said -match '^Citation inserted') $two
+    Confirm-That 'beside a citation of a newer Merlit nothing is renumbered, and the reason is told' ($two.value.said -match 'not updated: A newer version of Merlit') $two
     Confirm-That 'a missing detail is told' (-not $two.value.missing[0] -and $two.value.missing[1] -match 'journal') $two
     Confirm-That 'a citation is inserted in a footnote' ($first['one work in a footnote'].value -match '^Citation inserted') $first['one work in a footnote']
     Confirm-That 'nothing is inserted inside a citation of another tool' ($first['inside a citation of another tool'].value -match 'inside another citation') $first['inside a citation of another tool']
@@ -188,17 +207,54 @@ try {
     # a document shows its pane by itself when Word starts with it, not when a program opens it
     $doc.Save()
     Close-Word
-    $end = (Get-Date).AddSeconds(30)
-    while (Get-Process WINWORD -ErrorAction SilentlyContinue) {
-        if ((Get-Date) -gt $end) { throw 'Word does not end' }
-        Start-Sleep -Milliseconds 500
-    }
+    Wait-WordEnd
     $null = Start-Process $winword "/q `"$path`""
     $again = Wait-Report 'again'
     $doc = [Runtime.InteropServices.Marshal]::BindToMoniker($path)
     $word = $doc.Application
     Confirm-That 'after saving and opening again the data is the same' ((ConvertTo-Json $again.citations -Depth 9) -eq (ConvertTo-Json $first.citations -Depth 9)) $again.citations
     Confirm-That 'and so is the visible text, also that of the other tool' (($again.visible.value -join '|') -eq ($first.visible.value -join '|') -and $again.visible.value -contains '[1]' -and $again.visible.value -contains '(Later, 2200)') @($first.visible, $again.visible)
+
+    # ---- Updating, in a document of its own ----
+    Close-Word
+    Wait-WordEnd
+    $path = (Join-Path $dir 'live-check-update.docx').Replace('/', '\')
+    New-Document $path $id -ForUpdate
+    $null = Start-Process $winword "/q `"$path`""
+    $update = Wait-Report 'update'
+    $doc = [Runtime.InteropServices.Marshal]::BindToMoniker($path)
+    $word = $doc.Application
+    $word.DisplayAlerts = 0
+
+    $made = $update['three citations and a bibliography']
+    $said = @($made.value.said)
+    Confirm-That 'a bibliography is made on request, once, and not in a note' ($made.ok -and $said[3] -match 'not in a note' -and $said[4] -eq 'Bibliography inserted.' -and $said[5] -match 'already has' -and $said[6] -eq 'The document is up to date.') $made
+    Confirm-That 'it lists the three works with a hanging indent' (@($made.value.bibliographies).Count -eq 1 -and @($made.value.bibliographies[0]).Count -eq 3 -and -not (@($made.value.forms) -ne '36 -36 Normal')) $made
+    $numbers = $update.numbers
+    $titles = { param($step) (@($step.value.bibliographies[0]) | ForEach-Object { $_ -match 'handbook' ? 'Roe' : $_ -match 'gap' ? 'Gap' : 'Testauthor' }) -join ' ' }
+    Confirm-That 'another style is written, and then nothing is left to write' (($numbers.value.texts -join '') -eq '[1][2][3]' -and $numbers.value.changed -and -not $numbers.value.again -and (& $titles $numbers) -eq 'Roe Gap Testauthor') $numbers
+    $moved = $update['a moved citation']
+    Confirm-That 'a moved citation is renumbered, the footnote last' (($moved.value.before -join '') -eq '[2][1][3]' -and ($moved.value.texts -join '') -eq '[1][2][3]' -and (& $titles $moved) -eq 'Gap Roe Testauthor') $moved
+    $undone = $update['one step to undo']
+    Confirm-That 'an update is one step to undo' (($undone.value[0] -join '') -eq '[2][1][3]' -and ($undone.value[1] -join '') -eq '[1][2][3]') $undone
+    $half = $update['a write that fails half-way']
+    Confirm-That 'a write that fails half-way leaves the document as it was' ($half.ok -and $half.value.half -and $half.value.same -and -not ('Off 0', 'Off 2', 'TrackAll 0', 'TrackAll 2' | Where-Object { $half.value.$_.why -match 'did not fail|could not' -or -not $half.value.$_.whole -or @($half.value.$_.marked).Count -ne 1 })) $half
+    $kept = $update['the paragraphs of the bibliography']
+    Confirm-That 'the paragraphs of the bibliography keep what the user gave them' (($kept.value.forms -join ' ') -eq '33 #FF0000 33 #FF0000 33 #FF0000' -and (& $titles $kept) -eq 'Roe Gap Testauthor') $kept
+    $tracked = $update['track changes']
+    Confirm-That 'an update marks no change' ($tracked.ok -and @($tracked.value.before).Count -eq @($tracked.value.after).Count -and $tracked.value.after[0] -eq 'TrackAll' -and ($tracked.value.texts -join '') -eq '[1][2][3][1]' -and $tracked.value.notes -match 'Track changes is on') $tracked
+    Confirm-That 'a rejected citation is gone whole' (($tracked.value.rejected -join '') -eq '[1][2][3]' -and $tracked.value.tail -eq 'Tail') $tracked
+    $hand = $update['a text changed by hand']
+    Confirm-That 'a text changed by hand stays and is told' ($hand.value.byHand[1] -eq '[mine]' -and $hand.value.notice -match 'changed by hand' -and ($hand.value.texts -join '') -eq '[1][2][3]') $hand
+    Confirm-That 'nothing is inserted in the bibliography' ($update['in the bibliography'].value -match 'is in the bibliography') $update['in the bibliography']
+    $gone = $update['a deleted bibliography']
+    Confirm-That 'a deleted bibliography does not come back by itself' ($gone.ok -and @($gone.value.gone).Count -eq 0 -and @($gone.value.bibliographies).Count -eq 1) $gone
+    $grown = $update['works that come and go']
+    Confirm-That 'works come into the bibliography and go from it, each with its formatting' ($grown.ok -and @($grown.value.wrong).Count -eq 0 -and (& $titles $grown) -eq (& $titles $gone)) $grown
+    $many = $update['three hundred citations']
+    Confirm-That 'three hundred citations are numbered' ($many.ok -and @($many.value.seen).Count -eq 5 -and -not ($many.value.seen | Where-Object { $_[0] -ne 303 -or -not $_[3] -or $_[4] -ne 303 })) $many
+    Write-Host "       in ms: $($many.value.ms | ConvertTo-Json -Compress)"
+    Confirm-That 'the citation of another tool is as it was' ($update.visible.value -contains '[1]' -and $doc.Paragraphs.Item(2).Range.Text -eq "Another tool [1]`r") $doc.Paragraphs.Item(2).Range.Text
 
     $asked = Get-Content "$dir/requests.log"
     Confirm-That 'the guard refused nothing of Word' (-not ($asked -match '^403')) @($asked -match '^403')

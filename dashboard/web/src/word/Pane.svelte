@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   import { errorText } from '../shared/errors.js';
   import { insertCitation, missingText, notices, type Chosen, type WordDocument } from './document.js';
+  import { updateDocument } from './update.js';
   import { format, health, search, type Hit, type Hits } from './service.js';
 
   let { opening }: { opening: Promise<WordDocument> } = $props();
@@ -17,16 +18,18 @@
   let searchError = $state('');
   let chosen = $state<Chosen[]>([]);
 
-  let busy = $state(false);
+  /** What is being done: one thing at a time. */
+  let busy = $state<'insert' | 'update' | 'bibliography' | null>(null);
   let failed = $state('');
   let done = $state('');
+  let notes = $state.raw<string[]>([]);
 
-  /** Count the citations and say which are left alone. */
+  /** Count the citations and say what is left alone. */
   async function look(open: WordDocument): Promise<void> {
     try {
-      const data = await open.citations();
-      count = data.length;
-      left = notices(data);
+      const now = await open.read();
+      count = now.citations.filter((c) => c.text !== '').length;
+      left = notices(now);
     } catch (e) {
       failed ||= `Merlit could not read the citations of this document: ${errorText(e)}`;
     }
@@ -64,19 +67,28 @@
     failed = done = '';
   }
 
-  async function insert(): Promise<void> {
-    if (!doc || busy || chosen.length === 0) return;
-    busy = true;
+  async function act(what: NonNullable<typeof busy>): Promise<void> {
+    if (!doc || busy) return;
+    busy = what;
     failed = done = '';
+    notes = [];
+    let failure = 'The citation was not inserted';
     try {
-      await insertCitation(doc, format, $state.snapshot(chosen));
-      chosen = [];
-      done = 'Citation inserted.';
+      if (what === 'insert') {
+        await insertCitation(doc, format, $state.snapshot(chosen));
+        chosen = [];
+        done = 'Citation inserted.';
+      }
+      failure = what === 'bibliography' ? 'The bibliography was not inserted' : 'The document was not updated';
+      const updated = await updateDocument(doc, format, what === 'bibliography');
+      notes = updated.notes;
+      if (what === 'bibliography') done = 'Bibliography inserted.';
+      if (what === 'update') done = updated.changed ? 'Document updated.' : 'The document is up to date.';
     } catch (e) {
-      failed = `The citation was not inserted: ${errorText(e)}`;
+      failed = `${failure}: ${errorText(e)}`;
     }
     await look(doc);
-    busy = false;
+    busy = null;
   }
 
   const name = (hit: Hit): string => hit.title ?? hit.key;
@@ -108,7 +120,7 @@
             <button
               type="button"
               class="w-full px-3 py-2 text-left hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-slate-800"
-              disabled={busy || chosen.some((c) => c.hit.key === hit.key)}
+              disabled={busy !== null || chosen.some((c) => c.hit.key === hit.key)}
               data-key={hit.key}
               onclick={() => { choose(hit); }}
             >
@@ -125,7 +137,7 @@
     <section aria-labelledby="chosen" class="flex flex-col gap-2">
       <h2 id="chosen">Citation</h2>
       {#each chosen as work, i (work.hit.key)}
-        <fieldset class="card flex min-w-0 flex-col gap-2 p-3" disabled={busy} data-chosen={work.hit.key}>
+        <fieldset class="card flex min-w-0 flex-col gap-2 p-3" disabled={busy !== null} data-chosen={work.hit.key}>
           <legend class="sr-only">{name(work.hit)}</legend>
           <div class="flex items-start justify-between gap-2">
             <span class="min-w-0">
@@ -146,11 +158,20 @@
     </section>
   {/if}
 
-  <button type="button" class="btn btn-primary justify-center" disabled={!doc || busy || chosen.length === 0} onclick={() => void insert()} data-insert>
-    {busy ? 'Inserting...' : 'Insert at the cursor'}
+  <button type="button" class="btn btn-primary justify-center" disabled={!doc || busy !== null || chosen.length === 0} onclick={() => void act('insert')} data-insert>
+    {busy === 'insert' ? 'Inserting...' : 'Insert at the cursor'}
   </button>
+  <div class="flex flex-wrap gap-2">
+    <button type="button" class="btn" disabled={!doc || busy !== null} onclick={() => void act('update')} data-update>
+      {busy === 'update' ? 'Updating...' : 'Update'}
+    </button>
+    <button type="button" class="btn" disabled={!doc || busy !== null} onclick={() => void act('bibliography')} data-bibliography title="Below the paragraph of the cursor. Merlit keeps it up to date and replaces what you type in it.">
+      {busy === 'bibliography' ? 'Inserting...' : 'Insert bibliography'}
+    </button>
+  </div>
+  <p role="status" data-done>{done}</p>
   {#if failed}<p role="alert" class="err" data-failed>{failed}</p>{/if}
-  <p role="status">{done}</p>
+  {#each notes as note (note)}<p class="warn" data-note>{note}</p>{/each}
 
   <footer>
     <small>
