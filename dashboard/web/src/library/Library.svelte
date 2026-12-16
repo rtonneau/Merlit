@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import Paper from '../paper/Paper.svelte';
   import Ingest from '../ingest/Ingest.svelte';
   import { tagTitle } from '../tagInfo.svelte.js';
   import type { OneUse } from '../oneUse.js';
-  import type { Library as LibraryList, Paper as PaperRow, SearchResult } from '../generated/api.js';
+  import { ALL_PAPERS, entryName, isFixed, papersChanged, papersIn, searchUrl, type Entry } from '../collections/collections.js';
+  import type { ApiError, CollectionList, Library as LibraryList, Paper as PaperRow, SearchResult } from '../generated/api.js';
   import type { LibraryFilter, FilterRequest, OpenRequest } from '../shared/types.js';
   import type { Check, LibraryControls, PapersList, Views } from '../screen/index.js';
 
@@ -18,8 +19,10 @@
   let q = $state('');
   let searchBox = $state<HTMLInputElement>();
   let open = $state<{ folder: string; page: number; si: boolean; tab?: string } | null>(null); // the paper view
-  // home, add: bumped by the top-nav Library and Add papers buttons. filterRequest: { tag } or
-  // { author } plus a counter n, from the Authors view.
+  // home, add: bumped by the top-nav Library and Add papers buttons (home: also by an entry of the side
+  // bar). filterRequest: { tag } or { author } plus a counter n, from any tag or author clicked.
+  // entry: the entry of the side bar whose papers are shown; collections: what each entry holds.
+  // onfilter: a tag or an author was clicked; onpapers: the papers were loaded.
   // views: the registry of the agent's screen commands (src/screen; desktop only).
   interface Props {
     home?: number;
@@ -27,9 +30,13 @@
     addClick?: OneUse | null;
     filterRequest?: FilterRequest | null;
     openRequest?: OpenRequest | null;
+    entry?: Entry;
+    collections?: CollectionList | null;
+    onfilter: (filter: LibraryFilter) => void;
+    onpapers: () => unknown;
     views?: Views | null;
   }
-  let { home = 0, add = 0, addClick = null, filterRequest = null, openRequest = null, views = null }: Props = $props();
+  let { home = 0, add = 0, addClick = null, filterRequest = null, openRequest = null, entry = ALL_PAPERS, collections = null, onfilter, onpapers, views = null }: Props = $props();
 
   // Close the paper, clear every other filter and the text, set the requested filter.
   function applyFilter(f: LibraryFilter) {
@@ -38,6 +45,7 @@
     q = '';
     tag = f.tag ?? '';
     author = f.author ?? '';
+    searchFailure = '';
   }
 
   $effect(() => {
@@ -50,16 +58,20 @@
   });
 
   // The Library button goes back to the full Library: it closes a paper and clears every filter and
-  // the text. Only a change of `home` does: the effects run in order at mount, and this one must not
+  // the text. So does an entry of the side bar; Recently added also drops the column sort, so that it
+  // opens newest first. Only a change of `home` does: the effects run in order at mount, and this one must not
   // undo a filter `filterRequest` set or close a paper `openRequest` just opened.
   let lastHome: number | undefined; // undefined until the first run, which only records the value seen at mount
   $effect(() => {
-    if (lastHome !== undefined && home !== lastHome) applyFilter({});
+    if (lastHome !== undefined && home !== lastHome) {
+      applyFilter({});
+      if (isFixed(entry, 'recent')) sortBy = '';
+    }
     lastHome = home;
   });
 
-  // Full-text search (Enter): { query, total, indexed_files, hits }
-  let result = $state<SearchResult | null>(null);
+  // Full-text search (Enter): { query, total, indexed_files, hits }, and the request it answers
+  let result = $state<(SearchResult & { url: string }) | null>(null);
   let searchFailure = $state('');
   let busy = $state(false);
   let seq = 0;
@@ -76,6 +88,7 @@
     errors = d.errors;
     failure = '';
     loading = false;
+    onpapers();
   }
 
   function loadPapers() {
@@ -89,15 +102,23 @@
   $effect(() => {
     firstLoad = loadPapers();
   });
+  // A paper added or removed elsewhere (a synced file) is seen first in the side bar's list, which is
+  // loaded every 10 s: the papers then follow. Only a new list starts this, never the papers themselves.
+  $effect(() => {
+    if (collections && !untrack(() => loading || !papersChanged(papers, collections))) void loadPapers();
+  });
+
+  // What the open entry shows: the filters, the sorting and the search cover these papers only.
+  let inEntry = $derived(papersIn(papers, entry, collections));
 
   const uniq = <T,>(xs: T[]) => [...new Set(xs)].sort();
-  let tags = $derived(uniq(papers.flatMap((p) => p.tags)));
-  let authorNames = $derived(uniq(papers.flatMap((p) => p.authors)));
-  let years = $derived(uniq(papers.map((p) => p.year).filter((y) => y != null)));
+  let tags = $derived(uniq(inEntry.flatMap((p) => p.tags)));
+  let authorNames = $derived(uniq(inEntry.flatMap((p) => p.authors)));
+  let years = $derived(uniq(inEntry.map((p) => p.year).filter((y) => y != null)));
   let needle = $derived(q.trim().toLowerCase());
   // Filters combine: a paper must match every one that is set; the box matches key, title, tags, authors.
   let shown = $derived(
-    papers.filter(
+    inEntry.filter(
       (p) =>
         (!tag || p.tags.includes(tag)) &&
         (!author || p.authors.includes(author)) &&
@@ -111,7 +132,7 @@
     )
   );
   // Column sort: a header click sorts ascending, a second click descending. With no
-  // column chosen the server's folder order stays. No year (or added date) sorts last; ties by key.
+  // column chosen the server's order stays (folders; in an entry of the side bar, its own). No year (or added date) sorts last; ties by key.
   type SortCol = '' | 'key' | 'year' | 'added' | 'title';
   let sortBy = $state<SortCol>('');
   let sortDir = $state(1); // 1 ascending, -1 descending
@@ -151,26 +172,26 @@
 
   let byFolder = $derived<Partial<Record<string, PaperRow>>>(Object.fromEntries(papers.map((p) => [p.folder, p])));
 
-  // A new query clears the full-text hits of the old one.
+  // A new query or another entry clears the full-text hits of the old one.
+  let url = $derived(searchUrl(q.trim(), entry));
   $effect(() => {
-    // eslint-disable-next-line @typescript-eslint/no-unused-expressions -- reads `q`, so that the effect runs again when it changes
-    q;
-    if (result && result.query !== q.trim()) result = null;
+    if (result && result.url !== url) result = null;
   });
 
   // Returns the result shown, { error }, or null when a later search replaced this one.
   async function fullText(): Promise<SearchResult | { error: string } | null> {
     const query = q.trim();
     if (!query) return null;
+    const asked = url;
     const mine = ++seq;
     busy = true;
     searchFailure = '';
     try {
-      const r = await fetch('/api/search?q=' + encodeURIComponent(query));
-      if (!r.ok) throw new Error('HTTP ' + String(r.status));
-      const d = (await r.json()) as SearchResult;
+      const r = await fetch(asked);
+      const d = (await r.json()) as SearchResult & Partial<ApiError>;
+      if (!r.ok) throw new Error(d.error || 'HTTP ' + String(r.status));
       if (mine !== seq) return null;
-      result = { ...d, query };
+      result = { ...d, query, url: asked };
       return d;
     } catch (e) {
       if (mine !== seq) return null;
@@ -238,7 +259,7 @@
 
 {#if open}
   {#key open.folder}
-    <Paper folder={open.folder} page={open.page} si={open.si} tab={open.tab} {views} onclose={() => (open = null)} onsaved={loadPapers} onfilter={applyFilter} onopen={(f: string) => (open = { folder: f, page: 1, si: false })} />
+    <Paper folder={open.folder} page={open.page} si={open.si} tab={open.tab} {views} onclose={() => (open = null)} onsaved={loadPapers} {onfilter} onopen={(f: string) => (open = { folder: f, page: 1, si: false })} />
   {/key}
 {:else if loading}
   <p>Loading...</p>
@@ -262,18 +283,20 @@
     <select bind:value={tag}>
       <option value="">All tags</option>
       {#each tags as t, i (i)}<option value={t}>{t}</option>{/each}
-      <!-- A tag of the tag list that no paper has, set by a screen command. -->
+      <!-- A filter that no paper of the open entry has, set by a screen command (also below). -->
       {#if tag && !tags.includes(tag)}<option value={tag}>{tag}</option>{/if}
     </select>
     <select bind:value={author}>
       <option value="">All authors</option>
       {#each authorNames as a, i (i)}<option value={a}>{a}</option>{/each}
+      {#if author && !authorNames.includes(author)}<option value={author}>{author}</option>{/if}
     </select>
     <select bind:value={year}>
       <option value="">All years</option>
       {#each years as y, i (i)}<option value={String(y)}>{y}</option>{/each}
+      {#if year && !years.some((y) => String(y) === year)}<option value={year}>{year}</option>{/if}
     </select>
-    <small>{shown.length} of {papers.length} papers</small>
+    <small>{shown.length} of {inEntry.length} papers{isFixed(entry, 'all') ? '' : ` in “${entryName(entry, collections)}”`}</small>
   </div>
 
   {#if errors.length}
@@ -351,11 +374,11 @@
                   title={tagTitle(t) ?? `Show the ${t} papers`}
                   onclick={(e) => {
                     e.stopPropagation();
-                    applyFilter({ tag: t });
+                    onfilter({ tag: t });
                   }}>{t}</button>{/each}</div></td>
           </tr>
         {:else}
-          <tr><td colspan="6">No paper matches the filters.</td></tr>
+          <tr><td colspan="6">{inEntry.length ? 'No paper matches the filters.' : 'No paper here.'}</td></tr>
         {/each}
       </tbody>
     </table>

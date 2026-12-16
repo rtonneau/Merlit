@@ -19,8 +19,10 @@
     onpause: () => Promise<void>;
     onresume: () => Promise<void>;
     children?: Snippet;
+    /** The height of the bar in pixels, for what stays under it. */
+    height?: number;
   }
-  let { counts, current, root, issues, queued, link, go, onpause, onresume, children }: Props = $props();
+  let { counts, current, root, issues, queued, link, go, onpause, onresume, children, height = $bindable(0) }: Props = $props();
   let tone = $derived(issueTone(issues));
 
   const tab = 'inline-flex items-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-sm font-medium transition-colors';
@@ -36,7 +38,7 @@
   ];
 </script>
 
-<header class="sticky top-0 z-10 border-b border-slate-200 bg-white/85 backdrop-blur dark:border-slate-800 dark:bg-slate-950/85">
+<header bind:offsetHeight={height} class="sticky top-0 z-10 border-b border-slate-200 bg-white/85 backdrop-blur dark:border-slate-800 dark:bg-slate-950/85">
   <div class="mx-auto flex max-w-[110rem] items-center gap-3 px-4 py-3">
     <button
       class="flex shrink-0 items-center gap-2 rounded-lg"

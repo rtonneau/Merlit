@@ -104,10 +104,12 @@ on each of its records, then rebuilds `records.sql` and `records.sqlite`. Nothin
   `{"id", "panel"?}`: `{message}`, 422 with the command's reason, 404 for an unknown paper. All three are closed to agents;
   Mark verified is the user's click and has no Confirm request (a human compared the Overlay with the page).
 
-The filters combine: tag, author (the card's "Surname I." form) and year dropdowns, plus the text box. In the
+The filters combine: tag, author (the card's "Surname I." form) and year dropdowns, plus the text box. They, the
+sorting and the full-text search cover the open entry of the side bar only (see Collections); the count beside them
+names it. In the
 table, a tag badge is a button: a click shows the Library filtered by that tag. The paper view header lists the
 authors, each name a button, and its tag badges are buttons too. Clicking a tag or an author there (or in the table)
-closes the paper, clears the other filters and the text, and sets that one filter. `GET /api/papers` carries each
+closes the paper, goes back to all papers, clears the other filters and the text, and sets that one filter. `GET /api/papers` carries each
 paper's `authors`.
 
 ## Citations inside the base
@@ -202,6 +204,18 @@ so that run changes nothing; it is kept so both generated files are always rebui
 A Collection is a named group of papers: hand-picked, which can contain others, or a Smart collection, the papers that
 match saved Library filters. They live in `collections.toml` of the Data root (ADR 0022). The core holds the file format and
 the rules (`crates/core/src/collections.rs`); `src/collections.rs` serves and saves them.
+
+The **side bar**, at the left of every view (`web/src/collections/`), lists All papers, Recently added, Not in a collection
+and the tree of Collections, each with its number of papers. A click opens the Library on the papers of that entry, with
+no paper open and no filter set, and marks it; it asks first when that would lose input. With no column sorted, the
+papers are in the entry's own order, so Recently added opens newest first. The logo, the Library tab, Add papers and a
+click on a tag or an author go back to all papers; Find in library and a paper opened from another view keep the open
+entry. The button at the top of the side bar collapses and shows it (remembered in the browser).
+
+The Collections are loaded again each time the Library loads its papers, and every 10 s with the counts of the nav
+bar; when they list other papers than the Library shows (a synced file), it loads its papers again. If the file cannot be
+read, the side bar shows the reason beside the last Collections it read, and All papers goes on working. An open
+Collection that is gone gives way to all papers.
 
 The rename of a tag and the rename or merge of an author rewrite the saved filters that use the name, with their other
 files: all of them, or none. The file is then written, and put back on a failure, as in an edit (below).
@@ -473,7 +487,7 @@ unsaved input asks first. A browser tab also shows in its nav bar the counts (op
 and queued Tasks), the agent link and the Data root. The App window (`merlit app`, known by `window.ipc`) keeps those
 in a status bar at the bottom, and its nav bar does not repeat them; the agent link's panel opens upwards; a click on
 a count opens its view. The agent's notices and the out-of-date message show under the nav bar, only when there is
-one (`web/src/shell/`).
+one (`web/src/shell/`). Below the nav bar, every view has the side bar at its left (see Collections).
 
 ## Dashboard link (agents)
 

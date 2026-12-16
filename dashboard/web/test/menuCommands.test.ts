@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
-import { PAGE_COMMANDS, createMenuCommands, saveTheme, viewCommand, type MenuApp, type PageCommand } from '../src/menuCommands.js';
+import { PAGE_COMMANDS, createMenuCommands, openEntry, saveTheme, viewCommand, type MenuApp, type PageCommand } from '../src/menuCommands.js';
 import { createViews, type ViewName } from '../src/screen/index.js';
 
 /** An App that records what the page's controls were asked to do. */
@@ -24,7 +24,7 @@ function setup(unsaved: string | null = null, answer = true) {
   const app: MenuApp = {
     views,
     view: () => state.view,
-    go(view) { log.push('go ' + view); state.view = view === 'Add papers' ? 'Library' : view; },
+    go(view, entry) { log.push('go ' + view + (entry ? ' ' + JSON.stringify(entry) : '')); state.view = view === 'Add papers' ? 'Library' : view; },
     show(view) { log.push('show ' + view); state.view = view; },
     flush: () => Promise.resolve(),
     unsaved: () => unsaved,
@@ -34,7 +34,7 @@ function setup(unsaved: string | null = null, answer = true) {
     setTheme(t) { log.push('theme ' + t); return Promise.resolve(); },
     toggleLink() { log.push('link'); return Promise.resolve(); },
   };
-  return { run: createMenuCommands(app), log, questions, state };
+  return { app, run: createMenuCommands(app), log, questions, state };
 }
 
 // scenario: desktop-app/Menu command acts on the Dashboard
@@ -111,6 +111,25 @@ test('a command that leaves nothing does not ask', async () => {
   await t.run('view.tags');
   assert.deepEqual(t.log, ['go Tags']);
   assert.deepEqual(t.questions, []);
+});
+
+// scenario: dashboard/Entry opens the Library on its papers
+test('an entry of the side bar opens the Library on it, and asks first when input would be lost', async () => {
+  for (const view of ['Library', 'Issues'] as const) {
+    const free = setup();
+    free.state.view = view;
+    await openEntry(free.app, { collection: 'flash' });
+    assert.deepEqual(free.log, ['go Library {"collection":"flash"}']);
+    assert.deepEqual(free.questions, []);
+    const declined = setup('typed', false);
+    declined.state.view = view;
+    await openEntry(declined.app, { entry: 'recent' });
+    assert.deepEqual(declined.log, []);
+    assert.deepEqual(declined.questions, ['typed']);
+    const accepted = setup('typed', true);
+    await openEntry(accepted.app, { entry: 'recent' });
+    assert.deepEqual(accepted.log, ['go Library {"entry":"recent"}']);
+  }
 });
 
 // scenario: desktop-app/Menu command acts on the Dashboard
