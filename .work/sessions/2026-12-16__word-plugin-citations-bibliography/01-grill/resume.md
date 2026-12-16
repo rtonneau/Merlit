@@ -51,6 +51,7 @@ Throwaway test on 2026-12-16 with Word 16.0.20625 (x64), over plain HTTP; files 
 
 - The `HKCU\Software\Microsoft\Office\16.0\WEF\Developer` registration loads the pane and shows its ribbon button, also after a Word restart, with no prompt and no administrator rights. WordApi up to 1.9 and WordApiDesktop up to 1.4 are supported.
 - An `Addin` field can be inserted in the body and in a footnote, with its data and visible text set and read back, also with track changes on; the data is in the saved file as base64 UTF-16LE in `w:fldData`.
+- Corrected in ticket 09: text written to `field.result` of a new `Addin` field lands behind the field, not in it. Insert a `Quote` field with a text, then set its code to `ADDIN ...`. In a file made outside Word, the base64 of `w:fldData` must end with a line break, or Word cuts the data.
 - `getSelection().fields` does not find the field around the cursor. Reading the fields of the cursor's paragraph and comparing locations with `compareLocationWith` does, in footnotes too. The same call orders footnotes against body citations.
 - EndNote: the inline form is read from the field code; the data form comes back from `field.data` as UTF-8 bytes packed in UTF-16 units, and from `getOoxml` as `w:fldData`.
 - `getFileAsync` returns the document; `createDocument(base64).open()` opens a copy as an untitled window, so the conversion can run on the file in Rust.
