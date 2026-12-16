@@ -1027,6 +1027,85 @@ export interface MaintenanceState {
     templates: CommandStatus;
 }
 
+export type LogKind = "action" | "error" | "detail";
+
+/**
+ * Who asked.
+ */
+export type LogSource = "user" | "agent";
+
+/**
+ * How an action went.
+ */
+export type LogOutcome = "done" | "refused" | "failed";
+
+/**
+ * One entry of the Log.
+ */
+export interface LogEntry {
+    /**
+     * Rises with every new entry; an entry that is counted again keeps its own.
+     */
+    id: number;
+    /**
+     * Local time, RFC 3339.
+     */
+    time: string;
+    kind: LogKind;
+    /**
+     * The action, the failed request, or the label of the button or box.
+     */
+    name: string;
+    source: LogSource;
+    /**
+     * Of an action; null for the other kinds.
+     */
+    outcome: LogOutcome | null;
+    /**
+     * What a done action made or changed, why it was refused or failed, or the message of an error; may be empty.
+     */
+    reason: string;
+    /**
+     * Times an error came, with no action between; 1 for the rest.
+     */
+    count: number;
+    /**
+     * The time of the last of those; the time for the rest.
+     */
+    last: string;
+}
+
+/**
+ * `GET /api/log`: the entries, newest first.
+ */
+export interface LogView {
+    entries: LogEntry[];
+}
+
+/**
+ * What the page reports: an error it met, or a button or box that sent nothing.
+ */
+export type LogPageKind = "detail" | "error";
+
+export interface LogPageEntry {
+    kind: LogPageKind;
+    /**
+     * The button by its label, the box, or what the page was at when the error came.
+     */
+    label: string;
+    /**
+     * An error's message; a detail has none.
+     */
+    message?: string;
+}
+
+/**
+ * `POST /api/log`: at most 50 entries; a label or message longer than the limits is cut.
+ */
+export interface LogPageBody {
+    entries: LogPageEntry[];
+}
+
 /**
  * `GET /api/health`.
  */

@@ -1165,6 +1165,7 @@ fn agent_rule(method: &Method, route: Option<&str>) -> AgentRule {
         ("POST", "/api/tasks/from-issues") => Closed(BULK_TASKS_REASON),
         ("POST", "/api/ingest/upload" | "/api/ingest/remove") => Closed(PDF_FILES_REASON),
         ("POST", "/api/maintenance/{command}") => Closed(MAINTENANCE_REASON),
+        ("GET" | "POST", "/api/log") => Closed(crate::log::LOG_REASON),
         _ => Closed(NOT_OPEN_REASON),
     }
 }
@@ -1226,7 +1227,7 @@ async fn list_write(
 ) -> Response {
     let status = res.status();
     if status.is_success() {
-        let note = res.extensions().get::<WriteNote>().map(|n| n.0.clone()).unwrap_or_default();
+        let note = note_of(&res).unwrap_or_default();
         link.wrote(write, action, note, target.filter(|_| write.paper));
         return res;
     }
@@ -1271,6 +1272,11 @@ struct WriteNote(String);
 pub fn noted(mut res: Response, note: impl Into<String>) -> Response {
     res.extensions_mut().insert(WriteNote(note.into()));
     res
+}
+
+/// The line [`noted`] put on `res`.
+pub(crate) fn note_of(res: &Response) -> Option<String> {
+    res.extensions().get::<WriteNote>().map(|n| n.0.clone())
 }
 
 // ---- The link's routes ----
@@ -1360,10 +1366,16 @@ async fn command(
     } else {
         format!("screen: {} {args}", body.command)
     };
-    match run_listed(link, action, body.command, args).await {
+    // The Log names the command, never its arguments.
+    let note = crate::log::Note {
+        name: Some(format!("Screen command {}", bounded(body.command.clone(), 60))),
+        ..Default::default()
+    };
+    let res = match run_listed(link, action, body.command, args).await {
         Ok((tab, result)) => Json(json!({ "tab": tab, "result": result })).into_response(),
         Err(e) => crate::error(e.status, e.reason),
-    }
+    };
+    crate::log::noted(res, note)
 }
 
 async fn read_screen(State(link): State<Arc<Link>>) -> Response {
@@ -2255,6 +2267,8 @@ pub(crate) mod tests {
             row("POST", "/api/openalex/test", "/api/openalex/test", None, Closed(SETTINGS_REASON)),
             // not read by agents either: it holds the check's errors with their papers, the user's to run
             get("/api/maintenance", "/api/maintenance", Closed(NOT_OPEN_REASON)),
+            get("/api/log", "/api/log", Closed(crate::log::LOG_REASON)),
+            row("POST", "/api/log", "/api/log", Some(json!({ "entries": [] })), Closed(crate::log::LOG_REASON)),
             row("POST", "/api/maintenance/{command}", "/api/maintenance/check", None, Closed(MAINTENANCE_REASON)),
             get("/api/link/status", "/api/link/status", OfLink(200)),
             get("/api/link/screen", "/api/link/screen", OfLink(409)),
@@ -2295,7 +2309,7 @@ pub(crate) mod tests {
     }
 
     /// Every `(method, route)` the app registers, as its source says: `.route("..", get(..)..)`.
-    fn registered() -> std::collections::BTreeSet<(String, String)> {
+    pub(crate) fn registered() -> std::collections::BTreeSet<(String, String)> {
         let mut found = std::collections::BTreeSet::new();
         for source in [include_str!("lib.rs"), include_str!("link.rs"), include_str!("confirm.rs")] {
             let code = &source[..source.find("mod tests {").expect("the tests module")];

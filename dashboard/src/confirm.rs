@@ -45,6 +45,7 @@ use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{Map, Value};
 
 use crate::link::{self, Changed, Confirm, ConfirmState, Link, Outcome};
+use crate::log::{self, LogSource};
 use crate::{authors, collections, dto, error, ingest, issues, settings, tags, tasks, AppState};
 
 /// Largest body of a request or of an answer: a Ruling's text of `RULING_MAX` characters fits,
@@ -628,9 +629,9 @@ fn prepare(st: &AppState, request: &Request, today: &str) -> Result<Prepared, Re
 fn execute(st: &AppState, request: &Request, text: Option<&str>, today: &str, stamp: &str) -> Response {
     match request {
         Request::Ingest { pdfs, budget } => {
-            crate::ingest_start_locked(st, pdfs, budget.unwrap_or(settings::DEFAULT_INGEST_BUDGET), stamp)
+            crate::ingest_start_locked(st, pdfs, budget.unwrap_or(settings::DEFAULT_INGEST_BUDGET), stamp, LogSource::Agent)
         }
-        Request::Batch { ocr_cap } => crate::start_tasks_locked(st, ocr_cap.unwrap_or(0), today),
+        Request::Batch { ocr_cap } => crate::start_tasks_locked(st, ocr_cap.unwrap_or(0), today, LogSource::Agent),
         // The text the user left in the dialog; `accept` makes sure there is one.
         Request::Ruling { issue, .. } => crate::ruling_locked(st, issue, text.unwrap_or_default(), today),
         Request::Done { issue } => crate::done_locked(st, issue),
@@ -806,7 +807,20 @@ async fn accept(
     // In a task of its own: it runs to its end and is recorded also when the tab stops waiting.
     let task = tokio::spawn(run(cx.link.clone(), cx.app.clone(), taken, text));
     match task.await {
-        Ok(ended) => Json(ended).into_response(),
+        Ok(ended) => {
+            // The tab's click ran what the agent asked for: the Log says so.
+            let outcome = match ended.state {
+                ConfirmState::Done => log::LogOutcome::Done,
+                ConfirmState::Failed => log::LogOutcome::Failed,
+                _ => log::LogOutcome::Refused,
+            };
+            let note = log::Note {
+                name: Some(format!("Confirmed for the agent: {}", ended.summary)),
+                source: Some(LogSource::Agent),
+                outcome: Some((outcome, ended.reason.clone())),
+            };
+            log::noted(Json(ended).into_response(), note)
+        }
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }

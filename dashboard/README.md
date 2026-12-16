@@ -347,6 +347,30 @@ command that was left running shows its progress on return. The check's errors a
 the Library; the warnings follow. Vectors and templates ask first, in the page (minutes and a model download; edits to the
 template files are overwritten); Cancel sends no request. The agent's `view` command (`screen_view`) accepts `Maintenance`.
 
+## Log
+
+The server keeps a Log of what was asked of it and how it went (`src/log.rs`; not the agent activity list of the
+Dashboard link, which is unchanged). It has three kinds of entry: an **action** (a request that changes or starts
+something, with a plain name such as `Create collection` or `Save card <folder>`, who asked, `user` or `agent` by the
+agent header, and `done`, `refused` (a 4xx answer) or `failed` (a 5xx one) with what was done or the server's reason), an **error** (a
+failed `GET`, with its path and no query string, or an error the page reports; an identical one with no action since raises
+`count` and `last`) and a **detail** (a button or box of the page that sent nothing). A Maintenance command, a Batch and an
+Ingest run also leave an entry when this server sees them end (`Maintenance check ended`, `Batch ended`, `Ingest run
+ended`, with the error, the exit of the launcher and, for an Ingest run, its final result); the entry of their start is
+the one of the request. What a Confirm request makes run is the agent's: `Confirmed for the agent: <summary>`.
+
+- `GET /api/log`: `{entries}`, newest first, each `{id, time, kind, name, source, outcome, reason, count, last}`.
+- `POST /api/log` with `{"entries": [{"kind": "detail" | "error", "label": "...", "message": "..."}]}` (at most 50;
+  `message` only for an error): 204. A label or message over its limit is cut; another kind, a field or an empty label is
+  refused (422). The page's own calls of these two routes, and of the tabs' focus and result routes, are not logged.
+- Closed to agents: both are refused (403), and the refusal is in the Log and in the activity list.
+- Every route that is not a `GET` has a name in `NAMES` of `log.rs` or is in its list of bookkeeping routes; a test fails
+  otherwise, so a new route is named when it is added. The reason of a request that takes a secret or typed text (an API
+  key, the Contact e-mail) is not kept, and neither a body nor a query string is ever read.
+- The newest 1,000 actions and errors and, apart, the newest 1,000 details are kept, in memory and in
+  `log/log.jsonl` of the state folder of the Data root (one JSON line each; a line that does not parse is skipped; the
+  file is rewritten when it holds about twice that). A file that cannot be written stops nothing: the entries stay in memory.
+
 ## Machine settings
 
 `env/<MACHINE>/settings.toml` (MACHINE = `COMPUTERNAME` upper-cased; one tracked file per desktop, ADR 0002)

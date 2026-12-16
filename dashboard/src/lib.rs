@@ -14,6 +14,7 @@ mod golden;
 mod ingest;
 mod issues;
 mod link;
+mod log;
 mod maintenance;
 mod papers;
 mod search;
@@ -101,6 +102,8 @@ struct AppState {
     write_lock: Arc<Mutex<()>>,
     /// The Maintenance commands: the state of each, and the one that runs.
     maintenance: Arc<maintenance::Maintenance>,
+    /// The Log: what was asked of the Dashboard and how it went.
+    log: Arc<log::Log>,
     /// How a Loose PDF is removed: the OS Recycle Bin (a folder under the temp directory in tests).
     remover: ingest::Remover,
     /// The API keys (the OS keyring and the environment; a keyring file in tests).
@@ -387,16 +390,20 @@ struct StartBody {
 
 pub(crate) const BATCH_INGEST_LIVE: &str = "an Ingest run is live; start the Batch when it ends";
 
-/// Start a Batch of the Selection (the write lock held: see `locked`).
-fn start_tasks_locked(st: &AppState, ocr_cap: u32, today: &str) -> Response {
+/// Start a Batch of the Selection, asked by `source` (the write lock held: see `locked`).
+fn start_tasks_locked(st: &AppState, ocr_cap: u32, today: &str, source: log::LogSource) -> Response {
     if let Some(busy) = st.maintenance.blocks("the Batch") {
         return busy;
     }
     if tasks::slot_alive(&st.ingest) {
         return error(StatusCode::CONFLICT, BATCH_INGEST_LIVE);
     }
-    match tasks::start(&st.root, &st.launcher, today, ocr_cap, &st.batch) {
-        Ok(started) => Json(started).into_response(),
+    let on_end = Some(log::batch_ended(st.log.clone(), source));
+    match tasks::start(&st.root, &st.launcher, today, ocr_cap, &st.batch, on_end) {
+        Ok(started) => {
+            tasks::watch(st.batch.clone());
+            Json(started).into_response()
+        }
         Err(e) => start_error(e),
     }
 }
@@ -416,7 +423,7 @@ async fn start_tasks(State(st): State<AppState>, Json(body): Json<StartBody>) ->
         return busy;
     }
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-    locked(st, move |st| start_tasks_locked(st, body.ocr_cap, &today)).await
+    locked(st, move |st| start_tasks_locked(st, body.ocr_cap, &today, log::LogSource::User)).await
 }
 
 /// The Change sets of every batch still to accept or reject.
@@ -604,13 +611,19 @@ struct IngestStartBody {
     pdfs: Vec<String>,
 }
 
-/// Start an Ingest run of `pdfs` with `budget` per PDF (the write lock held: see `locked`).
-fn ingest_start_locked(st: &AppState, pdfs: &[String], budget: f64, stamp: &str) -> Response {
+/// Start an Ingest run of `pdfs` with `budget` per PDF, asked by `source` (the write lock held: see
+/// `locked`).
+fn ingest_start_locked(st: &AppState, pdfs: &[String], budget: f64, stamp: &str, source: log::LogSource) -> Response {
     if let Some(busy) = st.maintenance.blocks("the Ingest run") {
         return busy;
     }
-    match ingest::start(&st.root, &st.ingest_launcher, pdfs, budget, &st.ingest, &st.batch, stamp) {
-        Ok(started) => Json(started).into_response(),
+    let status = merlit_cli::ingest::state_file(&st.root, &format!("ingest-{stamp}.json"));
+    let on_end = Some(log::ingest_ended(st.log.clone(), source, status));
+    match ingest::start(&st.root, &st.ingest_launcher, pdfs, budget, &st.ingest, &st.batch, stamp, on_end) {
+        Ok(started) => {
+            tasks::watch(st.ingest.clone());
+            Json(started).into_response()
+        }
         Err(e) => ingest_error(e),
     }
 }
@@ -625,7 +638,7 @@ async fn ingest_start(State(st): State<AppState>, Json(body): Json<IngestStartBo
         Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
-    locked(st, move |st| ingest_start_locked(st, &body.pdfs, budget, &stamp)).await
+    locked(st, move |st| ingest_start_locked(st, &body.pdfs, budget, &stamp, log::LogSource::User)).await
 }
 
 /// The newest Ingest run: its status file, whether it is live, and its log tail.
@@ -1400,7 +1413,8 @@ fn app_with_generator(
 ) -> Router {
     let index = Arc::new(search::SearchIndex::build(&root));
     let link = Arc::new(link::Link::new());
-    router(root, TEST_MACHINE.into(), index, launcher, ingest_cli(), generator, TEST_PORT, link)
+    let log = Arc::new(log::Log::new(None));
+    router(root, TEST_MACHINE.into(), index, launcher, ingest_cli(), generator, TEST_PORT, link, log)
 }
 
 /// The app on `root` with its launchers and its link given (stubs, and a link whose Confirm
@@ -1413,8 +1427,21 @@ fn app_with_link(
     generator: tasks::Launcher,
     link: Arc<link::Link>,
 ) -> Router {
+    app_with_log(root, launcher, ingest_launcher, generator, link, Arc::new(log::Log::new(None)))
+}
+
+/// As `app_with_link`, with the Log given (one that is kept in a file, for a test of that file).
+#[cfg(test)]
+fn app_with_log(
+    root: PathBuf,
+    launcher: tasks::Launcher,
+    ingest_launcher: tasks::Launcher,
+    generator: tasks::Launcher,
+    link: Arc<link::Link>,
+    log: Arc<log::Log>,
+) -> Router {
     let index = Arc::new(search::SearchIndex::build(&root));
-    router(root, TEST_MACHINE.into(), index, launcher, ingest_launcher, generator, TEST_PORT, link)
+    router(root, TEST_MACHINE.into(), index, launcher, ingest_launcher, generator, TEST_PORT, link, log)
 }
 
 /// Is `host` (a `Host` header, or the authority of an `Origin`) this server: a loopback
@@ -1479,6 +1506,7 @@ fn router(
     generator: tasks::Launcher,
     port: u16,
     link: Arc<link::Link>,
+    log: Arc<log::Log>,
 ) -> Router {
     let keys = settings::keys(&root);
     let state = AppState {
@@ -1494,6 +1522,7 @@ fn router(
         ingest: Arc::new(Mutex::new(None)),
         write_lock: Arc::new(Mutex::new(())),
         maintenance: Arc::default(),
+        log: log.clone(),
         remover: ingest::REMOVER,
         keys,
         net: settings::NET,
@@ -1561,6 +1590,7 @@ fn router(
         .route("/api/openalex/test", post(openalex_test))
         .route("/api/maintenance", get(maintenance::list))
         .route("/api/maintenance/{command}", post(maintenance::start))
+        .route("/api/log", get(log::list).post(log::add).layer(DefaultBodyLimit::max(log::BODY_MAX)))
         .fallback(static_handler)
         .with_state(state.clone())
         .merge(link::routes(link.clone()))
@@ -1568,6 +1598,9 @@ fn router(
         // Over every route above: what an agent's request may do. Other requests pass.
         .layer(axum::middleware::from_fn_with_state(link.clone(), link::agent_gate))
         .layer(axum::middleware::from_fn_with_state(link, link::note_agent))
+        // Over the two above, so it sees what the gate refuses; under the guard, so a foreign page
+        // fills nothing.
+        .layer(axum::middleware::from_fn_with_state(log, log::layer))
         // Added last, so it runs first and covers every route above.
         .layer(axum::middleware::from_fn_with_state(port, guard_origin))
 }
@@ -1654,7 +1687,8 @@ pub async fn start(data: Option<PathBuf>, args: &Args, exe: Option<&Path>) -> Re
     let ingest_launcher = launcher_of(&args.ingest_launcher, INGEST_LAUNCHER, exe, "--ingest-launcher")?;
     let generator = launcher_of(&args.generator, GENERATOR, exe, "--generator")?;
     let link = Arc::new(link::Link::new());
-    let router = router(root.clone(), settings::machine_name(), index, launcher, ingest_launcher, generator, args.port, link);
+    let log = Arc::new(log::Log::new(Some(merlit_cli::dataroot::state_path(&root, "log/log.jsonl"))));
+    let router = router(root.clone(), settings::machine_name(), index, launcher, ingest_launcher, generator, args.port, link, log);
     Ok(Started { addr, root, indexed, listener, router, _watch: watch })
 }
 

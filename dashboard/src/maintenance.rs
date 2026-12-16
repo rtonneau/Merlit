@@ -225,7 +225,13 @@ pub async fn start(State(st): State<AppState>, UrlPath(name): UrlPath<String>) -
 fn run(st: &AppState, c: Command) {
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(st, c)));
     let (result, failure) = ran.unwrap_or_else(|_| (None, Some("internal error: the command stopped unexpectedly".into())));
+    let (outcome, reason) = match &failure {
+        Some(why) => (crate::log::LogOutcome::Failed, why.clone()),
+        None => (crate::log::LogOutcome::Done, String::new()),
+    };
     st.maintenance.finish(c, result, failure);
+    // Agents cannot start a command (link.rs): the user did.
+    st.log.action(format!("Maintenance {} ended", c.name()), crate::log::LogSource::User, outcome, reason);
 }
 
 type Ended = (Option<CommandResult>, Option<String>);
