@@ -16,7 +16,8 @@ use merlit_core::frontmatter::{self, py_get, Value};
 use merlit_core::issues::issue_task_name;
 use merlit_core::pytext::{repr_str, split};
 use merlit_core::tasks::{
-    self as core, check_paper_done, generated_text, Generated, ISSUES_DIR, MECHANICAL, PAPERS_DIR, SKIPPED_KINDS, SYNTHESIS_DIR, TASKS_DIR,
+    self as core, check_paper_done, generated_text, Generated, ISSUES_DIR, MECHANICAL, PAPERS_DIR, SKIPPED_KINDS,
+    SYNTHESIS_DIR, TASKS_DIR,
 };
 
 use super::{load_tasks, md_files, os_error, read_text, stem, Fault, Hooks, Refusal};
@@ -86,7 +87,8 @@ fn make_task(root: &Path, known: &mut Known, name: &str, f: &Fields, body: &str)
     let folder = root.join(TASKS_DIR);
     std::fs::create_dir_all(&folder).map_err(os_error)?;
     // never overwrite
-    let created = match std::fs::OpenOptions::new().write(true).create_new(true).open(folder.join(format!("{name}.md"))) {
+    let created = match std::fs::OpenOptions::new().write(true).create_new(true).open(folder.join(format!("{name}.md")))
+    {
         Ok(mut f) => {
             f.write_all(text.as_bytes()).map_err(os_error)?;
             true
@@ -150,7 +152,9 @@ fn issue_task(root: &Path, known: &mut Known, path: &Path) -> Result<Option<Gene
         None => {
             return Ok(Some(Generated::skipped(
                 name,
-                format!("no `primary: <tag>` or `rename: <folder>` line and no `## Decision` text in {ISSUES_DIR}/{file_name}"),
+                format!(
+                "no `primary: <tag>` or `rename: <folder>` line and no `## Decision` text in {ISSUES_DIR}/{file_name}"
+            ),
             )))
         }
     };
@@ -174,7 +178,10 @@ fn issue_task(root: &Path, known: &mut Known, path: &Path) -> Result<Option<Gene
         Err(e) => return Ok(Some(unsafe_folder_issue(root, known, &format!("{ISSUES_DIR}/{file_name}"), &e))),
     };
     if verb == "primary" {
-        let known_tags = match merlit_core::check::load_tag_table(&crate::source::DiskSource::new(root), &crate::check::paths_of(root)) {
+        let known_tags = match merlit_core::check::load_tag_table(
+            &crate::source::DiskSource::new(root),
+            &crate::check::paths_of(root),
+        ) {
             Ok(t) => t,
             Err(e) => return Ok(Some(Generated::skipped(name, e))),
         };
@@ -187,7 +194,14 @@ fn issue_task(root: &Path, known: &mut Known, path: &Path) -> Result<Option<Gene
     let (allowed, todo) = core::issue_todo(&verb, &target, &base, &folder);
     let paper_text = paper.map(Value::py_str).unwrap_or_default();
     let body = core::issue_body(&file_name, &paper_text, &todo, &done, &text);
-    make_task(root, known, &name, &Fields { paper: &folder, allowed: &allowed, done: &[done], ocr_pages: 0, web: &[] }, &body).map(Some)
+    make_task(
+        root,
+        known,
+        &name,
+        &Fields { paper: &folder, allowed: &allowed, done: &[done], ocr_pages: 0, web: &[] },
+        &body,
+    )
+    .map(Some)
 }
 
 /// `/Type\s*/Page(?!s)\b` over the bytes of a PDF: its page objects.
@@ -215,7 +229,10 @@ fn pdf_task(root: &Path, known: &mut Known, pdf: &Path) -> Result<Generated, Fau
         return Ok(Generated::new(name, "exists"));
     }
     if core::unsafe_pdf_name(&file_name) {
-        return Ok(Generated::skipped(name, format!("{file_name} has a quote, % or line break in its name; rename it")));
+        return Ok(Generated::skipped(
+            name,
+            format!("{file_name} has a quote, % or line break in its name; rename it"),
+        ));
     }
     let pages = pdf_page_count(pdf)?;
     if pages < 1 {
@@ -228,7 +245,13 @@ fn pdf_task(root: &Path, known: &mut Known, pdf: &Path) -> Result<Generated, Fau
     let allowed = [format!("{PAPERS_DIR}/**")];
     let web = ["api.crossref.org".to_string(), "doi.org".to_string()];
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-    let fields = Fields { paper: &paper, allowed: &allowed, done: &[core::new_done(&today)], ocr_pages: pages as u64, web: &web };
+    let fields = Fields {
+        paper: &paper,
+        allowed: &allowed,
+        done: &[core::new_done(&today)],
+        ocr_pages: pages as u64,
+        web: &web,
+    };
     make_task(root, known, &name, &fields, &core::ingestion_body(&file_name, &relpath, &today))
 }
 
@@ -256,7 +279,12 @@ type Kinds = BTreeMap<String, Vec<String>>;
 
 /// A paper whose failures are all mechanical gets one fix task. A paper with any other failure gets
 /// issues instead, for all its failures: a fix task could not make its own `done` check pass.
-fn from_check(root: &Path, known: &mut Known, hooks: &mut dyn Hooks, err: &mut dyn Write) -> Result<Vec<Generated>, Fault> {
+fn from_check(
+    root: &Path,
+    known: &mut Known,
+    hooks: &mut dyn Hooks,
+    err: &mut dyn Write,
+) -> Result<Vec<Generated>, Fault> {
     let errors = match hooks.check_errors(root, None) {
         Ok(e) => e,
         Err(Fault::Interrupted) => return Err(Fault::Interrupted),
@@ -295,7 +323,8 @@ fn from_check(root: &Path, known: &mut Known, hooks: &mut dyn Hooks, err: &mut d
                     Err(e) => note = format!("No fix task was made: {e}."),
                     Ok(_) => {
                         let table = tags.get_or_insert_with(|| tag_table(root));
-                        let (name, allowed, done, body) = core::fix_task(p, &kinds, table).map_err(|e| Fault::error("ValueError", e))?;
+                        let (name, allowed, done, body) =
+                            core::fix_task(p, &kinds, table).map_err(|e| Fault::error("ValueError", e))?;
                         let fields = Fields { paper: p, allowed: &allowed, done: &done, ocr_pages: 0, web: &[] };
                         results.push(make_task(root, known, &name, &fields, &body)?);
                         continue;
@@ -344,8 +373,16 @@ fn issue_file(root: &Path, value: &str) -> Result<PathBuf, Refusal> {
 
 /// `merlit tasks generate`: create the queued tasks (and open issues) the base calls for.
 /// `issues_only`: from the decided issues alone; `issue`: from that one issue file.
-pub fn generate(root: &Path, issues_only: bool, issue: Option<&str>, hooks: &mut dyn Hooks, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8, Refusal> {
-    let mut known = Known { tasks: load_tasks(root).into_iter().map(|(t, _)| t.name).collect(), titles: issue_titles(root)? };
+pub fn generate(
+    root: &Path,
+    issues_only: bool,
+    issue: Option<&str>,
+    hooks: &mut dyn Hooks,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<u8, Refusal> {
+    let mut known =
+        Known { tasks: load_tasks(root).into_iter().map(|(t, _)| t.name).collect(), titles: issue_titles(root)? };
     let mut results = Vec::new();
     if let Some(value) = issue {
         let path = issue_file(root, value)?;
@@ -353,7 +390,10 @@ pub fn generate(root: &Path, issues_only: bool, issue: Option<&str>, hooks: &mut
             Some(r) => results.push(r),
             None => {
                 let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                results.push(Generated::skipped(issue_task_name(stem(&file_name)), format!("{ISSUES_DIR}/{file_name} is not decided")));
+                results.push(Generated::skipped(
+                    issue_task_name(stem(&file_name)),
+                    format!("{ISSUES_DIR}/{file_name} is not decided"),
+                ));
             }
         }
     } else {
@@ -374,14 +414,26 @@ pub fn generate(root: &Path, issues_only: bool, issue: Option<&str>, hooks: &mut
 /// The synthesis page `source` designates (a path, or a name with or without `.md` under
 /// synthesis/).
 fn synthesis_page(root: &Path, source: &str) -> Option<PathBuf> {
-    let candidates = [PathBuf::from(source), root.join(source), root.join(SYNTHESIS_DIR).join(source), root.join(SYNTHESIS_DIR).join(format!("{source}.md"))];
+    let candidates = [
+        PathBuf::from(source),
+        root.join(source),
+        root.join(SYNTHESIS_DIR).join(source),
+        root.join(SYNTHESIS_DIR).join(format!("{source}.md")),
+    ];
     candidates.into_iter().find(|c| {
         let name = c.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
         c.extension().is_some_and(|x| x == "md") && c.is_file() && name != "readme.md"
     })
 }
 
-fn records_task(root: &Path, known: &mut Known, folder: &str, key: &str, question: &str, page: &str) -> Result<Generated, Fault> {
+fn records_task(
+    root: &Path,
+    known: &mut Known,
+    folder: &str,
+    key: &str,
+    question: &str,
+    page: &str,
+) -> Result<Generated, Fault> {
     let name = core::records_task_name(folder);
     if known.tasks.contains(&name) {
         return Ok(Generated::new(name, "exists"));
@@ -395,7 +447,13 @@ fn records_task(root: &Path, known: &mut Known, folder: &str, key: &str, questio
     };
     let body = core::records_body(folder, key, question, page, &done[1]);
     let allowed = [format!("{PAPERS_DIR}/{folder}/records.yaml")];
-    make_task(root, known, &name, &Fields { paper: folder, allowed: &allowed, done: &done, ocr_pages: 0, web: &[] }, &body)
+    make_task(
+        root,
+        known,
+        &name,
+        &Fields { paper: folder, allowed: &allowed, done: &done, ocr_pages: 0, web: &[] },
+        &body,
+    )
 }
 
 /// The cards `papers` names (card key or folder; all when empty) as (key, folder); a name with no
@@ -420,7 +478,8 @@ fn wanted_cards(root: &Path, papers: &[String], out: &mut dyn Write) -> Result<V
 /// `merlit figures tasks --tag`: one queued task per paper (`papers` names them, else all) whose
 /// figures.yaml has no `screened` date. Never overwrites a task file.
 pub fn figures_tag(root: &Path, papers: &[String], out: &mut dyn Write) -> Result<(), Fault> {
-    let mut known = Known { tasks: load_tasks(root).into_iter().map(|(t, _)| t.name).collect(), titles: issue_titles(root)? };
+    let mut known =
+        Known { tasks: load_tasks(root).into_iter().map(|(t, _)| t.name).collect(), titles: issue_titles(root)? };
     let wanted = wanted_cards(root, papers, out)?;
     let mut results = Vec::new();
     for (key, folder) in wanted {
@@ -437,7 +496,13 @@ pub fn figures_tag(root: &Path, papers: &[String], out: &mut dyn Write) -> Resul
         let allowed = core::figures_tag_allowed(&folder);
         let done = ["merlit check".to_string()];
         let body = core::figures_tag_body(&folder, &key);
-        results.push(make_task(root, &mut known, &name, &Fields { paper: &folder, allowed: &allowed, done: &done, ocr_pages: 0, web: &[] }, &body)?);
+        results.push(make_task(
+            root,
+            &mut known,
+            &name,
+            &Fields { paper: &folder, allowed: &allowed, done: &done, ocr_pages: 0, web: &[] },
+            &body,
+        )?);
     }
     let _ = out.write_all(generated_text(&results).as_bytes());
     Ok(())
@@ -446,7 +511,8 @@ pub fn figures_tag(root: &Path, papers: &[String], out: &mut dyn Write) -> Resul
 /// `merlit figures tasks --digitise`: one queued task per paper (`papers` names them, else all)
 /// whose figures.yaml has tagged figures or panels with no Digitisation. Never overwrites a task file.
 pub fn figures_digitise(root: &Path, papers: &[String], out: &mut dyn Write) -> Result<(), Fault> {
-    let mut known = Known { tasks: load_tasks(root).into_iter().map(|(t, _)| t.name).collect(), titles: issue_titles(root)? };
+    let mut known =
+        Known { tasks: load_tasks(root).into_iter().map(|(t, _)| t.name).collect(), titles: issue_titles(root)? };
     let wanted = wanted_cards(root, papers, out)?;
     let mut results = Vec::new();
     for (key, folder) in wanted {
@@ -457,13 +523,18 @@ pub fn figures_digitise(root: &Path, papers: &[String], out: &mut dyn Write) -> 
         let list = match merlit_core::figures::load(&text, Some(&key)) {
             Ok(list) => list,
             Err(errors) => {
-                results.push(Generated::skipped(name, format!("{PAPERS_DIR}/{folder}/figures.yaml is invalid ({})", errors.join("; "))));
+                results.push(Generated::skipped(
+                    name,
+                    format!("{PAPERS_DIR}/{folder}/figures.yaml is invalid ({})", errors.join("; ")),
+                ));
                 continue;
             }
         };
         let todo: Vec<_> = merlit_core::figures::undigitised(&list)
             .into_iter()
-            .map(|(f, panel)| (f.id.clone(), panel.map(String::from), f.name.clone(), f.page, f.kind.clone(), f.hint.clone()))
+            .map(|(f, panel)| {
+                (f.id.clone(), panel.map(String::from), f.name.clone(), f.page, f.kind.clone(), f.hint.clone())
+            })
             .collect();
         if todo.is_empty() {
             continue;
@@ -475,7 +546,13 @@ pub fn figures_digitise(root: &Path, papers: &[String], out: &mut dyn Write) -> 
         let allowed = core::figures_digitise_allowed(&folder);
         let done = ["merlit check".to_string()];
         let body = core::figures_digitise_body(&folder, &key, &name, &todo);
-        results.push(make_task(root, &mut known, &name, &Fields { paper: &folder, allowed: &allowed, done: &done, ocr_pages: 0, web: &[] }, &body)?);
+        results.push(make_task(
+            root,
+            &mut known,
+            &name,
+            &Fields { paper: &folder, allowed: &allowed, done: &done, ocr_pages: 0, web: &[] },
+            &body,
+        )?);
     }
     let _ = out.write_all(generated_text(&results).as_bytes());
     Ok(())
@@ -510,7 +587,8 @@ pub fn backfill(root: &Path, source: &str, papers: &[String], out: &mut dyn Writ
         by_key.insert(key.clone(), folder.clone());
         by_folder.insert(folder, key);
     }
-    let mut known = Known { tasks: load_tasks(root).into_iter().map(|(t, _)| t.name).collect(), titles: issue_titles(root)? };
+    let mut known =
+        Known { tasks: load_tasks(root).into_iter().map(|(t, _)| t.name).collect(), titles: issue_titles(root)? };
     let (mut results, mut seen, mut refs) = (Vec::new(), BTreeSet::new(), Vec::<&String>::new());
     for r in &wanted {
         if !refs.contains(&r) {

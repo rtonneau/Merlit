@@ -42,10 +42,7 @@ pub fn bug_report_url(version: &str, system: &str) -> String {
 
 /// What About says: the version, the build, the licence and the repository.
 pub fn about_text(version: &str) -> String {
-    format!(
-        "Merlit {version}\n\nLicense: {}\nRepository: {REPOSITORY}",
-        env!("CARGO_PKG_LICENSE")
-    )
+    format!("Merlit {version}\n\nLicense: {}\nRepository: {REPOSITORY}", env!("CARGO_PKG_LICENSE"))
 }
 
 /// Show About in a system dialog that belongs to `window`, without waiting.

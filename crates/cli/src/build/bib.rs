@@ -18,7 +18,10 @@ pub fn split_fields(fields: &str) -> Vec<String> {
 pub fn run(root: &Path, card_wins: Option<(&str, &[String])>, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let path = root.join(bib::NAME);
     let current = if path.is_file() {
-        match std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| String::from_utf8(b).map_err(|_| "not UTF-8 text".to_string())) {
+        match std::fs::read(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|b| String::from_utf8(b).map_err(|_| "not UTF-8 text".to_string()))
+        {
             Ok(t) => Some(t),
             Err(e) => {
                 let _ = writeln!(err, "error: {}: {e}", path.display());

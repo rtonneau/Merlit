@@ -109,7 +109,9 @@ pub fn read_wpd(text: &str) -> Result<Points, String> {
     };
     match doc.get("axesColl") {
         Some(Json::Array(a)) if !a.is_empty() => {}
-        _ => return Err("no axis calibration (empty or missing axesColl): the points would be pixels, not values".into()),
+        _ => {
+            return Err("no axis calibration (empty or missing axesColl): the points would be pixels, not values".into())
+        }
     }
     let Some(Json::Array(datasets)) = doc.get("datasetColl") else {
         return Err("no datasetColl list".into());
@@ -198,7 +200,10 @@ fn csv_rows(text: &str) -> Vec<Vec<String>> {
 /// The points of a WPD CSV export of several datasets (the layout in the module docs), datasets
 /// without points left out. Err for a malformed file.
 pub fn read_wpd_csv(text: &str) -> Result<Points, String> {
-    let rows: Vec<Vec<String>> = csv_rows(text.trim_start_matches('\u{feff}')).into_iter().filter(|r| r.iter().any(|c| !c.trim().is_empty())).collect();
+    let rows: Vec<Vec<String>> = csv_rows(text.trim_start_matches('\u{feff}'))
+        .into_iter()
+        .filter(|r| r.iter().any(|c| !c.trim().is_empty()))
+        .collect();
     if rows.len() < 2 {
         return Err("a WPD CSV needs a row of dataset names, a row of X,Y headers and the points".into());
     }
@@ -220,7 +225,10 @@ pub fn read_wpd_csv(text: &str) -> Result<Points, String> {
     for c in (0..width).step_by(2) {
         let name = names[c].trim();
         if name.is_empty() || !names[c + 1].trim().is_empty() {
-            return Err(format!("column {}: each dataset name sits above its X column, with an empty cell above Y", c + 1));
+            return Err(format!(
+                "column {}: each dataset name sits above its X column, with an empty cell above Y",
+                c + 1
+            ));
         }
         if (heads[c].trim().to_uppercase(), heads[c + 1].trim().to_uppercase()) != ("X".to_string(), "Y".to_string()) {
             return Err(format!("dataset '{name}': the second row must read X, Y under it"));
@@ -298,7 +306,9 @@ pub fn digitised_errors(src: &dyn FileSource, folder: &str, doc: &records::Doc) 
     let mut cache: HashMap<String, Result<Points, String>> = HashMap::new();
     for rec in doc.records() {
         let Some(figure) = rec.get("figure") else { continue };
-        let Some(file) = figure.entry("file").and_then(|f| if let Scalar::Text(t) = f { Some(t.as_str()) } else { None }) else {
+        let Some(file) =
+            figure.entry("file").and_then(|f| if let Scalar::Text(t) = f { Some(t.as_str()) } else { None })
+        else {
             continue;
         };
         let line = rec.line_of("figure").unwrap_or(rec.line);
@@ -308,7 +318,10 @@ pub fn digitised_errors(src: &dyn FileSource, folder: &str, doc: &records::Doc) 
             if !src.is_file(&path) {
                 return Err(format!("missing file {DIGITISED_DIR}/{file}"));
             }
-            let read = src.read(&path).map_err(|e| e.to_string()).and_then(|b| String::from_utf8(b).map_err(|_| "not valid UTF-8 text".to_string()));
+            let read = src
+                .read(&path)
+                .map_err(|e| e.to_string())
+                .and_then(|b| String::from_utf8(b).map_err(|_| "not valid UTF-8 text".to_string()));
             read.and_then(|t| read_points(file, &t)).map_err(|e| format!("{DIGITISED_DIR}/{file}: {e}"))
         });
         let data = match data {
@@ -338,10 +351,15 @@ pub fn digitised_errors(src: &dyn FileSource, folder: &str, doc: &records::Doc) 
             .collect();
         if xs.is_empty() {
             out.push(format!("{where_}: a digitised record needs its x value in a condition (dose, time, dpp, ...)"));
-        } else if !data.iter().any(|(_, pts)| pts.iter().any(|(px, py)| close(py.value(), y) && xs.iter().any(|(x, _)| x_matches(px.value(), *x, data)))) {
+        } else if !data.iter().any(|(_, pts)| {
+            pts.iter().any(|(px, py)| close(py.value(), y) && xs.iter().any(|(x, _)| x_matches(px.value(), *x, data)))
+        }) {
             let y_text = rec.get(y_name).and_then(|v| v.entry("value")).map(scalar_str).unwrap_or_default();
             let xs_text: Vec<String> = xs.into_iter().map(|(_, t)| t).collect();
-            out.push(format!("{where_}: no point of {DIGITISED_DIR}/{file} matches {y_name} {y_text} with a condition of {}", xs_text.join(", ")));
+            out.push(format!(
+                "{where_}: no point of {DIGITISED_DIR}/{file} matches {y_name} {y_text} with a condition of {}",
+                xs_text.join(", ")
+            ));
         }
     }
     out
@@ -392,7 +410,14 @@ fn text_of<'a>(rec: &'a PlainRecord, key: &str) -> Option<&'a str> {
     records::plain_get(rec, key).and_then(Value::as_text)
 }
 
-fn same_point(rec: &PlainRecord, figure: (&str, &str), text_field: &str, text: &str, x: (&str, f64), y: (&str, f64)) -> bool {
+fn same_point(
+    rec: &PlainRecord,
+    figure: (&str, &str),
+    text_field: &str,
+    text: &str,
+    x: (&str, f64),
+    y: (&str, f64),
+) -> bool {
     let figure_ok = match records::plain_get(rec, "figure") {
         Some(Value::Map(m)) => {
             m.len() == 2
@@ -405,7 +430,10 @@ fn same_point(rec: &PlainRecord, figure: (&str, &str), text_field: &str, text: &
         Some(v @ Value::Map(_)) => quantity_value(Some(v)),
         _ => None,
     };
-    figure_ok && text_of(rec, text_field) == Some(text) && value(x.0).is_some_and(|v| close(v, x.1)) && value(y.0).is_some_and(|v| close(v, y.1))
+    figure_ok
+        && text_of(rec, text_field) == Some(text)
+        && value(x.0).is_some_and(|v| close(v, x.1))
+        && value(y.0).is_some_and(|v| close(v, y.1))
 }
 
 /// `format(x, '.<p>g')`: p significant digits, trailing zeros dropped, scientific notation for an
@@ -415,7 +443,13 @@ pub fn fmt_g(x: f64, p: usize) -> String {
     if x == 0.0 {
         return if x.is_sign_negative() { "-0" } else { "0" }.into();
     }
-    let trim = |s: &str| if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s.to_string() };
+    let trim = |s: &str| {
+        if s.contains('.') {
+            s.trim_end_matches('0').trim_end_matches('.').to_string()
+        } else {
+            s.to_string()
+        }
+    };
     let sci = format!("{:.*e}", p - 1, x);
     let (mant, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
     let exp: i32 = exp.parse().unwrap_or(0);
@@ -446,7 +480,9 @@ pub fn append_points(doc: &mut PlainDoc, file: &str, figure_name: &str, points: 
             // the value of `--snap-x` (a float), else the point as read
             let snapped = o.snap_x.iter().find(|v| (x_read.value() - **v).abs() <= tol);
             let x = snapped.map_or(x_read, |v| Num::Float(*v));
-            if doc.records.iter().any(|r| same_point(r, (figure_name, file), text_field, label, (o.x_name, x.value()), (y_name, y.value()))) {
+            if doc.records.iter().any(|r| {
+                same_point(r, (figure_name, file), text_field, label, (o.x_name, x.value()), (y_name, y.value()))
+            }) {
                 skipped += 1;
                 continue;
             }
@@ -462,7 +498,10 @@ pub fn append_points(doc: &mut PlainDoc, file: &str, figure_name: &str, points: 
             }
             rec.push((
                 "figure".into(),
-                Value::Map(vec![("name".into(), Scalar::Text(figure_name.into())), ("file".into(), Scalar::Text(file.into()))]),
+                Value::Map(vec![
+                    ("name".into(), Scalar::Text(figure_name.into())),
+                    ("file".into(), Scalar::Text(file.into())),
+                ]),
             ));
             rec.push((text_field.into(), Value::Scalar(Scalar::Text(label.into()))));
             rec.push((y_name.into(), quantity(y.scalar(), o.y_unit)));
@@ -470,7 +509,13 @@ pub fn append_points(doc: &mut PlainDoc, file: &str, figure_name: &str, points: 
             let mut notes: Vec<String> = o.note.map(String::from).into_iter().collect();
             if !close(x.value(), x_read.value()) {
                 // float noise (2000.0000000000002) is snapped silently
-                notes.push(format!("{} read as {} {}, snapped to {}", o.x_name, fmt_g(x_read.value(), 4), o.x_unit, fmt_g(x.value(), 6)));
+                notes.push(format!(
+                    "{} read as {} {}, snapped to {}",
+                    o.x_name,
+                    fmt_g(x_read.value(), 4),
+                    o.x_unit,
+                    fmt_g(x.value(), 6)
+                ));
             }
             if !notes.is_empty() {
                 rec.push(("note".into(), Value::Scalar(Scalar::Text(notes.join("; ")))));
@@ -524,8 +569,14 @@ mod tests {
             (r#"{"axesColl": [{}]}"#, "no datasetColl"),
             (r#"{"axesColl": [{}], "datasetColl": [{"data": []}]}"#, "has no name"),
             (r#"{"axesColl": [{}], "datasetColl": [{"name": "a", "data": [{"value": [1]}]}]}"#, "two finite numbers"),
-            (r#"{"axesColl": [{}], "datasetColl": [{"name": "a", "data": [{"value": [1, null]}]}]}"#, "two finite numbers"),
-            (r#"{"axesColl": [{}], "datasetColl": [{"name": "a", "data": []}, {"name": "a", "data": []}]}"#, "two datasets are named 'a'"),
+            (
+                r#"{"axesColl": [{}], "datasetColl": [{"name": "a", "data": [{"value": [1, null]}]}]}"#,
+                "two finite numbers",
+            ),
+            (
+                r#"{"axesColl": [{}], "datasetColl": [{"name": "a", "data": []}, {"name": "a", "data": []}]}"#,
+                "two datasets are named 'a'",
+            ),
         ] {
             let e = read_wpd(text).unwrap_err();
             assert!(e.contains(message), "{text}: {e}");
@@ -540,7 +591,10 @@ mod tests {
             ("PFBS".into(), vec![(f(-2.6), f(53.6)), (f(499.3), f(63.0))]),
         ];
         assert_eq!(read_wpd_csv(&format!("\u{feff}{CSV}")).unwrap(), want);
-        assert_eq!(read_wpd_csv("A,,B,,\nX,Y,X,Y,\n1,2,,,\n").unwrap(), vec![("A".to_string(), vec![(f(1.0), f(2.0))])]); // trailing comma, empty B
+        assert_eq!(
+            read_wpd_csv("A,,B,,\nX,Y,X,Y,\n1,2,,,\n").unwrap(),
+            vec![("A".to_string(), vec![(f(1.0), f(2.0))])]
+        ); // trailing comma, empty B
         assert_eq!(read_wpd_csv("A,,B,\r\nX,Y,X,Y\r\n1,2,3,4\r\n").unwrap().len(), 2); // CRLF
         assert_eq!(read_wpd_csv("\"A\",\nX,Y\n1,2\n").unwrap()[0].0, "A"); // a quoted cell
     }
@@ -591,7 +645,19 @@ mod tests {
     }
 
     fn opts<'a>(kind: &'a str, x_name: &'a str, snap: &'a [f64]) -> Import<'a> {
-        Import { key: "K_1", page: 2, kind, x_name, x_unit: "kGy", y_unit: "ng", source: "main", text: None, note: None, snap_x: snap, retired: &[] }
+        Import {
+            key: "K_1",
+            page: 2,
+            kind,
+            x_name,
+            x_unit: "kGy",
+            y_unit: "ng",
+            source: "main",
+            text: None,
+            note: None,
+            snap_x: snap,
+            retired: &[],
+        }
     }
 
     fn empty() -> PlainDoc {
@@ -629,7 +695,8 @@ mod tests {
     #[test]
     fn retired_numbers_are_not_taken_again() {
         let points = read_wpd(WPD).unwrap();
-        let retired: Vec<String> = ["K_1#gvalue-3", "K_1#gvalue-9", "K_1#rate-4", "Other_1#gvalue-20"].map(String::from).to_vec();
+        let retired: Vec<String> =
+            ["K_1#gvalue-3", "K_1#gvalue-9", "K_1#rate-4", "Other_1#gvalue-20"].map(String::from).to_vec();
         let mut doc = empty();
         let o = Import { retired: &retired, ..opts("gvalue", "dose", &[]) };
         append_points(&mut doc, "fig-1.json", "fig-1", &points, &o);
@@ -659,7 +726,12 @@ mod tests {
         let o = Import { text: Some("A + B -> C"), ..opts("rate", "time", &[]) };
         append_points(&mut doc, "fig-1.json", "fig-1", &vec![points[1].clone()], &o);
         let text = records::dump(&doc).unwrap();
-        assert!(text.contains("reaction: \"A + B -> C\"\n    k: {value: 1.1, unit: \"ng\"}\n    time: {value: 2, unit: \"kGy\"}\n"), "{text}");
+        assert!(
+            text.contains(
+                "reaction: \"A + B -> C\"\n    k: {value: 1.1, unit: \"ng\"}\n    time: {value: 2, unit: \"kGy\"}\n"
+            ),
+            "{text}"
+        );
         assert!(text.contains("\"K_1#rate-1\""));
     }
 
@@ -668,7 +740,12 @@ mod tests {
     fn source_note_and_text_are_written() {
         let points = read_wpd(WPD).unwrap();
         let mut doc = empty();
-        let o = Import { source: "si", note: Some("read-off +-2 %"), text: Some("OH radical"), ..opts("gvalue", "dose", &[]) };
+        let o = Import {
+            source: "si",
+            note: Some("read-off +-2 %"),
+            text: Some("OH radical"),
+            ..opts("gvalue", "dose", &[])
+        };
         append_points(&mut doc, "fig-1.json", "Fig. 35", &vec![points[0].clone()], &o);
         let text = records::dump(&doc).unwrap();
         assert_eq!(text.matches("source: \"si\"").count(), 3);
@@ -689,7 +766,8 @@ mod tests {
         assert_eq!(text_of(&doc.records[2], "note"), Some("PA water"));
         // a snapped value is written as the float given
         assert!(records::dump(&doc).unwrap().contains("dose: {value: 0.0, unit: \"kGy\"}"));
-        assert_eq!(append_points(&mut doc, "fig-35.csv", "Fig. 35", &points, &o), (0, 5)); // repeat: nothing added
+        assert_eq!(append_points(&mut doc, "fig-35.csv", "Fig. 35", &points, &o), (0, 5));
+        // repeat: nothing added
     }
 
     // test_snap_x_leaves_far_points_and_check_rejects_a_far_x
@@ -748,7 +826,12 @@ mod tests {
         let (src, _) = base("fig-1.json", &moved, &empty());
         let errors = digitised_errors(&src, "P", &doc);
         assert_eq!(errors.len(), 2, "{errors:?}"); // y moved; x moved beyond 1 % of the x range
-        assert!(errors[0].contains("gvalue-2") && errors[0].contains("no point of digitised/fig-1.json matches g 2.7183 with a condition of 4.2341567"), "{errors:?}");
+        assert!(
+            errors[0].contains("gvalue-2")
+                && errors[0]
+                    .contains("no point of digitised/fig-1.json matches g 2.7183 with a condition of 4.2341567"),
+            "{errors:?}"
+        );
         assert!(errors[1].contains("gvalue-3"));
     }
 
@@ -780,11 +863,20 @@ mod tests {
         let mut src = MemSource::new();
         src.insert("papers/P/digitised/fig-1.json", WPD);
         let head = "schema_version: 2\nrecords:\n  - id: K_1#TYPE-1\n    type: TYPE\n    page: 2\n    figure: {name: \"Fig. 1\", file: \"fig-1.json\"}\n";
-        let check = |tail: &str, kind: &str| digitised_errors(&src, "P", &records::parse(&(head.replace("TYPE", kind) + tail)).0);
-        assert!(check("    statement: \"A claim.\"\n    dose: {value: 2, unit: Gy}\n", "finding")[0].contains("needs a value to match"));
-        assert!(check("    species: OH\n    g: {value: 0.3, unit: u}\n", "gvalue")[0].contains("needs its x value in a condition"));
-        assert_eq!(check("    species: OH\n    g: {value: 0.3, unit: u}\n    dose: {value: 0, unit: Gy}\n", "gvalue"), Vec::<String>::new());
-        assert!(check("    particle: e-\n    dose: {value: 0, unit: Gy}\n", "beam")[0].contains("needs its energy value"));
+        let check = |tail: &str, kind: &str| {
+            digitised_errors(&src, "P", &records::parse(&(head.replace("TYPE", kind) + tail)).0)
+        };
+        assert!(check("    statement: \"A claim.\"\n    dose: {value: 2, unit: Gy}\n", "finding")[0]
+            .contains("needs a value to match"));
+        assert!(check("    species: OH\n    g: {value: 0.3, unit: u}\n", "gvalue")[0]
+            .contains("needs its x value in a condition"));
+        assert_eq!(
+            check("    species: OH\n    g: {value: 0.3, unit: u}\n    dose: {value: 0, unit: Gy}\n", "gvalue"),
+            Vec::<String>::new()
+        );
+        assert!(
+            check("    particle: e-\n    dose: {value: 0, unit: Gy}\n", "beam")[0].contains("needs its energy value")
+        );
     }
 
     // test_records_without_figure_are_not_looked_up

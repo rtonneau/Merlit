@@ -187,19 +187,34 @@ pub fn literal(c: &Cell) -> String {
 /// table's rows in the dump order.
 pub fn queries() -> Vec<(&'static str, &'static [&'static str], String)> {
     const ORDER: &str = "r.paper, r.type, r.num";
-    let cols = |prefix: &str, columns: &[&str]| columns.iter().map(|c| format!("{prefix}{c}")).collect::<Vec<_>>().join(", ");
-    let mut out: Vec<(&'static str, &'static [&'static str], String)> =
-        vec![("records", &RECORD_COLUMNS, format!("SELECT {} FROM records r ORDER BY {ORDER}", cols("r.", &RECORD_COLUMNS)))];
+    let cols =
+        |prefix: &str, columns: &[&str]| columns.iter().map(|c| format!("{prefix}{c}")).collect::<Vec<_>>().join(", ");
+    let mut out: Vec<(&'static str, &'static [&'static str], String)> = vec![(
+        "records",
+        &RECORD_COLUMNS,
+        format!("SELECT {} FROM records r ORDER BY {ORDER}", cols("r.", &RECORD_COLUMNS)),
+    )];
     for table in ["quantities", "conditions"] {
         out.push((
             table,
             &CHILD_COLUMNS,
-            format!("SELECT {} FROM {table} c JOIN records r ON r.id = c.record_id ORDER BY {ORDER}, c.name", cols("c.", &CHILD_COLUMNS)),
+            format!(
+                "SELECT {} FROM {table} c JOIN records r ON r.id = c.record_id ORDER BY {ORDER}, c.name",
+                cols("c.", &CHILD_COLUMNS)
+            ),
         ));
     }
     out.push(("authors", &AUTHOR_COLUMNS, format!("SELECT {} FROM authors ORDER BY name", AUTHOR_COLUMNS.join(", "))));
-    out.push(("paper_authors", &PAPER_AUTHOR_COLUMNS, "SELECT paper, author, position FROM paper_authors ORDER BY paper, position".into()));
-    out.push(("figures", &FIGURE_COLUMNS, format!("SELECT {} FROM figures ORDER BY paper, id", FIGURE_COLUMNS.join(", "))));
+    out.push((
+        "paper_authors",
+        &PAPER_AUTHOR_COLUMNS,
+        "SELECT paper, author, position FROM paper_authors ORDER BY paper, position".into(),
+    ));
+    out.push((
+        "figures",
+        &FIGURE_COLUMNS,
+        format!("SELECT {} FROM figures ORDER BY paper, id", FIGURE_COLUMNS.join(", ")),
+    ));
     out.push((
         "digitisations",
         &DIGITISATION_COLUMNS,
@@ -265,7 +280,9 @@ fn scalar_text(s: Option<&Scalar>) -> Cell {
 fn scalar_int(s: Option<&Scalar>) -> Result<Cell, String> {
     match s {
         None => Ok(Cell::Null),
-        Some(Scalar::Int(d)) => d.parse().map(Cell::Int).map_err(|_| format!("integer {d} is too large for the database")),
+        Some(Scalar::Int(d)) => {
+            d.parse().map(Cell::Int).map_err(|_| format!("integer {d} is too large for the database"))
+        }
         Some(other) => Err(format!("{other:?} is not an integer")),
     }
 }
@@ -310,7 +327,12 @@ fn record_rows(paper: &str, rec: &crate::records::Record) -> Result<RecordRows, 
             let Some(Scalar::Text(unit)) = q.entry("unit") else {
                 return Err(format!("{id}: {k} has no unit"));
             };
-            out.push(vec![Cell::Text(id.to_string()), Cell::Text(k.to_string()), Cell::Real(value), Cell::Text(unit.clone())]);
+            out.push(vec![
+                Cell::Text(id.to_string()),
+                Cell::Text(k.to_string()),
+                Cell::Real(value),
+                Cell::Text(unit.clone()),
+            ]);
         }
         Ok(out)
     };
@@ -323,7 +345,12 @@ fn record_rows(paper: &str, rec: &crate::records::Record) -> Result<RecordRows, 
 /// authors.toml. An author whose full name differs between papers keeps the longest, then the
 /// alphabetically first; authors.toml's `full_name` overrides it and adds orcid, affiliation and
 /// email; a name no card lists gets no row. Err for a record the validator would have refused.
-pub fn rows(docs: &[(String, Doc)], figure_lists: &[(String, FigureList)], cards: &[CardAuthors], details: &BTreeMap<String, Entry>) -> Result<Rows, String> {
+pub fn rows(
+    docs: &[(String, Doc)],
+    figure_lists: &[(String, FigureList)],
+    cards: &[CardAuthors],
+    details: &BTreeMap<String, Entry>,
+) -> Result<Rows, String> {
     let mut records = Vec::new();
     for (paper, doc) in docs {
         for rec in doc.records() {
@@ -373,8 +400,10 @@ pub fn rows(docs: &[(String, Doc)], figure_lists: &[(String, FigureList)], cards
         }
     }
     links.sort();
-    let paper_authors =
-        links.into_iter().map(|(paper, name, i)| vec![Cell::Text(paper.into()), Cell::Text(name.into()), Cell::Int(i)]).collect();
+    let paper_authors = links
+        .into_iter()
+        .map(|(paper, name, i)| vec![Cell::Text(paper.into()), Cell::Text(name.into()), Cell::Int(i)])
+        .collect();
     let (mut figures, mut digitisations) = (Vec::new(), Vec::new());
     for (paper, list) in figure_lists {
         let paper = || Cell::Text(paper.clone());
@@ -456,7 +485,8 @@ mod tests {
     /// tests/test_records_db.py `test_author_full_name_conflict_keeps_the_longest_then_alphabetical`
     #[test]
     fn author_full_name_conflict_keeps_the_longest_then_alphabetical() {
-        let names = |v: &[(&str, &str)]| v.iter().map(|(n, f)| (n.to_string(), Some(f.to_string()))).collect::<Vec<_>>();
+        let names =
+            |v: &[(&str, &str)]| v.iter().map(|(n, f)| (n.to_string(), Some(f.to_string()))).collect::<Vec<_>>();
         let cards: Vec<CardAuthors> = vec![
             ("A_2000".into(), "a".into(), names(&[("Doe J.", "Doe, J"), ("Roe R.", "Roe, Rob")])),
             ("B_2001".into(), "b".into(), names(&[("Doe J.", "Doe, John"), ("Roe R.", "Roe, Bob")])),
@@ -491,7 +521,10 @@ mod tests {
         let t = |s: &str| Cell::Text(s.into());
         assert_eq!(ids, [&t("K_1#beam-1"), &t("K_1#rate-2"), &t("K_1#rate-10")]);
         let beam = &rows.records[0].record;
-        assert_eq!((&beam[5], &beam[6], &beam[7], &beam[12], &beam[13]), (&t("si"), &t("F"), &t("f.json"), &t("2026-11-24"), &Cell::Int(2)));
+        assert_eq!(
+            (&beam[5], &beam[6], &beam[7], &beam[12], &beam[13]),
+            (&t("si"), &t("F"), &t("f.json"), &t("2026-11-24"), &Cell::Int(2))
+        );
         let ten = &rows.records[2];
         assert_eq!(ten.quantities, [vec![t("K_1#rate-10"), t("k"), Cell::Real(2.0), t("s-1")]]);
         let names: Vec<&Cell> = ten.conditions.iter().map(|c| &c[1]).collect();

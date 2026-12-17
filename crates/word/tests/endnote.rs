@@ -33,14 +33,17 @@ fn zipped(parts: &[(&str, &[u8])]) -> Vec<u8> {
 /// A Word file with this body, and more parts such as `footnotes`.
 fn docx(body: &str, more: &[(&str, &str)]) -> Vec<u8> {
     const TYPE: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml";
-    let part = |n: &str| format!("<Override PartName=\"/word/{n}.xml\" ContentType=\"{TYPE}.{}+xml\"/>", n.trim_end_matches('1'));
+    let part = |n: &str| {
+        format!("<Override PartName=\"/word/{n}.xml\" ContentType=\"{TYPE}.{}+xml\"/>", n.trim_end_matches('1'))
+    };
     let types = format!(
         "<?xml version=\"1.0\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"xml\" ContentType=\"application/xml\"/>\
          <Override PartName=\"/word/document.xml\" ContentType=\"{TYPE}.document.main+xml\"/>{}</Types>",
         more.iter().map(|(n, _)| part(n)).collect::<String>()
     );
     let document = format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<w:document {NS}><w:body>{body}{SECTION}</w:body></w:document>");
-    let more: Vec<(String, String)> = more.iter().map(|(n, x)| (format!("word/{n}.xml"), format!("<w:part {NS}>{x}</w:part>"))).collect();
+    let more: Vec<(String, String)> =
+        more.iter().map(|(n, x)| (format!("word/{n}.xml"), format!("<w:part {NS}>{x}</w:part>"))).collect();
     let mut parts: Vec<(&str, &[u8])> = vec![
         ("[Content_Types].xml", types.as_bytes()),
         ("word/document.xml", document.as_bytes()),
@@ -84,10 +87,17 @@ fn inline(xml: &str, result: &str) -> String {
 /// The details in the data of the field, as EndNote writes it: an inner field repeats them.
 fn in_data(bytes: &[u8], result: &str) -> String {
     let text = STANDARD.encode(bytes);
-    let lines: Vec<&str> = text.trim_end_matches('=').as_bytes().chunks(76).map(|l| std::str::from_utf8(l).unwrap()).collect();
+    let lines: Vec<&str> =
+        text.trim_end_matches('=').as_bytes().chunks(76).map(|l| std::str::from_utf8(l).unwrap()).collect();
     let data = format!("<w:fldData xml:space=\"preserve\">{}</w:fldData>", lines.join("\r\n"));
     let inner = format!("{}{}{}", mark("begin", &data), code(" ADDIN EN.CITE.DATA "), mark("end", ""));
-    format!("{}{}{inner}{}{result}{}", mark("begin", &data), code(" ADDIN EN.CITE "), mark("separate", ""), mark("end", ""))
+    format!(
+        "{}{}{inner}{}{result}{}",
+        mark("begin", &data),
+        code(" ADDIN EN.CITE "),
+        mark("separate", ""),
+        mark("end", "")
+    )
 }
 
 /// EndNote's list of works: the end of its field has a paragraph of its own.
@@ -95,7 +105,11 @@ fn list(entries: &[&str]) -> String {
     let (first, rest) = entries.split_first().unwrap();
     let style = "<w:pPr><w:pStyle w:val=\"EndNoteBibliography\"/></w:pPr>";
     let rest: String = rest.iter().map(|e| p(&format!("{style}{}", run(e)))).collect();
-    format!("{}{rest}{}", p(&format!("{style}{}{}{}{}", mark("begin", ""), code(" ADDIN EN.REFLIST "), mark("separate", ""), run(first))), p(&mark("end", "")))
+    format!(
+        "{}{rest}{}",
+        p(&format!("{style}{}{}{}{}", mark("begin", ""), code(" ADDIN EN.REFLIST "), mark("separate", ""), run(first))),
+        p(&mark("end", ""))
+    )
 }
 
 // ---- Reading what came out ----
@@ -128,7 +142,9 @@ fn ours(xml: &str) -> Vec<DocumentCitation> {
                 let bytes = STANDARD.decode(data.split_whitespace().collect::<String>()).unwrap();
                 let units: Vec<u16> = bytes.as_chunks().0.iter().map(|b| u16::from_le_bytes(*b)).collect();
                 let read: DocumentCitation = serde_json::from_str(&String::from_utf16(&units).unwrap()).unwrap();
-                assert!(read.version == VERSION && !read.items.is_empty() && read.items.iter().all(|i| i.work.is_some()));
+                assert!(
+                    read.version == VERSION && !read.items.is_empty() && read.items.iter().all(|i| i.work.is_some())
+                );
                 out.push(read);
             }
             Event::End(_) => within.clear(),
@@ -169,7 +185,10 @@ fn card(front: &str) -> Card {
 fn both_forms_are_converted_in_the_text_and_the_notes() {
     let shown = "(see Doe and Roe, 2019, p. 12-14 for details)";
     let body = p(&format!("{}{}{}", run("Before "), inline(DOE, &run(shown)), run(" after.")));
-    let foot = format!("<w:footnote w:id=\"1\">{}</w:footnote>", p(&in_data(TWO.as_bytes(), &run("(2001; Institute 2011, 3)"))));
+    let foot = format!(
+        "<w:footnote w:id=\"1\">{}</w:footnote>",
+        p(&in_data(TWO.as_bytes(), &run("(2001; Institute 2011, 3)")))
+    );
     let end = format!("<w:endnote w:id=\"1\">{}</w:endnote>", p(&in_data(DOE.as_bytes(), &run(shown))));
     let c = no_base(&docx(&body, &[("footnotes", &foot), ("endnotes", &end)]));
     assert_eq!((c.converted, &c.left[..], c.asks.len(), &c.list_kept), (3, &[][..], 0, &None));
@@ -178,7 +197,10 @@ fn both_forms_are_converted_in_the_text_and_the_notes() {
     let cites = ours(&text);
     let doe = &cites[0].items[0];
     assert_eq!((cites.len(), cites[0].text.as_str()), (1, shown));
-    assert_eq!((doe.prefix.as_deref(), doe.suffix.as_deref(), doe.page.as_deref(), doe.hide_author), (Some("see"), Some("for details"), Some("12-14"), false));
+    assert_eq!(
+        (doe.prefix.as_deref(), doe.suffix.as_deref(), doe.page.as_deref(), doe.hide_author),
+        (Some("see"), Some("for details"), Some("12-14"), false)
+    );
     let fields = &doe.work.as_ref().unwrap().fields;
     let want = [
         ("author", "Doe, Jane and Roe, R."),
@@ -213,9 +235,12 @@ fn both_forms_are_converted_in_the_text_and_the_notes() {
 fn works_are_matched_by_doi_else_by_title_and_year() {
     let file = docx(&p(&format!("{}{}", inline(DOE, &run("(a)")), in_data(TWO.as_bytes(), &run("(b)")))), &[]);
     let cards = [card("key: Paper_1\ntitle: Another title\nyear: 2018\ndoi: 10.1000/doe.7")];
-    let refs = parse("@book{Own_Key, title={A Made Up Book}, year={2001}}\n@book{Nothing_2011, title={Z}, year={2011}}\n").unwrap();
+    let refs =
+        parse("@book{Own_Key, title={A Made Up Book}, year={2001}}\n@book{Nothing_2011, title={Z}, year={2011}}\n")
+            .unwrap();
     let c = convert(&file, &cards, &refs).unwrap();
-    let matched: Vec<_> = c.matched.iter().map(|m| (m.work.key.as_str(), m.work.paper.as_deref(), m.work.same_doi)).collect();
+    let matched: Vec<_> =
+        c.matched.iter().map(|m| (m.work.key.as_str(), m.work.paper.as_deref(), m.work.same_doi)).collect();
     assert_eq!(matched, [("Paper_1", Some("paper"), true), ("Own_Key", None, false)]);
     assert_eq!(c.matched[1].title, "A made up book");
     // a key of the base is not given to another work
@@ -234,10 +259,23 @@ fn an_unreadable_citation_stays_as_it_was_and_is_listed() {
         in_data(no_record.as_bytes(), &run("(no record)")),
         in_data(&DOE.as_bytes()[..400], &run("(cut)")),
         in_data(half.as_bytes(), &run("(half)")),
-        inline("<EndNote><Cite><record><titles><title>&x;</title></titles></record></Cite></EndNote>", &run("(entity)")),
+        inline(
+            "<EndNote><Cite><record><titles><title>&x;</title></titles></record></Cite></EndNote>",
+            &run("(entity)"),
+        ),
         inline("<EndNote><Cite><record><volume>1</volume></record></Cite></EndNote>", &run("(no title)")),
         inline(DOE, ""),
-        inline(DOE, &format!("{}{}{}{}{}", mark("begin", ""), code(" PAGE "), mark("separate", ""), run("(field)"), mark("end", ""))),
+        inline(
+            DOE,
+            &format!(
+                "{}{}{}{}{}",
+                mark("begin", ""),
+                code(" PAGE "),
+                mark("separate", ""),
+                run("(field)"),
+                mark("end", "")
+            ),
+        ),
         format!("{}<w:del w:id=\"1\">{}</w:del>", whole.strip_suffix(&mark("end", "")).unwrap(), mark("end", "")),
         whole.strip_suffix(&mark("end", "")).unwrap().to_string(),
     ];
@@ -248,7 +286,10 @@ fn an_unreadable_citation_stays_as_it_was_and_is_listed() {
         assert_eq!((c.converted, c.left.len(), ours(&text).len()), (1, 1, 1), "{i}");
         assert!(text.contains(citation), "{i}: it changed");
         assert!(!c.left[0].why.is_empty() && c.left[0].place == "the text");
-        assert!(!c.to_add.iter().any(|r| r.key.starts_with("Doe")), "{i}: a work of a citation that stays is not added");
+        assert!(
+            !c.to_add.iter().any(|r| r.key.starts_with("Doe")),
+            "{i}: a work of a citation that stays is not added"
+        );
         // the list stays too, after an empty Document bibliography
         assert!(text.contains(&list(&["Doe. Entry."])), "{i}");
         let at = text.find("MERLIT.BIBLIOGRAPHY").unwrap();
@@ -266,10 +307,16 @@ fn citations_of_headers_text_boxes_and_comments_are_listed() {
     // the box stands inside the text of a citation
     let around = inline(TWO, &format!("{}{text_box}{}", run("(V"), run("au)")));
     let header = p(&cite);
-    let c = no_base(&docx(&p(&around), &[("header1", &header), ("comments", &format!("<w:comment w:id=\"0\">{header}</w:comment>"))]));
+    let c = no_base(&docx(
+        &p(&around),
+        &[("header1", &header), ("comments", &format!("<w:comment w:id=\"0\">{header}</w:comment>"))],
+    ));
     let left: Vec<_> = c.left.iter().map(|l| (l.text.as_str(), l.place)).collect();
     // the citation around the box is left too: a box is no text, and the update would remove it
-    assert_eq!(left, [("(Vau)", "the text"), ("(Doe)", "a text box"), ("(Doe)", "a header or footer"), ("(Doe)", "a comment")]);
+    assert_eq!(
+        left,
+        [("(Vau)", "the text"), ("(Doe)", "a text box"), ("(Doe)", "a header or footer"), ("(Doe)", "a comment")]
+    );
     let text = document(&c);
     assert_eq!((c.converted, ours(&text).len()), (0, 0));
     assert!(text.contains(&text_box) && part(&c.document, "word/header1.xml").contains(&header));
@@ -278,15 +325,27 @@ fn citations_of_headers_text_boxes_and_comments_are_listed() {
 #[test]
 fn a_citation_keeps_its_place_in_links_tables_and_tracked_changes() {
     let link = format!("<w:hyperlink w:anchor=\"_ENREF_7\" w:tooltip=\"Doe\">{}</w:hyperlink>", run("Doe 2019"));
-    let field_link = format!("{}{}{}{}{}", mark("begin", ""), code(" HYPERLINK \\l \"_ENREF_7\" "), mark("separate", ""), run("Doe 2019"), mark("end", ""));
+    let field_link = format!(
+        "{}{}{}{}{}",
+        mark("begin", ""),
+        code(" HYPERLINK \\l \"_ENREF_7\" "),
+        mark("separate", ""),
+        run("Doe 2019"),
+        mark("end", "")
+    );
     let linked = |l: &str| inline(DOE, &format!("{}{l}{}", run("("), run(")")));
     let inserted = format!("<w:ins w:id=\"1\" w:author=\"A\">{}</w:ins>", linked(&link));
     let deleted = format!("<w:del w:id=\"2\">{}</w:del>", inline(DOE, &run("(old)")));
-    let deleted = deleted.replace("w:instrText", "w:delInstrText").replace("w:t>", "w:delText>").replace("<w:t ", "<w:delText ");
+    let deleted =
+        deleted.replace("w:instrText", "w:delInstrText").replace("w:t>", "w:delText>").replace("<w:t ", "<w:delText ");
     let table = format!("<w:tbl><w:tr><w:tc>{}</w:tc></w:tr></w:tbl>", p(&linked(&field_link)));
     // a field over two paragraphs, and one written as one element
     let long = inline(DOE, &format!("{}</w:p><w:p>{}", run("(Doe "), run("2019)")));
-    let simple = format!("<w:fldSimple w:instr=\" ADDIN EN.CITE {}\">{}</w:fldSimple>", escaped(DOE.trim_end()), run("(simple)"));
+    let simple = format!(
+        "<w:fldSimple w:instr=\" ADDIN EN.CITE {}\">{}</w:fldSimple>",
+        escaped(DOE.trim_end()),
+        run("(simple)")
+    );
     let web = format!("<w:hyperlink w:anchor=\"mine\">{}</w:hyperlink>", inline(DOE, &run("(x)")));
     let body = format!("{}{}{table}{}{}{}", p(&inserted), p(&deleted), p(&long), p(&simple), p(&web));
     let c = no_base(&docx(&body, &[]));
@@ -297,7 +356,10 @@ fn a_citation_keeps_its_place_in_links_tables_and_tracked_changes() {
     assert_eq!(c.asks, ["(Doe 2019)", "(old)", "(Doe 2019)", "(Doe 2019)", "(simple)", "(x)"]);
     assert!(!text.contains("_ENREF") && !text.contains("fldSimple") && text.contains("w:anchor=\"mine\""));
     let deleted = &text[text.find("<w:del ").unwrap()..text.find("</w:del>").unwrap()];
-    assert!(deleted.contains("<w:delInstrText xml:space=\"preserve\"> ADDIN MERLIT.CITE ") && !deleted.contains("w:instrText"));
+    assert!(
+        deleted.contains("<w:delInstrText xml:space=\"preserve\"> ADDIN MERLIT.CITE ")
+            && !deleted.contains("w:instrText")
+    );
     for what in ["begin", "separate", "end"] {
         assert_eq!(text.matches(&format!("w:fldCharType=\"{what}\"")).count(), 6, "{what}");
     }
@@ -325,15 +387,28 @@ fn the_list_of_works_becomes_the_bibliography_at_its_place() {
     assert_eq!(parts[1].matches("EndNoteBibliography").count(), 2);
 
     // text in the paragraphs of the marks stays outside
-    let first = format!("<w:p><w:pPr><w:jc w:val=\"left\"/></w:pPr>{}{}{}{}{}</w:p>", run("Refs: "), mark("begin", ""), code(" ADDIN EN.REFLIST "), mark("separate", ""), run("Doe."));
+    let first = format!(
+        "<w:p><w:pPr><w:jc w:val=\"left\"/></w:pPr>{}{}{}{}{}</w:p>",
+        run("Refs: "),
+        mark("begin", ""),
+        code(" ADDIN EN.REFLIST "),
+        mark("separate", ""),
+        run("Doe.")
+    );
     let parts = around(&format!("{first}{}", p(&format!("{}{}{}", run("Roe."), mark("end", ""), run("Mine")))));
     assert_eq!(texts(&parts), ["(Doe)\nRefs: \n", "Doe.\nRoe.\n", "Mine\n"]);
     assert_eq!(parts[1].matches("<w:jc").count(), 1);
 
     // a section that ends with the list, and a list at the end of the document
-    let last = |form: &str| list(&["Doe."]).replace(&p(&mark("end", "")), &p(&format!("{form}{}{}", run("Roe."), mark("end", ""))));
+    let last = |form: &str| {
+        list(&["Doe."]).replace(&p(&mark("end", "")), &p(&format!("{form}{}{}", run("Roe."), mark("end", ""))))
+    };
     let parts = around(&last(&format!("<w:pPr>{SECTION}</w:pPr>")));
-    assert!(!parts[1].contains("sectPr") && parts[2].starts_with(&format!("<w:p><w:pPr>{SECTION}</w:pPr></w:p>")), "{}", parts[2]);
+    assert!(
+        !parts[1].contains("sectPr") && parts[2].starts_with(&format!("<w:p><w:pPr>{SECTION}</w:pPr></w:p>")),
+        "{}",
+        parts[2]
+    );
     assert!(around(&last(""))[2].starts_with("<w:p/><w:sectPr>"));
 
     // a form that cannot be taken over stays, and the citations are still converted
@@ -344,7 +419,10 @@ fn the_list_of_works_becomes_the_bibliography_at_its_place() {
 
 #[test]
 fn parts_without_citations_stay_byte_for_byte() {
-    let file = docx(&p(&inline(DOE, &run("(Doe)"))), &[("footnotes", "<w:footnote>  &#65; </w:footnote>"), ("header1", "<w:p />")]);
+    let file = docx(
+        &p(&inline(DOE, &run("(Doe)"))),
+        &[("footnotes", "<w:footnote>  &#65; </w:footnote>"), ("header1", "<w:p />")],
+    );
     let c = no_base(&file);
     // also as they are compressed
     let all = |file: &[u8]| -> Vec<(String, Vec<u8>)> {
@@ -388,7 +466,10 @@ fn a_form_that_merlit_has_not_is_asked_about() {
     };
     let shown = "(see Doe and Roe, 2019, p. 12-14 for details)";
     assert_eq!(text(DOE, "(Doe, my own words)"), (shown.to_string(), vec![], vec!["(Doe, my own words)".to_string()]));
-    assert_eq!(text(&DOE.replace("<Cite>", "<Cite AuthorYear=\"1\">"), "Doe (2019)"), (String::new(), vec![], vec!["Doe (2019)".to_string()]));
+    assert_eq!(
+        text(&DOE.replace("<Cite>", "<Cite AuthorYear=\"1\">"), "Doe (2019)"),
+        (String::new(), vec![], vec!["Doe (2019)".to_string()])
+    );
     assert_eq!(text(DOE, "{Doe, 2019 #7}"), ("{Doe, 2019 #7}".to_string(), vec![], vec![]));
     // the superscript is of the style, not of the user: another style takes it away
     let raised = DOE.replace(shown, "<style face=\"superscript\">1</style>");
@@ -402,9 +483,15 @@ fn other_ways_to_write_the_data_are_read() {
     let file = docx(&format!("{}{}", p(&in_data(&utf16, &run("(a)"))), p(&in_data(&framed, &run("(b)")))), &[]);
     // Word's namespace under another prefix, as the default one, and in its strict form
     let strict = "http://purl.oclc.org/ooxml/wordprocessingml/main";
-    for (prefix, declared) in [("w:", "xmlns:w"), ("x:", "xmlns:w=\"urn:other\" xmlns:x"), ("", "xmlns:w=\"urn:other\" xmlns")] {
-        let body = part(&file, "word/document.xml").replace(NS, &format!("{declared}=\"{strict}\" xmlns:q=\"{strict}\""));
-        let body = body.replace(" w:fldCharType", " q:fldCharType").replace("<w:", &format!("<{prefix}")).replace("</w:", &format!("</{prefix}"));
+    for (prefix, declared) in
+        [("w:", "xmlns:w"), ("x:", "xmlns:w=\"urn:other\" xmlns:x"), ("", "xmlns:w=\"urn:other\" xmlns")]
+    {
+        let body =
+            part(&file, "word/document.xml").replace(NS, &format!("{declared}=\"{strict}\" xmlns:q=\"{strict}\""));
+        let body = body
+            .replace(" w:fldCharType", " q:fldCharType")
+            .replace("<w:", &format!("<{prefix}"))
+            .replace("</w:", &format!("</{prefix}"));
         let types = part(&file, "[Content_Types].xml");
         let c = no_base(&zipped(&[("[Content_Types].xml", types.as_bytes()), ("word/document.xml", body.as_bytes())]));
         let text = document(&c);
@@ -414,8 +501,13 @@ fn other_ways_to_write_the_data_are_read() {
         let mut marks = 0;
         loop {
             match reader.read_resolved_event().unwrap() {
-                (ns, Event::Start(e) | Event::Empty(e)) if matches!(e.local_name().as_ref(), b"fldChar" | b"instrText" | b"fldData") => {
-                    assert_eq!(ns, quick_xml::name::ResolveResult::Bound(quick_xml::name::Namespace(strict.as_bytes())));
+                (ns, Event::Start(e) | Event::Empty(e))
+                    if matches!(e.local_name().as_ref(), b"fldChar" | b"instrText" | b"fldData") =>
+                {
+                    assert_eq!(
+                        ns,
+                        quick_xml::name::ResolveResult::Bound(quick_xml::name::Namespace(strict.as_bytes()))
+                    );
                     marks += 1;
                 }
                 (_, Event::Eof) => break,
@@ -445,11 +537,13 @@ fn a_file_that_is_no_document_or_too_large_is_refused() {
     };
     assert!(convert(&parts(&[]), &[], &References::default()).is_ok());
     // a document type declaration, also in a part that holds no citation
-    assert!(refused(&parts(&[("word/settings.xml", b"<!DOCTYPE a [<!ENTITY b \"c\">]><a>&b;</a>")])).contains("document type declaration"));
+    assert!(refused(&parts(&[("word/settings.xml", b"<!DOCTYPE a [<!ENTITY b \"c\">]><a>&b;</a>")]))
+        .contains("document type declaration"));
 
     assert!(refused(&vec![0; (100 << 20) + 1]).contains("larger than 100 MB"));
     let names: Vec<String> = (0..10_000).map(|i| format!("word/media/{i}.txt")).collect();
-    assert!(refused(&parts(&names.iter().map(|n| (n.as_str(), &b""[..])).collect::<Vec<_>>())).contains("more than 10000 parts"));
+    assert!(refused(&parts(&names.iter().map(|n| (n.as_str(), &b""[..])).collect::<Vec<_>>()))
+        .contains("more than 10000 parts"));
     // small as a file, large when expanded
     let bomb = parts(&[("word/settings.xml", &vec![b' '; 128 << 20])]);
     assert!(bomb.len() < 1 << 20 && refused(&bomb).contains("larger than 128 MB"));
@@ -461,7 +555,9 @@ fn a_file_that_is_no_document_or_too_large_is_refused() {
 #[test]
 fn a_text_of_the_document_cannot_break_out() {
     let nasty = "T}, note = {x&#xA;ER  - &#xA;TY  - JOUR&lt;/w:t&gt;";
-    let xml = DOE.replace("<volume>4</volume>", &format!("<volume>{nasty}</volume>")).replace("<Prefix>see </Prefix>", "<Prefix>&lt;/w:fldData&gt;&#x1;\"</Prefix>");
+    let xml = DOE
+        .replace("<volume>4</volume>", &format!("<volume>{nasty}</volume>"))
+        .replace("<Prefix>see </Prefix>", "<Prefix>&lt;/w:fldData&gt;&#x1;\"</Prefix>");
     let c = no_base(&docx(&p(&inline(&xml, &run("(Doe)"))), &[]));
     let fields: BTreeMap<_, _> = c.to_add[0].fields.iter().cloned().collect();
     assert!(c.to_add.len() == 1 && !fields.contains_key("note"), "{fields:?}");
@@ -478,7 +574,11 @@ fn overlapping(copies: usize) -> Vec<u8> {
     let big: Vec<u8> = (0..1_000_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
     let good = docx(&p(&inline(DOE, &run("(Doe)"))), &[]);
     let (types, text) = (part(&good, "[Content_Types].xml"), part(&good, "word/document.xml"));
-    let z = zipped(&[("[Content_Types].xml", types.as_bytes()), ("word/document.xml", text.as_bytes()), ("word/m000.bin", &big)]);
+    let z = zipped(&[
+        ("[Content_Types].xml", types.as_bytes()),
+        ("word/document.xml", text.as_bytes()),
+        ("word/m000.bin", &big),
+    ]);
     let end = z.len() - 22;
     let le = |at: usize| u32::from_le_bytes(z[at..at + 4].try_into().unwrap()) as usize;
     let directory = le(end + 16);
@@ -511,7 +611,8 @@ fn entries_that_share_their_bytes_are_refused() {
 
 #[test]
 fn a_second_byte_order_mark_is_refused_not_a_panic() {
-    let document = format!("\u{feff}\u{feff}<w:document {NS}><w:body>{}</w:body></w:document>", p(&inline(DOE, &run("(Doe)"))));
+    let document =
+        format!("\u{feff}\u{feff}<w:document {NS}><w:body>{}</w:body></w:document>", p(&inline(DOE, &run("(Doe)"))));
     let types = part(&docx("", &[]), "[Content_Types].xml");
     let file = zipped(&[("[Content_Types].xml", types.as_bytes()), ("word/document.xml", document.as_bytes())]);
     assert!(refused(&file).contains("byte order marks"));
@@ -528,19 +629,32 @@ fn input_that_would_take_quadratic_time_is_refused_or_fast() {
     assert!(refused(&docx(&p(&begin.repeat(16_000)), &[])).contains("inside one another"));
     // attributes and declared namespaces
     let attributes: String = (0..40_000).map(|i| format!(" a{i}=\"\"")).collect();
-    assert!(refused(&docx(&p(&format!("<w:r><w:t{attributes}>x</w:t></w:r>{}", inline(DOE, &run("(x)")))), &[])).contains("attributes"));
+    assert!(refused(&docx(&p(&format!("<w:r><w:t{attributes}>x</w:t></w:r>{}", inline(DOE, &run("(x)")))), &[]))
+        .contains("attributes"));
     let spaces = |n: usize| (0..300).map(|i| format!(" xmlns:a{n}x{i}=\"u\"")).collect::<String>();
-    let document = format!("<w:document {NS}{}><w:body><w:p{}><w:p{}><w:p{}>{}</w:p></w:p></w:p></w:body></w:document>", spaces(0), spaces(1), spaces(2), spaces(3), "<w:p/>".repeat(16_000));
+    let document = format!(
+        "<w:document {NS}{}><w:body><w:p{}><w:p{}><w:p{}>{}</w:p></w:p></w:p></w:body></w:document>",
+        spaces(0),
+        spaces(1),
+        spaces(2),
+        spaces(3),
+        "<w:p/>".repeat(16_000)
+    );
     let types = part(&docx("", &[]), "[Content_Types].xml");
-    assert!(refused(&zipped(&[("[Content_Types].xml", types.as_bytes()), ("word/document.xml", document.as_bytes())])).contains("namespaces"));
+    assert!(refused(&zipped(&[("[Content_Types].xml", types.as_bytes()), ("word/document.xml", document.as_bytes())]))
+        .contains("namespaces"));
     // many lists of works: one becomes the bibliography at most, the others stay
     let c = no_base(&docx(&format!("{}{}", p(&inline(DOE, &run("(Doe)"))), list(&["Doe."]).repeat(4_000)), &[]));
     assert!(c.list_kept.as_deref().unwrap().contains("more than one list"));
     // many links inside one citation
-    let links = format!("{}{}", mark("begin", ""), code(" HYPERLINK \\l \"_ENREF_1\" ")) + &mark("separate", "") + &run("x") + &mark("end", "");
+    let links = format!("{}{}", mark("begin", ""), code(" HYPERLINK \\l \"_ENREF_1\" "))
+        + &mark("separate", "")
+        + &run("x")
+        + &mark("end", "");
     assert_eq!(no_base(&docx(&p(&inline(DOE, &links.repeat(4_000))), &[])).converted, 1);
     // many distinct works
-    let many: String = (0..1_500).map(|i| p(&inline(&DOE.replace("DOE.7", &format!("DOE.{i}")), &run("(x)")))).collect();
+    let many: String =
+        (0..1_500).map(|i| p(&inline(&DOE.replace("DOE.7", &format!("DOE.{i}")), &run("(x)")))).collect();
     assert_eq!(no_base(&docx(&many, &[])).to_add.len(), 1_500);
     assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
 }
@@ -566,7 +680,16 @@ fn a_citation_whose_text_holds_more_than_text_is_left_and_listed() {
 fn an_equation_beside_the_list_keeps_the_list() {
     let math = "<m:oMath xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"><m:r><m:t>E</m:t></m:r></m:oMath>";
     let cite = p(&inline(DOE, &run("(Doe)")));
-    let field = |a: &str, b: &str| p(&format!("{a}{}{}{}{}{}{b}", mark("begin", ""), code(" ADDIN EN.REFLIST "), mark("separate", ""), run("Doe."), mark("end", "")));
+    let field = |a: &str, b: &str| {
+        p(&format!(
+            "{a}{}{}{}{}{}{b}",
+            mark("begin", ""),
+            code(" ADDIN EN.REFLIST "),
+            mark("separate", ""),
+            run("Doe."),
+            mark("end", "")
+        ))
+    };
     for body in [field(math, ""), field("", math)] {
         let c = no_base(&docx(&format!("{cite}{body}"), &[]));
         assert_eq!(c.converted, 1);
@@ -582,7 +705,16 @@ fn an_equation_beside_the_list_keeps_the_list() {
 #[test]
 fn lists_for_each_section_and_other_fields_of_endnote_are_kept_and_reported() {
     let cite = p(&inline(DOE, &run("(Doe)")));
-    let field = |name: &str| p(&format!("{}{}{}{}{}", mark("begin", ""), code(&format!(" ADDIN {name} ")), mark("separate", ""), run("Doe."), mark("end", "")));
+    let field = |name: &str| {
+        p(&format!(
+            "{}{}{}{}{}",
+            mark("begin", ""),
+            code(&format!(" ADDIN {name} ")),
+            mark("separate", ""),
+            run("Doe."),
+            mark("end", "")
+        ))
+    };
     let c = no_base(&docx(&format!("{cite}{}", field("EN.SECTION.REFLIST")), &[]));
     assert_eq!(c.converted, 1);
     assert!(c.list_kept.as_deref().unwrap().contains("each section"));
@@ -606,7 +738,8 @@ fn first_citation(xml: &str) -> (String, String) {
     let data = xml.split_once("<w:fldData xml:space=\"preserve\">").unwrap().1.split_once("</w:fldData>").unwrap().0;
     let bytes = STANDARD.decode(data.split_whitespace().collect::<String>()).unwrap();
     let units: Vec<u16> = bytes.as_chunks().0.iter().map(|b| u16::from_le_bytes(*b)).collect();
-    let code = xml.split_once("<w:instrText xml:space=\"preserve\">").unwrap().1.split_once("</w:instrText>").unwrap().0;
+    let code =
+        xml.split_once("<w:instrText xml:space=\"preserve\">").unwrap().1.split_once("</w:instrText>").unwrap().0;
     (code.to_string(), String::from_utf16(&units).unwrap())
 }
 
@@ -616,10 +749,15 @@ fn first_citation(xml: &str) -> (String, String) {
 fn what_the_converter_writes_is_what_the_pane_reads() {
     let c = no_base(&docx(&p(&inline(DOE, &run("(Doe, 2019)"))), &[]));
     let (code, data) = first_citation(&document(&c));
-    let now = format!("{}\n", serde_json::to_string_pretty(&serde_json::json!({ "code": code, "data": data })).unwrap());
+    let now =
+        format!("{}\n", serde_json::to_string_pretty(&serde_json::json!({ "code": code, "data": data })).unwrap());
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/converted-citation.json");
     if std::env::var_os("MERLIT_WRITE_FIXTURES").is_some() {
         std::fs::write(&path, &now).unwrap();
     }
-    assert_eq!(std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n"), now, "run with MERLIT_WRITE_FIXTURES=1 to write it again");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n"),
+        now,
+        "run with MERLIT_WRITE_FIXTURES=1 to write it again"
+    );
 }

@@ -83,7 +83,12 @@ fn made(root: &Path, file: &[u8]) -> Result<(Conversion, Preview, String), Refus
     let (cards, problems) = disk::cards_and_problems(root);
     let doc = disk::read(root).map_err(|why| refused(unusable(&why)))?;
     let conversion = endnote::convert(file, &cards, &doc.refs).map_err(refused)?;
-    let matched = conversion.matched.iter().map(|m| MatchedWork { key: m.work.key.clone(), title: m.title.clone(), paper: m.work.paper.is_some(), same_doi: m.work.same_doi });
+    let matched = conversion.matched.iter().map(|m| MatchedWork {
+        key: m.work.key.clone(),
+        title: m.title.clone(),
+        paper: m.work.paper.is_some(),
+        same_doi: m.work.same_doi,
+    });
     let report = Report {
         converted: conversion.converted,
         matched: matched.collect(),
@@ -93,7 +98,8 @@ fn made(root: &Path, file: &[u8]) -> Result<(Conversion, Preview, String), Refus
         list_kept: conversion.list_kept.clone(),
         problems,
     };
-    let told = serde_json::to_string(&report).map_err(|e| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let told =
+        serde_json::to_string(&report).map_err(|e| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let id = disk::version_of(format!("{}{told}", disk::version_of(file)).as_bytes());
     Ok((conversion, Preview { id, report }, doc.version))
 }
@@ -106,18 +112,21 @@ pub fn preview(root: &Path, file: &[u8]) -> Result<Preview, Refusal> {
 /// Make the copy that the preview `id` told of and, when that worked, add its new works to the Listed references in
 /// one write. 409, with nothing done: it would no longer be the same conversion.
 pub fn confirm(root: &Path, file: &[u8], id: &str) -> Result<Copy, Refusal> {
-    let changed = || Refusal::new(StatusCode::CONFLICT, "your library or the document changed since the preview".into());
+    let changed =
+        || Refusal::new(StatusCode::CONFLICT, "your library or the document changed since the preview".into());
     let (Conversion { document, to_add, .. }, preview, version) = made(root, file)?;
     if preview.id != id {
         return Err(changed());
     }
     if !to_add.is_empty() {
-        disk::update(root, Some(&version), |refs| to_add.into_iter().try_for_each(|r| refs.add(r))).map_err(|e| match e {
-            Refused::Stale(_) => changed(),
-            Refused::Unreadable(why) => refused(unusable(&why)),
-            Refused::Change(why) => refused(format!("{FILE} cannot take the works ({why}); nothing was added")),
-            Refused::Failed(why) => Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, why),
-        })?;
+        disk::update(root, Some(&version), |refs| to_add.into_iter().try_for_each(|r| refs.add(r))).map_err(
+            |e| match e {
+                Refused::Stale(_) => changed(),
+                Refused::Unreadable(why) => refused(unusable(&why)),
+                Refused::Change(why) => refused(format!("{FILE} cannot take the works ({why}); nothing was added")),
+                Refused::Failed(why) => Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, why),
+            },
+        )?;
     }
     Ok(Copy { document: STANDARD.encode(document) })
 }
@@ -175,13 +184,22 @@ pub mod tests {
         let added = refs.get("Doe_2019").unwrap();
         let new = &told.to_add[0];
         assert_eq!((new.key.as_str(), new.kind.as_str(), refs.list().len()), ("Doe_2019", added.kind.as_str(), 1));
-        assert_eq!(new.fields.iter().map(|f| &f.0).collect::<Vec<_>>(), added.fields.iter().map(|f| &f.0).collect::<Vec<_>>());
-        assert!(new.fields.contains(&("author".into(), "Doe, Jane and Roe, R.".into())) && new.missing.is_empty(), "{new:?}");
+        assert_eq!(
+            new.fields.iter().map(|f| &f.0).collect::<Vec<_>>(),
+            added.fields.iter().map(|f| &f.0).collect::<Vec<_>>()
+        );
+        assert!(
+            new.fields.contains(&("author".into(), "Doe, Jane and Roe, R.".into())) && new.missing.is_empty(),
+            "{new:?}"
+        );
 
         // again: the work is now in the base, and is not added a second time
         let again = preview(&root, &file).unwrap();
         let matched = &again.report.matched[0];
-        assert!(again.report.to_add.is_empty() && matched.key == "Doe_2019" && matched.same_doi && !matched.paper, "{again:?}");
+        assert!(
+            again.report.to_add.is_empty() && matched.key == "Doe_2019" && matched.same_doi && !matched.paper,
+            "{again:?}"
+        );
         confirm(&root, &file, &again.id).unwrap();
         assert_eq!(disk::read(&root).unwrap().refs, refs);
         std::fs::remove_dir_all(&root).unwrap();
@@ -207,7 +225,11 @@ pub mod tests {
 
         std::fs::write(root.join(FILE), "@misc{").unwrap();
         for no in [confirm(&root, &file, &id).unwrap_err(), preview(&root, &file).unwrap_err()] {
-            assert!(no.status == StatusCode::UNPROCESSABLE_ENTITY && no.why.contains("fix the file by hand"), "{}", no.why);
+            assert!(
+                no.status == StatusCode::UNPROCESSABLE_ENTITY && no.why.contains("fix the file by hand"),
+                "{}",
+                no.why
+            );
         }
         std::fs::remove_file(root.join(FILE)).unwrap();
         assert!(preview(&root, b"no document").is_err() && confirm(&root, b"no document", &id).is_err());

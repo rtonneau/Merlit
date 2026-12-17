@@ -73,9 +73,8 @@ mod tests {
                 Some(Ok(d)) => json!(d),
                 Some(Err(e)) => json!({ "error": e }),
             };
-            let pages: Vec<Value> = (0..6)
-                .flat_map(|p| [false, true].map(|si| json!(papers::page(src, f, si, p))))
-                .collect();
+            let pages: Vec<Value> =
+                (0..6).flat_map(|p| [false, true].map(|si| json!(papers::page(src, f, si, p)))).collect();
             let texts = [false, true].map(|si| json!(papers::full_text(src, f, si)));
             json!({ "folder": f, "detail": detail, "pages": pages, "texts": texts, "lite": papers::lite_path(src, f) })
         };

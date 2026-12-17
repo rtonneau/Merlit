@@ -72,11 +72,7 @@ pub struct Citations {
 
 /// Lowercase alphanumerics only.
 fn normalise_title(t: &str) -> String {
-    t.replace("&amp;", "&")
-        .chars()
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(|c| c.to_lowercase())
-        .collect()
+    t.replace("&amp;", "&").chars().filter(|c| c.is_alphanumeric()).flat_map(|c| c.to_lowercase()).collect()
 }
 
 /// A DOI in its comparison form: lowercase, without the resolver prefix or `doi:`.
@@ -168,10 +164,7 @@ fn parse_bib(bib: &str) -> HashMap<u32, (Option<String>, Option<String>)> {
         body.clear();
     };
     for line in bib.lines() {
-        let n = line
-            .strip_prefix("% [")
-            .and_then(|r| r.split_once(']'))
-            .and_then(|(n, _)| n.parse::<u32>().ok());
+        let n = line.strip_prefix("% [").and_then(|r| r.split_once(']')).and_then(|(n, _)| n.parse::<u32>().ok());
         if let Some(n) = n {
             flush(&mut cur, &mut body);
             cur = Some(n);
@@ -236,7 +229,8 @@ fn match_entry<'a>(e: &RefEntry, base: &'a [BasePaper], own_folder: &str) -> Vec
         .filter(|p| p.folder != own_folder)
         .filter(|p| {
             let t = &p.norm_title;
-            !t.is_empty() && (e.bib_title.as_deref() == Some(t.as_str()) || (t.len() >= 20 && e.text.contains(t.as_str())))
+            !t.is_empty()
+                && (e.bib_title.as_deref() == Some(t.as_str()) || (t.len() >= 20 && e.text.contains(t.as_str())))
         })
         .collect()
 }
@@ -330,9 +324,11 @@ impl Graph {
                 let mut c: Vec<Cite> = entries_of(src, folder)
                     .iter()
                     .flat_map(|e| {
-                        match_entry(e, &self.base, folder)
-                            .into_iter()
-                            .map(|p| Cite { n: e.n, key: p.key.clone(), folder: p.folder.clone() })
+                        match_entry(e, &self.base, folder).into_iter().map(|p| Cite {
+                            n: e.n,
+                            key: p.key.clone(),
+                            folder: p.folder.clone(),
+                        })
                     })
                     .collect();
                 c.sort_by(|a, b| (a.n, &a.key).cmp(&(b.n, &b.key)));
@@ -348,7 +344,13 @@ mod tests {
     use super::*;
 
     fn bp(folder: &str, key: &str, doi: Option<&str>, title: &str) -> BasePaper {
-        BasePaper { folder: folder.into(), key: key.into(), doi: doi.map(normalise_doi), title: title.into(), norm_title: normalise_title(title) }
+        BasePaper {
+            folder: folder.into(),
+            key: key.into(),
+            doi: doi.map(normalise_doi),
+            title: title.into(),
+            norm_title: normalise_title(title),
+        }
     }
 
     const MD: &str = "# References\n\n<a id=\"ref-1\"></a>**[1]** A. B, “Alpha beta,” J., 2020. [doi:10.1021/ACS.est.9b05565](https://doi.org/10.1021/ACS.est.9b05565)\n\n<a id=\"ref-2\"></a>**[2]** C. D, “Some Long Title About Radiolysis,” J., 2021.\n\n<a id=\"ref-3\"></a>**[3]** E. F, “Unrelated,” J., 2019.\n";
@@ -359,7 +361,10 @@ mod tests {
         assert_eq!(normalise_doi("https://doi.org/10.1021/ACS.est.9b05565."), "10.1021/acs.est.9b05565");
         assert_eq!(normalise_doi("DOI:10.1/X"), "10.1/x");
         assert_eq!(normalise_title("Per- and  Poly-fluoro (PFAS): A Review!"), "perandpolyfluoropfasareview");
-        assert_eq!(find_dois("see [doi:10.1021/a.b-1](https://doi.org/10.1021/a.b-1) and 1210.5555/x"), vec!["10.1021/a.b-1"]);
+        assert_eq!(
+            find_dois("see [doi:10.1021/a.b-1](https://doi.org/10.1021/a.b-1) and 1210.5555/x"),
+            vec!["10.1021/a.b-1"]
+        );
     }
 
     #[test]
@@ -374,7 +379,10 @@ mod tests {
     #[test]
     fn bib_block_edge_cases() {
         // a lowercase longer than its letter (İ) shifts the bib fields after it: they are missed
-        let shifted = parse_entries("<a id=\"ref-1\"></a>x", Some("% [1]\n@a{k, author={İİİ}, title={After}, doi={10.1/after}}\n"));
+        let shifted = parse_entries(
+            "<a id=\"ref-1\"></a>x",
+            Some("% [1]\n@a{k, author={İİİ}, title={After}, doi={10.1/after}}\n"),
+        );
         assert_eq!((shifted.len(), shifted[0].n), (1, 1));
         assert!(shifted[0].dois.is_empty() && shifted[0].bib_title.is_none());
         assert_eq!(shifted[0].text, "x");
@@ -413,7 +421,7 @@ mod tests {
         assert_eq!(m(1, "x"), vec!["T_2021"]); // title contained in the entry
         assert_eq!(m(2, "x"), vec!["S_2019"]);
         assert!(m(0, "f_a").is_empty()); // self-citation dropped
-        // short titles never match by containment
+                                         // short titles never match by containment
         assert!(!m(0, "x").contains(&"Sh_2000".to_string()));
         // title equal to the bib title
         let e2 = RefEntry { n: 1, bib_title: Some("alpha".into()), ..Default::default() };
@@ -424,14 +432,19 @@ mod tests {
     fn for_paper_lists_cites_and_cited_by() {
         let mut src = crate::MemSource::new();
         let card = |key: &str, doi: &str, title: &str| {
-            format!("---
+            format!(
+                "---
 key: {key}
 title: {title}
 doi: {doi}
 ---
-")
+"
+            )
         };
-        for (f, k, d, t) in [("p_a", "A_2020", "10.1000/a", "Paper A about things"), ("p_b", "B_2021", "10.1000/b", "Paper B about stuff")] {
+        for (f, k, d, t) in [
+            ("p_a", "A_2020", "10.1000/a", "Paper A about things"),
+            ("p_b", "B_2021", "10.1000/b", "Paper B about stuff"),
+        ] {
             src.insert(&format!("papers/{f}/card.md"), card(k, d, t));
         }
         // B cites A twice and itself once
@@ -449,7 +462,10 @@ doi: {doi}
         let base = base_papers(&src);
         assert_eq!(base.iter().map(|p| p.key.as_str()).collect::<Vec<_>>(), ["A_2020", "B_2021"]);
         let b = for_paper(&src, &base, "p_b");
-        assert_eq!(b.cites.iter().map(|c| (c.n, c.key.as_str())).collect::<Vec<_>>(), vec![(1, "A_2020"), (3, "A_2020")]);
+        assert_eq!(
+            b.cites.iter().map(|c| (c.n, c.key.as_str())).collect::<Vec<_>>(),
+            vec![(1, "A_2020"), (3, "A_2020")]
+        );
         assert!(b.cited_by.is_empty());
         let a = for_paper(&src, &base, "p_a");
         assert!(a.cites.is_empty());

@@ -14,8 +14,11 @@ mod self_update;
 
 use clap::{Args, Parser, Subcommand};
 use merlit_cli::apikeys::{self, Keys};
-use merlit_cli::{authors, build, check, crossref, data, dataroot, dedup, digitise, doctor, figures, ingest, issue, mcp, net, ocr, openalex, page, records, review, semantic, settings, setup, word};
 use merlit_cli::word::setup::Action;
+use merlit_cli::{
+    authors, build, check, crossref, data, dataroot, dedup, digitise, doctor, figures, ingest, issue, mcp, net, ocr,
+    openalex, page, records, review, semantic, settings, setup, word,
+};
 
 #[derive(Parser)]
 #[command(name = "merlit", version = merlit_cli::VERSION, about = "The Merlit knowledge-base tool")]
@@ -435,12 +438,17 @@ fn run_tasks(root: &std::path::Path, action: &TasksCommand) -> u8 {
         TasksCommand::Run { claude, .. } => claude.clone(),
         _ => "claude".into(),
     };
-    let digiplot_exe = merlit_cli::settings::load(root, &merlit_cli::settings::machine_name()).ok().and_then(|s| s.digiplot_exe());
+    let digiplot_exe =
+        merlit_cli::settings::load(root, &merlit_cli::settings::machine_name()).ok().and_then(|s| s.digiplot_exe());
     let mut system = tasks::System { exe, claude, digiplot_exe };
     let result: Result<u8, Refusal> = match action {
         TasksCommand::List => Ok(tasks::list(root, out)),
-        TasksCommand::Generate { issues, issue } => tasks::generate::generate(root, *issues, issue.as_deref(), &mut system, out, &mut std::io::stderr().lock()),
-        TasksCommand::Backfill { source, paper } => tasks::generate::backfill(root, source, paper, out).map_err(Refusal::from),
+        TasksCommand::Generate { issues, issue } => {
+            tasks::generate::generate(root, *issues, issue.as_deref(), &mut system, out, &mut std::io::stderr().lock())
+        }
+        TasksCommand::Backfill { source, paper } => {
+            tasks::generate::backfill(root, source, paper, out).map_err(Refusal::from)
+        }
         TasksCommand::Accept { date, tasks: names } => tasks::accept::accept(root, date, names, &mut system, out),
         TasksCommand::Reject { date, tasks: names } => tasks::accept::reject(root, date, names, out),
         TasksCommand::Unlock { force } => merlit_cli::lock::unlock(root, *force, out).map_err(Refusal::User),
@@ -448,7 +456,8 @@ fn run_tasks(root: &std::path::Path, action: &TasksCommand) -> u8 {
             tasks::proc::install_interrupt_handler();
             // the log's first line names the runner, so a batch run by a stale install shows it
             let _ = writeln!(out, "merlit {} ({})", merlit_cli::VERSION, system.exe.display());
-            let options = tasks::run::Options { ocr_cap: *ocr_cap, date: date.clone(), timeout: *timeout, budget: *budget };
+            let options =
+                tasks::run::Options { ocr_cap: *ocr_cap, date: date.clone(), timeout: *timeout, budget: *budget };
             tasks::run::run(root, &options, &mut system, out).map_err(Refusal::from)
         }
     };
@@ -488,12 +497,18 @@ fn run_ingest(root: &std::path::Path, action: &IngestCommand) -> u8 {
                 ingest::run(root, &rooted(status), *budget, claude, *timeout, &mut ingest::Claude, out)
             }
         }
-        IngestCommand::Mark { status, index, state, step, folder, error } => {
-            ingest::mark(&rooted(status), *index, state.as_deref(), step.as_deref(), folder.as_deref(), error.as_deref()).map(|e| {
-                println!("{}", e.dumps());
-                0
-            })
-        }
+        IngestCommand::Mark { status, index, state, step, folder, error } => ingest::mark(
+            &rooted(status),
+            *index,
+            state.as_deref(),
+            step.as_deref(),
+            folder.as_deref(),
+            error.as_deref(),
+        )
+        .map(|e| {
+            println!("{}", e.dumps());
+            0
+        }),
         IngestCommand::Duplicate { folder } => ingest::duplicate(root, folder).map(|d| {
             println!("moved to {}", posix(d.strip_prefix(root).unwrap_or(&d)));
             0
@@ -919,9 +934,14 @@ fn run_apikeys(action: &ApikeysCommand) -> u8 {
         ApikeysCommand::Set { name } => {
             #[cfg(target_os = "linux")]
             eprintln!("merlit: warning: on Linux the key is kept in the kernel keyring (keyutils), which is lost at reboot; prefer the environment variable");
-            key_value().and_then(|v| keys.store(name, &v)).and_then(|()| keys.status_of(name)).map(|st| st.dumps() + "\n")
+            key_value()
+                .and_then(|v| keys.store(name, &v))
+                .and_then(|()| keys.status_of(name))
+                .map(|st| st.dumps() + "\n")
         }
-        ApikeysCommand::Clear { name } => keys.clear(name).and_then(|()| keys.status_of(name)).map(|st| st.dumps() + "\n"),
+        ApikeysCommand::Clear { name } => {
+            keys.clear(name).and_then(|()| keys.status_of(name)).map(|st| st.dumps() + "\n")
+        }
     };
     match done {
         Ok(text) => {
@@ -977,7 +997,9 @@ fn run_crossref(cli: &Cli, action: &CrossrefCommand) -> Result<u8, Failure> {
         CrossrefCommand::Status { json, opts } => (crossref::Command::Status { json: *json }, opts),
         CrossrefCommand::Test { json, opts } => (crossref::Command::Test { json: *json }, opts),
         CrossrefCommand::Work { doi, full, opts } => (crossref::Command::Work { doi: doi.clone(), full: *full }, opts),
-        CrossrefCommand::Search { title, rows, opts } => (crossref::Command::Search { title: title.clone(), rows: *rows }, opts),
+        CrossrefCommand::Search { title, rows, opts } => {
+            (crossref::Command::Search { title: title.clone(), rows: *rows }, opts)
+        }
         CrossrefCommand::Bibtex { doi, opts } => (crossref::Command::Bibtex { doi: doi.clone() }, opts),
     };
     let machine = opts.machine.clone().unwrap_or_else(settings::machine_name);
@@ -992,7 +1014,15 @@ fn run_authors(root: PathBuf, action: &AuthorsCommand) -> u8 {
         AuthorsCommand::Fetch { author, json, no_cache } => {
             let ctx = crossref::Context::system(root.clone(), settings::machine_name(), !no_cache);
             let openalex_root = net::api_root(openalex::API_ENV, openalex::API_ROOT);
-            authors::run_fetch(&root, author.as_deref(), *json, &ctx, &openalex_root, out, &mut std::io::stderr().lock())
+            authors::run_fetch(
+                &root,
+                author.as_deref(),
+                *json,
+                &ctx,
+                &openalex_root,
+                out,
+                &mut std::io::stderr().lock(),
+            )
         }
         AuthorsCommand::Dump => authors::run_dump(&root, out),
         AuthorsCommand::Validate => authors::run_validate(&root, out),
@@ -1084,15 +1114,34 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             };
             println!("{}", issue::file(&root, &new)?.display());
         }
-        Command::Embed { full } => semantic::embed(&root, *full, &mut std::io::stdout().lock(), &mut std::io::stderr().lock())?,
-        Command::Semantic { query, hybrid, limit, no_rerank, json } => {
-            semantic::search(&root, query, *hybrid, *limit, !*no_rerank, *json, &mut std::io::stdout().lock(), &mut std::io::stderr().lock())?
+        Command::Embed { full } => {
+            semantic::embed(&root, *full, &mut std::io::stdout().lock(), &mut std::io::stderr().lock())?
         }
+        Command::Semantic { query, hybrid, limit, no_rerank, json } => semantic::search(
+            &root,
+            query,
+            *hybrid,
+            *limit,
+            !*no_rerank,
+            *json,
+            &mut std::io::stdout().lock(),
+            &mut std::io::stderr().lock(),
+        )?,
         Command::SemanticEval { file, hybrid, no_rerank, json } => {
             let file = file.clone().unwrap_or_else(|| root.join("eval").join("semantic-questions.yaml"));
-            semantic::eval(&root, &file, *hybrid, !*no_rerank, *json, &mut std::io::stdout().lock(), &mut std::io::stderr().lock())?
+            semantic::eval(
+                &root,
+                &file,
+                *hybrid,
+                !*no_rerank,
+                *json,
+                &mut std::io::stdout().lock(),
+                &mut std::io::stderr().lock(),
+            )?
         }
-        Command::Related { key, limit, json } => semantic::related(&root, key, *limit, *json, &mut std::io::stdout().lock(), &mut std::io::stderr().lock())?,
+        Command::Related { key, limit, json } => {
+            semantic::related(&root, key, *limit, *json, &mut std::io::stdout().lock(), &mut std::io::stderr().lock())?
+        }
         Command::Page { key, page, png, si } => {
             print!("{}", page::run(&root, key, *page, *png, *si)?.report());
         }
@@ -1129,13 +1178,17 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             print!("{}", prepared.report());
         }
         Command::Figures { action: FiguresCommand::Open { paper, ids } } => {
-            let opened = figures::open(&root, &settings::machine_name(), paper, ids, &mut |exe, args| merlit_cli::spawn::gui(exe, args))?;
+            let opened = figures::open(&root, &settings::machine_name(), paper, ids, &mut |exe, args| {
+                merlit_cli::spawn::gui(exe, args)
+            })?;
             for w in &opened.prepared.warnings {
                 eprintln!("warning: {w}");
             }
             print!("{}", opened.report());
         }
-        Command::Figures { action: FiguresCommand::Import { paper, id, panel, method, by, x, note, snap_x, force } } => {
+        Command::Figures {
+            action: FiguresCommand::Import { paper, id, panel, method, by, x, note, snap_x, force },
+        } => {
             let args = figures::ImportArgs {
                 paper: paper.clone(),
                 id: id.clone(),
@@ -1224,11 +1277,15 @@ fn run_word(data: Option<PathBuf>, action: &WordCommand) -> Result<(), String> {
 
 fn print_word(status: word::setup::Status) -> Result<(), String> {
     let yes = |part: bool| if part { "yes" } else { "no" };
-    println!("The Word pane is {}", match (status.on(), status.present) {
-        (true, _) => "on; after each start of Word, choose Home > Add-ins > Merlit when the Merlit button is not there",
-        (_, true) => "not complete: `merlit word enable` repairs it, `merlit word disable` removes it",
-        _ => "off",
-    });
+    println!(
+        "The Word pane is {}",
+        match (status.on(), status.present) {
+            (true, _) =>
+                "on; after each start of Word, choose Home > Add-ins > Merlit when the Merlit button is not there",
+            (_, true) => "not complete: `merlit word enable` repairs it, `merlit word disable` removes it",
+            _ => "off",
+        }
+    );
     if status.present {
         let until = status.expires.map(|end| format!(" (until {})", end.format("%Y-%m-%d"))).unwrap_or_default();
         if status.ends_soon {
@@ -1253,16 +1310,21 @@ fn main() -> ExitCode {
     let code = match &cli.command {
         Command::Build { action: BuildCommand::Lite { folder, all, force } } => {
             let target = match folder {
-                Some(f) if !*all => build::lite::Target::Folder(f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
+                Some(f) if !*all => build::lite::Target::Folder(
+                    f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+                ),
                 _ => build::lite::Target::All,
             };
             // as build.py: a folder given as papers/<folder> names the root, unless --root does
-            let parent = folder.as_ref().and_then(|f| f.parent()).filter(|p| p.file_name().is_some_and(|n| n == "papers"));
+            let parent =
+                folder.as_ref().and_then(|f| f.parent()).filter(|p| p.file_name().is_some_and(|n| n == "papers"));
             let root = match (&cli.data, parent) {
                 (None, Some(papers)) => Ok(papers.parent().map(PathBuf::from).unwrap_or_default()),
                 _ => root_of(&cli),
             };
-            Some(root.map_err(Failure::from).map(|root| build::lite::run(&root, &target, *force, &mut std::io::stdout().lock(), &mut std::io::stderr().lock())))
+            Some(root.map_err(Failure::from).map(|root| {
+                build::lite::run(&root, &target, *force, &mut std::io::stdout().lock(), &mut std::io::stderr().lock())
+            }))
         }
         Command::Build { action } => Some(root_of(&cli).map_err(Failure::from).map(|root| {
             let out = &mut std::io::stdout().lock();
@@ -1270,10 +1332,20 @@ fn main() -> ExitCode {
                 BuildCommand::Index => build::index::run(&root, out, &mut std::io::stderr().lock()),
                 BuildCommand::Bib { card_wins } => {
                     let wins = card_wins.as_ref().map(|v| (v[0].as_str(), build::bib::split_fields(&v[1])));
-                    build::bib::run(&root, wins.as_ref().map(|(k, f)| (*k, f.as_slice())), out, &mut std::io::stderr().lock())
+                    build::bib::run(
+                        &root,
+                        wins.as_ref().map(|(k, f)| (*k, f.as_slice())),
+                        out,
+                        &mut std::io::stderr().lock(),
+                    )
                 }
                 BuildCommand::Db => build::db::run(&root, out),
-                BuildCommand::Migrate => build::migrate::run(&root, merlit_core::records::MIGRATIONS, merlit_core::records::SCHEMA_VERSION, out),
+                BuildCommand::Migrate => build::migrate::run(
+                    &root,
+                    merlit_core::records::MIGRATIONS,
+                    merlit_core::records::SCHEMA_VERSION,
+                    out,
+                ),
                 BuildCommand::Lite { .. } => unreachable!("handled above"),
             }
         })),
@@ -1282,7 +1354,9 @@ fn main() -> ExitCode {
             let options = check::Options { paper: paper.clone(), added_since: added_since.clone(), json: *json };
             check::run(&root, &options, &mut std::io::stdout().lock())
         })),
-        Command::Records { action: RecordsCommand::Validate { files } } => Some(Ok(records::run_validate(files, &mut std::io::stdout().lock()))),
+        Command::Records { action: RecordsCommand::Validate { files } } => {
+            Some(Ok(records::run_validate(files, &mut std::io::stdout().lock())))
+        }
         Command::Records { action: RecordsCommand::Parse { file } } => {
             Some(Ok(records::run_parse(file, &mut std::io::stdout().lock(), &mut std::io::stderr().lock())))
         }
@@ -1295,7 +1369,9 @@ fn main() -> ExitCode {
             let mut services = ocr::System::new(&root.unwrap_or_default(), cache);
             Some(Ok(ocr::run(a, &mut services, &mut std::io::stdout().lock(), &mut std::io::stderr().lock())))
         }
-        Command::TrimMd { files } => Some(ocr::trim_md(files, &mut std::io::stdout().lock()).map(|()| 0).map_err(Failure::from)),
+        Command::TrimMd { files } => {
+            Some(ocr::trim_md(files, &mut std::io::stdout().lock()).map(|()| 0).map_err(Failure::from))
+        }
         Command::Ingest { action } => Some(root_of(&cli).map(|root| run_ingest(&root, action)).map_err(Failure::from)),
         Command::Tasks { action } => Some(root_of(&cli).map(|root| run_tasks(&root, action)).map_err(Failure::from)),
         Command::Mcp => {
@@ -1311,7 +1387,11 @@ fn main() -> ExitCode {
             merlit_dashboard::run(cli.data.clone(), a);
             Some(Ok(0))
         }
-        Command::App { args, open } => Some(merlit_app::run(cli.data.clone(), args, open.as_ref().and_then(|o| o.to_str())).map(|()| 0).map_err(|e| Failure { message: e.message, code: e.code as u8 })),
+        Command::App { args, open } => Some(
+            merlit_app::run(cli.data.clone(), args, open.as_ref().and_then(|o| o.to_str()))
+                .map(|()| 0)
+                .map_err(|e| Failure { message: e.message, code: e.code as u8 }),
+        ),
         Command::Word { action } => Some(run_word(cli.data.clone(), action).map(|()| 0).map_err(Failure::from)),
         Command::Crossref { action } => Some(run_crossref(&cli, action)),
         Command::Openalex { action: OpenalexCommand::Test { json } } => {

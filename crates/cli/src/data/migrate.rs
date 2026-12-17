@@ -190,7 +190,8 @@ fn without_pdf_store(text: &str, path: &Path) -> Result<String, String> {
 
 /// The bytes a settings file gives the target now: its text without `pdf_store`.
 fn settings_bytes(path: &Path) -> Result<Vec<u8>, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {}", path.display(), io_message(&e)))?;
+    let text =
+        std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {}", path.display(), io_message(&e)))?;
     Ok(without_pdf_store(&text, path)?.into_bytes())
 }
 
@@ -216,7 +217,12 @@ fn git(checkout: &Path, args: &[&str]) -> Result<String, String> {
         .output()
         .map_err(|e| format!("cannot run git: {e}"))?;
     if !out.status.success() {
-        return Err(format!("git {} failed in {}: {}", args.join(" "), checkout.display(), String::from_utf8_lossy(&out.stderr).trim()));
+        return Err(format!(
+            "git {} failed in {}: {}",
+            args.join(" "),
+            checkout.display(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
@@ -234,7 +240,10 @@ fn quote(text: &str) -> String {
 /// A local `batch/*` branch, or one of a remote (`refs/remotes/<remote>/batch/*`).
 fn is_batch_ref(refname: &str) -> bool {
     refname.strip_prefix("refs/heads/").is_some_and(|b| b.starts_with("batch/"))
-        || refname.strip_prefix("refs/remotes/").and_then(|r| r.split_once('/')).is_some_and(|(_, b)| b.starts_with("batch/"))
+        || refname
+            .strip_prefix("refs/remotes/")
+            .and_then(|r| r.split_once('/'))
+            .is_some_and(|(_, b)| b.starts_with("batch/"))
 }
 
 /// The Ingest runs of the checkout that have not ended: the lock, and every status file whose
@@ -245,10 +254,11 @@ fn unfinished_ingest(checkout: &Path) -> Vec<String> {
     if dir.join(INGEST_LOCK).exists() {
         out.push(format!("an Ingest run holds {}: let it end", dir.join(INGEST_LOCK).display()));
     }
-    let mut status: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .map(|it| it.flatten().map(|e| e.path()).collect())
-        .unwrap_or_default();
-    status.retain(|p| p.file_name().map(|n| n.to_string_lossy()).is_some_and(|n| n.starts_with("ingest-") && n.ends_with(".json")));
+    let mut status: Vec<PathBuf> =
+        std::fs::read_dir(&dir).map(|it| it.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+    status.retain(|p| {
+        p.file_name().map(|n| n.to_string_lossy()).is_some_and(|n| n.starts_with("ingest-") && n.ends_with(".json"))
+    });
     status.sort();
     for p in status {
         let value = std::fs::read(&p).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
@@ -283,17 +293,25 @@ fn refusals(checkout: &Path, store: &Path, target: &Path) -> Vec<String> {
     };
     let specs = DATA_PATHS.map(|p| p.trim_end_matches('/'));
     let status = [&["status", "--porcelain", "--untracked-files=all", "--"][..], &specs[..]].concat();
-    gave(git(checkout, &status), &|text| format!("the checkout has uncommitted changes to data paths (commit and push them):\n{}", quote(text)));
+    gave(git(checkout, &status), &|text| {
+        format!("the checkout has uncommitted changes to data paths (commit and push them):\n{}", quote(text))
+    });
     let log = [&["log", "--format=%h %s", "HEAD", "--not", "--remotes", "--"][..], &specs[..]].concat();
-    gave(git(checkout, &log), &|text| format!("the checkout has commits to data paths that no remote branch holds (push them):\n{}", quote(text)));
+    gave(git(checkout, &log), &|text| {
+        format!("the checkout has commits to data paths that no remote branch holds (push them):\n{}", quote(text))
+    });
     // behind the upstream as this checkout last fetched it; with no upstream (exit 1, no output) nothing to compare
     if git(checkout, &["rev-parse", "--verify", "--quiet", "@{upstream}"]).is_ok_and(|sha| !sha.trim().is_empty()) {
         let behind = [&["log", "--format=%h %s", "HEAD..@{upstream}", "--"][..], &specs[..]].concat();
-        gave(git(checkout, &behind), &|text| format!("the checkout is behind its upstream on data paths (pull first):\n{}", quote(text)));
+        gave(git(checkout, &behind), &|text| {
+            format!("the checkout is behind its upstream on data paths (pull first):\n{}", quote(text))
+        });
     }
     let batches = git(checkout, &["for-each-ref", "--format=%(refname)"])
         .map(|refs| refs.lines().filter(|r| is_batch_ref(r)).collect::<Vec<_>>().join("\n"));
-    gave(batches, &|refs| format!("batch branches exist (accept or reject the batch, then delete them):\n{}", quote(refs)));
+    gave(batches, &|refs| {
+        format!("batch branches exist (accept or reject the batch, then delete them):\n{}", quote(refs))
+    });
     out.extend(unfinished_ingest(checkout));
 
     if !store.join("papers").is_dir() {
@@ -304,17 +322,26 @@ fn refusals(checkout: &Path, store: &Path, target: &Path) -> Vec<String> {
     } else if target.join(MARKER).is_file() {
         match marker_format(target) {
             Ok(f) if f == FORMAT => {}
-            Ok(f) => out.push(format!("{} has format {f}; this build writes format {FORMAT}", target.join(MARKER).display())),
+            Ok(f) => {
+                out.push(format!("{} has format {f}; this build writes format {FORMAT}", target.join(MARKER).display()))
+            }
             Err(e) => out.push(e),
         }
     } else if std::fs::read_dir(target).is_ok_and(|mut d| d.next().is_some()) {
-        out.push(format!("{} is not empty and is not a Data root (it has no {MARKER}): give a missing or empty folder", target.display()));
+        out.push(format!(
+            "{} is not empty and is not a Data root (it has no {MARKER}): give a missing or empty folder",
+            target.display()
+        ));
     }
     let named = [("the checkout", checkout), ("the PDF store", store), ("the target", target)];
     for (i, (a_name, a)) in named.iter().enumerate() {
         for (b_name, b) in &named[i + 1..] {
             if overlap(a, b) {
-                out.push(format!("{a_name} {} and {b_name} {} must be separate folders, neither inside the other", a.display(), b.display()));
+                out.push(format!(
+                    "{a_name} {} and {b_name} {} must be separate folders, neither inside the other",
+                    a.display(),
+                    b.display()
+                ));
             }
         }
     }
@@ -391,7 +418,9 @@ fn differences(plan: &Plan, target: &Path) -> Vec<String> {
         match (want_hash(item), got) {
             (Ok(want), Ok(got)) if want == got => {}
             (Ok(_), Ok(_)) => out.push(match &item.source {
-                Source::StoreKept { store, .. } => format!("{}: the PDF store's copy {} differs from the checkout's", item.rel, store.display()),
+                Source::StoreKept { store, .. } => {
+                    format!("{}: the PDF store's copy {} differs from the checkout's", item.rel, store.display())
+                }
                 _ => format!("{}: the target's file differs from its source", item.rel),
             }),
             (Err(e), _) | (_, Err(e)) => out.push(format!("{}: {e}", item.rel)),
@@ -449,7 +478,11 @@ fn verify(plan: &Plan, target: &Path, out: &mut dyn Write) -> Result<usize, Stri
             Ok(hash) => Some(hash),
             Err(e) => {
                 mismatches += 1;
-                let _ = writeln!(out, "unreadable: {rel}: {} (a OneDrive placeholder that cannot be downloaded?)", io_message(&e));
+                let _ = writeln!(
+                    out,
+                    "unreadable: {rel}: {} (a OneDrive placeholder that cannot be downloaded?)",
+                    io_message(&e)
+                );
                 None
             }
         };
@@ -461,8 +494,11 @@ fn verify(plan: &Plan, target: &Path, out: &mut dyn Write) -> Result<usize, Stri
             (Ok(_), None) => Some("missing in the target".to_string()),
             (Ok(_), Some(None)) => None,
             (Ok(want), Some(Some(got))) if want != *got => Some(match &item.source {
-                Source::StoreKept { store, .. } => format!("the PDF store's copy {} differs from the checkout's (SHA-256)", store.display()),
-                _ => "the target's file differs from its source (SHA-256); it is kept as it is, never overwritten".to_string(),
+                Source::StoreKept { store, .. } => {
+                    format!("the PDF store's copy {} differs from the checkout's (SHA-256)", store.display())
+                }
+                _ => "the target's file differs from its source (SHA-256); it is kept as it is, never overwritten"
+                    .to_string(),
             }),
             (Ok(_), Some(Some(_))) => None,
         };
@@ -573,7 +609,11 @@ pub fn run(o: &Options, out: &mut dyn Write) -> Result<(), String> {
         let _ = writeln!(out, "replaced by the template of this build: {rel}");
     }
     for path in &plan.stray {
-        let _ = writeln!(out, "not copied (outside papers/<folder>/ of the PDF store; the verification will fail): {}", path.display());
+        let _ = writeln!(
+            out,
+            "not copied (outside papers/<folder>/ of the PDF store; the verification will fail): {}",
+            path.display()
+        );
     }
     if o.dry_run {
         for line in differences(&plan, &target) {
@@ -598,15 +638,20 @@ pub fn run(o: &Options, out: &mut dyn Write) -> Result<(), String> {
         ));
     }
     let (written, there) = copy(&plan, &target)?;
-    let _ = writeln!(out, "installed the templates; wrote {written} files ({there} already in the target: compared, never overwritten)");
+    let _ = writeln!(
+        out,
+        "installed the templates; wrote {written} files ({there} already in the target: compared, never overwritten)"
+    );
 
     let mismatches = verify(&plan, &target, out)?;
     let report = check::check(&target);
     for e in &report.errors {
         let _ = writeln!(out, "check: ERROR {e}");
     }
-    let _ = writeln!(out, "check: {} ({} papers)", if report.errors.is_empty() { "OK" } else { "FAILED" }, report.papers);
-    let _ = writeln!(out, "summary: {papers} papers, {files} files, {bytes} bytes, {pdfs} PDFs, {mismatches} mismatches");
+    let _ =
+        writeln!(out, "check: {} ({} papers)", if report.errors.is_empty() { "OK" } else { "FAILED" }, report.papers);
+    let _ =
+        writeln!(out, "summary: {papers} papers, {files} files, {bytes} bytes, {pdfs} PDFs, {mismatches} mismatches");
     if mismatches > 0 || !report.errors.is_empty() {
         return Err(format!(
             "verification failed ({mismatches} mismatches, {} check errors): nothing was deleted, data_root not written. \
@@ -618,7 +663,10 @@ pub fn run(o: &Options, out: &mut dyn Write) -> Result<(), String> {
     let named = dataroot::set_data_root(&target)?;
     let _ = writeln!(out, "data_root = {} (in {})", named.display(), dataroot::config_path()?.display());
     if !o.delete_sources {
-        let _ = writeln!(out, "verified; the sources are kept (--delete-sources deletes them after a passing verification)");
+        let _ = writeln!(
+            out,
+            "verified; the sources are kept (--delete-sources deletes them after a passing verification)"
+        );
         return Ok(());
     }
     delete_sources(&plan, &checkout, &store, out)
@@ -667,7 +715,9 @@ mod tests {
 
     /// The sources of [`copied`] are all still there.
     fn intact(dir: &Path) -> bool {
-        dir.join("store/papers/P/not_to_use/P.pdf").is_file() && dir.join("co/papers/P/card.md").is_file() && dir.join("co/tags.toml").is_file()
+        dir.join("store/papers/P/not_to_use/P.pdf").is_file()
+            && dir.join("co/papers/P/card.md").is_file()
+            && dir.join("co/tags.toml").is_file()
     }
 
     #[test]
@@ -684,12 +734,20 @@ mod tests {
         // a settings file is compared by its text without pdf_store, not by its stamp
         put(&co.join("env/PC/settings.toml"), "pdf_store = 'x'\ntheme = \"light\"\n");
         let mut out = Vec::new();
-        assert!(delete_sources(&plan, &co, &store, &mut out).is_err() && String::from_utf8(out).unwrap().contains("settings.toml"));
+        assert!(
+            delete_sources(&plan, &co, &store, &mut out).is_err()
+                && String::from_utf8(out).unwrap().contains("settings.toml")
+        );
         assert!(intact(&dir), "nothing is deleted for an edited settings file");
         put(&co.join("env/PC/settings.toml"), "pdf_store = 'elsewhere'\ntheme = \"dark\"\n");
         // with every source as it was listed, the deletion goes ahead
         delete_sources(&plan, &co, &store, &mut Vec::new()).unwrap();
-        assert!(!store.exists() && !co.join("papers").exists() && !co.join("tags.toml").exists() && !co.join("env").exists());
+        assert!(
+            !store.exists()
+                && !co.join("papers").exists()
+                && !co.join("tags.toml").exists()
+                && !co.join("env").exists()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -699,7 +757,10 @@ mod tests {
         put(&dir.join("co/tags.toml"), "[tags]\nflash = \"\"\n");
         let mut out = Vec::new();
         assert!(delete_sources(&plan, &dir.join("co"), &dir.join("store"), &mut out).is_err());
-        assert!(String::from_utf8(out).unwrap().contains("tags.toml") && intact(&dir), "nothing is deleted for an edited file");
+        assert!(
+            String::from_utf8(out).unwrap().contains("tags.toml") && intact(&dir),
+            "nothing is deleted for an edited file"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -707,7 +768,10 @@ mod tests {
     fn pdf_store_is_taken_out_of_the_settings_and_the_rest_kept() {
         let path = Path::new("env/PC/settings.toml");
         let text = "# Machine settings of PC\npdf_store = 'D:/Store'\ntheme = \"dark\"\n  pdf_store_note = 1\n";
-        assert_eq!(without_pdf_store(text, path).unwrap(), "# Machine settings of PC\ntheme = \"dark\"\n  pdf_store_note = 1\n");
+        assert_eq!(
+            without_pdf_store(text, path).unwrap(),
+            "# Machine settings of PC\ntheme = \"dark\"\n  pdf_store_note = 1\n"
+        );
         assert_eq!(without_pdf_store("theme = \"dark\"\n", path).unwrap(), "theme = \"dark\"\n");
         // a key the line filter does not see is refused, never copied
         assert!(without_pdf_store("\"pdf_store\" = 'D:/Store'\n", path).unwrap_err().contains("by hand"));
@@ -716,7 +780,11 @@ mod tests {
     #[test]
     fn batch_refs_are_local_or_remote_batch_branches() {
         assert!(is_batch_ref("refs/heads/batch/2026-01-01") && is_batch_ref("refs/remotes/origin/batch/2026-01-01"));
-        assert!(!is_batch_ref("refs/heads/main") && !is_batch_ref("refs/heads/feature/batch/x") && !is_batch_ref("refs/tags/batch/x"));
+        assert!(
+            !is_batch_ref("refs/heads/main")
+                && !is_batch_ref("refs/heads/feature/batch/x")
+                && !is_batch_ref("refs/tags/batch/x")
+        );
         assert!(!is_batch_ref("refs/remotes/origin/main"));
     }
 

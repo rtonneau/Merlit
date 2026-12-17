@@ -125,15 +125,7 @@ fn make_doc(kind: Kind, paper: Option<String>, text: String) -> Doc {
         spans.extend(std::iter::repeat_n(*sp, n));
     }
     let markers = parse_markers(&text);
-    Doc {
-        kind,
-        paper,
-        text,
-        markers,
-        key,
-        spans,
-        math: stripped.math,
-    }
+    Doc { kind, paper, text, markers, key, spans, math: stripped.math }
 }
 
 /// What a path relative to the root is in the index, if anything.
@@ -152,9 +144,7 @@ fn classify(rel: &str) -> Option<(Kind, Option<String>)> {
             };
             Some((kind, Some((*folder).to_string())))
         }
-        ["notes", file] if file.ends_with(".md") && !file.starts_with('.') => {
-            Some((Kind::Note, None))
-        }
+        ["notes", file] if file.ends_with(".md") && !file.starts_with('.') => Some((Kind::Note, None)),
         _ => None,
     }
 }
@@ -162,9 +152,7 @@ fn classify(rel: &str) -> Option<(Kind, Option<String>)> {
 impl SearchIndex {
     /// Index every file of the base in `src`.
     pub fn build(src: &dyn FileSource) -> SearchIndex {
-        let index = SearchIndex {
-            docs: RwLock::new(BTreeMap::new()),
-        };
+        let index = SearchIndex { docs: RwLock::new(BTreeMap::new()) };
         index.scan_dir(src, "papers");
         index.scan_dir(src, "notes");
         index
@@ -202,18 +190,12 @@ impl SearchIndex {
         match src.read_text(rel) {
             Ok(text) => {
                 let doc = make_doc(kind, paper, text);
-                self.docs
-                    .write()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .insert(rel.to_string(), doc);
+                self.docs.write().unwrap_or_else(|e| e.into_inner()).insert(rel.to_string(), doc);
                 true
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => self
-                .docs
-                .write()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(rel)
-                .is_some(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                self.docs.write().unwrap_or_else(|e| e.into_inner()).remove(rel).is_some()
+            }
             // unreadable for now (being written): keep the old entry, a later event follows
             Err(_) => false,
         }
@@ -232,10 +214,7 @@ impl SearchIndex {
         // a removed file or folder: drop every entry under that path
         if !src.is_file(rel) && !src.is_dir(rel) {
             let prefix = format!("{rel}/");
-            self.docs
-                .write()
-                .unwrap_or_else(|e| e.into_inner())
-                .retain(|k, _| *k != rel && !k.starts_with(&prefix));
+            self.docs.write().unwrap_or_else(|e| e.into_inner()).retain(|k, _| *k != rel && !k.starts_with(&prefix));
         }
     }
 
@@ -291,16 +270,8 @@ fn make_hit(rel: &str, doc: &Doc, from: usize, to: usize) -> Hit {
     }
     let (start, end) = (start as usize, end as usize);
     let text = &doc.text;
-    let before_start = text[..start]
-        .char_indices()
-        .rev()
-        .take(CONTEXT_CHARS)
-        .last()
-        .map_or(start, |(i, _)| i);
-    let after_end = text[end..]
-        .char_indices()
-        .nth(CONTEXT_CHARS)
-        .map_or(text.len(), |(i, _)| end + i);
+    let before_start = text[..start].char_indices().rev().take(CONTEXT_CHARS).last().map_or(start, |(i, _)| i);
+    let after_end = text[end..].char_indices().nth(CONTEXT_CHARS).map_or(text.len(), |(i, _)| end + i);
     // page of the nearest marker at or before the match start
     let page = match doc.markers.partition_point(|&(off, _)| off <= start) {
         0 => None,

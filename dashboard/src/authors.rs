@@ -66,7 +66,8 @@ pub struct MergeField {
 }
 
 fn load_strict(root: &Path) -> Result<BTreeMap<String, Entry>, AuthorError> {
-    let bad = |why: String| AuthorError::Unreadable(format!("{FILE}: {why}; fix it by hand first, nothing was written"));
+    let bad =
+        |why: String| AuthorError::Unreadable(format!("{FILE}: {why}; fix it by hand first, nothing was written"));
     match fs::read(root.join(FILE)) {
         Ok(b) => parse(&String::from_utf8(b).map_err(|_| bad("not UTF-8".into()))?).map_err(bad),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
@@ -162,7 +163,8 @@ pub struct Accepted {
 fn guard(live: bool) -> Result<(), AuthorError> {
     if live {
         Err(AuthorError::Conflict(
-            "an Ingest run is live; it rebuilds INDEX.md and library.bib too. Edit the authors when it has ended.".into(),
+            "an Ingest run is live; it rebuilds INDEX.md and library.bib too. Edit the authors when it has ended."
+                .into(),
         ))
     } else {
         Ok(())
@@ -244,7 +246,8 @@ fn plan_cards(root: &Path, cards: &[CardAuthors], old: &str, new: &str) -> Resul
     let read = |text: &str| frontmatter::parse_check(&pytext::universal_newlines(text));
     let mut out = vec![];
     for (folder, key) in listing {
-        let refuse = |why: String| AuthorError::Failed(format!("{folder}/card.md lists {old} but {why}; nothing saved"));
+        let refuse =
+            |why: String| AuthorError::Failed(format!("{folder}/card.md lists {old} but {why}; nothing saved"));
         let path = root.join("papers").join(folder).join("card.md");
         let before = fs::read(&path).map_err(|e| refuse(format!("cannot be read: {e}")))?;
         let doc = String::from_utf8(before.clone()).map_err(|_| refuse("is not UTF-8 text".into()))?;
@@ -254,8 +257,8 @@ fn plan_cards(root: &Path, cards: &[CardAuthors], old: &str, new: &str) -> Resul
         };
         let new_names: Vec<String> =
             names.iter().map(|n| if normalise(n) == old { new.to_string() } else { n.clone() }).collect();
-        let new_doc =
-            cardmeta::rewrite_list(&doc, "authors", &new_names).map_err(|e| refuse(format!("cannot be rewritten: {e}")))?;
+        let new_doc = cardmeta::rewrite_list(&doc, "authors", &new_names)
+            .map_err(|e| refuse(format!("cannot be rewritten: {e}")))?;
         let reads_back = read(&new_doc).is_some_and(|new_fm| {
             new_fm.len() == fm.len()
                 && new_fm.get("authors") == Some(&Value::List(new_names))
@@ -320,7 +323,13 @@ fn commit(
 /// of every card and the saved filters using it are rewritten). A rename onto an existing author needs `merge: true`: the
 /// target's non-empty fields win, its empty ones are filled; two different ORCIDs or e-mails refuse
 /// the merge. A changed ORCID or affiliation gets the source `manual`.
-pub fn update(root: &Path, builder: &Builder, live: bool, name: &str, body: &Update) -> Result<AuthorsWritten, AuthorError> {
+pub fn update(
+    root: &Path,
+    builder: &Builder,
+    live: bool,
+    name: &str,
+    body: &Update,
+) -> Result<AuthorsWritten, AuthorError> {
     guard(live)?;
     let plan = plan_update(root, name, body)?;
     commit(root, builder, &plan.details, plan.edits, plan.filters, Some(&plan.shown))
@@ -436,7 +445,10 @@ pub fn remove(root: &Path, builder: &Builder, live: bool, name: &str) -> Result<
     guard(live)?;
     let name = normalise(name);
     let mut details = load_strict(root)?;
-    let papers = card_authors(&DiskSource::new(root)).iter().filter(|(_, _, names)| names.iter().any(|(n, _)| *n == name)).count();
+    let papers = card_authors(&DiskSource::new(root))
+        .iter()
+        .filter(|(_, _, names)| names.iter().any(|(n, _)| *n == name))
+        .count();
     if papers > 0 {
         return Err(AuthorError::Conflict(format!(
             "'{name}' is used by {papers} paper(s); rename or merge the author, or clear its fields, instead"
@@ -564,7 +576,9 @@ mod tests {
         let sql = merlit_cli::build::db::build(&root).unwrap_or_else(|e| panic!("{e:?}")).sql;
         let mut want: Vec<Vec<Option<String>>> = vec![];
         for line in sql.lines() {
-            let Some(rest) = line.strip_prefix("INSERT INTO authors (name, full_name, orcid, affiliation, email) VALUES (") else {
+            let Some(rest) =
+                line.strip_prefix("INSERT INTO authors (name, full_name, orcid, affiliation, email) VALUES (")
+            else {
                 continue;
             };
             let row = sql_values(rest);

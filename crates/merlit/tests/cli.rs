@@ -53,7 +53,16 @@ fn machine_block(out: &str) -> Vec<String> {
 fn settings_prints_the_paths_and_every_key() {
     let root = tmp("settings");
     let (cfg, state) = (tmp("settings-cfg"), tmp("settings-state"));
-    let run = |machine: &str| bin().arg("--data").arg(&root).args(["settings", "--machine", machine]).env("MERLIT_CONFIG_DIR", &cfg).env("MERLIT_STATE_DIR", &state).output().unwrap();
+    let run = |machine: &str| {
+        bin()
+            .arg("--data")
+            .arg(&root)
+            .args(["settings", "--machine", machine])
+            .env("MERLIT_CONFIG_DIR", &cfg)
+            .env("MERLIT_STATE_DIR", &state)
+            .output()
+            .unwrap()
+    };
     let out = ok(&run("pc"));
     let want_path = root.join("env").join("PC").join("settings.toml");
     assert!(out.contains(&format!("User config: {}\n", cfg.join("config.toml").display())), "{out}");
@@ -65,7 +74,10 @@ fn settings_prints_the_paths_and_every_key() {
     let (key, warning) = merlit_cli::settings::RETIRED_KEY;
     std::fs::write(&want_path, format!("{key} = 'D:/Store/Merlit'\ndefault_ocr_cap = 0\n")).unwrap();
     let block = machine_block(&ok(&run("PC")));
-    assert_eq!(block[1..], [format!("  {key} = \"D:/Store/Merlit\""), "  default_ocr_cap = 0".to_string(), format!("warning: {warning}")]);
+    assert_eq!(
+        block[1..],
+        [format!("  {key} = \"D:/Store/Merlit\""), "  default_ocr_cap = 0".to_string(), format!("warning: {warning}")]
+    );
     for d in [&root, &cfg, &state] {
         let _ = std::fs::remove_dir_all(d);
     }
@@ -102,7 +114,8 @@ fn the_data_root_comes_from_the_flag_else_the_env_var_else_the_user_config() {
         }
         c.args(args).output().unwrap()
     };
-    let shown = |o: &Output| text(&o.stdout).lines().find(|l| l.starts_with("Data root: ")).unwrap_or_default().to_string();
+    let shown =
+        |o: &Output| text(&o.stdout).lines().find(|l| l.starts_with("Data root: ")).unwrap_or_default().to_string();
     // nothing names a Data root: the error names the three ways
     let out = cmd(None, None, &["settings"]);
     assert_eq!(out.status.code(), Some(1));
@@ -114,7 +127,10 @@ fn the_data_root_comes_from_the_flag_else_the_env_var_else_the_user_config() {
     assert!(std::fs::read_to_string(cfg.join("config.toml")).unwrap().contains("data_root"));
     assert_eq!(shown(&cmd(None, None, &["settings"])), format!("Data root: {}", from_config.display()));
     assert_eq!(shown(&cmd(Some(&from_env), None, &["settings"])), format!("Data root: {}", from_env.display()));
-    assert_eq!(shown(&cmd(Some(&from_env), Some(&from_flag), &["settings"])), format!("Data root: {}", from_flag.display()));
+    assert_eq!(
+        shown(&cmd(Some(&from_env), Some(&from_flag), &["settings"])),
+        format!("Data root: {}", from_flag.display())
+    );
     for d in [&cfg, &state, &from_config, &from_env, &from_flag] {
         let _ = std::fs::remove_dir_all(d);
     }
@@ -155,17 +171,29 @@ fn issue_file_takes_a_title_and_body_that_start_with_a_hyphen() {
         .arg("--root")
         .arg(&work)
         .args(["issue", "file", "--paper", "2099_Testauthor_synthetic_paper"])
-        .args(["--title", "-5 eV shift", "--body", "- item one
-- item two", "--today", "2026-01-02"])
+        .args([
+            "--title",
+            "-5 eV shift",
+            "--body",
+            "- item one
+- item two",
+            "--today",
+            "2026-01-02",
+        ])
         .output()
         .unwrap();
     let printed = ok(&out);
     let body = std::fs::read_to_string(printed.trim_end()).unwrap();
-    assert!(body.ends_with("# -5 eV shift
+    assert!(
+        body.ends_with(
+            "# -5 eV shift
 
 - item one
 - item two
-"), "{body}");
+"
+        ),
+        "{body}"
+    );
     let _ = std::fs::remove_dir_all(&work);
 }
 
@@ -187,9 +215,16 @@ fn issue_file_reads_the_body_from_stdin_and_refuses_bad_input() {
     let out = child.wait_with_output().unwrap();
     let path = PathBuf::from(ok(&out).trim_end());
     let body = std::fs::read_to_string(&path).unwrap();
-    assert!(body.starts_with("---\nstatus: open\npaper: p\nseverity: warning\n---\n# From stdin\n\nLine one.\n\nLine \"two\".\n"));
+    assert!(body.starts_with(
+        "---\nstatus: open\npaper: p\nseverity: warning\n---\n# From stdin\n\nLine one.\n\nLine \"two\".\n"
+    ));
 
-    let bad = bin().arg("--root").arg(&root).args(["issue", "file", "--paper", "a, b", "--title", "t", "--body", "b"]).output().unwrap();
+    let bad = bin()
+        .arg("--root")
+        .arg(&root)
+        .args(["issue", "file", "--paper", "a, b", "--title", "t", "--body", "b"])
+        .output()
+        .unwrap();
     assert_eq!(bad.status.code(), Some(1));
     assert!(text(&bad.stderr).contains("single plain value"));
     let none = bin().arg("--root").arg(&root).args(["issue", "file", "--paper", "p", "--title", "t"]).output().unwrap();

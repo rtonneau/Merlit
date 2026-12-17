@@ -31,7 +31,15 @@ struct Fake<'a> {
 }
 
 impl Agents for Fake<'_> {
-    fn run_agent(&mut self, job: &Job, root: &Path, _log: &Path, _claude: &str, budget: f64, _timeout: u64) -> (i32, String) {
+    fn run_agent(
+        &mut self,
+        job: &Job,
+        root: &Path,
+        _log: &Path,
+        _claude: &str,
+        budget: f64,
+        _timeout: u64,
+    ) -> (i32, String) {
         assert_eq!(budget, 4.0);
         (self.script)(job, root)
     }
@@ -53,7 +61,8 @@ fn states(status: &Path) -> Vec<String> {
 #[test]
 fn a_new_status_lists_papers_and_supplements() {
     let tmp = repo("new");
-    let path = new_status(tmp.path(), &strs(&["papers/a.pdf", "papers/2020_Old_paper/si.pdf"]), 2.0, Some("t")).unwrap();
+    let path =
+        new_status(tmp.path(), &strs(&["papers/a.pdf", "papers/2020_Old_paper/si.pdf"]), 2.0, Some("t")).unwrap();
     assert_eq!(name_of(&path), "ingest-t.json");
     let data = read_json(&path).unwrap();
     let got: Vec<(String, String, Value, String)> = entries(&data)
@@ -72,7 +81,10 @@ fn a_new_status_lists_papers_and_supplements() {
     assert_eq!(data.get("final"), Some(&Value::Null));
     // the file as json.dump(..., indent=1) wrote it
     let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.starts_with("{\n \"started\": \"") && text.contains("\n \"pid\": null,\n \"budget\": 2.0,\n"), "{text}");
+    assert!(
+        text.starts_with("{\n \"started\": \"") && text.contains("\n \"pid\": null,\n \"budget\": 2.0,\n"),
+        "{text}"
+    );
 }
 
 // test_new_status_refuses_other_files
@@ -93,7 +105,8 @@ fn a_new_status_refuses_other_files() {
 #[test]
 fn a_run_records_done_duplicate_and_failed() {
     let tmp = repo("run");
-    let status = new_status(tmp.path(), &strs(&["papers/a.pdf", "papers/b.pdf", "papers/c.pdf"]), 3.0, Some("t")).unwrap();
+    let status =
+        new_status(tmp.path(), &strs(&["papers/a.pdf", "papers/b.pdf", "papers/c.pdf"]), 3.0, Some("t")).unwrap();
     let s = status.clone();
     let mut fake = Fake {
         script: Box::new(move |job: &Job, root: &Path| {
@@ -177,9 +190,14 @@ fn mark_rejects_a_bad_index_and_state() {
     let tmp = repo("mark");
     let status = new_status(tmp.path(), &strs(&["papers/a.pdf"]), 3.0, Some("t")).unwrap();
     assert_eq!(mark(&status, 5, None, Some("x"), None, None).unwrap_err(), "no entry 5 (the file has 1)");
-    assert!(mark(&status, 0, Some("nope"), None, None, None).unwrap_err().starts_with("state must be one of queued, processing"));
+    assert!(mark(&status, 0, Some("nope"), None, None, None)
+        .unwrap_err()
+        .starts_with("state must be one of queued, processing"));
     let e = mark(&status, 0, None, Some("ocr"), Some("F"), None).unwrap();
-    assert_eq!(e.dumps(), r#"{"pdf": "papers/a.pdf", "kind": "paper", "target": null, "state": "queued", "step": "ocr", "folder": "F", "error": null}"#);
+    assert_eq!(
+        e.dumps(),
+        r#"{"pdf": "papers/a.pdf", "kind": "paper", "target": null, "state": "queued", "step": "ocr", "folder": "F", "error": null}"#
+    );
 }
 
 // test_agent_command_is_scoped
@@ -198,7 +216,11 @@ fn the_agent_command_is_scoped() {
     let allowed = at("--allowedTools");
     assert!(allowed.contains("Bash(merlit ingest mark *)") && allowed.contains("Edit(papers/**)"));
     assert!(job.body.contains("papers/a.pdf") && job.body.contains("index 0"));
-    assert!(job.body.contains("ingest-t.json 0 --state ... --step ...`") && job.body.contains("merlit ingest mark "), "{}", job.body);
+    assert!(
+        job.body.contains("ingest-t.json 0 --state ... --step ...`") && job.body.contains("merlit ingest mark "),
+        "{}",
+        job.body
+    );
     let rules: Vec<&str> = allowed.split(',').collect();
     for name in ["work", "search", "bibtex"] {
         assert!(rules.contains(&format!("Bash(merlit crossref {name} *)").as_str()));
@@ -206,7 +228,11 @@ fn the_agent_command_is_scoped() {
     assert!(rules.contains(&"Bash(merlit ocr *)") && !allowed.contains("python"));
     assert!(rules.contains(&"WebFetch(domain:doi.org)") && !rules.contains(&"WebFetch(domain:api.crossref.org)"));
     assert!(at("--append-system-prompt").contains("merlit crossref bibtex *"));
-    assert_eq!(agent_command("claude", 2.5)[agent_command("claude", 2.5).iter().position(|c| c == "--max-budget-usd").unwrap() + 1], "2.5");
+    assert_eq!(
+        agent_command("claude", 2.5)
+            [agent_command("claude", 2.5).iter().position(|c| c == "--max-budget-usd").unwrap() + 1],
+        "2.5"
+    );
 }
 
 // test_the_skill_runs_crossref_as_the_rules_allow (and the new commands)
@@ -214,7 +240,11 @@ fn the_agent_command_is_scoped() {
 fn the_skill_runs_its_commands_as_the_rules_allow() {
     // the skill is a template of the Data root (templates/data-root/), embedded in the binary
     let skill = crate::data::TEMPLATES.iter().find(|(path, _)| *path == SKILL).expect("the skill is a template").1;
-    let prefixes: Vec<&str> = BASH_RULES.iter().filter(|r| r.contains("merlit crossref")).map(|r| &r["Bash(".len()..r.len() - "*)".len()]).collect();
+    let prefixes: Vec<&str> = BASH_RULES
+        .iter()
+        .filter(|r| r.contains("merlit crossref"))
+        .map(|r| &r["Bash(".len()..r.len() - "*)".len()])
+        .collect();
     assert_eq!(prefixes.len(), 3);
     for prefix in prefixes {
         assert!(skill.contains(prefix), "{prefix}");
@@ -222,7 +252,12 @@ fn the_skill_runs_its_commands_as_the_rules_allow() {
     for command in ["merlit ingest scan", "merlit ocr ", "merlit ingest mark ", "merlit ingest duplicate "] {
         assert!(skill.contains(command), "{command}");
     }
-    assert!(!skill.contains("api.crossref.org") && !skill.contains("mistral-ocr.py") && !skill.contains("scan.py") && !skill.contains("ingest.py"));
+    assert!(
+        !skill.contains("api.crossref.org")
+            && !skill.contains("mistral-ocr.py")
+            && !skill.contains("scan.py")
+            && !skill.contains("ingest.py")
+    );
 }
 
 // test_duplicate_moves_out
@@ -233,7 +268,10 @@ fn duplicate_moves_out() {
     let d = tmp.path().join("papers").join("2024_New_a");
     std::fs::create_dir_all(d.join("not_to_use")).unwrap();
     std::fs::write(d.join("not_to_use").join("2024_New_a.pdf"), b"pdf").unwrap();
-    assert_eq!(duplicate(tmp.path(), "2024_New_a").unwrap(), crate::dataroot::state_path(tmp.path(), DUPLICATES_DIR).join("2024_New_a"));
+    assert_eq!(
+        duplicate(tmp.path(), "2024_New_a").unwrap(),
+        crate::dataroot::state_path(tmp.path(), DUPLICATES_DIR).join("2024_New_a")
+    );
     assert!(!d.exists());
     assert_eq!(duplicate(tmp.path(), "2024_New_a").unwrap_err(), "no paper folder 2024_New_a");
 }
@@ -296,7 +334,8 @@ fn the_scan_json() {
     let data = scan_json(tmp.path(), &[], DEFAULT_RATE, &mut Vec::new());
     let pdfs: Vec<String> = data.get("papers").unwrap().as_arr().unwrap().iter().map(|r| text_of(r, "pdf")).collect();
     assert_eq!(pdfs, ["papers/a.pdf", "papers/b.pdf", "papers/c.pdf"]);
-    let folders: Vec<String> = data.get("supplements").unwrap().as_arr().unwrap().iter().map(|r| text_of(r, "folder")).collect();
+    let folders: Vec<String> =
+        data.get("supplements").unwrap().as_arr().unwrap().iter().map(|r| text_of(r, "folder")).collect();
     assert_eq!(folders, ["2020_Old_paper"]);
     let keys: Vec<&str> = match &data.get("papers").unwrap().as_arr().unwrap()[0] {
         Value::Obj(items) => items.iter().map(|(k, _)| k.as_str()).collect(),
@@ -316,7 +355,8 @@ const TITLE: &str = "Kinetic Model of Perfluoroalkyl Substances Removal via Elec
 fn add_card(papers: &Path, folder: &str, key: &str, title: &str) {
     let d = papers.join(folder);
     std::fs::create_dir_all(&d).unwrap();
-    std::fs::write(d.join("card.md"), format!("---\nkey: {key}\ntitle: \"{title}\"\ndoi:       # none\n---\n")).unwrap();
+    std::fs::write(d.join("card.md"), format!("---\nkey: {key}\ntitle: \"{title}\"\ndoi:       # none\n---\n"))
+        .unwrap();
 }
 
 // test_dedup.py: test_scan_flags_duplicates_against_base_and_each_other
@@ -333,7 +373,9 @@ fn the_scan_flags_duplicates_against_the_base_and_each_other() {
     std::fs::write(papers.join("gao.pdf"), minimal_pdf(&[TITLE])).unwrap();
     std::fs::write(papers.join("new.pdf"), minimal_pdf(&["nothing known here new"])).unwrap();
     let data = scan_json(tmp.path(), &[], DEFAULT_RATE, &mut Vec::new());
-    let row = |name: &str| data.get("papers").unwrap().as_arr().unwrap().iter().find(|r| text_of(r, "name") == name).unwrap().clone();
+    let row = |name: &str| {
+        data.get("papers").unwrap().as_arr().unwrap().iter().find(|r| text_of(r, "name") == name).unwrap().clone()
+    };
     let dups = |name: &str| row(name).get("duplicates").unwrap().dumps();
     assert_eq!(dups("gao.pdf"), format!("[\"likely Gao_2020 ({FOLDER}): same title on page 1\"]"));
     assert!(text_of(&row("gao.pdf"), "note").contains("DUPLICATE? likely Gao_2020"));
@@ -345,7 +387,8 @@ fn the_scan_flags_duplicates_against_the_base_and_each_other() {
     std::fs::create_dir_all(&kept).unwrap();
     std::fs::write(kept.join("kept.pdf"), minimal_pdf(&["nothing known here new"])).unwrap();
     let data = scan_json(tmp.path(), &[], DEFAULT_RATE, &mut Vec::new());
-    let new = data.get("papers").unwrap().as_arr().unwrap().iter().find(|r| text_of(r, "name") == "new.pdf").unwrap().clone();
+    let new =
+        data.get("papers").unwrap().as_arr().unwrap().iter().find(|r| text_of(r, "name") == "new.pdf").unwrap().clone();
     assert_eq!(new.get("duplicates").unwrap().dumps(), format!("[\"identical to the stored PDF of {FOLDER}\"]"));
     assert_eq!(row("a.pdf").get("pages"), Some(&Value::Int(1)));
 }
@@ -407,7 +450,11 @@ fn the_scan_lists_supplements_separately() {
     scan(tmp.path(), &[], DEFAULT_RATE, false, &mut out, &mut Vec::new());
     let out = String::from_utf8(out).unwrap();
     let at = |s: &str| out.find(s).unwrap_or_else(|| panic!("{s} not in {out}"));
-    assert!(at("Loose papers") < at("loose.pdf") && at("loose.pdf") < at("Supplements") && at("Supplements") < at("supplement.pdf"));
+    assert!(
+        at("Loose papers") < at("loose.pdf")
+            && at("loose.pdf") < at("Supplements")
+            && at("Supplements") < at("supplement.pdf")
+    );
     assert!(out.split("Supplements").nth(1).unwrap().contains("USD"));
     assert!(out.contains("| # | Folder | PDF | Pages | MiB | USD | Note |\n|---|---|---|---|---|---|---|\n"), "{out}");
 }

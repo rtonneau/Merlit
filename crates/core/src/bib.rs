@@ -29,7 +29,8 @@ pub const HEADER: &str = "% BibTeX of the papers in this knowledge base, one ent
 pub const OPTIONAL: [&str; 5] = ["volume", "number", "pages", "publisher", "url"];
 
 /// The bib fields `card_wins` may name.
-pub const CARD_WINS_FIELDS: [&str; 10] = ["title", "author", "journal", "year", "doi", "volume", "number", "pages", "publisher", "url"];
+pub const CARD_WINS_FIELDS: [&str; 10] =
+    ["title", "author", "journal", "year", "doi", "volume", "number", "pages", "publisher", "url"];
 
 /// The field order of a new entry; other fields go last.
 const ORDER: [&str; 8] = ["title", "author", "journal", "year", "volume", "number", "pages", "doi"];
@@ -203,7 +204,8 @@ pub fn strip_delimiters(v: &str) -> &str {
 fn norm(value: &str) -> String {
     let v = strip_delimiters(strip(value));
     let v = v.replace(['{', '}'], "").replace("\\&", "&").replace("&amp;", "&");
-    let v: String = v.chars().map(|c| if ('\u{2010}'..='\u{2015}').contains(&c) || c == '\u{2212}' { '-' } else { c }).collect();
+    let v: String =
+        v.chars().map(|c| if ('\u{2010}'..='\u{2015}').contains(&c) || c == '\u{2212}' { '-' } else { c }).collect();
     casefold(strip(&collapse_space(&v)))
 }
 
@@ -231,7 +233,8 @@ pub fn entry_text(fm: &Frontmatter, existing: Option<&Entry>, wins: &[String]) -
         Some(v) => v.py_str(),
         None => String::new(),
     };
-    let card: [(&str, String); 3] = [("title", py_get(fm, "title")), ("year", py_get(fm, "year")), ("doi", py_get(fm, "doi"))];
+    let card: [(&str, String); 3] =
+        [("title", py_get(fm, "title")), ("year", py_get(fm, "year")), ("doi", py_get(fm, "doi"))];
     // fields the card can give when the entry has none of its own
     let mut fallback: Vec<(&str, String)> = vec![("author", authors), ("journal", py_get(fm, "journal"))];
     fallback.extend(OPTIONAL.iter().map(|n| (*n, py_get(fm, n))));
@@ -261,12 +264,8 @@ pub fn entry_text(fm: &Frontmatter, existing: Option<&Entry>, wins: &[String]) -
         }
     }
     for name in wins {
-        let value = fallback
-            .iter()
-            .chain(card.iter())
-            .find(|(n, _)| n == name)
-            .map(|(_, v)| v.clone())
-            .unwrap_or_default();
+        let value =
+            fallback.iter().chain(card.iter()).find(|(n, _)| n == name).map(|(_, v)| v.clone()).unwrap_or_default();
         let have = positions(&fields);
         if absent(&value) {
             if let Some(&i) = have.get(name.as_str()) {
@@ -337,7 +336,14 @@ mod tests {
         let got = parse(text);
         let k1 = &got["K1"];
         assert_eq!(k1.0, "article");
-        assert_eq!(k1.1, [("title".to_string(), "{A {B} \\} c}".to_string()), ("author".into(), "\"Doe, J. and Roe, R.\"".into()), ("year".into(), "2020".into())]);
+        assert_eq!(
+            k1.1,
+            [
+                ("title".to_string(), "{A {B} \\} c}".to_string()),
+                ("author".into(), "\"Doe, J. and Roe, R.\"".into()),
+                ("year".into(), "2020".into())
+            ]
+        );
         assert_eq!(fields(&got["K2"])["title"], "{unclosed");
         // a later entry with the same key replaces the earlier
         let got = parse("@a{k, x={1}}\n@b{k, y={2}}\n");

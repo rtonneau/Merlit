@@ -39,8 +39,9 @@ pub enum FixedEntry {
 
 /// The Collections of the Data root, none without a file; the reasons when the file is unusable.
 pub fn load(root: &Path) -> Result<Collections, Fault> {
-    collections::load(&DiskSource::new(root))
-        .map_err(|why| (StatusCode::UNPROCESSABLE_ENTITY, format!("{FILE} cannot be used ({}); fix the file by hand", why.join("; "))))
+    collections::load(&DiskSource::new(root)).map_err(|why| {
+        (StatusCode::UNPROCESSABLE_ENTITY, format!("{FILE} cannot be used ({}); fix the file by hand", why.join("; ")))
+    })
 }
 
 /// Replace `collections.toml` by `bytes`, through a temporary file beside it and a rename: on any
@@ -81,7 +82,11 @@ fn edit_fault(e: EditError) -> Fault {
 }
 
 /// The papers a search is limited to: those a Collection or a fixed entry shows; None without either.
-pub fn search_scope(root: &Path, collection: Option<&str>, entry: Option<FixedEntry>) -> Result<Option<HashSet<String>>, Fault> {
+pub fn search_scope(
+    root: &Path,
+    collection: Option<&str>,
+    entry: Option<FixedEntry>,
+) -> Result<Option<HashSet<String>>, Fault> {
     let shown = match (collection, entry) {
         (None, None) => return Ok(None),
         (Some(_), Some(_)) => return Err((StatusCode::BAD_REQUEST, "give a collection or an entry, not both".into())),
@@ -99,7 +104,8 @@ fn listing(root: &Path) -> Result<CollectionList, Fault> {
     let tags = tags::load(&DiskSource::new(root));
     // An empty tag list is a missing or malformed tags.toml (the last tag cannot be removed): it says
     // nothing about one tag.
-    let tag_missing = |f: &Filters| !tags.is_empty() && f.tag.as_ref().is_some_and(|tag| tags.iter().all(|(name, _)| name != tag));
+    let tag_missing =
+        |f: &Filters| !tags.is_empty() && f.tag.as_ref().is_some_and(|tag| tags.iter().all(|(name, _)| name != tag));
     let view = |c: &Collection| {
         let (kind, own, filters) = match &c.content {
             Content::Papers(own) => (CollectionKind::Picked, own.clone(), None),
@@ -137,7 +143,10 @@ pub async fn list(State(st): State<AppState>) -> Response {
 fn text_of(all: &Collections) -> Result<String, Fault> {
     let text = all.dump();
     if collections::parse(&text).as_ref() != Ok(all) {
-        return Err((StatusCode::INTERNAL_SERVER_ERROR, format!("internal: {FILE} does not read back as intended; nothing was saved")));
+        return Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("internal: {FILE} does not read back as intended; nothing was saved"),
+        ));
     }
     Ok(text)
 }
@@ -163,7 +172,8 @@ pub fn rename_in_filters(root: &Path, rename: impl Fn(&mut Filters)) -> Result<O
     if after == before {
         return Ok(None);
     }
-    let bytes = fs::read(root.join(FILE)).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("cannot read {FILE}: {e}")))?;
+    let bytes = fs::read(root.join(FILE))
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("cannot read {FILE}: {e}")))?;
     Ok(Some(FileEdit { before: bytes, after: text_of(&after)?.into_bytes() }))
 }
 
@@ -184,7 +194,11 @@ fn apply(root: &Path, op: impl FnOnce(&Path, &mut Collections) -> Result<Edited,
 }
 
 /// Run one edit (the write lock held: see `locked`) and answer with the id of its Collection.
-fn edit_locked(st: &AppState, ok: StatusCode, op: impl FnOnce(&Path, &mut Collections) -> Result<Edited, Fault>) -> Response {
+fn edit_locked(
+    st: &AppState,
+    ok: StatusCode,
+    op: impl FnOnce(&Path, &mut Collections) -> Result<Edited, Fault>,
+) -> Response {
     match apply(&st.root, op) {
         Ok((id, what)) => link::noted((ok, dto::sorted(&CollectionSaved { id })).into_response(), what),
         Err((status, why)) => error(status, why),
@@ -347,7 +361,11 @@ fn check_papers(papers: &[String], known: impl Fn(&String) -> bool) -> Result<()
 }
 
 /// Add papers to a hand-picked Collection, once each.
-pub async fn add_papers(State(st): State<AppState>, UrlPath(id): UrlPath<String>, Json(body): Json<PapersBody>) -> Response {
+pub async fn add_papers(
+    State(st): State<AppState>,
+    UrlPath(id): UrlPath<String>,
+    Json(body): Json<PapersBody>,
+) -> Response {
     edit(st, StatusCode::OK, move |root, all| {
         all.add_papers(&id, &body.papers).map_err(edit_fault)?;
         let library = folders(library(root));
@@ -359,10 +377,15 @@ pub async fn add_papers(State(st): State<AppState>, UrlPath(id): UrlPath<String>
 }
 
 /// Remove papers from the hand-picked Collection that holds them, also one that left the base.
-pub async fn remove_papers(State(st): State<AppState>, UrlPath(id): UrlPath<String>, Json(body): Json<PapersBody>) -> Response {
+pub async fn remove_papers(
+    State(st): State<AppState>,
+    UrlPath(id): UrlPath<String>,
+    Json(body): Json<PapersBody>,
+) -> Response {
     edit(st, StatusCode::OK, move |root, all| {
         let library = folders(library(root));
-        let held = |p: &String| all.list().iter().any(|c| matches!(&c.content, Content::Papers(own) if own.contains(p)));
+        let held =
+            |p: &String| all.list().iter().any(|c| matches!(&c.content, Content::Papers(own) if own.contains(p)));
         check_papers(&body.papers, |p| library.contains(p) || held(p))?;
         all.remove_papers(&id, &body.papers).map_err(edit_fault)?;
         let what = format!("{} ({})", name_of(all, &id), body.papers.join(", "));
@@ -405,7 +428,12 @@ mod tests {
     }
 
     fn one<'a>(list: &'a Value, id: &str) -> &'a Value {
-        list["collections"].as_array().unwrap().iter().find(|c| c["id"] == id).unwrap_or_else(|| panic!("{id} in {list}"))
+        list["collections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == id)
+            .unwrap_or_else(|| panic!("{id} in {list}"))
     }
 
     /// The names of the Collections, in file order.
@@ -423,10 +451,12 @@ mod tests {
         };
         let before = others(&root);
         let outer = made(&app, json!({ "name": " Outer " })).await;
-        let smart = made(&app, json!({ "name": "Smart", "parent": outer, "filters": { "tag": "flash", "year": 2098 } })).await;
+        let smart =
+            made(&app, json!({ "name": "Smart", "parent": outer, "filters": { "tag": "flash", "year": 2098 } })).await;
         assert_ne!(outer, smart);
 
-        let (st, v) = ask(&app, "POST", &format!("/api/collections/{outer}/papers/add"), json!({ "papers": [U, T, U] })).await;
+        let (st, v) =
+            ask(&app, "POST", &format!("/api/collections/{outer}/papers/add"), json!({ "papers": [U, T, U] })).await;
         assert_eq!((st, &v), (StatusCode::OK, &json!({ "id": outer })));
         let list = listed(&app).await;
         assert_eq!(names(&list), ["One", "Outer", "Smart"]);
@@ -440,7 +470,13 @@ mod tests {
         );
 
         // one request renames, moves and sets the filters
-        let (st, v) = ask(&app, "PUT", &format!("/api/collections/{smart}"), json!({ "name": "First", "move": { "position": 0 }, "filters": { "text": "2099" } })).await;
+        let (st, v) = ask(
+            &app,
+            "PUT",
+            &format!("/api/collections/{smart}"),
+            json!({ "name": "First", "move": { "position": 0 }, "filters": { "text": "2099" } }),
+        )
+        .await;
         assert_eq!(st, StatusCode::OK, "{v}");
         let list = listed(&app).await;
         assert_eq!(names(&list), ["First", "One", "Outer"]);
@@ -449,7 +485,8 @@ mod tests {
         ask(&app, "PUT", "/api/collections/one", json!({ "move": { "parent": outer } })).await;
         assert_eq!(one(&listed(&app).await, "one")["parent"], outer);
 
-        let (st, _) = ask(&app, "POST", &format!("/api/collections/{outer}/papers/remove"), json!({ "papers": [U] })).await;
+        let (st, _) =
+            ask(&app, "POST", &format!("/api/collections/{outer}/papers/remove"), json!({ "papers": [U] })).await;
         assert_eq!(st, StatusCode::OK);
         assert_eq!(one(&listed(&app).await, &outer)["own"], json!([T]));
 
@@ -489,7 +526,10 @@ mod tests {
         assert_eq!(st, StatusCode::OK, "{v}");
         assert_eq!(fs::read(root.join(FILE)).unwrap(), file, "a removal leaves the saved filters");
         let list = listed(&app).await;
-        assert_eq!((&one(&list, &spare)["tag_missing"], &one(&list, &flash)["tag_missing"]), (&json!(true), &json!(false)));
+        assert_eq!(
+            (&one(&list, &spare)["tag_missing"], &one(&list, &flash)["tag_missing"]),
+            (&json!(true), &json!(false))
+        );
         // a tag list that cannot be read says nothing about a tag
         fs::write(root.join("tags.toml"), "[tags\n").unwrap();
         assert_eq!(one(&listed(&app).await, &spare)["tag_missing"], false);
@@ -499,7 +539,11 @@ mod tests {
     /// The renames and merge that change a saved filter: the request, and a Smart collection that uses the name.
     fn renames() -> [(&'static str, Value, Value); 3] {
         [
-            ("/api/tags/pfas", json!({ "name": "pfoa" }), json!({ "tag": "pfas", "author": "Other B.", "year": 2099, "text": "2099" })),
+            (
+                "/api/tags/pfas",
+                json!({ "name": "pfoa" }),
+                json!({ "tag": "pfas", "author": "Other B.", "year": 2099, "text": "2099" }),
+            ),
             ("/api/authors/Other%20B.", json!({ "name": "New N." }), json!({ "author": "Other B.", "tag": "pfas" })),
             ("/api/authors/Other%20B.", json!({ "name": "Author A.", "merge": true }), json!({ "author": "Other B." })),
         ]
@@ -511,7 +555,11 @@ mod tests {
         for (i, (uri, body, filters)) in renames().into_iter().enumerate() {
             let (root, app) = bed(&format!("rename-{i}"));
             let smart = made(&app, json!({ "name": "S", "filters": filters })).await;
-            let other = made(&app, json!({ "name": "O", "filters": { "tag": "flash", "author": "Author A.", "text": "Other B. pfas" } })).await;
+            let other = made(
+                &app,
+                json!({ "name": "O", "filters": { "tag": "flash", "author": "Author A.", "text": "Other B. pfas" } }),
+            )
+            .await;
             let before = listed(&app).await;
             assert_eq!(one(&before, &smart)["papers"], json!([T]));
             let (st, v) = ask(&app, "PUT", uri, body.clone()).await;
@@ -611,7 +659,13 @@ mod tests {
             ("PUT", "/api/collections/nope", json!({}), 404, "'nope'"),
             ("PUT", "/api/collections/one", json!({ "move": { "parent": "one" } }), 422, "cannot be moved into itself"),
             // nothing of a request is saved when a part of it is refused
-            ("PUT", "/api/collections/one", json!({ "name": "Renamed", "filters": { "year": 1 } }), 422, "is not a smart collection"),
+            (
+                "PUT",
+                "/api/collections/one",
+                json!({ "name": "Renamed", "filters": { "year": 1 } }),
+                422,
+                "is not a smart collection",
+            ),
             ("DELETE", "/api/collections/nope", Value::Null, 404, "'nope'"),
             ("POST", "/api/collections/nope/papers/add", json!({ "papers": [T] }), 404, "'nope'"),
             ("POST", "/api/collections/one/papers/add", json!({ "papers": [U, "nope"] }), 404, "the folder 'nope'"),
@@ -649,10 +703,12 @@ mod tests {
         let (root, app) = bed("together");
         // an edit waits for the write lock
         let edits: Vec<_> = (0..12)
-            .map(|i| tokio::spawn({
-                let app = app.clone();
-                async move { made(&app, json!({ "name": format!("C{i}") })).await }
-            }))
+            .map(|i| {
+                tokio::spawn({
+                    let app = app.clone();
+                    async move { made(&app, json!({ "name": format!("C{i}") })).await }
+                })
+            })
             .collect();
         let mut ids = HashSet::new();
         for e in edits {
@@ -668,7 +724,10 @@ mod tests {
     async fn an_unreadable_file_refuses_every_request_and_stays_as_it_was() {
         let (root, app) = bed("unreadable");
         for (bad, why) in [
-            (&b"[[collections]]\nid = \"one\"\nname = \"One\"\npapers = []\nfilters = {year = 1}\n"[..], "it has both papers and filters"),
+            (
+                &b"[[collections]]\nid = \"one\"\nname = \"One\"\npapers = []\nfilters = {year = 1}\n"[..],
+                "it has both papers and filters",
+            ),
             (b"[[collections]\r\n", "not valid TOML"),
             (b"# \xff", "not UTF-8"),
         ] {
@@ -724,14 +783,21 @@ mod tests {
             fs::write(root.join("papers").join(folder).join(format!("{folder}.lite.md")), "flash flash\n").unwrap();
         }
         // indexed at start
-        let app = { drop(app); crate::app(root.clone()) };
+        let app = {
+            drop(app);
+            crate::app(root.clone())
+        };
         let found = |uri: String| {
             let app = app.clone();
             async move {
                 let (st, v) = send(&app, get_(&uri)).await;
                 assert_eq!(st, StatusCode::OK, "{uri}: {v}");
-                let papers: std::collections::BTreeSet<String> =
-                    v["hits"].as_array().unwrap().iter().map(|h| h["paper"].as_str().unwrap_or("note").to_string()).collect();
+                let papers: std::collections::BTreeSet<String> = v["hits"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|h| h["paper"].as_str().unwrap_or("note").to_string())
+                    .collect();
                 (v["total"].as_u64().unwrap(), papers.into_iter().collect::<Vec<_>>())
             }
         };
@@ -751,7 +817,11 @@ mod tests {
         let (st, v) = send(&app, get_("/api/search?q=flash&collection=nope")).await;
         assert_eq!((st, &v["error"]), (StatusCode::NOT_FOUND, &json!("no collection has the id 'nope'")));
         for bad in ["collection=one&entry=all", "entry=nope"] {
-            assert_eq!(send(&app, get_(&format!("/api/search?q=flash&{bad}"))).await.0, StatusCode::BAD_REQUEST, "{bad}");
+            assert_eq!(
+                send(&app, get_(&format!("/api/search?q=flash&{bad}"))).await.0,
+                StatusCode::BAD_REQUEST,
+                "{bad}"
+            );
         }
         let _ = fs::remove_dir_all(&root);
     }

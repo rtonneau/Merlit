@@ -93,9 +93,20 @@ pub trait Hooks {
 
     /// Run one task's agent in the Staging copy `cwd` (`source`: the Data root it was made from):
     /// (exit code, tail of its output). `issue_day`: the date of the issues it files.
-    fn run_agent(&mut self, task: &Task, cwd: &Path, source: &Path, timeout: u64, log: &Path, budget: f64, issue_day: &str) -> Result<(i32, String), Fault> {
+    #[allow(clippy::too_many_arguments)]
+    fn run_agent(
+        &mut self,
+        task: &Task,
+        cwd: &Path,
+        source: &Path,
+        timeout: u64,
+        log: &Path,
+        budget: f64,
+        issue_day: &str,
+    ) -> Result<(i32, String), Fault> {
         let mcp = log.with_file_name(format!("{}.mcp.json", task.name));
-        let command = match agent_command(task, self.claude(), budget, issue_day, self.digiplot_exe().as_deref(), &mcp) {
+        let command = match agent_command(task, self.claude(), budget, issue_day, self.digiplot_exe().as_deref(), &mcp)
+        {
             Ok(command) => command,
             // the task fails, the batch goes on
             Err(why) => return Ok((1, why)),
@@ -161,7 +172,14 @@ pub fn digiplot_mcp_exe(digiplot_exe: Option<&Path>) -> Result<PathBuf, String> 
 
 /// The `claude -p` command of a task. A digitising task also gets `--mcp-config` naming digiplot's
 /// MCP server (the batch agent runs with `--strict-mcp-config`, so it sees none of the user's), written to `mcp_config`.
-pub fn agent_command(task: &Task, claude: &str, budget: f64, issue_day: &str, digiplot_exe: Option<&Path>, mcp_config: &Path) -> Result<Vec<String>, String> {
+pub fn agent_command(
+    task: &Task,
+    claude: &str,
+    budget: f64,
+    issue_day: &str,
+    digiplot_exe: Option<&Path>,
+    mcp_config: &Path,
+) -> Result<Vec<String>, String> {
     use merlit_core::tasks as core;
     let command = core::agent_command(task, claude, budget, issue_day);
     if !core::digitises(task) {
@@ -171,7 +189,8 @@ pub fn agent_command(task: &Task, claude: &str, budget: f64, issue_day: &str, di
     if let Some(dir) = mcp_config.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    std::fs::write(mcp_config, core::digiplot_mcp_config(&mcp.to_string_lossy())).map_err(|e| format!("cannot write {}: {e}", mcp_config.display()))?;
+    std::fs::write(mcp_config, core::digiplot_mcp_config(&mcp.to_string_lossy()))
+        .map_err(|e| format!("cannot write {}: {e}", mcp_config.display()))?;
     Ok(core::with_mcp_config(command, &mcp_config.to_string_lossy()))
 }
 
@@ -180,7 +199,9 @@ pub fn agent_command(task: &Task, claude: &str, budget: f64, issue_day: &str, di
 pub fn md_files(dir: &Path) -> Vec<String> {
     let windows = cfg!(windows);
     let mut names: Vec<String> = std::fs::read_dir(dir)
-        .map(|rd| rd.flatten().filter(|e| e.path().is_file()).map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+        .map(|rd| {
+            rd.flatten().filter(|e| e.path().is_file()).map(|e| e.file_name().to_string_lossy().into_owned()).collect()
+        })
         .unwrap_or_default();
     names.retain(|n| {
         let l = n.to_lowercase();
@@ -221,7 +242,8 @@ pub fn load_tasks(root: &Path) -> Vec<(Task, PathBuf)> {
 pub fn set_status(path: &Path, status: &str) -> Result<(), Fault> {
     let raw = std::fs::read(path).map_err(os_error)?;
     let raw = String::from_utf8(raw).map_err(|e| Fault::error("UnicodeDecodeError", e.to_string()))?;
-    let text = merlit_core::tasks::set_status_text(&raw, status).map_err(|why| Fault::error("ValueError", format!("{}: {why}", path.display())))?;
+    let text = merlit_core::tasks::set_status_text(&raw, status)
+        .map_err(|why| Fault::error("ValueError", format!("{}: {why}", path.display())))?;
     std::fs::write(path, text).map_err(os_error)
 }
 
@@ -254,8 +276,12 @@ pub fn list(root: &Path, out: &mut dyn Write) -> u8 {
         return 0;
     }
     let head = ["task".to_string(), "status".into(), "ocr_pages".into(), "paper".into()];
-    let rows: Vec<[String; 4]> = tasks.iter().map(|(t, _)| [t.name.clone(), t.status_shown(), t.ocr_pages().to_string(), t.paper_shown()]).collect();
-    let widths: Vec<usize> = (0..3).map(|i| rows.iter().chain([&head]).map(|r| r[i].chars().count()).max().unwrap_or(0)).collect();
+    let rows: Vec<[String; 4]> = tasks
+        .iter()
+        .map(|(t, _)| [t.name.clone(), t.status_shown(), t.ocr_pages().to_string(), t.paper_shown()])
+        .collect();
+    let widths: Vec<usize> =
+        (0..3).map(|i| rows.iter().chain([&head]).map(|r| r[i].chars().count()).max().unwrap_or(0)).collect();
     for r in std::iter::once(&head).chain(rows.iter()) {
         let cols: Vec<String> = (0..3).map(|i| format!("{:<w$}", r[i], w = widths[i])).collect();
         let _ = writeln!(out, "{}  {}", cols.join("  "), r[3]);

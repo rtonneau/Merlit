@@ -149,7 +149,9 @@ impl Fake {
             port,
             url: format!("http://127.0.0.1:{port}"),
             routes: Arc::new(Mutex::new(routes.into_iter().map(|(m, p, h)| ((m.to_string(), p), h)).collect())),
-            prefixes: Arc::new(Mutex::new(prefixes.into_iter().map(|(m, p, h)| ((m.to_string(), p.to_string()), h)).collect())),
+            prefixes: Arc::new(Mutex::new(
+                prefixes.into_iter().map(|(m, p, h)| ((m.to_string(), p.to_string()), h)).collect(),
+            )),
             requests: Arc::new(Mutex::new(Vec::new())),
         };
         let (routes, prefixes, requests) = (fake.routes.clone(), fake.prefixes.clone(), fake.requests.clone());
@@ -179,12 +181,7 @@ impl Fake {
     }
 }
 
-fn serve_one(
-    stream: TcpStream,
-    routes: &Mutex<Routes>,
-    prefixes: &Mutex<Prefixes>,
-    requests: &Mutex<Vec<Req>>,
-) {
+fn serve_one(stream: TcpStream, routes: &Mutex<Routes>, prefixes: &Mutex<Prefixes>, requests: &Mutex<Vec<Req>>) {
     let mut r = BufReader::new(stream.try_clone().unwrap());
     let mut line = String::new();
     if r.read_line(&mut line).unwrap_or(0) == 0 {
@@ -219,7 +216,12 @@ fn serve_one(
     let req = Req { method: method.clone(), raw, path: path.clone(), query, headers, json };
     requests.lock().unwrap().push(req.clone());
     let handler = routes.lock().unwrap().get(&(method.clone(), path.clone())).cloned().or_else(|| {
-        prefixes.lock().unwrap().iter().find(|((m, p), _)| *m == method && path.starts_with(p.as_str())).map(|(_, h)| h.clone())
+        prefixes
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|((m, p), _)| *m == method && path.starts_with(p.as_str()))
+            .map(|(_, h)| h.clone())
     });
     let resp = match handler {
         Some(h) => h(&req),
@@ -240,8 +242,8 @@ fn serve_one(
     head.push_str("Connection: close\r\n\r\n");
     let mut stream = stream;
     let _ = stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(&data)); // the client may stop reading
-    // A graceful close: end the response, then wait for the client's end. Windows resets a socket
-    // closed with unread input, and the client could see the reset before the whole response.
+                                                                                      // A graceful close: end the response, then wait for the client's end. Windows resets a socket
+                                                                                      // closed with unread input, and the client could see the reset before the whole response.
     let _ = stream.shutdown(std::net::Shutdown::Write);
     let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
     let _ = std::io::copy(&mut r, &mut std::io::sink());
@@ -260,8 +262,10 @@ fn p() -> String {
 fn standard_routes() -> Vec<(&'static str, String, Handler)> {
     let confirm: Handler = Arc::new(|req: &Req| {
         let action = req.json.as_ref().and_then(|b| b.get("action")).cloned().unwrap_or(V::Null);
-        let mut v = js(serde_json::json!({"id": "c1", "summary": "do it", "tab": "t1", "state": "pending", "reason": "",
-                                           "result": null, "createdAt": 1, "expiresAt": 2, "endedAt": 0, "preview": {"x": 1}}));
+        let mut v = js(
+            serde_json::json!({"id": "c1", "summary": "do it", "tab": "t1", "state": "pending", "reason": "",
+                                           "result": null, "createdAt": 1, "expiresAt": 2, "endedAt": 0, "preview": {"x": 1}}),
+        );
         v.set("action", action);
         Resp { status: 200, body: Body::Json(v), headers: Vec::new() }
     });
@@ -273,7 +277,8 @@ fn standard_routes() -> Vec<(&'static str, String, Handler)> {
     let pp = p();
     let mut papers = V::obj([("papers", V::Arr(vec![paper_row()])), ("errors", V::Arr(vec![]))]);
     papers.set("errors", V::Arr(vec![]));
-    let mut card = js(serde_json::json!({"card": "card body", "lite_file": format!("{FOLDER}.lite.md"), "pages": [1, 2],
+    let mut card =
+        js(serde_json::json!({"card": "card body", "lite_file": format!("{FOLDER}.lite.md"), "pages": [1, 2],
                                           "si_file": null, "si_pages": [], "references": "refs", "citations": {}}));
     card.set("paper", paper_row());
     vec![
@@ -288,8 +293,16 @@ fn standard_routes() -> Vec<(&'static str, String, Handler)> {
                                       "activity": activity, "changes": [], "changesDroppedAt": 0, "confirm": null})),
             ),
         ),
-        ("GET", "/api/link/screen".into(), constant(200, js(serde_json::json!({"tab": "t1", "screen": {"view": "Library"}})))),
-        ("POST", "/api/link/command".into(), constant(200, js(serde_json::json!({"tab": "t1", "result": {"screen": {"view": "Library"}}})))),
+        (
+            "GET",
+            "/api/link/screen".into(),
+            constant(200, js(serde_json::json!({"tab": "t1", "screen": {"view": "Library"}}))),
+        ),
+        (
+            "POST",
+            "/api/link/command".into(),
+            constant(200, js(serde_json::json!({"tab": "t1", "result": {"screen": {"view": "Library"}}}))),
+        ),
         (
             "GET",
             "/api/search".into(),
@@ -303,13 +316,23 @@ fn standard_routes() -> Vec<(&'static str, String, Handler)> {
         (
             "GET",
             format!("{pp}/meta"),
-            constant(200, js(serde_json::json!({"folder": FOLDER, "key": KEY, "fields": {"title": "T"}, "tags": ["flash"]}))),
+            constant(
+                200,
+                js(serde_json::json!({"folder": FOLDER, "key": KEY, "fields": {"title": "T"}, "tags": ["flash"]})),
+            ),
         ),
-        ("GET", format!("{pp}/page"), constant(200, js(serde_json::json!({"page": 1, "si": false, "text": "page text"})))),
+        (
+            "GET",
+            format!("{pp}/page"),
+            constant(200, js(serde_json::json!({"page": 1, "si": false, "text": "page text"}))),
+        ),
         (
             "GET",
             format!("{pp}/text"),
-            constant(200, js(serde_json::json!({"si": false, "file": format!("{FOLDER}.lite.md"), "text": "whole text"}))),
+            constant(
+                200,
+                js(serde_json::json!({"si": false, "file": format!("{FOLDER}.lite.md"), "text": "whole text"})),
+            ),
         ),
         (
             "GET",
@@ -320,16 +343,30 @@ fn standard_routes() -> Vec<(&'static str, String, Handler)> {
                                                   "title": "t", "body": "long body", "raised_by": null, "task": null}], "errors": []})),
             ),
         ),
-        ("GET", "/api/issues/i1".into(), constant(200, js(serde_json::json!({"issue": {"id": "i1"}, "context": {"passage": "p"}})))),
-        ("GET", "/api/tasks".into(), constant(200, js(serde_json::json!({"tasks": [], "errors": [], "selection": []})))),
+        (
+            "GET",
+            "/api/issues/i1".into(),
+            constant(200, js(serde_json::json!({"issue": {"id": "i1"}, "context": {"passage": "p"}}))),
+        ),
+        (
+            "GET",
+            "/api/tasks".into(),
+            constant(200, js(serde_json::json!({"tasks": [], "errors": [], "selection": []}))),
+        ),
         ("GET", "/api/tasks/log".into(), constant(200, js(serde_json::json!({"log": null})))),
-        ("GET", "/api/tags".into(), constant(200, js(serde_json::json!({"tags": [{"name": "flash", "description": "", "cards": []}]})))),
+        (
+            "GET",
+            "/api/tags".into(),
+            constant(200, js(serde_json::json!({"tags": [{"name": "flash", "description": "", "cards": []}]}))),
+        ),
         (
             "GET",
             "/api/authors".into(),
             constant(
                 200,
-                j(r#"{"authors": [{"name": "Testauthor A.", "full_name": "Ann Testauthor"}, {"name": "Example B.", "full_name": null}]}"#),
+                j(
+                    r#"{"authors": [{"name": "Testauthor A.", "full_name": "Ann Testauthor"}, {"name": "Example B.", "full_name": null}]}"#,
+                ),
             ),
         ),
         (
@@ -345,25 +382,51 @@ fn standard_routes() -> Vec<(&'static str, String, Handler)> {
         ("PUT", "/api/collections/c1".into(), constant(200, j(r#"{"id": "c1"}"#))),
         ("POST", "/api/collections/c1/papers/add".into(), constant(200, j(r#"{"id": "c1"}"#))),
         ("POST", "/api/collections/c1/papers/remove".into(), constant(200, j(r#"{"id": "c1"}"#))),
-        ("GET", "/api/viewers".into(), constant(200, js(serde_json::json!({"viewers": [{"id": "pdfcraft"}], "last": "pdfcraft"})))),
-        ("GET", "/api/ingest/scan".into(), constant(200, js(serde_json::json!({"papers": [], "supplements": [], "budget": 3})))),
+        (
+            "GET",
+            "/api/viewers".into(),
+            constant(200, js(serde_json::json!({"viewers": [{"id": "pdfcraft"}], "last": "pdfcraft"}))),
+        ),
+        (
+            "GET",
+            "/api/ingest/scan".into(),
+            constant(200, js(serde_json::json!({"papers": [], "supplements": [], "budget": 3}))),
+        ),
         ("GET", "/api/ingest/status".into(), constant(200, js(serde_json::json!({"run": null})))),
-        ("PUT", format!("{pp}/meta"), constant(200, js(serde_json::json!({"meta": {}, "changed": ["title"], "key_warning": null})))),
-        ("POST", "/api/authors/fetch".into(), constant(200, js(serde_json::json!({"proposals": [], "conflicts": [], "errors": []})))),
-        ("POST", "/api/authors/accept".into(), constant(200, js(serde_json::json!({"authors": [], "author": null, "changed": []})))),
+        (
+            "PUT",
+            format!("{pp}/meta"),
+            constant(200, js(serde_json::json!({"meta": {}, "changed": ["title"], "key_warning": null}))),
+        ),
+        (
+            "POST",
+            "/api/authors/fetch".into(),
+            constant(200, js(serde_json::json!({"proposals": [], "conflicts": [], "errors": []}))),
+        ),
+        (
+            "POST",
+            "/api/authors/accept".into(),
+            constant(200, js(serde_json::json!({"authors": [], "author": null, "changed": []}))),
+        ),
         ("POST", "/api/tags".into(), constant(201, js(serde_json::json!({"tags": [], "changed": ["new-tag"]})))),
         ("PUT", "/api/tags/flash".into(), constant(200, js(serde_json::json!({"tags": [], "changed": []})))),
         ("POST", "/api/issues/i1/task".into(), constant(200, js(serde_json::json!({"results": []})))),
         ("PUT", "/api/tasks/selection".into(), selection),
-        ("POST", format!("{pp}/open"), constant(200, js(serde_json::json!({"opened": "x.pdf", "viewer": "pdfcraft", "label": "PdfCraft"})))),
+        (
+            "POST",
+            format!("{pp}/open"),
+            constant(200, js(serde_json::json!({"opened": "x.pdf", "viewer": "pdfcraft", "label": "PdfCraft"}))),
+        ),
         ("POST", "/api/link/confirm".into(), confirm),
         (
             "GET",
             "/api/link/confirm/c1".into(),
             constant(
                 200,
-                j(r#"{"id": "c1", "action": "ingest", "summary": "s", "state": "done", "reason": "", "result": {"commit": "abc"},
-                     "createdAt": 1, "expiresAt": 2, "endedAt": 3, "preview": {"files": []}}"#),
+                j(
+                    r#"{"id": "c1", "action": "ingest", "summary": "s", "state": "done", "reason": "", "result": {"commit": "abc"},
+                     "createdAt": 1, "expiresAt": 2, "endedAt": 3, "preview": {"files": []}}"#,
+                ),
             ),
         ),
     ]
@@ -372,7 +435,11 @@ fn standard_routes() -> Vec<(&'static str, String, Handler)> {
 fn fake() -> Fake {
     Fake::new(
         standard_routes(),
-        vec![("PUT", "/api/authors/", constant(200, js(serde_json::json!({"authors": [], "author": {}, "changed": []}))))],
+        vec![(
+            "PUT",
+            "/api/authors/",
+            constant(200, js(serde_json::json!({"authors": [], "author": {}, "changed": []}))),
+        )],
     )
 }
 
@@ -401,7 +468,9 @@ impl Proc {
         cmd.current_dir(std::env::temp_dir());
         // never the user's real Data root from the shell
         cmd.env_remove("MERLIT_DATA");
-        for k in ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"] {
+        for k in
+            ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"]
+        {
             cmd.env_remove(k);
         }
         match url {
@@ -525,11 +594,24 @@ impl Drop for Proc {
 }
 
 fn text(result: &V) -> String {
-    result.get("content").and_then(V::as_arr).unwrap().iter().map(|c| c.get("text").and_then(V::as_str).unwrap().to_string()).collect::<Vec<_>>().join("\n")
+    result
+        .get("content")
+        .and_then(V::as_arr)
+        .unwrap()
+        .iter()
+        .map(|c| c.get("text").and_then(V::as_str).unwrap().to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn texts(result: &V) -> Vec<String> {
-    result.get("content").and_then(V::as_arr).unwrap().iter().map(|c| c.get("text").and_then(V::as_str).unwrap().to_string()).collect()
+    result
+        .get("content")
+        .and_then(V::as_arr)
+        .unwrap()
+        .iter()
+        .map(|c| c.get("text").and_then(V::as_str).unwrap().to_string())
+        .collect()
 }
 
 fn is_error(result: &V) -> bool {
@@ -559,7 +641,12 @@ fn samples() -> Vec<(&'static str, V, &'static str, String)> {
         ("screen_filter", j(r#"{"tag": "flash"}"#), "POST", "/api/link/command".into()),
         ("screen_search", j(r#"{"text": "radiolysis"}"#), "POST", "/api/link/command".into()),
         ("screen_open_collection", j(r#"{"collection": "c1"}"#), "POST", "/api/link/command".into()),
-        ("screen_open_paper", js(serde_json::json!({"paper": KEY, "page": 2, "tab": "text", "part": "main"})), "POST", "/api/link/command".into()),
+        (
+            "screen_open_paper",
+            js(serde_json::json!({"paper": KEY, "page": 2, "tab": "text", "part": "main"})),
+            "POST",
+            "/api/link/command".into(),
+        ),
         ("screen_open_issue", j(r#"{"issue": "i1"}"#), "POST", "/api/link/command".into()),
         ("screen_refresh", empty(), "POST", "/api/link/command".into()),
         ("search", j(r#"{"query": "flash"}"#), "GET", "/api/search".into()),
@@ -577,11 +664,18 @@ fn samples() -> Vec<(&'static str, V, &'static str, String)> {
         ("ingest_scan", empty(), "GET", "/api/ingest/scan".into()),
         ("ingest_status", empty(), "GET", "/api/ingest/status".into()),
         ("edit_card", js(serde_json::json!({"paper": KEY, "fields": {"title": "New"}})), "PUT", format!("{pp}/meta")),
-        ("edit_author", j(r#"{"name": "Testauthor A.", "orcid": "0000-0002-1825-0097"}"#), "PUT", "/api/authors/Testauthor%20A.".into()),
+        (
+            "edit_author",
+            j(r#"{"name": "Testauthor A.", "orcid": "0000-0002-1825-0097"}"#),
+            "PUT",
+            "/api/authors/Testauthor%20A.".into(),
+        ),
         ("fetch_author_details", j(r#"{"author": "Testauthor A."}"#), "POST", "/api/authors/fetch".into()),
         (
             "save_author_proposals",
-            j(r#"{"proposals": [{"name": "Testauthor A.", "field": "orcid", "proposed": "0000-0002-1825-0097", "source": "crossref"}]}"#),
+            j(
+                r#"{"proposals": [{"name": "Testauthor A.", "field": "orcid", "proposed": "0000-0002-1825-0097", "source": "crossref"}]}"#,
+            ),
             "POST",
             "/api/authors/accept".into(),
         ),
@@ -589,8 +683,18 @@ fn samples() -> Vec<(&'static str, V, &'static str, String)> {
         ("describe_tag", j(r#"{"name": "flash", "description": "FLASH effect"}"#), "PUT", "/api/tags/flash".into()),
         ("create_collection", j(r#"{"name": "New", "parent": "c1"}"#), "POST", "/api/collections".into()),
         ("rename_collection", j(r#"{"collection": "c1", "name": "Two"}"#), "PUT", "/api/collections/c1".into()),
-        ("add_to_collection", js(serde_json::json!({"collection": "c1", "papers": [KEY]})), "POST", "/api/collections/c1/papers/add".into()),
-        ("remove_from_collection", js(serde_json::json!({"collection": "c1", "papers": [KEY]})), "POST", "/api/collections/c1/papers/remove".into()),
+        (
+            "add_to_collection",
+            js(serde_json::json!({"collection": "c1", "papers": [KEY]})),
+            "POST",
+            "/api/collections/c1/papers/add".into(),
+        ),
+        (
+            "remove_from_collection",
+            js(serde_json::json!({"collection": "c1", "papers": [KEY]})),
+            "POST",
+            "/api/collections/c1/papers/remove".into(),
+        ),
         ("make_issue_task", j(r#"{"issue": "i1"}"#), "POST", "/api/issues/i1/task".into()),
         ("select_tasks", j(r#"{"tasks": ["a", "b"]}"#), "PUT", "/api/tasks/selection".into()),
         ("open_pdf", js(serde_json::json!({"paper": KEY, "supplement": true})), "POST", format!("{pp}/open")),
@@ -600,7 +704,12 @@ fn samples() -> Vec<(&'static str, V, &'static str, String)> {
         ("confirm_mark_done", j(r#"{"issue": "i1"}"#), "POST", "/api/link/confirm".into()),
         ("confirm_tag_rename", j(r#"{"tag": "flash", "name": "uhdr"}"#), "POST", "/api/link/confirm".into()),
         ("confirm_tag_remove", j(r#"{"tag": "flash"}"#), "POST", "/api/link/confirm".into()),
-        ("confirm_author_rename", j(r#"{"author": "Example B.", "name": "Testauthor A.", "merge": true}"#), "POST", "/api/link/confirm".into()),
+        (
+            "confirm_author_rename",
+            j(r#"{"author": "Example B.", "name": "Testauthor A.", "merge": true}"#),
+            "POST",
+            "/api/link/confirm".into(),
+        ),
         ("confirm_collection_remove", j(r#"{"collection": "c1"}"#), "POST", "/api/link/confirm".into()),
         ("confirm_outcome", j(r#"{"id": "c1"}"#), "GET", "/api/link/confirm/c1".into()),
     ]
@@ -608,27 +717,73 @@ fn samples() -> Vec<(&'static str, V, &'static str, String)> {
 
 const READS: [&str; 17] = [
     "list_collections",
-    "link_status", "screen_read", "search", "list_papers", "read_card", "read_page", "read_text", "list_issues", "read_issue",
-    "list_tasks", "list_tags", "list_authors", "list_viewers", "ingest_scan", "ingest_status", "confirm_outcome",
+    "link_status",
+    "screen_read",
+    "search",
+    "list_papers",
+    "read_card",
+    "read_page",
+    "read_text",
+    "list_issues",
+    "read_issue",
+    "list_tasks",
+    "list_tags",
+    "list_authors",
+    "list_viewers",
+    "ingest_scan",
+    "ingest_status",
+    "confirm_outcome",
 ];
 const SCREENS: [&str; 7] = [
-    "screen_view", "screen_filter", "screen_search", "screen_open_collection", "screen_open_paper", "screen_open_issue", "screen_refresh",
+    "screen_view",
+    "screen_filter",
+    "screen_search",
+    "screen_open_collection",
+    "screen_open_paper",
+    "screen_open_issue",
+    "screen_refresh",
 ];
 const AT_ONCES: [&str; 13] = [
-    "create_collection", "rename_collection", "add_to_collection", "remove_from_collection",
-    "edit_card", "edit_author", "fetch_author_details", "save_author_proposals", "add_tag", "describe_tag", "make_issue_task",
-    "select_tasks", "open_pdf",
+    "create_collection",
+    "rename_collection",
+    "add_to_collection",
+    "remove_from_collection",
+    "edit_card",
+    "edit_author",
+    "fetch_author_details",
+    "save_author_proposals",
+    "add_tag",
+    "describe_tag",
+    "make_issue_task",
+    "select_tasks",
+    "open_pdf",
 ];
 const CLICKS: [&str; 8] = [
-    "confirm_ingest", "confirm_batch", "confirm_ruling", "confirm_mark_done", "confirm_tag_rename",
-    "confirm_tag_remove", "confirm_author_rename", "confirm_collection_remove",
+    "confirm_ingest",
+    "confirm_batch",
+    "confirm_ruling",
+    "confirm_mark_done",
+    "confirm_tag_rename",
+    "confirm_tag_remove",
+    "confirm_author_rename",
+    "confirm_collection_remove",
 ];
 /// The three tools that run in the bridge itself (ADR 0012): no route, no Dashboard.
 const SEMANTICS: [&str; 3] = ["search_semantic", "search_hybrid", "find_related"];
 const FORBIDDEN_PREFIXES: [&str; 13] = [
-    "/api/settings", "/api/keys", "/api/crossref", "/api/openalex", "/api/ingest/upload", "/api/ingest/remove",
-    "/api/ingest/start", "/api/tasks/start", "/api/tasks/from-issues", "/api/link/pause", "/api/link/resume",
-    "/api/link/events", "/api/link/tabs",
+    "/api/settings",
+    "/api/keys",
+    "/api/crossref",
+    "/api/openalex",
+    "/api/ingest/upload",
+    "/api/ingest/remove",
+    "/api/ingest/start",
+    "/api/tasks/start",
+    "/api/tasks/from-issues",
+    "/api/link/pause",
+    "/api/link/resume",
+    "/api/link/events",
+    "/api/link/tabs",
 ];
 
 // ------------------------------------------------------------------ protocol
@@ -666,7 +821,8 @@ fn the_tool_list_is_the_agreed_one_and_says_what_needs_a_click() {
     let tools = list.get("result").and_then(|r| r.get("tools")).and_then(V::as_arr).unwrap().clone();
     let names: Vec<&str> = tools.iter().map(|t| t.get("name").and_then(V::as_str).unwrap()).collect();
     let mut want: Vec<&str> = samples().iter().map(|s| s.0).collect();
-    let mut groups: Vec<&str> = READS.iter().chain(&SCREENS).chain(&AT_ONCES).chain(&CLICKS).chain(&SEMANTICS).copied().collect();
+    let mut groups: Vec<&str> =
+        READS.iter().chain(&SCREENS).chain(&AT_ONCES).chain(&CLICKS).chain(&SEMANTICS).copied().collect();
     want.extend(SEMANTICS);
     let mut sorted = names.clone();
     sorted.sort();
@@ -703,7 +859,17 @@ fn the_tool_list_is_the_agreed_one_and_says_what_needs_a_click() {
     }
     assert!(AT_ONCE.contains("Applies at once, without the user's click"));
     assert!(CLICK.contains("Needs the user's click") && CLICK.contains("Returns the request id at once"));
-    for name in ["screen_read", "screen_search", "search", "read_card", "read_page", "read_text", "read_issue", "list_issues", "list_collections"] {
+    for name in [
+        "screen_read",
+        "screen_search",
+        "search",
+        "read_card",
+        "read_page",
+        "read_text",
+        "read_issue",
+        "list_issues",
+        "list_collections",
+    ] {
         assert!(tool(name).get("description").and_then(V::as_str).unwrap().contains(DATA_NOTE), "{name}");
     }
     let d = |n: &str| tool(n).get("description").and_then(V::as_str).unwrap().to_string();
@@ -711,8 +877,14 @@ fn the_tool_list_is_the_agreed_one_and_says_what_needs_a_click() {
     assert!(d("read_card").contains("doi, journal, type") && d("read_card").contains("only with fields: true"));
     assert!(d("link_status").contains("refusal giving the pause reason"));
     assert!(!d("link_status").contains("whether the user paused"));
-    assert!(d("rename_collection").contains("Moving one and changing the saved filters of a Smart one are closed") && d("rename_collection").contains("confirm_collection_remove"));
-    assert!(d("confirm_collection_remove").contains("every one inside it") && d("confirm_collection_remove").contains("papers stay"));
+    assert!(
+        d("rename_collection").contains("Moving one and changing the saved filters of a Smart one are closed")
+            && d("rename_collection").contains("confirm_collection_remove")
+    );
+    assert!(
+        d("confirm_collection_remove").contains("every one inside it")
+            && d("confirm_collection_remove").contains("papers stay")
+    );
     for name in ["screen_filter", "screen_search"] {
         assert!(d(name).contains("Refused while the user edits"), "{name}");
     }
@@ -802,7 +974,11 @@ fn every_tool_calls_its_route_with_the_agent_header_and_nothing_forbidden() {
         assert_eq!(req.headers.get("host"), Some(&format!("127.0.0.1:{}", f.port)));
         assert!(["GET", "POST", "PUT"].contains(&req.method.as_str()), "{}", req.raw);
         assert!(!FORBIDDEN_PREFIXES.iter().any(|p| req.path.starts_with(p)), "{}", req.raw);
-        assert!(!(req.path.ends_with("/accept") || req.path.ends_with("/reject")) || req.path == "/api/authors/accept", "{}", req.raw);
+        assert!(
+            !(req.path.ends_with("/accept") || req.path.ends_with("/reject")) || req.path == "/api/authors/accept",
+            "{}",
+            req.raw
+        );
     }
 }
 
@@ -813,7 +989,10 @@ fn request_bodies_are_those_the_server_routes_take() {
     let sent = |f: &Fake| f.last().json.unwrap_or(V::Null);
     b.call("screen_open_paper", js(serde_json::json!({"paper": KEY, "page": 3, "part": "supplement"})));
     // compared as Python compared dicts: whatever the key order
-    assert_eq!(sent(&f).to_serde(), serde_json::json!({"command": "open_paper", "args": {"paper": KEY, "page": 3, "part": "supplement"}}));
+    assert_eq!(
+        sent(&f).to_serde(),
+        serde_json::json!({"command": "open_paper", "args": {"paper": KEY, "page": 3, "part": "supplement"}})
+    );
     b.call("screen_refresh", empty());
     assert_eq!(sent(&f), j(r#"{"command": "refresh"}"#));
     b.call("screen_filter", j(r#"{"year": "2099", "text": ""}"#));
@@ -864,14 +1043,20 @@ fn reads_are_shaped_and_filtered() {
     assert_eq!(s.get("activityTotal"), Some(&V::Int(30)));
     assert_eq!(s.get("activity").and_then(V::as_arr).unwrap().len(), 10);
     assert_eq!(s.get("target").and_then(V::as_str), Some("t1"));
-    assert_eq!(body(&b.call("link_status", j(r#"{"activity": 0}"#))).get("activity").and_then(V::as_arr).unwrap().len(), 0);
+    assert_eq!(
+        body(&b.call("link_status", j(r#"{"activity": 0}"#))).get("activity").and_then(V::as_arr).unwrap().len(),
+        0
+    );
     let hits = body(&b.call("search", j(r#"{"query": "x", "limit": 7}"#)));
     assert!(hits.get("hits").and_then(V::as_arr).unwrap()[0].get("offset").is_none());
     assert_eq!(f.last().query("limit"), vec!["7"]);
     assert_eq!(body(&b.call("list_papers", j(r#"{"tag": "pfas"}"#))).get("total"), Some(&V::Int(0)));
     let papers = body(&b.call("list_papers", j(r#"{"text": "SYNTHETIC"}"#)));
     assert_eq!(papers.get("papers").and_then(V::as_arr).unwrap()[0].get("key").and_then(V::as_str), Some(KEY));
-    assert_eq!(body(&b.call("list_papers", j(r#"{"year": 2099, "author": "Testauthor A."}"#))).get("total"), Some(&V::Int(1)));
+    assert_eq!(
+        body(&b.call("list_papers", j(r#"{"year": 2099, "author": "Testauthor A."}"#))).get("total"),
+        Some(&V::Int(1))
+    );
     let card = body(&b.call("read_card", js(serde_json::json!({"paper": KEY}))));
     assert_eq!(card.get("card").and_then(V::as_str), Some("card body"));
     assert!(card.get("references").is_none() && card.get("fields").is_none());
@@ -886,7 +1071,13 @@ fn reads_are_shaped_and_filtered() {
     assert!(first.get("id").and_then(V::as_str) == Some("i1") && first.get("body").is_none());
     assert_eq!(body(&b.call("list_issues", j(r#"{"status": "done"}"#))).get("total"), Some(&V::Int(0)));
     let authors = body(&b.call("list_authors", j(r#"{"text": "ann"}"#)));
-    let names: Vec<&str> = authors.get("authors").and_then(V::as_arr).unwrap().iter().map(|a| a.get("name").and_then(V::as_str).unwrap()).collect();
+    let names: Vec<&str> = authors
+        .get("authors")
+        .and_then(V::as_arr)
+        .unwrap()
+        .iter()
+        .map(|a| a.get("name").and_then(V::as_str).unwrap())
+        .collect();
     assert_eq!(names, vec!["Testauthor A."]);
     let done = body(&b.call("confirm_outcome", j(r#"{"id": "c1"}"#)));
     assert_eq!(done.get("ended"), Some(&V::Bool(true)));
@@ -909,27 +1100,49 @@ fn collections_are_listed_with_their_papers_and_one_has_its_papers_paged() {
     let list = serde_json::json!({"collections": [{"id": "big", "name": "Big", "kind": "picked", "own": papers, "papers": papers}]});
     f.set("GET", "/api/collections", constant(200, js(list)));
     let next = body(&b.call("list_collections", j(r#"{"collection": "big", "offset": 400, "limit": 200}"#)));
-    assert_eq!((next.get("total"), next.get("next_offset"), next.get("name")), (Some(&V::Int(700)), Some(&V::Int(600)), Some(&V::str("Big"))));
+    assert_eq!(
+        (next.get("total"), next.get("next_offset"), next.get("name")),
+        (Some(&V::Int(700)), Some(&V::Int(600)), Some(&V::str("Big")))
+    );
     assert_eq!(next.get("papers").and_then(V::as_arr).unwrap()[0], V::str("2099_P0400"));
     assert!(next.get("own").is_none() && next.get("truncated").is_none());
     let r = b.call("list_collections", j(r#"{"collection": "Big"}"#));
-    assert!(is_error(&r) && text(&r).contains("unknown collection 'Big': give an id of list_collections"), "{}", text(&r));
+    assert!(
+        is_error(&r) && text(&r).contains("unknown collection 'Big': give an id of list_collections"),
+        "{}",
+        text(&r)
+    );
 }
 
 #[test]
 fn issues_of_a_paper_are_found_whether_they_name_its_folder_or_its_key() {
     let f = fake();
     let row = |id: &str, paper: &str| {
-        js(serde_json::json!({"id": id, "paper": paper, "status": "open", "severity": "error", "title": "t", "raised_by": null, "task": null}))
+        js(
+            serde_json::json!({"id": id, "paper": paper, "status": "open", "severity": "error", "title": "t", "raised_by": null, "task": null}),
+        )
     };
     let issues = V::obj([
-        ("issues", V::Arr(vec![row("by-folder", FOLDER), row("by-key", KEY), row("other", "Other_2001"), row("unlisted", "Gone_1999")])),
+        (
+            "issues",
+            V::Arr(vec![
+                row("by-folder", FOLDER),
+                row("by-key", KEY),
+                row("other", "Other_2001"),
+                row("unlisted", "Gone_1999"),
+            ]),
+        ),
         ("errors", V::Arr(vec![])),
     ]);
     f.set("GET", "/api/issues", constant(200, issues));
     let mut b = Proc::started(&f.url);
     let ids = |r: &V| -> Vec<String> {
-        r.get("issues").and_then(V::as_arr).unwrap().iter().map(|i| i.get("id").and_then(V::as_str).unwrap().to_string()).collect()
+        r.get("issues")
+            .and_then(V::as_arr)
+            .unwrap()
+            .iter()
+            .map(|i| i.get("id").and_then(V::as_str).unwrap().to_string())
+            .collect()
     };
     for given in [FOLDER, KEY] {
         let got = body(&b.call("list_issues", V::obj([("paper", V::str(given))])));
@@ -946,7 +1159,10 @@ fn an_unknown_paper_or_broken_card_is_refused_before_any_paper_route() {
     f.set(
         "GET",
         "/api/papers",
-        constant(200, V::obj([("papers", V::Arr(vec![paper_row()])), ("errors", j(r#"[{"folder": "bad", "error": "no key"}]"#))])),
+        constant(
+            200,
+            V::obj([("papers", V::Arr(vec![paper_row()])), ("errors", j(r#"[{"folder": "bad", "error": "no key"}]"#))]),
+        ),
     );
     let mut b = Proc::started(&f.url);
     let r = b.call("read_card", j(r#"{"paper": "Nobody_2000"}"#));
@@ -962,7 +1178,10 @@ fn loopback_urls_are_accepted() {
     for url in ["http://127.0.0.1:7878", "http://127.0.0.1:7878/", "http://localhost:9000", "http://LOCALHOST:9000/"] {
         let t = parse_url(url).unwrap();
         assert_eq!(t.address, "127.0.0.1");
-        assert!(t.host_header == format!("127.0.0.1:{}", t.port) || t.host_header == format!("localhost:{}", t.port), "{url}");
+        assert!(
+            t.host_header == format!("127.0.0.1:{}", t.port) || t.host_header == format!("localhost:{}", t.port),
+            "{url}"
+        );
     }
 }
 
@@ -975,14 +1194,39 @@ fn ipv6_loopback_is_refused_because_the_server_listens_on_127_0_0_1_only() {
 #[test]
 fn other_urls_are_refused() {
     for url in [
-        "", "https://127.0.0.1:7878", "ftp://127.0.0.1:7878", "http://evil.example:7878", "http://127.0.0.2:7878",
-        "http://127.1:7878", "http://2130706433:7878", "http://0x7f000001:7878", "http://0.0.0.0:7878",
-        "http://localhost.evil.example:7878", "http://127.0.0.1.nip.io:7878", "http://[::ffff:127.0.0.1]:7878",
-        "http://[::1]:7878", "http://[0:0:0:0:0:0:0:1]:7878", "http://user@127.0.0.1:7878", "http://user:pw@127.0.0.1:7878",
-        "http://evil.example@127.0.0.1:7878", "http://127.0.0.1:7878@evil.example", "http://127.0.0.1:7878\\@evil.example",
-        "http://127.0.0.1%2F@evil:1", "http://127.0.0.1", "http://127.0.0.1:", "http://127.0.0.1:99999", "http://127.0.0.1:0",
-        "http://127.0.0.1:x", "http://127.0.0.1:7878/api", "http://127.0.0.1:7878/?a=1", "http://127.0.0.1:7878?",
-        "http://127.0.0.1:7878#f", " http://127.0.0.1:7878", "http://127.0.0.1:7878\n", "127.0.0.1:7878", "//127.0.0.1:7878",
+        "",
+        "https://127.0.0.1:7878",
+        "ftp://127.0.0.1:7878",
+        "http://evil.example:7878",
+        "http://127.0.0.2:7878",
+        "http://127.1:7878",
+        "http://2130706433:7878",
+        "http://0x7f000001:7878",
+        "http://0.0.0.0:7878",
+        "http://localhost.evil.example:7878",
+        "http://127.0.0.1.nip.io:7878",
+        "http://[::ffff:127.0.0.1]:7878",
+        "http://[::1]:7878",
+        "http://[0:0:0:0:0:0:0:1]:7878",
+        "http://user@127.0.0.1:7878",
+        "http://user:pw@127.0.0.1:7878",
+        "http://evil.example@127.0.0.1:7878",
+        "http://127.0.0.1:7878@evil.example",
+        "http://127.0.0.1:7878\\@evil.example",
+        "http://127.0.0.1%2F@evil:1",
+        "http://127.0.0.1",
+        "http://127.0.0.1:",
+        "http://127.0.0.1:99999",
+        "http://127.0.0.1:0",
+        "http://127.0.0.1:x",
+        "http://127.0.0.1:7878/api",
+        "http://127.0.0.1:7878/?a=1",
+        "http://127.0.0.1:7878?",
+        "http://127.0.0.1:7878#f",
+        " http://127.0.0.1:7878",
+        "http://127.0.0.1:7878\n",
+        "127.0.0.1:7878",
+        "//127.0.0.1:7878",
     ] {
         let e = parse_url(url).expect_err(url);
         assert!(e.contains(mcp::URL_ENV), "{url}: {e}");
@@ -1027,7 +1271,13 @@ fn the_default_url_is_the_local_dashboard_and_is_not_called_here() {
 fn a_bad_url_is_reported_by_every_tool_and_nothing_is_called() {
     let f = fake();
     let mut b = Proc::started(&format!("http://evil.example:{}", f.port));
-    assert!(!b.rpc("tools/list", None).get("result").and_then(|r| r.get("tools")).and_then(V::as_arr).unwrap().is_empty());
+    assert!(!b
+        .rpc("tools/list", None)
+        .get("result")
+        .and_then(|r| r.get("tools"))
+        .and_then(V::as_arr)
+        .unwrap()
+        .is_empty());
     for (name, args, _, _) in samples() {
         let r = b.call(name, args);
         assert!(is_error(&r) && text(&r).contains(mcp::URL_ENV), "{name}");
@@ -1087,7 +1337,9 @@ fn with_the_server_down_every_tool_says_how_to_start_it() {
     // all at once (each call runs in its own thread): a refused connect takes about 2 s on Windows
     let ids: Vec<(&str, V)> = samples()
         .into_iter()
-        .map(|(name, args, _, _)| (name, b.send("tools/call", Some(V::obj([("name", V::str(name)), ("arguments", args)])), true)))
+        .map(|(name, args, _, _)| {
+            (name, b.send("tools/call", Some(V::obj([("name", V::str(name)), ("arguments", args)])), true))
+        })
         .collect();
     for (name, rid) in ids {
         let r = b.wait(&rid, Duration::from_secs(60)).get("result").cloned().unwrap();
@@ -1102,12 +1354,21 @@ fn with_the_server_down_every_tool_says_how_to_start_it() {
 #[test]
 fn refusals_pass_the_servers_reason_through() {
     let paused = "the user paused the Dashboard link; it works again after they click Resume in the Dashboard";
-    let no_tab = "no Dashboard tab is connected; the user must open Merlit (`merlit app`) or the Dashboard in a browser";
+    let no_tab =
+        "no Dashboard tab is connected; the user must open Merlit (`merlit app`) or the Dashboard in a browser";
     let f = fake();
     f.set("GET", "/api/link/status", constant(423, V::obj([("error", V::str(paused))])));
     f.set("GET", "/api/link/screen", constant(409, V::obj([("error", V::str(no_tab))])));
-    f.set("POST", "/api/link/confirm", constant(409, j(r#"{"error": "'B.' exists already", "merge": {"into": "B."}}"#)));
-    f.set("PUT", &format!("{}/meta", p()), constant(422, j(r#"{"error": "some fields are not valid", "problems": {"year": "bad"}}"#)));
+    f.set(
+        "POST",
+        "/api/link/confirm",
+        constant(409, j(r#"{"error": "'B.' exists already", "merge": {"into": "B."}}"#)),
+    );
+    f.set(
+        "PUT",
+        &format!("{}/meta", p()),
+        constant(422, j(r#"{"error": "some fields are not valid", "problems": {"year": "bad"}}"#)),
+    );
     f.set("POST", "/api/tags", text_answer(422, "Failed to deserialize the JSON body".into()));
     f.set("POST", "/api/link/command", constant(504, j(r#"{"error": "the tab did not answer in time"}"#)));
     let mut b = Proc::started(&f.url);
@@ -1115,7 +1376,11 @@ fn refusals_pass_the_servers_reason_through() {
         ("link_status", empty(), vec!["423", paused]),
         ("screen_read", empty(), vec!["409", no_tab]),
         ("confirm_author_rename", j(r#"{"author": "A.", "name": "B."}"#), vec!["exists already", r#""into": "B.""#]),
-        ("edit_card", js(serde_json::json!({"paper": KEY, "fields": {"year": "x"}})), vec!["not valid", r#""year": "bad""#]),
+        (
+            "edit_card",
+            js(serde_json::json!({"paper": KEY, "fields": {"year": "x"}})),
+            vec!["not valid", r#""year": "bad""#],
+        ),
         ("add_tag", j(r#"{"name": "x"}"#), vec!["422", "Failed to deserialize"]),
         ("screen_refresh", empty(), vec!["504", "did not answer in time"]),
     ] {
@@ -1135,7 +1400,11 @@ fn a_redirect_is_reported_and_not_followed() {
     f.set(
         "GET",
         "/api/tags",
-        Arc::new(move |_| Resp { status: 302, body: Body::Json(empty()), headers: vec![("Location".into(), location.clone())] }),
+        Arc::new(move |_| Resp {
+            status: 302,
+            body: Body::Json(empty()),
+            headers: vec![("Location".into(), location.clone())],
+        }),
     );
     let mut b = Proc::started(&f.url);
     let r = b.call("list_tags", empty());
@@ -1147,10 +1416,14 @@ fn a_redirect_is_reported_and_not_followed() {
 fn no_proxy_from_the_environment_is_used() {
     let proxy = Fake::new(
         vec![],
-        ["GET", "POST", "PUT", "CONNECT"].into_iter().map(|m| (m, "/", constant(200, j(r#"{"tags": ["via proxy"]}"#)))).collect(),
+        ["GET", "POST", "PUT", "CONNECT"]
+            .into_iter()
+            .map(|m| (m, "/", constant(200, j(r#"{"tags": ["via proxy"]}"#))))
+            .collect(),
     );
     let f = fake();
-    let env: Vec<(&str, &str)> = ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"].into_iter().map(|k| (k, proxy.url.as_str())).collect();
+    let env: Vec<(&str, &str)> =
+        ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"].into_iter().map(|k| (k, proxy.url.as_str())).collect();
     let mut b = Proc::start(Some(f.url.as_ref()), &env);
     b.init("2025-06-18");
     let r = b.call("list_tags", empty());
@@ -1171,7 +1444,11 @@ fn invalid_arguments_are_refused_before_any_request() {
         ("screen_view", j(r#"{"view": "Keys"}"#), "one of"),
         ("list_tags", j(r#"{"x": 1}"#), "unknown field"),
         ("confirm_outcome", j(&over), "at most"),
-        ("save_author_proposals", j(r#"{"proposals": [{"name": "A.", "field": "email", "proposed": "x", "source": "manual"}]}"#), "one of"),
+        (
+            "save_author_proposals",
+            j(r#"{"proposals": [{"name": "A.", "field": "email", "proposed": "x", "source": "manual"}]}"#),
+            "one of",
+        ),
         ("save_author_proposals", j(r#"{"proposals": []}"#), "at least 1"),
         ("edit_author", j(r#"{"name": "A."}"#), "at least one of"),
         ("edit_card", js(serde_json::json!({"paper": KEY, "fields": {}})), "at least one field"),
@@ -1200,14 +1477,19 @@ fn answers_are_bounded_with_an_explicit_notice() {
     f.set(
         "POST",
         "/api/link/confirm",
-        constant(200, js(serde_json::json!({"id": "c9", "state": "pending", "summary": "ingest", "preview": {"files": files}}))),
+        constant(
+            200,
+            js(serde_json::json!({"id": "c9", "state": "pending", "summary": "ingest", "preview": {"files": files}})),
+        ),
     );
     let mut card = V::obj([("paper", paper_row())]);
     card.set("card", V::Str("x".repeat(1_000_000)));
     card.set("pages", V::Arr(vec![]));
     f.set("GET", &p(), constant(200, card));
     let mut b = Proc::started(&f.url);
-    for (tool, args) in [("confirm_ingest", j(r#"{"pdfs": ["papers/x.pdf"]}"#)), ("read_card", js(serde_json::json!({"paper": KEY})))] {
+    for (tool, args) in
+        [("confirm_ingest", j(r#"{"pdfs": ["papers/x.pdf"]}"#)), ("read_card", js(serde_json::json!({"paper": KEY})))]
+    {
         let t = text(&b.call(tool, args));
         assert!(char_len(&t) <= mcp::RESULT_MAX, "{tool}");
         assert!(t.contains("The answer was cut to stay small"), "{tool}");
@@ -1223,7 +1505,11 @@ fn a_whole_text_is_read_in_slices() {
     let whole: String = (0..20000).map(|i| format!("<!-- page {i} -->\nline é\n")).collect();
     let n = char_len(&whole);
     let f = fake();
-    f.set("GET", &format!("{}/text", p()), constant(200, V::obj([("si", V::Bool(false)), ("file", V::str("x.lite.md")), ("text", V::Str(whole.clone()))])));
+    f.set(
+        "GET",
+        &format!("{}/text", p()),
+        constant(200, V::obj([("si", V::Bool(false)), ("file", V::str("x.lite.md")), ("text", V::Str(whole.clone()))])),
+    );
     const { assert!(mcp::TEXT_CHARS_MAX <= 40_000 && mcp::RESULT_MAX <= 60_000) };
     let mut b = Proc::started(&f.url);
     for size in [Some(mcp::TEXT_CHARS_MAX), None, Some(9_999), Some(n)] {
@@ -1244,7 +1530,11 @@ fn a_whole_text_is_read_in_slices() {
             offset = meta.get("next_offset").and_then(V::as_int).map(|o| o as usize);
             if let Some(next) = offset {
                 assert_eq!(next, char_len(&got)); // never skips, never repeats
-                assert!(meta.get("truncated").and_then(V::as_str).unwrap().contains(&format!("call again with offset {next}")));
+                assert!(meta
+                    .get("truncated")
+                    .and_then(V::as_str)
+                    .unwrap()
+                    .contains(&format!("call again with offset {next}")));
             }
         }
         assert!(got == whole, "{size:?}");
@@ -1256,7 +1546,11 @@ fn a_whole_text_is_read_in_slices() {
     assert_eq!(body(&past).get("next_offset"), Some(&V::Null));
     assert_eq!(texts(&past)[1], "");
     // a page longer than the bound is cut with a notice pointing at read_text
-    f.set("GET", &format!("{}/page", p()), constant(200, V::obj([("page", V::Int(1)), ("si", V::Bool(false)), ("text", V::Str("p".repeat(100_000)))])));
+    f.set(
+        "GET",
+        &format!("{}/page", p()),
+        constant(200, V::obj([("page", V::Int(1)), ("si", V::Bool(false)), ("text", V::Str("p".repeat(100_000)))])),
+    );
     let r = b.call("read_page", js(serde_json::json!({"paper": KEY, "page": 1})));
     assert!(total_len(&r) <= mcp::RESULT_MAX);
     assert!(body(&r).get("truncated").and_then(V::as_str).unwrap().contains("read_text reads the rest"));
@@ -1268,7 +1562,10 @@ fn server_error_texts_are_bounded_with_a_note() {
     f.set(
         "POST",
         "/api/link/confirm",
-        constant(409, V::obj([("error", V::Str("e".repeat(100_000))), ("merge", V::obj([("x", V::Str("m".repeat(100_000)))]))])),
+        constant(
+            409,
+            V::obj([("error", V::Str("e".repeat(100_000))), ("merge", V::obj([("x", V::Str("m".repeat(100_000)))]))]),
+        ),
     );
     f.set("POST", "/api/tags", text_answer(422, "t".repeat(100_000)));
     let mut b = Proc::started(&f.url);
@@ -1277,14 +1574,20 @@ fn server_error_texts_are_bounded_with_a_note() {
     assert!(is_error(&r) && char_len(&t) <= 3 * mcp::ERROR_MAX + 200);
     assert!(t.contains(&format!("[cut: 100000 characters in all, the first {} shown]", mcp::ERROR_MAX)));
     let r = b.call("add_tag", j(r#"{"name": "x"}"#));
-    assert!(is_error(&r) && char_len(&text(&r)) <= mcp::ERROR_MAX + 200 && text(&r).contains("[cut: 100000 characters"));
+    assert!(
+        is_error(&r) && char_len(&text(&r)) <= mcp::ERROR_MAX + 200 && text(&r).contains("[cut: 100000 characters")
+    );
 }
 
 #[test]
 fn utf8_both_ways_whatever_the_code_page() {
     let odd = "é ∑ 😀 \u{202e} ü 中文";
     let f = fake();
-    f.set("GET", &format!("{}/page", p()), constant(200, V::obj([("page", V::Int(1)), ("si", V::Bool(false)), ("text", V::str(odd))])));
+    f.set(
+        "GET",
+        &format!("{}/page", p()),
+        constant(200, V::obj([("page", V::Int(1)), ("si", V::Bool(false)), ("text", V::str(odd))])),
+    );
     let mut b = Proc::started(&f.url);
     let r = b.call("read_page", js(serde_json::json!({"paper": KEY, "page": 1})));
     assert_eq!(texts(&r)[1], odd);
@@ -1314,7 +1617,12 @@ fn a_confirm_request_returns_at_once_and_its_outcome_can_be_waited_for() {
             let result = if state == "done" { j(r#"{"ok": 1}"#) } else { V::Null };
             Resp {
                 status: 200,
-                body: Body::Json(V::obj([("id", V::str("c1")), ("state", V::str(state)), ("result", result), ("reason", V::str(""))])),
+                body: Body::Json(V::obj([
+                    ("id", V::str("c1")),
+                    ("state", V::str(state)),
+                    ("result", result),
+                    ("reason", V::str("")),
+                ])),
                 headers: Vec::new(),
             }
         }),
@@ -1329,7 +1637,11 @@ fn a_confirm_request_returns_at_once_and_its_outcome_can_be_waited_for() {
     assert_eq!(first.get("state").and_then(V::as_str), Some("pending"));
     assert!(first.get("note").and_then(V::as_str).unwrap().contains("call confirm_outcome again"));
     // a waiting call does not block the bridge
-    let rid = b.send("tools/call", Some(j(r#"{"name": "confirm_outcome", "arguments": {"id": "c1", "wait_seconds": 60}}"#)), true);
+    let rid = b.send(
+        "tools/call",
+        Some(j(r#"{"name": "confirm_outcome", "arguments": {"id": "c1", "wait_seconds": 60}}"#)),
+        true,
+    );
     let ping = b.send("ping", None, true);
     assert_eq!(b.wait(&ping, Duration::from_secs(5)).get("result"), Some(&empty()));
     answered.store(true, Ordering::SeqCst);
@@ -1427,7 +1739,11 @@ fn following_next_offset_through_a_list_gives_every_row_once() {
             "/api/authors",
             "authors",
             "name",
-            (0..90).map(|i| V::obj([("name", V::Str(format!("Author{i:04} A."))), ("affiliation", V::Str("a".repeat(3000)))])).collect(),
+            (0..90)
+                .map(|i| {
+                    V::obj([("name", V::Str(format!("Author{i:04} A."))), ("affiliation", V::Str("a".repeat(3000)))])
+                })
+                .collect(),
         ),
         (
             "list_papers",
@@ -1435,7 +1751,13 @@ fn following_next_offset_through_a_list_gives_every_row_once() {
             "papers",
             "folder",
             (0..300)
-                .map(|i| V::obj([("folder", V::Str(format!("2000_P{i:04}"))), ("key", V::Str(format!("P{i:04}"))), ("title", V::Str("t".repeat(900)))]))
+                .map(|i| {
+                    V::obj([
+                        ("folder", V::Str(format!("2000_P{i:04}"))),
+                        ("key", V::Str(format!("P{i:04}"))),
+                        ("title", V::Str("t".repeat(900))),
+                    ])
+                })
                 .collect(),
         ),
         (
@@ -1443,7 +1765,9 @@ fn following_next_offset_through_a_list_gives_every_row_once() {
             "/api/issues",
             "issues",
             "id",
-            (0..300).map(|i| V::obj([("id", V::Str(format!("i{i:04}"))), ("title", V::Str("t".repeat(900)))])).collect(),
+            (0..300)
+                .map(|i| V::obj([("id", V::Str(format!("i{i:04}"))), ("title", V::Str("t".repeat(900)))]))
+                .collect(),
         ),
         // one row too large by itself still counts as one row
         (
@@ -1504,7 +1828,8 @@ fn raw_server(answer: Vec<u8>) -> String {
 }
 
 fn answer(head: &str, body: &str) -> Vec<u8> {
-    format!("{head}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes()
+    format!("{head}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+        .into_bytes()
 }
 
 const PAUSED: &str = r#"{"error": "the user paused the Dashboard link"}"#;
@@ -1515,7 +1840,8 @@ fn client(url: &str) -> Client {
 
 #[test]
 fn interim_100_continue_answers_are_skipped_as_http_client_skips_them() {
-    let continued = [b"HTTP/1.1 100 Continue\r\nX-A: 1\r\n\r\n".to_vec(), answer("HTTP/1.1 423 Locked\r\n", PAUSED)].concat();
+    let continued =
+        [b"HTTP/1.1 100 Continue\r\nX-A: 1\r\n\r\n".to_vec(), answer("HTTP/1.1 423 Locked\r\n", PAUSED)].concat();
     let url = raw_server(continued);
     let e = refused_text(client(&url).request("GET", "/api/tags", None, 10));
     assert!(e.contains("423") && e.contains("the user paused the Dashboard link"), "{e}");
@@ -1523,13 +1849,16 @@ fn interim_100_continue_answers_are_skipped_as_http_client_skips_them() {
     let r = b.call("list_tags", empty());
     assert!(is_error(&r) && text(&r).contains("the user paused the Dashboard link"), "{}", text(&r));
     // 99 of them are skipped, the 100th is one too many
-    let many = |n: usize| [b"HTTP/1.1 100 Continue\r\n\r\n".repeat(n), answer("HTTP/1.1 200 OK\r\n", r#"{"tags": []}"#)].concat();
+    let many = |n: usize| {
+        [b"HTTP/1.1 100 Continue\r\n\r\n".repeat(n), answer("HTTP/1.1 200 OK\r\n", r#"{"tags": []}"#)].concat()
+    };
     let (status, value) = client(&raw_server(many(99))).request("GET", "/api/tags", None, 10).unwrap();
     assert_eq!((status, value), (200, j(r#"{"tags": []}"#)));
     let e = refused_text(client(&raw_server(many(100))).request("GET", "/api/tags", None, 10));
     assert!(e.contains("got more than 100 interim responses"), "{e}");
     // another 1xx status is the final answer, with no body (http.client reads none for a 1xx)
-    let early = [b"HTTP/1.1 103 Early Hints\r\nLink: </x>\r\n\r\n".to_vec(), answer("HTTP/1.1 423 Locked\r\n", PAUSED)].concat();
+    let early = [b"HTTP/1.1 103 Early Hints\r\nLink: </x>\r\n\r\n".to_vec(), answer("HTTP/1.1 423 Locked\r\n", PAUSED)]
+        .concat();
     assert_eq!(client(&raw_server(early)).request("GET", "/api/tags", None, 10).unwrap(), (103, V::Null));
 }
 
@@ -1544,7 +1873,9 @@ fn an_answer_head_over_http_clients_limits_is_refused() {
     let e = refused_text(client(&raw_server(with_headers(97))).request("GET", "/api/tags", None, 10));
     assert!(e.contains("got more than 100 headers"), "{e}");
     // a header line of 65536 bytes, its CRLF included, is read; one byte more is refused, never split
-    let long = |n: usize| answer(&format!("HTTP/1.1 200 OK\r\nX-Long: {}\r\n", "a".repeat(n - "X-Long: \r\n".len())), r#"{"tags": []}"#);
+    let long = |n: usize| {
+        answer(&format!("HTTP/1.1 200 OK\r\nX-Long: {}\r\n", "a".repeat(n - "X-Long: \r\n".len())), r#"{"tags": []}"#)
+    };
     assert!(client(&raw_server(long(65_536))).request("GET", "/api/tags", None, 10).is_ok());
     let e = refused_text(client(&raw_server(long(65_537))).request("GET", "/api/tags", None, 10));
     assert!(e.contains("got more than 65536 bytes when reading header line"), "{e}");
@@ -1643,7 +1974,13 @@ impl Drop for Base {
 }
 
 fn keys_of(result: &V) -> Vec<String> {
-    body(result).get("papers").and_then(V::as_arr).unwrap().iter().map(|p| p.get("key").and_then(V::as_str).unwrap().to_string()).collect()
+    body(result)
+        .get("papers")
+        .and_then(V::as_arr)
+        .unwrap()
+        .iter()
+        .map(|p| p.get("key").and_then(V::as_str).unwrap().to_string())
+        .collect()
 }
 
 // scenario: agent-link/Semantic tools run alone
@@ -1655,7 +1992,10 @@ fn the_semantic_tools_work_with_the_dashboard_down_and_make_no_request_to_it() {
     b.init("2025-06-18");
     let mut down = base.bridge(); // its Dashboard is not there at all
     for p in [&mut b, &mut down] {
-        let r = p.call("search_semantic", js(serde_json::json!({"query": "oxygen depletion normal tissue sparing", "limit": 5})));
+        let r = p.call(
+            "search_semantic",
+            js(serde_json::json!({"query": "oxygen depletion normal tissue sparing", "limit": 5})),
+        );
         assert_eq!(keys_of(&r)[0], OTHER, "{}", text(&r));
         let answer = body(&r);
         let top = &answer.get("papers").and_then(V::as_arr).unwrap()[0];
@@ -1690,7 +2030,13 @@ fn the_cache_is_refreshed_before_each_query() {
     let r = b.call("search_semantic", js(serde_json::json!({"query": "tungsten collimator"})));
     assert!(!keys_of(&r).contains(&"Third_2097".to_string()));
     // a paper added while the bridge (and its model) runs is found by the next call
-    add_paper(&base.root, "2097_Third_tungsten_collimator", "Third_2097", "A tungsten collimator", "A tungsten collimator shapes the electron beam.");
+    add_paper(
+        &base.root,
+        "2097_Third_tungsten_collimator",
+        "Third_2097",
+        "A tungsten collimator",
+        "A tungsten collimator shapes the electron beam.",
+    );
     let r = b.call("search_semantic", js(serde_json::json!({"query": "tungsten collimator"})));
     assert_eq!(keys_of(&r)[0], "Third_2097", "{}", text(&r));
     let r = b.call("find_related", js(serde_json::json!({"key": "Third_2097"})));
@@ -1704,7 +2050,13 @@ fn semantic_failures_are_tool_errors_that_say_what_to_do() {
     let mut b = base.bridge();
     let r = b.call("find_related", js(serde_json::json!({"key": "Nobody_1900"})));
     assert!(is_error(&r) && text(&r).contains("unknown paper key"), "{}", text(&r));
-    for args in [empty(), j(r#"{"query": ""}"#), j(r#"{"query": "x", "limit": 0}"#), j(r#"{"query": "x", "limit": 51}"#), j(r#"{"query": "x", "extra": 1}"#)] {
+    for args in [
+        empty(),
+        j(r#"{"query": ""}"#),
+        j(r#"{"query": "x", "limit": 0}"#),
+        j(r#"{"query": "x", "limit": 51}"#),
+        j(r#"{"query": "x", "extra": 1}"#),
+    ] {
         let r = b.call("search_semantic", args);
         assert!(is_error(&r), "{}", text(&r));
     }
@@ -1736,7 +2088,11 @@ fn with_no_data_root_the_bridge_starts_and_the_semantic_tools_say_so() {
     let cfg = std::env::temp_dir().join(format!("merlit-mcp-noconfig-{}", std::process::id()));
     let url = format!("http://127.0.0.1:{}", free_port());
     let cfg_s = cfg.to_string_lossy().into_owned();
-    let mut b = Proc::start_in(Some(url.as_ref()), &[("MERLIT_SEMANTIC_FAKE", "1"), ("MERLIT_CONFIG_DIR", cfg_s.as_str())], None);
+    let mut b = Proc::start_in(
+        Some(url.as_ref()),
+        &[("MERLIT_SEMANTIC_FAKE", "1"), ("MERLIT_CONFIG_DIR", cfg_s.as_str())],
+        None,
+    );
     b.init("2025-06-18");
     let r = b.call("search_semantic", j(r#"{"query": "x"}"#));
     assert!(is_error(&r) && text(&r).contains("--data") && text(&r).contains("settings set-data"), "{}", text(&r));

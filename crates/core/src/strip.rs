@@ -89,9 +89,7 @@ pub fn strip(src: &str) -> Stripped {
             math(src, cs, ce, &mut out);
             out.trim_end_from_floor();
             let emitted = out.chars.len() - out.floor;
-            let glue = emitted > 0
-                && emitted <= 3
-                && out.chars[out.floor..].iter().all(|c| !c.is_ascii_alphanumeric());
+            let glue = emitted > 0 && emitted <= 3 && out.chars[out.floor..].iter().all(|c| !c.is_ascii_alphanumeric());
             out.floor = 0;
             i = end;
             // `2 \( \mu \) m`: the OCR separates a symbol from its unit; glue them.
@@ -116,10 +114,10 @@ pub fn strip(src: &str) -> Stripped {
             '_' => {
                 let prev = src[..i].chars().next_back();
                 let next = src[i + n..].chars().next();
-                let opening = prev.is_none_or(|p| !p.is_alphanumeric())
-                    && next.is_some_and(|x| !x.is_whitespace() && x != '_');
-                let closing = prev.is_some_and(|p| !p.is_whitespace() && p != '_')
-                    && next.is_none_or(|x| !x.is_alphanumeric());
+                let opening =
+                    prev.is_none_or(|p| !p.is_alphanumeric()) && next.is_some_and(|x| !x.is_whitespace() && x != '_');
+                let closing =
+                    prev.is_some_and(|p| !p.is_whitespace() && p != '_') && next.is_none_or(|x| !x.is_alphanumeric());
                 if !(opening || closing) {
                     out.push(c, i, i + n);
                 }
@@ -138,11 +136,7 @@ pub fn strip(src: &str) -> Stripped {
         }
         i += n;
     }
-    Stripped {
-        chars: out.chars,
-        spans: out.spans,
-        math: out.math,
-    }
+    Stripped { chars: out.chars, spans: out.spans, math: out.math }
 }
 
 /// Byte length of a Markdown image `![alt](url)` at the start of `rest`, if it is one.
@@ -308,8 +302,7 @@ fn command(s: &str, i: usize, hi: usize, out: &mut Out) -> usize {
         "hspace" | "vspace" | "phantom" | "hphantom" | "vphantom" | "label" => {
             group(s, end, hi).map_or(end, |(_, _, p)| p)
         }
-        "left" | "right" | "bigl" | "bigr" | "big" | "Big" | "bigg" | "Bigg" | "bigm" | "Bigl"
-        | "Bigr" => {
+        "left" | "right" | "bigl" | "bigr" | "big" | "Big" | "bigg" | "Bigg" | "bigm" | "Bigl" | "Bigr" => {
             if s[end..hi].starts_with('.') {
                 end + 1
             } else {
@@ -332,8 +325,8 @@ fn command(s: &str, i: usize, hi: usize, out: &mut Out) -> usize {
             out.push_space(i, end);
             end
         }
-        "ln" | "log" | "exp" | "min" | "max" | "lim" | "sin" | "cos" | "tan" | "sinh" | "cosh"
-        | "tanh" | "det" | "arg" => {
+        "ln" | "log" | "exp" | "min" | "max" | "lim" | "sin" | "cos" | "tan" | "sinh" | "cosh" | "tanh" | "det"
+        | "arg" => {
             for ch in name.chars() {
                 out.push(ch, i, end);
             }
@@ -464,10 +457,7 @@ mod tests {
 
     #[test]
     fn symbols_become_unicode() {
-        assert_eq!(
-            text("$1.1 \\times 10^{9} \\mathrm{M}^{-1} \\cdot \\mathrm{s}^{-1}$"),
-            "1.1 × 109 M-1 · s-1"
-        );
+        assert_eq!(text("$1.1 \\times 10^{9} \\mathrm{M}^{-1} \\cdot \\mathrm{s}^{-1}$"), "1.1 × 109 M-1 · s-1");
         assert_eq!(text("$\\alpha \\rightarrow \\Delta$"), "α → Δ");
         assert_eq!(text("$\\bullet \\mathrm{OH}$"), "• OH");
     }
@@ -475,10 +465,7 @@ mod tests {
     #[test]
     fn fractions_tags_and_environments() {
         assert_eq!(text("$$\\frac{a}{b} \\tag{3}$$"), "a/b (3)");
-        assert_eq!(
-            text("$$\\begin{array}{l} x \\\\ y \\end{array}$$"),
-            "x y"
-        );
+        assert_eq!(text("$$\\begin{array}{l} x \\\\ y \\end{array}$$"), "x y");
         assert_eq!(text("$\\left( x \\right.$"), "( x");
         assert_eq!(text("$\\text{F index} = 1$"), "F index = 1");
     }

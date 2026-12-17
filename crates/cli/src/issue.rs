@@ -129,7 +129,9 @@ mod tests {
     fn file_issue_collisions_get_suffix() {
         let root = tmp("collide");
         let names: Vec<String> = (0..3)
-            .map(|_| file(&root, &issue("p", Some(""), "Same", "b")).unwrap().file_name().unwrap().to_string_lossy().into())
+            .map(|_| {
+                file(&root, &issue("p", Some(""), "Same", "b")).unwrap().file_name().unwrap().to_string_lossy().into()
+            })
             .collect();
         assert_eq!(names, ["2026-01-02_same.md", "2026-01-02_same-2.md", "2026-01-02_same-3.md"]);
         let _ = std::fs::remove_dir_all(&root);

@@ -83,7 +83,12 @@ pub(crate) fn names(alike: &Alike, entries: &mut HashMap<&str, Item>, keys: &[&s
 
 /// The names of the bibliography entries that show fewer of them than the citations do (`Tran, Poe, et al. 2018`):
 /// the reader could not tell which entry is meant.
-pub(crate) fn more_names(style: &Style, names: &Names, entries: &HashMap<&str, Item>, items: &[BibliographyItem]) -> HashMap<String, Vec<Run>> {
+pub(crate) fn more_names(
+    style: &Style,
+    names: &Names,
+    entries: &HashMap<&str, Item>,
+    items: &[BibliographyItem],
+) -> HashMap<String, Vec<Run>> {
     let mut wanted: BTreeMap<usize, Vec<&Item>> = BTreeMap::new();
     for item in items {
         let (Some(shown), Some(elem)) = (names.get(&item.key), item.content.find_names()) else { continue };
@@ -153,7 +158,9 @@ fn write(children: &ElemChildren, places: &Places, alike: &Alike, others: &[&Per
                 // a name that already shows more than the surname stays
                 let person = places.get(&(*v, *i)).filter(|p| text_of(&name) == p.name);
                 let given = match (alike.persons, person) {
-                    (Some(rule), Some(p)) if rule.every || *i == 0 => given_before(p, others, rule, alike.initials.as_deref()),
+                    (Some(rule), Some(p)) if rule.every || *i == 0 => {
+                        given_before(p, others, rule, alike.initials.as_deref())
+                    }
                     _ => None,
                 };
                 if let (Some(given), Some(first)) = (given, name.first_mut()) {
@@ -217,7 +224,10 @@ fn given_words(given: &str) -> Vec<String> {
 fn compatible(a: &str, b: &str) -> bool {
     let parts = |s: &str| given_words(s).iter().flat_map(|w| w.split('-')).map(str::to_lowercase).collect::<Vec<_>>();
     let one = |s: &str| s.chars().count() == 1;
-    parts(a).iter().zip(&parts(b)).all(|(a, b)| if one(a) || one(b) { a.chars().next() == b.chars().next() } else { a == b })
+    parts(a)
+        .iter()
+        .zip(&parts(b))
+        .all(|(a, b)| if one(a) || one(b) { a.chars().next() == b.chars().next() } else { a == b })
 }
 
 /// Give one person one given name: a card writes `Champion C.` where another entry has `Champion, Christophe`. The
@@ -246,7 +256,8 @@ fn shorten(items: &mut [Item]) {
     });
     each(&mut |n| {
         if let (Some(g), Some(known)) = (n.given.clone(), given.get(&surname(n))) {
-            n.given = known.iter().filter(|k| compatible(k, &g)).min_by_key(|k| (k.chars().count(), k.as_str())).cloned();
+            n.given =
+                known.iter().filter(|k| compatible(k, &g)).min_by_key(|k| (k.chars().count(), k.as_str())).cloned();
         }
     });
 }
@@ -259,6 +270,9 @@ mod tests {
     fn given_names_are_compared_by_their_initials() {
         assert!(compatible("C.", "Christophe") && compatible("J. A.", "J.") && compatible("J.-F.", "Jean-François"));
         assert!(!compatible("Anna", "J.") && !compatible("John", "Jane") && !compatible("J. A.", "J. B."));
-        assert_eq!((initials("John Paul", ". "), initials("J.-F.", ". "), initials("John Paul", "")), ("J. P.".into(), "J.-F.".into(), "JP".into()));
+        assert_eq!(
+            (initials("John Paul", ". "), initials("J.-F.", ". "), initials("John Paul", "")),
+            ("J. P.".into(), "J.-F.".into(), "JP".into())
+        );
     }
 }

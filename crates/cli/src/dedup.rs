@@ -25,7 +25,11 @@ const PAPERS_DIR: &str = "papers";
 /// Sorted as Python's `sorted(Path)` does: case-insensitively on Windows.
 fn sort_key(p: &Path) -> String {
     let s = p.to_string_lossy().into_owned();
-    if cfg!(windows) { s.to_lowercase() } else { s }
+    if cfg!(windows) {
+        s.to_lowercase()
+    } else {
+        s
+    }
 }
 
 pub fn record_json(r: &Record) -> Value {
@@ -49,7 +53,9 @@ fn records_of(input: &Value) -> Result<Vec<Record>, String> {
 fn strings_of(input: &Value, name: &str) -> Result<Vec<String>, String> {
     match input.get(name) {
         None | Some(Value::Null) => Ok(Vec::new()),
-        Some(Value::Array(a)) => a.iter().map(|s| s.as_str().map(String::from).ok_or(format!("`{name}` holds a non-string"))).collect(),
+        Some(Value::Array(a)) => {
+            a.iter().map(|s| s.as_str().map(String::from).ok_or(format!("`{name}` holds a non-string"))).collect()
+        }
         Some(_) => Err(format!("`{name}` must be a list of strings")),
     }
 }
@@ -133,7 +139,9 @@ pub fn stored_copies(pdfs: &[PathBuf], root: &Path) -> Result<Value, String> {
         for folder in papers.filter_map(|e| e.ok()).map(|e| e.path().join("not_to_use")) {
             let Ok(files) = std::fs::read_dir(&folder) else { continue };
             kept.extend(files.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| {
-                p.is_file() && p.extension().is_some_and(|x| if cfg!(windows) { x.eq_ignore_ascii_case("pdf") } else { x == "pdf" })
+                p.is_file()
+                    && p.extension()
+                        .is_some_and(|x| if cfg!(windows) { x.eq_ignore_ascii_case("pdf") } else { x == "pdf" })
             }));
         }
     }

@@ -205,7 +205,13 @@ pub struct Resolved {
 }
 
 /// Resolve each reference on Crossref; None when skipped (`enabled` false or no reference).
-pub fn resolve(conv: &Conversion, ui: &mut Ui, enabled: bool, biblio: &mut dyn Biblio, pause: Duration) -> Option<Resolved> {
+pub fn resolve(
+    conv: &Conversion,
+    ui: &mut Ui,
+    enabled: bool,
+    biblio: &mut dyn Biblio,
+    pause: Duration,
+) -> Option<Resolved> {
     if !enabled || conv.references.is_empty() {
         return None;
     }
@@ -270,12 +276,19 @@ pub fn resolve(conv: &Conversion, ui: &mut Ui, enabled: bool, biblio: &mut dyn B
 /// `assets/references.md`: one anchor per entry, with the DOI found on Crossref when the entry
 /// does not print it.
 pub fn references_markdown(conv: &Conversion, dois: &[(u64, String)], source: &str) -> String {
-    let mut lines = vec!["# References".to_string(), String::new(), format!("Source: {source} ({} entries)", conv.references.len()), String::new()];
+    let mut lines = vec![
+        "# References".to_string(),
+        String::new(),
+        format!("Source: {source} ({} entries)", conv.references.len()),
+        String::new(),
+    ];
     for (number, text) in &conv.references {
         let label = if conv.numbered { format!("[{number}]") } else { format!("{number}.") };
         let doi = dois.iter().rev().find(|(n, _)| n == number).map(|(_, d)| d.as_str());
         let link = match doi {
-            Some(doi) if !doi.is_empty() && !text.to_lowercase().contains(&doi.to_lowercase()) => format!(" [doi:{doi}](https://doi.org/{doi})"),
+            Some(doi) if !doi.is_empty() && !text.to_lowercase().contains(&doi.to_lowercase()) => {
+                format!(" [doi:{doi}](https://doi.org/{doi})")
+            }
             _ => String::new(),
         };
         lines.push(format!("<a id=\"ref-{number}\"></a>**{label}** {text}{link}"));
@@ -323,7 +336,11 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn http(status: Option<u16>) -> Error {
-        Error { status, kind: if status == Some(429) { ErrorKind::RateLimited } else { ErrorKind::Other }, message: "x".into() }
+        Error {
+            status,
+            kind: if status == Some(429) { ErrorKind::RateLimited } else { ErrorKind::Other },
+            message: "x".into(),
+        }
     }
 
     fn conv(refs: &[&str]) -> Conversion {
@@ -351,7 +368,10 @@ pub(crate) mod tests {
             let r = r.expect("resolved");
             assert_eq!(r.counts, (0, 3));
             assert!(r.bib.contains("% [3] UNRESOLVED\n@misc{ref3,"));
-            assert!(warnings[0].contains(if status.is_some() { "answered HTTP" } else { "unreachable" }), "{warnings:?}");
+            assert!(
+                warnings[0].contains(if status.is_some() { "answered HTTP" } else { "unreachable" }),
+                "{warnings:?}"
+            );
         }
     }
 

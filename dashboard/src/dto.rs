@@ -798,12 +798,7 @@ mod typegen {
             for line in decl.lines() {
                 for kind in ["export interface ", "export type "] {
                     if let Some(rest) = line.strip_prefix(kind) {
-                        names.push(
-                            rest.split(|c: char| !c.is_alphanumeric())
-                                .next()
-                                .unwrap_or("")
-                                .to_string(),
-                        );
+                        names.push(rest.split(|c: char| !c.is_alphanumeric()).next().unwrap_or("").to_string());
                     }
                 }
             }
@@ -826,10 +821,7 @@ mod preview_bytes {
     use serde_json::json;
 
     fn card() -> CardRef {
-        CardRef {
-            key: "A_2024".into(),
-            folder: "2024_A_x".into(),
-        }
+        CardRef { key: "A_2024".into(), folder: "2024_A_x".into() }
     }
 
     fn issue() -> IssuePreview {
@@ -858,12 +850,7 @@ mod preview_bytes {
             into: "Doe John".into(),
             can_merge: true,
             conflicts: vec![],
-            fields: vec![MergeField {
-                field: "orcid".into(),
-                from: "".into(),
-                into: "x".into(),
-                result: "x".into(),
-            }],
+            fields: vec![MergeField { field: "orcid".into(), from: "".into(), into: "x".into(), result: "x".into() }],
             cards: vec![card()],
         };
         let old = json!({
@@ -882,75 +869,37 @@ mod preview_bytes {
             merge: Some(merge),
             name: "Doe John".into(),
         });
-        assert_eq!(
-            serde_json::to_string(&new).unwrap(),
-            serde_json::to_string(&old).unwrap()
-        );
-        let plain = to_value(&AuthorRenamePreview {
-            author: "a".into(),
-            cards: vec![],
-            merge: None,
-            name: "b".into(),
-        });
+        assert_eq!(serde_json::to_string(&new).unwrap(), serde_json::to_string(&old).unwrap());
+        let plain = to_value(&AuthorRenamePreview { author: "a".into(), cards: vec![], merge: None, name: "b".into() });
         let old = json!({ "author": "a", "name": "b", "merge": null, "cards": [] });
-        assert_eq!(
-            serde_json::to_string(&plain).unwrap(),
-            serde_json::to_string(&old).unwrap()
-        );
+        assert_eq!(serde_json::to_string(&plain).unwrap(), serde_json::to_string(&old).unwrap());
     }
 
     #[test]
     fn ruling_and_done_previews_are_byte_identical_to_json() {
-        let new = to_value(&RulingPreview {
-            draft: "d".into(),
-            issue: issue(),
-        });
+        let new = to_value(&RulingPreview { draft: "d".into(), issue: issue() });
         let old = json!({ "issue": old_issue(), "draft": "d" });
-        assert_eq!(
-            serde_json::to_string(&new).unwrap(),
-            serde_json::to_string(&old).unwrap()
-        );
+        assert_eq!(serde_json::to_string(&new).unwrap(), serde_json::to_string(&old).unwrap());
         let new = to_value(&DonePreview { issue: issue() });
         let old = json!({ "issue": old_issue() });
-        assert_eq!(
-            serde_json::to_string(&new).unwrap(),
-            serde_json::to_string(&old).unwrap()
-        );
+        assert_eq!(serde_json::to_string(&new).unwrap(), serde_json::to_string(&old).unwrap());
     }
 
     #[test]
     fn the_other_previews_are_byte_identical_to_json() {
         let same = |new: Value, old: Value| {
-            assert_eq!(
-                serde_json::to_string(&new).unwrap(),
-                serde_json::to_string(&old).unwrap()
-            )
+            assert_eq!(serde_json::to_string(&new).unwrap(), serde_json::to_string(&old).unwrap())
         };
         same(
-            to_value(&TagRenamePreview {
-                cards: vec![card()],
-                name: "n".into(),
-                tag: "t".into(),
-            }),
+            to_value(&TagRenamePreview { cards: vec![card()], name: "n".into(), tag: "t".into() }),
             json!({ "tag": "t", "name": "n", "cards": [{ "key": "A_2024", "folder": "2024_A_x" }] }),
         );
-        same(
-            to_value(&TagRemovePreview {
-                cards: vec![],
-                tag: "t".into(),
-            }),
-            json!({ "tag": "t", "cards": [] }),
-        );
+        same(to_value(&TagRemovePreview { cards: vec![], tag: "t".into() }), json!({ "tag": "t", "cards": [] }));
         same(
             to_value(&IngestPreview {
                 budget: 0.5,
                 budget_total: 1.0,
-                pdfs: vec![IngestPdf {
-                    bytes: 9,
-                    kind: "si".into(),
-                    pdf: "a.pdf".into(),
-                    target: Some("f".into()),
-                }],
+                pdfs: vec![IngestPdf { bytes: 9, kind: "si".into(), pdf: "a.pdf".into(), target: Some("f".into()) }],
             }),
             json!({
                 "pdfs": [{ "pdf": "a.pdf", "kind": "si", "target": "f", "bytes": 9 }],

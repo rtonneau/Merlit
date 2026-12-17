@@ -51,14 +51,26 @@ impl Base {
     }
 
     fn digitise(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_merlit")).arg("--root").arg(&self.root).arg("digitise").args(args).output().unwrap()
+        Command::new(env!("CARGO_BIN_EXE_merlit"))
+            .arg("--root")
+            .arg(&self.root)
+            .arg("digitise")
+            .args(args)
+            .output()
+            .unwrap()
     }
 
     /// `merlit check --json --paper FOLDER`: its exit code and the messages of its records errors
     /// (formerly `digitise-check`).
     fn check(&self) -> (i32, Vec<String>) {
-        let o = Command::new(env!("CARGO_BIN_EXE_merlit")).arg("--root").arg(&self.root).args(["check", "--json", "--paper", FOLDER]).output().unwrap();
-        let found: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap_or_else(|_| panic!("{}", text(&o.stdout)));
+        let o = Command::new(env!("CARGO_BIN_EXE_merlit"))
+            .arg("--root")
+            .arg(&self.root)
+            .args(["check", "--json", "--paper", FOLDER])
+            .output()
+            .unwrap();
+        let found: serde_json::Value =
+            serde_json::from_slice(&o.stdout).unwrap_or_else(|_| panic!("{}", text(&o.stdout)));
         let errors = found["errors"].as_array().unwrap();
         assert!(errors.iter().all(|e| e["kind"] == "records"), "{errors:?}");
         (o.status.code().unwrap(), errors.iter().map(|e| e["message"].as_str().unwrap().to_string()).collect())
@@ -87,7 +99,20 @@ fn wpd() -> PathBuf {
 }
 
 fn gvalue(file: &Path, extra: &[&str]) -> Vec<String> {
-    let mut v = vec![FOLDER, file.to_str().unwrap(), "--page", "2", "--type", "gvalue", "--x", "dose", "--x-unit", "Gy", "--y-unit", "molecules/100 eV"];
+    let mut v = vec![
+        FOLDER,
+        file.to_str().unwrap(),
+        "--page",
+        "2",
+        "--type",
+        "gvalue",
+        "--x",
+        "dose",
+        "--x-unit",
+        "Gy",
+        "--y-unit",
+        "molecules/100 eV",
+    ];
     v.extend(extra);
     v.into_iter().map(String::from).collect()
 }
@@ -97,7 +122,22 @@ fn run(base: &Base, args: &[String]) -> Output {
 }
 
 fn amount(file: &Path, extra: &[&str]) -> Vec<String> {
-    let mut v = vec![FOLDER, file.to_str().unwrap(), "--page", "2", "--type", "amount", "--x", "dose", "--x-unit", "kGy", "--y-unit", "ng", "--figure", "Fig. 35"];
+    let mut v = vec![
+        FOLDER,
+        file.to_str().unwrap(),
+        "--page",
+        "2",
+        "--type",
+        "amount",
+        "--x",
+        "dose",
+        "--x-unit",
+        "kGy",
+        "--y-unit",
+        "ng",
+        "--figure",
+        "Fig. 35",
+    ];
     v.extend(extra);
     v.into_iter().map(String::from).collect()
 }
@@ -113,7 +153,11 @@ fn import_appends_canonical_unverified_records() {
     let base = Base::new("canonical");
     let o = run(&base, &gvalue(&wpd(), &[]));
     assert!(o.status.success(), "{}", text(&o.stderr));
-    assert!(text(&o.stdout).starts_with("added 4 record(s), skipped 0 already present; none is verified"), "{}", text(&o.stdout));
+    assert!(
+        text(&o.stdout).starts_with("added 4 record(s), skipped 0 already present; none is verified"),
+        "{}",
+        text(&o.stdout)
+    );
     let text = base.records();
     let (doc, errors) = merlit_core::records::parse(&text);
     assert!(errors.is_empty(), "{errors:?}");
@@ -123,9 +167,16 @@ fn import_appends_canonical_unverified_records() {
         text.lines().take(9).collect::<Vec<_>>().join("\n"),
         "schema_version: 2\nrecords:\n  - id: \"Testauthor_2099#gvalue-1\"\n    type: \"gvalue\"\n    page: 2\n    figure: {name: \"fig-1\", file: \"fig-1.json\"}\n    species: \"OH\"\n    g: {value: 0.3, unit: \"molecules/100 eV\"}\n    dose: {value: 0, unit: \"Gy\"}"
     );
-    assert!(text.contains("species: \"H2O2\"") && text.contains("dose: {value: 4.2341567, unit: \"Gy\"}") && text.contains("g: {value: 2.7183,"));
+    assert!(
+        text.contains("species: \"H2O2\"")
+            && text.contains("dose: {value: 4.2341567, unit: \"Gy\"}")
+            && text.contains("g: {value: 2.7183,")
+    );
     assert!(!text.contains("verified") && !text.contains("source:"));
-    assert_eq!(std::fs::read(base.paper().join("digitised").join("fig-1.json")).unwrap(), std::fs::read(wpd()).unwrap());
+    assert_eq!(
+        std::fs::read(base.paper().join("digitised").join("fig-1.json")).unwrap(),
+        std::fs::read(wpd()).unwrap()
+    );
     // canonical: the writer gives the same text back
     let plain = doc.plain();
     assert_eq!(merlit_core::records::dump(&plain).unwrap(), text);
@@ -150,7 +201,10 @@ fn ids_continue_after_existing_records() {
 #[test]
 fn ids_continue_after_the_retired_ones() {
     let base = Base::new("retired");
-    base.write(&format!("papers/{FOLDER}/figures.yaml"), &format!("schema_version: 1\nretired: [\"{KEY}#gvalue-6\", \"{KEY}#rate-9\"]\nfigures: []\n"));
+    base.write(
+        &format!("papers/{FOLDER}/figures.yaml"),
+        &format!("schema_version: 1\nretired: [\"{KEY}#gvalue-6\", \"{KEY}#rate-9\"]\nfigures: []\n"),
+    );
     assert!(run(&base, &gvalue(&wpd(), &["--dataset", "H2O2"])).status.success());
     assert!(base.records().contains(&format!("\"{KEY}#gvalue-7\"")), "{}", base.records());
     // a list that does not validate stops the command: the retired IDs are unknown
@@ -164,7 +218,24 @@ fn ids_continue_after_the_retired_ones() {
 #[test]
 fn options_figure_dataset_species_source_note() {
     let base = Base::new("options");
-    let o = run(&base, &gvalue(&wpd(), &["--figure", "Fig. 35", "--dataset", "OH", "--species", "OH radical", "--source", "si", "--note", "read-off +-2 %"]));
+    let o = run(
+        &base,
+        &gvalue(
+            &wpd(),
+            &[
+                "--figure",
+                "Fig. 35",
+                "--dataset",
+                "OH",
+                "--species",
+                "OH radical",
+                "--source",
+                "si",
+                "--note",
+                "read-off +-2 %",
+            ],
+        ),
+    );
     assert!(o.status.success(), "{}", text(&o.stderr));
     let records = base.records();
     assert_eq!(records.matches("figure: {name: \"Fig. 35\", file: \"fig-1.json\"}").count(), 3);
@@ -179,7 +250,24 @@ fn options_figure_dataset_species_source_note() {
 fn other_types_use_their_own_quantity_and_text_and_the_paper_may_be_named_by_key() {
     let base = Base::new("rate");
     let w = wpd();
-    let o = base.digitise(&[KEY, w.to_str().unwrap(), "--page", "1", "--type", "rate", "--x", "time", "--x-unit", "ns", "--y-unit", "M-1 s-1", "--dataset", "H2O2", "--reaction", "A + B -> C"]);
+    let o = base.digitise(&[
+        KEY,
+        w.to_str().unwrap(),
+        "--page",
+        "1",
+        "--type",
+        "rate",
+        "--x",
+        "time",
+        "--x-unit",
+        "ns",
+        "--y-unit",
+        "M-1 s-1",
+        "--dataset",
+        "H2O2",
+        "--reaction",
+        "A + B -> C",
+    ]);
     assert!(o.status.success(), "{}", text(&o.stderr));
     assert!(base.records().contains("id: \"Testauthor_2099#rate-1\"\n    type: \"rate\"\n    page: 1\n    figure: {name: \"fig-1\", file: \"fig-1.json\"}\n    reaction: \"A + B -> C\"\n    k: {value: 1.1, unit: \"M-1 s-1\"}\n    time: {value: 2, unit: \"ns\"}\n"));
     assert_eq!(base.check(), (0, vec![]));
@@ -202,11 +290,17 @@ fn import_twice_adds_nothing() {
 #[test]
 fn file_without_calibration_is_rejected_and_nothing_written() {
     let base = Base::new("nocal");
-    let doc = std::fs::read_to_string(wpd()).unwrap().replace("\"axesColl\": [\n    {", "\"axesColl\": [],\n  \"x\": [\n    {");
+    let doc = std::fs::read_to_string(wpd())
+        .unwrap()
+        .replace("\"axesColl\": [\n    {", "\"axesColl\": [],\n  \"x\": [\n    {");
     let bad = base.write("src/raw.json", &doc);
     let o = run(&base, &gvalue(&bad, &[]));
     assert_eq!(o.status.code(), Some(1));
-    assert!(text(&o.stderr).starts_with("error: ") && text(&o.stderr).contains("no axis calibration"), "{}", text(&o.stderr));
+    assert!(
+        text(&o.stderr).starts_with("error: ") && text(&o.stderr).contains("no axis calibration"),
+        "{}",
+        text(&o.stderr)
+    );
     assert!(base.nothing_written());
 }
 
@@ -216,7 +310,20 @@ fn file_without_calibration_is_rejected_and_nothing_written() {
 fn invalid_page_writes_nothing() {
     let base = Base::new("page");
     let w = wpd();
-    let o = base.digitise(&[FOLDER, w.to_str().unwrap(), "--page", "99", "--type", "gvalue", "--x", "dose", "--x-unit", "Gy", "--y-unit", "u"]);
+    let o = base.digitise(&[
+        FOLDER,
+        w.to_str().unwrap(),
+        "--page",
+        "99",
+        "--type",
+        "gvalue",
+        "--x",
+        "dose",
+        "--x-unit",
+        "Gy",
+        "--y-unit",
+        "u",
+    ]);
     assert_eq!(o.status.code(), Some(1));
     assert!(text(&o.stderr).contains("marker"), "{}", text(&o.stderr));
     assert!(base.nothing_written());
@@ -234,7 +341,10 @@ fn existing_file_with_other_content_needs_force() {
     assert!(text(&o.stderr).contains("--force"), "{}", text(&o.stderr));
     let o = run(&base, &gvalue(&other, &["--force"]));
     assert!(o.status.success(), "{}", text(&o.stderr));
-    assert_eq!(std::fs::read(base.paper().join("digitised").join("fig-1.json")).unwrap(), std::fs::read(&other).unwrap());
+    assert_eq!(
+        std::fs::read(base.paper().join("digitised").join("fig-1.json")).unwrap(),
+        std::fs::read(&other).unwrap()
+    );
 }
 
 // test_unknown_dataset_and_figure_with_two_files
@@ -247,7 +357,10 @@ fn unknown_dataset_and_figure_with_two_files() {
     assert!(text(&o.stderr).contains("no dataset with points named nope (found: OH, H2O2)"), "{}", text(&o.stderr));
     let w = wpd();
     let w = w.to_str().unwrap();
-    let o = base.digitise(&[FOLDER, w, w, "--page", "2", "--type", "gvalue", "--x", "dose", "--x-unit", "Gy", "--y-unit", "u", "--figure", "Fig. 1"]);
+    let o = base.digitise(&[
+        FOLDER, w, w, "--page", "2", "--type", "gvalue", "--x", "dose", "--x-unit", "Gy", "--y-unit", "u", "--figure",
+        "Fig. 1",
+    ]);
     assert_eq!(o.status.code(), Some(1));
     assert!(text(&o.stderr).contains("one file per call"), "{}", text(&o.stderr));
     assert!(base.nothing_written());
@@ -295,13 +408,20 @@ fn snap_x_moves_near_points_and_notes_it() {
     let doses: Vec<&str> = records.lines().filter(|l| l.trim_start().starts_with("dose:")).collect();
     assert_eq!(
         doses,
-        ["    dose: {value: 0.0, unit: \"kGy\"}", "    dose: {value: 500.0, unit: \"kGy\"}", "    dose: {value: 2000.0, unit: \"kGy\"}", "    dose: {value: 0.0, unit: \"kGy\"}", "    dose: {value: 500.0, unit: \"kGy\"}"]
+        [
+            "    dose: {value: 0.0, unit: \"kGy\"}",
+            "    dose: {value: 500.0, unit: \"kGy\"}",
+            "    dose: {value: 2000.0, unit: \"kGy\"}",
+            "    dose: {value: 0.0, unit: \"kGy\"}",
+            "    dose: {value: 500.0, unit: \"kGy\"}"
+        ]
     ); // 499.3 is within 1 % of 2002.6
     assert!(records.contains("note: \"PA water; dose read as -2.6 kGy, snapped to 0\""));
     assert!(records.contains("note: \"PA water\"\n"));
     assert_eq!(base.check(), (0, vec![]));
     let o = run(&base, &amount(&src, &["--snap-x", "0", "--snap-x", "500"]));
-    assert!(text(&o.stdout).starts_with("added 0 record(s), skipped 5"), "{}", text(&o.stdout)); // repeat: nothing added
+    assert!(text(&o.stdout).starts_with("added 0 record(s), skipped 5"), "{}", text(&o.stdout));
+    // repeat: nothing added
 }
 
 // test_snap_x_leaves_far_points_and_check_rejects_a_far_x
@@ -351,5 +471,9 @@ fn schema_1_records_are_refused_with_the_migrate_hint() {
     base.write(&format!("papers/{FOLDER}/records.yaml"), "schema_version: 1\nrecords: []\n");
     let o = run(&base, &gvalue(&wpd(), &[]));
     assert_eq!(o.status.code(), Some(1));
-    assert!(text(&o.stderr).contains("records.yaml is schema 1: run `merlit build migrate` first"), "{}", text(&o.stderr));
+    assert!(
+        text(&o.stderr).contains("records.yaml is schema 1: run `merlit build migrate` first"),
+        "{}",
+        text(&o.stderr)
+    );
 }

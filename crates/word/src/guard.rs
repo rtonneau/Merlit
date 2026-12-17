@@ -107,11 +107,28 @@ mod tests {
     fn another_host_origin_or_site_is_refused_on_every_path() {
         for path in ["/word.html", "/assets/word.js", "/api/search", "/api/format", "/"] {
             assert!(!asks(path, &[ORIGIN]), "no host");
-            for host in ["evil.example:7879", "evil.example", "localhost", "localhost:7878", "127.0.0.1:7879", "[::1]:7879", "localhost.:7879", ""] {
+            for host in [
+                "evil.example:7879",
+                "evil.example",
+                "localhost",
+                "localhost:7878",
+                "127.0.0.1:7879",
+                "[::1]:7879",
+                "localhost.:7879",
+                "",
+            ] {
                 assert!(!asks(path, &[("host", host), ORIGIN]), "{path} {host}");
             }
             assert!(!asks(path, &[HOST, ("host", "evil.example"), ORIGIN]), "two hosts");
-            for origin in ["https://evil.example", "null", "http://localhost:7879", "https://localhost:7878", "https://localhost", "https://localhost:7879.evil.example", ""] {
+            for origin in [
+                "https://evil.example",
+                "null",
+                "http://localhost:7879",
+                "https://localhost:7878",
+                "https://localhost",
+                "https://localhost:7879.evil.example",
+                "",
+            ] {
                 assert!(!asks(path, &[HOST, ("origin", origin)]), "{path} {origin}");
                 assert!(!asks(path, &[HOST, ORIGIN, ("origin", origin)]), "{path} two origins");
             }

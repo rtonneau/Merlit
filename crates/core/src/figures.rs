@@ -96,8 +96,23 @@ pub const METHODS: [&str; 2] = ["auto", "manual"];
 
 const TOP_KEYS: [&str; 4] = ["schema_version", "screened", "retired", "figures"];
 const FIGURE_KEYS: [&str; 8] = ["id", "source", "page", "name", "kind", "panels", "hint", "digitised"];
-const BLOCK_KEYS: [&str; 15] =
-    ["panel", "export", "overlay", "figure_json", "image", "method", "by", "tool", "date", "x", "y", "conditions", "note", "records", "verified"];
+const BLOCK_KEYS: [&str; 15] = [
+    "panel",
+    "export",
+    "overlay",
+    "figure_json",
+    "image",
+    "method",
+    "by",
+    "tool",
+    "date",
+    "x",
+    "y",
+    "conditions",
+    "note",
+    "records",
+    "verified",
+];
 
 // ---- the model ----
 
@@ -333,7 +348,11 @@ impl<'a> Parser<'a> {
                     }
                 }
             } else {
-                let parsed = if value.starts_with('[') { flow_list(value).map(Node::List) } else { records::scalar(value).map(Node::Value) };
+                let parsed = if value.starts_with('[') {
+                    flow_list(value).map(Node::List)
+                } else {
+                    records::scalar(value).map(Node::Value)
+                };
                 match parsed {
                     Ok(n) => n,
                     Err(e) => {
@@ -370,7 +389,9 @@ pub fn parse(text: &str) -> (Doc, Vec<String>) {
     let mut parser = Parser::new(text, &mut errors);
     let top = parser.map(0);
     errors.extend(parser.errors);
-    errors.sort_by_key(|e| e.strip_prefix("line ").and_then(|r| r.split(':').next()).and_then(|n| n.parse::<usize>().ok()).unwrap_or(0));
+    errors.sort_by_key(|e| {
+        e.strip_prefix("line ").and_then(|r| r.split(':').next()).and_then(|n| n.parse::<usize>().ok()).unwrap_or(0)
+    });
     (Doc { top }, errors)
 }
 
@@ -494,7 +515,11 @@ fn text_list(m: &Map, key: &str, required: bool, errors: &mut Vec<String>) -> Ve
 /// A record ID of the paper (`<Key>#<type>-<N>`), as records.yaml writes it.
 fn record_id(id: &str, line: usize, key: Option<&str>, errors: &mut Vec<String>) {
     match records::split_id(id) {
-        None => bad(errors, line, format!("bad record id '{id}' (want <Key>#<type>-<N>, N a positive integer without leading zeros)")),
+        None => bad(
+            errors,
+            line,
+            format!("bad record id '{id}' (want <Key>#<type>-<N>, N a positive integer without leading zeros)"),
+        ),
         Some((id_key, id_type, _)) => {
             if let Some(k) = key.filter(|k| *k != id_key) {
                 bad(errors, line, format!("record id '{id}' does not start with the card key '{k}'"));
@@ -526,7 +551,9 @@ fn axis(m: &Map, key: &str, errors: &mut Vec<String>) -> Axis {
         return none;
     }
     match (v.entry("quantity"), v.entry("unit")) {
-        (Some(Scalar::Text(q)), Some(Scalar::Text(u))) if !strip(q).is_empty() => Axis { quantity: q.clone(), unit: u.clone() },
+        (Some(Scalar::Text(q)), Some(Scalar::Text(u))) if !strip(q).is_empty() => {
+            Axis { quantity: q.clone(), unit: u.clone() }
+        }
         _ => {
             bad(errors, line, format!("{key} needs a non-empty text quantity and a text unit (\"\" for a ratio)"));
             none
@@ -568,13 +595,15 @@ fn verified(m: &Map, errors: &mut Vec<String>) -> Option<String> {
     let n = m.get("verified")?;
     let line = m.line_of("verified");
     match n {
-        Node::Value(v @ Value::Map(entries)) if entries.len() == 1 && v.entry("date").is_some() => match v.entry("date") {
-            Some(Scalar::Text(d)) if records::real_date(d) => Some(d.clone()),
-            _ => {
-                bad(errors, line, "verified date must be a real date written YYYY-MM-DD");
-                None
+        Node::Value(v @ Value::Map(entries)) if entries.len() == 1 && v.entry("date").is_some() => {
+            match v.entry("date") {
+                Some(Scalar::Text(d)) if records::real_date(d) => Some(d.clone()),
+                _ => {
+                    bad(errors, line, "verified date must be a real date written YYYY-MM-DD");
+                    None
+                }
             }
-        },
+        }
         _ => {
             bad(errors, line, "verified must be {date: YYYY-MM-DD}");
             None
@@ -582,7 +611,13 @@ fn verified(m: &Map, errors: &mut Vec<String>) -> Option<String> {
     }
 }
 
-fn block(m: &Map, panels: &[String], key: Option<&str>, listed: &mut HashMap<String, usize>, errors: &mut Vec<String>) -> Digitisation {
+fn block(
+    m: &Map,
+    panels: &[String],
+    key: Option<&str>,
+    listed: &mut HashMap<String, usize>,
+    errors: &mut Vec<String>,
+) -> Digitisation {
     unknown_keys(m, &BLOCK_KEYS, errors);
     let panel = text_field(m, "panel", false, errors);
     if let Some(p) = panel.as_ref().filter(|p| !panels.contains(p)) {
@@ -610,7 +645,23 @@ fn block(m: &Map, panels: &[String], key: Option<&str>, listed: &mut HashMap<Str
         records.push(id);
     }
     let verified = verified(m, errors);
-    Digitisation { panel, export, overlay, figure_json, image, method, by, tool, date, x, y, conditions, note, records, verified }
+    Digitisation {
+        panel,
+        export,
+        overlay,
+        figure_json,
+        image,
+        method,
+        by,
+        tool,
+        date,
+        x,
+        y,
+        conditions,
+        note,
+        records,
+        verified,
+    }
 }
 
 fn image_id_re() -> &'static Regex {
@@ -618,12 +669,22 @@ fn image_id_re() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"^(si-)?img-\d+\.[a-z]+\z").expect("a valid regex"))
 }
 
-fn figure(m: &Map, key: Option<&str>, ids: &mut HashMap<String, usize>, listed: &mut HashMap<String, usize>, errors: &mut Vec<String>) -> Figure {
+fn figure(
+    m: &Map,
+    key: Option<&str>,
+    ids: &mut HashMap<String, usize>,
+    listed: &mut HashMap<String, usize>,
+    errors: &mut Vec<String>,
+) -> Figure {
     unknown_keys(m, &FIGURE_KEYS, errors);
     let id = text_field(m, "id", true, errors).unwrap_or_default();
     if !id.is_empty() {
         if !image_id_re().is_match(&id) {
-            bad(errors, m.line_of("id"), format!("bad id '{id}' (want the OCR image id: img-N.jpeg, si-img-N.jpeg for the supplement)"));
+            bad(
+                errors,
+                m.line_of("id"),
+                format!("bad id '{id}' (want the OCR image id: img-N.jpeg, si-img-N.jpeg for the supplement)"),
+            );
         }
         match ids.get(&id) {
             Some(first) => bad(errors, m.line_of("id"), format!("duplicate id '{id}' (first on line {first})")),
@@ -638,10 +699,12 @@ fn figure(m: &Map, key: Option<&str>, ids: &mut HashMap<String, usize>, listed: 
             bad(errors, m.line, "missing 'page' (the PDF page index of the figure)");
             0
         }
-        Some(Node::Value(Value::Scalar(Scalar::Int(d)))) if !d.starts_with('-') && d != "0" => d.parse().unwrap_or_else(|_| {
-            bad(errors, m.line_of("page"), "page is too large");
-            0
-        }),
+        Some(Node::Value(Value::Scalar(Scalar::Int(d)))) if !d.starts_with('-') && d != "0" => {
+            d.parse().unwrap_or_else(|_| {
+                bad(errors, m.line_of("page"), "page is too large");
+                0
+            })
+        }
         Some(_) => {
             bad(errors, m.line_of("page"), "page must be a PDF page index, an integer >= 1");
             0
@@ -678,7 +741,11 @@ pub fn validate(doc: &Doc, key: Option<&str>) -> Result<FigureList, Vec<String>>
         None => errors.push(format!("line 1: missing 'schema_version' (want schema_version: {SCHEMA_VERSION})")),
         Some(Node::Value(Value::Scalar(Scalar::Int(d)))) => {
             if d.parse() != Ok(SCHEMA_VERSION) {
-                bad(&mut errors, top.line_of("schema_version"), format!("unsupported schema_version {d} (this tool reads only {SCHEMA_VERSION})"));
+                bad(
+                    &mut errors,
+                    top.line_of("schema_version"),
+                    format!("unsupported schema_version {d} (this tool reads only {SCHEMA_VERSION})"),
+                );
             }
         }
         Some(_) => bad(&mut errors, top.line_of("schema_version"), "schema_version must be an integer"),
@@ -697,7 +764,9 @@ pub fn validate(doc: &Doc, key: Option<&str>) -> Result<FigureList, Vec<String>>
     match top.get("figures") {
         None => errors.push("line 1: missing 'figures:' list (write 'figures: []' for none)".into()),
         Some(Node::List(items)) if items.is_empty() => {}
-        Some(Node::Seq(items)) => figures = items.iter().map(|m| figure(m, key, &mut ids, &mut listed, &mut errors)).collect(),
+        Some(Node::Seq(items)) => {
+            figures = items.iter().map(|m| figure(m, key, &mut ids, &mut listed, &mut errors)).collect()
+        }
         Some(_) => bad(&mut errors, top.line_of("figures"), "figures must be a list of '- ' items (or [])"),
     }
     for id in &retired {
@@ -705,7 +774,9 @@ pub fn validate(doc: &Doc, key: Option<&str>) -> Result<FigureList, Vec<String>>
             bad(&mut errors, *line, format!("record '{id}' is both listed by a block and retired"));
         }
     }
-    errors.sort_by_key(|e| e.strip_prefix("line ").and_then(|r| r.split(':').next()).and_then(|n| n.parse::<usize>().ok()).unwrap_or(0));
+    errors.sort_by_key(|e| {
+        e.strip_prefix("line ").and_then(|r| r.split(':').next()).and_then(|n| n.parse::<usize>().ok()).unwrap_or(0)
+    });
     if errors.is_empty() {
         Ok(FigureList { screened, retired, figures })
     } else {
@@ -820,7 +891,10 @@ pub fn dump(list_: &FigureList) -> String {
             let mut conds = Vec::new();
             for name in CONDITIONS {
                 if let Some((_, c)) = b.conditions.iter().find(|(k, _)| k == name) {
-                    let v = Value::Map(vec![("value".into(), c.value.clone()), ("unit".into(), Scalar::Text(c.unit.clone()))]);
+                    let v = Value::Map(vec![
+                        ("value".into(), c.value.clone()),
+                        ("unit".into(), Scalar::Text(c.unit.clone())),
+                    ]);
                     conds.push((name.to_string(), records::value_text(&v)));
                 }
             }
@@ -846,7 +920,8 @@ pub fn dump(list_: &FigureList) -> String {
 /// when it has none); returns the block it replaced. The records of the replaced block that `block`
 /// does not list are retired, so their numbers are never reused. Err for an `id` not in the list.
 pub fn set_digitisation(list: &mut FigureList, id: &str, block: Digitisation) -> Result<Option<Digitisation>, String> {
-    let figure = list.figures.iter_mut().find(|f| f.id == id).ok_or_else(|| format!("no figure {id:?} in {FIGURES_NAME}"))?;
+    let figure =
+        list.figures.iter_mut().find(|f| f.id == id).ok_or_else(|| format!("no figure {id:?} in {FIGURES_NAME}"))?;
     let old = match figure.digitised.iter().position(|b| b.panel == block.panel) {
         Some(i) => Some(std::mem::replace(&mut figure.digitised[i], block.clone())),
         None => {
@@ -867,17 +942,35 @@ pub fn set_digitisation(list: &mut FigureList, id: &str, block: Digitisation) ->
 /// `verified: {date, page}` (the figure's page) on each record the block lists in `doc`, replacing
 /// a mark a record had. Returns the IDs marked. Nothing changes on an Err: no such figure or block,
 /// a block already verified, or a listed record that `doc` lacks.
-pub fn mark_verified(list: &mut FigureList, doc: &mut PlainDoc, id: &str, panel: Option<&str>, date: &str) -> Result<Vec<String>, String> {
-    let figure = list.figures.iter_mut().find(|f| f.id == id).ok_or_else(|| format!("no figure {id:?} in {FIGURES_NAME}"))?;
+pub fn mark_verified(
+    list: &mut FigureList,
+    doc: &mut PlainDoc,
+    id: &str,
+    panel: Option<&str>,
+    date: &str,
+) -> Result<Vec<String>, String> {
+    let figure =
+        list.figures.iter_mut().find(|f| f.id == id).ok_or_else(|| format!("no figure {id:?} in {FIGURES_NAME}"))?;
     let page = figure.page;
     let shown = panel.map_or_else(|| id.to_string(), |p| format!("{id} panel {p:?}"));
-    let block = figure.digitised.iter_mut().find(|b| b.panel.as_deref() == panel).ok_or_else(|| format!("{shown} has no Digitisation to verify"))?;
+    let block = figure
+        .digitised
+        .iter_mut()
+        .find(|b| b.panel.as_deref() == panel)
+        .ok_or_else(|| format!("{shown} has no Digitisation to verify"))?;
     if let Some(on) = &block.verified {
         return Err(format!("the Digitisation of {shown} is verified already ({on})"));
     }
-    let position = |rid: &String| doc.records.iter().position(|r| plain_get(r, "id").and_then(Value::as_text) == Some(rid.as_str()));
-    let at: Vec<usize> = block.records.iter().map(|rid| position(rid).ok_or_else(|| format!("record {rid} of {shown} is not in {}", records::RECORDS_NAME))).collect::<Result<_, _>>()?;
-    let mark = Value::Map(vec![("date".into(), Scalar::Text(date.into())), ("page".into(), Scalar::Int(page.to_string()))]);
+    let position = |rid: &String| {
+        doc.records.iter().position(|r| plain_get(r, "id").and_then(Value::as_text) == Some(rid.as_str()))
+    };
+    let at: Vec<usize> = block
+        .records
+        .iter()
+        .map(|rid| position(rid).ok_or_else(|| format!("record {rid} of {shown} is not in {}", records::RECORDS_NAME)))
+        .collect::<Result<_, _>>()?;
+    let mark =
+        Value::Map(vec![("date".into(), Scalar::Text(date.into())), ("page".into(), Scalar::Int(page.to_string()))]);
     for i in at {
         let rec = &mut doc.records[i];
         match rec.iter_mut().find(|(k, _)| k == "verified") {
@@ -899,7 +992,12 @@ pub fn undigitised(list: &FigureList) -> Vec<(&Figure, Option<&str>)> {
                 out.push((f, None));
             }
         } else {
-            out.extend(f.panels.iter().filter(|p| !f.digitised.iter().any(|b| b.panel.as_deref() == Some(p.as_str()))).map(|p| (f, Some(p.as_str()))));
+            out.extend(
+                f.panels
+                    .iter()
+                    .filter(|p| !f.digitised.iter().any(|b| b.panel.as_deref() == Some(p.as_str())))
+                    .map(|p| (f, Some(p.as_str()))),
+            );
         }
     }
     out
@@ -949,7 +1047,10 @@ pub fn file_errors(
         }
         let (markers, text) = if f.source == "si" { (Some(si_pages), "SI text") } else { (pages, ".lite.md") };
         if markers.is_some_and(|p| !p.contains(&f.page)) {
-            out.push(format!("figure {}: page {} has no '<!-- page {} -->' marker in the {text}", f.id, f.page, f.page));
+            out.push(format!(
+                "figure {}: page {} has no '<!-- page {} -->' marker in the {text}",
+                f.id, f.page, f.page
+            ));
         }
         for b in &f.digitised {
             for file in [&b.export, &b.overlay, &b.figure_json, &b.image] {
@@ -959,13 +1060,22 @@ pub fn file_errors(
             }
             let Some(records) = records else { continue };
             for id in &b.records {
-                let file = records.find(id).map(|r| r.get("figure").and_then(|v| v.entry("file")).map(records::scalar_str));
+                let file =
+                    records.find(id).map(|r| r.get("figure").and_then(|v| v.entry("file")).map(records::scalar_str));
                 match file {
-                    None => out.push(format!("figure {}: record {id} of {} is not in {}", f.id, b.export, records::RECORDS_NAME)),
+                    None => out.push(format!(
+                        "figure {}: record {id} of {} is not in {}",
+                        f.id,
+                        b.export,
+                        records::RECORDS_NAME
+                    )),
                     Some(Some(file)) if file == b.export => {}
                     Some(file) => {
                         let found = file.map_or_else(|| "no figure".to_string(), |x| format!("figure file {x}"));
-                        out.push(format!("figure {}: record {id} has {found}, not the export {} of its block", f.id, b.export));
+                        out.push(format!(
+                            "figure {}: record {id} has {found}, not the export {} of its block",
+                            f.id, b.export
+                        ));
                     }
                 }
             }
@@ -1008,7 +1118,9 @@ pub fn ocr_images(ocr: &serde_json::Value, si: bool) -> Vec<ImageInfo> {
     for (position, page) in pages.iter().enumerate() {
         let index = page["index"].as_i64().unwrap_or(position as i64);
         let blocks = page["blocks"].as_array().map_or(&[][..], Vec::as_slice);
-        let span = |b: &serde_json::Value| (b["top_left_y"].as_f64().unwrap_or(0.0), b["bottom_right_y"].as_f64().unwrap_or(0.0));
+        let span = |b: &serde_json::Value| {
+            (b["top_left_y"].as_f64().unwrap_or(0.0), b["bottom_right_y"].as_f64().unwrap_or(0.0))
+        };
         for image in page["images"].as_array().map_or(&[][..], Vec::as_slice) {
             let Some(id) = image["id"].as_str().filter(|i| !i.is_empty()) else { continue };
             // the box of the image: its own, else that of its `image` block
@@ -1198,7 +1310,10 @@ figures:
             ("schema_version: 1\nfigures: []\nretired: [\"x\"]\n", "bad record id 'x'"),
             ("schema_version: 1\nfigures: []\nretired: [\"A_1#gvalue-1\", \"A_1#gvalue-1\"]\n", "retired twice"),
             ("schema_version: 1\nfigures: []\nretired: [3]\n", "retired must hold non-empty texts"),
-            ("schema_version: 1\nfigures: []\nretired: [\"Other_1#gvalue-1\"]\n", "does not start with the card key 'A_1'"),
+            (
+                "schema_version: 1\nfigures: []\nretired: [\"Other_1#gvalue-1\"]\n",
+                "does not start with the card key 'A_1'",
+            ),
             ("schema_version: 1\nfigures: []\nretired: [\"A_1#bogus-1\"]\n", "unknown type 'bogus'"),
         ] {
             let e = first(load(text, Some("A_1")));
@@ -1210,7 +1325,11 @@ figures:
     #[test]
     fn a_figure_is_checked() {
         for (old, new, needle) in [
-            ("    kind: line\n    panels: [\"a\", \"b\"]", "    kind: pie\n    panels: [\"a\", \"b\"]", "bad kind (want line, scatter, bar, other)"),
+            (
+                "    kind: line\n    panels: [\"a\", \"b\"]",
+                "    kind: pie\n    panels: [\"a\", \"b\"]",
+                "bad kind (want line, scatter, bar, other)",
+            ),
             ("    hint: gvalue\n", "    hint: gvalues\n", "bad hint (want gvalue, rate, beam, amount, none)"),
             ("    source: si\n", "    source: both\n", "bad source (want main, si)"),
             ("    page: 5\n", "    page: 0\n", "page must be a PDF page index"),
@@ -1236,25 +1355,49 @@ figures:
         for (old, new, needle) in [
             ("panel: \"a\"\n", "panel: \"c\"\n", "panel 'c' is not in the figure's panels"),
             ("method: auto", "method: robot", "bad method (want auto, manual)"),
-            ("export: \"fig-3a.json\"", "export: \"fig-3a.txt\"", "export must be a file name of digitised/ (no directory part, ending in .json or .csv)"),
+            (
+                "export: \"fig-3a.json\"",
+                "export: \"fig-3a.txt\"",
+                "export must be a file name of digitised/ (no directory part, ending in .json or .csv)",
+            ),
             ("export: \"fig-3a.json\"", "export: \"sub/fig-3a.json\"", "export must be a file name"),
             ("overlay: \"fig-3a.overlay.png\"", "overlay: \"..\\\\x.png\"", "overlay must be a file name"),
             ("        image: \"fig-3a.png\"\n", "", "missing 'image'"),
             ("        by: \"claude\"\n", "", "missing 'by'"),
-            ("        tool: \"digiplot 1.0.0\"\n        date: 2026-12-10\n", "        tool: \"digiplot 1.0.0\"\n        date: 2026-02-30\n", "date must be a real date"),
+            (
+                "        tool: \"digiplot 1.0.0\"\n        date: 2026-12-10\n",
+                "        tool: \"digiplot 1.0.0\"\n        date: 2026-02-30\n",
+                "date must be a real date",
+            ),
             ("        date: 2026-12-10\n        x:", "        x:", "missing 'date'"),
-            ("x: {quantity: \"dose\", unit: \"Gy\"}", "x: {quantity: \"dose\"}", "x needs a non-empty text quantity and a text unit"),
-            ("x: {quantity: \"dose\", unit: \"Gy\"}", "x: {quantity: \"dose\", unit: \"Gy\", extra: 1}", "x: unknown key 'extra'"),
+            (
+                "x: {quantity: \"dose\", unit: \"Gy\"}",
+                "x: {quantity: \"dose\"}",
+                "x needs a non-empty text quantity and a text unit",
+            ),
+            (
+                "x: {quantity: \"dose\", unit: \"Gy\"}",
+                "x: {quantity: \"dose\", unit: \"Gy\", extra: 1}",
+                "x: unknown key 'extra'",
+            ),
             ("y: {quantity: \"g\", unit: \"molecules/100 eV\"}", "y: 5", "y must be {quantity"),
             ("o2: {value: 21, unit: \"%\"}", "o2: {value: high, unit: \"%\"}", "o2: value must be a number"),
             ("o2: {value: 21, unit: \"%\"}", "oxygen: {value: 21, unit: \"%\"}", "unknown key 'oxygen'"),
             ("        records: [\"Test_2099#gvalue-1\", \"Test_2099#gvalue-2\"]\n", "", "missing 'records'"),
             ("\"Test_2099#gvalue-2\"]", "\"Test_2099#gvalue-1\"]", "record 'Test_2099#gvalue-1' is listed twice"),
             ("\"Test_2099#gvalue-2\"]", "\"Test_2099#gvalue-4\"]", "both listed by a block and retired"),
-            ("verified: {date: 2026-12-11}", "verified: {date: 2026-12-11, page: 1}", "verified must be {date: YYYY-MM-DD}"),
+            (
+                "verified: {date: 2026-12-11}",
+                "verified: {date: 2026-12-11, page: 1}",
+                "verified must be {date: YYYY-MM-DD}",
+            ),
             ("verified: {date: 2026-12-11}", "verified: {date: soon}", "verified date must be a real date"),
             ("note: \"read-off about 2 %\"", "note: \"\"", "note must be non-empty text"),
-            ("        note: \"read-off about 2 %\"\n", "        note: \"a\"\n        note: \"b\"\n", "'note' given twice"),
+            (
+                "        note: \"read-off about 2 %\"\n",
+                "        note: \"a\"\n        note: \"b\"\n",
+                "'note' given twice",
+            ),
         ] {
             let e = first(load(&with(old, new), None));
             assert!(e.contains(needle), "{needle}: {e}");
@@ -1299,7 +1442,9 @@ figures:
         assert_eq!((list.figures[0].digitised.len(), list.retired.len()), (3, 3));
         // the result is a valid list
         assert!(load(&dump(&list), Some("Test_2099")).is_ok());
-        assert!(set_digitisation(&mut list, "img-9.jpeg", block_with(&[])).unwrap_err().contains("no figure \"img-9.jpeg\""));
+        assert!(set_digitisation(&mut list, "img-9.jpeg", block_with(&[]))
+            .unwrap_err()
+            .contains("no figure \"img-9.jpeg\""));
     }
 
     #[test]
@@ -1308,23 +1453,39 @@ figures:
         // panel b has no records and is not verified; panel a is verified already
         let mut doc = records::parse(RECORDS).0.plain();
         let before = (list.clone(), doc.clone());
-        assert!(mark_verified(&mut list, &mut doc, "img-3.jpeg", Some("a"), "2026-12-12").unwrap_err().contains("verified already (2026-12-11)"));
-        assert!(mark_verified(&mut list, &mut doc, "img-3.jpeg", Some("c"), "2026-12-12").unwrap_err().contains("no Digitisation to verify"));
-        assert!(mark_verified(&mut list, &mut doc, "img-9.jpeg", None, "2026-12-12").unwrap_err().contains("no figure"));
+        assert!(mark_verified(&mut list, &mut doc, "img-3.jpeg", Some("a"), "2026-12-12")
+            .unwrap_err()
+            .contains("verified already (2026-12-11)"));
+        assert!(mark_verified(&mut list, &mut doc, "img-3.jpeg", Some("c"), "2026-12-12")
+            .unwrap_err()
+            .contains("no Digitisation to verify"));
+        assert!(mark_verified(&mut list, &mut doc, "img-9.jpeg", None, "2026-12-12")
+            .unwrap_err()
+            .contains("no figure"));
         assert_eq!((list.clone(), doc.clone()), before, "an error changes nothing");
 
         list.figures[0].digitised[0].verified = None;
         // a record the doc lacks: refused, nothing marked
         let mut short = PlainDoc { records: doc.records[..1].to_vec(), ..doc.clone() };
-        assert!(mark_verified(&mut list, &mut short, "img-3.jpeg", Some("a"), "2026-12-12").unwrap_err().contains("Test_2099#gvalue-2 of img-3.jpeg panel \"a\" is not in records.yaml"));
-        assert!(short.records[0].iter().all(|(k, _)| k != "verified") && list.figures[0].digitised[0].verified.is_none());
+        assert!(mark_verified(&mut list, &mut short, "img-3.jpeg", Some("a"), "2026-12-12")
+            .unwrap_err()
+            .contains("Test_2099#gvalue-2 of img-3.jpeg panel \"a\" is not in records.yaml"));
+        assert!(
+            short.records[0].iter().all(|(k, _)| k != "verified") && list.figures[0].digitised[0].verified.is_none()
+        );
 
         let ids = mark_verified(&mut list, &mut doc, "img-3.jpeg", Some("a"), "2026-12-12").unwrap();
         assert_eq!(ids, ["Test_2099#gvalue-1", "Test_2099#gvalue-2"]);
         assert_eq!(list.figures[0].digitised[0].verified.as_deref(), Some("2026-12-12"));
         assert_eq!(list.figures[0].digitised[1].verified, None);
         for r in &doc.records {
-            assert_eq!(plain_get(r, "verified"), Some(&Value::Map(vec![("date".into(), Scalar::Text("2026-12-12".into())), ("page".into(), Scalar::Int("5".into()))])));
+            assert_eq!(
+                plain_get(r, "verified"),
+                Some(&Value::Map(vec![
+                    ("date".into(), Scalar::Text("2026-12-12".into())),
+                    ("page".into(), Scalar::Int("5".into()))
+                ]))
+            );
         }
         // both files stay valid, and a re-mark is refused
         assert!(load(&dump(&list), Some("Test_2099")).is_ok());
@@ -1342,9 +1503,17 @@ figures:
         let mut plain = old.clone();
         plain.verified = None;
         assert!(retire_blockers(&plain, &doc, &cited).is_empty());
-        cited.insert("Test_2099#gvalue-2".to_string(), vec!["synthesis/a.md".to_string(), "synthesis/b.md".to_string()]);
-        assert_eq!(retire_blockers(&plain, &doc, &cited), ["record Test_2099#gvalue-2 is cited by synthesis/a.md, synthesis/b.md"]);
-        let verified = RECORDS.replacen("    g: {value: 2.7, unit: u}\n", "    g: {value: 2.7, unit: u}\n    verified: {date: 2026-12-11, page: 5}\n", 1);
+        cited
+            .insert("Test_2099#gvalue-2".to_string(), vec!["synthesis/a.md".to_string(), "synthesis/b.md".to_string()]);
+        assert_eq!(
+            retire_blockers(&plain, &doc, &cited),
+            ["record Test_2099#gvalue-2 is cited by synthesis/a.md, synthesis/b.md"]
+        );
+        let verified = RECORDS.replacen(
+            "    g: {value: 2.7, unit: u}\n",
+            "    g: {value: 2.7, unit: u}\n    verified: {date: 2026-12-11, page: 5}\n",
+            1,
+        );
         let doc = records::parse(&verified).0.plain();
         assert_eq!(retire_blockers(&plain, &doc, &BTreeMap::new()), ["record Test_2099#gvalue-1 is verified"]);
     }
@@ -1375,11 +1544,22 @@ figures:
 
     fn all_files() -> Vec<&'static str> {
         let mut f = FILES.to_vec();
-        f.extend(["digitised/fig-3b.csv", "digitised/fig-3b.overlay.png", "digitised/fig-3b.figure.json", "digitised/fig-3b.png"]);
+        f.extend([
+            "digitised/fig-3b.csv",
+            "digitised/fig-3b.overlay.png",
+            "digitised/fig-3b.figure.json",
+            "digitised/fig-3b.png",
+        ]);
         f
     }
 
-    fn file_check(src: &MemSource, list: &FigureList, doc: Option<&records::Doc>, pages: &[i64], si: &[i64]) -> Vec<String> {
+    fn file_check(
+        src: &MemSource,
+        list: &FigureList,
+        doc: Option<&records::Doc>,
+        pages: &[i64],
+        si: &[i64],
+    ) -> Vec<String> {
         let pages: BTreeSet<i64> = pages.iter().copied().collect();
         let si: BTreeSet<i64> = si.iter().copied().collect();
         file_errors(src, "p", list, doc, Some(&pages), &si)
@@ -1440,8 +1620,10 @@ figures:
         )
         .unwrap();
         let found = ocr_images(&ocr, false);
-        assert_eq!(found.iter().map(|i| (i.id.as_str(), i.page, i.caption.as_deref())).collect::<Vec<_>>(),
-            [("img-0.jpeg", 2, Some("Figure 1. A")), ("img-1.jpeg", 2, Some("Figure 2. B")), ("img-2.jpeg", 3, None)]);
+        assert_eq!(
+            found.iter().map(|i| (i.id.as_str(), i.page, i.caption.as_deref())).collect::<Vec<_>>(),
+            [("img-0.jpeg", 2, Some("Figure 1. A")), ("img-1.jpeg", 2, Some("Figure 2. B")), ("img-2.jpeg", 3, None)]
+        );
         assert_eq!(ocr_images(&ocr, true)[0].id, "si-img-0.jpeg");
     }
 
@@ -1449,16 +1631,27 @@ figures:
     fn lite_images_prefer_a_figure_paragraph_before_or_after() {
         let text = "<!-- page 1 -->\n\nbody\n\n![a](assets/img-0.jpeg)\n\nFig. 1. After.\n\n<!-- page 3 -->\n\nFigure 2. Before.\n\n![b](assets/img-1.jpeg)\n\nplain\n\n![c](assets/img-2.jpeg)\n";
         let found = lite_images(text, false);
-        assert_eq!(found.iter().map(|i| (i.id.as_str(), i.page, i.caption.as_deref())).collect::<Vec<_>>(),
-            [("img-0.jpeg", 1, Some("Fig. 1. After.")), ("img-1.jpeg", 3, Some("Figure 2. Before.")), ("img-2.jpeg", 3, None)]);
+        assert_eq!(
+            found.iter().map(|i| (i.id.as_str(), i.page, i.caption.as_deref())).collect::<Vec<_>>(),
+            [
+                ("img-0.jpeg", 1, Some("Fig. 1. After.")),
+                ("img-1.jpeg", 3, Some("Figure 2. Before.")),
+                ("img-2.jpeg", 3, None)
+            ]
+        );
     }
 
     #[test]
     fn undigitised_lists_the_figures_and_panels_with_no_block() {
         // FULL: img-3 has panels a (digitised) and b (not); si-img-0 has no panels and no block
         let list = load(FULL, Some("Test_2099")).unwrap();
-        let ids = |l: &FigureList| undigitised(l).into_iter().map(|(f, p)| (f.id.clone(), p.map(str::to_string))).collect::<Vec<_>>();
-        assert_eq!(ids(&list), [("img-3.jpeg".to_string(), Some("b".to_string())), ("si-img-0.jpeg".to_string(), None)]);
+        let ids = |l: &FigureList| {
+            undigitised(l).into_iter().map(|(f, p)| (f.id.clone(), p.map(str::to_string))).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ids(&list),
+            [("img-3.jpeg".to_string(), Some("b".to_string())), ("si-img-0.jpeg".to_string(), None)]
+        );
         let mut all = list.clone();
         let block = all.figures[0].digitised[0].clone();
         all.figures[0].digitised.push(Digitisation { panel: Some("b".into()), ..block.clone() });

@@ -123,7 +123,10 @@ fn extract_forms() {
         ]
     );
     let (a, b, c, d, e) = (&items[0], &items[1], &items[2], &items[3], &items[4]);
-    assert_eq!((&a["key"], &a["record"], &a["suffix"], &a["line"]), (&json!(KEY), &json!("finding-1"), &Value::Null, &json!(3)));
+    assert_eq!(
+        (&a["key"], &a["record"], &a["suffix"], &a["line"]),
+        (&json!(KEY), &json!("finding-1"), &Value::Null, &json!(3))
+    );
     assert_eq!((&b["record"], &b["suffix"]), (&json!("finding-2"), &json!("unverified")));
     assert_eq!((&c["record"], &c["suffix"]), (&Value::Null, &json!("PDF p. 2, §Results")));
     assert_eq!(d["suffix"], "card");

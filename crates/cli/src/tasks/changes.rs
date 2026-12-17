@@ -115,14 +115,20 @@ fn is_cache(name: &str) -> bool {
 /// Visit every file and folder under `dir` (`rel`: its path below the top folder; the last argument
 /// says it is a folder), skipping bytecode caches and the folder `not_into` (absolute), which a copy
 /// of `dir` may be made in.
-fn walk(dir: &Path, rel: &str, not_into: Option<&Path>, visit: &mut dyn FnMut(&str, &Path, bool) -> io::Result<()>) -> io::Result<()> {
+fn walk(
+    dir: &Path,
+    rel: &str,
+    not_into: Option<&Path>,
+    visit: &mut dyn FnMut(&str, &Path, bool) -> io::Result<()>,
+) -> io::Result<()> {
     let mut entries: Vec<_> = fs::read_dir(dir)?.collect::<io::Result<_>>()?;
     entries.sort_by_key(|e| e.file_name());
     for entry in entries {
         let name = entry.file_name().to_string_lossy().into_owned();
         let rel = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
         if entry.path().is_dir() {
-            let inside = not_into.is_some_and(|skip| std::path::absolute(entry.path()).is_ok_and(|p| skip.starts_with(p)));
+            let inside =
+                not_into.is_some_and(|skip| std::path::absolute(entry.path()).is_ok_and(|p| skip.starts_with(p)));
             if !is_cache(&name) && !inside {
                 visit(&rel, &entry.path(), true)?;
                 walk(&entry.path(), &rel, not_into, visit)?;
@@ -272,11 +278,23 @@ pub fn diff(before: &BTreeMap<String, String>, after: &BTreeMap<String, String>)
             Some(old) if old != new => "changed",
             Some(_) => continue,
         };
-        found.push(FileChange { path: path.clone(), kind: kind.into(), before_hash: before.get(path).cloned(), after_hash: Some(new.clone()), generated: generated(path) });
+        found.push(FileChange {
+            path: path.clone(),
+            kind: kind.into(),
+            before_hash: before.get(path).cloned(),
+            after_hash: Some(new.clone()),
+            generated: generated(path),
+        });
     }
     for (path, old) in before {
         if !after.contains_key(path) {
-            found.push(FileChange { path: path.clone(), kind: "removed".into(), before_hash: Some(old.clone()), after_hash: None, generated: generated(path) });
+            found.push(FileChange {
+                path: path.clone(),
+                kind: "removed".into(),
+                before_hash: Some(old.clone()),
+                after_hash: None,
+                generated: generated(path),
+            });
         }
     }
     found.sort_by(|a, b| a.path.cmp(&b.path));
@@ -329,7 +347,9 @@ pub fn batch_sets(root: &Path, date: &str) -> Result<Vec<ChangeSet>, String> {
 /// The dates of the batches that hold Change sets, newest first.
 pub fn batch_dates(root: &Path) -> Vec<String> {
     let mut dates: Vec<String> = fs::read_dir(batches_dir(root))
-        .map(|rd| rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| valid_date(n)).collect())
+        .map(|rd| {
+            rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| valid_date(n)).collect()
+        })
         .unwrap_or_default();
     dates.retain(|d| batch_sets(root, d).map_or(true, |s| !s.is_empty()));
     dates.sort_by(|a, b| b.cmp(a));
@@ -386,9 +406,11 @@ pub fn apply(root: &Path, set: &ChangeSet) -> Result<usize, String> {
     for f in set.files.iter().filter(|f| !f.generated) {
         let target = join_rel(root, &f.path);
         if f.kind == "removed" {
-            remove_file_and_empty_parents(root, &f.path).map_err(|e| format!("cannot remove {}: {e}", target.display()))?;
+            remove_file_and_empty_parents(root, &f.path)
+                .map_err(|e| format!("cannot remove {}: {e}", target.display()))?;
         } else {
-            put_file(&join_rel(&dir.join("after"), &f.path), &target).map_err(|e| format!("cannot write {}: {e}", target.display()))?;
+            put_file(&join_rel(&dir.join("after"), &f.path), &target)
+                .map_err(|e| format!("cannot write {}: {e}", target.display()))?;
         }
         n += 1;
     }
@@ -420,18 +442,27 @@ pub fn drop_staging(root: &Path, date: &str) {
 /// one that cannot be read)? A batch whose Change sets were all accepted or rejected is over,
 /// whatever its report says.
 pub fn batch_exists(root: &Path, date: &str) -> bool {
-    staging_dir(root, date).exists() || base_dir(root, date).exists() || batch_sets(root, date).map_or(true, |s| !s.is_empty())
+    staging_dir(root, date).exists()
+        || base_dir(root, date).exists()
+        || batch_sets(root, date).map_or(true, |s| !s.is_empty())
 }
 
 /// The folders that make the batch of `date` exist, for the message that refuses another one.
 pub fn batch_folders(root: &Path, date: &str) -> String {
-    format!("{}, {} or {}", batch_dir(root, date).display(), staging_dir(root, date).display(), base_dir(root, date).display())
+    format!(
+        "{}, {} or {}",
+        batch_dir(root, date).display(),
+        staging_dir(root, date).display(),
+        base_dir(root, date).display()
+    )
 }
 
 /// The date of a batch (the oldest) that holds a Change set of `task` still to accept or reject.
 pub fn pending_batch(root: &Path, task: &str) -> Option<String> {
     let mut dates: Vec<String> = fs::read_dir(batches_dir(root))
-        .map(|rd| rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| valid_date(n)).collect())
+        .map(|rd| {
+            rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| valid_date(n)).collect()
+        })
         .unwrap_or_default();
     dates.sort();
     dates.into_iter().find(|d| change_dir(root, d, task).join(MANIFEST).is_file())

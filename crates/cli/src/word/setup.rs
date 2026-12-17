@@ -145,9 +145,15 @@ pub enum Value {
 pub enum Holder {
     Nobody,
     /// Our service: it runs one of the programs asked about and answers with one of our certificates.
-    Service { pid: u32, exe: PathBuf },
+    Service {
+        pid: u32,
+        exe: PathBuf,
+    },
     /// Another program, or one that cannot be told for sure. `merlit`: it runs one of the programs asked about.
-    Other { name: String, merlit: bool },
+    Other {
+        name: String,
+        merlit: bool,
+    },
 }
 
 /// Why Windows did not add or remove a trusted certificate.
@@ -218,7 +224,8 @@ impl Place<'_> {
     fn text(&self, value: Value) -> Result<String, String> {
         let manifest = self.manifest();
         let path = if value == Value::AddIn { &manifest } else { self.exe };
-        let path = path.to_str().ok_or_else(|| format!("the path {} cannot be written in the registry", path.display()))?;
+        let path =
+            path.to_str().ok_or_else(|| format!("the path {} cannot be written in the registry", path.display()))?;
         if value == Value::AddIn {
             return Ok(path.into());
         }
@@ -285,7 +292,11 @@ pub fn start(sys: &dyn System, place: &Place) -> Result<bool, String> {
 
 /// Run `update` with the Word service stopped, and start it again when it ran, also when the update failed. Err:
 /// it could not be stopped, and the update did not run. The text: why the service does not run again.
-pub fn stopped_during<T>(sys: &dyn System, place: &Place, update: impl FnOnce() -> T) -> Result<(T, Option<String>), String> {
+pub fn stopped_during<T>(
+    sys: &dyn System,
+    place: &Place,
+    update: impl FnOnce() -> T,
+) -> Result<(T, Option<String>), String> {
     let stopped = stop(sys, place)?;
     let done = update();
     let failed = stopped.and_then(|exe| sys.start(&exe, &place.cert()).err());
@@ -355,9 +366,17 @@ pub fn enable(sys: &dyn System, place: &Place, now: DateTime<Utc>) -> Result<Vec
     let service = match place.holder(sys, sign_in.as_deref()) {
         Holder::Nobody => None,
         Holder::Service { pid, exe } => Some((pid, exe)),
-        Holder::Other { name, .. } => return Err(format!("port {} of the Word service is used by {name}; close it and try again. Nothing was changed", super::PORT)),
+        Holder::Other { name, .. } => {
+            return Err(format!(
+                "port {} of the Word service is used by {name}; close it and try again. Nothing was changed",
+                super::PORT
+            ))
+        }
     };
-    let files = [place.cert(), place.key(), place.manifest()].into_iter().map(|p| bytes(&p).map(|b| (p, b))).collect::<Result<_, _>>()?;
+    let files = [place.cert(), place.key(), place.manifest()]
+        .into_iter()
+        .map(|p| bytes(&p).map(|b| (p, b)))
+        .collect::<Result<_, _>>()?;
     let values = vec![(Value::AddIn, sys.value(Value::AddIn)?), (Value::SignIn, sign_in)];
     let before = Before { files, values, asked: certificates(&place.asked())?, service };
     let mut done = Done::default();
@@ -365,7 +384,13 @@ pub fn enable(sys: &dyn System, place: &Place, now: DateTime<Utc>) -> Result<Vec
     Ok(forget_old(sys, place))
 }
 
-fn install(sys: &dyn System, place: &Place, now: DateTime<Utc>, before: &Before, done: &mut Done) -> Result<(), String> {
+fn install(
+    sys: &dyn System,
+    place: &Place,
+    now: DateTime<Utc>,
+    before: &Before,
+    done: &mut Done,
+) -> Result<(), String> {
     let values = [(Value::AddIn, place.text(Value::AddIn)?), (Value::SignIn, place.text(Value::SignIn)?)];
     std::fs::create_dir_all(place.dir).map_err(|e| format!("cannot make {}: {e}", place.dir.display()))?;
     let key = String::from_utf8_lossy(&bytes(&place.key())?.unwrap_or_default()).into_owned();
@@ -383,7 +408,10 @@ fn install(sys: &dyn System, place: &Place, now: DateTime<Utc>, before: &Before,
         done.unanswered = answer == Err(Unconfirmed::NoAnswer);
         // looked at again: the click may have come just after the limit
         if !sys.trusted(&cert.der)? {
-            return Err(format!("the certificate is not trusted: {}", answer.err().map_or("Windows did not keep it".into(), |why| why.to_string())));
+            return Err(format!(
+                "the certificate is not trusted: {}",
+                answer.err().map_or("Windows did not keep it".into(), |why| why.to_string())
+            ));
         }
         done.unanswered = false;
     }
@@ -424,7 +452,11 @@ fn undo(sys: &dyn System, place: &Place, before: &Before, done: &Done, why: Stri
     if let (true, Some((_, exe))) = (done.stopped, &before.service) {
         // it runs still when it could not be stopped
         if place.holder(sys, before.values[1].1.as_deref()) == Holder::Nobody {
-            left.extend(sys.start(exe, &place.cert()).err().map(|e| format!("the Word service that ran before does not run again: {e}")));
+            left.extend(
+                sys.start(exe, &place.cert())
+                    .err()
+                    .map(|e| format!("the Word service that ran before does not run again: {e}")),
+            );
         }
     }
     let mut asked = before.asked.clone();
@@ -433,14 +465,20 @@ fn undo(sys: &dyn System, place: &Place, before: &Before, done: &Done, why: Stri
         if (removed.is_err() || done.unanswered) && !asked.contains(cert) {
             asked.push(cert.clone());
         }
-        left.extend(removed.err().map(|e| format!("the certificate is still trusted ({e}); `merlit word disable` removes it")));
+        left.extend(
+            removed.err().map(|e| format!("the certificate is still trusted ({e}); `merlit word disable` removes it")),
+        );
     }
     if certificates(&place.asked()).as_ref() != Ok(&asked) {
         left.extend(write_asked(sys, place, &asked).err());
     }
     // only when it is empty
     let _ = std::fs::remove_dir(place.dir);
-    let late = if done.unanswered { ". If you still answer Yes to Windows, run `merlit word disable` to remove the certificate" } else { "" };
+    let late = if done.unanswered {
+        ". If you still answer Yes to Windows, run `merlit word disable` to remove the certificate"
+    } else {
+        ""
+    };
     match left.is_empty() {
         true => format!("{why}. The Word pane is as it was before{late}"),
         false => format!("{why}. Not undone: {}{late}", left.join("; ")),
@@ -456,7 +494,9 @@ fn forget_old(sys: &dyn System, place: &Place) -> Vec<String> {
         for cert in &all {
             if !current.contains(cert) {
                 let Err(why) = untrust(sys, cert) else { continue };
-                notes.push(format!("an older certificate of the Word pane is still trusted ({why}); `merlit word enable` tries again"));
+                notes.push(format!(
+                    "an older certificate of the Word pane is still trusted ({why}); `merlit word enable` tries again"
+                ));
             }
             asked.push(cert.clone());
         }
@@ -495,7 +535,10 @@ pub fn disable(sys: &dyn System, place: &Place) -> Result<(), String> {
     let _ = std::fs::remove_dir(place.dir);
     match left.is_empty() {
         true => Ok(()),
-        false => Err(format!("the Word pane is not removed completely: {}. Run `merlit word disable` again", left.join("; "))),
+        false => Err(format!(
+            "the Word pane is not removed completely: {}. Run `merlit word disable` again",
+            left.join("; ")
+        )),
     }
 }
 
@@ -600,7 +643,14 @@ mod tests {
         fn new(name: &str) -> Fake {
             let dir = std::env::temp_dir().join(format!("merlit-word-setup-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
-            Fake { dir, world: RefCell::default(), calls: Cell::new(0), failing: RefCell::new(0..0), answer: RefCell::new(Ok(())), questions: Cell::new(0) }
+            Fake {
+                dir,
+                world: RefCell::default(),
+                calls: Cell::new(0),
+                failing: RefCell::new(0..0),
+                answer: RefCell::new(Ok(())),
+                questions: Cell::new(0),
+            }
         }
 
         /// A Word pane turned on by a copy of Merlit that is elsewhere now, with a certificate close to its end.
@@ -642,7 +692,11 @@ mod tests {
         /// The files by name; None without the folder.
         fn files(&self) -> Option<BTreeMap<String, Vec<u8>>> {
             let dir = std::fs::read_dir(&self.dir).ok()?;
-            Some(dir.flatten().map(|f| (f.file_name().into_string().unwrap(), std::fs::read(f.path()).unwrap())).collect())
+            Some(
+                dir.flatten()
+                    .map(|f| (f.file_name().into_string().unwrap(), std::fs::read(f.path()).unwrap()))
+                    .collect(),
+            )
         }
 
         fn names(&self) -> Vec<String> {
@@ -671,7 +725,10 @@ mod tests {
 
         fn trust(&self, der: &[u8]) -> Result<(), Unconfirmed> {
             self.questions.set(self.questions.get() + 1);
-            assert!(certificates(&self.dir.join("asked.pem")).unwrap().iter().any(|c| c.der == der), "written down before the question");
+            assert!(
+                certificates(&self.dir.join("asked.pem")).unwrap().iter().any(|c| c.der == der),
+                "written down before the question"
+            );
             self.step().map_err(Unconfirmed::Failed)?;
             self.answer.borrow().clone()?;
             self.world.borrow_mut().trusted.insert(der.to_vec());
@@ -720,7 +777,10 @@ mod tests {
             self.step()?;
             let pem = std::fs::read_to_string(cert).unwrap();
             let own = cert::read(&pem).remove(0);
-            assert!(cert::usable(&own, &self.text("key.pem"), cert::expires(&own).unwrap() - Duration::days(60)), "the key of this certificate");
+            assert!(
+                cert::usable(&own, &self.text("key.pem"), cert::expires(&own).unwrap() - Duration::days(60)),
+                "the key of this certificate"
+            );
             let running = self.world.borrow_mut().running.replace((exe.into(), pem));
             assert_eq!(running, None, "the port is free");
             Ok(())
@@ -854,7 +914,11 @@ mod tests {
         pc.enable().unwrap();
         *pc.answer.borrow_mut() = Err(Unconfirmed::Refused);
         let why = pc.disable().unwrap_err();
-        assert!(why.contains("the certificate is still trusted: it was refused") && why.contains("`merlit word disable` again"), "{why}");
+        assert!(
+            why.contains("the certificate is still trusted: it was refused")
+                && why.contains("`merlit word disable` again"),
+            "{why}"
+        );
         let world = pc.world.borrow().clone();
         assert_eq!((pc.names(), world.values.len(), world.running), (vec!["asked.pem".to_string()], 0, None));
         *pc.answer.borrow_mut() = Ok(());
@@ -867,9 +931,17 @@ mod tests {
         let pc = Fake::old("replaced");
         let old = pc.text("cert.pem");
         let status = pc.status();
-        assert!(status.ends_soon && status.turned_on() && !status.certificate && status.expires.unwrap() > Utc::now(), "{status:?}");
+        assert!(
+            status.ends_soon && status.turned_on() && !status.certificate && status.expires.unwrap() > Utc::now(),
+            "{status:?}"
+        );
         assert_eq!(pc.enable(), Ok(vec![]));
-        assert!(!pc.status().ends_soon && pc.status().on() && pc.text("cert.pem") != old && pc.text("asked.pem") == pc.text("cert.pem"));
+        assert!(
+            !pc.status().ends_soon
+                && pc.status().on()
+                && pc.text("cert.pem") != old
+                && pc.text("asked.pem") == pc.text("cert.pem")
+        );
         let world = pc.world.borrow().clone();
         assert_eq!((world.trusted.len(), world.running.unwrap().0), (1, PathBuf::from(NEW)));
     }

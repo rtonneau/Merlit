@@ -46,8 +46,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use digiplot_core::{
-    checked_image_bytes, decode_image_bytes, export::slug, export_name, export_wpd, overlay_file_name_for, overlay_png_bytes, render_overlay, Figure,
-    IoError, Metadata, Project, ProjectFile, RecordType, Source,
+    checked_image_bytes, decode_image_bytes, export::slug, export_name, export_wpd, overlay_file_name_for,
+    overlay_png_bytes, render_overlay, Figure, IoError, Metadata, Project, ProjectFile, RecordType, Source,
 };
 use hayro::hayro_syntax::Pdf;
 use merlit_core::figures::{self as list, Axis, Digitisation, FigureList, FIGURES_NAME};
@@ -99,11 +99,19 @@ impl Prepared {
         let mut out = format!("Working project: {}\n", self.folder.display());
         out.push_str(&format!("added {} figure(s): {}\n", self.added.len(), self.added.join(", ")));
         if !self.seeded.is_empty() {
-            out.push_str(&format!("seeded {} figure(s) from their earlier Digitisation: {}\n", self.seeded.len(), self.seeded.join(", ")));
+            out.push_str(&format!(
+                "seeded {} figure(s) from their earlier Digitisation: {}\n",
+                self.seeded.len(),
+                self.seeded.join(", ")
+            ));
         }
         if !self.reseeded.is_empty() {
-            out.push_str(&format!("reseeded {} blank figure(s) from their earlier Digitisation: {}
-", self.reseeded.len(), self.reseeded.join(", ")));
+            out.push_str(&format!(
+                "reseeded {} blank figure(s) from their earlier Digitisation: {}
+",
+                self.reseeded.len(),
+                self.reseeded.join(", ")
+            ));
         }
         if !self.kept.is_empty() {
             out.push_str(&format!("kept {} figure(s) already there: {}\n", self.kept.len(), self.kept.join(", ")));
@@ -133,19 +141,30 @@ pub fn figure_slug(id: &str, panel: Option<&str>) -> String {
 /// The entries of the list, for the ids asked (all when `ids` is empty; `img-3` names `img-3.jpeg`).
 fn entries(figures: &list::FigureList, ids: &[String]) -> Result<Vec<Entry>, String> {
     let wanted = |id: &str| ids.is_empty() || ids.iter().any(|w| w == id || format!("{w}.jpeg") == id);
-    if let Some(unknown) = ids.iter().find(|w| !figures.figures.iter().any(|f| f.id == **w || format!("{w}.jpeg") == f.id)) {
+    if let Some(unknown) =
+        ids.iter().find(|w| !figures.figures.iter().any(|f| f.id == **w || format!("{w}.jpeg") == f.id))
+    {
         return Err(format!("no figure {unknown:?} in {FIGURES_NAME}"));
     }
     let mut out: Vec<Entry> = Vec::new();
     for f in figures.figures.iter().filter(|f| wanted(&f.id)) {
-        let panels: Vec<Option<&String>> = if f.panels.is_empty() { vec![None] } else { f.panels.iter().map(Some).collect() };
+        let panels: Vec<Option<&String>> =
+            if f.panels.is_empty() { vec![None] } else { f.panels.iter().map(Some).collect() };
         for panel in panels {
             let slug_ = figure_slug(&f.id, panel.map(String::as_str));
             let name = panel.map_or_else(|| f.name.clone(), |p| format!("{} {p}", f.name));
             if out.iter().any(|e| e.slug == slug_) {
                 return Err(format!("{}: the panels of {} give the same Figure slug {slug_:?}", FIGURES_NAME, f.id));
             }
-            out.push(Entry { id: f.id.clone(), panel: panel.cloned(), si: f.source == "si", page: f.page, name, hint: f.hint.clone(), slug: slug_ });
+            out.push(Entry {
+                id: f.id.clone(),
+                panel: panel.cloned(),
+                si: f.source == "si",
+                page: f.page,
+                name,
+                hint: f.hint.clone(),
+                slug: slug_,
+            });
         }
     }
     Ok(out)
@@ -241,7 +260,13 @@ impl Side {
 }
 
 /// The image bytes of each entry's image id: the crop, else the OCR image with a warning.
-fn images(root: &Path, folder: &str, key: &str, todo: &[&Entry], warnings: &mut Vec<String>) -> Result<HashMap<String, Vec<u8>>, String> {
+fn images(
+    root: &Path,
+    folder: &str,
+    key: &str,
+    todo: &[&Entry],
+    warnings: &mut Vec<String>,
+) -> Result<HashMap<String, Vec<u8>>, String> {
     let mut sides: HashMap<bool, Side> = HashMap::new();
     let mut out: HashMap<String, Vec<u8>> = HashMap::new();
     for e in todo {
@@ -254,7 +279,9 @@ fn images(root: &Path, folder: &str, key: &str, todo: &[&Entry], warnings: &mut 
             Err(why) => {
                 warnings.push(format!("{}: {why}; using the OCR image assets/{} (low resolution)", e.id, e.id));
                 let path = root.join("papers").join(folder).join("assets").join(&e.id);
-                std::fs::read(&path).map_err(|err| format!("{}: {why}, and the OCR image {} cannot be read: {err}", e.id, path.display()))?
+                std::fs::read(&path).map_err(|err| {
+                    format!("{}: {why}, and the OCR image {} cannot be read: {err}", e.id, path.display())
+                })?
             }
         };
         out.insert(e.id.clone(), bytes);
@@ -287,8 +314,10 @@ fn block_of<'a>(figures: &'a FigureList, e: &Entry) -> Option<&'a Digitisation> 
 }
 
 fn read_seed(dir: &Path, block: &Digitisation) -> Result<Seed, String> {
-    let read = |name: &str| fs::read(dir.join(name)).map_err(|e| format!("cannot read {}/{name}: {e}", core::DIGITISED_DIR));
-    let figure = serde_json::from_slice(&read(&block.figure_json)?).map_err(|e| format!("{}/{}: {e}", core::DIGITISED_DIR, block.figure_json))?;
+    let read =
+        |name: &str| fs::read(dir.join(name)).map_err(|e| format!("cannot read {}/{name}: {e}", core::DIGITISED_DIR));
+    let figure = serde_json::from_slice(&read(&block.figure_json)?)
+        .map_err(|e| format!("{}/{}: {e}", core::DIGITISED_DIR, block.figure_json))?;
     Ok(Seed { figure, image: read(&block.image)? })
 }
 
@@ -296,7 +325,13 @@ fn read_seed(dir: &Path, block: &Digitisation) -> Result<Seed, String> {
 /// work of `seed` when there is one.
 fn with_seed(made: Figure, seed: Option<&Seed>) -> Figure {
     match seed {
-        Some(s) => Figure { slug: made.slug, image_file: made.image_file, image_width: made.image_width, image_height: made.image_height, ..s.figure.clone() },
+        Some(s) => Figure {
+            slug: made.slug,
+            image_file: made.image_file,
+            image_width: made.image_width,
+            image_height: made.image_height,
+            ..s.figure.clone()
+        },
         None => made,
     }
 }
@@ -318,7 +353,10 @@ fn set_metadata(project: &mut Project, index: usize, key: &str, e: &Entry, seed:
 
 /// Why prepare wrote nothing: the Working project `folder` changed since it was read.
 fn changed(folder: &Path) -> String {
-    format!("{} changed since it was read (is the digiplot window open and saved?); nothing was written, run prepare again", folder.display())
+    format!(
+        "{} changed since it was read (is the digiplot window open and saved?); nothing was written, run prepare again",
+        folder.display()
+    )
 }
 
 fn io(e: IoError) -> String {
@@ -345,7 +383,8 @@ pub fn retired(root: &Path, folder: &str, key: &str) -> Result<Vec<String>, Stri
 /// Build or complete the Working project of `paper` (a folder or a card key) for the figures
 /// `ids` (all when empty).
 pub fn prepare(root: &Path, paper: &str, ids: &[String]) -> Result<Prepared, String> {
-    let folder = paper_by_key(root, paper).ok_or_else(|| format!("no paper {paper:?} under papers/ (a folder name or a card key)"))?;
+    let folder = paper_by_key(root, paper)
+        .ok_or_else(|| format!("no paper {paper:?} under papers/ (a folder name or a card key)"))?;
     let key = card_key(root, &folder).ok_or_else(|| format!("{folder}: the card has no key"))?;
     let figures = load_list(root, &folder, &key)?;
     let wanted = entries(&figures, ids)?;
@@ -375,7 +414,8 @@ pub fn prepare(root: &Path, paper: &str, ids: &[String]) -> Result<Prepared, Str
             }
         }
     }
-    done.kept = kept.iter().filter(|e| !reseeds.iter().any(|(r, _)| r.slug == e.slug)).map(|e| e.slug.clone()).collect();
+    done.kept =
+        kept.iter().filter(|e| !reseeds.iter().any(|(r, _)| r.slug == e.slug)).map(|e| e.slug.clone()).collect();
     if todo.is_empty() && reseeds.is_empty() {
         return Ok(done);
     }
@@ -387,7 +427,9 @@ pub fn prepare(root: &Path, paper: &str, ids: &[String]) -> Result<Prepared, Str
                 Ok(seed) => {
                     seeds.insert(e.slug.clone(), seed);
                 }
-                Err(why) => done.warnings.push(format!("{}: {why}; starting a new Figure instead of the earlier Digitisation", e.slug)),
+                Err(why) => done
+                    .warnings
+                    .push(format!("{}: {why}; starting a new Figure instead of the earlier Digitisation", e.slug)),
             }
         }
     }
@@ -406,7 +448,13 @@ pub fn prepare(root: &Path, paper: &str, ids: &[String]) -> Result<Prepared, Str
             for e in &todo {
                 let bytes = picture(e);
                 let (image_file, width, height) = checked_image_bytes(bytes, Path::new(&e.id)).map_err(io)?;
-                let made = Figure { slug: e.slug.clone(), image_file: image_file.into(), image_width: width, image_height: height, ..Figure::default() };
+                let made = Figure {
+                    slug: e.slug.clone(),
+                    image_file: image_file.into(),
+                    image_width: width,
+                    image_height: height,
+                    ..Figure::default()
+                };
                 let figure = with_seed(made, seeds.get(&e.slug));
                 files.push((figure.image_key(), bytes.clone()));
                 let index = project.add_figure(figure).map_err(|er| er.to_string())?;
@@ -428,7 +476,8 @@ pub fn prepare(root: &Path, paper: &str, ids: &[String]) -> Result<Prepared, Str
                     return Err(changed(file.folder()));
                 }
                 for (e, seed) in &reseeds {
-                    let index = project.figures.iter().position(|f| f.slug == e.slug).expect("a kept Figure is in the project");
+                    let index =
+                        project.figures.iter().position(|f| f.slug == e.slug).expect("a kept Figure is in the project");
                     let folder = file.figure_folder(&project.figures[index]);
                     let (image_file, width, height) = checked_image_bytes(&seed.image, Path::new(&e.id)).map_err(io)?;
                     let path = folder.join(image_file);
@@ -438,12 +487,21 @@ pub fn prepare(root: &Path, paper: &str, ids: &[String]) -> Result<Prepared, Str
                     if old != path {
                         stale.push(old);
                     }
-                    let blank = Figure { slug: e.slug.clone(), image_file: image_file.into(), image_width: width, image_height: height, ..Figure::default() };
+                    let blank = Figure {
+                        slug: e.slug.clone(),
+                        image_file: image_file.into(),
+                        image_width: width,
+                        image_height: height,
+                        ..Figure::default()
+                    };
                     project.figures[index] = with_seed(blank, Some(seed));
                 }
                 for e in &todo {
                     let image = decode_image_bytes(picture(e), Path::new(&e.id)).map_err(io)?.to_rgba8();
-                    let figure = with_seed(file.new_figure_from_image(&project, &image, &e.slug).map_err(io)?, seeds.get(&e.slug));
+                    let figure = with_seed(
+                        file.new_figure_from_image(&project, &image, &e.slug).map_err(io)?,
+                        seeds.get(&e.slug),
+                    );
                     made.push(figure.clone());
                     let index = project.add_figure(figure).map_err(|er| er.to_string())?;
                     set_metadata(&mut project, index, &key, e, seeds.get(&e.slug));
@@ -509,11 +567,15 @@ pub fn open(
     launch: &mut dyn FnMut(&Path, &[&std::ffi::OsStr]) -> std::io::Result<()>,
 ) -> Result<Opened, String> {
     let file = settings::path(root, machine);
-    let exe = settings::load(root, machine)?
-        .digiplot_exe()
-        .ok_or_else(|| format!("digiplot_exe is not set in {}: set it in the Dashboard Settings view or by hand", file.display()))?;
+    let exe = settings::load(root, machine)?.digiplot_exe().ok_or_else(|| {
+        format!("digiplot_exe is not set in {}: set it in the Dashboard Settings view or by hand", file.display())
+    })?;
     if !exe.is_file() {
-        return Err(format!("digiplot_exe is set to {}, which is not a file; fix it in {}", exe.display(), file.display()));
+        return Err(format!(
+            "digiplot_exe is set to {}, which is not a file; fix it in {}",
+            exe.display(),
+            file.display()
+        ));
     }
     let prepared = prepare(root, paper, ids)?;
     launch(&exe, &["--control".as_ref(), CONTROL_PORT.as_ref(), prepared.folder.as_os_str()])
@@ -551,7 +613,17 @@ pub struct ImportArgs {
 
 impl Default for ImportArgs {
     fn default() -> Self {
-        ImportArgs { paper: String::new(), id: String::new(), panel: None, method: "manual".into(), by: None, x: None, note: None, snap_x: Vec::new(), force: false }
+        ImportArgs {
+            paper: String::new(),
+            id: String::new(),
+            panel: None,
+            method: "manual".into(),
+            by: None,
+            x: None,
+            note: None,
+            snap_x: Vec::new(),
+            force: false,
+        }
     }
 }
 
@@ -583,7 +655,12 @@ impl Imported {
         if self.records.is_empty() {
             out.push_str("no records (the Figure's metadata has no record type)\n");
         } else {
-            out.push_str(&format!("records: {} ({} new): {}\n", self.records.len(), self.added, self.records.join(", ")));
+            out.push_str(&format!(
+                "records: {} ({} new): {}\n",
+                self.records.len(),
+                self.added,
+                self.records.join(", ")
+            ));
         }
         if !self.retired.is_empty() {
             out.push_str(&format!("retired {} record(s): {}\n", self.retired.len(), self.retired.join(", ")));
@@ -601,7 +678,10 @@ fn pick(figures: &FigureList, a: &ImportArgs) -> Result<Entry, String> {
         (None, true) => Ok(all.remove(0)),
         (None, false) => Err(format!("{} has panels {}: name one with --panel", a.id, panels.join(", "))),
         (Some(p), true) => Err(format!("{} lists no panels, so --panel {p:?} does not apply", a.id)),
-        (Some(p), false) => all.into_iter().find(|e| e.panel.as_deref() == Some(p)).ok_or_else(|| format!("{} has no panel {p:?} (it has {})", a.id, panels.join(", "))),
+        (Some(p), false) => all
+            .into_iter()
+            .find(|e| e.panel.as_deref() == Some(p))
+            .ok_or_else(|| format!("{} has no panel {p:?} (it has {})", a.id, panels.join(", "))),
     }
 }
 
@@ -609,7 +689,12 @@ fn pick(figures: &FigureList, a: &ImportArgs) -> Result<Entry, String> {
 fn cited_in_synthesis(root: &Path, ids: &[String]) -> BTreeMap<String, Vec<String>> {
     let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let dir = root.join("synthesis");
-    let mut names: Vec<String> = fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    let mut names: Vec<String> = fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
     names.retain(|n| n.ends_with(".md") && n != "README.md");
     names.sort();
     for name in names {
@@ -661,7 +746,8 @@ fn id_of(r: &PlainRecord) -> Option<&str> {
 /// `digitised/`, the records of its record type, the `digitised` block of figures.yaml, and the
 /// rebuilt records database (see the module docs). Nothing is written unless it all validates.
 pub fn import(root: &Path, a: &ImportArgs) -> Result<Imported, String> {
-    let folder = paper_by_key(root, &a.paper).ok_or_else(|| format!("no paper {:?} under papers/ (a folder name or a card key)", a.paper))?;
+    let folder = paper_by_key(root, &a.paper)
+        .ok_or_else(|| format!("no paper {:?} under papers/ (a folder name or a card key)", a.paper))?;
     let key = card_key(root, &folder).ok_or_else(|| format!("{folder}: the card has no key"))?;
     let mut figures = load_list(root, &folder, &key)?;
     let entry = pick(&figures, a)?;
@@ -670,11 +756,18 @@ pub fn import(root: &Path, a: &ImportArgs) -> Result<Imported, String> {
     // The saved Figure of the Working project.
     let project_dir = working_dir(root).join(format!("{folder}.digiplot"));
     if !project_dir.is_dir() {
-        return Err(format!("no Working project {}: run `merlit figures prepare {}` first", project_dir.display(), a.paper));
+        return Err(format!(
+            "no Working project {}: run `merlit figures prepare {}` first",
+            project_dir.display(),
+            a.paper
+        ));
     }
     let (file, project) = ProjectFile::open(&project_dir).map_err(io)?;
     let Some(fig) = project.figures.iter().find(|f| f.slug == entry.slug) else {
-        return Err(format!("the Working project has no {shown}: run `merlit figures prepare {} {}` first", a.paper, a.id));
+        return Err(format!(
+            "the Working project has no {shown}: run `merlit figures prepare {} {}` first",
+            a.paper, a.id
+        ));
     };
     let saved = "set it in digiplot and save the project";
     if !fig.calibration.is_complete() {
@@ -689,7 +782,11 @@ pub fn import(root: &Path, a: &ImportArgs) -> Result<Imported, String> {
     }
     let m = &fig.metadata;
     let (Some(page), Some(source)) = (m.page, m.source) else {
-        let missing: Vec<&str> = [("page", m.page.is_none()), ("source", m.source.is_none())].iter().filter(|(_, none)| *none).map(|(n, _)| *n).collect();
+        let missing: Vec<&str> = [("page", m.page.is_none()), ("source", m.source.is_none())]
+            .iter()
+            .filter(|(_, none)| *none)
+            .map(|(n, _)| *n)
+            .collect();
         return Err(format!("the metadata of {shown} has no {}: {saved}", missing.join(" and ")));
     };
 
@@ -700,7 +797,10 @@ pub fn import(root: &Path, a: &ImportArgs) -> Result<Imported, String> {
         return Err(format!("{shown}: say what the x axis is: the metadata x condition ({saved}) or --x"));
     };
     if kind.is_some() && !records::CONDITIONS.contains(&x_quantity.as_str()) {
-        return Err(format!("{shown}: the x axis of a record is one of {}, not {x_quantity:?}", records::CONDITIONS.join(", ")));
+        return Err(format!(
+            "{shown}: the x axis of a record is one of {}, not {x_quantity:?}",
+            records::CONDITIONS.join(", ")
+        ));
     }
     let unit = |u: &Option<String>, axis: &str| match (u, kind) {
         (Some(u), _) => Ok(u.clone()),
@@ -727,16 +827,30 @@ pub fn import(root: &Path, a: &ImportArgs) -> Result<Imported, String> {
         .ok_or("digiplot-core gave no figure.json")?;
     let crop = fs::read(fig.image_path(&folder_of_fig)).map_err(|e| format!("cannot read the crop of {shown}: {e}"))?;
     let ext = Path::new(&fig.image_file).extension().and_then(|e| e.to_str()).unwrap_or("png");
-    let (overlay_name, json_name, image_name) = (overlay_file_name_for(&base), format!("{base}.figure.json"), format!("{base}.{ext}"));
-    let files = [(export.clone(), export_text.into_bytes()), (overlay_name.clone(), overlay), (json_name.clone(), figure_json), (image_name.clone(), crop)];
+    let (overlay_name, json_name, image_name) =
+        (overlay_file_name_for(&base), format!("{base}.figure.json"), format!("{base}.{ext}"));
+    let files = [
+        (export.clone(), export_text.into_bytes()),
+        (overlay_name.clone(), overlay),
+        (json_name.clone(), figure_json),
+        (image_name.clone(), crop),
+    ];
 
     // The records: those of an earlier Digitisation of this panel go, unless the points are unchanged.
     let doc = load_doc(root, &folder)?;
-    let old = figures.figures.iter().find(|f| f.id == entry.id).and_then(|f| f.digitised.iter().find(|b| b.panel == entry.panel)).cloned();
+    let old = figures
+        .figures
+        .iter()
+        .find(|f| f.id == entry.id)
+        .and_then(|f| f.digitised.iter().find(|b| b.panel == entry.panel))
+        .cloned();
     let old_ids: Vec<String> = old.iter().flat_map(|o| o.records.clone()).collect();
     let listed = |r: &PlainRecord| id_of(r).is_some_and(|id| old_ids.iter().any(|o| o == id));
     let old_records: Vec<PlainRecord> = doc.records.iter().filter(|r| listed(r)).cloned().collect();
-    let mut fresh = PlainDoc { schema_version: doc.schema_version, records: doc.records.iter().filter(|r| !listed(r)).cloned().collect() };
+    let mut fresh = PlainDoc {
+        schema_version: doc.schema_version,
+        records: doc.records.iter().filter(|r| !listed(r)).cloned().collect(),
+    };
     let kept = fresh.records.len();
     if let Some(kind) = kind {
         let taken: Vec<String> = figures.retired.iter().chain(&old_ids).cloned().collect();
@@ -818,7 +932,8 @@ pub fn import(root: &Path, a: &ImportArgs) -> Result<Imported, String> {
     // Validate what would be on disk: the records, then the list against the files and the records.
     let records_text = checked_text(root, &folder, &key, &doc_out)?;
     let figures_text = list::dump(&figures);
-    let reloaded = list::load(&figures_text, Some(&key)).map_err(|errors| format!("the new {FIGURES_NAME} is invalid, nothing written:\n  {}", errors.join("\n  ")))?;
+    let reloaded = list::load(&figures_text, Some(&key))
+        .map_err(|errors| format!("the new {FIGURES_NAME} is invalid, nothing written:\n  {}", errors.join("\n  ")))?;
     let new_doc = records::parse(&records_text).0;
     let staged = Staged {
         disk: DiskSource::new(root),
@@ -849,7 +964,10 @@ pub fn import(root: &Path, a: &ImportArgs) -> Result<Imported, String> {
     if records_changed || figures_changed {
         let mut out = Vec::new();
         if crate::build::db::run(root, &mut out) != 0 {
-            return Err(format!("the files are written, but the records database was not rebuilt:\n{}", String::from_utf8_lossy(&out)));
+            return Err(format!(
+                "the files are written, but the records database was not rebuilt:\n{}",
+                String::from_utf8_lossy(&out)
+            ));
         }
     }
     Ok(Imported {
@@ -866,7 +984,8 @@ pub fn import(root: &Path, a: &ImportArgs) -> Result<Imported, String> {
 /// The paper's validated Figure list; None when it has no figures.yaml. `paper` is a folder name
 /// under `papers/` or a card key.
 pub fn read_list(root: &Path, paper: &str) -> Result<Option<FigureList>, String> {
-    let folder = paper_by_key(root, paper).ok_or_else(|| format!("no paper {paper:?} under papers/ (a folder name or a card key)"))?;
+    let folder = paper_by_key(root, paper)
+        .ok_or_else(|| format!("no paper {paper:?} under papers/ (a folder name or a card key)"))?;
     let key = card_key(root, &folder).ok_or_else(|| format!("{folder}: the card has no key"))?;
     if !paper_file(root, &folder, FIGURES_NAME).is_file() {
         return Ok(None);
@@ -879,7 +998,12 @@ pub fn read_list(root: &Path, paper: &str) -> Result<Option<FigureList>, String>
 pub fn ready_slugs(root: &Path, folder: &str) -> std::collections::BTreeSet<String> {
     let dir = working_dir(root).join(format!("{folder}.digiplot"));
     let Ok((_, project)) = ProjectFile::open(&dir) else { return Default::default() };
-    project.figures.iter().filter(|f| f.calibration.is_complete() && f.datasets.iter().any(|d| !d.points.is_empty())).map(|f| f.slug.clone()).collect()
+    project
+        .figures
+        .iter()
+        .filter(|f| f.calibration.is_complete() && f.datasets.iter().any(|d| !d.points.is_empty()))
+        .map(|f| f.slug.clone())
+        .collect()
 }
 
 /// Mark the Digitisation of one figure (and `panel`) verified today: `verified` on its block and
@@ -887,7 +1011,8 @@ pub fn ready_slugs(root: &Path, folder: &str) -> std::collections::BTreeSet<Stri
 /// rebuilds the records database. This is the human's act (they compared the Overlay with the PDF
 /// page): the Dashboard's button is its only caller, and the command line has no such command.
 pub fn verify(root: &Path, paper: &str, id: &str, panel: Option<&str>) -> Result<String, String> {
-    let folder = paper_by_key(root, paper).ok_or_else(|| format!("no paper {paper:?} under papers/ (a folder name or a card key)"))?;
+    let folder = paper_by_key(root, paper)
+        .ok_or_else(|| format!("no paper {paper:?} under papers/ (a folder name or a card key)"))?;
     let key = card_key(root, &folder).ok_or_else(|| format!("{folder}: the card has no key"))?;
     let id = if id.ends_with(".jpeg") { id.to_string() } else { format!("{id}.jpeg") };
     let before = load_list(root, &folder, &key)?;
@@ -899,21 +1024,34 @@ pub fn verify(root: &Path, paper: &str, id: &str, panel: Option<&str>) -> Result
     // Validate what would be on disk before writing.
     let records_text = checked_text(root, &folder, &key, &doc_out)?;
     let figures_text = list::dump(&figures);
-    let reloaded = list::load(&figures_text, Some(&key)).map_err(|errors| format!("the new {FIGURES_NAME} is invalid, nothing written:\n  {}", errors.join("\n  ")))?;
+    let reloaded = list::load(&figures_text, Some(&key))
+        .map_err(|errors| format!("the new {FIGURES_NAME} is invalid, nothing written:\n  {}", errors.join("\n  ")))?;
     let (main, si) = paper_pages(root, &folder);
-    let errors = list::file_errors(&DiskSource::new(root), &folder, &reloaded, Some(&records::parse(&records_text).0), main.as_ref(), &si);
+    let errors = list::file_errors(
+        &DiskSource::new(root),
+        &folder,
+        &reloaded,
+        Some(&records::parse(&records_text).0),
+        main.as_ref(),
+        &si,
+    );
     if !errors.is_empty() {
         return Err(format!("the result is invalid, nothing written:\n  {}", errors.join("\n  ")));
     }
 
-    let write = |name: &str, text: &str| fs::write(paper_file(root, &folder, name), text.as_bytes()).map_err(|e| format!("{name}: {e}"));
+    let write = |name: &str, text: &str| {
+        fs::write(paper_file(root, &folder, name), text.as_bytes()).map_err(|e| format!("{name}: {e}"))
+    };
     if doc_out != doc {
         write(records::RECORDS_NAME, &records_text)?;
     }
     write(FIGURES_NAME, &figures_text)?;
     let mut out = Vec::new();
     if crate::build::db::run(root, &mut out) != 0 {
-        return Err(format!("the files are written, but the records database was not rebuilt:\n{}", String::from_utf8_lossy(&out)));
+        return Err(format!(
+            "the files are written, but the records database was not rebuilt:\n{}",
+            String::from_utf8_lossy(&out)
+        ));
     }
     Ok(format!("verified {id} on {date}: the block and {} record(s)\n", marked.len()))
 }
@@ -954,9 +1092,14 @@ fn paper_images(root: &Path, folder: &str) -> Vec<list::ImageInfo> {
 
 /// The images of `paper` with their size and their tag in figures.yaml (if it has one).
 pub fn list_images(root: &Path, paper: &str) -> Result<Vec<Listed>, String> {
-    let folder = paper_by_key(root, paper).ok_or_else(|| format!("no paper {paper:?} under papers/ (a folder name or a card key)"))?;
+    let folder = paper_by_key(root, paper)
+        .ok_or_else(|| format!("no paper {paper:?} under papers/ (a folder name or a card key)"))?;
     let key = card_key(root, &folder).ok_or_else(|| format!("{folder}: the card has no key"))?;
-    let tags = if paper_file(root, &folder, FIGURES_NAME).is_file() { load_list(root, &folder, &key)?.figures } else { Vec::new() };
+    let tags = if paper_file(root, &folder, FIGURES_NAME).is_file() {
+        load_list(root, &folder, &key)?.figures
+    } else {
+        Vec::new()
+    };
     Ok(paper_images(root, &folder)
         .into_iter()
         .map(|image| {
@@ -976,7 +1119,10 @@ pub fn list_report(listed: &[Listed], json: bool) -> String {
         let items: Vec<Value> = listed
             .iter()
             .map(|l| {
-                let tag = l.tag.as_ref().map(|t| serde_json::json!({"name": t.name, "kind": t.kind, "hint": t.hint, "panels": t.panels}));
+                let tag = l
+                    .tag
+                    .as_ref()
+                    .map(|t| serde_json::json!({"name": t.name, "kind": t.kind, "hint": t.hint, "panels": t.panels}));
                 serde_json::json!({
                     "id": l.image.id,
                     "source": if l.image.si { "si" } else { "main" },
@@ -1021,7 +1167,8 @@ pub struct TagArgs {
 /// Add or update the entry of one image and/or set `screened` to today, validate the list against
 /// the paper's files, write figures.yaml and rebuild the records database. Returns what was done.
 pub fn tag(root: &Path, a: &TagArgs) -> Result<String, String> {
-    let folder = paper_by_key(root, &a.paper).ok_or_else(|| format!("no paper {:?} under papers/ (a folder name or a card key)", a.paper))?;
+    let folder = paper_by_key(root, &a.paper)
+        .ok_or_else(|| format!("no paper {:?} under papers/ (a folder name or a card key)", a.paper))?;
     let key = card_key(root, &folder).ok_or_else(|| format!("{folder}: the card has no key"))?;
     if a.id.is_none() && !a.screened {
         return Err("give an image id to tag, or --screened".into());
@@ -1038,12 +1185,19 @@ pub fn tag(root: &Path, a: &TagArgs) -> Result<String, String> {
         let found = paper_images(root, &folder)
             .into_iter()
             .find(|i| i.id == id && a.source.as_deref().is_none_or(|s| (s == "si") == i.si))
-            .ok_or_else(|| format!("{folder} has no image {id:?}{}: `merlit figures list {}` shows them", a.source.as_ref().map_or(String::new(), |s| format!(" in its {s} text")), a.paper))?;
+            .ok_or_else(|| {
+                format!(
+                    "{folder} has no image {id:?}{}: `merlit figures list {}` shows them",
+                    a.source.as_ref().map_or(String::new(), |s| format!(" in its {s} text")),
+                    a.paper
+                )
+            })?;
         let source = if found.si { "si" } else { "main" }.to_string();
         let entry = figures.figures.iter_mut().find(|f| f.id == id);
         match entry {
             Some(f) => {
-                (f.source, f.page, f.name, f.kind, f.hint) = (source, found.page, name.clone(), kind.clone(), hint.clone());
+                (f.source, f.page, f.name, f.kind, f.hint) =
+                    (source, found.page, name.clone(), kind.clone(), hint.clone());
                 if let Some(p) = &a.panels {
                     f.panels = p.clone();
                 }
@@ -1069,11 +1223,14 @@ pub fn tag(root: &Path, a: &TagArgs) -> Result<String, String> {
 
     // Validate what would be on disk before writing.
     let text = list::dump(&figures);
-    let reloaded = list::load(&text, Some(&key)).map_err(|errors| format!("the new {FIGURES_NAME} is invalid, nothing written:\n  {}", errors.join("\n  ")))?;
-    let doc = records::parse(&fs::read_to_string(paper_file(root, &folder, records::RECORDS_NAME)).unwrap_or_default()).0;
+    let reloaded = list::load(&text, Some(&key))
+        .map_err(|errors| format!("the new {FIGURES_NAME} is invalid, nothing written:\n  {}", errors.join("\n  ")))?;
+    let doc =
+        records::parse(&fs::read_to_string(paper_file(root, &folder, records::RECORDS_NAME)).unwrap_or_default()).0;
     let (main, si) = paper_pages(root, &folder);
     let has_records = paper_file(root, &folder, records::RECORDS_NAME).is_file();
-    let errors = list::file_errors(&DiskSource::new(root), &folder, &reloaded, has_records.then_some(&doc), main.as_ref(), &si);
+    let errors =
+        list::file_errors(&DiskSource::new(root), &folder, &reloaded, has_records.then_some(&doc), main.as_ref(), &si);
     if !errors.is_empty() {
         return Err(format!("the result is invalid, nothing written:\n  {}", errors.join("\n  ")));
     }
@@ -1083,7 +1240,10 @@ pub fn tag(root: &Path, a: &TagArgs) -> Result<String, String> {
     fs::write(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut out = Vec::new();
     if crate::build::db::run(root, &mut out) != 0 {
-        return Err(format!("{FIGURES_NAME} is written, but the records database was not rebuilt:\n{}", String::from_utf8_lossy(&out)));
+        return Err(format!(
+            "{FIGURES_NAME} is written, but the records database was not rebuilt:\n{}",
+            String::from_utf8_lossy(&out)
+        ));
     }
     Ok(format!("{}\n", done.join("\n")))
 }

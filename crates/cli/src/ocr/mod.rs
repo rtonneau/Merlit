@@ -274,7 +274,8 @@ pub fn expanduser(text: &str) -> PathBuf {
             return h;
         }
     }
-    if let Some(rest) = text.strip_prefix("~/").or_else(|| if cfg!(windows) { text.strip_prefix("~\\") } else { None }) {
+    if let Some(rest) = text.strip_prefix("~/").or_else(|| if cfg!(windows) { text.strip_prefix("~\\") } else { None })
+    {
         if let Some(h) = home() {
             return h.join(rest);
         }
@@ -284,7 +285,8 @@ pub fn expanduser(text: &str) -> PathBuf {
 
 /// `Path.resolve()` (not strict): absolute, `.` and `..` folded, the existing part canonical.
 pub fn resolve(path: &Path) -> PathBuf {
-    let absolute = if path.is_absolute() { path.to_path_buf() } else { std::env::current_dir().unwrap_or_default().join(path) };
+    let absolute =
+        if path.is_absolute() { path.to_path_buf() } else { std::env::current_dir().unwrap_or_default().join(path) };
     let mut lexical = PathBuf::new();
     for c in absolute.components() {
         match c {
@@ -467,7 +469,10 @@ fn copy_dir_checked(src: &Path, dst: &Path) -> std::io::Result<()> {
 /// Move a file to `dst`, also to another drive; never onto an existing file.
 pub fn move_file(src: &Path, dst: &Path) -> std::io::Result<()> {
     if dst.exists() {
-        return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, format!("{} already exists", dst.display())));
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            format!("{} already exists", dst.display()),
+        ));
     }
     match rename(src, dst) {
         Ok(()) => Ok(()),
@@ -547,7 +552,16 @@ fn fnmatch_re(pattern: &str) -> Option<Regex> {
                         Some(rest) => (true, rest.to_string()),
                         None => (false, inner),
                     };
-                    let escaped: String = inner.chars().map(|c| if matches!(c, '\\' | '[' | ']' | '^' | '&' | '~') { format!("\\{c}") } else { c.to_string() }).collect();
+                    let escaped: String = inner
+                        .chars()
+                        .map(|c| {
+                            if matches!(c, '\\' | '[' | ']' | '^' | '&' | '~') {
+                                format!("\\{c}")
+                            } else {
+                                c.to_string()
+                            }
+                        })
+                        .collect();
                     re.push('[');
                     if neg {
                         re.push('^');
@@ -610,7 +624,10 @@ pub fn expand_inputs(inputs: &[String]) -> (Vec<PathBuf>, Vec<(String, String)>)
             if found.is_empty() {
                 let kept = !glob(&path.join("*").join(ORIGINALS).join("*.pdf")).is_empty();
                 let hint = if kept {
-                    format!("; its papers are already converted, re-run them with \"{}\"", path.join("*").join(ORIGINALS).join("*.pdf").display())
+                    format!(
+                        "; its papers are already converted, re-run them with \"{}\"",
+                        path.join("*").join(ORIGINALS).join("*.pdf").display()
+                    )
                 } else {
                     String::new()
                 };
@@ -673,7 +690,8 @@ pub fn check_writable(folders: &[PathBuf], name_len: usize, ui: &mut Ui) -> Resu
         }
         let probe = folder.join(name);
         let target = probe.join("assets").join(format!("{}.lite.md", "x".repeat(name_len)));
-        let result = std::fs::create_dir_all(target.parent().expect("parent")).and_then(|()| std::fs::write(&target, b"probe"));
+        let result =
+            std::fs::create_dir_all(target.parent().expect("parent")).and_then(|()| std::fs::write(&target, b"probe"));
         let _ = std::fs::remove_dir_all(&probe); // only the probe created just above
         if let Err(e) = result {
             return Err(format!(
@@ -702,7 +720,13 @@ impl From<String> for Stop {
 }
 
 /// One OCR request on an uploaded file.
-fn request_ocr(client: &mut dyn Mistral, file_id: &str, model: &str, pages: Option<&Pages>, ui: &mut Ui) -> Result<Value, String> {
+fn request_ocr(
+    client: &mut dyn Mistral,
+    file_id: &str,
+    model: &str,
+    pages: Option<&Pages>,
+    ui: &mut Ui,
+) -> Result<Value, String> {
     ui.status(&format!("Running OCR ({model})… this can take a minute"));
     let data = client.ocr(file_id, model, pages)?;
     let n = data.get("pages").and_then(Value::as_arr).map_or(0, Vec::len);
@@ -833,8 +857,13 @@ fn tidy(pdf: &Path, out: &Path, ui: &mut Ui, dry_run: bool) -> bool {
         moves.push((root_full, full.clone()));
     }
     // the full Markdown as it will be once moved: read it where it is now
-    let text_at = moves.iter().find(|(_, dst)| *dst == full && !dst.exists()).map_or(full.clone(), |(src, _)| src.clone());
-    let text = if text_at.is_file() { std::fs::read_to_string(&text_at).ok().map(|t| pytext::universal_newlines(&t)) } else { None };
+    let text_at =
+        moves.iter().find(|(_, dst)| *dst == full && !dst.exists()).map_or(full.clone(), |(src, _)| src.clone());
+    let text = if text_at.is_file() {
+        std::fs::read_to_string(&text_at).ok().map(|t| pytext::universal_newlines(&t))
+    } else {
+        None
+    };
     let relink = text.as_ref().is_some_and(|t| from_originals(t) != *t);
     if moves.is_empty() && !relink {
         return false;
@@ -855,7 +884,9 @@ fn tidy(pdf: &Path, out: &Path, ui: &mut Ui, dry_run: bool) -> bool {
         } else {
             match std::fs::create_dir_all(&kept).and_then(|()| move_file(src, dst)) {
                 Ok(()) => ui.ok(&format!("Moved: {} -> {}", src.display(), dst.display())),
-                Err(e) => ui.warn(&format!("Could not move {} ({}); it stays where it is.", src.display(), io_text(&e))),
+                Err(e) => {
+                    ui.warn(&format!("Could not move {} ({}); it stays where it is.", src.display(), io_text(&e)))
+                }
             }
         }
     }
@@ -874,7 +905,14 @@ fn tidy(pdf: &Path, out: &Path, ui: &mut Ui, dry_run: bool) -> bool {
 /// (stem, output folder, new PDF path or None) from the paper's year and title. The original names
 /// are kept when renaming is off, the PDF is missing, the title or year is unknown, or the new
 /// output folder is taken.
-fn choose_name(pdf: &Path, out: &Path, args: &Args, doc: &Value, ui: &mut Ui, biblio: &mut dyn Biblio) -> (String, PathBuf, Option<PathBuf>) {
+fn choose_name(
+    pdf: &Path,
+    out: &Path,
+    args: &Args,
+    doc: &Value,
+    ui: &mut Ui,
+    biblio: &mut dyn Biblio,
+) -> (String, PathBuf, Option<PathBuf>) {
     let keep = (stem_of(pdf), out.to_path_buf(), None);
     if args.no_rename || !pdf.is_file() {
         return keep;
@@ -902,7 +940,15 @@ fn choose_name(pdf: &Path, out: &Path, args: &Args, doc: &Value, ui: &mut Ui, bi
 }
 
 /// Convert an OCR response, name the paper and write the output (or preview it with --dry-run).
-fn finish(pdf: &Path, out: &Path, args: &Args, ui: &mut Ui, doc: &Value, raw: &str, services: &mut dyn Services) -> Result<String, String> {
+fn finish(
+    pdf: &Path,
+    out: &Path,
+    args: &Args,
+    ui: &mut Ui,
+    doc: &Value,
+    raw: &str,
+    services: &mut dyn Services,
+) -> Result<String, String> {
     let conv = convert(doc, ui)?;
     let old_out = out.to_path_buf();
     let (stem, out, new_pdf) = choose_name(pdf, out, args, doc, ui, services.biblio());
@@ -910,9 +956,17 @@ fn finish(pdf: &Path, out: &Path, args: &Args, ui: &mut Ui, doc: &Value, raw: &s
     let mut named = if pdf.is_file() { target.clone() } else { pdf.to_path_buf() };
     ui.done(
         args.dry_run,
-        &format!("{}: {stem}{}", if args.dry_run { "Would name" } else { "Name" }, if new_pdf.is_some() { "" } else { " (unchanged)" }),
+        &format!(
+            "{}: {stem}{}",
+            if args.dry_run { "Would name" } else { "Name" },
+            if new_pdf.is_some() { "" } else { " (unchanged)" }
+        ),
     );
-    let resolved = if args.dry_run { None } else { bib::resolve(&conv, ui, !args.no_resolve, services.biblio(), Duration::from_millis(100)) };
+    let resolved = if args.dry_run {
+        None
+    } else {
+        bib::resolve(&conv, ui, !args.no_resolve, services.biblio(), Duration::from_millis(100))
+    };
     let lite_text = mdtrim::trim(&conv.markdown).text;
     let mut files: Vec<(String, Content)> = Vec::new();
     if args.write_lite() {
@@ -926,7 +980,10 @@ fn finish(pdf: &Path, out: &Path, args: &Args, ui: &mut Ui, doc: &Value, raw: &s
     }
     if !conv.references.is_empty() {
         let dois = resolved.as_ref().map(|r| r.dois.as_slice()).unwrap_or_default();
-        files.push(("assets/references.md".into(), Content::Text(bib::references_markdown(&conv, dois, &name_of(&named)))));
+        files.push((
+            "assets/references.md".into(),
+            Content::Text(bib::references_markdown(&conv, dois, &name_of(&named))),
+        ));
     }
     if let Some(r) = &resolved {
         files.push(("assets/references.bib".into(), Content::Text(r.bib.clone())));
@@ -959,7 +1016,12 @@ fn finish(pdf: &Path, out: &Path, args: &Args, ui: &mut Ui, doc: &Value, raw: &s
         }
         if pdf.is_file() {
             let backed_up = pdf.starts_with(&old_out) || pdf.starts_with(&out);
-            ui.plan(&format!("Would move: {}{} -> {}", pdf.display(), if backed_up { " (from the backup)" } else { "" }, target.display()));
+            ui.plan(&format!(
+                "Would move: {}{} -> {}",
+                pdf.display(),
+                if backed_up { " (from the backup)" } else { "" },
+                target.display()
+            ));
         }
         return Ok(format!("would be {stem}"));
     }
@@ -981,7 +1043,8 @@ fn finish(pdf: &Path, out: &Path, args: &Args, ui: &mut Ui, doc: &Value, raw: &s
     if source.is_file() {
         let parent = target.parent().expect("parent").to_path_buf();
         let created = !parent.exists();
-        let moved = (if created { std::fs::create_dir(&parent) } else { Ok(()) }).and_then(|()| move_file(&source, &target));
+        let moved =
+            (if created { std::fs::create_dir(&parent) } else { Ok(()) }).and_then(|()| move_file(&source, &target));
         match moved {
             Ok(()) => ui.ok(&format!("Moved: {} -> {}", source.display(), target.display())),
             Err(e) => {
@@ -1062,7 +1125,14 @@ impl Run<'_> {
     }
 
     /// OCR a PDF with the batch's client; the response and its JSON text, saved in `folder` at once.
-    fn ocr(&mut self, pdf: &Path, args: &Args, ui: &mut Ui, guard: Option<(usize, &Path)>, folder: &Path) -> Result<(Value, String), Stop> {
+    fn ocr(
+        &mut self,
+        pdf: &Path,
+        args: &Args,
+        ui: &mut Ui,
+        guard: Option<(usize, &Path)>,
+        folder: &Path,
+    ) -> Result<(Value, String), Stop> {
         let mut client = match self.client(ui) {
             Ok(_) => self.client.take().expect("set").expect("ok"),
             Err(e) => return Err(Stop::Failed(e)),
@@ -1094,12 +1164,10 @@ fn load_response(args: &Args, default: PathBuf, ui: &mut Ui) -> Result<(Value, S
         Some(p) if !p.is_empty() => resolve(&expanduser(p)),
         _ => default,
     };
-    let loaded = std::fs::read_to_string(&source)
-        .map_err(|e| io_text(&e))
-        .and_then(|raw| {
-            let raw = pytext::universal_newlines(&raw);
-            Value::parse(&raw).map(|doc| (doc, raw))
-        });
+    let loaded = std::fs::read_to_string(&source).map_err(|e| io_text(&e)).and_then(|raw| {
+        let raw = pytext::universal_newlines(&raw);
+        Value::parse(&raw).map(|doc| (doc, raw))
+    });
     match loaded {
         Ok(found) => {
             ui.ok(&format!("Loaded saved OCR response: {}", source.display()));
@@ -1113,9 +1181,14 @@ fn load_response(args: &Args, default: PathBuf, ui: &mut Ui) -> Result<(Value, S
 fn convert_si(pdf: &Path, args: &Args, ui: &mut Ui, run: &mut Run) -> Result<(&'static str, String, u8), Stop> {
     let out = si_folder(pdf);
     let stem = name_of(&out);
-    let (lite_rel, ocr_rel, kept_rel) = (format!("{stem}.si.lite.md"), "assets/ocr.si.json".to_string(), format!("{ORIGINALS}/{stem}.si.pdf"));
+    let (lite_rel, ocr_rel, kept_rel) =
+        (format!("{stem}.si.lite.md"), "assets/ocr.si.json".to_string(), format!("{ORIGINALS}/{stem}.si.pdf"));
     if !out.join(format!("{stem}.lite.md")).is_file() {
-        return Err(format!("--si needs the PDF inside an existing paper folder holding {stem}.lite.md; {} has none.", out.display()).into());
+        return Err(format!(
+            "--si needs the PDF inside an existing paper folder holding {stem}.lite.md; {} has none.",
+            out.display()
+        )
+        .into());
     }
     if args.output.is_some() || args.pages.as_deref().is_some_and(|p| !p.is_empty() && !pages_ok(p)) {
         return Err("--si takes no -o, and --pages must look like 0-5 or 0,2-4.".to_string().into());
@@ -1160,7 +1233,8 @@ fn convert_si(pdf: &Path, args: &Args, ui: &mut Ui, run: &mut Run) -> Result<(&'
     };
     let conv = convert_serde(&lite::prefix_si_images(&doc.to_serde()), ui)?;
     let lite_text = mdtrim::trim(&conv.markdown).text;
-    let mut files: Vec<(String, Content)> = vec![(lite_rel.clone(), Content::Text(lite_text.clone())), (ocr_rel.clone(), Content::Text(raw))];
+    let mut files: Vec<(String, Content)> =
+        vec![(lite_rel.clone(), Content::Text(lite_text.clone())), (ocr_rel.clone(), Content::Text(raw))];
     let mut taken = Vec::new();
     for (name, blob) in &conv.images {
         let existing = out.join("assets").join(name);
@@ -1171,7 +1245,11 @@ fn convert_si(pdf: &Path, args: &Args, ui: &mut Ui, run: &mut Run) -> Result<(&'
         }
     }
     if !taken.is_empty() {
-        ui.warn(&format!("{} SI figure(s) not written, their names are already used: {}", taken.len(), taken.join(", ")));
+        ui.warn(&format!(
+            "{} SI figure(s) not written, their names are already used: {}",
+            taken.len(),
+            taken.join(", ")
+        ));
     }
     if args.dry_run {
         for (rel, _) in &files {
@@ -1200,7 +1278,9 @@ fn convert_si(pdf: &Path, args: &Args, ui: &mut Ui, run: &mut Run) -> Result<(&'
         let _ = std::fs::remove_file(cache);
     }
     if out.join("corrections.yaml").is_file() {
-        ui.warn(&format!("{stem} has a corrections.yaml: run `merlit build lite {stem}` so its SI corrections are applied."));
+        ui.warn(&format!(
+            "{stem} has a corrections.yaml: run `merlit build lite {stem}` so its SI corrections are applied."
+        ));
     }
     ui.summary(
         &format!("Converted SI of {stem}"),
@@ -1282,7 +1362,11 @@ fn convert_main(mut pdf: PathBuf, args: &Args, ui: &mut Ui, run: &mut Run) -> Re
             return Err(format!("Bad --pages value {}; use e.g. 0-5 or 0,2-4.", pytext::repr_str(p)).into());
         }
     }
-    if args.from_json.is_none() && !args.force && out.is_dir() && ocr_json_of(&out, in_source(&out).as_deref()).is_some() {
+    if args.from_json.is_none()
+        && !args.force
+        && out.is_dir()
+        && ocr_json_of(&out, in_source(&out).as_deref()).is_some()
+    {
         // a second run on the same PDF: at most a tidy of an older layout, nothing billed
         if tidy(&pdf, &out, ui, args.dry_run) {
             return Ok(("already done", if args.dry_run { "would tidy" } else { "tidied" }.into(), 0));
@@ -1323,7 +1407,9 @@ fn convert_main(mut pdf: PathBuf, args: &Args, ui: &mut Ui, run: &mut Run) -> Re
             args.pages.as_deref().filter(|p| !p.is_empty()).map(|p| format!(" on pages {p}")).unwrap_or_default()
         ));
         if is_guarded {
-            ui.plan(&format!("Would OCR the first {PROBE_PAGES} pages first, and stop there if the paper is already in the base"));
+            ui.plan(&format!(
+                "Would OCR the first {PROBE_PAGES} pages first, and stop there if the paper is already in the base"
+            ));
         }
         if !args.no_resolve {
             ui.plan("Would look the references up on Crossref");
@@ -1366,7 +1452,8 @@ fn convert_main(mut pdf: PathBuf, args: &Args, ui: &mut Ui, run: &mut Run) -> Re
     let name_len = name_of(&out).chars().count().max(stem.chars().count()).max(STEM_MAX);
     check_writable(&folders, name_len, ui)?;
     // never inside DIR: with --force, DIR is backed up before the saved copy is removed
-    let cache_folder = if pdf.starts_with(&out) { out_parent } else { pdf.parent().unwrap_or(Path::new("")).to_path_buf() };
+    let cache_folder =
+        if pdf.starts_with(&out) { out_parent } else { pdf.parent().unwrap_or(Path::new("")).to_path_buf() };
     let guard = is_guarded.then_some((0, out.as_path()));
     let (doc, raw) = run.ocr(&pdf, args, ui, guard, &cache_folder)?;
     let detail = finish(&pdf, &out, args, ui, &doc, &raw, run.services)?;
@@ -1413,7 +1500,9 @@ pub fn run(args: &Args, services: &mut dyn Services, out: &mut dyn Write, err: &
             .join(", ");
         let rows: Vec<(String, String)> = results
             .iter()
-            .map(|(name, status, detail)| (name.clone(), if detail.is_empty() { status.to_string() } else { format!("{status}: {detail}") }))
+            .map(|(name, status, detail)| {
+                (name.clone(), if detail.is_empty() { status.to_string() } else { format!("{status}: {detail}") })
+            })
             .collect();
         ui.summary(&format!("Batch: {title}"), &rows);
     }

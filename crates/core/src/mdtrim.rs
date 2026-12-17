@@ -208,7 +208,8 @@ mod tests {
         plain.push("thanks".into());
         let mut marked: Vec<String> = Vec::new();
         for (i, ln) in plain.iter().enumerate() {
-            marked.extend([format!("<!-- page {} -->", i + 1), String::new(), ln.clone()]); // markers triple the line count
+            marked.extend([format!("<!-- page {} -->", i + 1), String::new(), ln.clone()]);
+            // markers triple the line count
         }
         let plain_refs: Vec<&str> = plain.iter().map(String::as_str).collect();
         let marked_refs: Vec<&str> = marked.iter().map(String::as_str).collect();
@@ -239,7 +240,12 @@ mod tests {
     fn trim_matches_the_old_output_apart_from_markers() {
         let pages = ["# T\n\nl1\nl2\nl3", "l4\nl5\nl6", "## Acknowledgements\n\nthanks"];
         let plain = pages.join("\n\n");
-        let marked = pages.iter().enumerate().map(|(i, t)| format!("<!-- page {} -->\n\n{t}", i + 1)).collect::<Vec<_>>().join("\n\n");
+        let marked = pages
+            .iter()
+            .enumerate()
+            .map(|(i, t)| format!("<!-- page {} -->\n\n{t}", i + 1))
+            .collect::<Vec<_>>()
+            .join("\n\n");
         assert!(!trim(&plain).text.contains("Acknowledgements"));
         assert_eq!(strip_markers(&trim(&marked).text), trim(&plain).text);
     }
@@ -270,12 +276,7 @@ mod tests {
             assert_eq!(!strip_back_matter(&refs).1.is_empty(), is_cut, "{head:?}");
         }
         // page counters: `\w` takes any letter; `\s` the separators
-        let furniture = [
-            "3 Page 4 of 12",
-            "Page 4 of 12\u{1f}5",
-            "12 Décembre 2024 10:11:12",
-            "Page ٤ of ١٢",
-        ];
+        let furniture = ["3 Page 4 of 12", "Page 4 of 12\u{1f}5", "12 Décembre 2024 10:11:12", "Page ٤ of ١٢"];
         for f in furniture {
             assert!(page_re().is_match(f), "{f:?}");
         }

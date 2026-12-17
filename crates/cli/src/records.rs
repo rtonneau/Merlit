@@ -63,7 +63,10 @@ fn scalar_json(s: &Scalar) -> String {
 fn value_json(v: &Value) -> String {
     match v {
         Value::Scalar(s) => scalar_json(s),
-        Value::Map(entries) => format!("{{{}}}", entries.iter().map(|(k, s)| format!("{}: {}", json_str(k), scalar_json(s))).collect::<Vec<_>>().join(", ")),
+        Value::Map(entries) => format!(
+            "{{{}}}",
+            entries.iter().map(|(k, s)| format!("{}: {}", json_str(k), scalar_json(s))).collect::<Vec<_>>().join(", ")
+        ),
     }
 }
 
@@ -78,12 +81,17 @@ pub fn parse_json(text: &str) -> String {
         .records()
         .iter()
         .map(|r| {
-            let fields: Vec<String> = r.fields().map(|(k, v)| format!("[{}, {}]", json_str(k), value_json(v))).collect();
+            let fields: Vec<String> =
+                r.fields().map(|(k, v)| format!("[{}, {}]", json_str(k), value_json(v))).collect();
             format!("{{\"line\": {}, \"fields\": [{}]}}", r.line, fields.join(", "))
         })
         .collect();
     let version = doc.schema_version.map_or("null".to_string(), |v| v.to_string());
-    format!("{{\"errors\": [{}], \"schema_version\": {version}, \"records\": [{}]}}", errors.join(", "), recs.join(", "))
+    format!(
+        "{{\"errors\": [{}], \"schema_version\": {version}, \"records\": [{}]}}",
+        errors.join(", "),
+        recs.join(", ")
+    )
 }
 
 /// `merlit records parse [FILE|-]`: [`parse_json`] of the file (standard input for `-`), exit 0;

@@ -157,7 +157,10 @@ pub struct WordBody {
 /// to its end when the page stops waiting.
 pub async fn set_word_pane(State(pane): State<Arc<WordPane>>, Json(body): Json<WordBody>) -> Response {
     let Some(change) = Change::begin(&pane) else {
-        return crate::error(StatusCode::CONFLICT, "the Word pane is being turned on or off already; answer the window of Windows first");
+        return crate::error(
+            StatusCode::CONFLICT,
+            "the Word pane is being turned on or off already; answer the window of Windows first",
+        );
     };
     let run = move || {
         let change = change;
@@ -218,7 +221,12 @@ pub mod test_net {
         fn get(&self, request: &Request, _timeout: std::time::Duration) -> Result<Response, String> {
             let header = |k: &str, v: &str| (k.to_string(), v.to_string());
             let url = &request.url;
-            let ok = |headers: Vec<(String, String)>, body: &str| Response { status: 200, reason: "OK".into(), headers, body: body.into() };
+            let ok = |headers: Vec<(String, String)>, body: &str| Response {
+                status: 200,
+                reason: "OK".into(),
+                headers,
+                body: body.into(),
+            };
             if url.starts_with("https://api.crossref.org/works?rows=0") {
                 let pool = if request.headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("crossref-api-key")) {
                     "plus"
@@ -264,7 +272,10 @@ pub mod test_net {
                 return Ok(ok(vec![], body));
             }
             if url.starts_with("https://api.openalex.org/works?") {
-                return Ok(ok(vec![header("X-RateLimit-Limit-USD", "0.1"), header("X-RateLimit-Remaining-USD", "0.05")], "{}"));
+                return Ok(ok(
+                    vec![header("X-RateLimit-Limit-USD", "0.1"), header("X-RateLimit-Remaining-USD", "0.05")],
+                    "{}",
+                ));
             }
             Err(format!("no canned answer for {url}"))
         }
@@ -284,7 +295,16 @@ mod tests {
     }
 
     fn pane_state(on: bool) -> Status {
-        Status { certificate: on, expires: None, ends_soon: false, registered: on, sign_in: on, running: on, present: on, notes: vec![] }
+        Status {
+            certificate: on,
+            expires: None,
+            ends_soon: false,
+            registered: on,
+            sign_in: on,
+            running: on,
+            present: on,
+            notes: vec![],
+        }
     }
 
     fn word_app(setup: WordSetup, available: bool) -> axum::Router {
@@ -309,18 +329,32 @@ mod tests {
     // scenario: word-citations/Disabling removes everything
     #[tokio::test]
     async fn the_word_switch_calls_the_one_function_and_shows_its_state_and_its_failure() {
-        let app = word_app(|action| match action {
-            Action::Enable => Ok(pane_state(true)),
-            Action::Disable => Err("the certificate is still trusted".into()),
-            Action::Status => Ok(Status { certificate: false, ends_soon: true, expires: Some(Default::default()), ..pane_state(true) }),
-        }, true);
+        let app = word_app(
+            |action| match action {
+                Action::Enable => Ok(pane_state(true)),
+                Action::Disable => Err("the certificate is still trusted".into()),
+                Action::Status => Ok(Status {
+                    certificate: false,
+                    ends_soon: true,
+                    expires: Some(Default::default()),
+                    ..pane_state(true)
+                }),
+            },
+            true,
+        );
         let (st, v) = word_call(&app, Some(true)).await;
-        assert_eq!((st, &v["turned_on"], &v["complete"], &v["busy"]), (StatusCode::OK, &true.into(), &true.into(), &false.into()));
+        assert_eq!(
+            (st, &v["turned_on"], &v["complete"], &v["busy"]),
+            (StatusCode::OK, &true.into(), &true.into(), &false.into())
+        );
         let (st, v) = word_call(&app, Some(false)).await;
         assert_eq!((st, &v["error"]), (StatusCode::INTERNAL_SERVER_ERROR, &"the certificate is still trusted".into()));
         // a failed change does not block the next look; a certificate close to its end is still a pane that is on
         let (_, v) = word_call(&app, None).await;
-        assert_eq!((&v["turned_on"], &v["complete"], &v["ends_soon"], &v["expires"]), (&true.into(), &false.into(), &true.into(), &"1970-01-01".into()));
+        assert_eq!(
+            (&v["turned_on"], &v["complete"], &v["ends_soon"], &v["expires"]),
+            (&true.into(), &false.into(), &true.into(), &"1970-01-01".into())
+        );
     }
 
     #[tokio::test]
@@ -334,14 +368,17 @@ mod tests {
         use std::sync::{Condvar, Mutex};
         /// (the change has begun, Windows is answered)
         static ASKED: (Mutex<(bool, bool)>, Condvar) = (Mutex::new((false, false)), Condvar::new());
-        let app = word_app(|action| {
-            if action == Action::Enable {
-                let mut asked = ASKED.0.lock().unwrap();
-                asked.0 = true;
-                let _answered = ASKED.1.wait_while(asked, |a| !a.1).unwrap();
-            }
-            Ok(pane_state(true))
-        }, true);
+        let app = word_app(
+            |action| {
+                if action == Action::Enable {
+                    let mut asked = ASKED.0.lock().unwrap();
+                    asked.0 = true;
+                    let _answered = ASKED.1.wait_while(asked, |a| !a.1).unwrap();
+                }
+                Ok(pane_state(true))
+            },
+            true,
+        );
         let first = tokio::spawn({
             let app = app.clone();
             async move { word_call(&app, Some(true)).await }

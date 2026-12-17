@@ -21,7 +21,9 @@ impl Value {
     pub fn py_str(&self) -> String {
         match self {
             Value::Text(t) => t.clone(),
-            Value::List(items) => format!("[{}]", items.iter().map(|i| crate::pytext::repr_str(i)).collect::<Vec<_>>().join(", ")),
+            Value::List(items) => {
+                format!("[{}]", items.iter().map(|i| crate::pytext::repr_str(i)).collect::<Vec<_>>().join(", "))
+            }
         }
     }
 
@@ -46,10 +48,7 @@ pub type Frontmatter = BTreeMap<String, Value>;
 pub fn parse(doc: &str) -> (Frontmatter, &str) {
     let mut map = Frontmatter::new();
     let text = doc.strip_prefix('\u{feff}').unwrap_or(doc);
-    let Some(rest) = text
-        .strip_prefix("---\r\n")
-        .or_else(|| text.strip_prefix("---\n"))
-    else {
+    let Some(rest) = text.strip_prefix("---\r\n").or_else(|| text.strip_prefix("---\n")) else {
         return (map, text);
     };
     let mut offset = 0;
@@ -103,11 +102,7 @@ fn parse_value(v: &str) -> Value {
     let v = strip_comment(v);
     if v.starts_with('[') && v.ends_with(']') {
         let inner = &v[1..v.len() - 1];
-        let items = inner
-            .split(',')
-            .map(unquote)
-            .filter(|s| !s.is_empty())
-            .collect();
+        let items = inner.split(',').map(unquote).filter(|s| !s.is_empty()).collect();
         Value::List(items)
     } else {
         Value::Text(unquote(v))
@@ -186,7 +181,10 @@ fn check_line(line: &str) -> Option<(&str, &str)> {
     if !(first.is_ascii_alphabetic() || first == '_') {
         return None;
     }
-    let end = line.char_indices().find(|&(_, c)| !(c.is_alphanumeric() || c == '_' || c == '-')).map_or(line.len(), |(i, _)| i);
+    let end = line
+        .char_indices()
+        .find(|&(_, c)| !(c.is_alphanumeric() || c == '_' || c == '-'))
+        .map_or(line.len(), |(i, _)| i);
     let value = line[end..].strip_prefix(':')?;
     Some((&line[..end], value.trim_start_matches(is_space)))
 }
@@ -208,7 +206,9 @@ pub fn parse_check(text: &str) -> Option<Frontmatter> {
                 Some(end) if end > 0 => &val[1..end],
                 _ => after,
             };
-            Value::List(inner.split(',').filter(|x| !strip(x).is_empty()).map(|x| unquote_item(strip(x)).to_string()).collect())
+            Value::List(
+                inner.split(',').filter(|x| !strip(x).is_empty()).map(|x| unquote_item(strip(x)).to_string()).collect(),
+            )
         } else if let Some(q) = val.chars().next().filter(|c| *c == '"' || *c == '\'') {
             let body = &val[1..];
             Value::Text(body.find(q).map_or(body, |end| &body[..end]).to_string())

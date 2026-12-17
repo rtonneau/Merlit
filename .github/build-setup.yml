@@ -10,3 +10,7 @@
 - name: Web front end
   shell: bash
   run: cd dashboard/web && npm ci && npm run build
+# .cargo/config.toml leaves CPUs free on workstations; a release build uses every core.
+- name: Use every core
+  shell: bash
+  run: echo "CARGO_BUILD_JOBS=default" >> "$GITHUB_ENV"

@@ -12,7 +12,7 @@ use merlit_core::pytext;
 use unicode_normalization::UnicodeNormalization;
 
 use super::render::{cut, py_repr, refusal};
-use super::{Fail, R, AGENT_HEADER, BODY_MAX, CONNECT_TIMEOUT, DEFAULT_URL, NAME, URL_ENV, VERSION};
+use super::{Fail, AGENT_HEADER, BODY_MAX, CONNECT_TIMEOUT, DEFAULT_URL, NAME, R, URL_ENV, VERSION};
 use crate::pyjson::Value as V;
 
 /// Where the Dashboard server is: `url` as the messages name it, the address connected to (always
@@ -236,7 +236,10 @@ pub fn segment(value: &V, what: &str, slash: bool) -> R<String> {
         return Err(Fail::Refused(format!("{what} {} is not a valid name", pytext::repr_str(s))));
     }
     if !slash && (s.contains('/') || s.contains('\\')) {
-        return Err(Fail::Refused(format!("{what} {} is not a valid name: it may not hold / or \\", pytext::repr_str(s))));
+        return Err(Fail::Refused(format!(
+            "{what} {} is not a valid name: it may not hold / or \\",
+            pytext::repr_str(s)
+        )));
     }
     Ok(quote(s, false))
 }
@@ -378,7 +381,8 @@ impl Client {
             }
         };
         if (300..400).contains(&answer.status) {
-            let location = answer.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("location")).map(|(_, v)| v.as_str());
+            let location =
+                answer.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("location")).map(|(_, v)| v.as_str());
             return Err(Fail::Refused(format!(
                 "The server at {} answered {} (a redirect to {}), which the bridge does not follow: it is not the \
                  Dashboard, or {URL_ENV} is wrong.",
@@ -479,8 +483,9 @@ fn read_answer<B: BufRead>(r: &mut B, limit: usize) -> Result<Answer, Io> {
     if header("transfer-encoding").is_some_and(|v| v.to_ascii_lowercase().contains("chunked")) {
         while body.len() < limit {
             let size_line = line(r, "chunk size")?;
-            let size = usize::from_str_radix(size_line.split(';').next().unwrap_or("").trim(), 16)
-                .map_err(|_| Io::Other(format!("IncompleteRead: bad chunk size {}", py_repr(&V::Str(size_line.clone())))))?;
+            let size = usize::from_str_radix(size_line.split(';').next().unwrap_or("").trim(), 16).map_err(|_| {
+                Io::Other(format!("IncompleteRead: bad chunk size {}", py_repr(&V::Str(size_line.clone()))))
+            })?;
             if size == 0 {
                 break;
             }

@@ -139,7 +139,18 @@ fn markers(text: &str) -> Vec<String> {
 /// The converter on a loose papers/<NEW>.pdf from the saved response.
 fn convert(root: &Path) -> PathBuf {
     let pdf = root.join("papers").join(format!("{NEW}.pdf"));
-    let out = merlit(root, &["ocr", pdf.to_str().unwrap(), "--from-json", saved_ocr().to_str().unwrap(), "--no-rename", "--no-resolve", "--no-color"]);
+    let out = merlit(
+        root,
+        &[
+            "ocr",
+            pdf.to_str().unwrap(),
+            "--from-json",
+            saved_ocr().to_str().unwrap(),
+            "--no-rename",
+            "--no-resolve",
+            "--no-color",
+        ],
+    );
     assert_eq!(code(&out), 0, "{}", String::from_utf8_lossy(&out.stderr));
     root.join("papers").join(NEW)
 }
@@ -156,7 +167,8 @@ fn check(root: &Path) -> (Vec<String>, u64) {
     let out = merlit(root, &["check", "--json"]);
     assert!([0, 1].contains(&code(&out)), "{}", String::from_utf8_lossy(&out.stderr));
     let found: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    let errors = found["errors"].as_array().unwrap().iter().map(|e| e["message"].as_str().unwrap().to_string()).collect();
+    let errors =
+        found["errors"].as_array().unwrap().iter().map(|e| e["message"].as_str().unwrap().to_string()).collect();
     (errors, found["papers"].as_u64().unwrap())
 }
 
@@ -253,7 +265,10 @@ fn si_dry_run_writes_nothing() {
     let out = convert_si(&root, &folder.join("supplement.pdf"), &["--dry-run"]);
     assert_eq!(code(&out), 0, "{}", String::from_utf8_lossy(&out.stderr));
     let stdout = String::from_utf8(out.stdout).unwrap();
-    assert!(stdout.contains("si.lite.md") && stdout.contains("ocr.si.json") && stdout.contains("supplement.pdf"), "{stdout}");
+    assert!(
+        stdout.contains("si.lite.md") && stdout.contains("ocr.si.json") && stdout.contains("supplement.pdf"),
+        "{stdout}"
+    );
     assert!(!folder.join(format!("{PAPER}.si.lite.md")).exists());
     assert!(!folder.join("assets").join("ocr.si.json").exists());
     assert!(folder.join("supplement.pdf").is_file());
@@ -299,7 +314,8 @@ fn si_figures_get_the_si_prefix_and_match_build_lite() {
     std::fs::write(&saved, serde_json::to_string(&doc).unwrap()).unwrap();
     assert_eq!(code(&convert_si(&root, &folder.join("supplement.pdf"), &["--from-json", saved.to_str().unwrap()])), 0);
     let si = text(&folder.join(format!("{PAPER}.si.lite.md")));
-    let links: Vec<&str> = si.match_indices("](").map(|(i, _)| &si[i + 2..i + 2 + si[i + 2..].find(')').unwrap()]).collect();
+    let links: Vec<&str> =
+        si.match_indices("](").map(|(i, _)| &si[i + 2..i + 2 + si[i + 2..].find(')').unwrap()]).collect();
     assert_eq!(links, ["assets/si-img-0.jpeg"]);
     assert_eq!(std::fs::read(folder.join("assets").join("si-img-0.jpeg")).unwrap(), b"SI FIGURE");
     assert_eq!(std::fs::read(&main_figure).unwrap(), b"MAIN FIGURE");

@@ -67,7 +67,9 @@ fn scalar(key: &str, value: &str) -> Result<String, String> {
     static COMMENT: OnceLock<Regex> = OnceLock::new();
     if value.starts_with('"') {
         let double = DOUBLE.get_or_init(|| py_regex(r#"^"((?:[^"\\]|\\.)*)"\s*(?:#.*)?$"#));
-        let m = double.captures(value).ok_or_else(|| format!("{key}: unterminated or trailing text after the double-quoted string"))?;
+        let m = double
+            .captures(value)
+            .ok_or_else(|| format!("{key}: unterminated or trailing text after the double-quoted string"))?;
         if m[1].contains('\t') {
             return Err(format!("{key}: literal tab character in the text (write \\t inside double quotes)"));
         }
@@ -76,7 +78,9 @@ fn scalar(key: &str, value: &str) -> Result<String, String> {
     }
     if value.starts_with('\'') {
         let single = SINGLE.get_or_init(|| py_regex(r"^'((?:[^']|'')*)'\s*(?:#.*)?$"));
-        let m = single.captures(value).ok_or_else(|| format!("{key}: unterminated or trailing text after the single-quoted string"))?;
+        let m = single
+            .captures(value)
+            .ok_or_else(|| format!("{key}: unterminated or trailing text after the single-quoted string"))?;
         if m[1].contains('\t') {
             return Err(format!("{key}: literal tab character in the text (write \\t inside double quotes)"));
         }
@@ -174,9 +178,18 @@ pub fn parse(text: &str) -> (Vec<Correction>, Vec<String>) {
         } else if wrong == right {
             errors.push(format!("entry of line {}: wrong and right are the same", e.line));
         } else if page_marker_re().is_match(&right) {
-            errors.push(format!("entry of line {}: right holds a '<!-- page N -->' line (page markers are generated)", e.line));
+            errors.push(format!(
+                "entry of line {}: right holds a '<!-- page N -->' line (page markers are generated)",
+                e.line
+            ));
         }
-        out.push(Correction { wrong, right, page: e.page.unwrap_or(0), si: e.source.as_deref() == Some("si"), line: e.line });
+        out.push(Correction {
+            wrong,
+            right,
+            page: e.page.unwrap_or(0),
+            si: e.source.as_deref() == Some("si"),
+            line: e.line,
+        });
     }
     (out, errors)
 }
@@ -230,7 +243,11 @@ pub fn apply(text: &str, corrections: &[Correction]) -> (Vec<String>, Vec<String
     for c in corrections {
         let label = format!("corrections.yaml line {} ({}page {})", c.line, if c.si { "SI " } else { "" }, c.page);
         let Some((start, end)) = page_span(&text, c.page) else {
-            problems.push(format!("{label}: page {} has no text in the .lite.md; wrong text {} not applied", c.page, shown(&c.wrong)));
+            problems.push(format!(
+                "{label}: page {} has no text in the .lite.md; wrong text {} not applied",
+                c.page,
+                shown(&c.wrong)
+            ));
             continue;
         };
         let body = &text[start..end];
@@ -279,22 +296,37 @@ pub struct Finding {
 ///
 /// `path` is the `corrections.yaml` path as shown, `lite_name` the text's file name, `folder` the
 /// paper folder (named in the command to run).
-pub fn unchecked_errors(text: &str, corrections: &[Correction], path: &str, lite_name: &str, folder: &str, si: bool) -> Vec<Finding> {
+pub fn unchecked_errors(
+    text: &str,
+    corrections: &[Correction],
+    path: &str,
+    lite_name: &str,
+    folder: &str,
+    si: bool,
+) -> Vec<Finding> {
     let mut found = Vec::new();
     let place = if si { "SI page" } else { "page" };
     for (i, c) in corrections.iter().enumerate() {
         let label = format!("{path}: line {} ({place} {})", c.line, c.page);
         let Some((start, end)) = page_span(text, c.page) else {
-            found.push(Finding { message: format!("{label}: page {} has no text in the {lite_name}", c.page), stale: false });
+            found.push(Finding {
+                message: format!("{label}: page {} has no text in the {lite_name}", c.page),
+                stale: false,
+            });
             continue;
         };
         let body = &text[start..end];
-        let chained = corrections[i + 1..].iter().any(|d| d.page == c.page && (d.wrong.contains(&c.right) || c.right.contains(&d.wrong)));
+        let chained = corrections[i + 1..]
+            .iter()
+            .any(|d| d.page == c.page && (d.wrong.contains(&c.right) || c.right.contains(&d.wrong)));
         let pending = body.contains(&c.wrong) && !c.right.contains(&c.wrong);
         if pending || (!body.contains(&c.right) && !chained) {
             let stale = body.contains(&c.wrong);
             let state = if stale { "not applied" } else { "unmatched: neither wrong nor right text found" };
-            found.push(Finding { message: format!("{label}: correction {state}; run `{REBUILD_COMMAND} {folder}`"), stale });
+            found.push(Finding {
+                message: format!("{label}: correction {state}; run `{REBUILD_COMMAND} {folder}`"),
+                stale,
+            });
         }
     }
     found
@@ -312,7 +344,8 @@ mod tests {
     }
 
     const YAML: &str = "- wrong: \"Body tcxt of\"\n  right: \"Body text of\"\n  page: 2\n";
-    const SI_ENTRY: &str = "- wrong: \"Supplementary tcxt of\"\n  right: \"Supplementary text of\"\n  page: 2\n  source: si\n";
+    const SI_ENTRY: &str =
+        "- wrong: \"Supplementary tcxt of\"\n  right: \"Supplementary text of\"\n  page: 2\n  source: si\n";
 
     // test_parse_accepts_plain_single_and_double_quoted_text
     #[test]
@@ -322,7 +355,8 @@ mod tests {
                     - wrong: plain text # not part of it\n  right: \"\"\n  page: 12\n";
         let (entries, errors) = parse(text);
         assert!(errors.is_empty(), "{errors:?}");
-        let got: Vec<(&str, &str, u64)> = entries.iter().map(|e| (e.wrong.as_str(), e.right.as_str(), e.page)).collect();
+        let got: Vec<(&str, &str, u64)> =
+            entries.iter().map(|e| (e.wrong.as_str(), e.right.as_str(), e.page)).collect();
         assert_eq!(got, [("line one\nline two", "it's fixed", 3), ("plain text", "", 12)]);
     }
 
@@ -368,7 +402,8 @@ mod tests {
             ]
         );
         assert_eq!(entries.len(), 1);
-        assert_eq!(parse("- wrong: \"a\"\n  right: b\n  page: '٣'\n").0[0].page, 3); // any Unicode digit, as int()
+        assert_eq!(parse("- wrong: \"a\"\n  right: b\n  page: '٣'\n").0[0].page, 3);
+        // any Unicode digit, as int()
     }
 
     // test_an_empty_list_is_no_correction
@@ -395,7 +430,10 @@ mod tests {
         let (states, problems) = apply(text, &[c("foo", "x", 2, 4), c("bar", "y", 9, 8)]);
         assert_eq!(states, [text]);
         assert_eq!(problems[0], "corrections.yaml line 4 (page 2): wrong text 'foo' not found on the page");
-        assert_eq!(problems[1], "corrections.yaml line 8 (page 9): page 9 has no text in the .lite.md; wrong text 'bar' not applied");
+        assert_eq!(
+            problems[1],
+            "corrections.yaml line 8 (page 9): page 9 has no text in the .lite.md; wrong text 'bar' not applied"
+        );
     }
 
     // test_ambiguous_correction_is_reported_and_not_applied
@@ -432,7 +470,10 @@ mod tests {
     fn long_and_odd_wrong_texts_show_as_python_reprs() {
         let long = "x".repeat(61);
         let (_, problems) = apply("<!-- page 1 -->\n\ny\n", &[c(&long, "z", 1, 1), c("it's\t\\", "z", 1, 2)]);
-        assert_eq!(problems[0], format!("corrections.yaml line 1 (page 1): wrong text '{}...' not found on the page", "x".repeat(57)));
+        assert_eq!(
+            problems[0],
+            format!("corrections.yaml line 1 (page 1): wrong text '{}...' not found on the page", "x".repeat(57))
+        );
         assert_eq!(problems[1], "corrections.yaml line 2 (page 1): wrong text \"it's\\t\\\\\" not found on the page");
     }
 
@@ -489,7 +530,14 @@ mod tests {
         let text = "<!-- page 1 -->\n\n# T\n\n<!-- page 2 -->\n\ntwo\n";
         let chain = [c("one", "two", 2, 1), c("two", "three", 2, 4)];
         let found = unchecked_errors(text, &chain, "p/corrections.yaml", "X.lite.md", "X", false);
-        assert_eq!(found, [Finding { message: "p/corrections.yaml: line 4 (page 2): correction not applied; run `merlit build lite X`".into(), stale: true }]);
+        assert_eq!(
+            found,
+            [Finding {
+                message: "p/corrections.yaml: line 4 (page 2): correction not applied; run `merlit build lite X`"
+                    .into(),
+                stale: true
+            }]
+        );
         let found = unchecked_errors(text, &[c("zzz", "yyy", 2, 1), c("a", "b", 7, 4)], "p", "X.si.lite.md", "X", true);
         assert_eq!(
             found,

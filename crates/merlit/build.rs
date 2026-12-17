@@ -30,7 +30,8 @@ fn resources() {
         return;
     }
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"));
-    let icon = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR")).join("../app/assets/merlit.ico");
+    let icon = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"))
+        .join("../app/assets/merlit.ico");
     println!("cargo:rerun-if-changed={}", icon.display());
     println!("cargo:rerun-if-changed=build.rs");
     let manifest = out.join("merlit.manifest");
@@ -38,6 +39,7 @@ fn resources() {
     // 24 is RT_MANIFEST; the resource compiler reads forward slashes in a path
     let slashed = |p: &PathBuf| p.display().to_string().replace('\\', "/");
     let rc = out.join("merlit.rc");
-    std::fs::write(&rc, format!("1 ICON \"{}\"\n1 24 \"{}\"\n", slashed(&icon), slashed(&manifest))).expect("write the resource script");
+    std::fs::write(&rc, format!("1 ICON \"{}\"\n1 24 \"{}\"\n", slashed(&icon), slashed(&manifest)))
+        .expect("write the resource script");
     embed_resource::compile(&rc, embed_resource::NONE).manifest_required().expect("compile the resources");
 }

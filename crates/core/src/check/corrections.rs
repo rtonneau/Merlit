@@ -33,7 +33,15 @@ fn findings(src: &dyn FileSource, paths: &Paths, folder: &str) -> Result<Vec<(&'
         if !src.is_file(&lite_rel) {
             // the main text's absence is reported by the paper check
             if si {
-                found.extend(entries.iter().map(|c| (KIND_CORRECTION, format!("{shown}: line {}: the entry is marked `source: si` but the paper has no {name}", c.line))));
+                found.extend(entries.iter().map(|c| {
+                    (
+                        KIND_CORRECTION,
+                        format!(
+                            "{shown}: line {}: the entry is marked `source: si` but the paper has no {name}",
+                            c.line
+                        ),
+                    )
+                }));
             }
             continue;
         }
@@ -41,7 +49,8 @@ fn findings(src: &dyn FileSource, paths: &Paths, folder: &str) -> Result<Vec<(&'
         let ocr = format!("{dir}/assets/{}", lite::ocr_name(si));
         if src.is_file(&ocr) {
             // the raw text is at hand: the real test
-            let doc: serde_json::Value = serde_json::from_str(&read_strict(src, paths, &ocr)?).map_err(|e| format!("{}: not valid JSON ({e})", paths.show(&ocr)))?;
+            let doc: serde_json::Value = serde_json::from_str(&read_strict(src, paths, &ocr)?)
+                .map_err(|e| format!("{}: not valid JSON ({e})", paths.show(&ocr)))?;
             let (raw, _) = lite::lite_text(&doc, si).map_err(|e| format!("{}: {e}", paths.show(&ocr)))?;
             let (states, problems) = corrections::apply(&raw, &entries);
             if !problems.is_empty() {

@@ -1,10 +1,12 @@
 # The fast check of every pull request and of each push to main: one Windows job, the web
-# front end, the install script tests, then every Rust test. Not a required check (no branch
-# protection). The macOS run is full.yml, nightly.
+# front end, the install script tests, the Rust format, then every Rust test. `fast` is the
+# required check of main: keep the job's name. Clippy and the macOS run are in full.yml, nightly.
 name: CI
 
 on:
   pull_request:
+    # ready_for_review: drafts are skipped, so run again when a pull request leaves draft.
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
 
@@ -12,8 +14,14 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
+  # Use every core here: both override the limits .cargo/config.toml sets for workstations.
+  CARGO_BUILD_JOBS: default
+  RUST_TEST_THREADS: 4
   # No model download: the semantic commands use the deterministic fakes (crates/cli/src/semantic.rs,
   # the `fake` feature of merlit-semantic). The model tests are #[ignore]d.
   MERLIT_SEMANTIC_FAKE: "1"
@@ -21,8 +29,9 @@ env:
   MERLIT_TEST_KEYRING: ${{ github.workspace }}/.scratch/ci/test-keyring.json
 
 jobs:
-  test:
-    name: test (windows-latest)
+  fast:
+    name: fast
+    if: github.event.pull_request.draft != true
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -36,12 +45,16 @@ jobs:
       - name: Web front end
         working-directory: dashboard/web
         shell: bash
-        run: npm ci && npm run build && npm test
+        run: npm ci && npm run lint && npm run typecheck && npm run build && npm test
       # install.ps1 and update.ps1 against stub programs: nothing is built or installed.
       - name: Install script tests
         shell: pwsh
         run: pwsh -NoProfile -File dashboard/test-install-scripts.ps1
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Rust format
+        run: cargo fmt --all --check
       - uses: Swatinem/rust-cache@v2
       - name: Rust tests
         # Temp folders on the checkout's drive (Windows: D:\a\_temp, not C:): the tests' Data roots

@@ -363,7 +363,8 @@ fn quote(text: &str) -> String {
 pub fn dump(details: &BTreeMap<String, Entry>) -> String {
     let mut out = String::from(HEADER);
     for (name, e) in details {
-        let lines: Vec<String> = FIELDS.iter().filter(|f| !e.get(f).is_empty()).map(|f| format!("{f} = {}", quote(e.get(f)))).collect();
+        let lines: Vec<String> =
+            FIELDS.iter().filter(|f| !e.get(f).is_empty()).map(|f| format!("{f} = {}", quote(e.get(f)))).collect();
         if !lines.is_empty() {
             out.push_str(&format!("\n[{}]\n{}\n", quote(name), lines.join("\n")));
         }
@@ -469,12 +470,26 @@ mod tests {
 
     #[test]
     fn a_bib_text_that_ends_inside_an_entry_does_not_panic() {
-        for bib in ["@article{x,", "@a{x, author = {Doe, J.}", "@a{x, title={", "@a{x, title=\"", "@a{x, author = \"Doe", "@a{x, author"] {
+        for bib in [
+            "@article{x,",
+            "@a{x, author = {Doe, J.}",
+            "@a{x, title={",
+            "@a{x, title=\"",
+            "@a{x, author = \"Doe",
+            "@a{x, author",
+        ] {
             let _ = crate::bib::parse(bib);
         }
         // a complete entry before the truncated one is still read
-        assert_eq!(bib_author("@a{k1, author = {Doe, J.}}
-@a{k2, title={", "k1").as_deref(), Some("{Doe, J.}"));
+        assert_eq!(
+            bib_author(
+                "@a{k1, author = {Doe, J.}}
+@a{k2, title={",
+                "k1"
+            )
+            .as_deref(),
+            Some("{Doe, J.}")
+        );
     }
 
     // scenario: authors/Surnames ignore initials and accents
@@ -537,7 +552,10 @@ mod tests {
     #[test]
     fn a_tie_in_full_name_length_takes_the_first_and_an_empty_entry_is_dropped() {
         let src: MemSource = [
-            ("library.bib", "@article{K4, author={Tie, Bbb}}\n@article{K5, author={Tie, Aaa}}\n@article{K6, author={Tie, Ccccc}}\n"),
+            (
+                "library.bib",
+                "@article{K4, author={Tie, Bbb}}\n@article{K5, author={Tie, Aaa}}\n@article{K6, author={Tie, Ccccc}}\n",
+            ),
             ("papers/a/card.md", "---\nkey: K4\ntitle: A\nauthors: [Tie T.]\n---\n"),
             ("papers/b/card.md", "---\nkey: K5\ntitle: B\nauthors: [Tie T., Tie T.]\n---\n"),
             ("papers/c/card.md", "---\nkey: K6\ntitle: C\nauthors: Tie T.\n---\n"), // not a list: ignored
@@ -548,7 +566,10 @@ mod tests {
         let l = list(&src);
         assert_eq!(l.len(), 1);
         let a = &l[0];
-        assert_eq!((a.name.as_str(), a.full_name.as_deref(), a.count, a.affiliation.as_deref(), a.used), ("Tie T.", Some("Tie, Aaa"), 2, Some("Lab"), true));
+        assert_eq!(
+            (a.name.as_str(), a.full_name.as_deref(), a.count, a.affiliation.as_deref(), a.used),
+            ("Tie T.", Some("Tie, Aaa"), 2, Some("Lab"), true)
+        );
         // a malformed authors.toml: no details
         let mut broken = src.clone();
         broken.insert(FILE, "not toml [");
@@ -602,7 +623,10 @@ mod tests {
         .into_iter()
         .collect();
         let l = list(&src);
-        assert_eq!(l.iter().map(|a| (a.name.as_str(), a.used, a.count)).collect::<Vec<_>>(), [("Cui J.", true, 1), ("Gone G.", false, 0)]);
+        assert_eq!(
+            l.iter().map(|a| (a.name.as_str(), a.used, a.count)).collect::<Vec<_>>(),
+            [("Cui J.", true, 1), ("Gone G.", false, 0)]
+        );
         assert_eq!(l[0].full_name.as_deref(), Some("Cui, J. Override"));
         assert_eq!(l[0].orcid_source.as_deref(), Some("manual"));
         assert_eq!(l[1].email.as_deref(), Some("g@x.org"));
@@ -644,7 +668,12 @@ mod tests {
         let text = format!(
             "[\"Cui J.\"]\nfull_name = \"Cui, Junkui\"\norcid = \"{GOOD}\"\norcid_source = \"manual\"\naffiliation = \"\"\nemail = \"j@example.org\"\n\n[\"Roe R.\"]\n"
         );
-        let cui = entry(&[("full_name", "Cui, Junkui"), ("orcid", GOOD), ("orcid_source", "manual"), ("email", "j@example.org")]);
+        let cui = entry(&[
+            ("full_name", "Cui, Junkui"),
+            ("orcid", GOOD),
+            ("orcid_source", "manual"),
+            ("email", "j@example.org"),
+        ]);
         let all = parse_all(&text).unwrap();
         assert_eq!(all.len(), 2);
         assert_eq!(all["Cui J."], cui);
@@ -699,7 +728,13 @@ mod tests {
     fn validate_accepts_a_good_entry() {
         let d = details(&[(
             "Cui J.",
-            &[("full_name", "Cui, Junkui"), ("orcid", GOOD), ("orcid_source", "crossref"), ("affiliation_source", "openalex"), ("email", "j.cui@example.org")],
+            &[
+                ("full_name", "Cui, Junkui"),
+                ("orcid", GOOD),
+                ("orcid_source", "crossref"),
+                ("affiliation_source", "openalex"),
+                ("email", "j.cui@example.org"),
+            ],
         )]);
         assert_eq!(validate(&d, &|n| n == "Cui J."), (vec![], vec![]));
     }
@@ -790,7 +825,10 @@ mod tests {
                     ("email", "k.m@uni.example"),
                 ],
             ),
-            ("Cui J.", &[("full_name", "Cui, Junkui"), ("affiliation", "日本語 Univ."), ("affiliation_source", "openalex")]),
+            (
+                "Cui J.",
+                &[("full_name", "Cui, Junkui"), ("affiliation", "日本語 Univ."), ("affiliation_source", "openalex")],
+            ),
             ("O'Brien P.", &[("orcid", GOOD), ("orcid_source", "openalex"), ("email", "p@o.ie")]),
             ("A. B.", &[("email", "a@b.co")]),
         ]);

@@ -61,7 +61,12 @@ fn git(dir: &Path, args: &[&str]) {
 
 /// A committer, no signing and no line-ending conversion in the repository `dir`.
 fn identity(dir: &Path) {
-    for (key, value) in [("user.name", "Test"), ("user.email", "test@example.org"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")] {
+    for (key, value) in [
+        ("user.name", "Test"),
+        ("user.email", "test@example.org"),
+        ("commit.gpgsign", "false"),
+        ("core.autocrlf", "false"),
+    ] {
         git(dir, &["config", key, value]);
     }
 }
@@ -124,7 +129,10 @@ impl Fixture {
         put(&co.join(SETTINGS), fx.settings().as_bytes());
         put(&co.join("crates/keep.rs"), b"// code, not data\n");
         put(&co.join(".gitignore"), b"*.pdf\nocr.json\nocr.si.json\n.scratch/\n");
-        put(&co.join(".scratch/dashboard/ingest-20260101-000000.json"), br#"{"entries": [], "final": {"ok": true, "output": ""}}"#);
+        put(
+            &co.join(".scratch/dashboard/ingest-20260101-000000.json"),
+            br#"{"entries": [], "final": {"ok": true, "output": ""}}"#,
+        );
         git(&co, &["init", "-q", "-b", "main"]);
         identity(&co);
         git(&co, &["add", "-A"]);
@@ -158,7 +166,10 @@ impl Fixture {
 
     /// The machine settings of the old checkout, naming the store.
     fn settings(&self) -> String {
-        format!("# Machine settings of {MACHINE} (ADR 0002).\npdf_store = '{}'\ntheme = \"dark\"\n", self.store().display())
+        format!(
+            "# Machine settings of {MACHINE} (ADR 0002).\npdf_store = '{}'\ntheme = \"dark\"\n",
+            self.store().display()
+        )
     }
 
     /// The command on this machine name, with the isolated config and state dirs.
@@ -217,7 +228,10 @@ fn data_paths_prints_the_single_list() {
 fn dry_run_says_what_it_would_copy_and_writes_nothing() {
     let fx = Fixture::new("dry");
     let said = ok(&fx.migrate(&["--dry-run"]));
-    assert!(said.contains("would copy") && said.contains("1 papers, 2 PDFs") && said.contains("3 from the PDF store"), "{said}");
+    assert!(
+        said.contains("would copy") && said.contains("1 papers, 2 PDFs") && said.contains("3 from the PDF store"),
+        "{said}"
+    );
     assert!(said.contains("replaced by the template of this build: issues/README.md"), "{said}");
     assert!(!fx.dr().exists() && !fx.config().exists(), "a dry run writes nothing");
     // a dry run never deletes: the flags cannot go together
@@ -232,7 +246,10 @@ fn migrate_copies_verifies_and_keeps_the_sources_without_the_flag() {
     // a change outside the data paths does not block
     put(&fx.co().join("crates/keep.rs"), b"// edited\n");
     let said = ok(&fx.migrate(&[]));
-    assert!(said.contains("summary: 1 papers, ") && said.contains(" 2 PDFs, 0 mismatches") && said.contains("check: OK"), "{said}");
+    assert!(
+        said.contains("summary: 1 papers, ") && said.contains(" 2 PDFs, 0 mismatches") && said.contains("check: OK"),
+        "{said}"
+    );
     assert!(said.contains("the sources are kept"), "{said}");
     let (co, dr) = (fx.co(), fx.dr());
     let copied = files(&dr);
@@ -244,8 +261,17 @@ fn migrate_copies_verifies_and_keeps_the_sources_without_the_flag() {
     }
     // the PDF store's files go into the paper folder; the checkout's ocr.json is the one kept
     let stored = fx.store().join("papers").join(PAPER);
-    for rel in [format!("not_to_use/{PAPER}.pdf"), format!("not_to_use/{PAPER}.si.pdf"), "assets/ocr.si.json".into(), "assets/ocr.json".into()] {
-        assert_eq!(copied.get(&format!("papers/{PAPER}/{rel}")), Some(&std::fs::read(stored.join(&rel)).unwrap()), "{rel}");
+    for rel in [
+        format!("not_to_use/{PAPER}.pdf"),
+        format!("not_to_use/{PAPER}.si.pdf"),
+        "assets/ocr.si.json".into(),
+        "assets/ocr.json".into(),
+    ] {
+        assert_eq!(
+            copied.get(&format!("papers/{PAPER}/{rel}")),
+            Some(&std::fs::read(stored.join(&rel)).unwrap()),
+            "{rel}"
+        );
     }
     // the settings lose pdf_store and keep the rest; the templates are installed
     let pdf_store_line = fx.settings().lines().nth(1).unwrap().to_string() + "\n";
@@ -294,8 +320,18 @@ fn a_planted_mismatch_fails_the_verification_and_deletes_nothing() {
     put(&backup, b"{\"planted\": \"a backup that differs from the paper's ocr.json\"}\n");
     let out = fx.migrate(&["--delete-sources"]);
     let said = stdout(&out);
-    assert!(!out.status.success() && stderr(&out).contains("verification failed") && stderr(&out).contains("nothing was deleted"), "{}", stderr(&out));
-    assert!(said.contains(&format!("mismatch: papers/{PAPER}/assets/ocr.json: the PDF store's copy")) && said.contains(", 1 mismatches"), "{said}");
+    assert!(
+        !out.status.success()
+            && stderr(&out).contains("verification failed")
+            && stderr(&out).contains("nothing was deleted"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(
+        said.contains(&format!("mismatch: papers/{PAPER}/assets/ocr.json: the PDF store's copy"))
+            && said.contains(", 1 mismatches"),
+        "{said}"
+    );
     assert!(!said.contains("deleted "), "{said}");
     assert!(backup.is_file() && co.join("papers").is_dir() && co.join("tags.toml").is_file(), "nothing is deleted");
     assert!(!fx.config().exists(), "a failed verification writes no data_root");
@@ -325,12 +361,24 @@ fn a_second_run_keeps_an_edit_made_in_the_target_and_reports_it() {
     std::fs::remove_file(fx.config()).unwrap();
     // the dry run names the file the run would find different
     let dry = ok(&fx.migrate(&["--dry-run"]));
-    assert!(dry.contains("would mismatch: notes/2026-01-01_flash_note.md: the target's file differs from its source"), "{dry}");
+    assert!(
+        dry.contains("would mismatch: notes/2026-01-01_flash_note.md: the target's file differs from its source"),
+        "{dry}"
+    );
     let out = fx.migrate(&["--delete-sources"]);
     let said = stdout(&out);
-    assert!(!out.status.success() && said.contains("mismatch: notes/2026-01-01_flash_note.md") && said.contains(", 1 mismatches"), "{said}");
+    assert!(
+        !out.status.success()
+            && said.contains("mismatch: notes/2026-01-01_flash_note.md")
+            && said.contains(", 1 mismatches"),
+        "{said}"
+    );
     assert!(said.contains("wrote 0 files"), "every file is there already: {said}");
-    assert_eq!(std::fs::read(&note).unwrap(), b"Edited in the Data root after the first run.\n", "the edit is never overwritten");
+    assert_eq!(
+        std::fs::read(&note).unwrap(),
+        b"Edited in the Data root after the first run.\n",
+        "the edit is never overwritten"
+    );
     assert!(!fx.config().exists(), "a failed verification writes no data_root");
     assert!(fx.store().join("papers").is_dir() && fx.co().join("notes").is_dir(), "nothing is deleted");
 }
@@ -339,7 +387,9 @@ fn a_second_run_keeps_an_edit_made_in_the_target_and_reports_it() {
 fn refuses_overlapping_folders_also_through_a_link() {
     let fx = Fixture::new("overlap");
     let co = fx.co();
-    let migrate_to = |target: &Path| fx.run(&["data", "migrate", "--from-repo", co.to_str().unwrap(), "--to", target.to_str().unwrap()]);
+    let migrate_to = |target: &Path| {
+        fx.run(&["data", "migrate", "--from-repo", co.to_str().unwrap(), "--to", target.to_str().unwrap()])
+    };
     let inside = co.join("new-data-root");
     let out = migrate_to(&inside);
     assert!(!out.status.success() && stderr(&out).contains("must be separate folders"), "{}", stderr(&out));
@@ -445,7 +495,11 @@ fn the_pdf_store_comes_from_the_flag_when_the_settings_name_none() {
     let (co, dr, store) = (fx.co(), fx.dr(), fx.store());
     let args = ["data", "migrate", "--from-repo", co.to_str().unwrap(), "--to", dr.to_str().unwrap(), "--dry-run"];
     let out = fx.run_as("OTHER", &args);
-    assert!(!out.status.success() && stderr(&out).contains("no pdf_store in") && stderr(&out).contains("--pdf-store"), "{}", stderr(&out));
+    assert!(
+        !out.status.success() && stderr(&out).contains("no pdf_store in") && stderr(&out).contains("--pdf-store"),
+        "{}",
+        stderr(&out)
+    );
     let with = [&args[..], &["--pdf-store", store.to_str().unwrap()]].concat();
     assert!(ok(&fx.run_as("OTHER", &with)).contains("3 from the PDF store"));
 }

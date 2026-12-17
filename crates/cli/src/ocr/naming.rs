@@ -16,7 +16,8 @@ use crate::pyjson::{self, Value};
 
 pub const STEM_MAX: usize = 60;
 pub const KEYWORDS_MAX: usize = 5;
-const STOPWORDS: &str = "a an the of on in at to for and or with by from under into onto over via as its their is are be
+const STOPWORDS: &str =
+    "a an the of on in at to for and or with by from under into onto over via as its their is are be
 using based between toward towards new novel study
 de la le les des du d l et en un une sur par pour au aux dans";
 
@@ -44,7 +45,10 @@ re!(
     r"(?i)^(?:\d+\.?\s*)?(abstract|introduction|keywords?|highlights|contents|article info(?:rmation)?|graphical abstract|research article|original article)\b"
 );
 re!(name_word_re, r"^[A-Z][\w.'-]*$");
-re!(math_format_re, r"\\(?:mathrm|mathbf|mathit|mathsf|mathcal|text|textit|textbf|textrm|emph|operatorname|rm|it|bf|left|right)\b|[\\$\{\}^~]");
+re!(
+    math_format_re,
+    r"\\(?:mathrm|mathbf|mathit|mathsf|mathcal|text|textit|textbf|textrm|emph|operatorname|rm|it|bf|left|right)\b|[\\$\{\}^~]"
+);
 
 /// The paper's own DOI in a text: the first DOI, without the punctuation that ends a sentence.
 pub fn find_doi(text: &str) -> Option<String> {
@@ -70,19 +74,76 @@ pub fn title_matches(title: &str, text: &str) -> bool {
 /// unknown name is left as written).
 pub fn html_unescape(text: &str) -> String {
     const NAMED: &[(&str, &str)] = &[
-        ("amp", "&"), ("lt", "<"), ("gt", ">"), ("quot", "\""), ("apos", "'"), ("nbsp", "\u{a0}"),
-        ("ndash", "\u{2013}"), ("mdash", "\u{2014}"), ("hellip", "\u{2026}"), ("lsquo", "\u{2018}"),
-        ("rsquo", "\u{2019}"), ("ldquo", "\u{201c}"), ("rdquo", "\u{201d}"), ("minus", "\u{2212}"),
-        ("deg", "\u{b0}"), ("middot", "\u{b7}"), ("times", "\u{d7}"), ("plusmn", "\u{b1}"), ("micro", "\u{b5}"),
-        ("alpha", "α"), ("beta", "β"), ("gamma", "γ"), ("delta", "δ"), ("epsilon", "ε"), ("kappa", "κ"),
-        ("lambda", "λ"), ("mu", "μ"), ("pi", "π"), ("rho", "ρ"), ("sigma", "σ"), ("tau", "τ"), ("phi", "φ"),
-        ("chi", "χ"), ("psi", "ψ"), ("omega", "ω"), ("Delta", "Δ"), ("Omega", "Ω"),
-        ("aacute", "á"), ("agrave", "à"), ("acirc", "â"), ("auml", "ä"), ("atilde", "ã"), ("aring", "å"),
-        ("ccedil", "ç"), ("eacute", "é"), ("egrave", "è"), ("ecirc", "ê"), ("euml", "ë"), ("iacute", "í"),
-        ("igrave", "ì"), ("icirc", "î"), ("iuml", "ï"), ("ntilde", "ñ"), ("oacute", "ó"), ("ograve", "ò"),
-        ("ocirc", "ô"), ("ouml", "ö"), ("otilde", "õ"), ("oslash", "ø"), ("uacute", "ú"), ("ugrave", "ù"),
-        ("ucirc", "û"), ("uuml", "ü"), ("yacute", "ý"), ("szlig", "ß"), ("Aacute", "Á"), ("Eacute", "É"),
-        ("Ouml", "Ö"), ("Uuml", "Ü"), ("Auml", "Ä"),
+        ("amp", "&"),
+        ("lt", "<"),
+        ("gt", ">"),
+        ("quot", "\""),
+        ("apos", "'"),
+        ("nbsp", "\u{a0}"),
+        ("ndash", "\u{2013}"),
+        ("mdash", "\u{2014}"),
+        ("hellip", "\u{2026}"),
+        ("lsquo", "\u{2018}"),
+        ("rsquo", "\u{2019}"),
+        ("ldquo", "\u{201c}"),
+        ("rdquo", "\u{201d}"),
+        ("minus", "\u{2212}"),
+        ("deg", "\u{b0}"),
+        ("middot", "\u{b7}"),
+        ("times", "\u{d7}"),
+        ("plusmn", "\u{b1}"),
+        ("micro", "\u{b5}"),
+        ("alpha", "α"),
+        ("beta", "β"),
+        ("gamma", "γ"),
+        ("delta", "δ"),
+        ("epsilon", "ε"),
+        ("kappa", "κ"),
+        ("lambda", "λ"),
+        ("mu", "μ"),
+        ("pi", "π"),
+        ("rho", "ρ"),
+        ("sigma", "σ"),
+        ("tau", "τ"),
+        ("phi", "φ"),
+        ("chi", "χ"),
+        ("psi", "ψ"),
+        ("omega", "ω"),
+        ("Delta", "Δ"),
+        ("Omega", "Ω"),
+        ("aacute", "á"),
+        ("agrave", "à"),
+        ("acirc", "â"),
+        ("auml", "ä"),
+        ("atilde", "ã"),
+        ("aring", "å"),
+        ("ccedil", "ç"),
+        ("eacute", "é"),
+        ("egrave", "è"),
+        ("ecirc", "ê"),
+        ("euml", "ë"),
+        ("iacute", "í"),
+        ("igrave", "ì"),
+        ("icirc", "î"),
+        ("iuml", "ï"),
+        ("ntilde", "ñ"),
+        ("oacute", "ó"),
+        ("ograve", "ò"),
+        ("ocirc", "ô"),
+        ("ouml", "ö"),
+        ("otilde", "õ"),
+        ("oslash", "ø"),
+        ("uacute", "ú"),
+        ("ugrave", "ù"),
+        ("ucirc", "û"),
+        ("uuml", "ü"),
+        ("yacute", "ý"),
+        ("szlig", "ß"),
+        ("Aacute", "Á"),
+        ("Eacute", "É"),
+        ("Ouml", "Ö"),
+        ("Uuml", "Ü"),
+        ("Auml", "Ä"),
     ];
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -181,7 +242,8 @@ fn text_of(v: Option<&Value>) -> String {
 /// Header, footer and Markdown of the first page, the Markdown cut before any reference list.
 pub fn first_page_text(doc: &Value) -> String {
     let first = doc.get("pages").and_then(Value::as_arr).and_then(|p| p.first()).filter(|p| p.truthy());
-    let markdown = first.and_then(|f| f.get("markdown")).filter(|m| m.truthy()).map(|m| m.to_string()).unwrap_or_default();
+    let markdown =
+        first.and_then(|f| f.get("markdown")).filter(|m| m.truthy()).map(|m| m.to_string()).unwrap_or_default();
     let mut lines = Vec::new();
     for line in pytext::splitlines(&markdown) {
         if ref_heading().is_match(pytext::strip(line)) {
@@ -189,10 +251,17 @@ pub fn first_page_text(doc: &Value) -> String {
         }
         lines.push(line);
     }
-    format!("{}
+    format!(
+        "{}
 {}
-{}", text_of(first.and_then(|f| f.get("header"))), text_of(first.and_then(|f| f.get("footer"))), lines.join("
-"))
+{}",
+        text_of(first.and_then(|f| f.get("header"))),
+        text_of(first.and_then(|f| f.get("footer"))),
+        lines.join(
+            "
+"
+        )
+    )
 }
 
 /// (title, year, first author's family name or None) of a paper.
@@ -229,7 +298,8 @@ fn crossref_identity(biblio: &mut dyn Biblio, doi: &str, text: &str) -> Result<O
         .and_then(pyjson::Value::as_arr)
         .map(|a| a.iter().filter(|a| a.get("family").is_some_and(|f| f.truthy())).collect())
         .unwrap_or_default();
-    let first = authors.iter().find(|a| a.get("sequence").and_then(pyjson::Value::as_str) == Some("first")).or(authors.first());
+    let first =
+        authors.iter().find(|a| a.get("sequence").and_then(pyjson::Value::as_str) == Some("first")).or(authors.first());
     if let Some(year) = year.filter(|_| !title.is_empty() && title_matches(&title, text)) {
         let year = int_of(year).ok_or(())?;
         let family = first.and_then(|a| a.get("family")).map(|f| f.to_string());
@@ -247,7 +317,8 @@ pub fn ocr_author(after_title: &str) -> Option<String> {
     static MARKUP: OnceLock<Regex> = OnceLock::new();
     static MARKS: OnceLock<Regex> = OnceLock::new();
     static SPLIT: OnceLock<Regex> = OnceLock::new();
-    let line = MARKUP.get_or_init(|| pyre(r"\$[^$]*\$|<sup>.*?</sup>|\^\{[^}]*\}|\[[^\]]*\]\([^)]*\)")).replace_all(line, " ");
+    let line =
+        MARKUP.get_or_init(|| pyre(r"\$[^$]*\$|<sup>.*?</sup>|\^\{[^}]*\}|\[[^\]]*\]\([^)]*\)")).replace_all(line, " ");
     let line = MARKS.get_or_init(|| pyre(r"[*†‡§¶#\d]")).replace_all(&line, " ");
     let head = SPLIT.get_or_init(|| pyre(r",|;|&|\band\b")).split(&line).next().unwrap_or("").to_string();
     let first: Vec<&str> = pytext::split(&head).collect();
@@ -332,10 +403,18 @@ mod tests {
             paper_stem("Kinetic Model of Perfluoroalkyl Substances Removal via Electron Beam", 2020, Some("Gao"), 5),
             "2020_Gao_Kinetic_Model_Perfluoroalkyl_Substances_Removal"
         );
-        assert_eq!(paper_stem("The <i>in vivo</i> FLASH effect: a review", 2021, Some("de Kruijff"), 5), "2021_DeKruijff_vivo_FLASH_effect_review");
+        assert_eq!(
+            paper_stem("The <i>in vivo</i> FLASH effect: a review", 2021, Some("de Kruijff"), 5),
+            "2021_DeKruijff_vivo_FLASH_effect_review"
+        );
         assert_eq!(paper_stem("Radiolysis of $\\mathrm{H_2O}$ – l'eau", 2019, None, 5), "2019_Radiolysis_H2O_eau");
         assert_eq!(paper_stem("Élan &amp; ça", 2019, Some("Müller"), 5), "2019_Muller_Elan_ca");
-        let long = paper_stem("Supercalifragilisticexpialidocious Antidisestablishmentarianism Pneumonoultramicroscopic", 2020, Some("Smith"), 5);
+        let long = paper_stem(
+            "Supercalifragilisticexpialidocious Antidisestablishmentarianism Pneumonoultramicroscopic",
+            2020,
+            Some("Smith"),
+            5,
+        );
         assert_eq!(long, "2020_Smith_Supercalifragilisticexpialidocious");
     }
 
@@ -343,13 +422,19 @@ mod tests {
     fn the_ocr_identity_reads_heading_names_and_year() {
         let text = "\n\n# Water radiolysis at high dose rate\n\nJohn Smith, Ann Lee\n\ndoi:10.1000/abc 2020";
         assert_eq!(ocr_identity(text), Some(("Water radiolysis at high dose rate".into(), 2020, Some("Smith".into()))));
-        assert_eq!(ocr_identity("# Abstract\n\n# Introduction to it\n\n2031 2019"), None.or(Some(("Introduction to it".into(), 2019, None))).filter(|_| false).or(None));
+        assert_eq!(
+            ocr_identity("# Abstract\n\n# Introduction to it\n\n2031 2019"),
+            None.or(Some(("Introduction to it".into(), 2019, None))).filter(|_| false).or(None)
+        );
         assert_eq!(find_doi("see https://doi.org/10.1016/j.x.2020.1)."), Some("10.1016/j.x.2020.1".into()));
     }
 
     #[test]
     fn title_matching_needs_most_words() {
-        assert!(title_matches("A study of pulsed electron beams in water", "Jones A. A study of pulsed electron beams in water. Rad. Phys."));
+        assert!(title_matches(
+            "A study of pulsed electron beams in water",
+            "Jones A. A study of pulsed electron beams in water. Rad. Phys."
+        ));
         assert!(!title_matches("Water", "Water"));
     }
 }

@@ -14,8 +14,8 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-use merlit_core::frontmatter::{self, Value};
 use crate::issues::safe_name;
+use merlit_core::frontmatter::{self, Value};
 
 const SELECTION_FILE: &str = "selection.json";
 /// Most bytes of a batch log the Tasks view receives.
@@ -56,10 +56,12 @@ pub struct LockHolder {
 
 /// The lock holder of the Data root; None when it is free (or the file cannot be read).
 pub fn lock_holder(root: &Path) -> Option<LockHolder> {
-    merlit_cli::lock::read(root)
-        .ok()
-        .flatten()
-        .map(|h| LockHolder { machine: h.machine, kind: h.kind, started: h.started, pid: h.pid })
+    merlit_cli::lock::read(root).ok().flatten().map(|h| LockHolder {
+        machine: h.machine,
+        kind: h.kind,
+        started: h.started,
+        pid: h.pid,
+    })
 }
 
 /// Start's refusal while the Data root is locked by a run (it may be on another desktop). A lock of
@@ -150,10 +152,7 @@ pub fn list(root: &Path) -> TaskList {
     let mut out = TaskList { lock: lock_holder(root), ..TaskList::default() };
     for (name, path) in task_files(root) {
         match fs::read(&path) {
-            Err(e) => out.errors.push(TaskError {
-                name,
-                error: e.to_string(),
-            }),
+            Err(e) => out.errors.push(TaskError { name, error: e.to_string() }),
             Ok(bytes) => match parse_task(&name, &String::from_utf8_lossy(&bytes)) {
                 Ok(mut t) => {
                     t.batch_running = running_in_batches(root, &t.name);
@@ -202,8 +201,7 @@ pub fn selection(root: &Path) -> Vec<String> {
 fn save_selection(root: &Path, names: &[String]) -> Result<(), String> {
     let dir = state_dir(root);
     fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    let text = serde_json::to_string_pretty(&SelectionFile { tasks: names.to_vec() })
-        .map_err(|e| e.to_string())?;
+    let text = serde_json::to_string_pretty(&SelectionFile { tasks: names.to_vec() }).map_err(|e| e.to_string())?;
     write_atomic(&dir.join(SELECTION_FILE), format!("{text}\n").as_bytes())
         .map_err(|e| format!("cannot save the selection: {e}"))
 }
@@ -246,30 +244,21 @@ impl Launcher {
     /// start a batch use it as a placeholder).
     #[cfg(test)]
     pub fn default_cli() -> Launcher {
-        Launcher {
-            program: "merlit".into(),
-            args: vec!["tasks".into(), "run".into()],
-        }
+        Launcher { program: "merlit".into(), args: vec!["tasks".into(), "run".into()] }
     }
 
     /// The CLI's generator: `merlit tasks generate` (the `--generator` default; tests that
     /// never make a task use it as a placeholder).
     #[cfg(test)]
     pub fn default_generator() -> Launcher {
-        Launcher {
-            program: "merlit".into(),
-            args: vec!["tasks".into(), "generate".into()],
-        }
+        Launcher { program: "merlit".into(), args: vec!["tasks".into(), "generate".into()] }
     }
 
     /// `program arg ...`, split on white space (no quoting); None when empty.
     pub fn parse(text: &str) -> Option<Launcher> {
         let mut parts = text.split_whitespace().map(str::to_string);
         let program = parts.next()?;
-        Some(Launcher {
-            program,
-            args: parts.collect(),
-        })
+        Some(Launcher { program, args: parts.collect() })
     }
 }
 
@@ -310,7 +299,8 @@ pub fn checked_launcher(launcher: &Launcher) -> Result<Launcher, String> {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         }
-        let out = cmd.output().map_err(|e| format!("cannot run `{} --version`: {e}; {CLI_INSTALL_HINT}", path.display()))?;
+        let out =
+            cmd.output().map_err(|e| format!("cannot run `{} --version`: {e}; {CLI_INSTALL_HINT}", path.display()))?;
         let said = String::from_utf8_lossy(&out.stdout).trim().to_string();
         let want = cli_version_line();
         if !out.status.success() || said != want {
@@ -370,27 +360,18 @@ pub fn parse_generated(stdout: &str) -> Vec<Generated> {
 pub fn run_generator(root: &Path, launcher: &Launcher, extra: &[String]) -> Result<Vec<Generated>, String> {
     let launcher = &checked_launcher(launcher)?;
     let mut cmd = Command::new(&launcher.program);
-    cmd.args(&launcher.args)
-        .args(extra)
-        .current_dir(root)
-        .stdin(Stdio::null());
+    cmd.args(&launcher.args).args(extra).current_dir(root).stdin(Stdio::null());
     merlit_cli::dataroot::pin_data_and_state(&mut cmd, root);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    let out = cmd
-        .output()
-        .map_err(|e| format!("cannot run `{}`: {e}", launcher.program))?;
+    let out = cmd.output().map_err(|e| format!("cannot run `{}`: {e}", launcher.program))?;
     let stdout = String::from_utf8_lossy(&out.stdout);
     if !out.status.success() {
         let text = process_text(&out);
-        return Err(if text.is_empty() {
-            format!("the generator failed ({})", out.status)
-        } else {
-            text
-        });
+        return Err(if text.is_empty() { format!("the generator failed ({})", out.status) } else { text });
     }
     Ok(parse_generated(&stdout))
 }
@@ -531,11 +512,7 @@ pub fn with_status(text: &str, status: &str) -> Option<String> {
         }
         if bare.starts_with("status:") {
             let eol = &line[bare.len()..];
-            return Some(format!(
-                "{bom}{}status: {status}{eol}{}",
-                &body[..offset],
-                &body[offset + line.len()..]
-            ));
+            return Some(format!("{bom}{}status: {status}{eol}{}", &body[..offset], &body[offset + line.len()..]));
         }
         offset += line.len();
     }
@@ -592,8 +569,8 @@ pub fn start(
     let mut originals: Vec<(PathBuf, String)> = Vec::new();
     let mut running: Vec<String> = Vec::new();
     for (name, path) in &paths {
-        let text = fs::read_to_string(path)
-            .map_err(|e| StartError::Invalid(format!("cannot read tasks/{name}.md: {e}")))?;
+        let text =
+            fs::read_to_string(path).map_err(|e| StartError::Invalid(format!("cannot read tasks/{name}.md: {e}")))?;
         let task = parse_task(name, &text).map_err(|e| StartError::Invalid(format!("tasks/{name}.md: {e}")))?;
         if task.status == "running" {
             running.push(name.clone());
@@ -639,12 +616,7 @@ pub fn start(
     if let Err(e) = save_selection(root, &[]) {
         warnings.push(format!("the batch started, but the Selection could not be cleared: {e}"));
     }
-    Ok(BatchStarted {
-        tasks: names,
-        date: date.to_string(),
-        log: log.to_string_lossy().into_owned(),
-        warnings,
-    })
+    Ok(BatchStarted { tasks: names, date: date.to_string(), log: log.to_string_lossy().into_owned(), warnings })
 }
 
 /// Start's refusal when the batch of `date` exists: its Staging copy or its mirror is there (it
@@ -665,11 +637,7 @@ fn launcher_command(root: &Path, program: &str, args: &[String], log: &fs::File)
     let out = log.try_clone().map_err(|e| e.to_string())?;
     let err = log.try_clone().map_err(|e| e.to_string())?;
     let mut cmd = Command::new(program);
-    cmd.args(args)
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::from(out))
-        .stderr(Stdio::from(err));
+    cmd.args(args).current_dir(root).stdin(Stdio::null()).stdout(Stdio::from(out)).stderr(Stdio::from(err));
     merlit_cli::dataroot::pin_data_and_state(&mut cmd, root);
     Ok(cmd)
 }
@@ -1029,8 +997,15 @@ pub fn review_diff(root: &Path, date: &str, task: &str, path: &str) -> Result<Re
         return Err(ReviewError::Invalid("not a batch date or a task name".into()));
     }
     let sets = changes::batch_sets(root, date).map_err(ReviewError::Io)?;
-    let set = sets.iter().find(|s| s.task == task).ok_or_else(|| ReviewError::NotFound(format!("no Change set of {task} in batch {date}")))?;
-    let file = set.files.iter().find(|f| f.path == path).ok_or_else(|| ReviewError::NotFound(format!("{path} is not in the Change set of {task}")))?;
+    let set = sets
+        .iter()
+        .find(|s| s.task == task)
+        .ok_or_else(|| ReviewError::NotFound(format!("no Change set of {task} in batch {date}")))?;
+    let file = set
+        .files
+        .iter()
+        .find(|f| f.path == path)
+        .ok_or_else(|| ReviewError::NotFound(format!("{path} is not in the Change set of {task}")))?;
     let (before, b_bin) = side_text(changes::read_side(root, set, path, false).map_err(ReviewError::Io)?);
     let (after, a_bin) = side_text(changes::read_side(root, set, path, true).map_err(ReviewError::Io)?);
     Ok(ReviewDiff { path: file.path.clone(), kind: file.kind.clone(), binary: b_bin || a_bin, before, after })
@@ -1046,7 +1021,11 @@ pub fn settle(root: &Path, accept: bool, date: &str, names: &[String]) -> Result
     }
     let mut out = Vec::new();
     let result = if accept {
-        let mut hooks = tasks::System { exe: std::env::current_exe().unwrap_or_default(), claude: "claude".into(), digiplot_exe: None };
+        let mut hooks = tasks::System {
+            exe: std::env::current_exe().unwrap_or_default(),
+            claude: "claude".into(),
+            digiplot_exe: None,
+        };
         tasks::accept::accept(root, date, names, &mut hooks, &mut out)
     } else {
         tasks::accept::reject(root, date, names, &mut out)
@@ -1163,7 +1142,15 @@ pub fn spawn_gui(exe: &std::path::Path, file: &std::path::Path) -> std::io::Resu
 /// review: `before` and `after` are the files (path, bytes) of the Staging copy as the task found
 /// it and left it.
 #[cfg(test)]
-pub(crate) fn test_change_set(root: &Path, date: &str, task: &str, seq: usize, status: &str, before: &[(&str, &[u8])], after: &[(&str, &[u8])]) {
+pub(crate) fn test_change_set(
+    root: &Path,
+    date: &str,
+    task: &str,
+    seq: usize,
+    status: &str,
+    before: &[(&str, &[u8])],
+    after: &[(&str, &[u8])],
+) {
     use merlit_cli::tasks::changes;
     let dir = root.with_extension(format!("{date}-{task}.sets"));
     let _ = fs::remove_dir_all(&dir);
@@ -1201,9 +1188,11 @@ mod tests {
     fn the_end_of_a_run_is_told_once_whoever_reaps_it() {
         use std::sync::{mpsc, Arc};
         for asked_here in [true, false] {
-            let child = Command::new(std::env::current_exe().unwrap()).arg("--list").stdout(Stdio::null()).spawn().unwrap();
+            let child =
+                Command::new(std::env::current_exe().unwrap()).arg("--list").stdout(Stdio::null()).spawn().unwrap();
             let (tx, rx) = mpsc::channel();
-            let slot: Arc<BatchSlot> = Arc::new(Mutex::new(Some(Run::new(child, Some(Box::new(move |exit| tx.send(exit).unwrap()))))));
+            let slot: Arc<BatchSlot> =
+                Arc::new(Mutex::new(Some(Run::new(child, Some(Box::new(move |exit| tx.send(exit).unwrap()))))));
             watch(slot.clone());
             let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
             while asked_here && slot_alive(&slot) {
@@ -1245,10 +1234,20 @@ mod tests {
             self.ran.push(task.name.clone());
             Ok((0, String::new()))
         }
-        fn check_errors(&mut self, _root: &Path, _source: Option<&Path>) -> Result<Vec<merlit_core::check::Failure>, merlit_cli::tasks::Fault> {
+        fn check_errors(
+            &mut self,
+            _root: &Path,
+            _source: Option<&Path>,
+        ) -> Result<Vec<merlit_core::check::Failure>, merlit_cli::tasks::Fault> {
             Ok(vec![])
         }
-        fn run_shell(&mut self, _command: &str, _cwd: &Path, _source: &Path, _timeout: u64) -> Result<(i32, String), merlit_cli::tasks::Fault> {
+        fn run_shell(
+            &mut self,
+            _command: &str,
+            _cwd: &Path,
+            _source: &Path,
+            _timeout: u64,
+        ) -> Result<(i32, String), merlit_cli::tasks::Fault> {
             Ok((0, String::new()))
         }
         fn regenerate(&mut self, _root: &Path) -> Result<Option<String>, merlit_cli::tasks::Fault> {
@@ -1297,14 +1296,16 @@ mod tests {
         let (date, cap) = ("2099-01-01", 5);
 
         let preview = batch_preview(&root, date, cap).unwrap();
-        let shown: Vec<(String, bool, Option<&str>)> = preview.tasks.iter().map(|t| (t.name.clone(), t.runs, t.skip)).collect();
+        let shown: Vec<(String, bool, Option<&str>)> =
+            preview.tasks.iter().map(|t| (t.name.clone(), t.runs, t.skip)).collect();
 
         // Start (its launcher a stand-in that does nothing), then the runner on what Start queued
         let slot = Mutex::new(None);
         let stub = Launcher { program: std::env::current_exe().unwrap().display().to_string(), args: vec![] };
         start(&root, &stub, date, cap, &slot, None).unwrap();
         let mut hooks = NoAgent { exe: std::env::current_exe().unwrap(), ran: vec![] };
-        let options = merlit_cli::tasks::run::Options { ocr_cap: i64::from(cap), date: Some(date.into()), ..Default::default() };
+        let options =
+            merlit_cli::tasks::run::Options { ocr_cap: i64::from(cap), date: Some(date.into()), ..Default::default() };
         let mut out = Vec::new();
         let code = merlit_cli::tasks::run::run(&root, &options, &mut hooks, &mut out).unwrap();
         assert_eq!(code, 0, "{}", String::from_utf8_lossy(&out));
@@ -1338,8 +1339,12 @@ mod tests {
             assert!(shown.iter().any(|t| t.0 == name && t.2 == Some(INVALID_SKIP)), "{name}");
         }
         // Start queued the two selected tasks in the Data root itself, and the batch left every task file as it was
-        let status = |n: &str| parse_task(n, &fs::read_to_string(root.join(format!("tasks/{n}.md"))).unwrap()).unwrap().status;
-        assert_eq!((status("sel"), status("sel-big"), status("done-one")), ("queued".into(), "queued".into(), "done".into()));
+        let status =
+            |n: &str| parse_task(n, &fs::read_to_string(root.join(format!("tasks/{n}.md"))).unwrap()).unwrap().status;
+        assert_eq!(
+            (status("sel"), status("sel-big"), status("done-one")),
+            ("queued".into(), "queued".into(), "done".into())
+        );
         let _ = fs::remove_dir_all(merlit_cli::dataroot::state_root(&root).unwrap());
         let _ = fs::remove_dir_all(&root);
     }
@@ -1355,7 +1360,8 @@ mod tests {
 
     fn alive(pid: u32) -> bool {
         if cfg!(windows) {
-            let out = Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"]).output().unwrap();
+            let out =
+                Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"]).output().unwrap();
             String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\""))
         } else {
             Command::new("kill").args(["-0", &pid.to_string()]).status().is_ok_and(|s| s.success())
@@ -1452,10 +1458,18 @@ mod tests {
         // a stale install: refused, with what it says and how to install the right one
         let stale = fake_cli(&dir.join("stale"), "merlit 0.1.0 (build 0000000000000000)");
         let err = checked_launcher(&run_launcher(&stale)).unwrap_err();
-        for part in ["another build of merlit", "says `merlit 0.1.0 (build 0000000000000000)`", &cli_version_line(), "install.ps1"] {
+        for part in [
+            "another build of merlit",
+            "says `merlit 0.1.0 (build 0000000000000000)`",
+            &cli_version_line(),
+            "install.ps1",
+        ] {
             assert!(err.contains(part), "{part}: {err}");
         }
-        assert!(cli_version_line().starts_with(&format!("merlit {} (build ", env!("CARGO_PKG_VERSION"))) && !cli_version_line().ends_with("(build 0000000000000000)"));
+        assert!(
+            cli_version_line().starts_with(&format!("merlit {} (build ", env!("CARGO_PKG_VERSION")))
+                && !cli_version_line().ends_with("(build 0000000000000000)")
+        );
         // no such program
         let err = checked_launcher(&Launcher { program: "no-such-merlit-launcher".into(), args: vec![] }).unwrap_err();
         assert!(err.contains("not a program on PATH") && err.contains("install.ps1"), "{err}");
@@ -1537,12 +1551,34 @@ mod tests {
         fs::create_dir_all(root.join("tasks")).unwrap();
         fs::create_dir_all(root.join("notes")).unwrap();
         for n in ["a", "b", "c"] {
-            fs::write(root.join(format!("tasks/{n}.md")), format!("---\nstatus: queued\npaper: P\nallowed: [notes/*.md]\ndone: [true]\nocr_pages: 0\n---\nDo {n}.\n")).unwrap();
+            fs::write(
+                root.join(format!("tasks/{n}.md")),
+                format!(
+                    "---\nstatus: queued\npaper: P\nallowed: [notes/*.md]\ndone: [true]\nocr_pages: 0\n---\nDo {n}.\n"
+                ),
+            )
+            .unwrap();
         }
         fs::write(root.join("notes/old.md"), "old\nsame\n").unwrap();
         let date = "2099-02-03";
-        test_change_set(&root, date, "a", 0, "done", &[("notes/old.md", b"old\nsame\n")], &[("notes/old.md", b"new\nsame\n"), ("notes/a.md", b"a\n")]);
-        test_change_set(&root, date, "b", 1, "done", &[], &[("notes/b.md", b"b\n"), ("notes/blob.bin", &[0xff, 0xfe, 0, 1])]);
+        test_change_set(
+            &root,
+            date,
+            "a",
+            0,
+            "done",
+            &[("notes/old.md", b"old\nsame\n")],
+            &[("notes/old.md", b"new\nsame\n"), ("notes/a.md", b"a\n")],
+        );
+        test_change_set(
+            &root,
+            date,
+            "b",
+            1,
+            "done",
+            &[],
+            &[("notes/b.md", b"b\n"), ("notes/blob.bin", &[0xff, 0xfe, 0, 1])],
+        );
         test_change_set(&root, date, "c", 2, "failed", &[], &[]);
 
         // the list: batches newest first, each task with its files, kinds and sizes
@@ -1551,14 +1587,24 @@ mod tests {
         assert_eq!(listed.batches.len(), 1);
         let batch = &listed.batches[0];
         assert_eq!(batch.date, date);
-        assert_eq!(batch.tasks.iter().map(|t| (t.task.as_str(), t.status.as_str())).collect::<Vec<_>>(), [("a", "done"), ("b", "done"), ("c", "failed")]);
-        let files: Vec<(&str, &str, Option<u64>, Option<u64>)> = batch.tasks[0].files.iter().map(|f| (f.path.as_str(), f.kind.as_str(), f.before_bytes, f.after_bytes)).collect();
+        assert_eq!(
+            batch.tasks.iter().map(|t| (t.task.as_str(), t.status.as_str())).collect::<Vec<_>>(),
+            [("a", "done"), ("b", "done"), ("c", "failed")]
+        );
+        let files: Vec<(&str, &str, Option<u64>, Option<u64>)> = batch.tasks[0]
+            .files
+            .iter()
+            .map(|f| (f.path.as_str(), f.kind.as_str(), f.before_bytes, f.after_bytes))
+            .collect();
         assert_eq!(files, [("notes/a.md", "added", None, Some(2)), ("notes/old.md", "changed", Some(9), Some(9))]);
         assert_eq!(batch.tasks[2].note, "agent exited 1: boom");
 
         // a file's two sides as text; a binary one has none; the refusals
         let d = review_diff(&root, date, "a", "notes/old.md").unwrap();
-        assert_eq!((d.before.as_deref(), d.after.as_deref(), d.binary, d.kind.as_str()), (Some("old\nsame\n"), Some("new\nsame\n"), false, "changed"));
+        assert_eq!(
+            (d.before.as_deref(), d.after.as_deref(), d.binary, d.kind.as_str()),
+            (Some("old\nsame\n"), Some("new\nsame\n"), false, "changed")
+        );
         let d = review_diff(&root, date, "a", "notes/a.md").unwrap();
         assert_eq!((d.before, d.after.as_deref(), d.kind.as_str()), (None, Some("a\n"), "added"));
         let d = review_diff(&root, date, "b", "notes/blob.bin").unwrap();
@@ -1570,7 +1616,10 @@ mod tests {
         assert!(matches!(settle(&root, true, date, &["../a".to_string()]), Err(ReviewError::Invalid(_))));
 
         // accept b: copied into the Data root, its status set, its Change set gone
-        assert_eq!(settle(&root, true, date, &["b".to_string()]).unwrap(), format!("accepted: b (batch {date}); 2 file(s) copied into the Data root"));
+        assert_eq!(
+            settle(&root, true, date, &["b".to_string()]).unwrap(),
+            format!("accepted: b (batch {date}); 2 file(s) copied into the Data root")
+        );
         assert_eq!(fs::read_to_string(root.join("notes/b.md")).unwrap(), "b\n");
         assert!(fs::read_to_string(root.join("tasks/b.md")).unwrap().contains("status: accepted"));
         assert_eq!(review(&root).batches[0].tasks.iter().map(|t| t.task.as_str()).collect::<Vec<_>>(), ["a", "c"]);
@@ -1578,10 +1627,15 @@ mod tests {
         // the user edits the file a changes: accept refuses, naming it, and changes nothing
         fs::write(root.join("notes/old.md"), "old\nedited\n").unwrap();
         match settle(&root, true, date, &["a".to_string()]) {
-            Err(ReviewError::Conflict(m)) => assert!(m.contains("notes/old.md") && m.contains("nothing was accepted"), "{m}"),
+            Err(ReviewError::Conflict(m)) => {
+                assert!(m.contains("notes/old.md") && m.contains("nothing was accepted"), "{m}")
+            }
             other => panic!("{other:?}"),
         }
-        assert!(!root.join("notes/a.md").exists() && fs::read_to_string(root.join("tasks/a.md")).unwrap().contains("status: queued"));
+        assert!(
+            !root.join("notes/a.md").exists()
+                && fs::read_to_string(root.join("tasks/a.md")).unwrap().contains("status: queued")
+        );
         // the whole batch is rejected instead
         assert_eq!(settle(&root, false, date, &[]).unwrap(), format!("rejected: a, c (batch {date})"));
         assert!(fs::read_to_string(root.join("tasks/a.md")).unwrap().contains("status: rejected"));
@@ -1658,7 +1712,11 @@ mod tests {
         }
         let r = |name: &str, outcome: &str| Generated { name: name.into(), outcome: outcome.into(), reason: None };
         set_selection(&root, &["b".to_string()]).unwrap();
-        let sel = select_generated(&root, &[r("c", "created"), r("b", "exists"), r("a", "exists"), r("ghost", "created"), r("x", "skipped")]).unwrap();
+        let sel = select_generated(
+            &root,
+            &[r("c", "created"), r("b", "exists"), r("a", "exists"), r("ghost", "created"), r("x", "skipped")],
+        )
+        .unwrap();
         assert_eq!(sel, ["b", "c", "a"]);
         assert_eq!(selection(&root), ["b", "c", "a"]);
         // nothing new: the saved Selection is left alone

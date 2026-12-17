@@ -12,9 +12,9 @@
 //! - `POST /api/open`: the App window opens on a work of the base, `{"key": ...}`.
 
 use std::ffi::OsString;
+use std::future::{Future, IntoFuture};
 use std::io;
 use std::net::SocketAddr;
-use std::future::{Future, IntoFuture};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
@@ -111,8 +111,12 @@ fn certificate(files: &CertFiles) -> Result<Arc<ServerConfig>, String> {
     if let Some(missing) = [&files.cert, &files.key].into_iter().find(|f| !f.is_file()) {
         return Err(format!("the certificate of the Word pane is missing ({}); {ENABLE}", missing.display()));
     }
-    let unusable = |why: String| format!("the certificate of the Word pane cannot be used ({}: {why}); {ENABLE} again", files.cert.display());
-    let chain = CertificateDer::pem_file_iter(&files.cert).and_then(Iterator::collect::<Result<Vec<_>, _>>).map_err(|e| unusable(e.to_string()))?;
+    let unusable = |why: String| {
+        format!("the certificate of the Word pane cannot be used ({}: {why}); {ENABLE} again", files.cert.display())
+    };
+    let chain = CertificateDer::pem_file_iter(&files.cert)
+        .and_then(Iterator::collect::<Result<Vec<_>, _>>)
+        .map_err(|e| unusable(e.to_string()))?;
     let key = PrivateKeyDer::from_pem_file(&files.key).map_err(|e| unusable(format!("its key: {e}")))?;
     let config = ServerConfig::builder_with_provider(Arc::new(crypto::aws_lc_rs::default_provider()))
         .with_safe_default_protocol_versions()
@@ -144,7 +148,12 @@ type Connection = (Held<TlsStream<TcpStream>>, SocketAddr);
 
 /// Accept connections and agree on the encryption of each on a task of its own, so that a client that says
 /// nothing holds up no other. At most [`CONNECTIONS`] are open at once: a client that opens more waits.
-async fn accept(listener: TcpListener, acceptor: TlsAcceptor, ready: mpsc::Sender<Connection>, permits: Arc<Semaphore>) {
+async fn accept(
+    listener: TcpListener,
+    acceptor: TlsAcceptor,
+    ready: mpsc::Sender<Connection>,
+    permits: Arc<Semaphore>,
+) {
     while !ready.is_closed() {
         let Ok(permit) = permits.clone().acquire_owned().await else { return };
         let Ok((stream, from)) = listener.accept().await else {
@@ -184,7 +193,9 @@ impl<S> Held<S> {
                 self.deadline.as_mut().reset(next);
                 Poll::Ready(done)
             }
-            Poll::Pending if self.deadline.as_mut().poll(cx).is_ready() => Poll::Ready(Err(io::ErrorKind::TimedOut.into())),
+            Poll::Pending if self.deadline.as_mut().poll(cx).is_ready() => {
+                Poll::Ready(Err(io::ErrorKind::TimedOut.into()))
+            }
             Poll::Pending => Poll::Pending,
         }
     }
@@ -242,7 +253,10 @@ pub fn router(data: Option<PathBuf>, address: Address, more: Router<Data>) -> Ro
     Router::new()
         .route("/api/health", get(health))
         .route("/api/search", get(search))
-        .route("/api/styles", get(list_styles).merge(post(add_style).layer(DefaultBodyLimit::max(merlit_cite::styles::SIZE_MAX))))
+        .route(
+            "/api/styles",
+            get(list_styles).merge(post(add_style).layer(DefaultBodyLimit::max(merlit_cite::styles::SIZE_MAX))),
+        )
         .route("/api/format", post(format))
         .route("/api/references", post(add_work).layer(DefaultBodyLimit::max(WORK_MAX)))
         .route("/api/open", post(open_work).layer(DefaultBodyLimit::max(WORK_MAX)))
@@ -263,8 +277,12 @@ pub fn error(status: StatusCode, why: impl Into<String>) -> Response {
 /// The pane's page and what it loads; not the Dashboard's page.
 async fn file(uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
-    let served = path == word::PAGE || path == "merlit-icon.svg" || path.starts_with("assets/") || path.starts_with("word/");
-    served.then(|| merlit_dashboard::web_file(path)).flatten().unwrap_or_else(|| error(StatusCode::NOT_FOUND, "no such page"))
+    let served =
+        path == word::PAGE || path == "merlit-icon.svg" || path.starts_with("assets/") || path.starts_with("word/");
+    served
+        .then(|| merlit_dashboard::web_file(path))
+        .flatten()
+        .unwrap_or_else(|| error(StatusCode::NOT_FOUND, "no such page"))
 }
 
 /// The Data root as it is set now.
@@ -304,7 +322,10 @@ impl IntoResponse for Refusal {
 }
 
 /// Work on the Data root on a blocking thread; 503 when there is none.
-async fn on_root<T: Serialize + Send + 'static>(data: Data, op: impl FnOnce(&Path) -> Result<T, Refusal> + Send + 'static) -> Response {
+async fn on_root<T: Serialize + Send + 'static>(
+    data: Data,
+    op: impl FnOnce(&Path) -> Result<T, Refusal> + Send + 'static,
+) -> Response {
     let answer = tokio::task::spawn_blocking(move || {
         let root = root_of(&data).map_err(|why| Refusal::new(StatusCode::SERVICE_UNAVAILABLE, why))?;
         op(&root)
@@ -379,12 +400,22 @@ struct AddedStyle {
     file: String,
 }
 
-async fn add_style(State(data): State<Data>, Query(p): Query<AddedStyle>, body: Result<Bytes, BytesRejection>) -> Response {
-    on_file(data, body, "the file is too large for a CSL style", move |root, file| styles::add(root, &p.file, file)).await
+async fn add_style(
+    State(data): State<Data>,
+    Query(p): Query<AddedStyle>,
+    body: Result<Bytes, BytesRejection>,
+) -> Response {
+    on_file(data, body, "the file is too large for a CSL style", move |root, file| styles::add(root, &p.file, file))
+        .await
 }
 
 /// Work on the Data root with the file that is the body.
-async fn on_file<T: Serialize + Send + 'static>(data: Data, body: Result<Bytes, BytesRejection>, too_large: &str, op: impl FnOnce(&Path, &[u8]) -> Result<T, Refusal> + Send + 'static) -> Response {
+async fn on_file<T: Serialize + Send + 'static>(
+    data: Data,
+    body: Result<Bytes, BytesRejection>,
+    too_large: &str,
+    op: impl FnOnce(&Path, &[u8]) -> Result<T, Refusal> + Send + 'static,
+) -> Response {
     match body {
         Ok(bytes) => on_root(data, move |root| op(root, &bytes)).await,
         Err(why) if why.status() == StatusCode::PAYLOAD_TOO_LARGE => error(why.status(), too_large),
@@ -404,7 +435,11 @@ struct Confirmed {
     preview: String,
 }
 
-async fn confirm_conversion(State(data): State<Data>, Query(p): Query<Confirmed>, body: Result<Bytes, BytesRejection>) -> Response {
+async fn confirm_conversion(
+    State(data): State<Data>,
+    Query(p): Query<Confirmed>,
+    body: Result<Bytes, BytesRejection>,
+) -> Response {
     on_file(data, body, DOCUMENT_TOO_LARGE, move |root, file| convert::confirm(root, file, &p.preview)).await
 }
 
@@ -437,7 +472,8 @@ async fn open_work(State(data): State<Data>, body: Result<Json<OpenedWork>, Json
         Err(why) => return error(why.status(), why.body_text()),
     };
     on_root(data.clone(), move |root| {
-        let target = library::target(root, &key).ok_or_else(|| Refusal::new(StatusCode::NOT_FOUND, "this work is not in your library any more".into()))?;
+        let target = library::target(root, &key)
+            .ok_or_else(|| Refusal::new(StatusCode::NOT_FOUND, "this work is not in your library any more".into()))?;
         std::env::current_exe()
             .and_then(|merlit| merlit_cli::spawn::gui(&merlit, app_arguments(data.as_deref(), &target)))
             .map_err(|e| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, format!("Merlit cannot be started: {e}")))
@@ -462,8 +498,10 @@ async fn format(State(data): State<Data>, body: Result<Json<library::Document>, 
         Err(why) => return error(why.status(), why.body_text()),
     };
     on_root(data, move |root| {
-        let style = merlit_cite::styles::load(&DiskSource::new(root), &document.style).map_err(|why| Refusal::new(StatusCode::NOT_FOUND, why))?;
-        library::format(root, &style, &document.citations).map_err(|why| Refusal::new(StatusCode::UNPROCESSABLE_ENTITY, why))
+        let style = merlit_cite::styles::load(&DiskSource::new(root), &document.style)
+            .map_err(|why| Refusal::new(StatusCode::NOT_FOUND, why))?;
+        library::format(root, &style, &document.citations)
+            .map_err(|why| Refusal::new(StatusCode::UNPROCESSABLE_ENTITY, why))
     })
     .await
 }
@@ -490,7 +528,11 @@ mod tests {
     /// A request of the pane.
     fn own(method: &str, path: &str, body: impl Into<Body>) -> Request<Body> {
         let address = Address::default();
-        let request = Request::builder().method(method).uri(path).header("host", address.host()).header("origin", address.origin());
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("host", address.host())
+            .header("origin", address.origin());
         request.header("content-type", "application/json").body(body.into()).unwrap()
     }
 
@@ -505,10 +547,15 @@ mod tests {
         let styles: Value = serde_json::from_str(&body).unwrap();
         assert!(styles["styles"].as_array().unwrap().iter().any(|s| s["id"] == "apa"), "{body}");
 
-        let document = json!({ "style": "apa", "citations": [{ "items": [{ "key": "Testauthor_2099", "page": "3" }] }] });
+        let document =
+            json!({ "style": "apa", "citations": [{ "items": [{ "key": "Testauthor_2099", "page": "3" }] }] });
         let (status, _, body) = ask(fixture(), own("POST", "/api/format", document.to_string())).await;
         let text: Value = serde_json::from_str(&body).unwrap();
-        assert_eq!((status, &text["citations"][0]["runs"][0]["text"]), (StatusCode::OK, &json!("(Testauthor & Example, 2099, p. 3)")), "{body}");
+        assert_eq!(
+            (status, &text["citations"][0]["runs"][0]["text"]),
+            (StatusCode::OK, &json!("(Testauthor & Example, 2099, p. 3)")),
+            "{body}"
+        );
     }
 
     #[tokio::test]
@@ -517,18 +564,63 @@ mod tests {
         let unknown = json!({ "style": "apa", "citations": [{ "items": [{ "key": "Nobody_1900" }] }] });
         let cases = [
             (fixture(), own("POST", "/api/format", style.to_string()), StatusCode::NOT_FOUND, "nope"),
-            (fixture(), own("POST", "/api/format", unknown.to_string()), StatusCode::UNPROCESSABLE_ENTITY, "Nobody_1900"),
+            (
+                fixture(),
+                own("POST", "/api/format", unknown.to_string()),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Nobody_1900",
+            ),
             (fixture(), own("POST", "/api/format", "{"), StatusCode::BAD_REQUEST, "JSON"),
             (fixture(), own("POST", "/api/format", " ".repeat(BODY_MAX + 1)), StatusCode::PAYLOAD_TOO_LARGE, "limit"),
-            (fixture(), own("POST", "/api/styles?file=x.csl", "<html/>"), StatusCode::UNPROCESSABLE_ENTITY, "x.csl cannot be used"),
-            (fixture(), own("POST", "/api/styles?file=x.csl", " ".repeat(merlit_cite::styles::SIZE_MAX + 1)), StatusCode::PAYLOAD_TOO_LARGE, "too large for a CSL style"),
-            (fixture(), own("POST", "/api/references", " ".repeat(WORK_MAX + 1)), StatusCode::PAYLOAD_TOO_LARGE, "limit"),
-            (fixture(), own("POST", "/api/references", r#"{"key":"X","work":{"kind":"misc","fields":{}}}"#), StatusCode::UNPROCESSABLE_ENTITY, "no title"),
-            (fixture(), own("POST", "/api/open", r#"{"key":"--data=x"}"#), StatusCode::NOT_FOUND, "not in your library"),
+            (
+                fixture(),
+                own("POST", "/api/styles?file=x.csl", "<html/>"),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "x.csl cannot be used",
+            ),
+            (
+                fixture(),
+                own("POST", "/api/styles?file=x.csl", " ".repeat(merlit_cite::styles::SIZE_MAX + 1)),
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "too large for a CSL style",
+            ),
+            (
+                fixture(),
+                own("POST", "/api/references", " ".repeat(WORK_MAX + 1)),
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "limit",
+            ),
+            (
+                fixture(),
+                own("POST", "/api/references", r#"{"key":"X","work":{"kind":"misc","fields":{}}}"#),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "no title",
+            ),
+            (
+                fixture(),
+                own("POST", "/api/open", r#"{"key":"--data=x"}"#),
+                StatusCode::NOT_FOUND,
+                "not in your library",
+            ),
             (fixture(), own("POST", "/api/open", r#"{"target":"paper:x"}"#), StatusCode::UNPROCESSABLE_ENTITY, "key"),
-            (fixture(), own("POST", "/api/convert/preview", "PK"), StatusCode::UNPROCESSABLE_ENTITY, "not a Word document"),
-            (fixture(), own("POST", "/api/convert/preview", vec![0; FILE_MAX + 1]), StatusCode::PAYLOAD_TOO_LARGE, "too large to convert"),
-            (fixture(), own("POST", "/api/convert?preview=x", convert::tests::document(false)), StatusCode::CONFLICT, "changed since the preview"),
+            (
+                fixture(),
+                own("POST", "/api/convert/preview", "PK"),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "not a Word document",
+            ),
+            (
+                fixture(),
+                own("POST", "/api/convert/preview", vec![0; FILE_MAX + 1]),
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "too large to convert",
+            ),
+            (
+                fixture(),
+                own("POST", "/api/convert?preview=x", convert::tests::document(false)),
+                StatusCode::CONFLICT,
+                "changed since the preview",
+            ),
             (fixture().join("gone"), own("GET", "/api/search?q=a", ""), StatusCode::SERVICE_UNAVAILABLE, "gone"),
             (fixture(), own("GET", "/api/nothing", ""), StatusCode::NOT_FOUND, "no such page"),
         ];
@@ -544,15 +636,25 @@ mod tests {
         let root = std::env::temp_dir().join(format!("merlit-word-added-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
-        let (status, _, body) = ask(root.clone(), own("POST", "/api/styles?file=..%2Fmine.csl", crate::styles::tests::PLAIN)).await;
-        assert_eq!((status, &serde_json::from_str::<Value>(&body).unwrap()["id"]), (StatusCode::OK, &json!("mine.csl")), "{body}");
+        let (status, _, body) =
+            ask(root.clone(), own("POST", "/api/styles?file=..%2Fmine.csl", crate::styles::tests::PLAIN)).await;
+        assert_eq!(
+            (status, &serde_json::from_str::<Value>(&body).unwrap()["id"]),
+            (StatusCode::OK, &json!("mine.csl")),
+            "{body}"
+        );
         let work = json!({ "kind": "misc", "fields": { "title": "Far away", "year": "1999" } });
         let mut add = json!({ "key": "Far_1999", "work": work });
         assert_eq!(ask(root.clone(), own("POST", "/api/references", add.to_string())).await.0, StatusCode::OK);
-        let document = json!({ "style": "mine.csl", "citations": [{ "items": [{ "key": "Far_1999", "work": work }] }] });
+        let document =
+            json!({ "style": "mine.csl", "citations": [{ "items": [{ "key": "Far_1999", "work": work }] }] });
         let (_, _, body) = ask(root.clone(), own("POST", "/api/format", document.to_string())).await;
         let text: Value = serde_json::from_str(&body).unwrap();
-        assert_eq!((&text["citations"][0]["runs"][0]["text"], &text["works"][0]["shown"]["source"]), (&json!("<Far away>"), &json!("listed")), "{body}");
+        assert_eq!(
+            (&text["citations"][0]["runs"][0]["text"], &text["works"][0]["shown"]["source"]),
+            (&json!("<Far away>"), &json!("listed")),
+            "{body}"
+        );
         add["key"] = json!("Other");
         let (status, _, body) = ask(root.clone(), own("POST", "/api/references", add.to_string())).await;
         assert!(status == StatusCode::UNPROCESSABLE_ENTITY && body.ends_with(",\"likely\":true}"), "{body}");
@@ -567,14 +669,19 @@ mod tests {
         let file = [vec![0; BODY_MAX + 1], convert::tests::document(false)].concat();
         let (status, _, body) = ask(root.clone(), own("POST", "/api/convert/preview", file.clone())).await;
         let seen: Value = serde_json::from_str(&body).unwrap();
-        assert_eq!((status, &seen["to_add"][0]["key"], &seen["converted"]), (StatusCode::OK, &json!("Doe_2019"), &json!(1)), "{body}");
+        assert_eq!(
+            (status, &seen["to_add"][0]["key"], &seen["converted"]),
+            (StatusCode::OK, &json!("Doe_2019"), &json!(1)),
+            "{body}"
+        );
         let confirm = format!("/api/convert?preview={}", seen["id"].as_str().unwrap());
         let (status, _, body) = ask(root.clone(), own("POST", &confirm, file)).await;
         assert!(status == StatusCode::OK && body.starts_with("{\"document\":\""), "{}", &body[..200.min(body.len())]);
         assert!(root.join("references.bib").is_file());
         std::fs::remove_dir_all(&root).unwrap();
         // the pane refuses a larger file before it reads it
-        assert!(include_str!("../../../dashboard/web/src/word/service.ts").contains(&format!("DOCUMENT_MAX = {} * 1024 * 1024;", FILE_MAX >> 20)));
+        assert!(include_str!("../../../dashboard/web/src/word/service.ts")
+            .contains(&format!("DOCUMENT_MAX = {} * 1024 * 1024;", FILE_MAX >> 20)));
     }
 
     // scenario: word-citations/Pane opens the paper in Merlit
@@ -582,7 +689,10 @@ mod tests {
     fn the_window_is_started_with_one_argument_for_the_work() {
         let target = Target::Paper("--data x \"y".into());
         assert_eq!(app_arguments(None, &target), ["app", "--open=paper:--data x \"y"]);
-        assert_eq!(app_arguments(Some(Path::new("D:\\base")), &target), ["app", "--data", "D:\\base", "--open=paper:--data x \"y"]);
+        assert_eq!(
+            app_arguments(Some(Path::new("D:\\base")), &target),
+            ["app", "--data", "D:\\base", "--open=paper:--data x \"y"]
+        );
     }
 
     // scenario: word-citations/Foreign page is refused
@@ -604,12 +714,18 @@ mod tests {
             ("GET", "/nothing"),
         ];
         for (method, path) in routes {
-            for (name, value) in [("host", "evil.example"), ("origin", "https://evil.example"), ("sec-fetch-site", "cross-site")] {
+            for (name, value) in
+                [("host", "evil.example"), ("origin", "https://evil.example"), ("sec-fetch-site", "cross-site")]
+            {
                 let mut request = own(method, path, "{}");
                 request.headers_mut().insert(name, value.parse().unwrap());
                 let (status, headers, body) = ask(fixture(), request).await;
                 assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path} {name}");
-                assert!(body.starts_with("{\"error\":\"only the Word pane") && !headers.contains_key("access-control-allow-origin"), "{body}");
+                assert!(
+                    body.starts_with("{\"error\":\"only the Word pane")
+                        && !headers.contains_key("access-control-allow-origin"),
+                    "{body}"
+                );
             }
         }
     }
@@ -631,7 +747,10 @@ mod tests {
         for icon in [16, 32, 64, 80] {
             let (status, headers, _) = ask(fixture(), own("GET", &format!("/word/icon-{icon}.png"), "")).await;
             assert_eq!(status, StatusCode::OK);
-            assert!(!headers.contains_key("cache-control"), "Office shows a generic image for an icon sent with no-store");
+            assert!(
+                !headers.contains_key("cache-control"),
+                "Office shows a generic image for an icon sent with no-store"
+            );
         }
     }
 
@@ -661,7 +780,10 @@ mod tests {
         assert!(!word::answers(&address, &other.cert), "the certificate of another program");
 
         let client = |trusted: Option<&Path>| {
-            let mut b = reqwest::blocking::Client::builder().no_proxy().tls_built_in_root_certs(false).resolve("localhost", address.socket());
+            let mut b = reqwest::blocking::Client::builder()
+                .no_proxy()
+                .tls_built_in_root_certs(false)
+                .resolve("localhost", address.socket());
             if let Some(cert) = trusted {
                 b = b.add_root_certificate(reqwest::Certificate::from_pem(&std::fs::read(cert).unwrap()).unwrap());
             }

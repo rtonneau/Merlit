@@ -140,12 +140,23 @@ pub struct Access {
 
 impl fmt::Debug for Access {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Access(mode={:?}, mailto_source={:?}, key_source={:?})", self.mode().name(), self.mailto_source, self.key_source)
+        write!(
+            f,
+            "Access(mode={:?}, mailto_source={:?}, key_source={:?})",
+            self.mode().name(),
+            self.mailto_source,
+            self.key_source
+        )
     }
 }
 
 impl Access {
-    pub fn new(key: &str, key_source: Option<&'static str>, mailto: &str, mailto_source: Option<&'static str>) -> Access {
+    pub fn new(
+        key: &str,
+        key_source: Option<&'static str>,
+        mailto: &str,
+        mailto_source: Option<&'static str>,
+    ) -> Access {
         Access {
             key: key.to_string(),
             key_source: if key.is_empty() { None } else { key_source },
@@ -220,7 +231,12 @@ fn mailto_setting(table: &toml::Table) -> String {
 /// (address, source) of the Contact e-mail: CROSSREF_MAILTO ("env"), else `crossref_mailto` of the
 /// machine settings ("settings"); ("", None) when neither holds a usable address. A malformed value
 /// is reported to `warn` (without repeating it) and the next source is tried.
-pub fn contact_email(root: &Path, machine: &str, keys: &Keys, warn: &mut dyn FnMut(String)) -> (String, Option<&'static str>) {
+pub fn contact_email(
+    root: &Path,
+    machine: &str,
+    keys: &Keys,
+    warn: &mut dyn FnMut(String),
+) -> (String, Option<&'static str>) {
     let env = keys.var(MAILTO_ENV).unwrap_or_default();
     let value = merlit_core::pytext::strip(&env);
     if !value.is_empty() {
@@ -287,7 +303,9 @@ fn interval_seconds(text: &str) -> Option<f64> {
         let mut parts = number.splitn(2, '.');
         let whole = parts.next().unwrap_or("");
         let frac = parts.next();
-        !whole.is_empty() && whole.chars().all(|c| c.is_ascii_digit()) && frac.is_none_or(|f| !f.is_empty() && f.chars().all(|c| c.is_ascii_digit()))
+        !whole.is_empty()
+            && whole.chars().all(|c| c.is_ascii_digit())
+            && frac.is_none_or(|f| !f.is_empty() && f.chars().all(|c| c.is_ascii_digit()))
     };
     if !valid {
         return None;
@@ -373,7 +391,14 @@ pub struct Client {
 
 impl Client {
     /// A client of `config`; `cache` false bypasses the disk cache under `root`.
-    pub fn new(root: &Path, config: Access, cache: bool, transport: Arc<dyn Transport>, clock: Arc<dyn Clock>, warn: Warn) -> Client {
+    pub fn new(
+        root: &Path,
+        config: Access,
+        cache: bool,
+        transport: Arc<dyn Transport>,
+        clock: Arc<dyn Clock>,
+        warn: Warn,
+    ) -> Client {
         let secrets = if config.key.is_empty() { vec![] } else { vec![config.key.clone()] };
         Client {
             config,
@@ -483,7 +508,8 @@ impl Client {
     }
 
     fn backoff(response: &Response, attempt: u32) -> f64 {
-        let after = header(response, "Retry-After").filter(|s| !s.is_empty()).map_or(Some(0.0), |s| float(&s)).unwrap_or(0.0);
+        let after =
+            header(response, "Retry-After").filter(|s| !s.is_empty()).map_or(Some(0.0), |s| float(&s)).unwrap_or(0.0);
         if after > 0.0 {
             after.min(MAX_WAIT)
         } else {
@@ -503,7 +529,15 @@ impl Client {
 
     /// The body (text) of one uncached GET, with pacing, the 401 fallback (unless `fallback` is
     /// false: then a rejected key is a 401 error) and up to `retries` retries on 429/503.
-    pub fn fetch(&mut self, path: &str, params: &[(String, String)], accept: &str, kind: Kind, retries: u32, fallback: bool) -> Result<String, Error> {
+    pub fn fetch(
+        &mut self,
+        path: &str,
+        params: &[(String, String)],
+        accept: &str,
+        kind: Kind,
+        retries: u32,
+        fallback: bool,
+    ) -> Result<String, Error> {
         let shown = self.url(path, params, false);
         let mut attempt = 0;
         loop {
@@ -519,7 +553,12 @@ impl Client {
             self.note(&response, kind);
             if response.ok() {
                 return String::from_utf8(response.body).map_err(|e| {
-                    Error::new(None, self.redact(&format!("Crossref is unreachable or sent bad data (UnicodeDecodeError: {e}): {shown}")))
+                    Error::new(
+                        None,
+                        self.redact(&format!(
+                            "Crossref is unreachable or sent bad data (UnicodeDecodeError: {e}): {shown}"
+                        )),
+                    )
                 });
             }
             let code = response.status;
@@ -531,7 +570,11 @@ impl Client {
                 continue;
             }
             if code == 404 {
-                return Err(Error { status: Some(404), kind: ErrorKind::NotFound, message: format!("not on Crossref (HTTP 404): {shown}") });
+                return Err(Error {
+                    status: Some(404),
+                    kind: ErrorKind::NotFound,
+                    message: format!("not on Crossref (HTTP 404): {shown}"),
+                });
             }
             if (code == 429 || code == 503) && attempt < retries {
                 self.clock.sleep(Self::backoff(&response, attempt));
@@ -542,7 +585,9 @@ impl Client {
                 return Err(Error {
                     status: Some(429),
                     kind: ErrorKind::RateLimited,
-                    message: format!("Crossref is rate limiting this machine (HTTP 429, after {attempt} retries): {shown}"),
+                    message: format!(
+                        "Crossref is rate limiting this machine (HTTP 429, after {attempt} retries): {shown}"
+                    ),
                 });
             }
             return Err(Error::new(Some(code), format!("Crossref answered HTTP {code}: {shown}")));
@@ -593,7 +638,14 @@ impl Client {
 
     /// The body of GET path?params: from the cache when a fresh copy is there, else fetched (and
     /// cached when the answer is a success).
-    pub fn get(&mut self, path: &str, params: &[(String, String)], accept: &str, kind: Kind, cache: bool) -> Result<String, Error> {
+    pub fn get(
+        &mut self,
+        path: &str,
+        params: &[(String, String)],
+        accept: &str,
+        kind: Kind,
+        cache: bool,
+    ) -> Result<String, Error> {
         let bare = self.url(path, params, false);
         let dir = if cache { self.cache_dir.clone() } else { None };
         if let Some(dir) = &dir {
@@ -608,9 +660,16 @@ impl Client {
         Ok(body)
     }
 
-    pub fn get_json(&mut self, path: &str, params: &[(String, String)], kind: Kind, cache: bool) -> Result<Value, Error> {
+    pub fn get_json(
+        &mut self,
+        path: &str,
+        params: &[(String, String)],
+        kind: Kind,
+        cache: bool,
+    ) -> Result<Value, Error> {
         let body = self.get(path, params, "application/json", kind, cache)?;
-        Value::parse(&body).map_err(|_| Error::new(Some(200), format!("Crossref sent no JSON: {}", self.url(path, params, false))))
+        Value::parse(&body)
+            .map_err(|_| Error::new(Some(200), format!("Crossref sent no JSON: {}", self.url(path, params, false))))
     }
 
     // -- the calls the base makes
@@ -656,7 +715,14 @@ impl Client {
         self.last = None;
         let mut key_rejected = false;
         let mut message = String::new();
-        let status = match self.fetch("/works", &[("rows".into(), "0".into())], "application/json", Kind::List, 0, false) {
+        let status = match self.fetch(
+            "/works",
+            &[("rows".into(), "0".into())],
+            "application/json",
+            Kind::List,
+            0,
+            false,
+        ) {
             Ok(_) => Some(200),
             Err(e) => {
                 if e.status == Some(401) && self.config.has_key() {
@@ -683,7 +749,8 @@ impl Client {
                 ok = true;
                 message = format!("Crossref answered from the {} pool (x-api-pool: {pool})", expected.label());
             } else {
-                message = format!("Expected the {} pool, but Crossref answered with x-api-pool: {pool}", expected.label());
+                message =
+                    format!("Expected the {} pool, but Crossref answered with x-api-pool: {pool}", expected.label());
             }
         }
         Value::obj([
@@ -774,7 +841,8 @@ pub fn trim_work(msg: &Value) -> Value {
 /// A search candidate: DOI, title, year, first author's family name, container.
 pub fn trim_candidate(item: &Value) -> Value {
     let list = authors(item);
-    let lead = list.iter().find(|a| a.get("sequence").and_then(Value::as_str) == Some("first")).or(list.first()).copied();
+    let lead =
+        list.iter().find(|a| a.get("sequence").and_then(Value::as_str) == Some("first")).or(list.first()).copied();
     let first_author = match lead.filter(|a| a.truthy()) {
         Some(a) => match a.get("family").filter(|v| v.truthy()) {
             Some(f) => f.clone(),
@@ -837,7 +905,8 @@ impl Context {
     /// A client of this context; its warnings (the access's included) go to `warn`.
     pub fn client(&self, mut warn: Warn) -> Client {
         let config = self.access(&mut warn);
-        Client::new(&self.root, config, self.cache, self.transport.clone(), self.clock.clone(), warn).with_api_root(&self.api_root)
+        Client::new(&self.root, config, self.cache, self.transport.clone(), self.clock.clone(), warn)
+            .with_api_root(&self.api_root)
     }
 }
 
@@ -850,7 +919,8 @@ pub fn status_text(st: &Access) -> String {
              environment variable, for the free Polite pool)"
         ));
     } else {
-        let place = if st.mailto_source == Some("env") { format!("env var {MAILTO_ENV}") } else { "machine settings".into() };
+        let place =
+            if st.mailto_source == Some("env") { format!("env var {MAILTO_ENV}") } else { "machine settings".into() };
         lines.push(format!("Contact e-mail: {} ({place})", st.mailto));
     }
     lines.push(match st.key_source {
@@ -866,7 +936,12 @@ pub fn test_text(report: &Value) -> String {
     let ok = field("ok").truthy();
     let mut lines = vec![format!("{}{}", if ok { "OK " } else { "FAILED " }, field("message"))];
     if field("rate_limit").truthy() || field("concurrency").truthy() {
-        lines.push(format!("rate limit {} per {}, concurrency {}", field("rate_limit"), field("interval"), field("concurrency")));
+        lines.push(format!(
+            "rate limit {} per {}, concurrency {}",
+            field("rate_limit"),
+            field("interval"),
+            field("concurrency")
+        ));
     }
     lines.join("\n")
 }
@@ -912,7 +987,11 @@ pub fn run(command: &Command, ctx: &Context, out: &mut dyn Write, err: &mut dyn 
             0
         }
         Err(e) if e.kind == ErrorKind::NotFound => {
-            let _ = writeln!(err, "error: {} (try https://doi.org/<DOI>: it may be a DataCite DOI)", client.redact(&e.message));
+            let _ = writeln!(
+                err,
+                "error: {} (try https://doi.org/<DOI>: it may be a DataCite DOI)",
+                client.redact(&e.message)
+            );
             EXIT_NOT_FOUND
         }
         Err(e) => {
@@ -921,4 +1000,3 @@ pub fn run(command: &Command, ctx: &Context, out: &mut dyn Write, err: &mut dyn 
         }
     }
 }
-

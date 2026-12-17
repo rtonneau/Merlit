@@ -81,7 +81,10 @@ impl Work {
         let mut out: BTreeMap<String, Value> = BTreeMap::new();
         let mut put = |name: &str, value: Option<String>| {
             if let Some(v) = value {
-                let words = matches!(name, "title" | "container-title" | "collection-title" | "publisher" | "publisher-place" | "genre");
+                let words = matches!(
+                    name,
+                    "title" | "container-title" | "collection-title" | "publisher" | "publisher-place" | "genre"
+                );
                 out.insert(name.into(), Value::String(if words { protect(&v) } else { v }));
             }
         };
@@ -96,7 +99,10 @@ impl Work {
         put("edition", self.text("edition").map(ordinal));
         put("publisher-place", first(&["address", "location"]));
         put("page", self.text("pages").map(|p| pages(&p)));
-        put("genre", if genre.is_some() || kind == "report" { self.text("type").or(genre.map(str::to_string)) } else { None });
+        put(
+            "genre",
+            if genre.is_some() || kind == "report" { self.text("type").or(genre.map(str::to_string)) } else { None },
+        );
         let number = first(&["number", "issue"]);
         match kind {
             "article-journal" => {
@@ -118,10 +124,15 @@ impl Work {
             }
         }
         // the address of a printed work stands only for a missing DOI or page, as reference managers do it
-        let online = matches!(kind, "webpage" | "document" | "article" | "report") || !self.fields.contains_key("pages");
+        let online =
+            matches!(kind, "webpage" | "document" | "article" | "report") || !self.fields.contains_key("pages");
         put("URL", self.text("url").filter(|_| online && self.text("doi").is_none()));
         for role in ["author", "editor"] {
-            let mut names: Vec<NameValue> = self.fields.get(role).map(|v| split_names(v).iter().filter_map(|n| name(n)).collect()).unwrap_or_default();
+            let mut names: Vec<NameValue> = self
+                .fields
+                .get(role)
+                .map(|v| split_names(v).iter().filter_map(|n| name(n)).collect())
+                .unwrap_or_default();
             for n in names.iter_mut().filter(|_| without_points) {
                 if let NameValue::Item(NameItem { suffix: Some(s), .. }) = n {
                     *s = s.replace('.', "");
@@ -133,7 +144,10 @@ impl Work {
         }
         if let Some(parts) = self.date() {
             let date_parts = VecDateRange(vec![VecDate(parts)]);
-            out.insert("issued".into(), Value::Date(DateValue::DateParts { date_parts, literal: None, season: None, circa: false }));
+            out.insert(
+                "issued".into(),
+                Value::Date(DateValue::DateParts { date_parts, literal: None, season: None, circa: false }),
+            );
         }
         Item(out)
     }
@@ -144,7 +158,12 @@ impl Work {
         let year = text.split(|c: char| !c.is_ascii_digit()).find(|d| d.len() == 4)?.parse().ok()?;
         const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
         let month = self.text("month").map(|m| m.to_lowercase());
-        let month = month.and_then(|m| m.parse().ok().filter(|n| (1..=12).contains(n)).or_else(|| MONTHS.iter().position(|n| m.starts_with(n)).map(|i| i as i16 + 1)));
+        let month = month.and_then(|m| {
+            m.parse()
+                .ok()
+                .filter(|n| (1..=12).contains(n))
+                .or_else(|| MONTHS.iter().position(|n| m.starts_with(n)).map(|i| i as i16 + 1))
+        });
         Some([year].into_iter().chain(month).collect())
     }
 }
@@ -163,7 +182,11 @@ fn plain(text: &str) -> String {
 fn bare_doi(doi: &str) -> &str {
     let at = doi.to_ascii_lowercase().find("doi.org/").map_or(0, |i| i + "doi.org/".len());
     let doi = &doi[at..];
-    if doi.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("doi:")) { doi[4..].trim() } else { doi }
+    if doi.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("doi:")) {
+        doi[4..].trim()
+    } else {
+        doi
+    }
 }
 
 /// `251--258` as `251-258`: the style chooses the dash.
@@ -248,7 +271,14 @@ fn name(raw: &str) -> Option<NameValue> {
             Some((first, rest)) => (Some(first.to_string()), rest.to_string()),
             None => (None, family),
         };
-        Some(NameValue::Item(NameItem { family, given, non_dropping_particle: particle, dropping_particle: None, suffix, comma_suffix: None }))
+        Some(NameValue::Item(NameItem {
+            family,
+            given,
+            non_dropping_particle: particle,
+            dropping_particle: None,
+            suffix,
+            comma_suffix: None,
+        }))
     };
     let parts = words(text);
     if parts.len() == 1 && text.starts_with('{') || text == "others" {
@@ -286,7 +316,13 @@ mod tests {
     fn show(raw: &str) -> String {
         match name(raw) {
             Some(NameValue::Literal(l)) => format!("[{}]", l.literal),
-            Some(NameValue::Item(n)) => format!("{}{}|{}|{}", n.non_dropping_particle.map(|p| p + " ").unwrap_or_default(), n.family, n.given.unwrap_or_default(), n.suffix.unwrap_or_default()),
+            Some(NameValue::Item(n)) => format!(
+                "{}{}|{}|{}",
+                n.non_dropping_particle.map(|p| p + " ").unwrap_or_default(),
+                n.family,
+                n.given.unwrap_or_default(),
+                n.suffix.unwrap_or_default()
+            ),
             None => "-".into(),
         }
     }
@@ -334,22 +370,42 @@ mod tests {
         assert_eq!(work.fields["author"], "Doe J. and {Invented Dose Collaboration}");
         assert_eq!(work.csl(false).0["genre"], Value::String("Thesis".into()));
         assert_eq!(work.csl(false).0["title"], Value::String("T & U".into()));
-        let entry = ("article".to_string(), vec![("author".to_string(), "{Doe, Jane}".to_string()), ("volume".to_string(), "{7}".to_string())]);
+        let entry = (
+            "article".to_string(),
+            vec![("author".to_string(), "{Doe, Jane}".to_string()), ("volume".to_string(), "{7}".to_string())],
+        );
         let work = Work::from_card(&c, Some(&entry)).unwrap();
-        assert_eq!((work.kind.as_str(), work.fields["author"].as_str(), work.fields["volume"].as_str()), ("article", "Doe, Jane", "7"));
+        assert_eq!(
+            (work.kind.as_str(), work.fields["author"].as_str(), work.fields["volume"].as_str()),
+            ("article", "Doe, Jane", "7")
+        );
     }
 
     #[test]
     fn details_become_csl_variables() {
         let work = |kind: &str, fields: &[(&str, &str)]| Work::from(&Reference::new("k", kind, fields)).csl(false).0;
-        let text = |v: &BTreeMap<String, Value>, n: &str| v.get(n).and_then(|v| v.to_str().map(|v| v.chars().filter_map(crate::adjust::shown).collect::<String>()));
+        let text = |v: &BTreeMap<String, Value>, n: &str| {
+            v.get(n).and_then(|v| v.to_str().map(|v| v.chars().filter_map(crate::adjust::shown).collect::<String>()))
+        };
         let w = work(
             "article",
-            &[("title", "{H$_2$O$_2$} &amp; <i>x</i> 5\\%"), ("doi", "https://doi.org/10.1/X"), ("pages", "1 -- 9"), ("url", "https://a.org"), ("year", "2020"), ("month", "Dec")],
+            &[
+                ("title", "{H$_2$O$_2$} &amp; <i>x</i> 5\\%"),
+                ("doi", "https://doi.org/10.1/X"),
+                ("pages", "1 -- 9"),
+                ("url", "https://a.org"),
+                ("year", "2020"),
+                ("month", "Dec"),
+            ],
         );
         assert_eq!(text(&w, "title").as_deref(), Some("H2O2 & x 5%"));
-        assert_eq!((text(&w, "DOI").as_deref(), text(&w, "page").as_deref(), text(&w, "URL")), (Some("10.1/X"), Some("1-9"), None));
-        assert!(matches!(&w["issued"], Value::Date(DateValue::DateParts { date_parts, .. }) if date_parts.0[0].0 == [2020, 12]));
+        assert_eq!(
+            (text(&w, "DOI").as_deref(), text(&w, "page").as_deref(), text(&w, "URL")),
+            (Some("10.1/X"), Some("1-9"), None)
+        );
+        assert!(
+            matches!(&w["issued"], Value::Date(DateValue::DateParts { date_parts, .. }) if date_parts.0[0].0 == [2020, 12])
+        );
         let w = work("book", &[("edition", "2nd"), ("year", "in press"), ("url", "https://a.org")]);
         assert_eq!((text(&w, "edition").as_deref(), text(&w, "URL").as_deref()), (Some("2"), Some("https://a.org")));
         assert!(!w.contains_key("issued"));

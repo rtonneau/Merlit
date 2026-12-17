@@ -31,7 +31,8 @@ use crate::pyjson::py_float;
 const PAPERS_DIR: &str = "papers";
 const TEXT_FIELDS: [&str; 4] = ["reaction", "species", "particle", "statement"];
 const QUANTITY_FIELDS: [&str; 3] = ["k", "g", "energy"];
-const CONDITION_FIELDS: [&str; 9] = ["dose", "dose_rate", "dpp", "pulse_length", "frequency", "o2", "ph", "temperature", "time"];
+const CONDITION_FIELDS: [&str; 9] =
+    ["dose", "dose_rate", "dpp", "pulse_length", "frequency", "o2", "ph", "temperature", "time"];
 
 /// A JSON value, written the way Python's `json.dumps(indent=2, ensure_ascii=False)` does.
 #[derive(Debug, Clone, PartialEq)]
@@ -139,7 +140,11 @@ fn record_data(rec: &Record) -> Json {
     let present = |names: &[&str]| -> Json {
         Json::Obj(names.iter().filter_map(|f| rec.get(f).map(|v| (f.to_string(), value_json(v)))).collect())
     };
-    let mut data = vec![("id".to_string(), opt_value(rec.get("id"))), ("type".to_string(), opt_value(rec.get("type"))), ("page".to_string(), opt_value(rec.get("page")))];
+    let mut data = vec![
+        ("id".to_string(), opt_value(rec.get("id"))),
+        ("type".to_string(), opt_value(rec.get("type"))),
+        ("page".to_string(), opt_value(rec.get("page"))),
+    ];
     for f in TEXT_FIELDS {
         if let Some(v) = rec.get(f) {
             data.push((f.to_string(), value_json(v)));
@@ -242,7 +247,8 @@ pub fn resolve(text: &str, root: &Path) -> Json {
     let mut out = Vec::new();
     for (found, mut entry) in citation_ref::extract(&text).into_iter().zip(extract_entries(&text)) {
         let mut errors: Vec<String> = Vec::new();
-        let (mut folder, mut card, mut page, mut page_text, mut record) = (Json::Null, Json::Null, Json::Null, Json::Null, Json::Null);
+        let (mut folder, mut card, mut page, mut page_text, mut record) =
+            (Json::Null, Json::Null, Json::Null, Json::Null, Json::Null);
         match &found.parsed {
             None => errors.push(format!("malformed citation '{}'", found.raw)),
             Some(c) => match cards.get(&c.key) {
@@ -257,11 +263,17 @@ pub fn resolve(text: &str, root: &Path) -> Json {
                             None => errors.push(format!("unknown record {}#{rec}", c.key)),
                             Some(r) => record = record_data(r),
                         }
-                    } else if let Some(Suffix::Pdf { page: n }) = c.suffix().filter(|s| !s.is_empty()).map(citation_ref::classify) {
+                    } else if let Some(Suffix::Pdf { page: n }) =
+                        c.suffix().filter(|s| !s.is_empty()).map(citation_ref::classify)
+                    {
                         page = Json::Num(n.to_string());
                         let lite_name = format!("{name}.lite.md");
                         let lite = dir.join(&lite_name);
-                        let body = if lite.is_file() { read_text(&lite).and_then(|t| citation_ref::page_text(&t, n)) } else { None };
+                        let body = if lite.is_file() {
+                            read_text(&lite).and_then(|t| citation_ref::page_text(&t, n))
+                        } else {
+                            None
+                        };
                         match body {
                             Some(t) => page_text = Json::Str(t),
                             None => errors.push(format!("missing page: no '<!-- page {n} -->' marker in {lite_name}")),
@@ -327,7 +339,14 @@ fn search_records(terms: &[String], root: &Path) -> Vec<RecordHit> {
             let m = matched(terms, &format!("{id} {text} {note}"));
             if m > 0 {
                 let verified = rec.get("verified").and_then(|v| v.entry("date")).is_some();
-                out.push(RecordHit { id: id.to_string(), paper: key.clone(), kind: kind.to_string(), text: text.to_string(), verified, matched: m });
+                out.push(RecordHit {
+                    id: id.to_string(),
+                    paper: key.clone(),
+                    kind: kind.to_string(),
+                    text: text.to_string(),
+                    verified,
+                    matched: m,
+                });
             }
         }
     }
@@ -373,7 +392,9 @@ pub fn search(terms: &[String], root: &Path, limit: usize) -> Json {
     let mut recs = search_records(&terms, root);
     recs.sort_by(|a, b| b.matched.cmp(&a.matched).then_with(|| a.id.cmp(&b.id)));
     let mut cards = search_cards(&terms, root);
-    cards.sort_by(|a, b| b.matched.cmp(&a.matched).then_with(|| a.key.as_deref().unwrap_or("").cmp(b.key.as_deref().unwrap_or(""))));
+    cards.sort_by(|a, b| {
+        b.matched.cmp(&a.matched).then_with(|| a.key.as_deref().unwrap_or("").cmp(b.key.as_deref().unwrap_or("")))
+    });
     let records = recs
         .into_iter()
         .take(limit)
@@ -444,8 +465,14 @@ mod tests {
         let j = Json::Obj(vec![
             ("a".into(), Json::Arr(vec![])),
             ("b".into(), Json::Obj(vec![])),
-            ("c".into(), Json::Arr(vec![Json::Num("1".into()), Json::Str("x\"é\u{1}\t".into()), Json::Null, Json::Bool(true)])),
+            (
+                "c".into(),
+                Json::Arr(vec![Json::Num("1".into()), Json::Str("x\"é\u{1}\t".into()), Json::Null, Json::Bool(true)]),
+            ),
         ]);
-        assert_eq!(j.dump(), "{\n  \"a\": [],\n  \"b\": {},\n  \"c\": [\n    1,\n    \"x\\\"é\\u0001\\t\",\n    null,\n    true\n  ]\n}");
+        assert_eq!(
+            j.dump(),
+            "{\n  \"a\": [],\n  \"b\": {},\n  \"c\": [\n    1,\n    \"x\\\"é\\u0001\\t\",\n    null,\n    true\n  ]\n}"
+        );
     }
 }

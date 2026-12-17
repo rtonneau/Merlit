@@ -78,7 +78,9 @@ pub fn card_key(root: &Path, folder: &str) -> Option<String> {
     let fm = frontmatter::parse_check(&universal_newlines(&String::from_utf8_lossy(&bytes)))?;
     match fm.get("key")? {
         Value::Text(t) if !t.is_empty() => Some(t.clone()),
-        Value::List(items) if !items.is_empty() => Some(format!("[{}]", items.iter().map(|i| repr_str(i)).collect::<Vec<_>>().join(", "))),
+        Value::List(items) if !items.is_empty() => {
+            Some(format!("[{}]", items.iter().map(|i| repr_str(i)).collect::<Vec<_>>().join(", ")))
+        }
         _ => None,
     }
 }
@@ -133,7 +135,10 @@ mod tests {
         let path = paper_file(&root, "2099_A_x", "records.yaml");
         fs::write(&path, "schema_version: 2\nrecords:\n  - [x]\n").unwrap();
         let (_, errors) = load_records(&root, "2099_A_x").unwrap();
-        assert!(!errors.is_empty() && errors.iter().all(|e| e.starts_with(&format!("{}: line 3", path.display()))), "{errors:?}");
+        assert!(
+            !errors.is_empty() && errors.iter().all(|e| e.starts_with(&format!("{}: line 3", path.display()))),
+            "{errors:?}"
+        );
         fs::write(&path, b"schema_version: 2\n\xff\n").unwrap();
         assert_eq!(load_records(&root, "2099_A_x").unwrap().1, [format!("{}: not UTF-8 text", path.display())]);
         let _ = fs::remove_dir_all(&root);
@@ -142,7 +147,9 @@ mod tests {
     #[test]
     fn card_folders_are_those_with_a_card_in_order_and_keys_read_as_build_py() {
         let root = tmp("cards");
-        for (folder, card) in [("a_2", "---\nkey: A_2\n---\n"), ("B_1", "---\nkey: [a, b]\n---\n"), ("c_3", "---\ntitle: x\n---\n")] {
+        for (folder, card) in
+            [("a_2", "---\nkey: A_2\n---\n"), ("B_1", "---\nkey: [a, b]\n---\n"), ("c_3", "---\ntitle: x\n---\n")]
+        {
             fs::create_dir_all(root.join("papers").join(folder)).unwrap();
             fs::write(paper_file(&root, folder, "card.md"), card).unwrap();
         }

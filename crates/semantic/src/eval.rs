@@ -138,7 +138,16 @@ pub fn report_of(results: Vec<QuestionResult>, hybrid: bool) -> EvalReport {
     let n = results.len().max(1) as f64;
     let at = |k: usize| results.iter().filter(|r| r.rank.is_some_and(|x| x <= k)).count() as f64 / n;
     let mrr = results.iter().map(|r| r.rank.map_or(0.0, |x| 1.0 / x as f64)).sum::<f64>() / n;
-    EvalReport { hybrid, reranked: false, questions: results.len(), recall_at_5: at(5), recall_at_10: at(10), mrr, mean_query_ms: 0.0, results }
+    EvalReport {
+        hybrid,
+        reranked: false,
+        questions: results.len(),
+        recall_at_5: at(5),
+        recall_at_10: at(10),
+        mrr,
+        mean_query_ms: 0.0,
+        results,
+    }
 }
 
 /// Run every question through `search` (which returns the ranking for a query and a limit) and
@@ -245,7 +254,8 @@ mod tests {
     fn a_reranked_search_is_reported_as_reranked() {
         let (e, v) = vectors();
         let r = FakeReranker::new();
-        let qs = vec![Question { question: "pulse length of the beam".into(), expected: vec!["B_2".into()], note: None }];
+        let qs =
+            vec![Question { question: "pulse length of the beam".into(), expected: vec!["B_2".into()], note: None }];
         let rep = evaluate(&v, &qs, false, &|q, n| rank::semantic_search_with(&v, &e, Some(&r), q, n)).unwrap();
         assert!(rep.reranked && !rep.hybrid);
         assert_eq!(rep.results[0].rank, Some(1));

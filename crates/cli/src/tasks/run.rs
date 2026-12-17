@@ -33,8 +33,8 @@ use merlit_core::frontmatter::py_get;
 use merlit_core::pytext::{repr_str, splitlines, strip};
 use merlit_core::records::{self, Scalar, Value};
 use merlit_core::tasks::{
-    self as core, first_five, one_line, plan, report_text, stopped_by_agent, stray_paths, valid_date, Queued, Row, Task, DB_FILES, GENERATED,
-    INSTALL_HINT, PAPERS_DIR, TASKS_DIR,
+    self as core, first_five, one_line, plan, report_text, stopped_by_agent, stray_paths, valid_date, Queued, Row,
+    Task, DB_FILES, GENERATED, INSTALL_HINT, PAPERS_DIR, TASKS_DIR,
 };
 
 use super::changes::{self, ChangeSet, FileChange};
@@ -82,10 +82,15 @@ pub fn default_regenerate(root: &Path) -> Result<Option<String>, Fault> {
         };
         if rc != 0 {
             out.extend(err);
-            return Err(Fault::runtime(format!("merlit build {kind} failed (exit {rc}): {}", strip(&String::from_utf8_lossy(&out)))));
+            return Err(Fault::runtime(format!(
+                "merlit build {kind} failed (exit {rc}): {}",
+                strip(&String::from_utf8_lossy(&out))
+            )));
         }
     }
-    let has_records = std::fs::read_dir(root.join(PAPERS_DIR)).map(|rd| rd.flatten().any(|e| e.path().join("records.yaml").is_file())).unwrap_or(false);
+    let has_records = std::fs::read_dir(root.join(PAPERS_DIR))
+        .map(|rd| rd.flatten().any(|e| e.path().join("records.yaml").is_file()))
+        .unwrap_or(false);
     if has_records || DB_FILES.iter().any(|n| root.join(n).is_file()) {
         let mut out = Vec::new();
         let rc = crate::build::db::run(root, &mut out);
@@ -110,9 +115,13 @@ struct Field(Value);
 fn scalar_eq(a: &Scalar, b: &Scalar) -> bool {
     match (a, b) {
         (Scalar::Text(x), Scalar::Text(y)) => x == y,
-        (Scalar::Int(x), Scalar::Int(y)) => x.parse::<i128>().ok().zip(y.parse::<i128>().ok()).map_or(x == y, |(p, q)| p == q),
+        (Scalar::Int(x), Scalar::Int(y)) => {
+            x.parse::<i128>().ok().zip(y.parse::<i128>().ok()).map_or(x == y, |(p, q)| p == q)
+        }
         (Scalar::Float(x), Scalar::Float(y)) => x == y,
-        (Scalar::Int(i), Scalar::Float(f)) | (Scalar::Float(f), Scalar::Int(i)) => i.parse::<f64>().is_ok_and(|v| v == *f),
+        (Scalar::Int(i), Scalar::Float(f)) | (Scalar::Float(f), Scalar::Int(i)) => {
+            i.parse::<f64>().is_ok_and(|v| v == *f)
+        }
         _ => false,
     }
 }
@@ -122,7 +131,10 @@ impl PartialEq for Field {
         match (&self.0, &other.0) {
             (Value::Scalar(a), Value::Scalar(b)) => scalar_eq(a, b),
             (Value::Map(a), Value::Map(b)) => {
-                let (a, b): (BTreeMap<&str, &Scalar>, BTreeMap<&str, &Scalar>) = (a.iter().map(|(k, v)| (k.as_str(), v)).collect(), b.iter().map(|(k, v)| (k.as_str(), v)).collect());
+                let (a, b): (BTreeMap<&str, &Scalar>, BTreeMap<&str, &Scalar>) = (
+                    a.iter().map(|(k, v)| (k.as_str(), v)).collect(),
+                    b.iter().map(|(k, v)| (k.as_str(), v)).collect(),
+                );
                 a.len() == b.len() && a.iter().all(|(k, v)| b.get(k).is_some_and(|w| scalar_eq(v, w)))
             }
             _ => false,
@@ -167,13 +179,20 @@ fn newly_verified(b: &Batch, changes: &[FileChange]) -> Result<Vec<String>, Faul
     let mut found = Vec::new();
     for c in changes {
         let parts: Vec<&str> = c.path.split('/').collect();
-        if c.kind == "removed" || !(parts.len() == 3 && parts[0] == PAPERS_DIR && !parts[1].is_empty() && parts[2] == "records.yaml") {
+        if c.kind == "removed"
+            || !(parts.len() == 3 && parts[0] == PAPERS_DIR && !parts[1].is_empty() && parts[2] == "records.yaml")
+        {
             continue;
         }
-        let text = |dir: &Path| std::fs::read(dir.join(&c.path)).ok().map(|bytes| merlit_core::pytext::universal_newlines(&String::from_utf8_lossy(&bytes)));
+        let text = |dir: &Path| {
+            std::fs::read(dir.join(&c.path))
+                .ok()
+                .map(|bytes| merlit_core::pytext::universal_newlines(&String::from_utf8_lossy(&bytes)))
+        };
         let known = text(b.base).map(|t| verified_records(&t)).unwrap_or_default();
         let after = verified_records(&text(b.staging).unwrap_or_default());
-        let mut ids: Vec<String> = after.into_iter().filter(|(id, rec)| known.get(id) != Some(rec)).map(|(id, _)| id).collect();
+        let mut ids: Vec<String> =
+            after.into_iter().filter(|(id, rec)| known.get(id) != Some(rec)).map(|(id, _)| id).collect();
         ids.sort();
         found.extend(ids);
     }
@@ -183,19 +202,38 @@ fn newly_verified(b: &Batch, changes: &[FileChange]) -> Result<Vec<String>, Faul
 /// A reason when `merlit check` finds errors in the Staging copy, else "". With a `baseline`
 /// (the messages it reported before the agent ran), only the errors that are not in it count.
 fn check_failure(hooks: &mut dyn Hooks, b: &Batch, baseline: Option<&[String]>) -> Result<String, Fault> {
-    let errors: Vec<Failure> = hooks.check_errors(b.staging, Some(b.root))?.into_iter().filter(|e| baseline.is_none_or(|m| !m.contains(&e.message))).collect();
+    let errors: Vec<Failure> = hooks
+        .check_errors(b.staging, Some(b.root))?
+        .into_iter()
+        .filter(|e| baseline.is_none_or(|m| !m.contains(&e.message)))
+        .collect();
     if errors.is_empty() {
         return Ok(String::new());
     }
-    let (resolved, given) = (crate::check::resolved_root(b.staging).to_string_lossy().into_owned(), b.staging.to_string_lossy().into_owned());
-    let first = errors.iter().take(3).map(|e| one_line(&e.message.replace(&resolved, ".").replace(&given, "."), 120)).collect::<Vec<_>>().join("; ");
+    let (resolved, given) = (
+        crate::check::resolved_root(b.staging).to_string_lossy().into_owned(),
+        b.staging.to_string_lossy().into_owned(),
+    );
+    let first = errors
+        .iter()
+        .take(3)
+        .map(|e| one_line(&e.message.replace(&resolved, ".").replace(&given, "."), 120))
+        .collect::<Vec<_>>()
+        .join("; ");
     let new = if baseline.is_some() { "new errors" } else { "errors" };
     Ok(format!("merlit check failed ({} {new}): {first}", errors.len()))
 }
 
 /// Run the guardrail on what the task changed (`changes`; `now`: the Staging copy's snapshot with
 /// them): a reason, or "" if it holds.
-fn guardrail_failure(hooks: &mut dyn Hooks, task: &Task, b: &Batch, changes: &[FileChange], now: &BTreeMap<String, String>, baseline: Option<&[String]>) -> Result<String, Fault> {
+fn guardrail_failure(
+    hooks: &mut dyn Hooks,
+    task: &Task,
+    b: &Batch,
+    changes: &[FileChange],
+    now: &BTreeMap<String, String>,
+    baseline: Option<&[String]>,
+) -> Result<String, Fault> {
     let entries: Vec<(String, String)> = changes.iter().map(|c| (c.letter().to_string(), c.path.clone())).collect();
     let strays = stray_paths(task, &entries);
     if !strays.is_empty() {
@@ -203,7 +241,10 @@ fn guardrail_failure(hooks: &mut dyn Hooks, task: &Task, b: &Batch, changes: &[F
     }
     let verified = newly_verified(b, changes)?;
     if !verified.is_empty() {
-        return Ok(format!("verified records added or changed by the task (only an interactive PDF check sets verified): {}", first_five(&verified)));
+        return Ok(format!(
+            "verified records added or changed by the task (only an interactive PDF check sets verified): {}",
+            first_five(&verified)
+        ));
     }
     for command in task.done() {
         let (rc, output) = hooks.run_shell(&command, b.staging, b.root, core::DONE_TIMEOUT)?;
@@ -236,7 +277,15 @@ struct Batch<'a> {
 
 /// Record the Change set of `task`: its files differ from `snap` (the copy as the task found it)
 /// by what the copy `now` holds. The copy's mirror moves on to it. Returns how many files the Change set holds.
-fn record(task: &Task, b: &Batch, snap: &mut BTreeMap<String, String>, seq: usize, status: &str, note: &str, now: BTreeMap<String, String>) -> Result<usize, Fault> {
+fn record(
+    task: &Task,
+    b: &Batch,
+    snap: &mut BTreeMap<String, String>,
+    seq: usize,
+    status: &str,
+    note: &str,
+    now: BTreeMap<String, String>,
+) -> Result<usize, Fault> {
     let files = changes::diff(snap, &now);
     let set = ChangeSet {
         task: task.name.clone(),
@@ -265,11 +314,26 @@ fn discard_changes(b: &Batch, snap: &BTreeMap<String, String>) -> Result<(), Fau
 
 /// Mark the task failed: its edits are already discarded. With `issue_title`, first file an issue
 /// that carries `note`. The Change set holds what is left, the issue. Returns (status, files, note).
-fn fail_task(task: &Task, b: &Batch, snap: &mut BTreeMap<String, String>, seq: usize, note: String, issue_title: Option<String>) -> Result<(String, usize, String), Fault> {
+fn fail_task(
+    task: &Task,
+    b: &Batch,
+    snap: &mut BTreeMap<String, String>,
+    seq: usize,
+    note: String,
+    issue_title: Option<String>,
+) -> Result<(String, usize, String), Fault> {
     let mut note = note;
     if let Some(title) = issue_title {
-        let body = format!("The launcher rejected the work of task `{}`: {note}.\n\nIts changes were dropped.", task.name);
-        let new = crate::issue::NewIssue { paper: task.paper(), task: Some(&task.name), title: &title, body: &body, severity: "error", today: Some(b.date) };
+        let body =
+            format!("The launcher rejected the work of task `{}`: {note}.\n\nIts changes were dropped.", task.name);
+        let new = crate::issue::NewIssue {
+            paper: task.paper(),
+            task: Some(&task.name),
+            title: &title,
+            body: &body,
+            severity: "error",
+            today: Some(b.date),
+        };
         if let Err(e) = crate::issue::file(b.staging, &new) {
             // e.g. a paper value the command refuses: the report still has the reason
             note = format!("{note}; issue not filed: {}", one_line(&e, 80));
@@ -308,7 +372,14 @@ type Kept = (String, String, BTreeMap<String, String>);
 /// The part of [`run_task`] after the agent: put back what the agent may not change, regenerate,
 /// and judge. `Some` when the task ends here; `None` when the guardrail rejected it (the reason in
 /// `reason`; `judged` when it ran).
-fn settle(hooks: &mut dyn Hooks, task: &Task, b: &Batch, snap: &BTreeMap<String, String>, baseline: Option<&[String]>, state: &mut Settling) -> Result<Option<Kept>, Fault> {
+fn settle(
+    hooks: &mut dyn Hooks,
+    task: &Task,
+    b: &Batch,
+    snap: &BTreeMap<String, String>,
+    baseline: Option<&[String]>,
+    state: &mut Settling,
+) -> Result<Option<Kept>, Fault> {
     let Settling { reason, judged } = state;
     // regenerate keeps hand-added bib fields, and leaves the database alone when a records.yaml is invalid
     // (the generated files go back as the task found them, so each is regenerated from the base or as it was, never what the agent wrote)
@@ -336,25 +407,44 @@ fn settle(hooks: &mut dyn Hooks, task: &Task, b: &Batch, snap: &BTreeMap<String,
 }
 
 /// Run one task in the Staging copy and record its Change set: (status, files in it, note).
-fn run_task(hooks: &mut dyn Hooks, task: &Task, b: &Batch, snap: &mut BTreeMap<String, String>, seq: usize) -> Result<(String, usize, String), Fault> {
+fn run_task(
+    hooks: &mut dyn Hooks,
+    task: &Task,
+    b: &Batch,
+    snap: &mut BTreeMap<String, String>,
+    seq: usize,
+) -> Result<(String, usize, String), Fault> {
     let path = b.staging.join(TASKS_DIR).join(format!("{}.md", task.name));
     let original = std::fs::read(&path).map_err(os_error)?;
     // what is wrong before the agent starts is not its doing; a check that fails here fails the
     // guardrail too, which then fails the task cleanly
-    let baseline: Option<Vec<String>> = match unpanicked("the baseline check", || hooks.check_errors(b.staging, Some(b.root))) {
-        Ok(errors) => Some(errors.into_iter().map(|e| e.message).collect()),
-        Err(Fault::Interrupted) => return Err(Fault::Interrupted),
-        Err(_) => None,
-    };
+    let baseline: Option<Vec<String>> =
+        match unpanicked("the baseline check", || hooks.check_errors(b.staging, Some(b.root))) {
+            Ok(errors) => Some(errors.into_iter().map(|e| e.message).collect()),
+            Err(Fault::Interrupted) => return Err(Fault::Interrupted),
+            Err(_) => None,
+        };
     set_status(&path, "running")?;
     // issues the agent files carry the batch date
-    let ran = hooks.run_agent(task, b.staging, b.root, b.options.timeout, &b.logs.join(format!("{}.log", task.name)), b.options.budget, b.date);
+    let ran = hooks.run_agent(
+        task,
+        b.staging,
+        b.root,
+        b.options.timeout,
+        &b.logs.join(format!("{}.log", task.name)),
+        b.options.budget,
+        b.date,
+    );
     // the agent may not edit its own task: only the status changes, and only while it runs
     std::fs::write(&path, original).map_err(os_error)?;
     let (rc, output) = ran?;
     if rc != 0 {
         let out = strip(&output);
-        let last = if out.is_empty() { "no output".to_string() } else { merlit_core::pytext::head(splitlines(out).last().copied().unwrap_or(""), 120) };
+        let last = if out.is_empty() {
+            "no output".to_string()
+        } else {
+            merlit_core::pytext::head(splitlines(out).last().copied().unwrap_or(""), 120)
+        };
         discard_changes(b, snap)?;
         return fail_task(task, b, snap, seq, format!("agent exited {rc}: {last}"), None);
     }
@@ -437,20 +527,36 @@ pub fn run(root: &Path, o: &Options, hooks: &mut dyn Hooks, out: &mut dyn Write)
             return Ok(1);
         }
     };
-    progress(out, &format!("batch {date}: copying the Data root into the Staging copy {}", changes::staging_dir(root, &date).display()));
-    let result = changes::make_staging(root, &date).and_then(|(staging, base)| run_batch(root, &staging, &base, &date, o, hooks, out));
+    progress(
+        out,
+        &format!(
+            "batch {date}: copying the Data root into the Staging copy {}",
+            changes::staging_dir(root, &date).display()
+        ),
+    );
+    let result = changes::make_staging(root, &date)
+        .and_then(|(staging, base)| run_batch(root, &staging, &base, &date, o, hooks, out));
     // the copy and its mirror are only the batch's working area: the Change sets hold its result
     changes::drop_staging(root, &date);
     result
 }
 
-fn run_batch(root: &Path, staging: &Path, base: &Path, date: &str, o: &Options, hooks: &mut dyn Hooks, out: &mut dyn Write) -> Result<u8, Fault> {
+fn run_batch(
+    root: &Path,
+    staging: &Path,
+    base: &Path,
+    date: &str,
+    o: &Options,
+    hooks: &mut dyn Hooks,
+    out: &mut dyn Write,
+) -> Result<u8, Fault> {
     let cap = o.ocr_cap as u64;
     let logs = changes::logs_dir(root, date);
     std::fs::create_dir_all(&logs).map_err(os_error)?;
     let b = Batch { root, staging, base, logs: &logs, date, options: o };
 
-    let queued: Vec<(Task, PathBuf)> = load_tasks(staging).into_iter().filter(|(t, _)| t.status() == "queued").collect();
+    let queued: Vec<(Task, PathBuf)> =
+        load_tasks(staging).into_iter().filter(|(t, _)| t.status() == "queued").collect();
     // (valid, why the launcher cannot set its status when that alone makes it invalid): the check
     // does not report the second, so the skip note names it rather than send the user there
     let validity: Vec<(bool, Option<String>)> = queued
@@ -465,12 +571,26 @@ fn run_batch(root: &Path, staging: &Path, base: &Path, date: &str, o: &Options, 
             None => (false, None),
         })
         .collect();
-    let candidates: Vec<Queued> =
-        queued.iter().zip(&validity).map(|((t, _), (valid, _))| Queued { valid: *valid, pages: t.ocr_pages(), pending: changes::pending_batch(root, &t.name) }).collect();
+    let candidates: Vec<Queued> = queued
+        .iter()
+        .zip(&validity)
+        .map(|((t, _), (valid, _))| Queued {
+            valid: *valid,
+            pages: t.ocr_pages(),
+            pending: changes::pending_batch(root, &t.name),
+        })
+        .collect();
     let decisions = plan(&candidates, cap);
     let started = Instant::now();
     let n = queued.len();
-    progress(out, &format!("batch {date}: {n} queued task(s), OCR cap {cap}; Staging copy {}; logs {}", staging.display(), logs.display()));
+    progress(
+        out,
+        &format!(
+            "batch {date}: {n} queued task(s), OCR cap {cap}; Staging copy {}; logs {}",
+            staging.display(),
+            logs.display()
+        ),
+    );
     let mut snap = changes::snapshot(base)?;
     let (mut rows, mut spent) = (Vec::new(), 0u64);
     for (i, (((task, _), skip), (_, status_error))) in queued.iter().zip(decisions).zip(&validity).enumerate() {
@@ -480,7 +600,8 @@ fn run_batch(root: &Path, staging: &Path, base: &Path, date: &str, o: &Options, 
         let seq = i;
         let i = i + 1;
         let paper = py_get(&task.fm, "paper");
-        let mut row = Row { name: task.name.clone(), paper: paper.clone(), ocr_pages: task.ocr_pages(), ..Row::default() };
+        let mut row =
+            Row { name: task.name.clone(), paper: paper.clone(), ocr_pages: task.ocr_pages(), ..Row::default() };
         let mut took = None;
         if let Some(skip) = skip {
             row.status = "queued".into();
@@ -490,7 +611,15 @@ fn run_batch(root: &Path, staging: &Path, base: &Path, date: &str, o: &Options, 
             };
         } else {
             spent += task.ocr_pages();
-            progress(out, &format!("[{i}/{n}] {} start {} ({paper}); log {}", clock(), task.name, logs.join(format!("{}.log", task.name)).display()));
+            progress(
+                out,
+                &format!(
+                    "[{i}/{n}] {} start {} ({paper}); log {}",
+                    clock(),
+                    task.name,
+                    logs.join(format!("{}.log", task.name)).display()
+                ),
+            );
             let t0 = Instant::now();
             let (status, files, note) = run_task(hooks, task, &b, &mut snap, seq)?;
             (row.status, row.files, row.note) = (status, Some(files), note);
@@ -505,8 +634,21 @@ fn run_batch(root: &Path, staging: &Path, base: &Path, date: &str, o: &Options, 
         std::fs::create_dir_all(parent).map_err(os_error)?;
     }
     std::fs::write(&report, report_text(date, cap, spent, &rows)).map_err(os_error)?;
-    progress(out, &format!("{} batch finished in {}: {}", clock(), core::duration(started.elapsed().as_secs_f64()), core::summary(&rows)));
-    let _ = writeln!(out, "batch {date}: Change sets in {}; report {}", changes::batch_dir(root, date).display(), report.display());
+    progress(
+        out,
+        &format!(
+            "{} batch finished in {}: {}",
+            clock(),
+            core::duration(started.elapsed().as_secs_f64()),
+            core::summary(&rows)
+        ),
+    );
+    let _ = writeln!(
+        out,
+        "batch {date}: Change sets in {}; report {}",
+        changes::batch_dir(root, date).display(),
+        report.display()
+    );
     let _ = writeln!(out, "review them in the Dashboard's Tasks view, or run `merlit tasks accept {date} [TASK...]` / `merlit tasks reject {date} [TASK...]`");
     Ok(0)
 }

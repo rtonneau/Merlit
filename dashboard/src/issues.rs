@@ -50,18 +50,9 @@ pub fn pdf_path_of(root: &Path, folder: &str, si: bool) -> Result<PathBuf, (u16,
         .map(|p| p.rsplit('/').next().unwrap_or_default().trim_end_matches(".lite.md").to_string())
         .unwrap_or_else(|| folder.to_string());
     let stem = if si { format!("{folder}.si") } else { stem };
-    let path = root
-        .join("papers")
-        .join(folder)
-        .join("not_to_use")
-        .join(format!("{stem}.pdf"));
+    let path = root.join("papers").join(folder).join("not_to_use").join(format!("{stem}.pdf"));
     if !path.is_file() {
-        return Err((
-            404,
-            format!(
-                "PDF not found: papers/{folder}/not_to_use/{stem}.pdf"
-            ),
-        ));
+        return Err((404, format!("PDF not found: papers/{folder}/not_to_use/{stem}.pdf")));
     }
     // Belt and braces: a symlink must not lead outside the Data root.
     match (crate::canonicalize(&path), crate::canonicalize(root)) {
@@ -150,8 +141,7 @@ pub fn apply_ruling(doc: &str, ruling: &str, today: &str) -> Result<String, Stri
 pub fn decide(root: &Path, id: &str, ruling: &str, today: &str) -> Result<Issue, RulingError> {
     let path = issue_path(root, id).ok_or(RulingError::NotFound)?;
     let bytes = fs::read(&path).map_err(|e| RulingError::Io(e.to_string()))?;
-    let doc = String::from_utf8(bytes)
-        .map_err(|_| RulingError::Invalid("the issue file is not UTF-8".into()))?;
+    let doc = String::from_utf8(bytes).map_err(|_| RulingError::Invalid("the issue file is not UTF-8".into()))?;
     let new = apply_ruling(&doc, ruling, today).map_err(RulingError::Invalid)?;
     write_issue(&path, id, &new).map_err(RulingError::Io)?;
     core_issues::get(&DiskSource::new(root), id).ok_or_else(|| RulingError::Io("cannot re-read the issue".into()))
@@ -273,11 +263,7 @@ mod tests {
         let p = root.join("papers/2099_T_p");
         fs::create_dir_all(&p).unwrap();
         fs::write(p.join("card.md"), "---\nkey: T_2099\ntitle: T\ntags: [flash]\n---\n").unwrap();
-        fs::write(
-            p.join("2099_T_p.lite.md"),
-            "<!-- page 1 -->\n\nFirst.\n\n<!-- page 2 -->\n\nSecond.\n",
-        )
-        .unwrap();
+        fs::write(p.join("2099_T_p.lite.md"), "<!-- page 1 -->\n\nFirst.\n\n<!-- page 2 -->\n\nSecond.\n").unwrap();
         fs::write(p.join("2099_T_p.si.lite.md"), "<!-- page 1 -->\n\nSI.\n").unwrap();
         root
     }
@@ -318,7 +304,9 @@ mod tests {
     fn ruling_keeps_crlf_missing_final_newline_and_comment() {
         let doc = "---\r\nstatus: open  # waiting\r\npaper: p\r\n---\r\n# T\r\n\r\nbody";
         let out = apply_ruling(doc, "line one\nline two", "2026-11-24").unwrap();
-        assert!(out.starts_with("---\r\nstatus: decided  # waiting\r\npaper: p\r\n---\r\n# T\r\n\r\nbody\r\n\r\n## Decision\r\n\r\n"));
+        assert!(out.starts_with(
+            "---\r\nstatus: decided  # waiting\r\npaper: p\r\n---\r\n# T\r\n\r\nbody\r\n\r\n## Decision\r\n\r\n"
+        ));
         assert!(out.ends_with("line one\r\nline two\r\n"));
         assert!(!out.replace("\r\n", "").contains('\n'));
     }
@@ -354,10 +342,7 @@ mod tests {
         let names: Vec<_> = fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
         assert_eq!(names.len(), 2, "{names:?}");
         // second ruling refused, file unchanged
-        assert!(matches!(
-            decide(&root, "2026-01-01_x", "Again.", "2026-11-25"),
-            Err(RulingError::Invalid(_))
-        ));
+        assert!(matches!(decide(&root, "2026-01-01_x", "Again.", "2026-11-25"), Err(RulingError::Invalid(_))));
         assert_eq!(fs::read_to_string(dir.join("2026-01-01_x.md")).unwrap(), on_disk);
         // unknown id, README, traversal
         for id in ["nope", "README", "../README", ""] {
@@ -400,5 +385,4 @@ mod tests {
         assert_eq!(names.len(), 2, "{names:?}");
         let _ = fs::remove_dir_all(&root);
     }
-
 }

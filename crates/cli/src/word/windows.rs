@@ -14,16 +14,26 @@ use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 use windows::core::{Error, HSTRING, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, LocalFree, ERROR_CANCELLED, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, GENERIC_WRITE, HANDLE, HLOCAL, WIN32_ERROR};
-use windows::Win32::Security::Authorization::{ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW};
-use windows::Win32::Security::Cryptography::{
-    CertAddEncodedCertificateToStore, CertCloseStore, CertCreateCertificateContext, CertDeleteCertificateFromStore, CertFindCertificateInStore,
-    CertFreeCertificateContext, CertGetCertificateContextProperty, CertOpenStore, CERT_CONTEXT, CERT_FIND_SHA1_HASH, CERT_OPEN_STORE_FLAGS, CERT_SHA1_HASH_PROP_ID,
-    CERT_STORE_ADD_NEW, CERT_STORE_PROV_SYSTEM_W, CERT_SYSTEM_STORE_CURRENT_USER, CRYPT_INTEGER_BLOB, HCERTSTORE, X509_ASN_ENCODING,
+use windows::Win32::Foundation::{
+    CloseHandle, LocalFree, ERROR_CANCELLED, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, GENERIC_WRITE, HANDLE, HLOCAL,
+    WIN32_ERROR,
 };
-use windows::Win32::Security::{GetTokenInformation, TokenUser, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER};
+use windows::Win32::Security::Authorization::{
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+};
+use windows::Win32::Security::Cryptography::{
+    CertAddEncodedCertificateToStore, CertCloseStore, CertCreateCertificateContext, CertDeleteCertificateFromStore,
+    CertFindCertificateInStore, CertFreeCertificateContext, CertGetCertificateContextProperty, CertOpenStore,
+    CERT_CONTEXT, CERT_FIND_SHA1_HASH, CERT_OPEN_STORE_FLAGS, CERT_SHA1_HASH_PROP_ID, CERT_STORE_ADD_NEW,
+    CERT_STORE_PROV_SYSTEM_W, CERT_SYSTEM_STORE_CURRENT_USER, CRYPT_INTEGER_BLOB, HCERTSTORE, X509_ASN_ENCODING,
+};
+use windows::Win32::Security::{
+    GetTokenInformation, TokenUser, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
+};
 use windows::Win32::Storage::FileSystem::{CreateFileW, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_NONE};
-use windows::Win32::System::Registry::{RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ};
+use windows::Win32::System::Registry::{
+    RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ,
+};
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
 use super::setup::{unfinished, Holder, System, Unconfirmed, Value};
@@ -111,7 +121,9 @@ fn within(limit: Duration, work: impl FnOnce() -> Result<(), Unconfirmed> + Send
     match answer.recv_timeout(limit) {
         Ok(done) => done,
         Err(mpsc::RecvTimeoutError::Timeout) => Err(Unconfirmed::NoAnswer),
-        Err(mpsc::RecvTimeoutError::Disconnected) => Err(Unconfirmed::Failed("the change of the certificates ended early".into())),
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            Err(Unconfirmed::Failed("the change of the certificates ended early".into()))
+        }
     }
 }
 
@@ -181,7 +193,10 @@ pub fn holder(address: &Address, certs: &[PathBuf], programs: &[PathBuf]) -> Hol
     let merlit = exe.as_ref().is_some_and(|exe| programs.iter().any(|p| same(p, exe)));
     match exe {
         Some(exe) if merlit && certs.iter().any(|c| super::identifies(address, c)) => Holder::Service { pid, exe },
-        _ => Holder::Other { name: super::port_program(address.port).unwrap_or_else(|| format!("process {pid}")), merlit },
+        _ => Holder::Other {
+            name: super::port_program(address.port).unwrap_or_else(|| format!("process {pid}")),
+            merlit,
+        },
     }
 }
 
@@ -202,7 +217,10 @@ pub fn start(mut command: Command, address: &Address, cert: &Path) -> Result<(),
     command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     let flags = CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW;
     // a job that forbids the breakaway refuses the first start
-    let started = command.creation_flags(flags | CREATE_BREAKAWAY_FROM_JOB).spawn().or_else(|_| command.creation_flags(flags).spawn());
+    let started = command
+        .creation_flags(flags | CREATE_BREAKAWAY_FROM_JOB)
+        .spawn()
+        .or_else(|_| command.creation_flags(flags).spawn());
     let mut child = started.map_err(|e| format!("cannot start the Word service: {e}"))?;
     let deadline = Instant::now() + START;
     loop {
@@ -226,7 +244,10 @@ pub fn start(mut command: Command, address: &Address, cert: &Path) -> Result<(),
 /// End this process, if it still runs this program, and wait for its end.
 pub fn stop(pid: u32, exe: &Path) -> Result<(), String> {
     use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
-    use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+        PROCESS_TERMINATE,
+    };
     let failed = |why: String| Err(format!("cannot stop the Word service (process {pid}): {why}"));
     // SAFETY: the handle is checked before its use and closed once.
     unsafe {
@@ -254,7 +275,15 @@ fn read_value(key: &str, name: &str) -> Result<Option<String>, String> {
     let mut size = (text.len() * 2) as u32;
     // SAFETY: `size` is the size of `text`, and both outlive the call.
     let read = unsafe {
-        RegGetValueW(HKEY_CURRENT_USER, &HSTRING::from(key), &HSTRING::from(name), RRF_RT_REG_SZ, None, Some(text.as_mut_ptr().cast()), Some(&mut size))
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(key),
+            &HSTRING::from(name),
+            RRF_RT_REG_SZ,
+            None,
+            Some(text.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
     };
     match read {
         ERROR_SUCCESS => Ok(Some(String::from_utf16_lossy(text.split(|&c| c == 0).next().unwrap_or_default()))),
@@ -271,7 +300,14 @@ fn write_value(key: &str, name: &str, text: Option<&str>) -> Result<(), String> 
         match text {
             Some(text) => {
                 let data: Vec<u16> = text.encode_utf16().chain([0]).collect();
-                RegSetKeyValueW(HKEY_CURRENT_USER, &path, &value, REG_SZ.0, Some(data.as_ptr().cast()), (data.len() * 2) as u32)
+                RegSetKeyValueW(
+                    HKEY_CURRENT_USER,
+                    &path,
+                    &value,
+                    REG_SZ.0,
+                    Some(data.as_ptr().cast()),
+                    (data.len() * 2) as u32,
+                )
             }
             None => RegDeleteKeyValueW(HKEY_CURRENT_USER, &path, &value),
         }
@@ -314,7 +350,13 @@ impl Store {
         let name = HSTRING::from("Root");
         // SAFETY: the name outlives the call.
         let opened = unsafe {
-            CertOpenStore(CERT_STORE_PROV_SYSTEM_W, Default::default(), None, CERT_OPEN_STORE_FLAGS(CERT_SYSTEM_STORE_CURRENT_USER), Some(name.as_ptr().cast()))
+            CertOpenStore(
+                CERT_STORE_PROV_SYSTEM_W,
+                Default::default(),
+                None,
+                CERT_OPEN_STORE_FLAGS(CERT_SYSTEM_STORE_CURRENT_USER),
+                Some(name.as_ptr().cast()),
+            )
         };
         opened.map(Store).map_err(|e| format!("cannot open the certificates of the account: {}", e.message()))
     }
@@ -331,9 +373,22 @@ impl Store {
                 return Err(failed(Error::from_win32()));
             }
             let own = Context(own);
-            CertGetCertificateContextProperty(own.0, CERT_SHA1_HASH_PROP_ID, Some(thumbprint.as_mut_ptr().cast()), &mut size).map_err(failed)?;
+            CertGetCertificateContextProperty(
+                own.0,
+                CERT_SHA1_HASH_PROP_ID,
+                Some(thumbprint.as_mut_ptr().cast()),
+                &mut size,
+            )
+            .map_err(failed)?;
             let hash = CRYPT_INTEGER_BLOB { cbData: size, pbData: thumbprint.as_mut_ptr() };
-            let found = CertFindCertificateInStore(self.0, X509_ASN_ENCODING, 0, CERT_FIND_SHA1_HASH, Some((&raw const hash).cast::<c_void>()), None);
+            let found = CertFindCertificateInStore(
+                self.0,
+                X509_ASN_ENCODING,
+                0,
+                CERT_FIND_SHA1_HASH,
+                Some((&raw const hash).cast::<c_void>()),
+                None,
+            );
             if found.is_null() {
                 return Ok(None);
             }
@@ -345,7 +400,8 @@ impl Store {
 
     fn add(&self, der: &[u8]) -> Result<(), Unconfirmed> {
         // SAFETY: the store is open.
-        unsafe { CertAddEncodedCertificateToStore(Some(self.0), X509_ASN_ENCODING, der, CERT_STORE_ADD_NEW, None) }.map_err(unconfirmed)
+        unsafe { CertAddEncodedCertificateToStore(Some(self.0), X509_ASN_ENCODING, der, CERT_STORE_ADD_NEW, None) }
+            .map_err(unconfirmed)
     }
 
     fn remove(&self, der: &[u8]) -> Result<(), Unconfirmed> {
@@ -372,7 +428,13 @@ fn user() -> windows::core::Result<String> {
     unsafe {
         let mut token = HANDLE::default();
         OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)?;
-        let read = GetTokenInformation(token, TokenUser, Some(buffer.as_mut_ptr().cast()), std::mem::size_of_val(&buffer) as u32, &mut size);
+        let read = GetTokenInformation(
+            token,
+            TokenUser,
+            Some(buffer.as_mut_ptr().cast()),
+            std::mem::size_of_val(&buffer) as u32,
+            &mut size,
+        );
         let _ = CloseHandle(token);
         read?;
         sid_text((*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid)
@@ -405,8 +467,20 @@ fn create_private(path: &Path) -> std::io::Result<File> {
     unsafe {
         let mut descriptor = PSECURITY_DESCRIPTOR::default();
         ConvertStringSecurityDescriptorToSecurityDescriptorW(&rights, 1, &mut descriptor, None)?;
-        let attributes = SECURITY_ATTRIBUTES { nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: descriptor.0, bInheritHandle: false.into() };
-        let made = CreateFileW(&HSTRING::from(path), GENERIC_WRITE.0, FILE_SHARE_NONE, Some(&attributes), CREATE_NEW, FILE_ATTRIBUTE_NORMAL, None);
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor.0,
+            bInheritHandle: false.into(),
+        };
+        let made = CreateFileW(
+            &HSTRING::from(path),
+            GENERIC_WRITE.0,
+            FILE_SHARE_NONE,
+            Some(&attributes),
+            CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL,
+            None,
+        );
         LocalFree(Some(HLOCAL(descriptor.0)));
         Ok(File::from_raw_handle(made?.0))
     }
@@ -430,7 +504,12 @@ mod tests {
         }
 
         fn system(&self) -> Windows {
-            Windows { developer: format!(r"{}\Developer", self.0), run: format!(r"{}\Run", self.0), address: Address::default(), lock: None }
+            Windows {
+                developer: format!(r"{}\Developer", self.0),
+                run: format!(r"{}\Run", self.0),
+                address: Address::default(),
+                lock: None,
+            }
         }
     }
 
@@ -489,12 +568,15 @@ mod tests {
         assert!(!crate::word::answers(&address, &ours), "a check that carries data still looks at the dates");
         assert!(!crate::word::identifies(&address, &stranger_file), "another certificate is not ours");
         assert!(crate::word::identifies(&address, &ours));
-        match holder(&address, &[stranger_file.clone(), ours.clone()], &[me.clone()]) {
+        match holder(&address, &[stranger_file.clone(), ours.clone()], std::slice::from_ref(&me)) {
             Holder::Service { pid, .. } => assert_eq!(pid, std::process::id()),
             other => panic!("{other:?}"),
         }
         // its program is still looked at
-        assert!(matches!(holder(&address, &[ours.clone()], &[dir.join("other.exe")]), Holder::Other { merlit: false, .. }));
+        assert!(matches!(
+            holder(&address, std::slice::from_ref(&ours), &[dir.join("other.exe")]),
+            Holder::Other { merlit: false, .. }
+        ));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -517,7 +599,10 @@ mod tests {
     #[test]
     fn a_certificate_is_found_by_its_own_bytes_and_not_by_its_name() {
         // SAFETY: a store in memory needs no name.
-        let store = Store(unsafe { CertOpenStore(CERT_STORE_PROV_MEMORY, Default::default(), None, Default::default(), None) }.unwrap());
+        let store = Store(
+            unsafe { CertOpenStore(CERT_STORE_PROV_MEMORY, Default::default(), None, Default::default(), None) }
+                .unwrap(),
+        );
         let there = |der: &[u8]| store.find(der).unwrap().is_some();
         let now = chrono::Utc::now();
         let (ours, theirs) = (cert::make(now).unwrap().0.der, cert::make(now).unwrap().0.der);
@@ -565,7 +650,16 @@ mod tests {
         // SAFETY: the list lives as long as the descriptor, which is freed at the end; the entries are read by its count.
         unsafe {
             let (mut list, mut descriptor) = (std::ptr::null_mut::<ACL>(), PSECURITY_DESCRIPTOR::default());
-            let read = GetNamedSecurityInfoW(&HSTRING::from(path), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, None, None, Some(&mut list), None, &mut descriptor);
+            let read = GetNamedSecurityInfoW(
+                &HSTRING::from(path),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                None,
+                None,
+                Some(&mut list),
+                None,
+                &mut descriptor,
+            );
             assert_eq!(read, ERROR_SUCCESS);
             assert!(!list.is_null(), "no list: everybody may read it");
             let entry = |i: u16| {

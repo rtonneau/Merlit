@@ -88,7 +88,10 @@ pub fn log(msg: &str) {
 
 /// The text of a caught panic.
 pub fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
-    p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_else(|| "a panic".into())
+    p.downcast_ref::<&str>()
+        .map(|s| s.to_string())
+        .or_else(|| p.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "a panic".into())
 }
 
 /// How a line's message is handled: `Server::handle` (tests put another one in).
@@ -142,7 +145,8 @@ impl Server {
             rid = V::Null; // JSON-RPC ids are strings or numbers
             method = None;
         }
-        let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.answer(&rid, method.as_ref(), &params)));
+        let answer =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.answer(&rid, method.as_ref(), &params)));
         match answer {
             Ok(msg) => self.send_logged(&msg),
             Err(p) => {
@@ -249,7 +253,9 @@ pub fn serve(repo: Option<PathBuf>) {
     let mut bridge = Bridge::new(url.as_deref(), repo);
     if raw.as_ref().is_some_and(|v| v.to_str().is_none()) && bridge.url_error.is_none() {
         bridge.target = None;
-        bridge.url_error = Some(format!("{URL_ENV} is not accepted: it is not valid Unicode. Give a loopback URL such as {DEFAULT_URL}."));
+        bridge.url_error = Some(format!(
+            "{URL_ENV} is not accepted: it is not valid Unicode. Give a loopback URL such as {DEFAULT_URL}."
+        ));
     }
     if let Some(e) = &bridge.url_error {
         log(e);

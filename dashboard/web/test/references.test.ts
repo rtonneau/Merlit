@@ -97,7 +97,7 @@ test('the size limit of an import is that of the server', () => {
 test('the types are those of the core', () => {
   const rust = readFileSync(new URL('../../../crates/core/src/references.rs', import.meta.url), 'utf8');
   const strings = (s: string) => [...s.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
-  const core = [...rust.matchAll(/Type \{ name: "([^"]+)", kinds: &\[([^\]]+)\], required: &\[([^\]]+)\] \}/g)].map((m) => ({ name: m[1], kinds: strings(m[2]), required: strings(m[3]) }));
+  const core = [...rust.matchAll(/Type \{\s*name: "([^"]+)",\s*kinds: &\[([^\]]+)\],\s*required: &\[([^\]]+)\],?\s*\}/g)].map((m) => ({ name: m[1], kinds: strings(m[2]), required: strings(m[3]) }));
   assert.ok(core.length > 0);
   assert.deepEqual(TYPES.map(({ name, kinds, required }) => ({ name, kinds, required })), core);
   assert.ok(TYPES.every((t) => t.kind === t.kinds[0]));

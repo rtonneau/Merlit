@@ -5,8 +5,8 @@
 
 use hayagriva::citationberg::taxonomy::{NumberOrPageVariable, NumberVariable, OtherTerm, Term, Variable};
 use hayagriva::citationberg::{
-    Affixes, Choose, ChooseBranch, ChooseMatch, Group, IndependentStyle, LabelPluralize, LayoutRenderingElement, NameForm, NamesChild, SortKey, Text, TextCase,
-    TextTarget,
+    Affixes, Choose, ChooseBranch, ChooseMatch, Group, IndependentStyle, LabelPluralize, LayoutRenderingElement,
+    NameForm, NamesChild, SortKey, Text, TextCase, TextTarget,
 };
 
 use crate::Run;
@@ -91,11 +91,22 @@ fn element(e: &mut LayoutRenderingElement) {
     // element with its affixes
     const NUMBER: NumberVariable = NumberVariable::CitationNumber;
     let outside = match e {
-        LayoutRenderingElement::Text(t) if matches!(t.target, TextTarget::Variable { var: Variable::Number(NUMBER), .. }) => None,
-        LayoutRenderingElement::Text(t) if matches!(t.target, TextTarget::Variable { .. } | TextTarget::Macro { .. }) && !t.formatting.is_empty() => {
+        LayoutRenderingElement::Text(t)
+            if matches!(t.target, TextTarget::Variable { var: Variable::Number(NUMBER), .. }) =>
+        {
+            None
+        }
+        LayoutRenderingElement::Text(t)
+            if matches!(t.target, TextTarget::Variable { .. } | TextTarget::Macro { .. })
+                && !t.formatting.is_empty() =>
+        {
             Some(&mut t.affixes)
         }
-        LayoutRenderingElement::Number(n) if n.variable != NumberOrPageVariable::Number(NUMBER) && !n.formatting.is_empty() => Some(&mut n.affixes),
+        LayoutRenderingElement::Number(n)
+            if n.variable != NumberOrPageVariable::Number(NUMBER) && !n.formatting.is_empty() =>
+        {
+            Some(&mut n.affixes)
+        }
         LayoutRenderingElement::Date(d) => Some(&mut d.affixes),
         _ => None,
     };
@@ -106,7 +117,9 @@ fn element(e: &mut LayoutRenderingElement) {
     }
     match e {
         // names with a label but without `cs:name` would not show
-        LayoutRenderingElement::Names(n) if !n.children.is_empty() && !n.children.iter().any(|c| matches!(c, NamesChild::Name(_))) => {
+        LayoutRenderingElement::Names(n)
+            if !n.children.is_empty() && !n.children.iter().any(|c| matches!(c, NamesChild::Name(_))) =>
+        {
             n.children.insert(0, NamesChild::Name(Default::default()));
         }
         // `plural="never"` is not heeded for pages
@@ -235,7 +248,10 @@ pub(crate) fn protect(text: &str) -> String {
         }
         let keep = !capitals && word.chars().filter(|c| c.is_alphanumeric()).skip(1).any(char::is_uppercase);
         // the first letter of a title sorts it
-        let first = word.chars().position(char::is_alphanumeric).filter(|p| i == 0 && word.chars().nth(*p).is_some_and(char::is_uppercase));
+        let first = word
+            .chars()
+            .position(char::is_alphanumeric)
+            .filter(|p| i == 0 && word.chars().nth(*p).is_some_and(char::is_uppercase));
         let mut last = ' ';
         for (j, c) in word.chars().enumerate() {
             let dots = c == '.' && last == '.';
@@ -284,7 +300,9 @@ mod tests {
 
     #[test]
     fn a_protected_text_reads_the_same() {
-        for t in ["H2O2 and the DNA", "bioRxiv", "The (FLASH) effect: pH 7...", "eau : étude", "ALL CAPITALS", "", "a  b"] {
+        for t in
+            ["H2O2 and the DNA", "bioRxiv", "The (FLASH) effect: pH 7...", "eau : étude", "ALL CAPITALS", "", "a  b"]
+        {
             assert_eq!(read(&protect(t)), t);
         }
         assert!(protect("H2O2 yields").starts_with('H'));

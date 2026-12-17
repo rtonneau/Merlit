@@ -58,7 +58,10 @@ fn a_key_from_the_environment_is_named_as_such() {
 #[test]
 fn a_rejected_key_is_reported_without_the_key() {
     let r = openalex::test(KEY, Some("keyring"), Queue::new(vec![status(401, &[])]).as_ref(), API_ROOT);
-    assert_eq!((s(&r, "ok"), s(&r, "state"), s(&r, "status")), (Value::Bool(false), Value::str("rejected"), Value::Int(401)));
+    assert_eq!(
+        (s(&r, "ok"), s(&r, "state"), s(&r, "status")),
+        (Value::Bool(false), Value::str("rejected"), Value::Int(401))
+    );
     assert!(s(&r, "message").to_string().contains("rejected the API key") && !r.dumps().contains(KEY));
 }
 
@@ -87,13 +90,19 @@ fn other_failures_are_failed_with_the_key_redacted() {
     assert_eq!((s(&r, "state"), s(&r, "status")), (Value::str("failed"), Value::Null));
     let m = s(&r, "message").to_string();
     assert!(!m.contains(KEY) && m.contains("cannot reach OpenAlex"), "{m}");
-    let r = openalex::test(KEY, Some("keyring"), Queue::new(vec![ok(r#"["not", "an", "object"]"#, &[])]).as_ref(), API_ROOT);
+    let r = openalex::test(
+        KEY,
+        Some("keyring"),
+        Queue::new(vec![ok(r#"["not", "an", "object"]"#, &[])]).as_ref(),
+        API_ROOT,
+    );
     assert_eq!((s(&r, "ok"), s(&r, "state")), (Value::Bool(false), Value::str("failed")));
     assert!(s(&r, "message").to_string().contains("no rate_limit"));
 }
 
 fn keys(env: &[(&str, &str)], keyring: Option<&str>) -> Keys {
-    let dir = std::env::temp_dir().join(format!("merlit-openalex-keys-{}-{}", std::process::id(), keyring.unwrap_or("none")));
+    let dir =
+        std::env::temp_dir().join(format!("merlit-openalex-keys-{}-{}", std::process::id(), keyring.unwrap_or("none")));
     let _ = std::fs::remove_dir_all(&dir);
     let vault = FileVault::new(dir.join("k.json"));
     if let Some(k) = keyring {
@@ -106,14 +115,27 @@ fn keys(env: &[(&str, &str)], keyring: Option<&str>) -> Keys {
 #[test]
 fn the_cli_prints_json_and_exits_0_or_text_and_exits_by_ok() {
     let mut out = Vec::new();
-    let code = openalex::run(true, &keys(&[], None), Queue::new(vec![ok(r#"{"results": []}"#, &[])]).as_ref(), API_ROOT, &mut out);
+    let code = openalex::run(
+        true,
+        &keys(&[], None),
+        Queue::new(vec![ok(r#"{"results": []}"#, &[])]).as_ref(),
+        API_ROOT,
+        &mut out,
+    );
     let v: serde_json::Value = serde_json::from_slice(&out).unwrap();
     assert!(code == 0 && v["state"] == "no_key");
     let mut out = Vec::new();
-    let code = openalex::run(false, &keys(&[], None), Queue::new(vec![ok(r#"{"results": []}"#, &[])]).as_ref(), API_ROOT, &mut out);
+    let code = openalex::run(
+        false,
+        &keys(&[], None),
+        Queue::new(vec![ok(r#"{"results": []}"#, &[])]).as_ref(),
+        API_ROOT,
+        &mut out,
+    );
     assert!(code == 1 && String::from_utf8(out).unwrap().starts_with("FAILED No OpenAlex API key set"));
     let mut out = Vec::new();
-    let code = openalex::run(false, &keys(&[], Some(KEY)), Queue::new(vec![ok(RATE, &[])]).as_ref(), API_ROOT, &mut out);
+    let code =
+        openalex::run(false, &keys(&[], Some(KEY)), Queue::new(vec![ok(RATE, &[])]).as_ref(), API_ROOT, &mut out);
     assert!(code == 0 && String::from_utf8(out).unwrap().starts_with("OK OpenAlex accepted"));
 }
 

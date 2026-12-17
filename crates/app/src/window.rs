@@ -6,12 +6,12 @@ use std::rc::Rc;
 use std::sync::mpsc;
 
 use crate::close::{self, Purpose};
+use crate::geometry::{self, Kept, Placement, Rect, Saved, Screen, Seen, Zoom};
 use crate::help;
 use crate::instance::Open;
-use crate::reopen::{self, Next};
-use crate::geometry::{self, Kept, Placement, Rect, Saved, Screen, Seen, Zoom};
 use crate::links::{self, Decision};
 use crate::menu::{self, Handler, PageState};
+use crate::reopen::{self, Next};
 use crate::start::{self, fail};
 
 use merlit_cli::dataroot::state_path;
@@ -23,9 +23,9 @@ use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy};
 use tao::platform::run_return::EventLoopExtRunReturn;
 use tao::window::{Fullscreen, Icon, WindowBuilder};
-use wry::{NewWindowResponse, WebContext, WebViewBuilder};
 #[cfg(windows)]
 use wry::WebViewBuilderExtWindows;
+use wry::{NewWindowResponse, WebContext, WebViewBuilder};
 
 /// The `ICON` resource of `merlit.exe` (crates/merlit/build.rs).
 #[cfg(windows)]
@@ -84,13 +84,22 @@ pub struct Library {
 type Asked = Rc<RefCell<Option<mpsc::Sender<Option<String>>>>>;
 
 /// Ask the page what is unsaved and, on a thread, the server what runs: [`Message::Checked`] has the question.
-fn check(webview: &wry::WebView, asked: &Asked, proxy: &EventLoopProxy<Message>, port: u16, purpose: Purpose, own_server: bool) {
+fn check(
+    webview: &wry::WebView,
+    asked: &Asked,
+    proxy: &EventLoopProxy<Message>,
+    port: u16,
+    purpose: Purpose,
+    own_server: bool,
+) {
     let (to, page) = mpsc::channel();
     *asked.borrow_mut() = Some(to);
     // an error is no answer
     let _ = webview.evaluate_script(close::ASK_PAGE);
     let proxy = proxy.clone();
-    std::thread::spawn(move || proxy.send_event(Message::Checked(close::question(port, &page, close::PATIENCE, purpose, own_server))));
+    std::thread::spawn(move || {
+        proxy.send_event(Message::Checked(close::question(port, &page, close::PATIENCE, purpose, own_server)))
+    });
 }
 
 /// The page asks first when this leaves unsaved input (dashboard/web/src/appWindow.ts).
@@ -121,7 +130,11 @@ pub fn event_loop() -> EventLoop<Message> {
 /// The screens, the primary one first, as physical rectangles of the virtual desktop.
 fn screens<T>(event_loop: &EventLoop<T>) -> Vec<Screen> {
     let primary = event_loop.primary_monitor();
-    let mut list: Vec<_> = primary.iter().cloned().chain(event_loop.available_monitors().filter(|m| Some(m) != primary.as_ref())).collect();
+    let mut list: Vec<_> = primary
+        .iter()
+        .cloned()
+        .chain(event_loop.available_monitors().filter(|m| Some(m) != primary.as_ref()))
+        .collect();
     list.dedup();
     list.iter()
         .map(|m| Screen {
@@ -135,7 +148,14 @@ fn screens<T>(event_loop: &EventLoop<T>) -> Vec<Screen> {
 /// or has chosen another library folder (true: the caller starts Merlit again). The questions of a
 /// close and the dialogs of Open library folder wait for their answers on `runtime`. `open`: what the
 /// window opens on.
-pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime: &tokio::runtime::Handle, library: Library, open: Option<Open>) -> Result<bool, StartError> {
+pub fn show(
+    mut event_loop: EventLoop<Message>,
+    port: u16,
+    root: &Path,
+    runtime: &tokio::runtime::Handle,
+    library: Library,
+    open: Option<Open>,
+) -> Result<bool, StartError> {
     let own = format!("127.0.0.1:{port}");
     let url = format!("http://{own}");
     // The webview keeps its data (cookies, cache) in the state folder, not beside the executable.
@@ -197,9 +217,9 @@ pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime:
     // F5, Ctrl+F, Ctrl+plus and the other keys of the browser would also run its own command
     #[cfg(windows)]
     let builder = builder.with_browser_accelerator_keys(false);
-    let webview = builder
-        .build(&window)
-        .map_err(|e| fail(format!("the system webview cannot start: {e}; run `merlit dashboard` and open {url} in a browser")))?;
+    let webview = builder.build(&window).map_err(|e| {
+        fail(format!("the system webview cannot start: {e}; run `merlit dashboard` and open {url} in a browser"))
+    })?;
     if (zoom - 1.0).abs() > f64::EPSILON {
         let _ = webview.zoom(zoom);
     }
@@ -236,7 +256,12 @@ pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime:
                     let size = window.inner_size();
                     Rect { x: pos.x, y: pos.y, w: size.width, h: size.height }
                 });
-                kept.see(Seen { minimized: window.is_minimized(), fullscreen: window.fullscreen().is_some(), maximized: window.is_maximized(), rect });
+                kept.see(Seen {
+                    minimized: window.is_minimized(),
+                    fullscreen: window.fullscreen().is_some(),
+                    maximized: window.is_maximized(),
+                    rect,
+                });
             }
             Event::UserEvent(Message::State(state)) => {
                 bar.show(state);
@@ -248,7 +273,9 @@ pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime:
             Event::UserEvent(Message::Open(open)) => {
                 let (proxy, root) = (proxy.clone(), root.to_path_buf());
                 // reads the disk: not on the event loop
-                runtime.spawn_blocking(move || start::target_here(&open, &root).map(|t| proxy.send_event(Message::Show(t))));
+                runtime.spawn_blocking(move || {
+                    start::target_here(&open, &root).map(|t| proxy.send_event(Message::Show(t)))
+                });
             }
             // Dropped while a close is asked, as a command is.
             Event::UserEvent(Message::Show(target)) if !busy => {
@@ -291,12 +318,16 @@ pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime:
                             let _ = webview.zoom(zoom);
                         }
                         menu::DOCUMENTATION => links::open_in_browser(&help::documentation_url()),
-                        menu::REPORT_BUG => links::open_in_browser(&help::bug_report_url(merlit_cli::VERSION, &help::system())),
+                        menu::REPORT_BUG => {
+                            links::open_in_browser(&help::bug_report_url(merlit_cli::VERSION, &help::system()))
+                        }
                         // Not a blocking dialog, as for a close.
                         menu::ABOUT => {
                             runtime.spawn(help::about(&window));
                         }
-                        menu::FULL_SCREEN => window.set_fullscreen(window.fullscreen().is_none().then_some(Fullscreen::Borderless(None))),
+                        menu::FULL_SCREEN => {
+                            window.set_fullscreen(window.fullscreen().is_none().then_some(Fullscreen::Borderless(None)))
+                        }
                         _ => {}
                     },
                     None => {}
@@ -308,7 +339,9 @@ pub fn show(mut event_loop: EventLoop<Message>, port: u16, root: &Path, runtime:
                 #[cfg(windows)]
                 focus_question(&window);
             }
-            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } | Event::UserEvent(Message::Quit) if !busy => {
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } | Event::UserEvent(Message::Quit)
+                if !busy =>
+            {
                 busy = true;
                 check(&webview, &asked, &proxy, port, Purpose::Close, library.own_server);
             }

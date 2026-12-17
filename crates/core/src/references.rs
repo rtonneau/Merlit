@@ -73,7 +73,10 @@ impl Reference {
             Some((family, _)) => family,
             None => first.split_whitespace().last().unwrap_or_default(),
         };
-        let year = self.field("year").and_then(|y| y.split(|c: char| !c.is_ascii_digit()).find(|d| d.len() == 4)).unwrap_or("nd");
+        let year = self
+            .field("year")
+            .and_then(|y| y.split(|c: char| !c.is_ascii_digit()).find(|d| d.len() == 4))
+            .unwrap_or("nd");
         new_key(surname, year, used)
     }
 
@@ -111,7 +114,9 @@ pub fn valid_value(value: &str) -> bool {
     // the reader of the file takes every brace after a backslash as escaped
     let read = bib::scan(&format!("@x{{k, v = {{{value}}}}}"));
     let field = ("v".to_string(), collapse_space(&format!("{{{value}}}")));
-    depth == 0 && read.unreadable.is_empty() && matches!(&read.entries[..], [(_, _, (_, fields))] if fields[..] == [field])
+    depth == 0
+        && read.unreadable.is_empty()
+        && matches!(&read.entries[..], [(_, _, (_, fields))] if fields[..] == [field])
 }
 
 /// The text around one reference in the file: what stands before it, and its own text for as long as
@@ -135,7 +140,11 @@ pub struct Type {
 pub const TYPES: [Type; 6] = [
     Type { name: "article", kinds: &["article"], required: &["author", "title", "journal", "year"] },
     Type { name: "book", kinds: &["book"], required: &["author", "title", "publisher", "year"] },
-    Type { name: "chapter", kinds: &["incollection", "inbook"], required: &["author", "title", "booktitle", "publisher", "year"] },
+    Type {
+        name: "chapter",
+        kinds: &["incollection", "inbook"],
+        required: &["author", "title", "booktitle", "publisher", "year"],
+    },
     Type { name: "thesis", kinds: &["phdthesis", "mastersthesis"], required: &["author", "title", "school", "year"] },
     Type { name: "report", kinds: &["techreport"], required: &["author", "title", "institution", "year"] },
     Type { name: "web page", kinds: &["misc"], required: &["title", "url", "year"] },
@@ -197,7 +206,8 @@ pub fn parse(text: &str) -> Result<References, Vec<String>> {
         }
         lines.push(line);
         list.push(Reference { key, kind, fields });
-        pieces.push(Piece { before: text[at[end]..at[from]].to_string(), raw: Some(text[at[from]..at[to]].to_string()) });
+        pieces
+            .push(Piece { before: text[at[end]..at[from]].to_string(), raw: Some(text[at[from]..at[to]].to_string()) });
         end = to;
     }
     if errors.is_empty() {
@@ -302,7 +312,10 @@ pub fn known_of(r: &Reference) -> Known {
 fn doi_of(value: &str) -> Option<String> {
     let word = value.split_whitespace().next()?.trim_matches(['"', '\'']);
     let lower = word.to_lowercase();
-    let doi = ["https://doi.org/", "http://doi.org/", "https://dx.doi.org/", "http://dx.doi.org/", "doi:"].iter().find_map(|p| lower.strip_prefix(p)).unwrap_or(&lower);
+    let doi = ["https://doi.org/", "http://doi.org/", "https://dx.doi.org/", "http://dx.doi.org/", "doi:"]
+        .iter()
+        .find_map(|p| lower.strip_prefix(p))
+        .unwrap_or(&lower);
     Some(dedup::clean_doi(doi)).filter(|d| !d.is_empty())
 }
 
@@ -383,7 +396,10 @@ mod tests {
         let refs = load(&src).unwrap();
         assert_eq!(refs.list().len(), 2);
         let doe = refs.get("Doe_2020").unwrap();
-        assert_eq!((doe.kind.as_str(), doe.field("title"), doe.field("author"), doe.doi().as_deref()), ("article", Some("A {B} \\& c"), Some("Doe, J."), Some("10.1/x")));
+        assert_eq!(
+            (doe.kind.as_str(), doe.field("title"), doe.field("author"), doe.doi().as_deref()),
+            ("article", Some("A {B} \\& c"), Some("Doe, J."), Some("10.1/x"))
+        );
         assert_eq!(parse(&refs.dump()).unwrap(), refs);
         assert_eq!(parse(&References::default().dump()).unwrap(), References::default());
     }
@@ -429,7 +445,10 @@ mod tests {
         // a removed entry leaves the comment that stood before it
         refs.remove("b_2").unwrap();
         let text = refs.dump();
-        assert!(text.contains("% about b (see x@y.org)\n") && !text.contains("book") && text.contains("@misc{c_3"), "{text}");
+        assert!(
+            text.contains("% about b (see x@y.org)\n") && !text.contains("book") && text.contains("@misc{c_3"),
+            "{text}"
+        );
         assert_eq!(parse(&text).unwrap(), refs);
         // an edit that changes nothing leaves the entry as typed
         let mut refs = parse(HAND).unwrap();
@@ -452,7 +471,10 @@ mod tests {
         assert!(book.missing().is_empty());
         assert_eq!(book.suggest_key(|_| false).as_deref(), Some("Doe_1999"));
         let other = Reference::new("k", "misc", &[("author", "Jane van Roe"), ("title", "T")]);
-        assert_eq!((other.suggest_key(|k| k == "Roe_nd").as_deref(), other.missing()), (Some("Roe_nda"), vec!["url", "year"]));
+        assert_eq!(
+            (other.suggest_key(|k| k == "Roe_nd").as_deref(), other.missing()),
+            (Some("Roe_nda"), vec!["url", "year"])
+        );
         assert!(Reference::new("k", "inproceedings", &[]).missing().is_empty());
         assert_eq!(type_of("phdthesis").map(|t| t.name), Some("thesis"));
     }
@@ -471,9 +493,17 @@ mod tests {
     #[test]
     fn matching_finds_a_doi_first_then_the_same_title_and_year() {
         let refs = parse(TEXT).unwrap();
-        let mut known = vec![Known { key: "Paper_2020".into(), title: "other".into(), year: Some("2020".into()), doi: Some("10.1/x".into()), paper: true }];
+        let mut known = vec![Known {
+            key: "Paper_2020".into(),
+            title: "other".into(),
+            year: Some("2020".into()),
+            doi: Some("10.1/x".into()),
+            paper: true,
+        }];
         known.extend(refs.known());
-        assert!(matches!(find(&known, Some("https://doi.org/10.1/X"), "", None), Some(Found::Doi(k)) if k.key == "Paper_2020"));
+        assert!(
+            matches!(find(&known, Some("https://doi.org/10.1/X"), "", None), Some(Found::Doi(k)) if k.key == "Paper_2020")
+        );
         assert!(matches!(find(&known, None, "z", Some("2019")), Some(Found::Likely(k)) if k.key == "Roe_2019"));
         assert_eq!(find(&known, Some("10.2/y"), "Z", Some("2018")), None);
         assert_eq!(find(&known, None, "Z", None), None);

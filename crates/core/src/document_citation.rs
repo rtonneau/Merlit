@@ -87,8 +87,32 @@ pub struct WorkDetails {
 /// The details a document carries: those a citation style can show. The reader of a document gets them, so the
 /// user's own (`note`, `file`, `keywords`, `abstract`, ...) stay out.
 const FIELDS: [&str; 26] = [
-    "address", "author", "booktitle", "date", "doi", "edition", "editor", "howpublished", "institution", "isbn", "issn", "issue", "journal",
-    "journaltitle", "location", "month", "number", "organization", "pages", "publisher", "school", "series", "title", "type", "volume", "year",
+    "address",
+    "author",
+    "booktitle",
+    "date",
+    "doi",
+    "edition",
+    "editor",
+    "howpublished",
+    "institution",
+    "isbn",
+    "issn",
+    "issue",
+    "journal",
+    "journaltitle",
+    "location",
+    "month",
+    "number",
+    "organization",
+    "pages",
+    "publisher",
+    "school",
+    "series",
+    "title",
+    "type",
+    "volume",
+    "year",
 ];
 
 impl WorkDetails {
@@ -96,7 +120,9 @@ impl WorkDetails {
     pub fn to_carry(kind: &str, fields: &BTreeMap<String, String>) -> WorkDetails {
         let shown = |name: &str, value: &str| {
             let value = value.to_lowercase();
-            FIELDS.contains(&name) && !value.contains("file:") || name == "url" && ["http://", "https://"].iter().any(|s| value.trim_start_matches("\\url{").starts_with(s))
+            FIELDS.contains(&name) && !value.contains("file:")
+                || name == "url"
+                    && ["http://", "https://"].iter().any(|s| value.trim_start_matches("\\url{").starts_with(s))
         };
         let fields = fields.iter().filter(|(n, v)| shown(n, v)).map(|(n, v)| (n.clone(), v.clone())).collect();
         WorkDetails { kind: kind.to_string(), fields }
@@ -118,7 +144,10 @@ mod tests {
         assert_eq!((read.version, read.items[0].page.as_deref(), &read.items[0].suffix), (VERSION, Some("3"), &None));
         assert_eq!(serde_json::to_value(&read).unwrap(), data);
         let plain = json!({ "version": 1, "text": "1", "items": [] });
-        assert_eq!(serde_json::to_value(serde_json::from_value::<DocumentCitation>(plain.clone()).unwrap()).unwrap(), plain);
+        assert_eq!(
+            serde_json::to_value(serde_json::from_value::<DocumentCitation>(plain.clone()).unwrap()).unwrap(),
+            plain
+        );
         assert_eq!(serde_json::to_value(DocumentField::Citation).unwrap(), json!("MERLIT.CITE"));
     }
 
@@ -128,7 +157,17 @@ mod tests {
             let fields = fields.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect();
             WorkDetails::to_carry("misc", &fields).fields.into_keys().collect::<Vec<_>>()
         };
-        assert_eq!(kept(&[("title", "T"), ("note", "ask Ann"), ("file", "C:/me/x.pdf"), ("keywords", "k"), ("abstract", "a"), ("owner", "me")]), ["title"]);
+        assert_eq!(
+            kept(&[
+                ("title", "T"),
+                ("note", "ask Ann"),
+                ("file", "C:/me/x.pdf"),
+                ("keywords", "k"),
+                ("abstract", "a"),
+                ("owner", "me")
+            ]),
+            ["title"]
+        );
         for local in ["file:///C:/me/x.pdf", "C:\\me\\x.pdf", "\\url{file://server/x}"] {
             assert_eq!(kept(&[("url", local)]), [""; 0], "{local}");
         }

@@ -163,9 +163,7 @@ pub fn save(root: &Path, machine: &str, s: &Settings) -> Result<(), String> {
     let dir = p.parent().expect("settings path has a parent");
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     let body = toml::to_string(&clean).map_err(|e| e.to_string())?;
-    let text = format!(
-        "# Machine settings of {machine} (ADR 0002). Edited by the dashboard's Settings view.\n{body}"
-    );
+    let text = format!("# Machine settings of {machine} (ADR 0002). Edited by the dashboard's Settings view.\n{body}");
     let tmp = dir.join(format!(".{FILE_NAME}.tmp"));
     std::fs::write(&tmp, text).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, &p).map_err(|e| format!("cannot write {}: {e}", p.display()))
@@ -241,7 +239,12 @@ mod tests {
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(
             &lines[1..],
-            [&format!("  {} = \"D:/Store\"", RETIRED_KEY.0), "  default_ocr_cap = 0", "  future_key = true", &format!("warning: {}", RETIRED_KEY.1)]
+            [
+                &format!("  {} = \"D:/Store\"", RETIRED_KEY.0),
+                "  default_ocr_cap = 0",
+                "  future_key = true",
+                &format!("warning: {}", RETIRED_KEY.1)
+            ]
         );
         // the leftover key is ignored by `load`
         assert_eq!(load(&root, "PC").unwrap().default_ocr_cap, Some(0));

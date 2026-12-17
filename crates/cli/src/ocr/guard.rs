@@ -80,11 +80,21 @@ pub fn shingles(doc: &Value) -> HashSet<Vec<String>> {
 /// share ads and boilerplate headings between different papers. A folder's `ocr.json` is read in
 /// `source_papers` (the papers folder of the source Data root, when a batch's Staging copy leaves
 /// it out) when it is not in the folder itself.
-pub fn same_text_as(papers: &Path, source_papers: Option<&Path>, exclude: Option<&Path>, doc: &Value) -> Vec<(Record, &'static str)> {
+pub fn same_text_as(
+    papers: &Path,
+    source_papers: Option<&Path>,
+    exclude: Option<&Path>,
+    doc: &Value,
+) -> Vec<(Record, &'static str)> {
     let mine = shingles(doc);
     let source_of = |folder: &Path| source_papers.zip(folder.file_name()).map(|(s, n)| s.join(n));
     let mut folders: Vec<_> = std::fs::read_dir(papers)
-        .map(|it| it.flatten().map(|e| e.path()).filter(|p| super::ocr_json_of(p, source_of(p).as_deref()).is_some()).collect())
+        .map(|it| {
+            it.flatten()
+                .map(|e| e.path())
+                .filter(|p| super::ocr_json_of(p, source_of(p).as_deref()).is_some())
+                .collect()
+        })
         .unwrap_or_default();
     folders.sort_by_key(|p| super::sort_key(p));
     let excluded = exclude.and_then(Path::file_name);
@@ -103,7 +113,10 @@ pub fn same_text_as(papers: &Path, source_papers: Option<&Path>, exclude: Option
         let smaller = mine.len().min(theirs.len());
         if smaller >= SAME_TEXT_MIN && mine.intersection(&theirs).count() as f64 / smaller as f64 >= SAME_TEXT_SHARE {
             let name = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            found.push((Record { key: None, folder: name, title: String::new(), doi: None }, "same text on its first pages"));
+            found.push((
+                Record { key: None, folder: name, title: String::new(), doi: None },
+                "same text on its first pages",
+            ));
         }
     }
     found
@@ -122,7 +135,8 @@ pub fn guarded(out: &Path, allow_duplicate: bool, pages: Option<&str>) -> bool {
 pub fn check(out: &Path, doc: &Value, biblio: &mut dyn Biblio) -> Result<(), Duplicate> {
     let papers = out.parent().unwrap_or(Path::new("."));
     let name = out.file_name().map(|n| n.to_string_lossy().into_owned());
-    let records: Vec<Record> = crate::dedup::base_records(papers).into_iter().filter(|r| Some(&r.folder) != name.as_ref()).collect();
+    let records: Vec<Record> =
+        crate::dedup::base_records(papers).into_iter().filter(|r| Some(&r.folder) != name.as_ref()).collect();
     let (doi, titles) = probe_identity(doc);
     let mut found = core_dedup::match_identity(doi.as_deref(), &titles, &records);
     if found.is_empty() && doi.is_some() {
@@ -174,7 +188,10 @@ mod tests {
         let other = format!("Downloaded by someone else {a}");
         let found = same_text_as(tmp.path(), None, None, &doc(&[&other, &b], 0, 0));
         assert_eq!(found.len(), 1);
-        assert_eq!((found[0].0.folder.as_str(), found[0].0.key.clone(), found[0].1), ("2024_New_paper", None, "same text on its first pages"));
+        assert_eq!(
+            (found[0].0.folder.as_str(), found[0].0.key.clone(), found[0].1),
+            ("2024_New_paper", None, "same text on its first pages")
+        );
     }
 
     // test_dedup.py: test_a_shared_cover_page_heading_is_not_a_duplicate

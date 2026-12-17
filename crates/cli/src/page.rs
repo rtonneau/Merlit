@@ -31,7 +31,13 @@ pub struct Located {
 
 impl Located {
     pub fn report(&self) -> String {
-        let mut out = format!("PDF: {}\n{} p. {} of {}\n", self.pdf.display(), if self.si { "SI" } else { "PDF" }, self.page, self.count);
+        let mut out = format!(
+            "PDF: {}\n{} p. {} of {}\n",
+            self.pdf.display(),
+            if self.si { "SI" } else { "PDF" },
+            self.page,
+            self.count
+        );
         if let Some(p) = &self.png {
             out.push_str(&format!("PNG: {}\n", p.display()));
         }
@@ -94,7 +100,8 @@ pub fn find_pdf(root: &Path, key: &str, si: bool) -> Result<(String, PathBuf), S
 }
 
 fn png_path(key: &str, page: u32, si: bool) -> PathBuf {
-    let safe: String = key.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-') { c } else { '_' }).collect();
+    let safe: String =
+        key.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-') { c } else { '_' }).collect();
     std::env::temp_dir().join(format!("merlit_{safe}{}_p{page}.png", if si { "_si" } else { "" }))
 }
 

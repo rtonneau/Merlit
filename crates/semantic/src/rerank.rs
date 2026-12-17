@@ -223,7 +223,12 @@ mod tests {
     #[test]
     fn the_fake_scores_the_share_of_query_words_in_each_text() {
         let r = FakeReranker::new();
-        let s = r.score("oxygen depletion in water", &["oxygen depletion", "pulse length", "Water, oxygen and depletion in it"]).unwrap();
+        let s = r
+            .score(
+                "oxygen depletion in water",
+                &["oxygen depletion", "pulse length", "Water, oxygen and depletion in it"],
+            )
+            .unwrap();
         assert_eq!(s, [0.5, 0.0, 1.0]);
         assert_eq!(r.texts_scored(), 3);
         assert_eq!(r.score("", &["x"]).unwrap(), [0.0]);

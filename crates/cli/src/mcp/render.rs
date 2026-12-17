@@ -4,7 +4,7 @@
 
 use merlit_core::pytext;
 
-use super::{Fail, R, ERROR_MAX, RESULT_MAX};
+use super::{Fail, ERROR_MAX, R, RESULT_MAX};
 use crate::pyjson::Value as V;
 
 /// `len(s)`: characters, not bytes.
@@ -43,7 +43,11 @@ pub fn py_repr(v: &V) -> String {
         V::Arr(items) => format!("[{}]", items.iter().map(py_repr).collect::<Vec<_>>().join(", ")),
         V::Obj(items) => format!(
             "{{{}}}",
-            items.iter().map(|(k, v)| format!("{}: {}", pytext::repr_str(k), py_repr(v))).collect::<Vec<_>>().join(", ")
+            items
+                .iter()
+                .map(|(k, v)| format!("{}: {}", pytext::repr_str(k), py_repr(v)))
+                .collect::<Vec<_>>()
+                .join(", ")
         ),
         other => other.to_string(),
     }
@@ -166,7 +170,10 @@ pub fn shrink(value: &V, max_items: usize, max_str: usize, path: &str, notes: &m
         V::Str(s) => {
             let n = char_len(s);
             if n > max_str {
-                notes.push(format!("{}: {n} characters, the first {max_str} shown", if path.is_empty() { "text" } else { path }));
+                notes.push(format!(
+                    "{}: {n} characters, the first {max_str} shown",
+                    if path.is_empty() { "text" } else { path }
+                ));
                 return V::Str(char_slice(s, 0, max_str).to_string());
             }
             value.clone()
@@ -181,7 +188,13 @@ pub fn shrink(value: &V, max_items: usize, max_str: usize, path: &str, notes: &m
                 ));
                 items = &items[..max_items];
             }
-            V::Arr(items.iter().enumerate().map(|(i, v)| shrink(v, max_items, max_str, &format!("{path}[{i}]"), notes)).collect())
+            V::Arr(
+                items
+                    .iter()
+                    .enumerate()
+                    .map(|(i, v)| shrink(v, max_items, max_str, &format!("{path}[{i}]"), notes))
+                    .collect(),
+            )
         }
         V::Obj(items) => V::Obj(
             items
@@ -247,7 +260,8 @@ pub fn render(value: &V, limit: usize) -> String {
             return text;
         }
     }
-    let tail = |shown: usize| format!("\n[truncated: the answer has {len} characters, the first {shown} shown; ask for less]");
+    let tail =
+        |shown: usize| format!("\n[truncated: the answer has {len} characters, the first {shown} shown; ask for less]");
     let shown = limit.saturating_sub(char_len(&tail(limit)));
     let whole = format!("{}{}", char_slice(&text, 0, shown), tail(shown));
     char_slice(&whole, 0, limit).to_string()
@@ -403,7 +417,8 @@ mod tests {
     fn a_page_whose_one_row_is_cut_says_both() {
         let big = V::obj([("papers", V::Arr((0..9000).map(|i| V::Str(format!("paper {i}"))).collect()))]);
         let page = paged(&[big, V::obj([("papers", V::Arr(vec![]))])], 0, 10, "collections", Vec::new());
-        let text = page.get("content").and_then(V::as_arr).unwrap()[0].get("text").and_then(V::as_str).unwrap().to_string();
+        let text =
+            page.get("content").and_then(V::as_arr).unwrap()[0].get("text").and_then(V::as_str).unwrap().to_string();
         assert!(char_len(&text) <= RESULT_MAX);
         let note = V::parse(&text).unwrap().get("truncated").and_then(V::as_str).unwrap().to_string();
         assert!(note.contains("only 1 of the 2 rows") && note.contains("collections[0].papers: 9000 items"), "{note}");

@@ -68,15 +68,7 @@ pub fn parse_card(folder: &str, doc: &str) -> Result<Paper, String> {
         Some(Value::List(l)) => l.iter().map(|a| crate::authors::normalise(a)).collect(),
         _ => vec![],
     };
-    Ok(Paper {
-        folder: folder.to_string(),
-        key,
-        title,
-        year,
-        tags,
-        authors,
-        added: text(&fm, "added"),
-    })
+    Ok(Paper { folder: folder.to_string(), key, title, year, tags, authors, added: text(&fm, "added") })
 }
 
 /// Scan `papers/*/card.md`. A card that cannot be read or parsed goes
@@ -94,10 +86,7 @@ pub fn scan(src: &dyn FileSource) -> Library {
             continue;
         }
         match src.read_text(&card) {
-            Err(e) => lib.errors.push(CardError {
-                folder,
-                error: e.to_string(),
-            }),
+            Err(e) => lib.errors.push(CardError { folder, error: e.to_string() }),
             Ok(doc) => match parse_card(&folder, &doc) {
                 Ok(p) => lib.papers.push(p),
                 Err(error) => lib.errors.push(CardError { folder, error }),
@@ -127,9 +116,7 @@ pub struct Detail {
 }
 
 fn marker_pages(text: &str) -> Vec<u32> {
-    text.lines()
-        .filter_map(|l| l.trim().strip_prefix("<!-- page ")?.strip_suffix(" -->")?.parse().ok())
-        .collect()
+    text.lines().filter_map(|l| l.trim().strip_prefix("<!-- page ")?.strip_suffix(" -->")?.parse().ok()).collect()
 }
 
 /// The supplement text of a folder (`papers/<folder>/<folder>.si.lite.md`), when it exists.
@@ -168,7 +155,11 @@ pub fn detail(src: &dyn FileSource, folder: &str) -> Option<Result<Detail, Strin
 
 /// [`detail`] with the citation graph of the base already built (a reader that keeps one
 /// skips reading every reference list of the base).
-pub fn detail_with(src: &dyn FileSource, folder: &str, graph: &crate::citations::Graph) -> Option<Result<Detail, String>> {
+pub fn detail_with(
+    src: &dyn FileSource,
+    folder: &str,
+    graph: &crate::citations::Graph,
+) -> Option<Result<Detail, String>> {
     if !safe_name(folder) {
         return None;
     }
@@ -219,9 +210,7 @@ mod tests {
     #[test]
     fn bad_card_is_reported() {
         assert!(parse_card("f", "no frontmatter").is_err());
-        assert!(parse_card("f", "---\nkey: A_1\n---\n")
-            .unwrap_err()
-            .contains("title"));
+        assert!(parse_card("f", "---\nkey: A_1\n---\n").unwrap_err().contains("title"));
         let src: MemSource = [
             ("papers/bad/card.md", "garbage"),
             ("papers/ok/card.md", "---\nkey: A_1\ntitle: T\nyear: 2001\ntags: [flash]\n---\n"),

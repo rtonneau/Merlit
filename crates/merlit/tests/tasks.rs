@@ -127,7 +127,11 @@ struct Temp(PathBuf);
 
 impl Temp {
     fn new(kind: &str) -> Temp {
-        let dir = std::env::temp_dir().join(format!("la-tasks-{kind}-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        let dir = std::env::temp_dir().join(format!(
+            "la-tasks-{kind}-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Temp(dir)
@@ -215,7 +219,9 @@ fn sets(root: &Path) -> Vec<ChangeSet> {
 }
 
 fn set_of(root: &Path, name: &str) -> ChangeSet {
-    sets(root).into_iter().find(|s| s.task == name).unwrap_or_else(|| panic!("no Change set of {name}: {:?}", sets(root).iter().map(|s| &s.task).collect::<Vec<_>>()))
+    sets(root).into_iter().find(|s| s.task == name).unwrap_or_else(|| {
+        panic!("no Change set of {name}: {:?}", sets(root).iter().map(|s| &s.task).collect::<Vec<_>>())
+    })
 }
 
 /// The paths a Change set holds, sorted.
@@ -306,7 +312,15 @@ struct Fake {
 
 impl Fake {
     fn new(agent: impl FnMut(&Task, &Path) -> (i32, String) + 'static) -> Fake {
-        Fake { exe: exe(), agent: Box::new(agent), check: None, shell: None, regen: None, budgets: Vec::new(), roots: Vec::new() }
+        Fake {
+            exe: exe(),
+            agent: Box::new(agent),
+            check: None,
+            shell: None,
+            regen: None,
+            budgets: Vec::new(),
+            roots: Vec::new(),
+        }
     }
 
     /// An agent that does nothing and succeeds.
@@ -320,7 +334,16 @@ impl Hooks for Fake {
         &self.exe
     }
 
-    fn run_agent(&mut self, task: &Task, cwd: &Path, source: &Path, _timeout: u64, _log: &Path, budget: f64, _day: &str) -> Result<(i32, String), Fault> {
+    fn run_agent(
+        &mut self,
+        task: &Task,
+        cwd: &Path,
+        source: &Path,
+        _timeout: u64,
+        _log: &Path,
+        budget: f64,
+        _day: &str,
+    ) -> Result<(i32, String), Fault> {
         self.budgets.push(budget);
         self.roots.push((cwd.to_path_buf(), source.to_path_buf()));
         Ok((self.agent)(task, cwd))
@@ -413,15 +436,30 @@ fn cli(root: &Path, args: &[&str], hooks: &mut dyn Hooks) -> (u8, String, String
             generate::generate(root, issues, issue.as_deref(), hooks, &mut out, &mut err)
         }
         "backfill" => {
-            let papers: Vec<String> = rest.iter().enumerate().filter(|(i, _)| *i > 0 && rest[i - 1] == "--paper").map(|(_, p)| p.clone()).collect();
+            let papers: Vec<String> = rest
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i > 0 && rest[i - 1] == "--paper")
+                .map(|(_, p)| p.clone())
+                .collect();
             generate::backfill(root, &rest[0], &papers, &mut out).map_err(Refusal::from)
         }
         "figures-tag" => {
-            let papers: Vec<String> = rest.iter().enumerate().filter(|(i, _)| *i > 0 && rest[i - 1] == "--paper").map(|(_, p)| p.clone()).collect();
+            let papers: Vec<String> = rest
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i > 0 && rest[i - 1] == "--paper")
+                .map(|(_, p)| p.clone())
+                .collect();
             generate::figures_tag(root, &papers, &mut out).map(|()| 0).map_err(Refusal::from)
         }
         "figures-digitise" => {
-            let papers: Vec<String> = rest.iter().enumerate().filter(|(i, _)| *i > 0 && rest[i - 1] == "--paper").map(|(_, p)| p.clone()).collect();
+            let papers: Vec<String> = rest
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i > 0 && rest[i - 1] == "--paper")
+                .map(|(_, p)| p.clone())
+                .collect();
             generate::figures_digitise(root, &papers, &mut out).map(|()| 0).map_err(Refusal::from)
         }
         other => panic!("no verb {other}"),
@@ -474,7 +512,10 @@ fn run_records_one_change_set_per_task_in_the_state_folder_and_leaves_the_data_r
     assert_eq!(task_status(&repo, "a"), "queued");
     // the Change sets are in the state folder, with the batch's order
     let held = sets(&repo);
-    assert_eq!(held.iter().map(|s| (s.task.as_str(), s.seq, s.status.as_str())).collect::<Vec<_>>(), [("a", 0, "done"), ("b", 1, "done")]);
+    assert_eq!(
+        held.iter().map(|s| (s.task.as_str(), s.seq, s.status.as_str())).collect::<Vec<_>>(),
+        [("a", 0, "done"), ("b", 1, "done")]
+    );
     assert!(changes::batch_dir(&repo, DATE).starts_with(merlit_cli::dataroot::state_root(&repo).unwrap()));
     assert!(!staging(&repo).exists(), "the copy is removed once the batch has ended");
     let (a, b) = (set_of(&repo, "a"), set_of(&repo, "b"));
@@ -486,8 +527,14 @@ fn run_records_one_change_set_per_task_in_the_state_folder_and_leaves_the_data_r
     assert_eq!(card(&a).before_hash, data_of(&repo).get(CARD).cloned());
     assert_eq!(card(&b).before_hash, card(&a).after_hash);
     assert!(after_text(&repo, &b, "INDEX.md").contains("Edited by b"));
-    assert_eq!(String::from_utf8(changes::read_side(&repo, &b, CARD, false).unwrap().unwrap()).unwrap(), after_text(&repo, &a, CARD));
-    assert!(changes::read_side(&repo, &b, "notes/b.md", true).is_err(), "a path outside the Change set is not readable");
+    assert_eq!(
+        String::from_utf8(changes::read_side(&repo, &b, CARD, false).unwrap().unwrap()).unwrap(),
+        after_text(&repo, &a, CARD)
+    );
+    assert!(
+        changes::read_side(&repo, &b, "notes/b.md", true).is_err(),
+        "a path outside the Change set is not readable"
+    );
     assert_eq!(base_messages(&repo), Vec::<String>::new());
 }
 
@@ -502,7 +549,13 @@ fn the_staging_copy_leaves_out_pdfs_and_ocr_responses_and_nothing_else() {
     let s = seen.clone();
     let mut fake = Fake::new(move |_, cwd| {
         let p = cwd.join(GEN_PAPER);
-        s.borrow_mut().push([p.join("assets/ocr.json").exists(), p.join(format!("not_to_use/{PAPER}.pdf")).exists(), p.join("card.md").exists(), cwd.join("papers/loose.pdf").exists(), cwd.join("notes/empty-folder").is_dir()]);
+        s.borrow_mut().push([
+            p.join("assets/ocr.json").exists(),
+            p.join(format!("not_to_use/{PAPER}.pdf")).exists(),
+            p.join("card.md").exists(),
+            cwd.join("papers/loose.pdf").exists(),
+            cwd.join("notes/empty-folder").is_dir(),
+        ]);
         (0, "ok".into())
     });
     let before = data_of(&repo);
@@ -547,13 +600,38 @@ fn the_agents_run_on_the_staging_copy_with_the_source_in_the_environment() {
             &format!("echo C=%CD% >> \"{shown}\""),
             "exit /b 0",
         ],
-        &["#!/bin/sh", &format!("echo D=$MERLIT_DATA >> '{shown}'"), &format!("echo S=$MERLIT_SOURCE_DATA >> '{shown}'"), &format!("echo C=$(pwd) >> '{shown}'"), "exit 0"],
+        &[
+            "#!/bin/sh",
+            &format!("echo D=$MERLIT_DATA >> '{shown}'"),
+            &format!("echo S=$MERLIT_SOURCE_DATA >> '{shown}'"),
+            &format!("echo C=$(pwd) >> '{shown}'"),
+            "exit 0",
+        ],
     );
     remove(&repo.join("tasks/b.md"));
-    let o = Command::new(exe()).arg("--root").arg(&*repo).args(["tasks", "run", "--date", DATE, "--claude"]).arg(&claude).output().unwrap();
-    assert_eq!(o.status.code(), Some(0), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    let o = Command::new(exe())
+        .arg("--root")
+        .arg(&*repo)
+        .args(["tasks", "run", "--date", DATE, "--claude"])
+        .arg(&claude)
+        .output()
+        .unwrap();
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
     let text = read(&out);
-    let value = |key: &str| text.lines().find_map(|l| l.trim().strip_prefix(key)).unwrap_or_else(|| panic!("{key} in {text}")).trim().replace('\\', "/").to_lowercase();
+    let value = |key: &str| {
+        text.lines()
+            .find_map(|l| l.trim().strip_prefix(key))
+            .unwrap_or_else(|| panic!("{key} in {text}"))
+            .trim()
+            .replace('\\', "/")
+            .to_lowercase()
+    };
     let norm = |p: &Path| p.to_string_lossy().replace('\\', "/").to_lowercase();
     // the Staging copy is gone by now: its path is all there is to compare
     assert_eq!(value("D="), norm(&staging(&repo)));
@@ -741,7 +819,10 @@ fn a_batch_that_still_holds_change_sets_is_refused_a_second_time() {
     calls.borrow_mut().clear();
     let (rc, out) = run_batch(&repo, &options(0, DATE), &mut fake);
     assert_eq!(rc, 1);
-    assert!(out.starts_with(&format!("error: batch {DATE} already exists ({}", changes::batch_dir(&repo, DATE).display())), "{out}");
+    assert!(
+        out.starts_with(&format!("error: batch {DATE} already exists ({}", changes::batch_dir(&repo, DATE).display())),
+        "{out}"
+    );
     assert!(calls.borrow().is_empty());
     // once its Change sets are accepted or rejected the batch is over
     assert_eq!(cli0(&repo, &["reject", DATE]).0, 0);
@@ -775,10 +856,18 @@ fn a_mirror_left_by_a_dead_run_refuses_the_batch_and_the_data_root_stays_as_it_w
     let (rc, out) = run_batch(&repo, &options(0, DATE), &mut fake);
     assert_eq!(rc, 1);
     // it names the folders, the mirror's among them
-    assert!(out.starts_with(&format!("error: batch {DATE} already exists (")) && out.contains(&mirror.display().to_string()) && out.contains(&staging(&repo).display().to_string()), "{out}");
+    assert!(
+        out.starts_with(&format!("error: batch {DATE} already exists ("))
+            && out.contains(&mirror.display().to_string())
+            && out.contains(&staging(&repo).display().to_string()),
+        "{out}"
+    );
     assert!(calls.borrow().is_empty() && changes::batch_exists(&repo, DATE));
     assert_eq!(data_of(&repo), before);
-    assert!(mirror.join("stale-only-in-the-mirror.md").is_file(), "the refusal leaves the leftover for the user to remove");
+    assert!(
+        mirror.join("stale-only-in-the-mirror.md").is_file(),
+        "the refusal leaves the leftover for the user to remove"
+    );
     assert!(sets(&repo).is_empty());
     // once the folder is removed the batch runs, and no stale file is in its Change sets
     remove(&mirror);
@@ -824,7 +913,11 @@ fn a_queued_task_whose_change_set_waits_is_not_run_again() {
     let report = read(&changes::report_path(&repo, second));
     for name in ["a", "b"] {
         let row = report.lines().find(|l| l.starts_with(&format!("| {name} |"))).unwrap_or_else(|| panic!("{report}"));
-        assert!(row.contains("| queued |") && row.contains(&format!("skipped: its Change set of batch {DATE} waits to be accepted or rejected")), "{row}");
+        assert!(
+            row.contains("| queued |")
+                && row.contains(&format!("skipped: its Change set of batch {DATE} waits to be accepted or rejected")),
+            "{row}"
+        );
     }
     assert!(report.contains(&format!("| c | {PAPER} | done | 3 |")), "{report}");
     // a and b keep their one Change set each, in the first batch
@@ -916,7 +1009,12 @@ fn agent_cmd(task: &Task, claude: &Path, budget: f64) -> Vec<String> {
 fn run_agent_passes_body_on_stdin_and_logs_to_a_file() {
     let repo = repo();
     let tmp = Temp::new("agent");
-    let claude = stub(&tmp.0, "claude", &["@echo off", "findstr \"^\"", "echo.", "echo agent said hi", "exit /b 3"], &["#!/bin/sh", "cat", "echo", "echo agent said hi", "exit 3"]);
+    let claude = stub(
+        &tmp.0,
+        "claude",
+        &["@echo off", "findstr \"^\"", "echo.", "echo agent said hi", "exit /b 3"],
+        &["#!/bin/sh", "cat", "echo", "echo agent said hi", "exit 3"],
+    );
     let log = tmp.0.join("logs").join("a.log");
     let task = first_task(&repo);
     let command = agent_cmd(&task, &claude, 3.0);
@@ -932,9 +1030,12 @@ fn run_agent_runs_a_cmd_shim_in_its_own_group() {
     // on Windows `claude` is a .cmd shim, started with CREATE_NEW_PROCESS_GROUP (proc::own_group)
     let repo = repo();
     let tmp = Temp::new("group");
-    let claude = stub(&tmp.0, "claude", &["@echo off", "echo started", "exit /b 0"], &["#!/bin/sh", "echo started", "exit 0"]);
+    let claude =
+        stub(&tmp.0, "claude", &["@echo off", "echo started", "exit /b 0"], &["#!/bin/sh", "echo started", "exit 0"]);
     let task = first_task(&repo);
-    let (rc, out) = proc::run_agent(&agent_cmd(&task, &claude, 2.0), &task.body, &tmp.0, &repo, 60, &tmp.0.join("a.log"), &exe()).unwrap();
+    let (rc, out) =
+        proc::run_agent(&agent_cmd(&task, &claude, 2.0), &task.body, &tmp.0, &repo, 60, &tmp.0.join("a.log"), &exe())
+            .unwrap();
     assert_eq!((rc, out.trim()), (0, "started"));
 }
 
@@ -947,7 +1048,8 @@ fn run_agent_timeout_kills_the_process_tree() {
     let task = first_task(&repo);
     let log = tmp.0.join("a.log");
     let started = std::time::Instant::now();
-    let (rc, out) = proc::run_agent(&agent_cmd(&task, &claude, 2.0), &task.body, &tmp.0, &repo, 1, &log, &exe()).unwrap();
+    let (rc, out) =
+        proc::run_agent(&agent_cmd(&task, &claude, 2.0), &task.body, &tmp.0, &repo, 1, &log, &exe()).unwrap();
     assert!(rc == 124 && out.contains("timed out after 1 s"), "{rc} {out:?}");
     assert!(read(&log).contains("timed out after 1 s"));
     assert!(started.elapsed().as_secs() < 30); // the sleeping grandchild did not hold the wait
@@ -973,7 +1075,9 @@ fn run_agent_start_failure_reports_instead_of_raising() {
     let bad = tmp.0.join("claude.exe");
     std::fs::write(&bad, "not a program").unwrap(); // on PATH as a file, but it cannot start
     let task = first_task(&repo);
-    let (rc, out) = proc::run_agent(&agent_cmd(&task, &bad, 2.0), &task.body, &tmp.0, &repo, 60, &tmp.0.join("a.log"), &exe()).unwrap();
+    let (rc, out) =
+        proc::run_agent(&agent_cmd(&task, &bad, 2.0), &task.body, &tmp.0, &repo, 60, &tmp.0.join("a.log"), &exe())
+            .unwrap();
     assert!(rc == 126 && out.starts_with("could not start claude: "), "{rc} {out:?}");
 }
 
@@ -987,16 +1091,38 @@ fn run_agent_sets_the_batch_environment() {
     let claude = stub(
         &tmp.0,
         "claude",
-        &["@echo off", "echo B=%PYTHONDONTWRITEBYTECODE%", "echo L=%MERLIT_BIN%", "echo D=%MERLIT_DATA%", "echo S=%MERLIT_SOURCE_DATA%"],
-        &["#!/bin/sh", "echo B=$PYTHONDONTWRITEBYTECODE", "echo L=$MERLIT_BIN", "echo D=$MERLIT_DATA", "echo S=$MERLIT_SOURCE_DATA"],
+        &[
+            "@echo off",
+            "echo B=%PYTHONDONTWRITEBYTECODE%",
+            "echo L=%MERLIT_BIN%",
+            "echo D=%MERLIT_DATA%",
+            "echo S=%MERLIT_SOURCE_DATA%",
+        ],
+        &[
+            "#!/bin/sh",
+            "echo B=$PYTHONDONTWRITEBYTECODE",
+            "echo L=$MERLIT_BIN",
+            "echo D=$MERLIT_DATA",
+            "echo S=$MERLIT_SOURCE_DATA",
+        ],
     );
     let task = first_task(&repo);
-    let (_, out) = proc::run_agent(&agent_cmd(&task, &claude, 2.0), &task.body, &staging_copy, &repo, 60, &tmp.0.join("a.log"), &exe()).unwrap();
+    let (_, out) = proc::run_agent(
+        &agent_cmd(&task, &claude, 2.0),
+        &task.body,
+        &staging_copy,
+        &repo,
+        60,
+        &tmp.0.join("a.log"),
+        &exe(),
+    )
+    .unwrap();
     assert!(out.contains("B=1"), "{out:?}");
     let shown = |key: &str| out.lines().find_map(|l| l.trim().strip_prefix(key)).unwrap().to_string();
     assert_eq!(std::fs::canonicalize(shown("L=")).unwrap(), std::fs::canonicalize(exe()).unwrap()); // the batch's own binary
     assert_eq!(std::fs::canonicalize(shown("D=")).unwrap(), std::fs::canonicalize(&staging_copy).unwrap()); // its Data root: the Staging copy
-    assert_eq!(std::fs::canonicalize(shown("S=")).unwrap(), std::fs::canonicalize(&*repo).unwrap()); // where the left-out files are read
+    assert_eq!(std::fs::canonicalize(shown("S=")).unwrap(), std::fs::canonicalize(&*repo).unwrap());
+    // where the left-out files are read
 }
 
 #[test]
@@ -1012,7 +1138,12 @@ fn budget_is_passed_to_the_agent() {
     let tmp = Temp::new("budget");
     let args = tmp.0.join("args.txt");
     let shown = args.to_string_lossy().into_owned();
-    let claude = stub(&tmp.0, "claude", &["@echo off", &format!("echo %* >> \"{shown}\""), "exit /b 0"], &["#!/bin/sh", &format!("echo \"$@\" >> '{shown}'"), "exit 0"]);
+    let claude = stub(
+        &tmp.0,
+        "claude",
+        &["@echo off", &format!("echo %* >> \"{shown}\""), "exit /b 0"],
+        &["#!/bin/sh", &format!("echo \"$@\" >> '{shown}'"), "exit 0"],
+    );
     let out = Command::new(exe())
         .arg("--root")
         .arg(&*repo)
@@ -1020,7 +1151,13 @@ fn budget_is_passed_to_the_agent() {
         .arg(&claude)
         .output()
         .unwrap();
-    assert_eq!(out.status.code(), Some(0), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
     let recorded = read(&args);
     assert_eq!(recorded.matches("--max-budget-usd 7 ").count(), 2, "{recorded}");
     let o = run::Options { budget: 0.0, ..options(0, "2026-03-06") };
@@ -1033,7 +1170,10 @@ fn a_budget_or_timeout_out_of_range_is_refused() {
     let repo = repo();
     let cases = [
         (run::Options { budget: f64::NAN, ..options(0, DATE) }, "error: --max-budget-usd must be a finite number\n"),
-        (run::Options { budget: f64::INFINITY, ..options(0, DATE) }, "error: --max-budget-usd must be a finite number\n"),
+        (
+            run::Options { budget: f64::INFINITY, ..options(0, DATE) },
+            "error: --max-budget-usd must be a finite number\n",
+        ),
         (run::Options { budget: f64::NEG_INFINITY, ..options(0, DATE) }, "error: --max-budget-usd must be > 0\n"),
         (run::Options { timeout: u64::MAX, ..options(0, DATE) }, "error: --timeout is too large\n"),
     ];
@@ -1044,8 +1184,16 @@ fn a_budget_or_timeout_out_of_range_is_refused() {
     }
     assert!(!changes::batch_dir(&repo, DATE).exists() && !staging(&repo).exists());
     // through the command: its first line names the runner, its version and its path
-    for (flag, value, said) in [("--max-budget-usd", "inf", "error: --max-budget-usd must be a finite number"), ("--timeout", "18446744073709551615", "error: --timeout is too large")] {
-        let out = Command::new(exe()).arg("--root").arg(&*repo).args(["tasks", "run", "--date", DATE, flag, value]).output().unwrap();
+    for (flag, value, said) in [
+        ("--max-budget-usd", "inf", "error: --max-budget-usd must be a finite number"),
+        ("--timeout", "18446744073709551615", "error: --timeout is too large"),
+    ] {
+        let out = Command::new(exe())
+            .arg("--root")
+            .arg(&*repo)
+            .args(["tasks", "run", "--date", DATE, flag, value])
+            .output()
+            .unwrap();
         let stdout = String::from_utf8_lossy(&out.stdout);
         assert_eq!(out.status.code(), Some(2), "{stdout}");
         let lines: Vec<&str> = stdout.lines().collect();
@@ -1059,7 +1207,10 @@ fn the_version_names_the_build() {
     let out = Command::new(exe()).arg("--version").output().unwrap();
     let said = String::from_utf8_lossy(&out.stdout).trim().to_string();
     assert_eq!(said, format!("merlit {}", merlit_cli::VERSION));
-    let id = said.strip_prefix(&format!("merlit {} (build ", env!("CARGO_PKG_VERSION"))).and_then(|s| s.strip_suffix(')')).unwrap();
+    let id = said
+        .strip_prefix(&format!("merlit {} (build ", env!("CARGO_PKG_VERSION")))
+        .and_then(|s| s.strip_suffix(')'))
+        .unwrap();
     assert!(id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()), "{said}");
 }
 
@@ -1073,7 +1224,10 @@ fn assert_rejected(repo: &Path, name: &str, note_part: &str) -> ChangeSet {
     assert_eq!((issues.len(), set.files.len()), (1, 1), "{:?}", paths(&set));
     let text = after_text(repo, &set, &issues[0]);
     let fm = frontmatter::parse_check(&text).unwrap();
-    assert_eq!([frontmatter::py_get(&fm, "status"), frontmatter::py_get(&fm, "paper"), frontmatter::py_get(&fm, "task")], ["open", PAPER, name]);
+    assert_eq!(
+        [frontmatter::py_get(&fm, "status"), frontmatter::py_get(&fm, "paper"), frontmatter::py_get(&fm, "task")],
+        ["open", PAPER, name]
+    );
     assert!(text.contains(note_part), "{text}");
     assert!(set.note.contains(note_part) && report_of(repo).contains(note_part), "{}", report_of(repo));
     set
@@ -1132,7 +1286,10 @@ fn files_the_launcher_and_the_agent_may_write_are_not_strays() {
     for f in ["INDEX.md", "library.bib", "notes/a.md", CARD] {
         assert!(paths(&set).contains(&f.to_string()), "{f} in {:?}", paths(&set));
     }
-    assert!(!paths(&set).contains(&"tasks/a.md".to_string()), "the task file is the launcher's own, never in a Change set");
+    assert!(
+        !paths(&set).contains(&"tasks/a.md".to_string()),
+        "the task file is the launcher's own, never in a Change set"
+    );
 }
 
 // scenario: task-batches/Done commands must pass in the copy
@@ -1247,7 +1404,8 @@ fn agent_cannot_rewrite_its_own_task_file() {
             "a",
             Box::new(|wt: &Path| {
                 let f = wt.join("tasks/a.md");
-                std::fs::write(&f, read(&f).replace("notes/*.md", "**").replace("Write a note.", "Rewritten.")).unwrap();
+                std::fs::write(&f, read(&f).replace("notes/*.md", "**").replace("Write a note.", "Rewritten."))
+                    .unwrap();
                 write(wt, "tools/evil.py", "x\n");
             }),
         )]),
@@ -1286,9 +1444,13 @@ fn a_panic_while_settling_fails_the_task_and_leaves_no_change_set_of_its_work() 
         // only once task a's agent has written its note: the baseline check and task b are spared
         let boom = |root: &Path| root.join("notes/a.md").exists();
         if after_judging {
-            fake.check = Some(Box::new(move |root| if boom(root) { panic!("check blew up") } else { Ok(base_errors(root)) }));
+            fake.check =
+                Some(Box::new(move |root| if boom(root) { panic!("check blew up") } else { Ok(base_errors(root)) }));
         } else {
-            fake.regen = Some(Box::new(move |root| if boom(root) { panic!("regenerate blew up") } else { run::default_regenerate(root) }));
+            fake.regen =
+                Some(Box::new(
+                    move |root| if boom(root) { panic!("regenerate blew up") } else { run::default_regenerate(root) },
+                ));
         }
         assert_eq!(run_at(&repo, &mut fake), 0);
         let (a, b) = (set_of(&repo, "a"), set_of(&repo, "b"));
@@ -1353,7 +1515,8 @@ fn hand_added_bib_fields_do_not_survive_regeneration() {
                 let bib = wt.join("library.bib");
                 let text = read(&bib);
                 assert!(text.contains("  year = {2099},"));
-                std::fs::write(&bib, text.replacen("  year = {2099},", "  year = {2099},\n  injected = {evil},", 1)).unwrap();
+                std::fs::write(&bib, text.replacen("  year = {2099},", "  year = {2099},\n  injected = {evil},", 1))
+                    .unwrap();
                 let idx = wt.join("INDEX.md");
                 std::fs::write(&idx, read(&idx) + "\nhand-written row\n").unwrap();
             }),
@@ -1389,9 +1552,9 @@ fn done_command_pycache_is_not_a_change() {
 #[test]
 fn stopped_by_agent_needs_only_new_issue_files() {
     let touches: Vec<Step> = vec![
-        Box::new(|wt: &Path| write(wt, "issues/README.md", "hacked\n")),         // existing README edited
-        Box::new(|wt: &Path| write(wt, "issues/example_issue.md", "hacked\n")),  // an existing issue edited
-        Box::new(|wt: &Path| remove(&wt.join("issues/example_issue.md"))),       // an existing issue deleted
+        Box::new(|wt: &Path| write(wt, "issues/README.md", "hacked\n")), // existing README edited
+        Box::new(|wt: &Path| write(wt, "issues/example_issue.md", "hacked\n")), // an existing issue edited
+        Box::new(|wt: &Path| remove(&wt.join("issues/example_issue.md"))), // an existing issue deleted
         Box::new(|wt: &Path| {
             file_issue(wt, "a", "Real doubt", "Body.");
             write(wt, "issues/README.md", "hacked\n"); // a new issue next to an edit
@@ -1465,7 +1628,8 @@ fn a_change_set_lists_added_changed_and_removed_files_with_hashes() {
     remove(&repo.join("tasks/b.md"));
     run_at(&repo, &mut fake);
     let set = set_of(&repo, "a");
-    let by = |p: &str| set.files.iter().find(|f| f.path == p).unwrap_or_else(|| panic!("{p} in {:?}", paths(&set))).clone();
+    let by =
+        |p: &str| set.files.iter().find(|f| f.path == p).unwrap_or_else(|| panic!("{p} in {:?}", paths(&set))).clone();
     let (old, new, note) = (by("notes/old.md"), by("notes/sub-free.md"), by("notes/a.md"));
     assert_eq!((old.kind.as_str(), new.kind.as_str(), note.kind.as_str()), ("removed", "added", "added"));
     assert!(old.before_hash.is_some() && old.after_hash.is_none());
@@ -1480,7 +1644,9 @@ fn a_change_set_lists_added_changed_and_removed_files_with_hashes() {
     let manifest = changes::change_dir(&repo, DATE, "a").join(changes::MANIFEST);
     let text = read(&manifest).replace("notes/a.md", "../escape.md");
     std::fs::write(&manifest, text).unwrap();
-    assert!(changes::read_change_set(&changes::change_dir(&repo, DATE, "a")).unwrap_err().contains("not a path below the Data root"));
+    assert!(changes::read_change_set(&changes::change_dir(&repo, DATE, "a"))
+        .unwrap_err()
+        .contains("not a path below the Data root"));
 }
 
 #[test]
@@ -1499,7 +1665,13 @@ fn the_staging_copy_is_not_made_inside_itself() {
         .arg(&claude)
         .output()
         .unwrap();
-    assert_eq!(o.status.code(), Some(0), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
     // the batch ran to its end, in a state folder that sits in the Data root: its one Change set is empty
     let folder = std::fs::read_dir(&state).unwrap().flatten().next().unwrap().path();
     let set = changes::read_change_set(&folder.join("batches").join(DATE).join("a")).unwrap();
@@ -1560,7 +1732,7 @@ fn accept_named_tasks_takes_only_their_change_sets() {
     assert!(batch.join("notes/b.md").is_file() && !batch.join("notes/a.md").exists());
     assert_eq!([task_status(&batch, "a"), task_status(&batch, "b")], ["queued", "accepted"]);
     assert_eq!(sets(&batch).iter().map(|s| s.task.as_str()).collect::<Vec<_>>(), ["a"]); // a's Change set waits
-    // INDEX.md and library.bib did not change for a notes-only task
+                                                                                         // INDEX.md and library.bib did not change for a notes-only task
     assert!(!out.contains("warning"));
 }
 
@@ -1570,7 +1742,11 @@ fn a_task_cannot_be_accepted_before_the_earlier_task_whose_file_it_changed() {
     let before = data_of(&batch);
     let (code, out) = cli0(&batch, &["accept", DATE, "b"]);
     assert_eq!(code, 1);
-    assert!(out.starts_with("error: the Data root changed since the Staging copy was made, nothing was accepted:") && out.contains(CARD), "{out}");
+    assert!(
+        out.starts_with("error: the Data root changed since the Staging copy was made, nothing was accepted:")
+            && out.contains(CARD),
+        "{out}"
+    );
     assert_eq!(data_of(&batch), before);
     assert_eq!([task_status(&batch, "a"), task_status(&batch, "b")], ["queued", "queued"]);
     assert_eq!(sets(&batch).len(), 2);
@@ -1578,7 +1754,10 @@ fn a_task_cannot_be_accepted_before_the_earlier_task_whose_file_it_changed() {
     assert_eq!(cli0(&batch, &["accept", DATE, "a"]).0, 0);
     let (code, out) = cli0(&batch, &["accept", DATE, "b"]);
     assert_eq!(code, 0, "{out}");
-    assert!(read(&batch.join(CARD)).contains("title: \"A1 synthetic") && read(&batch.join(CARD)).contains("tags: [kinetics, flash,"));
+    assert!(
+        read(&batch.join(CARD)).contains("title: \"A1 synthetic")
+            && read(&batch.join(CARD)).contains("tags: [kinetics, flash,")
+    );
 }
 
 // scenario: task-batches/Changed Data root refuses the accept
@@ -1591,7 +1770,11 @@ fn accept_refuses_a_file_that_changed_in_the_data_root_and_names_it() {
     for args in [vec!["accept", DATE], vec!["accept", DATE, "a"]] {
         let (code, out) = cli0(&batch, &args);
         assert_eq!(code, 1, "{out}");
-        assert!(out.starts_with("error: the Data root changed since the Staging copy was made, nothing was accepted:") && out.contains(CARD), "{out}");
+        assert!(
+            out.starts_with("error: the Data root changed since the Staging copy was made, nothing was accepted:")
+                && out.contains(CARD),
+            "{out}"
+        );
         assert!(!out.contains("INDEX.md"), "generated files are regenerated, not compared: {out}");
         assert_eq!(data_of(&batch), before, "nothing copied, no status written");
         assert_eq!(sets(&batch).len(), 2);
@@ -1647,7 +1830,9 @@ fn generated_files_are_regenerated_on_accept_not_compared() {
     write(&batch, "INDEX.md", &(read(&batch.join("INDEX.md")) + "\nstray line\n"));
     let (code, out) = cli0(&batch, &["accept", DATE]);
     assert_eq!(code, 0, "{out}");
-    assert!(!read(&batch.join("INDEX.md")).contains("stray line") && read(&batch.join("INDEX.md")).contains("A1 synthetic"));
+    assert!(
+        !read(&batch.join("INDEX.md")).contains("stray line") && read(&batch.join("INDEX.md")).contains("A1 synthetic")
+    );
 }
 
 #[test]
@@ -1669,7 +1854,10 @@ fn a_records_database_that_cannot_be_rebuilt_is_a_warning_after_an_accept() {
     let (code, out) = cli0(&batch, &["accept", DATE]);
     assert_eq!(code, 0, "{out}");
     assert!(out.starts_with(&format!("accepted: a, b (batch {DATE});")), "{out}");
-    assert!(out.contains("warning: the records database was left as it was") && out.contains("merlit build db"), "{out}");
+    assert!(
+        out.contains("warning: the records database was left as it was") && out.contains("merlit build db"),
+        "{out}"
+    );
     assert!(!batch.join("records.sql").exists());
     assert_eq!(task_status(&batch, "a"), "accepted");
 }
@@ -1736,7 +1924,7 @@ fn reject_can_take_a_failed_task_too() {
 fn reject_drops_the_change_set_of_a_task_settled_elsewhere_and_says_so() {
     let batch = independent_batch();
     write(&batch, "tasks/a.md", &with_status("accepted")); // settled by hand, or by an earlier tool
-    // it can no longer be accepted ...
+                                                           // it can no longer be accepted ...
     let (code, out) = cli0(&batch, &["accept", DATE, "a"]);
     assert_eq!(code, 1);
     assert_eq!(out, "error: task a is accepted in the Data root: only a queued task can be accepted (reject drops its Change set)\n");
@@ -1764,11 +1952,17 @@ fn reject_without_names_clears_the_batch_also_of_a_set_whose_task_file_is_gone()
 fn accept_and_reject_refuse_unknown_batches_and_tasks() {
     let batch = independent_batch();
     for verb in ["accept", "reject"] {
-        assert_eq!(cli0(&batch, &[verb, "tomorrow"]), (1, "error: date must be YYYY-MM-DD, got 'tomorrow'\n".to_string()));
+        assert_eq!(
+            cli0(&batch, &[verb, "tomorrow"]),
+            (1, "error: date must be YYYY-MM-DD, got 'tomorrow'\n".to_string())
+        );
         let (code, out) = cli0(&batch, &[verb, "2020-01-01"]);
         assert_eq!(code, 1);
         assert!(out.starts_with("error: batch 2020-01-01 has no Change set left in"), "{out}");
-        assert_eq!(cli0(&batch, &[verb, DATE, "nope"]), (1, format!("error: nope has no Change set in batch {DATE}\n")));
+        assert_eq!(
+            cli0(&batch, &[verb, DATE, "nope"]),
+            (1, format!("error: nope has no Change set in batch {DATE}\n"))
+        );
     }
     // the task file is gone: accept refuses naming it, and nothing changes
     remove(&batch.join("tasks/a.md"));
@@ -1791,7 +1985,8 @@ fn a_change_set_that_cannot_be_read_stops_accept() {
 fn the_data_root_is_untouched_by_a_batch_until_accept() {
     let repo = repo();
     let before = data_of(&repo);
-    let mut fake = doing(vec![("a", Box::new(|wt: &Path| edit_card(wt, "title: \"A synthetic", "title: \"Changed synthetic")))]);
+    let mut fake =
+        doing(vec![("a", Box::new(|wt: &Path| edit_card(wt, "title: \"A synthetic", "title: \"Changed synthetic")))]);
     assert_eq!(run_at(&repo, &mut fake), 0);
     assert_eq!(data_of(&repo), before);
     assert_eq!(cli0(&repo, &["accept", DATE, "a"]).0, 0);
@@ -1817,14 +2012,21 @@ fn outcomes(out: &str) -> BTreeMap<String, Vec<String>> {
         .iter()
         .map(|o| {
             let prefix = format!("{o} ");
-            let found = out.lines().filter_map(|l| l.strip_prefix(&prefix)).map(|rest| rest.split(':').next().unwrap().trim().to_string()).collect();
+            let found = out
+                .lines()
+                .filter_map(|l| l.strip_prefix(&prefix))
+                .map(|rest| rest.split(':').next().unwrap().trim().to_string())
+                .collect();
             (o.to_string(), found)
         })
         .collect()
 }
 
 fn expect(created: &[&str], exists: &[&str], skipped: &[&str], filed: &[&str]) -> BTreeMap<String, Vec<String>> {
-    [("created", created), ("exists", exists), ("skipped", skipped), ("issue filed", filed)].into_iter().map(|(k, v)| (k.to_string(), strs(v))).collect()
+    [("created", created), ("exists", exists), ("skipped", skipped), ("issue filed", filed)]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), strs(v)))
+        .collect()
 }
 
 fn task_fields(repo: &Path, name: &str) -> (frontmatter::Frontmatter, String) {
@@ -1850,7 +2052,11 @@ fn list(items: &[&str]) -> Value {
 }
 
 fn decided_issue(repo: &Path, name: &str, ruling: &str, status: &str, paper: &str) -> String {
-    write(repo, &format!("issues/{name}.md"), &format!("---\nstatus: {status}\npaper: {paper}\n---\n# Title\n\nWhat was found.\n\nRuling:\n{ruling}\n"));
+    write(
+        repo,
+        &format!("issues/{name}.md"),
+        &format!("---\nstatus: {status}\npaper: {paper}\n---\n# Title\n\nWhat was found.\n\nRuling:\n{ruling}\n"),
+    );
     merlit_core::issues::issue_task_name(name)
 }
 
@@ -1885,7 +2091,10 @@ fn failures_carry_their_paper_and_kind() {
     found.sort();
     found.dedup();
     let p = Some(PAPER.to_string());
-    assert_eq!(found, [(p.clone(), "card"), (p.clone(), "card-field"), (p.clone(), "correction-stale"), (p, "stale-tag")]);
+    assert_eq!(
+        found,
+        [(p.clone(), "card"), (p.clone(), "card-field"), (p.clone(), "correction-stale"), (p, "stale-tag")]
+    );
     assert!(errors.iter().all(|e| !e.message.contains('\n')));
 }
 
@@ -1906,7 +2115,11 @@ fn generate_makes_a_task_from_a_decided_primary() {
         ("ocr_pages", text("0")),
     ]);
     assert_eq!(fm, want);
-    assert!(body.contains("Make `pfas` the Primary tag") && body.contains("issues/2026-03-01_move.md") && body.contains("What was found."));
+    assert!(
+        body.contains("Make `pfas` the Primary tag")
+            && body.contains("issues/2026-03-01_move.md")
+            && body.contains("What was found.")
+    );
     assert_eq!(task_file_errors(&repo), Vec::<String>::new());
     assert_eq!(listing(&repo), sorted(strs(&["a.md", "b.md", &format!("{name}.md")])));
 }
@@ -1915,7 +2128,8 @@ fn generate_makes_a_task_from_a_decided_primary() {
 #[test]
 fn generate_makes_a_task_from_a_free_text_ruling() {
     let repo = repo();
-    let name = decided(&repo, "2026-03-01_free", "\n## Decision\n\n**Ruling (user, 2026-03-02):** add the tag geant4-dna.");
+    let name =
+        decided(&repo, "2026-03-01_free", "\n## Decision\n\n**Ruling (user, 2026-03-02):** add the tag geant4-dna.");
     let empty = decided(&repo, "2026-03-01_empty", "\n## Decision\n\n");
     // --issues: the empty Decision is also a check failure, which plain `generate` files as an issue
     assert_eq!(generated(&repo, &["--issues"]), expect(&[&name], &[], &[&empty], &[]));
@@ -1937,7 +2151,11 @@ fn generate_makes_a_task_from_a_free_text_ruling() {
         ("ocr_pages", text("0")),
     ]);
     assert_eq!(fm, want);
-    assert!(body.contains("`## Decision` section") && body.contains("add the tag geant4-dna") && body.contains("file an issue"));
+    assert!(
+        body.contains("`## Decision` section")
+            && body.contains("add the tag geant4-dna")
+            && body.contains("file an issue")
+    );
     assert!(body.contains(&format!("merlit build lite {PAPER}")));
     assert!(task_file_errors(&repo).iter().all(|e| !e.contains(&name)));
     assert!(allowed_tools(&task_of(&repo, &name)).contains(&format!("Bash(merlit build lite {PAPER})")));
@@ -2001,7 +2219,12 @@ fn generate_resolves_a_key_and_plans_a_rename() {
 // scenario: task-batches/Ruling it cannot carry out is skipped
 #[test]
 fn generate_skips_a_ruling_it_cannot_carry_out() {
-    for (ruling, paper) in [("primary: nowhere", PAPER), (&format!("rename: {PAPER}")[..], PAPER), ("primary: pfas", "Missing_2000"), ("move: pfas", PAPER)] {
+    for (ruling, paper) in [
+        ("primary: nowhere", PAPER),
+        (&format!("rename: {PAPER}")[..], PAPER),
+        ("primary: pfas", "Missing_2000"),
+        ("move: pfas", PAPER),
+    ] {
         let repo = repo();
         let name = decided_issue(&repo, "2026-03-01_bad", ruling, "decided", paper);
         assert_eq!(generated(&repo, &[])["skipped"], std::slice::from_ref(&name), "{ruling}");
@@ -2028,8 +2251,16 @@ fn generate_makes_one_ingestion_task_per_loose_pdf() {
     assert_eq!((&fm["ocr_pages"], &fm["status"], &fm["allowed"]), (&text("3"), &text("queued"), &list(&["papers/**"])));
     assert_eq!((&fm["web"], &fm["paper"]), (&list(&["api.crossref.org", "doi.org"]), &text("Some_Paper_2024")));
     // the loose PDF is copied into the Staging copy with the rest of the Data root: it is read there
-    assert!(body.contains(".claude/skills/ingest-papers/SKILL.md") && body.contains("\"papers/Some Paper, 2024.pdf\" -o papers"));
-    assert!(body.contains("Step 5 (tidy the PDF) is not yours") && body.contains("Staging copy") && !body.contains("worktree") && !body.contains("gitignored"));
+    assert!(
+        body.contains(".claude/skills/ingest-papers/SKILL.md")
+            && body.contains("\"papers/Some Paper, 2024.pdf\" -o papers")
+    );
+    assert!(
+        body.contains("Step 5 (tidy the PDF) is not yours")
+            && body.contains("Staging copy")
+            && !body.contains("worktree")
+            && !body.contains("gitignored")
+    );
     assert!(task_file_errors(&repo).is_empty());
     let rules = allowed_tools(&task_of(&repo, name));
     assert!(rules.contains(&OCR_RULE.to_string()) && rules.contains(&"Edit(papers/**)".to_string()));
@@ -2093,13 +2324,23 @@ fn generate_makes_one_fix_task_per_paper_for_its_mechanical_failures() {
     let (fm, body) = task_fields(&repo, name);
     assert_eq!((&fm["paper"], &fm["ocr_pages"], &fm["status"]), (&text(PAPER), &text("0"), &text("queued")));
     // all files, one task; build lite rewrites the SI too
-    assert_eq!(fm["allowed"], list(&[&format!("{GEN_PAPER}/card.md"), &format!("{GEN_PAPER}/{PAPER}.lite.md"), &format!("{GEN_PAPER}/{PAPER}.si.lite.md")]));
+    assert_eq!(
+        fm["allowed"],
+        list(&[
+            &format!("{GEN_PAPER}/card.md"),
+            &format!("{GEN_PAPER}/{PAPER}.lite.md"),
+            &format!("{GEN_PAPER}/{PAPER}.si.lite.md")
+        ])
+    );
     assert_eq!(fm["done"], list(&[&format!("merlit check --paper {PAPER}")]));
     assert!(body.contains("missing field 'doi'") && body.contains("tag 'bogus'") && body.contains("flash")); // the valid tags are listed
     assert!(body.contains(&format!("merlit build lite {PAPER}")));
     let (one, two, three) = (body.find("1. ").unwrap(), body.find("2. ").unwrap(), body.find("3. ").unwrap());
     assert!(one < two && two < three);
-    assert!(!body.contains(&*repo.to_string_lossy()) && !body.contains(&*merlit_cli::check::resolved_root(&repo).to_string_lossy())); // no machine path in a task
+    assert!(
+        !body.contains(&*repo.to_string_lossy())
+            && !body.contains(&*merlit_cli::check::resolved_root(&repo).to_string_lossy())
+    ); // no machine path in a task
     assert!(task_file_errors(&repo).is_empty());
     assert!(new_issues(&repo).is_empty());
 }
@@ -2115,10 +2356,16 @@ fn a_paper_with_a_judgement_failure_gets_issues_and_no_fix_task() {
     let texts: Vec<String> = new_issues(&repo).iter().map(|f| read(f)).collect();
     for x in &texts {
         let fm = frontmatter::parse_check(x).unwrap();
-        assert_eq!((frontmatter::py_get(&fm, "paper"), frontmatter::py_get(&fm, "status")), (PAPER.to_string(), "open".to_string()));
+        assert_eq!(
+            (frontmatter::py_get(&fm, "paper"), frontmatter::py_get(&fm, "status")),
+            (PAPER.to_string(), "open".to_string())
+        );
         assert!(x.contains("also has failures that need your judgement"));
     }
-    assert!(texts.iter().any(|x| x.contains("obsolete field 'topic'")) && texts.iter().any(|x| x.contains("missing field 'doi'")));
+    assert!(
+        texts.iter().any(|x| x.contains("obsolete field 'topic'"))
+            && texts.iter().any(|x| x.contains("missing field 'doi'"))
+    );
     assert!(texts.iter().any(|x| x.contains(&format!("# Check failure: card in {PAPER}"))));
     assert!(issue_errors(&repo).is_empty());
     assert!(generated(&repo, &[])["issue filed"].is_empty()); // they are open: no second round
@@ -2246,7 +2493,11 @@ fn set_corrections(repo: &Path, text: &str) {
 }
 
 fn paper_kinds(repo: &Path) -> Vec<(&'static str, String)> {
-    let mut found: Vec<(&str, String)> = base_errors(repo).into_iter().filter(|e| e.kind.starts_with("correction")).map(|e| (e.kind, e.message)).collect();
+    let mut found: Vec<(&str, String)> = base_errors(repo)
+        .into_iter()
+        .filter(|e| e.kind.starts_with("correction"))
+        .map(|e| (e.kind, e.message))
+        .collect();
     found.sort();
     found
 }
@@ -2264,14 +2515,23 @@ fn only_a_correction_to_reapply_is_stale() {
         let kinds = paper_kinds(&repo);
         assert_eq!(kinds.len(), 1, "{kinds:?}");
         let (kind, message) = &kinds[0];
-        assert!(if with_ocr_json { message.contains("not applied") } else { message.contains("has no text") }, "{message}");
+        assert!(
+            if with_ocr_json { message.contains("not applied") } else { message.contains("has no text") },
+            "{message}"
+        );
         assert_eq!(*kind, "correction");
-        set_corrections(&repo, &good.replace("Body tcxt of", "Body zzzz of").replace("Body text of", "Body zzzz of the"));
+        set_corrections(
+            &repo,
+            &good.replace("Body tcxt of", "Body zzzz of").replace("Body text of", "Body zzzz of the"),
+        );
         assert!(paper_kinds(&repo).iter().all(|(k, _)| *k == "correction") && !paper_kinds(&repo).is_empty());
         set_corrections(&repo, &good);
         let lite = repo.join(LITE);
         std::fs::write(&lite, read(&lite).replace("Body text of", "Body tcxt of")).unwrap(); // not re-applied
-        assert!(paper_kinds(&repo).iter().all(|(k, _)| *k == merlit_core::check::KIND_CORRECTION_STALE) && !paper_kinds(&repo).is_empty());
+        assert!(
+            paper_kinds(&repo).iter().all(|(k, _)| *k == merlit_core::check::KIND_CORRECTION_STALE)
+                && !paper_kinds(&repo).is_empty()
+        );
     }
 }
 
@@ -2320,7 +2580,12 @@ fn check_paper_filter_keeps_the_default_output() {
     let (rc, full) = run_check(&repo, &[]);
     assert!(rc == 1 && full.contains("missing field 'doi'") && full.contains("INDEX.md"));
     let (rc, one) = run_check(&repo, &["--paper", PAPER]);
-    assert!(rc == 1 && one.contains("missing field 'doi'") && !one.contains("INDEX.md") && one.contains("obsolete field 'topic'"));
+    assert!(
+        rc == 1
+            && one.contains("missing field 'doi'")
+            && !one.contains("INDEX.md")
+            && one.contains("obsolete field 'topic'")
+    );
     assert_eq!(run_check(&repo, &["--paper", "Nope_2000"]).0, 2);
     assert_eq!(run_check(&repo, &["--paper"]).0, 2);
 }
@@ -2344,7 +2609,9 @@ fn generated_done_commands_check_only_their_paper() {
     let created = generated(&repo, &[])["created"].clone();
     let mut done: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     for name in &created {
-        done.entry(name.split('-').next().unwrap().to_string()).or_default().push(task_fields(&repo, name).0["done"].clone());
+        done.entry(name.split('-').next().unwrap().to_string())
+            .or_default()
+            .push(task_fields(&repo, name).0["done"].clone());
     }
     for v in done.values_mut() {
         v.sort_by_key(|x| format!("{x:?}"));
@@ -2352,7 +2619,8 @@ fn generated_done_commands_check_only_their_paper() {
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     assert_eq!(done["ingest"], [list(&[&format!("merlit check --added-since {today}")])]); // the folder is unknown before the OCR
     assert_eq!(done["fix"], [list(&[&format!("merlit check --paper {PAPER}")])]);
-    let mut want = vec![list(&[&format!("merlit check --paper {PAPER}")]), list(&["merlit check --paper 2099_Renamed_paper"])];
+    let mut want =
+        vec![list(&[&format!("merlit check --paper {PAPER}")]), list(&["merlit check --paper 2099_Renamed_paper"])];
     want.sort_by_key(|x| format!("{x:?}"));
     assert_eq!(done["issue"], want);
 }
@@ -2366,7 +2634,14 @@ fn issue_task_names_cannot_collide() {
     let unique: std::collections::BTreeSet<&String> = names.iter().collect();
     assert_eq!(unique.len(), 4); // same slug up to its 60 characters, or the same after `_` -> `-`
     assert_eq!(sorted(generated(&repo, &[])["created"].clone()), sorted(names.clone()));
-    assert_eq!(names[2], format!("issue-{}-{}", merlit_core::issues::slugify("2026-03-01_a_b"), merlit_core::tasks::short_hash(&["2026-03-01_a_b.md"])));
+    assert_eq!(
+        names[2],
+        format!(
+            "issue-{}-{}",
+            merlit_core::issues::slugify("2026-03-01_a_b"),
+            merlit_core::tasks::short_hash(&["2026-03-01_a_b.md"])
+        )
+    );
 }
 
 // ---- the guardrail's check step is a delta ------------------------------------------------
@@ -2389,10 +2664,21 @@ fn a_new_error_still_fails_the_task_next_to_an_old_one() {
     let repo = repo();
     edit_card(&repo, "doi: 10.0000/fixture.2099.001\n", "");
     run::default_regenerate(&repo).unwrap();
-    assert_eq!(run_at(&repo, &mut doing(vec![("a", Box::new(|wt: &Path| edit_card(wt, "tags: [flash,", "tags: [bogus, flash,")))])), 0);
+    assert_eq!(
+        run_at(
+            &repo,
+            &mut doing(vec![("a", Box::new(|wt: &Path| edit_card(wt, "tags: [flash,", "tags: [bogus, flash,")))])
+        ),
+        0
+    );
     assert_eq!(["a", "b"].map(|n| set_of(&repo, n).status), ["failed", "done"]);
     let report = report_of(&repo);
-    assert!(report.contains("merlit check failed (1 new errors)") && report.contains("bogus") && !report.contains("missing field"), "{report}");
+    assert!(
+        report.contains("merlit check failed (1 new errors)")
+            && report.contains("bogus")
+            && !report.contains("missing field"),
+        "{report}"
+    );
     assert!(!paths(&set_of(&repo, "a")).contains(&"notes/a.md".to_string()));
 }
 
@@ -2430,7 +2716,8 @@ fn a_decided_issue_about_an_unsafe_folder_makes_an_issue_not_a_task() {
     decided_issue(&repo, "2026-03-01_move", "primary: pfas", "decided", UNSAFE);
     let result = generated(&repo, &[]);
     assert!(!result["created"].iter().any(|n| n.starts_with("issue-")));
-    let texts: Vec<String> = new_issues(&repo).iter().filter(|f| !f.ends_with("2026-03-01_move.md")).map(|f| read(f)).collect();
+    let texts: Vec<String> =
+        new_issues(&repo).iter().filter(|f| !f.ends_with("2026-03-01_move.md")).map(|f| read(f)).collect();
     assert!(texts.iter().any(|x| x.contains("Cannot generate a task for issues/2026-03-01_move.md")));
     assert!(texts.iter().any(|x| x.contains("`merlit tasks generate` made no task for issues/2026-03-01_move.md")));
 }
@@ -2528,7 +2815,10 @@ fn add_second_paper(repo: &Path, with_records: bool) {
 }
 
 fn synthesis_page_text(claims: &[&str]) -> String {
-    format!("---\ntag: flash\nquestion: \"Does the fixture depend on dose rate?\"\n---\n\n# Page\n\n{}\n", claims.join("\n"))
+    format!(
+        "---\ntag: flash\nquestion: \"Does the fixture depend on dose rate?\"\n---\n\n# Page\n\n{}\n",
+        claims.join("\n")
+    )
 }
 
 fn backfill(repo: &Path, args: &[&str]) -> (u8, BTreeMap<String, Vec<String>>) {
@@ -2546,7 +2836,12 @@ fn backfill_makes_one_task_per_cited_paper_without_records() {
     write(
         &repo,
         PAGE,
-        &synthesis_page_text(&["Claim [@Testauthor_2099, card].", "Another [@Second_2099#finding-1, unverified].", "Again [@Testauthor_2099, PDF p. 2].", "Ghost [@Missing_1999, card]."]),
+        &synthesis_page_text(&[
+            "Claim [@Testauthor_2099, card].",
+            "Another [@Second_2099#finding-1, unverified].",
+            "Again [@Testauthor_2099, PDF p. 2].",
+            "Ghost [@Missing_1999, card].",
+        ]),
     );
     let (rc, out) = backfill(&repo, &["flash_test-question"]);
     let name = records_task_name(PAPER);
@@ -2557,16 +2852,28 @@ fn backfill_makes_one_task_per_cited_paper_without_records() {
         ("status", text("queued")),
         ("paper", text(PAPER)),
         ("allowed", list(&[&format!("{GEN_PAPER}/records.yaml")])),
-        ("done", list(&[&format!("merlit records validate {GEN_PAPER}/records.yaml"), &format!("merlit check --paper {PAPER}")])),
+        (
+            "done",
+            list(&[
+                &format!("merlit records validate {GEN_PAPER}/records.yaml"),
+                &format!("merlit check --paper {PAPER}"),
+            ]),
+        ),
         ("ocr_pages", text("0")),
     ]);
     assert_eq!(fm, want);
-    assert!(body.contains("Does the fixture depend on dose rate?") && body.contains("synthesis/flash_test-question.md"));
+    assert!(
+        body.contains("Does the fixture depend on dose rate?") && body.contains("synthesis/flash_test-question.md")
+    );
     assert!(body.contains("key `Testauthor_2099`") && body.contains("Never set or change `verified`"));
     assert!(task_file_errors(&repo).is_empty());
     let task = task_of(&repo, &name);
     let rules = allowed_tools(&task);
-    assert!(rules.contains(&format!("Edit({GEN_PAPER}/records.yaml)")) && !rules.contains(&OCR_RULE.to_string()) && task.web().is_empty());
+    assert!(
+        rules.contains(&format!("Edit({GEN_PAPER}/records.yaml)"))
+            && !rules.contains(&OCR_RULE.to_string())
+            && task.web().is_empty()
+    );
     assert!(!rules.iter().any(|r| r.contains("build db")));
     assert_eq!(backfill(&repo, &["flash_test-question"]).1["exists"], std::slice::from_ref(&name)); // a rerun makes nothing new
     assert_eq!(listing(&repo), sorted(strs(&["a.md", "b.md", &format!("{name}.md")])));
@@ -2576,13 +2883,19 @@ fn backfill_makes_one_task_per_cited_paper_without_records() {
 fn backfill_takes_a_question_with_named_papers_and_refuses_without() {
     let repo = repo();
     add_second_paper(&repo, false);
-    let (rc, out) = backfill(&repo, &["How does X depend on Y?", "--paper", "Second_2099", "--paper", SECOND, "--paper", "Nobody_1"]);
+    let (rc, out) = backfill(
+        &repo,
+        &["How does X depend on Y?", "--paper", "Second_2099", "--paper", SECOND, "--paper", "Nobody_1"],
+    );
     assert!(rc == 0 && out["created"] == [records_task_name(SECOND)] && out["skipped"] == ["Nobody_1"], "{out:?}");
     let body = task_fields(&repo, &records_task_name(SECOND)).1;
     assert!(body.contains("> How does X depend on Y?") && !body.contains("synthesis page"));
     assert_eq!(backfill(&repo, &["How does X depend on Y?"]).0, 2);
     assert_eq!(backfill(&repo, &[PAGE]).0, 2); // not an existing page: read as a question, no paper named
-    assert_eq!(cli0(&repo, &["backfill", "How?"]).1, "error: give a synthesis page, or a question together with --paper KEY\n");
+    assert_eq!(
+        cli0(&repo, &["backfill", "How?"]).1,
+        "error: give a synthesis page, or a question together with --paper KEY\n"
+    );
 }
 
 #[test]
@@ -2592,7 +2905,10 @@ fn backfill_adds_named_papers_to_a_page_and_skips_papers_with_records() {
     write(&repo, &format!("{GEN_PAPER}/records.yaml"), RECORDS);
     write(&repo, PAGE, &synthesis_page_text(&["Claim [@Testauthor_2099#finding-1, unverified]."]));
     let (rc, out) = backfill(&repo, &[PAGE, "--paper", SECOND]);
-    assert!(rc == 0 && out["created"] == [records_task_name(SECOND)] && out["skipped"] == [records_task_name(PAPER)], "{out:?}");
+    assert!(
+        rc == 0 && out["created"] == [records_task_name(SECOND)] && out["skipped"] == [records_task_name(PAPER)],
+        "{out:?}"
+    );
     let absolute = repo.join(PAGE).to_string_lossy().into_owned();
     assert_eq!(backfill(&repo, &[&absolute, "--paper", SECOND]).1["exists"], [records_task_name(SECOND)]);
 }
@@ -2639,7 +2955,8 @@ fn a_records_task_runs_through_the_launcher_and_the_database_follows() {
         write(cwd, &format!("{GEN_PAPER}/records.yaml"), RECORDS);
         (0, "ok".into())
     });
-    fake.check = Some(Box::new(|wt| Ok(base_errors(wt).into_iter().filter(|e| !e.kind.contains("synthesis")).collect())));
+    fake.check =
+        Some(Box::new(|wt| Ok(base_errors(wt).into_iter().filter(|e| !e.kind.contains("synthesis")).collect())));
     assert_eq!(run_at(&repo, &mut fake), 0);
     let report = report_of(&repo);
     let rows: Vec<&str> = report.lines().filter(|l| l.starts_with(&format!("| {name}"))).collect();
@@ -2671,7 +2988,8 @@ fn one_records_task(repo: &Path, agent_writes: impl Fn(&Path) + 'static) -> Stri
     });
     assert_eq!(run_at(repo, &mut fake), 0);
     let report = report_of(repo);
-    let rows: Vec<String> = report.lines().filter(|l| l.starts_with(&format!("| {name}"))).map(str::to_string).collect();
+    let rows: Vec<String> =
+        report.lines().filter(|l| l.starts_with(&format!("| {name}"))).map(str::to_string).collect();
     assert_eq!(rows.len(), 1);
     rows[0].clone()
 }
@@ -2681,12 +2999,19 @@ fn one_records_task(repo: &Path, agent_writes: impl Fn(&Path) + 'static) -> Stri
 fn a_records_task_that_marks_a_record_verified_fails() {
     let repo = repo();
     let row = one_records_task(&repo, |cwd| write(cwd, &format!("{GEN_PAPER}/records.yaml"), &verified()));
-    assert!(row.contains("| failed |") && row.contains("verified") && row.contains("Testauthor_2099#finding-1"), "{row}");
+    assert!(
+        row.contains("| failed |") && row.contains("verified") && row.contains("Testauthor_2099#finding-1"),
+        "{row}"
+    );
 }
 
 fn a_with_records(repo: &Path) {
     write(repo, &format!("{GEN_PAPER}/records.yaml"), &verified());
-    write(repo, "tasks/a.md", &queued(0).replace("allowed: [notes/*.md,", &format!("allowed: [{GEN_PAPER}/records.yaml, notes/*.md,")));
+    write(
+        repo,
+        "tasks/a.md",
+        &queued(0).replace("allowed: [notes/*.md,", &format!("allowed: [{GEN_PAPER}/records.yaml, notes/*.md,")),
+    );
     remove(&repo.join("tasks/b.md"));
 }
 
@@ -2735,7 +3060,8 @@ fn the_database_is_never_what_the_agent_wrote() {
         std::fs::write(cwd.join("records.sqlite"), b"forged").unwrap();
     });
     let held = paths(&set_of(&repo, &records_task_name(PAPER)));
-    assert!(!held.contains(&"records.sql".to_string()) && !held.contains(&"records.sqlite".to_string()), "{held:?}"); // the base had none; nothing forged stays
+    assert!(!held.contains(&"records.sql".to_string()) && !held.contains(&"records.sqlite".to_string()), "{held:?}");
+    // the base had none; nothing forged stays
 }
 
 #[test]
@@ -2760,13 +3086,29 @@ fn run_logs_progress_per_task_and_a_summary() {
     assert_eq!(rc, 0);
     let lines: Vec<&str> = out.lines().collect();
     assert!(lines[0].starts_with(&format!("batch {DATE}: copying the Data root into the Staging copy ")), "{out}");
-    assert!(lines[1].starts_with(&format!("batch {DATE}: 2 queued task(s), OCR cap 0; Staging copy ")) && lines[1].contains("; logs "), "{out}");
+    assert!(
+        lines[1].starts_with(&format!("batch {DATE}: 2 queued task(s), OCR cap 0; Staging copy "))
+            && lines[1].contains("; logs "),
+        "{out}"
+    );
     assert!(lines[2].contains("[1/2]") && lines[2].contains("start a") && lines[2].contains("a.log"));
-    assert!(lines[3].starts_with("[1/2] done    a (") && lines[3].ends_with(") 1 file") && lines[4].contains("[2/2]") && lines[4].contains("start b"));
+    assert!(
+        lines[3].starts_with("[1/2] done    a (")
+            && lines[3].ends_with(") 1 file")
+            && lines[4].contains("[2/2]")
+            && lines[4].contains("start b")
+    );
     let summary = lines[lines.len() - 3];
     assert!(summary.contains("batch finished in") && summary.contains("2 done"));
-    assert!(lines[lines.len() - 2].starts_with(&format!("batch {DATE}: Change sets in ")) && lines[lines.len() - 2].ends_with("report.md"), "{out}");
-    assert!(lines[lines.len() - 1].contains(&format!("merlit tasks accept {DATE}")) && lines[lines.len() - 1].contains(&format!("merlit tasks reject {DATE}")));
+    assert!(
+        lines[lines.len() - 2].starts_with(&format!("batch {DATE}: Change sets in "))
+            && lines[lines.len() - 2].ends_with("report.md"),
+        "{out}"
+    );
+    assert!(
+        lines[lines.len() - 1].contains(&format!("merlit tasks accept {DATE}"))
+            && lines[lines.len() - 1].contains(&format!("merlit tasks reject {DATE}"))
+    );
 }
 
 // ---- the base's files as tasks.py read them, and the check it runs ----------------------------
@@ -2794,7 +3136,9 @@ fn a_check_that_cannot_run_is_a_tooling_error_and_files_nothing() {
     let repo = repo();
     break_the_card(&repo);
     let mut fake = Fake::idle();
-    fake.check = Some(Box::new(|_| Err(Fault::runtime(format!("cannot run `merlit check`: x ({})", merlit_core::tasks::INSTALL_HINT)))));
+    fake.check = Some(Box::new(|_| {
+        Err(Fault::runtime(format!("cannot run `merlit check`: x ({})", merlit_core::tasks::INSTALL_HINT)))
+    }));
     let (code, out, err) = cli(&repo, &["generate"], &mut fake);
     assert_eq!(code, 0);
     assert!(err.contains("warning: no task or issue from the check") && err.contains("install.ps1"), "{err}");
@@ -2825,9 +3169,12 @@ fn figures_tag_makes_one_task_per_unscreened_paper_and_never_overwrites() {
     assert!(body.contains("Tag figures") && body.contains("--screened") && body.contains("key `Testauthor_2099`"));
     assert!(task_file_errors(&repo).is_empty());
     let rules = allowed_tools(&task_of(&repo, &name));
-    assert!(rules.contains(&format!("Bash(merlit figures tag {PAPER} *)")) && rules.contains(&format!("Edit({GEN_PAPER}/figures.yaml)")));
+    assert!(
+        rules.contains(&format!("Bash(merlit figures tag {PAPER} *)"))
+            && rules.contains(&format!("Edit({GEN_PAPER}/figures.yaml)"))
+    );
     // a rerun, and a named paper, make nothing new; an unknown name is reported
-    assert_eq!(outcomes(&cli0(&repo, &["figures-tag"]).1)["exists"], [name.clone()]);
+    assert_eq!(outcomes(&cli0(&repo, &["figures-tag"]).1)["exists"], std::slice::from_ref(&name));
     let out = cli0(&repo, &["figures-tag", "--paper", "Testauthor_2099", "--paper", "Nobody_1"]).1;
     assert!(out.contains("skipped Nobody_1") && outcomes(&out)["exists"] == [name.clone()], "{out}");
 }
@@ -2839,7 +3186,9 @@ const FIGURES_BLOCK: &str = "    digitised:\n      - export: \"fig-3.json\"\n   
 fn figures_yaml(entries: &[(&str, &str, bool)]) -> String {
     let mut out = String::from("schema_version: 1\nfigures:\n");
     for (id, name, digitised) in entries {
-        out.push_str(&format!("  - id: \"{id}\"\n    page: 2\n    name: \"{name}\"\n    kind: line\n    hint: gvalue\n"));
+        out.push_str(&format!(
+            "  - id: \"{id}\"\n    page: 2\n    name: \"{name}\"\n    kind: line\n    hint: gvalue\n"
+        ));
         if *digitised {
             out.push_str(FIGURES_BLOCK);
         }
@@ -2868,14 +3217,26 @@ fn figures_digitise_makes_one_task_per_paper_with_undigitised_figures_and_never_
         ("paper", text(PAPER)),
         (
             "allowed",
-            list(&[&format!("{GEN_PAPER}/figures.yaml"), &format!("{GEN_PAPER}/records.yaml"), &format!("{GEN_PAPER}/digitised/*"), "records.sql", "records.sqlite"]),
+            list(&[
+                &format!("{GEN_PAPER}/figures.yaml"),
+                &format!("{GEN_PAPER}/records.yaml"),
+                &format!("{GEN_PAPER}/digitised/*"),
+                "records.sql",
+                "records.sqlite",
+            ]),
         ),
         ("done", list(&["merlit check"])),
         ("ocr_pages", text("0")),
     ]);
     assert_eq!(fm, want);
     // the body names the figures still to digitise, not the digitised one, and the steps
-    assert!(body.contains("`img-1.jpeg`: Fig. 2") && body.contains("`img-2.jpeg` panel b") && !body.contains("img-0.jpeg") && !body.contains("panel a"), "{body}");
+    assert!(
+        body.contains("`img-1.jpeg`: Fig. 2")
+            && body.contains("`img-2.jpeg` panel b")
+            && !body.contains("img-0.jpeg")
+            && !body.contains("panel a"),
+        "{body}"
+    );
     for step in [
         "merlit figures prepare",
         "open_project",
@@ -2911,9 +3272,18 @@ fn figures_digitise_makes_one_task_per_paper_with_undigitised_figures_and_never_
     assert!(!rules.iter().any(|r| r.contains("figures tag")));
     assert!(!merlit_core::tasks::digitises(&first_task(&repo)));
     // a rerun, and a named paper, make nothing new; an unknown name is reported; a paper with no figures.yaml has no task
-    assert_eq!(outcomes(&cli0(&repo, &["figures-digitise"]).1)["exists"], [name.clone()]);
-    let out = cli0(&repo, &["figures-digitise", "--paper", "Testauthor_2099", "--paper", "Second_2099", "--paper", "Nobody_1"]).1;
-    assert!(out.contains("skipped Nobody_1") && outcomes(&out)["exists"] == [name.clone()] && outcomes(&out)["created"].is_empty(), "{out}");
+    assert_eq!(outcomes(&cli0(&repo, &["figures-digitise"]).1)["exists"], std::slice::from_ref(&name));
+    let out = cli0(
+        &repo,
+        &["figures-digitise", "--paper", "Testauthor_2099", "--paper", "Second_2099", "--paper", "Nobody_1"],
+    )
+    .1;
+    assert!(
+        out.contains("skipped Nobody_1")
+            && outcomes(&out)["exists"] == [name.clone()]
+            && outcomes(&out)["created"].is_empty(),
+        "{out}"
+    );
     // the task file is never rewritten
     let before = read(&repo.join("tasks").join(format!("{name}.md")));
     write(&repo, &format!("papers/{PAPER}/figures.yaml"), &figures_yaml(&[("img-5.jpeg", "Fig. 9", false)]));
@@ -2961,7 +3331,12 @@ fn a_digitising_task_gets_an_explicit_mcp_config_naming_digiplot_mcp() {
     // a task that does not digitise has no MCP config and writes no file
     let plain = first_task(&repo());
     let other = bin.0.join("other.mcp.json");
-    assert!(!tasks::agent_command(&plain, "claude", 2.0, DATE, Some(&exe), &other).unwrap().contains(&"--mcp-config".to_string()) && !other.exists());
+    assert!(
+        !tasks::agent_command(&plain, "claude", 2.0, DATE, Some(&exe), &other)
+            .unwrap()
+            .contains(&"--mcp-config".to_string())
+            && !other.exists()
+    );
 }
 
 // scenario: task-batches/Digitising task gets the digiplot tools

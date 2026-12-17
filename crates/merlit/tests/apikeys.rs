@@ -71,7 +71,10 @@ fn cli_status_json_and_clear() {
     let out = bin(&dir, &["apikeys", "status", "--json"], "");
     assert!(out.status.success());
     let st: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(st["openalex"], json!({"label": "OpenAlex API key", "env": "OPENALEX_API_KEY", "set": true, "source": "keyring"}));
+    assert_eq!(
+        st["openalex"],
+        json!({"label": "OpenAlex API key", "env": "OPENALEX_API_KEY", "set": true, "source": "keyring"})
+    );
     let out = bin(&dir, &["apikeys", "status"], "");
     assert_eq!(
         text(&out.stdout),

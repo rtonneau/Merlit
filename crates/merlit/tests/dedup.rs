@@ -77,13 +77,22 @@ fn match_text_and_match_identity_answer_hits_with_their_description() {
     assert_eq!(got["hits"][0]["reason"], "same title on page 1");
     assert_eq!(got["hits"][0]["description"], format!("likely Gao_2020 ({FOLDER}): same title on page 1"));
 
-    let got = answer(&bin(&["dedup", "match-text"], Some(&json!({"pages": ["see doi:10.1016/J.RADPHYSCHEM.2023.111194."], "records": records}))));
+    let got = answer(&bin(
+        &["dedup", "match-text"],
+        Some(&json!({"pages": ["see doi:10.1016/J.RADPHYSCHEM.2023.111194."], "records": records})),
+    ));
     assert_eq!(got["first_doi"], "10.1016/j.radphyschem.2023.111194");
     assert_eq!(got["hits"][0]["reason"], "same DOI");
 
-    let got = answer(&bin(&["dedup", "match-identity"], Some(&json!({"doi": null, "titles": [format!("{}.", TITLE.to_uppercase())], "records": records}))));
+    let got = answer(&bin(
+        &["dedup", "match-identity"],
+        Some(&json!({"doi": null, "titles": [format!("{}.", TITLE.to_uppercase())], "records": records})),
+    ));
     assert_eq!(got["hits"][0]["key"], "Gao_2020");
-    let got = answer(&bin(&["dedup", "match-identity"], Some(&json!({"titles": ["Kinetic Model of Perfluoroalkyl Substances"], "records": records}))));
+    let got = answer(&bin(
+        &["dedup", "match-identity"],
+        Some(&json!({"titles": ["Kinetic Model of Perfluoroalkyl Substances"], "records": records})),
+    ));
     assert_eq!(got["hits"], json!([]));
     let _ = std::fs::remove_dir_all(root);
 }
@@ -100,7 +109,10 @@ fn identical_to_a_stored_pdf() {
     std::fs::write(&pdf, b"%PDF-1.7 same").unwrap();
     let other = root.join("papers").join("other.pdf");
     std::fs::write(&other, b"%PDF-1.7 diff").unwrap(); // same size, other content
-    let o = bin(&["--root", root.to_str().unwrap(), "dedup", "stored-copies", pdf.to_str().unwrap(), other.to_str().unwrap()], None);
+    let o = bin(
+        &["--root", root.to_str().unwrap(), "dedup", "stored-copies", pdf.to_str().unwrap(), other.to_str().unwrap()],
+        None,
+    );
     assert_eq!(answer(&o), json!({ pdf.to_string_lossy(): FOLDER }));
     let _ = std::fs::remove_dir_all(root);
 }

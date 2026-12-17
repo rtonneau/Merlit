@@ -16,8 +16,8 @@ use std::io::Write;
 use std::path::Path;
 
 use merlit_core::frontmatter::{self, Frontmatter};
-use merlit_core::tasks::{first_five, one_line, valid_date, SETTLED, TASKS_DIR};
 use merlit_core::pytext::repr_str;
+use merlit_core::tasks::{first_five, one_line, valid_date, SETTLED, TASKS_DIR};
 
 use super::changes::{self, ChangeSet};
 use super::{read_text, set_status, Fault, Hooks, Refusal};
@@ -58,7 +58,10 @@ fn select(root: &Path, date: &str, names: &[String]) -> Result<Vec<ChangeSet>> {
     }
     let sets = changes::batch_sets(root, date).map_err(user)?;
     if sets.is_empty() {
-        return Err(user(format!("batch {date} has no Change set left in {} (none was made, or all were accepted or rejected)", changes::batch_dir(root, date).display())));
+        return Err(user(format!(
+            "batch {date} has no Change set left in {} (none was made, or all were accepted or rejected)",
+            changes::batch_dir(root, date).display()
+        )));
     }
     for n in names {
         if !sets.iter().any(|s| s.task == *n) {
@@ -83,7 +86,10 @@ pub fn accept(root: &Path, date: &str, names: &[String], hooks: &mut dyn Hooks, 
         let current = current_status(root, &s.task);
         if current.as_deref() != Some("queued") {
             let shown = current.filter(|c| !c.is_empty()).unwrap_or_else(|| "missing".into());
-            return Err(user(format!("task {} is {shown} in the Data root: only a queued task can be accepted (reject drops its Change set)", s.task)));
+            return Err(user(format!(
+                "task {} is {shown} in the Data root: only a queued task can be accepted (reject drops its Change set)",
+                s.task
+            )));
         }
     }
     let refs: Vec<&ChangeSet> = targets.iter().collect();
@@ -96,14 +102,19 @@ pub fn accept(root: &Path, date: &str, names: &[String], hooks: &mut dyn Hooks, 
     }
     let (mut copied, mut accepted, mut kept_failed, mut regenerate) = (0, Vec::new(), Vec::new(), false);
     for s in &targets {
-        copied += changes::apply(root, s).map_err(|why| user(format!("{why}; accept again to finish: the Change sets are kept")))?;
+        copied += changes::apply(root, s)
+            .map_err(|why| user(format!("{why}; accept again to finish: the Change sets are kept")))?;
         regenerate |= s.files.iter().any(|f| f.generated);
         // a failed task keeps `failed`: it is the user's to retry or reject, not accepted work
         let status = if s.status == "done" { "accepted" } else { "failed" };
         set_status(&root.join(TASKS_DIR).join(format!("{}.md", s.task)), status)?;
         // one task at a time, so an error part-way leaves the tasks before it settled and the rest to accept again
         changes::drop_change_set(root, date, &s.task).map_err(user)?;
-        if status == "accepted" { accepted.push(s.task.clone()) } else { kept_failed.push(s.task.clone()) }
+        if status == "accepted" {
+            accepted.push(s.task.clone())
+        } else {
+            kept_failed.push(s.task.clone())
+        }
     }
     let mut warning = None;
     if regenerate {
@@ -121,7 +132,11 @@ pub fn accept(root: &Path, date: &str, names: &[String], hooks: &mut dyn Hooks, 
         }
     }
     let list = if accepted.is_empty() { "none".to_string() } else { accepted.join(", ") };
-    let failed = if kept_failed.is_empty() { String::new() } else { format!("; failed, kept as failed (their issues copied): {}", kept_failed.join(", ")) };
+    let failed = if kept_failed.is_empty() {
+        String::new()
+    } else {
+        format!("; failed, kept as failed (their issues copied): {}", kept_failed.join(", "))
+    };
     let _ = writeln!(out, "accepted: {list} (batch {date}); {copied} file(s) copied into the Data root{failed}");
     if let Some(line) = warning {
         let _ = writeln!(out, "{line}");

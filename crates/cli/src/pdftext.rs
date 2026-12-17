@@ -161,7 +161,10 @@ fn assemble(glyphs: &[Placed]) -> String {
                 if !out.ends_with('\n') {
                     out.push('\n');
                 }
-            } else if gap > 0.2 * size && !out.ends_with(char::is_whitespace) && !g.text.starts_with(char::is_whitespace) {
+            } else if gap > 0.2 * size
+                && !out.ends_with(char::is_whitespace)
+                && !g.text.starts_with(char::is_whitespace)
+            {
                 out.push(' ');
             }
         }
@@ -181,7 +184,8 @@ fn stream_re() -> &'static Regex {
 fn pages_count_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"(?s-u)/Type\s*/Pages\b[^>]*?/Count\s+(\d+)|/Count\s+(\d+)[^>]*?/Type\s*/Pages\b").expect("count pattern")
+        Regex::new(r"(?s-u)/Type\s*/Pages\b[^>]*?/Count\s+(\d+)|/Count\s+(\d+)[^>]*?/Type\s*/Pages\b")
+            .expect("count pattern")
     })
 }
 
@@ -272,7 +276,10 @@ pub fn minimal_pdf(pages: &[&str]) -> Vec<u8> {
     // objects: 1 catalog, 2 pages, 3 font, then (page, content) per page
     let mut objects: Vec<String> = vec![
         "<< /Type /Catalog /Pages 2 0 R >>".into(),
-        format!("<< /Type /Pages /Count {n} /Kids [{}] >>", (0..n).map(|i| format!("{} 0 R", 4 + 2 * i)).collect::<Vec<_>>().join(" ")),
+        format!(
+            "<< /Type /Pages /Count {n} /Kids [{}] >>",
+            (0..n).map(|i| format!("{} 0 R", 4 + 2 * i)).collect::<Vec<_>>().join(" ")
+        ),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".into(),
     ];
     for (i, text) in pages.iter().enumerate() {
@@ -295,7 +302,9 @@ pub fn minimal_pdf(pages: &[&str]) -> Vec<u8> {
     for o in offsets {
         out.extend(format!("{o:010} 00000 n \n").as_bytes());
     }
-    out.extend(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).as_bytes());
+    out.extend(
+        format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).as_bytes(),
+    );
     out
 }
 
@@ -347,7 +356,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("merlit-pdftext-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("t.pdf");
-        std::fs::write(&p, minimal_pdf(&["Water radiolysis (pulsed) doi:10.1000/abc", "Page two", "three", "four"])).unwrap();
+        std::fs::write(&p, minimal_pdf(&["Water radiolysis (pulsed) doi:10.1000/abc", "Page two", "three", "four"]))
+            .unwrap();
         assert_eq!(page_count(&p), Ok(4));
         assert_eq!(scan_page_count(&p), (Some(4), String::new()));
         let pages = text(&p, PROBE_PAGES).unwrap();

@@ -10,10 +10,10 @@
 use std::io::Write;
 use std::path::Path;
 
+use merlit_core::authors;
 use merlit_core::figures::{self, FigureList};
 use merlit_core::records::{self, Doc};
 use merlit_core::records_db::{self, Cell, Rows};
-use merlit_core::authors;
 use rusqlite::types::{Value as SqlValue, ValueRef};
 use rusqlite::{params_from_iter, Connection, MAIN_DB};
 
@@ -42,7 +42,10 @@ pub fn records_docs(root: &Path) -> (Vec<(String, Doc)>, Vec<String>) {
             errs.push(format!("{}: the card has no key", path.display()));
         }
         if errs.is_empty() {
-            errs = records::validate(&doc, key.as_deref(), None, None).iter().map(|e| format!("{}: {e}", path.display())).collect();
+            errs = records::validate(&doc, key.as_deref(), None, None)
+                .iter()
+                .map(|e| format!("{}: {e}", path.display()))
+                .collect();
         }
         errors.extend(errs);
         docs.push((key.unwrap_or_default(), doc));
@@ -134,7 +137,13 @@ pub fn dump(conn: &Connection) -> rusqlite::Result<String> {
                     ValueRef::Integer(n) => Cell::Int(n),
                     ValueRef::Real(f) => Cell::Real(f),
                     ValueRef::Text(t) => Cell::Text(String::from_utf8_lossy(t).into_owned()),
-                    ValueRef::Blob(_) => return Err(rusqlite::Error::InvalidColumnType(i, (*column).into(), rusqlite::types::Type::Blob)),
+                    ValueRef::Blob(_) => {
+                        return Err(rusqlite::Error::InvalidColumnType(
+                            i,
+                            (*column).into(),
+                            rusqlite::types::Type::Blob,
+                        ))
+                    }
                 });
             }
             out.push_str(&records_db::insert_line(table, columns, &cells));

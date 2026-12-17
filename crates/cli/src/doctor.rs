@@ -7,7 +7,10 @@
 use std::path::{Path, PathBuf};
 
 use crate::apikeys::{Keys, KEYS};
-use crate::word::{self, setup::{Action, Status}};
+use crate::word::{
+    self,
+    setup::{Action, Status},
+};
 use crate::{data, dataroot};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,12 +60,9 @@ pub fn checks(f: &Facts) -> Vec<Check> {
     v.push(line(Level::Ok, "merlit", format!("{} at {exe}", f.version), None));
     v.push(match (&f.data_root, f.marked) {
         (Ok(p), true) => line(Level::Ok, "Data root", format!("{} (has {})", p.display(), data::MARKER), None),
-        (Ok(p), false) => line(
-            Level::Fail,
-            "Data root",
-            format!("{} has no {}", p.display(), data::MARKER),
-            Some("merlit setup"),
-        ),
+        (Ok(p), false) => {
+            line(Level::Fail, "Data root", format!("{} has no {}", p.display(), data::MARKER), Some("merlit setup"))
+        }
         (Err(e), _) => line(Level::Fail, "Data root", e.clone(), Some("merlit setup")),
     });
     v.push(match &f.state {
@@ -95,7 +95,13 @@ pub fn checks(f: &Facts) -> Vec<Check> {
     let other = |name: &str| KEYS.iter().find(|k| k.name == name).expect("a known key");
     let (oa, cr) = (other("openalex"), other("crossref"));
     v.push(key(f.openalex, "OpenAlex key", oa.label, oa.env, "merlit apikeys set openalex, or set OPENALEX_API_KEY"));
-    v.push(key(f.crossref, "Crossref token", cr.label, cr.env, "merlit apikeys set crossref, or set CROSSREF_PLUS_TOKEN"));
+    v.push(key(
+        f.crossref,
+        "Crossref token",
+        cr.label,
+        cr.env,
+        "merlit apikeys set crossref, or set CROSSREF_PLUS_TOKEN",
+    ));
     v.extend(f.word.iter().flat_map(word_checks));
     v
 }
@@ -105,23 +111,45 @@ fn word_checks(word: &Result<Status, String>) -> Vec<Check> {
     const ENABLE: &str = "merlit word enable";
     let s = match word {
         Ok(s) => s,
-        Err(why) => return vec![line(Level::Warn, "Word pane", format!("cannot be checked: {why}"), Some("merlit word status"))],
+        Err(why) => {
+            return vec![line(
+                Level::Warn,
+                "Word pane",
+                format!("cannot be checked: {why}"),
+                Some("merlit word status"),
+            )]
+        }
     };
-    let check = |ok: bool, name, detail: String| line(if ok { Level::Ok } else { Level::Warn }, name, detail, (!ok).then_some(ENABLE));
+    let check = |ok: bool, name, detail: String| {
+        line(if ok { Level::Ok } else { Level::Warn }, name, detail, (!ok).then_some(ENABLE))
+    };
     let mut v = Vec::new();
     if s.turned_on() {
         let end = s.expires.map(|end| end.format("%Y-%m-%d").to_string()).unwrap_or_default();
-        v.push(check(s.certificate, "Word certificate", match (s.certificate, s.ends_soon) {
-            (true, _) => format!("trusted until {end}"),
-            (_, true) => format!("close to its end or past it ({end}); enabling again renews it"),
-            _ => "missing, without its key, or not trusted by Windows".into(),
-        }));
-        v.push(check(s.registered, "Word add-in", if s.registered { "registered" } else { "not registered for Word" }.into()));
-        v.push(check(s.running && s.sign_in, "Word service", match (s.running, s.sign_in) {
-            (true, true) => "runs, and starts at sign-in",
-            (true, false) => "runs, but this program does not start it at sign-in",
-            (false, _) => "does not answer",
-        }.into()));
+        v.push(check(
+            s.certificate,
+            "Word certificate",
+            match (s.certificate, s.ends_soon) {
+                (true, _) => format!("trusted until {end}"),
+                (_, true) => format!("close to its end or past it ({end}); enabling again renews it"),
+                _ => "missing, without its key, or not trusted by Windows".into(),
+            },
+        ));
+        v.push(check(
+            s.registered,
+            "Word add-in",
+            if s.registered { "registered" } else { "not registered for Word" }.into(),
+        ));
+        v.push(check(
+            s.running && s.sign_in,
+            "Word service",
+            match (s.running, s.sign_in) {
+                (true, true) => "runs, and starts at sign-in",
+                (true, false) => "runs, but this program does not start it at sign-in",
+                (false, _) => "does not answer",
+            }
+            .into(),
+        ));
     }
     let fix = if s.turned_on() { ENABLE } else { "merlit word disable" };
     v.extend(s.notes.iter().map(|note| line(Level::Warn, "Word pane", note.clone(), Some(fix))));
@@ -223,7 +251,16 @@ mod tests {
     }
 
     fn pane(certificate: bool, ends_soon: bool, registered: bool, running: bool) -> Status {
-        Status { certificate, expires: Some(chrono::DateTime::UNIX_EPOCH), ends_soon, registered, sign_in: true, running, present: true, notes: vec![] }
+        Status {
+            certificate,
+            expires: Some(chrono::DateTime::UNIX_EPOCH),
+            ends_soon,
+            registered,
+            sign_in: true,
+            running,
+            present: true,
+            notes: vec![],
+        }
     }
 
     /// The lines about the Word pane, which come after the others.
@@ -241,7 +278,11 @@ mod tests {
         let on = word_lines(Some(Ok(pane(true, false, true, true))));
         assert_eq!(on.iter().map(|c| c.name).collect::<Vec<_>>(), names);
         assert!(on.iter().all(|c| c.level == Level::Ok && c.fix.is_none()));
-        for (broken, pane) in [pane(false, false, true, true), pane(true, false, false, true), pane(true, false, true, false)].into_iter().enumerate() {
+        for (broken, pane) in
+            [pane(false, false, true, true), pane(true, false, false, true), pane(true, false, true, false)]
+                .into_iter()
+                .enumerate()
+        {
             let found = word_lines(Some(Ok(pane)));
             for (i, c) in found.iter().enumerate() {
                 let expected = if i == broken { (Level::Warn, Some("merlit word enable")) } else { (Level::Ok, None) };

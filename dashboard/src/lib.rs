@@ -164,10 +164,7 @@ struct SearchParams {
 const SEARCH_LIMIT: usize = 50;
 const SEARCH_LIMIT_MAX: usize = 500;
 
-async fn search(
-    State(st): State<AppState>,
-    axum::extract::Query(p): axum::extract::Query<SearchParams>,
-) -> Response {
+async fn search(State(st): State<AppState>, axum::extract::Query(p): axum::extract::Query<SearchParams>) -> Response {
     let q = p.q.unwrap_or_default();
     let limit = p.limit.unwrap_or(SEARCH_LIMIT).min(SEARCH_LIMIT_MAX);
     let search = move || {
@@ -281,11 +278,7 @@ fn ruling_locked(st: &AppState, id: &str, text: &str, today: &str) -> Response {
     }
 }
 
-async fn save_ruling(
-    State(st): State<AppState>,
-    UrlPath(id): UrlPath<String>,
-    Json(ruling): Json<Ruling>,
-) -> Response {
+async fn save_ruling(State(st): State<AppState>, UrlPath(id): UrlPath<String>, Json(ruling): Json<Ruling>) -> Response {
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     locked(st, move |st| ruling_locked(st, &id, &ruling.text, &today)).await
 }
@@ -360,9 +353,8 @@ async fn make_issue_tasks(State(st): State<AppState>) -> Response {
 /// The tasks, their statuses, and the saved Selection.
 async fn list_tasks(State(st): State<AppState>) -> Json<Value> {
     let root = st.root.clone();
-    let (list, selection) = tokio::task::spawn_blocking(move || (tasks::list(&root), tasks::selection(&root)))
-        .await
-        .unwrap_or_default();
+    let (list, selection) =
+        tokio::task::spawn_blocking(move || (tasks::list(&root), tasks::selection(&root))).await.unwrap_or_default();
     dto::sorted(&dto::TaskListing { errors: list.errors, lock: list.lock, selection, tasks: list.tasks })
 }
 
@@ -460,7 +452,10 @@ fn review_error(e: tasks::ReviewError) -> Response {
 }
 
 /// One file of a Change set, its before and after as text (the view draws the diff).
-async fn batch_review_file(State(st): State<AppState>, axum::extract::Query(p): axum::extract::Query<ReviewFileParams>) -> Response {
+async fn batch_review_file(
+    State(st): State<AppState>,
+    axum::extract::Query(p): axum::extract::Query<ReviewFileParams>,
+) -> Response {
     let root = st.root.clone();
     match tokio::task::spawn_blocking(move || tasks::review_diff(&root, &p.date, &p.task, &p.path)).await {
         Ok(Ok(diff)) => dto::sorted(&diff).into_response(),
@@ -519,7 +514,8 @@ async fn ingest_scan(
 ) -> Response {
     // Only the user's own scans send old uploads to the Recycle Bin: an agent removes no PDF.
     let expire = p.expire.unwrap_or(true) && !link::is_agent(&headers);
-    let budget = settings::load(&st.root, &st.machine).map(|s| s.ingest_budget()).unwrap_or(settings::DEFAULT_INGEST_BUDGET);
+    let budget =
+        settings::load(&st.root, &st.machine).map(|s| s.ingest_budget()).unwrap_or(settings::DEFAULT_INGEST_BUDGET);
     let res = tokio::task::spawn_blocking(move || {
         let expired = if !expire {
             ingest::Expired { removed: Vec::new(), warnings: Vec::new() }
@@ -530,7 +526,9 @@ async fn ingest_scan(
             ingest::expire_uploads(&st.root, now, &busy, st.remover).unwrap_or_else(|e| ingest::Expired {
                 removed: Vec::new(),
                 warnings: vec![match e {
-                    ingest::IngestError::Invalid(m) | ingest::IngestError::Conflict(m) | ingest::IngestError::Io(m) => m,
+                    ingest::IngestError::Invalid(m) | ingest::IngestError::Conflict(m) | ingest::IngestError::Io(m) => {
+                        m
+                    }
                 }],
             })
         };
@@ -575,8 +573,9 @@ async fn ingest_upload(State(st): State<AppState>, mut form: Multipart) -> Respo
         let _guard = st.write_lock.lock().unwrap_or_else(|e| e.into_inner());
         match ingest::save_upload(&st.root, &file_name, &bytes, target.as_deref()) {
             Ok(rel) => {
-                if let Err(ingest::IngestError::Invalid(m) | ingest::IngestError::Conflict(m) | ingest::IngestError::Io(m)) =
-                    ingest::record_upload(&st.root, &rel, chrono::Local::now().naive_local())
+                if let Err(
+                    ingest::IngestError::Invalid(m) | ingest::IngestError::Conflict(m) | ingest::IngestError::Io(m),
+                ) = ingest::record_upload(&st.root, &rel, chrono::Local::now().naive_local())
                 {
                     errors.push(dto::UploadError {
                         error: format!("saved, but not recorded for the 30-day clean-up: {m}"),
@@ -662,9 +661,7 @@ async fn ingest_status(State(st): State<AppState>) -> Json<Value> {
 /// The end of the newest batch log (`log` is null when no batch was started from here).
 async fn batch_log(State(st): State<AppState>) -> Json<Value> {
     let root = st.root.clone();
-    let log = tokio::task::spawn_blocking(move || tasks::latest_log(&root))
-        .await
-        .unwrap_or(None);
+    let log = tokio::task::spawn_blocking(move || tasks::latest_log(&root)).await.unwrap_or(None);
     dto::sorted(&dto::BatchLog { log })
 }
 
@@ -727,16 +724,17 @@ async fn list_authors(State(st): State<AppState>) -> Response {
 
 /// The 400 or 422 of a card or author write that has unusable fields: one problem per field.
 fn field_problems(problems: Vec<(String, String)>) -> Json<Value> {
-    dto::sorted(&dto::FieldProblems { error: "some fields are not valid".into(), problems: problems.into_iter().collect() })
+    dto::sorted(&dto::FieldProblems {
+        error: "some fields are not valid".into(),
+        problems: problems.into_iter().collect(),
+    })
 }
 
 /// The answer to a refused or failed authors write (or to the preview of one).
 fn author_error(e: authors::AuthorError) -> Response {
     match e {
         authors::AuthorError::NotFound => error(StatusCode::NOT_FOUND, "no such author"),
-        authors::AuthorError::Invalid(p) => {
-            (StatusCode::BAD_REQUEST, field_problems(p)).into_response()
-        }
+        authors::AuthorError::Invalid(p) => (StatusCode::BAD_REQUEST, field_problems(p)).into_response(),
         authors::AuthorError::Conflict(m) => error(StatusCode::CONFLICT, m),
         authors::AuthorError::Merge(preview) => {
             let msg = if preview.can_merge {
@@ -771,7 +769,9 @@ fn author_locked(
 /// Run one authors write under the write lock, then answer with its outcome.
 async fn author_write(
     st: AppState,
-    op: impl FnOnce(&Path, &cardmeta::Builder, bool) -> Result<authors::AuthorsWritten, authors::AuthorError> + Send + 'static,
+    op: impl FnOnce(&Path, &cardmeta::Builder, bool) -> Result<authors::AuthorsWritten, authors::AuthorError>
+        + Send
+        + 'static,
 ) -> Response {
     locked(st, move |st| author_locked(st, op)).await
 }
@@ -1119,7 +1119,9 @@ async fn get_paper_text(
 ) -> Response {
     let root = st.root.clone();
     let si = q.si;
-    match tokio::task::spawn_blocking(move || merlit_core::papers::full_text(&DiskSource::new(&root), &folder, si)).await {
+    match tokio::task::spawn_blocking(move || merlit_core::papers::full_text(&DiskSource::new(&root), &folder, si))
+        .await
+    {
         Ok(Some((file, text))) => dto::sorted(&merlit_core::api::FullText { file, si, text }).into_response(),
         Ok(None) => error(StatusCode::NOT_FOUND, "no such text"),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
@@ -1127,10 +1129,7 @@ async fn get_paper_text(
 }
 
 /// A file of a paper's `assets/` folder (the figures the text embeds).
-async fn get_paper_asset(
-    State(st): State<AppState>,
-    UrlPath((folder, file)): UrlPath<(String, String)>,
-) -> Response {
+async fn get_paper_asset(State(st): State<AppState>, UrlPath((folder, file)): UrlPath<(String, String)>) -> Response {
     let Some(path) = papers::asset_path(&st.root, &folder, &file) else {
         return error(StatusCode::NOT_FOUND, "no such asset");
     };
@@ -1165,7 +1164,8 @@ async fn list_viewers(State(st): State<AppState>) -> Response {
         Ok(s) => s,
         Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
-    let choice = |id: &str, label: &str, available: bool| dto::ViewerChoice { available, id: id.into(), label: label.into() };
+    let choice =
+        |id: &str, label: &str, available: bool| dto::ViewerChoice { available, id: id.into(), label: label.into() };
     let mut viewers = vec![
         choice(settings::PDFCRAFT, "PdfCraft", s.pdfcraft_exe().is_some_and(|e| e.is_file())),
         choice(settings::SYSTEM, "System default", true),
@@ -1173,7 +1173,8 @@ async fn list_viewers(State(st): State<AppState>) -> Response {
     for v in &s.viewers {
         viewers.push(choice(&v.name, &v.name, std::path::Path::new(&v.exe).is_file()));
     }
-    dto::sorted(&dto::ViewerList { last: s.last_viewer().unwrap_or(settings::PDFCRAFT).into(), viewers }).into_response()
+    dto::sorted(&dto::ViewerList { last: s.last_viewer().unwrap_or(settings::PDFCRAFT).into(), viewers })
+        .into_response()
 }
 
 /// Open a paper's PDF (`si`: its supplement) with the chosen viewer, detached from this server,
@@ -1184,13 +1185,7 @@ async fn open_with(
     body: Option<Json<OpenParam>>,
 ) -> Response {
     let p = body.map(|b| b.0).unwrap_or_default();
-    let viewer = p
-        .viewer
-        .as_deref()
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .unwrap_or(settings::PDFCRAFT)
-        .to_string();
+    let viewer = p.viewer.as_deref().map(str::trim).filter(|v| !v.is_empty()).unwrap_or(settings::PDFCRAFT).to_string();
     let s = match settings::load(&st.root, &st.machine) {
         Ok(s) => s,
         Err(e) => return error(StatusCode::SERVICE_UNAVAILABLE, e),
@@ -1260,11 +1255,7 @@ async fn reveal_folder(State(st): State<AppState>, UrlPath(folder): UrlPath<Stri
 }
 
 /// The former PdfCraft-only endpoint, kept as an alias of `open` with `viewer: "pdfcraft"`.
-async fn open_in_pdfcraft(
-    st: State<AppState>,
-    folder: UrlPath<String>,
-    body: Option<Json<SiParam>>,
-) -> Response {
+async fn open_in_pdfcraft(st: State<AppState>, folder: UrlPath<String>, body: Option<Json<SiParam>>) -> Response {
     let si = body.map(|b| b.0.si).unwrap_or(false);
     open_with(st, folder, Some(Json(OpenParam { si, viewer: Some(settings::PDFCRAFT.into()) }))).await
 }
@@ -1287,8 +1278,7 @@ async fn get_pdf(
     let len = file.metadata().await.map(|m| m.len()).ok();
     let body = Body::from_stream(tokio_util::io::ReaderStream::new(file));
     let mut res = Response::new(body);
-    res.headers_mut()
-        .insert(header::CONTENT_TYPE, "application/pdf".parse().unwrap());
+    res.headers_mut().insert(header::CONTENT_TYPE, "application/pdf".parse().unwrap());
     if let Some(len) = len {
         res.headers_mut().insert(header::CONTENT_LENGTH, len.into());
     }
@@ -1308,9 +1298,7 @@ async fn static_handler(uri: Uri) -> Response {
     let path = if path.is_empty() { "index.html" } else { path };
     match web_file(path) {
         Some(file) => file,
-        None if path.starts_with("api/") || path.contains('.') => {
-            StatusCode::NOT_FOUND.into_response()
-        }
+        None if path.starts_with("api/") || path.contains('.') => StatusCode::NOT_FOUND.into_response(),
         // SPA fallback.
         None => match Assets::get("index.html") {
             Some(f) => ([(header::CONTENT_TYPE, "text/html")], f.data).into_response(),
@@ -1358,9 +1346,7 @@ async fn save_settings(State(st): State<AppState>, Json(body): Json<settings::Se
         body.last_viewer = body.last_viewer.or(stored.last_viewer);
         body.crossref_mailto = body.crossref_mailto.or(stored.crossref_mailto);
     }
-    match settings::save(&st.root, &st.machine, &body)
-        .and_then(|_| settings::load(&st.root, &st.machine))
-    {
+    match settings::save(&st.root, &st.machine, &body).and_then(|_| settings::load(&st.root, &st.machine)) {
         Ok(s) => dto::sorted(&settings_view(&st, &s)).into_response(),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
@@ -1420,11 +1406,7 @@ fn app_with_launcher(root: PathBuf, launcher: tasks::Launcher) -> Router {
 
 /// As `app_with_launcher`, with a stub for the generator behind "Make task" too.
 #[cfg(test)]
-fn app_with_generator(
-    root: PathBuf,
-    launcher: tasks::Launcher,
-    generator: tasks::Launcher,
-) -> Router {
+fn app_with_generator(root: PathBuf, launcher: tasks::Launcher, generator: tasks::Launcher) -> Router {
     let index = Arc::new(search::SearchIndex::build(&root));
     let link = Arc::new(link::Link::new());
     let log = Arc::new(log::Log::new(None));
@@ -1463,20 +1445,14 @@ fn app_with_log(
 /// carries a different one.
 fn is_own_authority(host: &str, port: u16) -> bool {
     let host = host.to_ascii_lowercase();
-    ["127.0.0.1", "localhost", "[::1]"]
-        .iter()
-        .any(|h| host == format!("{h}:{port}"))
+    ["127.0.0.1", "localhost", "[::1]"].iter().any(|h| host == format!("{h}:{port}"))
 }
 
 /// Refuse a request whose `Host` or `Origin` is not this server. The server listens on
 /// loopback only, but a web page can still reach it from the user's browser: through a
 /// DNS-rebinding name (wrong `Host`), or with a cross-site request that carries a
 /// foreign `Origin`. A request with neither header (curl, tests) passes.
-async fn guard_origin(
-    State(port): State<u16>,
-    req: axum::extract::Request,
-    next: axum::middleware::Next,
-) -> Response {
+async fn guard_origin(State(port): State<u16>, req: axum::extract::Request, next: axum::middleware::Next) -> Response {
     fn header_text(headers: &axum::http::HeaderMap, name: header::HeaderName) -> Option<String> {
         headers.get(name).map(|v| v.to_str().unwrap_or("\u{0}").to_string())
     }
@@ -1488,9 +1464,7 @@ async fn guard_origin(
         }
     }
     if let Some(origin) = origin {
-        let own = origin
-            .strip_prefix("http://")
-            .is_some_and(|authority| is_own_authority(authority, port));
+        let own = origin.strip_prefix("http://").is_some_and(|authority| is_own_authority(authority, port));
         if !own {
             return error(StatusCode::FORBIDDEN, format!("Origin {origin:?} is not this dashboard"));
         }
@@ -1575,7 +1549,10 @@ fn router(
             "/api/references/import/preview",
             post(references::import_preview).layer(DefaultBodyLimit::max(references::IMPORT_FILE_MAX)),
         )
-        .route("/api/references/import", post(references::import).layer(DefaultBodyLimit::max(references::IMPORT_BODY_MAX)))
+        .route(
+            "/api/references/import",
+            post(references::import).layer(DefaultBodyLimit::max(references::IMPORT_BODY_MAX)),
+        )
         .route("/api/references/{key}", put(references::edit).delete(references::remove))
         .route("/api/viewers", get(list_viewers))
         .route("/api/search", get(search))
@@ -1596,10 +1573,7 @@ fn router(
         .route("/api/tasks/review/reject", post(reject_review))
         .route("/api/tasks/log", get(batch_log))
         .route("/api/ingest/scan", get(ingest_scan))
-        .route(
-            "/api/ingest/upload",
-            post(ingest_upload).layer(DefaultBodyLimit::max(ingest::MAX_UPLOAD_BYTES)),
-        )
+        .route("/api/ingest/upload", post(ingest_upload).layer(DefaultBodyLimit::max(ingest::MAX_UPLOAD_BYTES)))
         .route("/api/ingest/remove", post(ingest_remove))
         .route("/api/ingest/start", post(ingest_start))
         .route("/api/ingest/status", get(ingest_status))
@@ -1680,9 +1654,12 @@ impl Started {
 /// `text` as a launcher; when it is the default one and `exe` is given, that program in place of
 /// the `merlit` of PATH (a path may hold white space, which `Launcher::parse` splits on).
 fn launcher_of(text: &str, default: &str, exe: Option<&Path>, flag: &str) -> Result<tasks::Launcher, StartError> {
-    let parsed = tasks::Launcher::parse(text).ok_or_else(|| StartError { message: format!("{flag} is empty"), code: 2 })?;
+    let parsed =
+        tasks::Launcher::parse(text).ok_or_else(|| StartError { message: format!("{flag} is empty"), code: 2 })?;
     Ok(match exe {
-        Some(exe) if text == default => tasks::Launcher { program: exe.to_string_lossy().into_owned(), args: parsed.args },
+        Some(exe) if text == default => {
+            tasks::Launcher { program: exe.to_string_lossy().into_owned(), args: parsed.args }
+        }
         _ => parsed,
     })
 }
@@ -1713,7 +1690,17 @@ pub async fn start(data: Option<PathBuf>, args: &Args, exe: Option<&Path>) -> Re
     let generator = launcher_of(&args.generator, GENERATOR, exe, "--generator")?;
     let link = Arc::new(link::Link::new());
     let log = Arc::new(log::Log::new(Some(merlit_cli::dataroot::state_path(&root, "log/log.jsonl"))));
-    let router = router(root.clone(), settings::machine_name(), index, launcher, ingest_launcher, generator, args.port, link, log);
+    let router = router(
+        root.clone(),
+        settings::machine_name(),
+        index,
+        launcher,
+        ingest_launcher,
+        generator,
+        args.port,
+        link,
+        log,
+    );
     Ok(Started { addr, root, indexed, listener, router, _watch: watch })
 }
 
@@ -1732,19 +1719,16 @@ pub async fn run(data: Option<PathBuf>, args: &Args) {
 
 #[cfg(test)]
 mod tests {
-    use merlit_cli::ingest::{state_dir as dash_dir, state_file as dash_file};
     use super::*;
     use axum::{body::Body, http::Request};
     use http_body_util::BodyExt;
+    use merlit_cli::ingest::{state_dir as dash_dir, state_file as dash_file};
     use tower::ServiceExt;
 
     #[test]
     fn strip_verbatim_removes_the_prefix() {
         assert_eq!(strip_verbatim(Path::new(r"\\?\C:\DEV\x")), PathBuf::from(r"C:\DEV\x"));
-        assert_eq!(
-            strip_verbatim(Path::new(r"\\?\UNC\srv\share\x")),
-            PathBuf::from(r"\\srv\share\x")
-        );
+        assert_eq!(strip_verbatim(Path::new(r"\\?\UNC\srv\share\x")), PathBuf::from(r"\\srv\share\x"));
         assert_eq!(strip_verbatim(Path::new(r"C:\DEV\x")), PathBuf::from(r"C:\DEV\x"));
         assert_eq!(strip_verbatim(Path::new("/some/root")), PathBuf::from("/some/root"));
     }
@@ -1753,7 +1737,10 @@ mod tests {
     fn default_launchers_run_the_given_program_and_the_others_stay() {
         let exe = Path::new(r"C:\Program Files\Merlit\merlit.exe");
         let l = launcher_of(LAUNCHER, LAUNCHER, Some(exe), "--launcher").unwrap();
-        assert_eq!((l.program.as_str(), l.args.as_slice()), (exe.to_str().unwrap(), ["tasks".to_string(), "run".to_string()].as_slice()));
+        assert_eq!(
+            (l.program.as_str(), l.args.as_slice()),
+            (exe.to_str().unwrap(), ["tasks".to_string(), "run".to_string()].as_slice())
+        );
         assert_eq!(launcher_of(LAUNCHER, LAUNCHER, None, "--launcher").unwrap().program, "merlit");
         assert_eq!(launcher_of("my-runner x", LAUNCHER, Some(exe), "--launcher").unwrap().program, "my-runner");
         let e = launcher_of("  ", LAUNCHER, None, "--generator").unwrap_err();
@@ -1797,10 +1784,7 @@ mod tests {
             .flatten()
             .filter(|e| e.path().join("card.md").is_file())
             .count();
-        let res = app(root)
-            .oneshot(Request::get("/api/papers").body(Body::empty()).unwrap())
-            .await
-            .unwrap();
+        let res = app(root).oneshot(Request::get("/api/papers").body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         let bytes = res.into_body().collect().await.unwrap().to_bytes();
         let v: Value = serde_json::from_slice(&bytes).unwrap();
@@ -1829,7 +1813,8 @@ mod tests {
         let p = root.join("papers/2099_T_p");
         std::fs::create_dir_all(&p).unwrap();
         std::fs::write(p.join("card.md"), "---\nkey: T_2099\ntitle: T\ntags: [flash]\n---\n").unwrap();
-        std::fs::write(p.join("2099_T_p.lite.md"), "<!-- page 1 -->\n\nFirst.\n\n<!-- page 2 -->\n\nSecond.\n").unwrap();
+        std::fs::write(p.join("2099_T_p.lite.md"), "<!-- page 1 -->\n\nFirst.\n\n<!-- page 2 -->\n\nSecond.\n")
+            .unwrap();
         std::fs::create_dir_all(root.join("issues")).unwrap();
         std::fs::write(
             root.join("issues/2026-01-01_x.md"),
@@ -1909,7 +1894,9 @@ mod tests {
         assert_eq!(body, b"%PDF-1.4 test");
         assert_eq!(h[header::CONTENT_TYPE], "application/pdf");
         assert_eq!(h[header::CONTENT_LENGTH], "13");
-        for bad in ["/api/pdf/..", "/api/pdf/%2e%2e", "/api/pdf/..%2fsecret", "/api/pdf/..%5Csecret", "/api/pdf/unknown"] {
+        for bad in
+            ["/api/pdf/..", "/api/pdf/%2e%2e", "/api/pdf/..%2fsecret", "/api/pdf/..%5Csecret", "/api/pdf/unknown"]
+        {
             let (st, body, _) = call(r(), get(bad)).await;
             assert_ne!(st, StatusCode::OK, "{bad}");
             assert_ne!(body, b"secret", "{bad}");
@@ -2026,12 +2013,18 @@ mod tests {
         for (f, k, d) in [("2099_A_a", "A_2099", "10.1000/aaa"), ("2099_B_b", "B_2099", "10.1000/bbb")] {
             let p = root.join("papers").join(f);
             std::fs::create_dir_all(p.join("assets")).unwrap();
-            std::fs::write(p.join("card.md"), format!("---
+            std::fs::write(
+                p.join("card.md"),
+                format!(
+                    "---
 key: {k}
 title: Title of {k}
 doi: {d}
 ---
-")).unwrap();
+"
+                ),
+            )
+            .unwrap();
         }
         std::fs::write(
             root.join("papers/2099_B_b/assets/references.md"),
@@ -2124,7 +2117,10 @@ doi: {d}
         assert!(log.lines().any(|l| l.starts_with(&format!("{}\t", exe.display()))), "{log}");
         let put = Request::put("/api/settings")
             .header("content-type", "application/json")
-            .body(Body::from(serde_json::to_string(&json!({ "viewers": [{ "name": "Shell", "exe": exe.display().to_string() }] })).unwrap()))
+            .body(Body::from(
+                serde_json::to_string(&json!({ "viewers": [{ "name": "Shell", "exe": exe.display().to_string() }] }))
+                    .unwrap(),
+            ))
             .unwrap();
         let (st, body, _) = call(r(), put).await;
         assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
@@ -2146,18 +2142,30 @@ doi: {d}
     fn add_paper(root: &Path, folder: &str, key: &str, title: &str, text: &str) {
         let dir = root.join("papers").join(folder);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("card.md"), format!("---
+        std::fs::write(
+            dir.join("card.md"),
+            format!(
+                "---
 key: {key}
 title: {title}
 tags: [flash]
 ---
 
 {title}
-")).unwrap();
-        std::fs::write(dir.join(format!("{folder}.lite.md")), format!("<!-- page 1 -->
+"
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join(format!("{folder}.lite.md")),
+            format!(
+                "<!-- page 1 -->
 
 {text}
-")).unwrap();
+"
+            ),
+        )
+        .unwrap();
     }
 
     // scenario: dashboard/Papers are shown with their passages
@@ -2166,8 +2174,20 @@ tags: [flash]
     #[tokio::test]
     async fn semantic_and_related_endpoints_answer_with_the_dtos() {
         let root = fixture("api-semantic");
-        add_paper(&root, "2099_A_oxygen", "A_2099", "Oxygen depletion in water", "Oxygen depletion in irradiated water.");
-        add_paper(&root, "2099_B_oxygen", "B_2099", "Oxygen depletion in tissue", "Oxygen depletion in irradiated tissue.");
+        add_paper(
+            &root,
+            "2099_A_oxygen",
+            "A_2099",
+            "Oxygen depletion in water",
+            "Oxygen depletion in irradiated water.",
+        );
+        add_paper(
+            &root,
+            "2099_B_oxygen",
+            "B_2099",
+            "Oxygen depletion in tissue",
+            "Oxygen depletion in irradiated tissue.",
+        );
         add_paper(&root, "2099_C_pfas", "C_2099", "Fluorinated compounds", "Defluorination by hydrated electrons.");
         let app = app_with(root.clone());
         let get = |u: &str| Request::get(u).body(Body::empty()).unwrap();
@@ -2334,7 +2354,9 @@ tags: [flash]
         let before = std::fs::read(&card).unwrap();
         let r = || app(root.clone());
 
-        let (st, body, _) = call(r(), Request::get("/api/papers/2099_Testauthor_synthetic_paper/meta").body(Body::empty()).unwrap()).await;
+        let (st, body, _) =
+            call(r(), Request::get("/api/papers/2099_Testauthor_synthetic_paper/meta").body(Body::empty()).unwrap())
+                .await;
         assert_eq!(st, StatusCode::OK);
         let v: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(v["key"], "Testauthor_2099");
@@ -2355,7 +2377,9 @@ tags: [flash]
         // a valid save rewrites the card and rebuilds INDEX.md and library.bib
         let (st, body, _) = call(
             r(),
-            put_meta(json!({ "tags": ["flash", "kinetics"], "journal": "J. Fixt.", "added": "2026-11-20", "year": "2098" })),
+            put_meta(
+                json!({ "tags": ["flash", "kinetics"], "journal": "J. Fixt.", "added": "2026-11-20", "year": "2098" }),
+            ),
         )
         .await;
         assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
@@ -2379,10 +2403,16 @@ tags: [flash]
         let (st, body, _) = call(app(root.clone()), put_meta(json!({ "tags": ["flash"] }))).await;
         assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
         assert!(!root.join("records.sql").exists());
-        let (st, body, _) = call(app(root.clone()), put_meta(json!({ "authors": ["Testauthor A.", "Newcomer N."] }))).await;
+        let (st, body, _) =
+            call(app(root.clone()), put_meta(json!({ "authors": ["Testauthor A.", "Newcomer N."] }))).await;
         assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
         let sql = std::fs::read_to_string(root.join("records.sql")).unwrap();
-        assert!(sql.contains("INSERT INTO paper_authors (paper, author, position) VALUES ('Testauthor_2099', 'Newcomer N.', 2);"), "{sql}");
+        assert!(
+            sql.contains(
+                "INSERT INTO paper_authors (paper, author, position) VALUES ('Testauthor_2099', 'Newcomer N.', 2);"
+            ),
+            "{sql}"
+        );
         assert!(root.join("records.sqlite").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -2496,7 +2526,11 @@ tags: [flash]
         assert_eq!(find("Third A.")["count"], 1);
         // the list endpoint also carries each paper's authors
         let p = get_json(app(root.clone()), "/api/papers").await;
-        assert!(p["papers"].as_array().unwrap().iter().any(|x| x["authors"].as_array().unwrap().iter().any(|n| n == "Third A.")));
+        assert!(p["papers"].as_array().unwrap().iter().any(|x| x["authors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n == "Third A.")));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -2511,7 +2545,8 @@ tags: [flash]
         let flash = v["tags"].as_array().unwrap().iter().find(|t| t["name"] == "flash").unwrap();
         assert_eq!(flash["count"], 2);
         assert_eq!(flash["description"], "");
-        let folders: Vec<&str> = flash["cards"].as_array().unwrap().iter().map(|c| c["folder"].as_str().unwrap()).collect();
+        let folders: Vec<&str> =
+            flash["cards"].as_array().unwrap().iter().map(|c| c["folder"].as_str().unwrap()).collect();
         assert_eq!(folders, ["2098_Otherauthor_second_paper", "2099_Testauthor_synthetic_paper"]);
         assert_eq!(flash["cards"][1]["key"], "Testauthor_2099");
         let before = read(&root, "tags.toml");
@@ -2530,8 +2565,11 @@ tags: [flash]
         assert_eq!(read(&root, "tags.toml"), before);
 
         // add: appended in list order, header kept, description escaped
-        let (st, b, _) =
-            call(r(), tag_req("POST", "/api/tags", Some(json!({ "name": "new-tag", "description": "A \"quoted\" \\ one" })))).await;
+        let (st, b, _) = call(
+            r(),
+            tag_req("POST", "/api/tags", Some(json!({ "name": "new-tag", "description": "A \"quoted\" \\ one" }))),
+        )
+        .await;
         assert_eq!(st, StatusCode::CREATED, "{}", String::from_utf8_lossy(&b));
         let text = read(&root, "tags.toml");
         assert!(text.starts_with("# The tag list:"));
@@ -2542,7 +2580,8 @@ tags: [flash]
 
         // describe: only the description changes, the cards are untouched
         let cards = [read(&root, FIRST), read(&root, SECOND), read(&root, THIRD)];
-        let (st, _, _) = call(r(), tag_req("PUT", "/api/tags/flash", Some(json!({ "description": "FLASH effect" })))).await;
+        let (st, _, _) =
+            call(r(), tag_req("PUT", "/api/tags/flash", Some(json!({ "description": "FLASH effect" })))).await;
         assert_eq!(st, StatusCode::OK);
         assert!(read(&root, "tags.toml").contains("flash = \"FLASH effect\"\npfas = \"\"\n"));
         assert_eq!([read(&root, FIRST), read(&root, SECOND), read(&root, THIRD)], cards);
@@ -2565,16 +2604,26 @@ tags: [flash]
         assert_eq!(st, StatusCode::CONFLICT);
         let (st, _, _) = call(r(), tag_req("PUT", "/api/tags/flash", Some(json!({ "name": "Bad_Name" })))).await;
         assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
-        assert_eq!([read(&root, FIRST), read(&root, SECOND), read(&root, THIRD)], [first.clone(), second.clone(), third.clone()]);
+        assert_eq!(
+            [read(&root, FIRST), read(&root, SECOND), read(&root, THIRD)],
+            [first.clone(), second.clone(), third.clone()]
+        );
 
         let (st, b, _) =
-            call(r(), tag_req("PUT", "/api/tags/flash", Some(json!({ "name": "flash-rt", "description": "renamed" })))).await;
+            call(r(), tag_req("PUT", "/api/tags/flash", Some(json!({ "name": "flash-rt", "description": "renamed" }))))
+                .await;
         assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
         let v: Value = serde_json::from_slice(&b).unwrap();
         assert_eq!(v["changed"].as_array().unwrap().len(), 2);
         // only the tags line changed; the comment and the CRLF line ends are kept
-        assert_eq!(read(&root, FIRST), first.replace("tags: [flash, radiolysis, review]", "tags: [flash-rt, radiolysis, review]"));
-        assert_eq!(read(&root, SECOND), second.replace("tags: [pfas, flash]   # keep me", "tags: [pfas, flash-rt]   # keep me"));
+        assert_eq!(
+            read(&root, FIRST),
+            first.replace("tags: [flash, radiolysis, review]", "tags: [flash-rt, radiolysis, review]")
+        );
+        assert_eq!(
+            read(&root, SECOND),
+            second.replace("tags: [pfas, flash]   # keep me", "tags: [pfas, flash-rt]   # keep me")
+        );
         assert_eq!(read(&root, THIRD), third);
         // the tag keeps its place in the list, with its new description
         let toml = read(&root, "tags.toml");
@@ -2604,7 +2653,10 @@ tags: [flash]
         assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
         let v: Value = serde_json::from_slice(&b).unwrap();
         assert_eq!(v["changed"].as_array().unwrap().len(), 2);
-        assert_eq!(read(&root, FIRST), first.replace("tags: [flash, radiolysis, review]", "tags: [radiolysis, review]"));
+        assert_eq!(
+            read(&root, FIRST),
+            first.replace("tags: [flash, radiolysis, review]", "tags: [radiolysis, review]")
+        );
         assert_eq!(read(&root, SECOND), second.replace("tags: [pfas, flash]   # keep me", "tags: [pfas]   # keep me"));
         assert!(!read(&root, "tags.toml").contains("flash"));
         assert!(!v["tags"].as_array().unwrap().iter().any(|t| t["name"] == "flash"));
@@ -2627,11 +2679,15 @@ tags: [flash]
     async fn a_malformed_tags_toml_refuses_every_write_and_stays_unchanged() {
         let root = tags_fixture("tags-strict");
         let path = root.join("tags.toml");
-        std::fs::write(&path, "[tags]
+        std::fs::write(
+            &path,
+            "[tags]
 flash = \"ok\"
 Bad_Name = \"x\"
 broken = 3
-").unwrap();
+",
+        )
+        .unwrap();
         let before = std::fs::read(&path).unwrap();
         let body = serde_json::json!({"name": "new-tag", "description": "d"});
         let (st, b, _) = call(app(root.clone()), tag_req("POST", "/api/tags", Some(body))).await;
@@ -2646,9 +2702,13 @@ broken = 3
         assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(std::fs::read(&path).unwrap(), before);
         // the last tag of the list cannot be removed
-        std::fs::write(&path, "[tags]
+        std::fs::write(
+            &path,
+            "[tags]
 flash = \"only\"
-").unwrap();
+",
+        )
+        .unwrap();
         let before = std::fs::read(&path).unwrap();
         let (st, _, _) = call(app(root.clone()), tag_req("DELETE", "/api/tags/flash", None)).await;
         assert_eq!(st, StatusCode::CONFLICT);
@@ -2698,11 +2758,16 @@ flash = \"only\"
         let root = tags_fixture("tags-check");
         let check = base_check;
         for what in ["index", "bib"] {
-            assert_eq!(merlit_cli::build::run_step(&root, &[what.to_string()], &mut Vec::new()), 0, "merlit build {what}");
+            assert_eq!(
+                merlit_cli::build::run_step(&root, &[what.to_string()], &mut Vec::new()),
+                0,
+                "merlit build {what}"
+            );
         }
         let (ok, text) = check(&root);
         assert!(ok, "the check fails on the fixture before the rename: {text}");
-        let (st, _, _) = call(app(root.clone()), tag_req("PUT", "/api/tags/flash", Some(json!({ "name": "flash-rt" })))).await;
+        let (st, _, _) =
+            call(app(root.clone()), tag_req("PUT", "/api/tags/flash", Some(json!({ "name": "flash-rt" })))).await;
         assert_eq!(st, StatusCode::OK);
         let (ok, text) = check(&root);
         assert!(ok, "{text}");
@@ -2719,7 +2784,11 @@ flash = \"only\"
     fn authors_fixture(name: &str) -> PathBuf {
         let root = tags_fixture(name);
         let second = read(&root, SECOND);
-        std::fs::write(root.join(SECOND), second.replace("authors: [Otherauthor A.]", "authors: [Otherauthor A.]   # keep me")).unwrap();
+        std::fs::write(
+            root.join(SECOND),
+            second.replace("authors: [Otherauthor A.]", "authors: [Otherauthor A.]   # keep me"),
+        )
+        .unwrap();
         root
     }
 
@@ -2803,8 +2872,14 @@ flash = \"only\"
         let a = &v["author"];
         assert_eq!(a["name"], "Testauthor A.");
         assert_eq!((a["orcid"].as_str(), a["orcid_source"].as_str()), (Some(ORCID_A), Some("manual")));
-        assert_eq!((a["affiliation"].as_str(), a["affiliation_source"].as_str()), (Some("Univ. Test, FR"), Some("manual")));
-        assert_eq!((a["email"].as_str(), a["full_name"].as_str(), a["used"].as_bool()), (Some("t@x.org"), Some("Testauthor, Alice"), Some(true)));
+        assert_eq!(
+            (a["affiliation"].as_str(), a["affiliation_source"].as_str()),
+            (Some("Univ. Test, FR"), Some("manual"))
+        );
+        assert_eq!(
+            (a["email"].as_str(), a["full_name"].as_str(), a["used"].as_bool()),
+            (Some("t@x.org"), Some("Testauthor, Alice"), Some(true))
+        );
         assert_eq!(v["changed"], json!([]));
         // only `db` runs (`merlit build db`): no index or bib step, records.sql is written
         assert!(calls(&log).is_empty());
@@ -2813,7 +2888,12 @@ flash = \"only\"
             "\n[\"Testauthor A.\"]\nfull_name = \"Testauthor, Alice\"\norcid = \"{ORCID_A}\"\norcid_source = \"manual\"\naffiliation = \"Univ. Test, FR\"\naffiliation_source = \"manual\"\nemail = \"t@x.org\"\n"
         )), "{toml}");
         let sql = read(&root, "records.sql");
-        assert!(sql.contains(&format!("VALUES ('Testauthor A.', 'Testauthor, Alice', '{ORCID_A}', 'Univ. Test, FR', 't@x.org');")), "{sql}");
+        assert!(
+            sql.contains(&format!(
+                "VALUES ('Testauthor A.', 'Testauthor, Alice', '{ORCID_A}', 'Univ. Test, FR', 't@x.org');"
+            )),
+            "{sql}"
+        );
         // the cards, INDEX.md and library.bib are untouched
         assert_eq!(snapshot(&root)[1..6], before[1..6]);
         let v = get_json(app(root.clone()), "/api/authors").await;
@@ -2821,7 +2901,13 @@ flash = \"only\"
 
         // saving the same values again changes nothing (the source stays), not even a rebuild
         std::fs::remove_file(root.join("records.sql")).unwrap();
-        let (st, v) = send(&root, "PUT", url, Some(json!({ "orcid": ORCID_A, "affiliation": "Univ. Test, FR", "full_name": "Testauthor, Alice" }))).await;
+        let (st, v) = send(
+            &root,
+            "PUT",
+            url,
+            Some(json!({ "orcid": ORCID_A, "affiliation": "Univ. Test, FR", "full_name": "Testauthor, Alice" })),
+        )
+        .await;
         assert_eq!(st, StatusCode::OK);
         assert_eq!(v["author"]["orcid_source"], "manual");
         assert!(calls(&log).is_empty());
@@ -2830,18 +2916,31 @@ flash = \"only\"
         // a value of authors.toml that fetch wrote keeps its source until the user changes it
         std::fs::write(
             root.join("authors.toml"),
-            toml.replace("orcid_source = \"manual\"", "orcid_source = \"crossref\"").replace("affiliation_source = \"manual\"", "affiliation_source = \"openalex\""),
+            toml.replace("orcid_source = \"manual\"", "orcid_source = \"crossref\"")
+                .replace("affiliation_source = \"manual\"", "affiliation_source = \"openalex\""),
         )
         .unwrap();
         let (_, v) = send(&root, "PUT", url, Some(json!({ "orcid": ORCID_A, "email": "new@x.org" }))).await;
-        assert_eq!((v["author"]["orcid_source"].as_str(), v["author"]["affiliation_source"].as_str()), (Some("crossref"), Some("openalex")));
+        assert_eq!(
+            (v["author"]["orcid_source"].as_str(), v["author"]["affiliation_source"].as_str()),
+            (Some("crossref"), Some("openalex"))
+        );
         let (_, v) = send(&root, "PUT", url, Some(json!({ "orcid": ORCID_B, "affiliation": "Elsewhere" }))).await;
-        assert_eq!((v["author"]["orcid_source"].as_str(), v["author"]["affiliation_source"].as_str()), (Some("manual"), Some("manual")));
+        assert_eq!(
+            (v["author"]["orcid_source"].as_str(), v["author"]["affiliation_source"].as_str()),
+            (Some("manual"), Some("manual"))
+        );
 
         // clearing everything drops the entry; the author is still listed from its card
-        let (st, v) = send(&root, "PUT", url, Some(json!({ "full_name": "", "orcid": "", "affiliation": "", "email": "" }))).await;
+        let (st, v) =
+            send(&root, "PUT", url, Some(json!({ "full_name": "", "orcid": "", "affiliation": "", "email": "" })))
+                .await;
         assert_eq!(st, StatusCode::OK);
-        assert!(v["author"]["orcid"].is_null() && v["author"]["orcid_source"].is_null() && v["author"]["full_name"].is_null());
+        assert!(
+            v["author"]["orcid"].is_null()
+                && v["author"]["orcid_source"].is_null()
+                && v["author"]["full_name"].is_null()
+        );
         assert!(!read(&root, "authors.toml").contains("Testauthor"));
         assert!(has_author(&v, "Testauthor A."));
         let _ = std::fs::remove_dir_all(&root);
@@ -2863,28 +2962,58 @@ flash = \"only\"
         assert_eq!(st, StatusCode::BAD_REQUEST);
         assert!(v["problems"]["name"].is_string());
 
-        let (st, v) = send(&root, "PUT", "/api/authors/Otherauthor%20A.", Some(json!({ "name": "  Other   Ann A. ", "email": "o@x.org" }))).await;
+        let (st, v) = send(
+            &root,
+            "PUT",
+            "/api/authors/Otherauthor%20A.",
+            Some(json!({ "name": "  Other   Ann A. ", "email": "o@x.org" })),
+        )
+        .await;
         assert_eq!(st, StatusCode::OK, "{v}");
         assert_eq!(calls(&log), ["index", "bib"]); // then `db`, in-process: records.sql below
         assert_eq!(v["changed"], json!([{ "key": "Otherauthor_2098", "folder": "2098_Otherauthor_second_paper" }]));
         // only the authors line changed: the comment and the CRLF line ends are kept
-        assert_eq!(read(&root, SECOND), second.replace("authors: [Otherauthor A.]   # keep me", "authors: [Other Ann A.]   # keep me"));
+        assert_eq!(
+            read(&root, SECOND),
+            second.replace("authors: [Otherauthor A.]   # keep me", "authors: [Other Ann A.]   # keep me")
+        );
         assert_eq!((read(&root, FIRST), read(&root, THIRD)), (first.clone(), third));
         assert!(!has_author(&v, "Otherauthor A.") && has_author(&v, "Other Ann A."));
         let a = &v["author"];
-        assert_eq!((a["name"].as_str(), a["orcid"].as_str(), a["orcid_source"].as_str(), a["email"].as_str(), a["count"].as_u64()), (Some("Other Ann A."), Some(ORCID_A), Some("crossref"), Some("o@x.org"), Some(1)));
+        assert_eq!(
+            (
+                a["name"].as_str(),
+                a["orcid"].as_str(),
+                a["orcid_source"].as_str(),
+                a["email"].as_str(),
+                a["count"].as_u64()
+            ),
+            (Some("Other Ann A."), Some(ORCID_A), Some("crossref"), Some("o@x.org"), Some(1))
+        );
         let toml = read(&root, "authors.toml");
         assert!(toml.contains("[\"Other Ann A.\"]") && !toml.contains("[\"Otherauthor A.\"]"), "{toml}");
         let sql = read(&root, "records.sql");
-        assert!(sql.contains("INSERT INTO paper_authors (paper, author, position) VALUES ('Otherauthor_2098', 'Other Ann A.', 1);"), "{sql}");
+        assert!(
+            sql.contains(
+                "INSERT INTO paper_authors (paper, author, position) VALUES ('Otherauthor_2098', 'Other Ann A.', 1);"
+            ),
+            "{sql}"
+        );
         assert!(!sql.contains("'Otherauthor A.'"));
 
         // a name in the first card only
         let (st, v) = send(&root, "PUT", "/api/authors/Example%20B.", Some(json!({ "name": "Example Bea B." }))).await;
         assert_eq!(st, StatusCode::OK, "{v}");
-        assert_eq!(read(&root, FIRST), first.replace("authors: [Testauthor A., Example B.]", "authors: [Testauthor A., Example Bea B.]"));
+        assert_eq!(
+            read(&root, FIRST),
+            first.replace("authors: [Testauthor A., Example B.]", "authors: [Testauthor A., Example Bea B.]")
+        );
         // an unused entry of authors.toml moves without touching a card, with a `db` rebuild only
-        std::fs::write(root.join("authors.toml"), format!("{}\n[\"Ghost G.\"]\nemail = \"g@x.org\"\n", read(&root, "authors.toml"))).unwrap();
+        std::fs::write(
+            root.join("authors.toml"),
+            format!("{}\n[\"Ghost G.\"]\nemail = \"g@x.org\"\n", read(&root, "authors.toml")),
+        )
+        .unwrap();
         let n = calls(&log).len();
         std::fs::remove_file(root.join("records.sql")).unwrap();
         let (st, v) = send(&root, "PUT", "/api/authors/Ghost%20G.", Some(json!({ "name": "Ghost Gh." }))).await;
@@ -2916,7 +3045,10 @@ flash = \"only\"
         // another card rewrites that card only, as the preview says
         let first = format!(
             "\u{feff}{}",
-            read(&root, FIRST).replace("authors: [Testauthor A., Example B.]", "authors: [Testauthor A., Example B., Otherauthor A.]")
+            read(&root, FIRST).replace(
+                "authors: [Testauthor A., Example B.]",
+                "authors: [Testauthor A., Example B., Otherauthor A.]"
+            )
         );
         std::fs::write(root.join(FIRST), &first).unwrap();
         let v = get_json(app(root.clone()), "/api/authors").await;
@@ -2925,8 +3057,12 @@ flash = \"only\"
         let (st, _) = send(&root, "PUT", "/api/authors/Example%20B.", Some(json!({ "name": "Example Bea B." }))).await;
         assert_eq!(st, StatusCode::NOT_FOUND);
         let planned = authors::preview_rename(&root, false, "Otherauthor A.", "Other Ann A.", false).unwrap();
-        assert_eq!(planned.cards.iter().map(|c| c.folder.as_str()).collect::<Vec<_>>(), ["2098_Otherauthor_second_paper"]);
-        let (st, v) = send(&root, "PUT", "/api/authors/Otherauthor%20A.", Some(json!({ "name": "Other Ann A." }))).await;
+        assert_eq!(
+            planned.cards.iter().map(|c| c.folder.as_str()).collect::<Vec<_>>(),
+            ["2098_Otherauthor_second_paper"]
+        );
+        let (st, v) =
+            send(&root, "PUT", "/api/authors/Otherauthor%20A.", Some(json!({ "name": "Other Ann A." }))).await;
         assert_eq!(st, StatusCode::OK, "{v}");
         assert_eq!(v["changed"], json!([{ "key": "Otherauthor_2098", "folder": "2098_Otherauthor_second_paper" }]));
         assert_eq!(read(&root, FIRST), first);
@@ -2940,7 +3076,11 @@ flash = \"only\"
         let (st, v) = send(&root, "PUT", "/api/authors/Close%20C.", Some(json!({ "name": "Closed C." }))).await;
         assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR, "{v}");
         let msg = v["error"].as_str().unwrap();
-        assert!(msg.contains("2097_Third_third_paper/card.md lists Close C. but cannot be rewritten") && msg.ends_with("nothing saved"), "{msg}");
+        assert!(
+            msg.contains("2097_Third_third_paper/card.md lists Close C. but cannot be rewritten")
+                && msg.ends_with("nothing saved"),
+            "{msg}"
+        );
         assert_eq!(snapshot(&root), before);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -2963,7 +3103,10 @@ flash = \"only\"
         let (st, v) = send(&root, "PUT", url, Some(json!({ "name": "Otherauthor A." }))).await;
         assert_eq!(st, StatusCode::CONFLICT, "{v}");
         let m = &v["merge"];
-        assert_eq!((m["from"].as_str(), m["into"].as_str(), m["can_merge"].as_bool()), (Some("Third A."), Some("Otherauthor A."), Some(true)));
+        assert_eq!(
+            (m["from"].as_str(), m["into"].as_str(), m["can_merge"].as_bool()),
+            (Some("Third A."), Some("Otherauthor A."), Some(true))
+        );
         assert_eq!(m["conflicts"], json!([]));
         assert_eq!(m["cards"], json!([{ "key": "Third_2097", "folder": "2097_Third_third_paper" }]));
         let field = |f: &str| m["fields"].as_array().unwrap().iter().find(|x| x["field"] == f).unwrap().clone();
@@ -2980,9 +3123,18 @@ flash = \"only\"
         assert_eq!(a["name"], "Otherauthor A.");
         assert_eq!((a["orcid"].as_str(), a["orcid_source"].as_str()), (Some(ORCID_A), Some("crossref")));
         assert_eq!((a["affiliation"].as_str(), a["affiliation_source"].as_str()), (Some("Univ. A"), Some("openalex")));
-        assert_eq!((a["email"].as_str(), a["full_name"].as_str(), a["count"].as_u64()), (Some("t@x.org"), Some("Third, Tim"), Some(2)));
+        assert_eq!(
+            (a["email"].as_str(), a["full_name"].as_str(), a["count"].as_u64()),
+            (Some("t@x.org"), Some("Third, Tim"), Some(2))
+        );
         assert!(!has_author(&v, "Third A."));
-        assert_eq!(read(&root, THIRD), before[3].clone().map(|b| String::from_utf8(b).unwrap().replace("authors: [Third A.]", "authors: [Otherauthor A.]")).unwrap());
+        assert_eq!(
+            read(&root, THIRD),
+            before[3]
+                .clone()
+                .map(|b| String::from_utf8(b).unwrap().replace("authors: [Third A.]", "authors: [Otherauthor A.]"))
+                .unwrap()
+        );
         assert!(!read(&root, "authors.toml").contains("Third A."));
 
         let _ = std::fs::remove_dir_all(&root);
@@ -2992,14 +3144,25 @@ flash = \"only\"
     #[tokio::test]
     async fn a_merge_is_refused_for_different_orcids_or_emails_whatever_the_request_says() {
         for (what, a, b) in [
-            ("orcid", format!("orcid = \"{ORCID_A}\"\norcid_source = \"manual\""), format!("orcid = \"{ORCID_B}\"\norcid_source = \"manual\"")),
+            (
+                "orcid",
+                format!("orcid = \"{ORCID_A}\"\norcid_source = \"manual\""),
+                format!("orcid = \"{ORCID_B}\"\norcid_source = \"manual\""),
+            ),
             ("email", "email = \"a@x.org\"".to_string(), "email = \"b@x.org\"".to_string()),
         ] {
             let root = authors_fixture(&format!("authors-merge-refused-{what}"));
-            std::fs::write(root.join("authors.toml"), format!("[\"Otherauthor A.\"]\n{a}\n\n[\"Third A.\"]\n{b}\n")).unwrap();
+            std::fs::write(root.join("authors.toml"), format!("[\"Otherauthor A.\"]\n{a}\n\n[\"Third A.\"]\n{b}\n"))
+                .unwrap();
             let before = snapshot(&root);
             for merge in [false, true] {
-                let (st, v) = send(&root, "PUT", "/api/authors/Third%20A.", Some(json!({ "name": "Otherauthor A.", "merge": merge }))).await;
+                let (st, v) = send(
+                    &root,
+                    "PUT",
+                    "/api/authors/Third%20A.",
+                    Some(json!({ "name": "Otherauthor A.", "merge": merge })),
+                )
+                .await;
                 assert_eq!(st, StatusCode::CONFLICT, "{what} {merge}");
                 assert_eq!(v["merge"]["can_merge"], false);
                 assert_eq!(v["merge"]["conflicts"][0]["field"], what);
@@ -3015,7 +3178,9 @@ flash = \"only\"
             format!("[\"Otherauthor A.\"]\norcid = \"{ORCID_A}\"\n\n[\"Third A.\"]\norcid = \"{ORCID_A}\"\n"),
         )
         .unwrap();
-        let (st, _) = send(&root, "PUT", "/api/authors/Third%20A.", Some(json!({ "name": "Otherauthor A.", "merge": true }))).await;
+        let (st, _) =
+            send(&root, "PUT", "/api/authors/Third%20A.", Some(json!({ "name": "Otherauthor A.", "merge": true })))
+                .await;
         assert_eq!(st, StatusCode::OK);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -3070,13 +3235,23 @@ flash = \"only\"
         // the failing step is the last one (`db`), after the cards and authors.toml were written:
         // index and bib succeed and change nothing (a stand-in); an invalid records.yaml stops `db`
         cardmeta::stub_build(&root, |_, _, _| 0);
-        std::fs::write(root.join("papers/2097_Third_third_paper/records.yaml"), "schema_version: 2\nrecords:\n  - id: x\n").unwrap();
+        std::fs::write(
+            root.join("papers/2097_Third_third_paper/records.yaml"),
+            "schema_version: 2\nrecords:\n  - id: x\n",
+        )
+        .unwrap();
         for (method, url, body) in [
             ("PUT", "/api/authors/Testauthor%20A.", Some(json!({ "email": "t@x.org" }))),
             ("PUT", "/api/authors/Otherauthor%20A.", Some(json!({ "name": "Other Ann A." }))),
             ("PUT", "/api/authors/Third%20A.", Some(json!({ "name": "Otherauthor A.", "merge": true }))),
             ("DELETE", "/api/authors/Ghost%20G.", None),
-            ("POST", "/api/authors/accept", Some(json!({ "proposals": [{ "name": "Third A.", "field": "orcid", "proposed": ORCID_B, "source": "crossref" }] }))),
+            (
+                "POST",
+                "/api/authors/accept",
+                Some(
+                    json!({ "proposals": [{ "name": "Third A.", "field": "orcid", "proposed": ORCID_B, "source": "crossref" }] }),
+                ),
+            ),
         ] {
             let (st, v) = send(&root, method, url, body).await;
             assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR, "{method} {url} {v}");
@@ -3107,7 +3282,9 @@ flash = \"only\"
         assert_eq!(st, StatusCode::CONFLICT);
         assert_eq!(snapshot(&root), before);
         std::fs::remove_file(dash_file(&root, "ingest.lock")).unwrap();
-        for bad in ["[\"Third A.\"]\nemail = 3\n", "[\"Third A.\"]\nphone = \"1\"\n", "not toml [", "\"Third A.\" = \"x\"\n"] {
+        for bad in
+            ["[\"Third A.\"]\nemail = 3\n", "[\"Third A.\"]\nphone = \"1\"\n", "not toml [", "\"Third A.\" = \"x\"\n"]
+        {
             std::fs::write(root.join("authors.toml"), bad).unwrap();
             let (st, v) = send(&root, "PUT", "/api/authors/Third%20A.", Some(json!({ "email": "n@x.org" }))).await;
             assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{bad}: {v}");
@@ -3132,7 +3309,10 @@ flash = \"only\"
         );
         let (st, v) = send(&root, "PUT", "/api/keys/openalex", Some(json!({ "value": "  s3cret-k " }))).await;
         assert_eq!(st, StatusCode::OK, "{v}");
-        assert_eq!(v, json!({ "label": "OpenAlex API key", "env": "OPENALEX_API_KEY", "set": true, "source": "keyring" }));
+        assert_eq!(
+            v,
+            json!({ "label": "OpenAlex API key", "env": "OPENALEX_API_KEY", "set": true, "source": "keyring" })
+        );
         assert_eq!(vault.read_own(spec("openalex").unwrap()).unwrap().as_deref(), Some("s3cret-k"));
         // a key the Python tools stored is found, and a clear removes it
         vault.write_legacy(spec("crossref").unwrap(), "old-k").unwrap();
@@ -3179,11 +3359,17 @@ flash = \"only\"
         assert!(!settings::path(&root, TEST_MACHINE).exists());
         let (st, v) = send(&root, "PUT", "/api/crossref/mailto", Some(json!({ "value": " me@example.org " }))).await;
         assert_eq!(st, StatusCode::OK, "{v}");
-        assert_eq!((v["mailto"].clone(), v["mode"].clone(), v["mailto_source"].clone()), (json!("me@example.org"), json!("polite"), json!("settings")));
+        assert_eq!(
+            (v["mailto"].clone(), v["mode"].clone(), v["mailto_source"].clone()),
+            (json!("me@example.org"), json!("polite"), json!("settings"))
+        );
         // the connection test asks the pool of these settings (canned answers in tests)
         let (st, v) = send(&root, "POST", "/api/crossref/test", None).await;
         assert_eq!(st, StatusCode::OK, "{v}");
-        assert_eq!((v["ok"].clone(), v["pool"].clone(), v["expected"].clone()), (json!(true), json!("polite-list"), json!("polite")));
+        assert_eq!(
+            (v["ok"].clone(), v["pool"].clone(), v["expected"].clone()),
+            (json!(true), json!("polite-list"), json!("polite"))
+        );
         // the Settings form's save carries no crossref_mailto: the stored one is kept
         let (st, v) = send(&root, "PUT", "/api/settings", Some(json!({ "default_ocr_cap": 2 }))).await;
         assert_eq!(st, StatusCode::OK, "{v}");
@@ -3203,7 +3389,10 @@ flash = \"only\"
         assert_eq!(st, StatusCode::OK);
         let (st, v) = send(&root, "POST", "/api/crossref/test", None).await;
         assert_eq!(st, StatusCode::OK, "{v}");
-        assert_eq!((v["ok"].clone(), v["mode"].clone(), v["pool"].clone()), (json!(true), json!("plus"), json!("plus")));
+        assert_eq!(
+            (v["ok"].clone(), v["mode"].clone(), v["pool"].clone()),
+            (json!(true), json!("plus"), json!("plus"))
+        );
         let (st, _) = send(&root, "PUT", "/api/crossref/mailto", Some(json!({ "value": "a@b.org", "x": 1 }))).await;
         assert!(st.is_client_error());
         let _ = std::fs::remove_dir_all(&root);
@@ -3252,7 +3441,8 @@ flash = \"only\"
         let record: Value = serde_json::from_slice(&std::fs::read(dash_file(&root, "uploads.json")).unwrap()).unwrap();
         assert_eq!(record["uploads"][0]["pdf"], "papers/up.pdf");
         // a path that is not a Loose PDF is refused and nothing moves
-        for bad in ["papers/../x.pdf", "papers/2099_T_p/card.md", "papers/2099_T_p/2099_T_p.lite.md", "papers/nope.pdf"] {
+        for bad in ["papers/../x.pdf", "papers/2099_T_p/card.md", "papers/2099_T_p/2099_T_p.lite.md", "papers/nope.pdf"]
+        {
             let (st, v) = send(&root, "POST", "/api/ingest/remove", Some(json!({ "pdf": bad }))).await;
             assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{bad}: {v}");
         }
@@ -3275,14 +3465,23 @@ flash = \"only\"
         let root = authors_fixture("api-openalex");
         let (st, v) = send(&root, "POST", "/api/openalex/test", None).await;
         assert_eq!(st, StatusCode::OK, "{v}");
-        assert_eq!((v["ok"].clone(), v["state"].clone(), v["key_set"].clone()), (json!(false), json!("no_key"), json!(false)));
+        assert_eq!(
+            (v["ok"].clone(), v["state"].clone(), v["key_set"].clone()),
+            (json!(false), json!("no_key"), json!(false))
+        );
         assert_eq!((v["budget_usd"].clone(), v["remaining_usd"].clone()), (json!(0.1), json!(0.05)));
         let (st, _) = send(&root, "PUT", "/api/keys/openalex", Some(json!({ "value": "s3cret-oa" }))).await;
         assert_eq!(st, StatusCode::OK);
         let (st, v) = send(&root, "POST", "/api/openalex/test", None).await;
         assert_eq!(st, StatusCode::OK, "{v}");
-        assert_eq!((v["ok"].clone(), v["state"].clone(), v["key_source"].clone()), (json!(true), json!("accepted"), json!("keyring")));
-        assert_eq!(v["message"], "OpenAlex accepted the API key (OS keyring): USD 0.5 of USD 1 left today, resets 2026-12-07T00:00:00Z");
+        assert_eq!(
+            (v["ok"].clone(), v["state"].clone(), v["key_source"].clone()),
+            (json!(true), json!("accepted"), json!("keyring"))
+        );
+        assert_eq!(
+            v["message"],
+            "OpenAlex accepted the API key (OS keyring): USD 0.5 of USD 1 left today, resets 2026-12-07T00:00:00Z"
+        );
         assert!(!v.to_string().contains("s3cret-oa"));
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -3299,9 +3498,18 @@ flash = \"only\"
             .as_array()
             .unwrap()
             .iter()
-            .map(|p| (format!("{} {}", p["name"].as_str().unwrap(), p["field"].as_str().unwrap()), p["proposed"].as_str().unwrap().to_string(), p["source"].clone(), p["paper"].as_str().unwrap().to_string()))
+            .map(|p| {
+                (
+                    format!("{} {}", p["name"].as_str().unwrap(), p["field"].as_str().unwrap()),
+                    p["proposed"].as_str().unwrap().to_string(),
+                    p["source"].clone(),
+                    p["paper"].as_str().unwrap().to_string(),
+                )
+            })
             .collect();
-        let row = |what: &str, proposed: &str, source: &str| (what.to_string(), proposed.to_string(), json!(source), "Testauthor_2099".to_string());
+        let row = |what: &str, proposed: &str, source: &str| {
+            (what.to_string(), proposed.to_string(), json!(source), "Testauthor_2099".to_string())
+        };
         assert_eq!(
             rows,
             [
@@ -3313,11 +3521,21 @@ flash = \"only\"
         assert_eq!(v["proposals"][0]["current"], Value::Null);
         assert_eq!(v["conflicts"], json!([]));
         // the other two cards' DOIs are on neither service: one error per service and DOI
-        let errors: Vec<(String, String)> =
-            v["errors"].as_array().unwrap().iter().map(|e| (e["doi"].as_str().unwrap().into(), e["message"].as_str().unwrap().into())).collect();
+        let errors: Vec<(String, String)> = v["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| (e["doi"].as_str().unwrap().into(), e["message"].as_str().unwrap().into()))
+            .collect();
         assert_eq!(errors.len(), 4, "{v}");
-        assert_eq!(errors[0], ("10.0000/fixture.2097.001".to_string(), "OpenAlex: HTTPError: HTTP Error 404: Not Found".to_string()));
-        assert!(errors[1].0 == "10.0000/fixture.2097.001" && errors[1].1.starts_with("Crossref: NotFound: "), "{errors:?}");
+        assert_eq!(
+            errors[0],
+            ("10.0000/fixture.2097.001".to_string(), "OpenAlex: HTTPError: HTTP Error 404: Not Found".to_string())
+        );
+        assert!(
+            errors[1].0 == "10.0000/fixture.2097.001" && errors[1].1.starts_with("Crossref: NotFound: "),
+            "{errors:?}"
+        );
         assert_eq!(errors[2].0, "10.0000/fixture.2098.001");
         // one author: only the cards that list it are asked
         let (st, v) = send(&root, "POST", "/api/authors/fetch", Some(json!({ "author": " Example  B. " }))).await;
@@ -3347,9 +3565,7 @@ flash = \"only\"
     async fn accepted_proposals_are_written_with_their_source_and_bad_ones_refuse_the_whole_batch() {
         let root = authors_fixture("authors-accept");
         let log = log_build_calls(&root);
-        let row = |name: &str, field: &str, proposed: &str, source: &str| {
-            json!({ "name": name, "field": field, "proposed": proposed, "source": source, "current": null, "paper": "X_1" })
-        };
+        let row = |name: &str, field: &str, proposed: &str, source: &str| json!({ "name": name, "field": field, "proposed": proposed, "source": source, "current": null, "paper": "X_1" });
         let before = snapshot(&root);
         for rows in [
             vec![row("Third A.", "orcid", "0000-0002-1825-0098", "crossref")],
@@ -3358,7 +3574,10 @@ flash = \"only\"
             vec![row("Third A.", "orcid", ORCID_A, "somewhere")],
             vec![row("Third A.", "affiliation", "", "openalex")],
             vec![row("Third A.", "orcid", ORCID_A, "crossref"), row("Third A.", "orcid", ORCID_B, "openalex")],
-            vec![row("Third A.", "affiliation", "Univ. B, FR", "openalex"), row("Testauthor A.", "orcid", "x", "crossref")],
+            vec![
+                row("Third A.", "affiliation", "Univ. B, FR", "openalex"),
+                row("Testauthor A.", "orcid", "x", "crossref"),
+            ],
             vec![],
         ] {
             let (st, v) = send(&root, "POST", "/api/authors/accept", Some(json!({ "proposals": rows }))).await;
@@ -3382,18 +3601,31 @@ flash = \"only\"
         .await;
         assert_eq!(st, StatusCode::OK, "{v}");
         assert!(calls(&log).is_empty()); // only `db` runs
-        assert!(read(&root, "records.sql").contains(&format!("VALUES ('Third A.', 'Third, Tim', '{ORCID_A}', 'Univ. B, FR', NULL);")));
+        assert!(read(&root, "records.sql")
+            .contains(&format!("VALUES ('Third A.', 'Third, Tim', '{ORCID_A}', 'Univ. B, FR', NULL);")));
         let t = author(&v, "Third A.");
         assert_eq!((t["orcid"].as_str(), t["orcid_source"].as_str()), (Some(ORCID_A), Some("crossref")));
-        assert_eq!((t["affiliation"].as_str(), t["affiliation_source"].as_str()), (Some("Univ. B, FR"), Some("openalex")));
+        assert_eq!(
+            (t["affiliation"].as_str(), t["affiliation_source"].as_str()),
+            (Some("Univ. B, FR"), Some("openalex"))
+        );
         assert_eq!(t["full_name"], "Third, Tim");
         assert_eq!(author(&v, "Testauthor A.")["orcid_source"], "openalex");
         // a later proposal replaces the value and its source
-        let (st, v) = send(&root, "POST", "/api/authors/accept", Some(json!({ "proposals": [row("Third A.", "orcid", ORCID_B, "crossref")] }))).await;
+        let (st, v) = send(
+            &root,
+            "POST",
+            "/api/authors/accept",
+            Some(json!({ "proposals": [row("Third A.", "orcid", ORCID_B, "crossref")] })),
+        )
+        .await;
         assert_eq!(st, StatusCode::OK);
         assert_eq!(author(&v, "Third A.")["orcid"], ORCID_B);
         let sql = read(&root, "records.sql");
-        assert!(sql.contains(&format!("VALUES ('Third A.', 'Third, Tim', '{ORCID_B}', 'Univ. B, FR', NULL);")), "{sql}");
+        assert!(
+            sql.contains(&format!("VALUES ('Third A.', 'Third, Tim', '{ORCID_B}', 'Univ. B, FR', NULL);")),
+            "{sql}"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -3401,30 +3633,53 @@ flash = \"only\"
     async fn check_passes_after_author_saves_renames_merges_and_deletes() {
         let root = authors_fixture("authors-check");
         for what in ["index", "bib"] {
-            assert_eq!(merlit_cli::build::run_step(&root, &[what.to_string()], &mut Vec::new()), 0, "merlit build {what}");
+            assert_eq!(
+                merlit_cli::build::run_step(&root, &[what.to_string()], &mut Vec::new()),
+                0,
+                "merlit build {what}"
+            );
         }
         assert_eq!(merlit_cli::build::db::run(&root, &mut Vec::new()), 0, "merlit build db");
         let check = || base_check(&root);
         let (ok, text) = check();
         assert!(ok, "the check fails on the fixture before the edits: {text}");
-        let (st, _) = send(&root, "PUT", "/api/authors/Testauthor%20A.", Some(json!({ "orcid": ORCID_A, "email": "t@x.org", "affiliation": "Univ. T" }))).await;
+        let (st, _) = send(
+            &root,
+            "PUT",
+            "/api/authors/Testauthor%20A.",
+            Some(json!({ "orcid": ORCID_A, "email": "t@x.org", "affiliation": "Univ. T" })),
+        )
+        .await;
         assert_eq!(st, StatusCode::OK);
         let (ok, text) = check();
         assert!(ok, "{text}");
-        let (st, _) = send(&root, "PUT", "/api/authors/Third%20A.", Some(json!({ "name": "Third Tim A.", "full_name": "Third, Tim" }))).await;
+        let (st, _) = send(
+            &root,
+            "PUT",
+            "/api/authors/Third%20A.",
+            Some(json!({ "name": "Third Tim A.", "full_name": "Third, Tim" })),
+        )
+        .await;
         assert_eq!(st, StatusCode::OK);
-        let (st, _) = send(&root, "PUT", "/api/authors/Otherauthor%20A.", Some(json!({ "name": "Third Tim A.", "merge": true }))).await;
+        let (st, _) =
+            send(&root, "PUT", "/api/authors/Otherauthor%20A.", Some(json!({ "name": "Third Tim A.", "merge": true })))
+                .await;
         assert_eq!(st, StatusCode::OK);
         let (ok, text) = check();
         assert!(ok, "{text}");
         let (st, _) = send(&root, "PUT", "/api/authors/Example%20B.", Some(json!({ "email": "e@x.org" }))).await;
         assert_eq!(st, StatusCode::OK);
         // a rename moves the details with the name
-        let (st, _) = send(&root, "PUT", "/api/authors/Testauthor%20A.", Some(json!({ "name": "Testauthor Alice A." }))).await;
+        let (st, _) =
+            send(&root, "PUT", "/api/authors/Testauthor%20A.", Some(json!({ "name": "Testauthor Alice A." }))).await;
         assert_eq!(st, StatusCode::OK);
         let (ok, text) = check();
         assert!(ok, "{text}");
-        std::fs::write(root.join("authors.toml"), format!("{}\n[\"Ghost G.\"]\nemail = \"g@x.org\"\n", read(&root, "authors.toml"))).unwrap();
+        std::fs::write(
+            root.join("authors.toml"),
+            format!("{}\n[\"Ghost G.\"]\nemail = \"g@x.org\"\n", read(&root, "authors.toml")),
+        )
+        .unwrap();
         let (st, _) = send(&root, "DELETE", "/api/authors/Ghost%20G.", None).await;
         assert_eq!(st, StatusCode::OK);
         let (ok, text) = check();
@@ -3451,7 +3706,7 @@ flash = \"only\"
     }
 
     fn wait_for_log(root: &std::path::Path, needle: &str) -> String {
-        let log = dash_file(&root, &format!("batch-{}.log", today()));
+        let log = dash_file(root, &format!("batch-{}.log", today()));
         for _ in 0..600 {
             if let Ok(t) = std::fs::read_to_string(&log) {
                 if t.contains(needle) {
@@ -3695,7 +3950,8 @@ flash = \"only\"
             Arc::new(link::Link::new()),
         );
         call(app.clone(), put_selection(&["a"])).await;
-        let (st, body, _) = call(app.clone(), post_json("/api/ingest/start", json!({ "pdfs": ["papers/a.pdf"] }))).await;
+        let (st, body, _) =
+            call(app.clone(), post_json("/api/ingest/start", json!({ "pdfs": ["papers/a.pdf"] }))).await;
         assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
         // the ingest stub sleeps 4 s: the Batch is refused, its task and the Selection are kept
         let (st, body, _) = call(app.clone(), start_req(json!({}))).await;
@@ -3731,7 +3987,15 @@ flash = \"only\"
         std::fs::write(root.join("tasks/b.md"), task_doc("queued", "P_b", 0)).unwrap();
         std::fs::write(root.join("notes/n.md"), "one\n").unwrap();
         let date = "2099-02-03";
-        tasks::test_change_set(&root, date, "a", 0, "done", &[("notes/n.md", b"one\n")], &[("notes/n.md", b"two\n"), ("notes/a.md", b"a\n")]);
+        tasks::test_change_set(
+            &root,
+            date,
+            "a",
+            0,
+            "done",
+            &[("notes/n.md", b"one\n")],
+            &[("notes/n.md", b"two\n"), ("notes/a.md", b"a\n")],
+        );
         tasks::test_change_set(&root, date, "b", 1, "done", &[], &[("notes/b.md", b"b\n")]);
         let r = || app_with_launcher(root.clone(), stub_launcher("api-tasks-review-stub"));
 
@@ -3740,26 +4004,45 @@ flash = \"only\"
         assert_eq!(v["batches"][0]["date"], date);
         let tasks = v["batches"][0]["tasks"].as_array().unwrap();
         assert_eq!(tasks.iter().map(|t| t["task"].as_str().unwrap()).collect::<Vec<_>>(), ["a", "b"]);
-        assert_eq!(tasks[0]["files"][1], json!({ "path": "notes/n.md", "kind": "changed", "generated": false, "before_bytes": 4, "after_bytes": 4 }));
+        assert_eq!(
+            tasks[0]["files"][1],
+            json!({ "path": "notes/n.md", "kind": "changed", "generated": false, "before_bytes": 4, "after_bytes": 4 })
+        );
 
         // a file's two sides, then the refusals: an unknown path (404) and a bad date (422)
         let v = get_json(r(), &format!("/api/tasks/review/file?date={date}&task=a&path=notes/n.md")).await;
-        assert_eq!((v["before"].as_str(), v["after"].as_str(), v["binary"].as_bool()), (Some("one\n"), Some("two\n"), Some(false)));
-        let (st, _, _) = call(r(), Request::get(format!("/api/tasks/review/file?date={date}&task=a&path=notes/b.md")).body(Body::empty()).unwrap()).await;
+        assert_eq!(
+            (v["before"].as_str(), v["after"].as_str(), v["binary"].as_bool()),
+            (Some("one\n"), Some("two\n"), Some(false))
+        );
+        let (st, _, _) = call(
+            r(),
+            Request::get(format!("/api/tasks/review/file?date={date}&task=a&path=notes/b.md"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
         assert_eq!(st, StatusCode::NOT_FOUND);
-        let (st, _, _) = call(r(), Request::get("/api/tasks/review/file?date=tomorrow&task=a&path=x").body(Body::empty()).unwrap()).await;
+        let (st, _, _) =
+            call(r(), Request::get("/api/tasks/review/file?date=tomorrow&task=a&path=x").body(Body::empty()).unwrap())
+                .await;
         assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
 
         // a changed file refuses the accept (409) and names it; nothing is written
         std::fs::write(root.join("notes/n.md"), "edited\n").unwrap();
-        let (st, body, _) = call(r(), post_json("/api/tasks/review/accept", json!({ "date": date, "tasks": ["a"] }))).await;
+        let (st, body, _) =
+            call(r(), post_json("/api/tasks/review/accept", json!({ "date": date, "tasks": ["a"] }))).await;
         assert_eq!(st, StatusCode::CONFLICT);
         assert!(String::from_utf8_lossy(&body).contains("notes/n.md"), "{}", String::from_utf8_lossy(&body));
         assert!(!root.join("notes/a.md").exists());
         // the other one is free to accept; the first is rejected
-        let (st, body, _) = call(r(), post_json("/api/tasks/review/accept", json!({ "date": date, "tasks": ["b"] }))).await;
+        let (st, body, _) =
+            call(r(), post_json("/api/tasks/review/accept", json!({ "date": date, "tasks": ["b"] }))).await;
         assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
-        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["message"], format!("accepted: b (batch {date}); 1 file(s) copied into the Data root"));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap()["message"],
+            format!("accepted: b (batch {date}); 1 file(s) copied into the Data root")
+        );
         assert_eq!(std::fs::read_to_string(root.join("notes/b.md")).unwrap(), "b\n");
         let (st, body, _) = call(r(), post_json("/api/tasks/review/reject", json!({ "date": date }))).await;
         assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
@@ -3840,7 +4123,10 @@ flash = \"only\"
     async fn make_task_runs_the_generator_on_one_issue_and_selects_the_task() {
         let root = issue_task_repo("api-make-task");
         let name = merlit_core::issues::issue_task_name("2026-01-02_y");
-        let (generator, dir) = stub_generator("api-make-task-stub", &format!("created {name}\ngenerated 1 task(s), filed 0 issue(s); commit the new tasks before `run`\n"));
+        let (generator, dir) = stub_generator(
+            "api-make-task-stub",
+            &format!("created {name}\ngenerated 1 task(s), filed 0 issue(s); commit the new tasks before `run`\n"),
+        );
         let r = || app_with_generator(root.clone(), tasks::Launcher::default_cli(), generator.clone());
         let (st, v) = json_of(call(r(), post_empty("/api/issues/2026-01-02_y/task")).await).await;
         assert_eq!(st, StatusCode::OK, "{v}");
@@ -3851,10 +4137,12 @@ flash = \"only\"
         // the task is in the Selection, and the issue reports it
         let (_, v) = json_of(call(r(), Request::get("/api/tasks").body(Body::empty()).unwrap()).await).await;
         assert_eq!(v["selection"], json!([name]));
-        let (_, v) = json_of(call(r(), Request::get("/api/issues/2026-01-02_y").body(Body::empty()).unwrap()).await).await;
+        let (_, v) =
+            json_of(call(r(), Request::get("/api/issues/2026-01-02_y").body(Body::empty()).unwrap()).await).await;
         assert_eq!(v["issue"]["task"], json!({ "name": name, "status": "queued" }));
         let (_, v) = json_of(call(r(), Request::get("/api/issues").body(Body::empty()).unwrap()).await).await;
-        let task_of = |id: &str| v["issues"].as_array().unwrap().iter().find(|i| i["id"] == id).unwrap()["task"].clone();
+        let task_of =
+            |id: &str| v["issues"].as_array().unwrap().iter().find(|i| i["id"] == id).unwrap()["task"].clone();
         assert_eq!(task_of("2026-01-02_y"), json!({ "name": name, "status": "queued" }));
         assert!(task_of("2026-01-01_x").is_null());
         // a second run finds it; the Selection keeps one entry
@@ -3863,7 +4151,11 @@ flash = \"only\"
         assert_eq!((st, &v), (StatusCode::OK, &json!({ "results": [{ "name": name, "outcome": "exists" }] })));
         assert_eq!(tasks::selection(&root), std::slice::from_ref(&name));
         // a skipped issue reports its reason and selects nothing
-        std::fs::write(dir.join("out.txt"), "skipped issue-z-000000: issues/2026-01-01_x.md is not decided\ngenerated 0 task(s), filed 0 issue(s)\n").unwrap();
+        std::fs::write(
+            dir.join("out.txt"),
+            "skipped issue-z-000000: issues/2026-01-01_x.md is not decided\ngenerated 0 task(s), filed 0 issue(s)\n",
+        )
+        .unwrap();
         let (st, v) = json_of(call(r(), post_empty("/api/issues/2026-01-01_x/task")).await).await;
         assert_eq!(st, StatusCode::OK);
         assert_eq!(
@@ -3927,7 +4219,12 @@ flash = \"only\"
         assert_eq!(after, before.replacen("status: decided", "status: done", 1));
         // done, open and unknown issues are refused (409, 409, 404) and unchanged
         let open = std::fs::read_to_string(root.join("issues/2026-01-01_x.md")).unwrap();
-        for (id, want) in [("2026-01-02_y", StatusCode::CONFLICT), ("2026-01-01_x", StatusCode::CONFLICT), ("nope", StatusCode::NOT_FOUND), ("README", StatusCode::NOT_FOUND)] {
+        for (id, want) in [
+            ("2026-01-02_y", StatusCode::CONFLICT),
+            ("2026-01-01_x", StatusCode::CONFLICT),
+            ("nope", StatusCode::NOT_FOUND),
+            ("README", StatusCode::NOT_FOUND),
+        ] {
             let (st, _, _) = call(r(), post_empty(&format!("/api/issues/{id}/done"))).await;
             assert_eq!(st, want, "{id}");
         }
@@ -3943,7 +4240,9 @@ flash = \"only\"
         let r = || app_with_generator(root.clone(), tasks::Launcher::default_cli(), generator.clone());
         let before = std::fs::read_to_string(root.join("issues/2026-01-02_y.md")).unwrap();
         for uri in ["/api/issues/2026-01-02_y/task", "/api/issues/2026-01-02_y/done", "/api/tasks/from-issues"] {
-            for (host, origin) in [("127.0.0.1:7878", "http://evil.example"), ("evil.example:7878", "http://127.0.0.1:7878")] {
+            for (host, origin) in
+                [("127.0.0.1:7878", "http://evil.example"), ("evil.example:7878", "http://127.0.0.1:7878")]
+            {
                 let req = Request::post(uri).header("host", host).header("origin", origin).body(Body::empty()).unwrap();
                 let (st, _, _) = call(r(), req).await;
                 assert_eq!(st, StatusCode::FORBIDDEN, "{uri} {host} {origin}");
@@ -4011,10 +4310,7 @@ flash = \"only\"
 
     #[tokio::test]
     async fn serves_index() {
-        let res = app(PathBuf::from("."))
-            .oneshot(Request::get("/").body(Body::empty()).unwrap())
-            .await
-            .unwrap();
+        let res = app(PathBuf::from(".")).oneshot(Request::get("/").body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(res.status(), StatusCode::OK);
     }
 }

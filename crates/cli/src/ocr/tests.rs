@@ -19,7 +19,11 @@ pub(crate) struct Scratch(PathBuf);
 impl Scratch {
     pub(crate) fn new(name: &str) -> Scratch {
         static N: AtomicUsize = AtomicUsize::new(0);
-        let p = std::env::temp_dir().join(format!("merlit-ocr-{name}-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        let p = std::env::temp_dir().join(format!(
+            "merlit-ocr-{name}-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).unwrap();
         Scratch(p)
@@ -137,7 +141,12 @@ fn new_paper() -> Vec<String> {
 }
 
 /// Run `merlit ocr papers/loose.pdf --no-resolve <flags>` with the fake; (code, calls, stdout+stderr).
-fn run_fake(root: &Path, markdowns: Vec<String>, flags: &[&str], total: Result<usize, String>) -> (u8, Rc<RefCell<Calls>>, String) {
+fn run_fake(
+    root: &Path,
+    markdowns: Vec<String>,
+    flags: &[&str],
+    total: Result<usize, String>,
+) -> (u8, Rc<RefCell<Calls>>, String) {
     let pdf = root.join("papers").join("loose.pdf");
     std::fs::write(&pdf, b"%PDF-1.7 fake").unwrap();
     let calls = Rc::new(RefCell::new(Calls::default()));
@@ -152,7 +161,8 @@ fn run_fake(root: &Path, markdowns: Vec<String>, flags: &[&str], total: Result<u
 }
 
 fn names(dir: &Path) -> Vec<String> {
-    let mut v: Vec<String> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    let mut v: Vec<String> =
+        std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     v.sort();
     v
 }
@@ -214,10 +224,13 @@ fn an_unusable_file_is_refused_before_any_upload() {
     std::fs::write(dir.join("big.pdf"), b"%PDF-1.7 fake").unwrap();
     std::fs::OpenOptions::new().write(true).open(dir.join("big.pdf")).unwrap().set_len(PDF_MAX_BYTES + 1).unwrap();
     let before = names(&dir);
-    for (file, why) in [("empty.pdf", "The PDF is empty"), ("text.pdf", "Not a PDF"), ("big.pdf", "Mistral accepts at most")] {
+    for (file, why) in
+        [("empty.pdf", "The PDF is empty"), ("text.pdf", "Not a PDF"), ("big.pdf", "Mistral accepts at most")]
+    {
         for si in [false, true] {
             let calls = Rc::new(RefCell::new(Calls::default()));
-            let mut fake = Fake { markdowns: new_paper(), calls: calls.clone(), total: Ok(5), biblio: FakeBiblio::default() };
+            let mut fake =
+                Fake { markdowns: new_paper(), calls: calls.clone(), total: Ok(5), biblio: FakeBiblio::default() };
             let pdf = dir.join(file).to_string_lossy().into_owned();
             let mut argv = vec![pdf.as_str(), "--no-resolve", "--no-color"];
             if si {
@@ -265,8 +278,10 @@ fn the_guard_converts_the_rest_without_paying_a_page_twice() {
     let papers = tmp.path().join("papers");
     let folders: Vec<String> = names(&papers).into_iter().filter(|n| n.starts_with("2024_")).collect();
     assert_eq!(folders.len(), 1, "{text}");
-    let raw = Value::parse(&std::fs::read_to_string(papers.join(&folders[0]).join("assets").join("ocr.json")).unwrap()).unwrap();
-    let indexes: Vec<i128> = raw.get("pages").unwrap().as_arr().unwrap().iter().map(|p| p.get("index").unwrap().as_int().unwrap()).collect();
+    let raw = Value::parse(&std::fs::read_to_string(papers.join(&folders[0]).join("assets").join("ocr.json")).unwrap())
+        .unwrap();
+    let indexes: Vec<i128> =
+        raw.get("pages").unwrap().as_arr().unwrap().iter().map(|p| p.get("index").unwrap().as_int().unwrap()).collect();
     assert_eq!(indexes, vec![0, 1, 2, 3, 4]);
     assert_eq!(raw.get("usage_info").unwrap().get("pages_processed"), Some(&Value::Int(5)));
     // the paper is renamed and its PDF moved; the saved copy of the response is gone
@@ -393,7 +408,10 @@ fn paper_identity_uses_the_client_and_falls_back_to_the_text() {
     let d = doc(&[page], 0, 0);
     let work = Value::parse(r#"{"title": ["Water radiolysis at high dose rate"], "issued": {"date-parts": [[2020]]}, "author": [{"family": "Smith", "sequence": "first"}]}"#).unwrap();
     let mut fake = FakeBiblio { works: vec![("10.1000/abc".into(), Ok(work))], ..Default::default() };
-    assert_eq!(paper_identity(&d, true, &mut fake), Some(("Water radiolysis at high dose rate".into(), 2020, Some("Smith".into()))));
+    assert_eq!(
+        paper_identity(&d, true, &mut fake),
+        Some(("Water radiolysis at high dose rate".into(), 2020, Some("Smith".into())))
+    );
     assert_eq!(fake.calls, vec!["work 10.1000/abc"]);
     let mut down = FakeBiblio { works: vec![("10.1000/abc".into(), Err(http(None)))], ..Default::default() };
     let (title, year, _) = paper_identity(&d, true, &mut down).unwrap();
@@ -445,7 +463,8 @@ fn glob_and_inputs() {
     for n in ["a.pdf", "b.pdf", ".hidden.pdf", "c.txt"] {
         std::fs::write(d.join(n), b"x").unwrap();
     }
-    let (pdfs, failures) = expand_inputs(&[d.join("*.pdf").to_string_lossy().into_owned(), d.to_string_lossy().into_owned()]);
+    let (pdfs, failures) =
+        expand_inputs(&[d.join("*.pdf").to_string_lossy().into_owned(), d.to_string_lossy().into_owned()]);
     let got: Vec<String> = pdfs.iter().map(|p| name_of(p)).collect();
     assert_eq!(got[..2], ["a.pdf".to_string(), "b.pdf".to_string()]);
     assert!(failures.is_empty());

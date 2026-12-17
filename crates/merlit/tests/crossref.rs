@@ -75,7 +75,8 @@ fn access(root: &Path, keys: &Keys) -> (crossref::Access, Warnings) {
 fn make(root: &Path, keys: &Keys, queue: &Arc<Queue>, clock: &Arc<FakeClock>, cache: bool) -> (Client, Warnings) {
     let (config, w) = access(root, keys);
     let sink = w.clone();
-    let client = Client::new(root, config, cache, queue.clone(), clock.clone(), Box::new(move |m| sink.lock().unwrap().push(m)));
+    let client =
+        Client::new(root, config, cache, queue.clone(), clock.clone(), Box::new(move |m| sink.lock().unwrap().push(m)));
     (client, w)
 }
 
@@ -98,8 +99,14 @@ fn public_when_nothing_is_set() {
     assert!(w.lock().unwrap().is_empty());
     let st = a.status();
     assert_eq!((s(&st, "mode"), s(&st, "label")), (Value::str("public"), Value::str("Public")));
-    assert_eq!((s(&st, "mailto"), s(&st, "key_set"), s(&st, "key_source")), (Value::Null, Value::Bool(false), Value::Null));
-    assert_eq!((s(&st, "mailto_env"), s(&st, "key_env")), (Value::str("CROSSREF_MAILTO"), Value::str("CROSSREF_PLUS_TOKEN")));
+    assert_eq!(
+        (s(&st, "mailto"), s(&st, "key_set"), s(&st, "key_source")),
+        (Value::Null, Value::Bool(false), Value::Null)
+    );
+    assert_eq!(
+        (s(&st, "mailto_env"), s(&st, "key_env")),
+        (Value::str("CROSSREF_MAILTO"), Value::str("CROSSREF_PLUS_TOKEN"))
+    );
 }
 
 // scenario: external-services/Polite from the machine settings
@@ -108,7 +115,10 @@ fn polite_from_the_machine_settings() {
     let root = tmp("polite");
     set_mailto(&root, MACHINE, "me@example.org");
     let (a, _) = access(&root, &keys(&root, None, &[]));
-    assert_eq!((a.mode(), a.mailto.as_str(), a.mailto_source), (crossref::Mode::Polite, "me@example.org", Some("settings")));
+    assert_eq!(
+        (a.mode(), a.mailto.as_str(), a.mailto_source),
+        (crossref::Mode::Polite, "me@example.org", Some("settings"))
+    );
 }
 
 // scenario: external-services/Environment e-mail beats the settings
@@ -202,7 +212,9 @@ fn mailto_is_url_encoded_on_every_request() {
     c.search("Radiolysis of water & PFAS", 2, None, true).unwrap();
     let urls = q.urls();
     assert_eq!(urls[0], "https://api.crossref.org/works/10.1000/xyz(1)?mailto=a%2Bb%40x.org");
-    assert!(urls[1].starts_with("https://api.crossref.org/works?query.bibliographic=Radiolysis+of+water+%26+PFAS&rows=2"));
+    assert!(
+        urls[1].starts_with("https://api.crossref.org/works?query.bibliographic=Radiolysis+of+water+%26+PFAS&rows=2")
+    );
     assert!(urls[1].ends_with("&mailto=a%2Bb%40x.org"));
     assert_eq!(q.header(0, "user-agent").as_deref(), Some("Merlit/0.1 (mailto:a+b@x.org)"));
 }
@@ -259,7 +271,11 @@ fn backs_off_exponentially_on_429_and_gives_up() {
 fn retry_after_is_honoured_and_capped() {
     let root = tmp("retryafter");
     let clock = FakeClock::new();
-    let q = Queue::new(vec![status(429, &[("Retry-After", "3")]), status(429, &[("Retry-After", "120")]), ok(&work(DOI), &[])]);
+    let q = Queue::new(vec![
+        status(429, &[("Retry-After", "3")]),
+        status(429, &[("Retry-After", "120")]),
+        ok(&work(DOI), &[]),
+    ]);
     let mut c = make(&root, &keys(&root, None, &[]), &q, &clock, true).0;
     assert_eq!(s(&c.work(DOI, true).unwrap(), "DOI"), Value::str(DOI));
     assert_eq!(clock.slept(), [3.0, 60.0]);
@@ -431,7 +447,10 @@ fn a_cache_entry_written_by_crossref_py_is_read() {
     let body = work(DOI);
     let digest = {
         use sha2::Digest;
-        sha2::Sha256::digest(format!("{accept}\n{url}").as_bytes()).iter().map(|b| format!("{b:02x}")).collect::<String>()
+        sha2::Sha256::digest(format!("{accept}\n{url}").as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
     };
     let dir = crossref::cache_dir(&root);
     std::fs::create_dir_all(&dir).unwrap();
@@ -469,7 +488,10 @@ fn errors_never_hold_the_key_or_the_mailto() {
     let k = keys(&root, Some("secret-key"), &[]);
     let q = Queue::new(vec![Err("refused: secret-key a+b@x.org a%2Bb%40x.org".into())]);
     let e = client(&root, &k, &q).work(DOI, true).unwrap_err();
-    assert!(!e.message.contains("secret-key") && !e.message.contains("a+b@x.org") && !e.message.contains("a%2Bb%40x.org"), "{e}");
+    assert!(
+        !e.message.contains("secret-key") && !e.message.contains("a+b@x.org") && !e.message.contains("a%2Bb%40x.org"),
+        "{e}"
+    );
     let q = Queue::new((0..5).map(|_| status(503, &[])).collect());
     let e = client(&root, &k, &q).search("t", 3, None, true).unwrap_err();
     assert!(!e.message.contains("mailto") && e.message.contains("query.bibliographic=t"), "{e}");
@@ -482,11 +504,22 @@ fn errors_never_hold_the_key_or_the_mailto() {
 fn the_connection_test_reports_the_pool() {
     let root = tmp("testpool");
     set_mailto(&root, MACHINE, "me@example.org");
-    let hdrs = [("x-api-pool", "polite-list"), ("x-rate-limit-limit", "3"), ("x-rate-limit-interval", "1s"), ("x-concurrency-limit", "3")];
+    let hdrs = [
+        ("x-api-pool", "polite-list"),
+        ("x-rate-limit-limit", "3"),
+        ("x-rate-limit-interval", "1s"),
+        ("x-concurrency-limit", "3"),
+    ];
     let q = Queue::new(vec![ok(r#"{"message": {"total-results": 1}}"#, &hdrs)]);
     let r = client(&root, &keys(&root, None, &[]), &q).test();
-    assert_eq!((s(&r, "ok"), s(&r, "mode"), s(&r, "pool"), s(&r, "status")), (Value::Bool(true), Value::str("polite"), Value::str("polite-list"), Value::Int(200)));
-    assert_eq!((s(&r, "rate_limit"), s(&r, "interval"), s(&r, "concurrency")), (Value::str("3"), Value::str("1s"), Value::str("3")));
+    assert_eq!(
+        (s(&r, "ok"), s(&r, "mode"), s(&r, "pool"), s(&r, "status")),
+        (Value::Bool(true), Value::str("polite"), Value::str("polite-list"), Value::Int(200))
+    );
+    assert_eq!(
+        (s(&r, "rate_limit"), s(&r, "interval"), s(&r, "concurrency")),
+        (Value::str("3"), Value::str("1s"), Value::str("3"))
+    );
     assert_eq!(q.urls(), ["https://api.crossref.org/works?rows=0&mailto=me%40example.org"]);
 }
 
@@ -495,7 +528,8 @@ fn the_connection_test_reports_the_pool() {
 fn the_connection_test_flags_another_pool() {
     let root = tmp("testother");
     set_mailto(&root, MACHINE, "me@example.org");
-    let r = client(&root, &keys(&root, None, &[]), &Queue::new(vec![ok("{}", &[("x-api-pool", "public-list")])])).test();
+    let r =
+        client(&root, &keys(&root, None, &[]), &Queue::new(vec![ok("{}", &[("x-api-pool", "public-list")])])).test();
     assert_eq!(s(&r, "ok"), Value::Bool(false));
     assert!(s(&r, "message").to_string().contains("Expected the Polite pool"));
 }
@@ -506,7 +540,10 @@ fn the_connection_test_reports_a_rejected_key() {
     let root = tmp("testrejected");
     let q = Queue::new(vec![status(401, &[])]);
     let r = client(&root, &keys(&root, Some("bad-key"), &[]), &q).test();
-    assert_eq!((s(&r, "key_rejected"), s(&r, "ok"), s(&r, "status"), s(&r, "mode")), (Value::Bool(true), Value::Bool(false), Value::Int(401), Value::str("plus")));
+    assert_eq!(
+        (s(&r, "key_rejected"), s(&r, "ok"), s(&r, "status"), s(&r, "mode")),
+        (Value::Bool(true), Value::Bool(false), Value::Int(401), Value::str("plus"))
+    );
     let msg = s(&r, "message").to_string();
     assert!(msg.contains("rejected") && msg.contains("Public") && !r.dumps().contains("bad-key"));
     assert_eq!(q.count(), 1);
@@ -518,7 +555,10 @@ fn the_connection_test_does_not_retry() {
     let root = tmp("testnoretry");
     let q = Queue::new(vec![status(429, &[("x-api-pool", "public-list")])]);
     let r = client(&root, &keys(&root, None, &[]), &q).test();
-    assert_eq!((s(&r, "status"), s(&r, "ok"), s(&r, "pool"), q.count()), (Value::Int(429), Value::Bool(false), Value::str("public-list"), 1));
+    assert_eq!(
+        (s(&r, "status"), s(&r, "ok"), s(&r, "pool"), q.count()),
+        (Value::Int(429), Value::Bool(false), Value::str("public-list"), 1)
+    );
 }
 
 #[test]
@@ -536,7 +576,14 @@ struct Ran {
     err: String,
 }
 
-fn run_cli(root: &Path, k: Keys, machine: &str, command: Command, cache: bool, answers: Vec<Result<merlit_cli::net::Response, String>>) -> (Ran, Arc<Queue>) {
+fn run_cli(
+    root: &Path,
+    k: Keys,
+    machine: &str,
+    command: Command,
+    cache: bool,
+    answers: Vec<Result<merlit_cli::net::Response, String>>,
+) -> (Ran, Arc<Queue>) {
     let q = Queue::new(answers);
     let ctx = Context {
         root: root.to_path_buf(),
@@ -631,14 +678,18 @@ fn cli_search_lists_candidates() {
     let cmd = Command::Search { title: "Alpha".into(), rows: 1 };
     let (r, _) = run_cli(&root, keys(&root, None, &[]), MACHINE, cmd, true, vec![ok(items, &[])]);
     assert_eq!(r.code, 0);
-    assert_eq!(json(&r.out), serde_json::json!([{"DOI": "10.1/a", "title": "Alpha", "year": 2021, "first_author": "A", "container": "J."}]));
+    assert_eq!(
+        json(&r.out),
+        serde_json::json!([{"DOI": "10.1/a", "title": "Alpha", "year": 2021, "first_author": "A", "container": "J."}])
+    );
 }
 
 #[test]
 fn cli_search_selects_fields() {
     let root = tmp("cliselect");
     let cmd = Command::Search { title: "x".into(), rows: 3 };
-    let (_, q) = run_cli(&root, keys(&root, None, &[]), MACHINE, cmd, true, vec![ok(r#"{"message": {"items": []}}"#, &[])]);
+    let (_, q) =
+        run_cli(&root, keys(&root, None, &[]), MACHINE, cmd, true, vec![ok(r#"{"message": {"items": []}}"#, &[])]);
     let url = &q.urls()[0];
     assert!(url.contains("select=DOI%2Ctitle%2Cissued%2Cauthor%2Ccontainer-title") && url.contains("rows=3"), "{url}");
 }
@@ -648,7 +699,8 @@ fn cli_search_selects_fields() {
 fn cli_bibtex() {
     let root = tmp("clibib");
     let cmd = Command::Bibtex { doi: DOI.into() };
-    let (r, _) = run_cli(&root, keys(&root, None, &[]), MACHINE, cmd, true, vec![ok(" @article{k,\n title={T}}\n", &[])]);
+    let (r, _) =
+        run_cli(&root, keys(&root, None, &[]), MACHINE, cmd, true, vec![ok(" @article{k,\n title={T}}\n", &[])]);
     assert_eq!((r.code, r.out.as_str()), (0, "@article{k,\n title={T}}\n"));
 }
 
@@ -668,7 +720,8 @@ fn cli_not_found_exits_3() {
 fn cli_error_exits_1_and_is_redacted() {
     let root = tmp("clierr");
     let cmd = Command::Work { doi: DOI.into(), full: false };
-    let (r, _) = run_cli(&root, keys(&root, Some("cli-secret"), &[]), MACHINE, cmd, true, vec![Err("cli-secret down".into())]);
+    let (r, _) =
+        run_cli(&root, keys(&root, Some("cli-secret"), &[]), MACHINE, cmd, true, vec![Err("cli-secret down".into())]);
     assert_eq!(r.code, 1);
     assert!(!(r.out.clone() + &r.err).contains("cli-secret") && r.err.contains("error:"), "{}", r.err);
 }
@@ -676,9 +729,11 @@ fn cli_error_exits_1_and_is_redacted() {
 #[test]
 fn cli_test_json_always_prints_and_exits_0() {
     let root = tmp("clitest");
-    let (r, _) = run_cli(&root, keys(&root, None, &[]), MACHINE, Command::Test { json: true }, true, vec![status(500, &[])]);
+    let (r, _) =
+        run_cli(&root, keys(&root, None, &[]), MACHINE, Command::Test { json: true }, true, vec![status(500, &[])]);
     assert!(r.code == 0 && json(&r.out)["ok"] == false);
-    let (r, _) = run_cli(&root, keys(&root, None, &[]), MACHINE, Command::Test { json: false }, true, vec![status(500, &[])]);
+    let (r, _) =
+        run_cli(&root, keys(&root, None, &[]), MACHINE, Command::Test { json: false }, true, vec![status(500, &[])]);
     assert!(r.code == 1 && r.out.starts_with("FAILED"), "{}", r.out);
 }
 
@@ -740,7 +795,10 @@ fn the_binary_prints_status_and_exits_3_for_an_unknown_doi() {
     let out = bin(&root, &server.root, &["crossref", "bibtex", "10.1/missing"]);
     assert_eq!(out.status.code(), Some(3));
     let err = String::from_utf8(out.stderr).unwrap();
-    assert!(err.starts_with("error: not on Crossref (HTTP 404): ") && err.contains("(try https://doi.org/<DOI>"), "{err}");
+    assert!(
+        err.starts_with("error: not on Crossref (HTTP 404): ") && err.contains("(try https://doi.org/<DOI>"),
+        "{err}"
+    );
     let out = bin(&root, &server.root, &["crossref", "status", "--json"]);
     assert!(out.status.success());
     assert_eq!(json(&String::from_utf8(out.stdout).unwrap())["mode"], "public");

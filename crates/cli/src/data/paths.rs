@@ -38,6 +38,10 @@ mod tests {
     #[test]
     fn settings_files_are_one_level_below_env() {
         assert!(is_settings("env/PC/settings.toml"));
-        assert!(!is_settings("env/settings.toml") && !is_settings("env/PC/x/settings.toml") && !is_settings("env/PC/other.toml"));
+        assert!(
+            !is_settings("env/settings.toml")
+                && !is_settings("env/PC/x/settings.toml")
+                && !is_settings("env/PC/other.toml")
+        );
     }
 }

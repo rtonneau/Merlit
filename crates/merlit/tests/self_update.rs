@@ -46,7 +46,11 @@ impl Pc {
 
     fn note(&self, what: &str) -> Result<(), String> {
         self.log.borrow_mut().push(what.into());
-        if what == self.failing { Err(format!("{what} failed")) } else { Ok(()) }
+        if what == self.failing {
+            Err(format!("{what} failed"))
+        } else {
+            Ok(())
+        }
     }
 
     /// What the update answers, why the service does not run again, and the order of it all.
@@ -99,7 +103,10 @@ fn the_word_service_stops_before_the_update_and_starts_after_it_also_when_it_fai
 
     // a service that does not run again is said, and the update stays done
     let (done, log) = Pc::new(Some("merlit.exe"), "start merlit.exe").update();
-    assert!(matches!(&done, Ok((Ok(()), Some(why))) if why.contains("start merlit.exe failed") && why.contains("`merlit word enable`")), "{done:?}");
+    assert!(
+        matches!(&done, Ok((Ok(()), Some(why))) if why.contains("start merlit.exe failed") && why.contains("`merlit word enable`")),
+        "{done:?}"
+    );
     assert_eq!(log, order);
 
     // one that cannot be stopped: the program is not replaced

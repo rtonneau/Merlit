@@ -67,7 +67,11 @@ mod tests {
     fn card(root: &Path, folder: &str, key: &str, title: &str) {
         let dir = root.join("papers").join(folder).join("assets");
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(root.join("papers").join(folder).join("card.md"), format!("---\nkey: {key}\ntitle: {title}\n---\n")).unwrap();
+        std::fs::write(
+            root.join("papers").join(folder).join("card.md"),
+            format!("---\nkey: {key}\ntitle: {title}\n---\n"),
+        )
+        .unwrap();
     }
 
     fn cited_by(g: &Graph, root: &Path, folder: &str) -> Vec<String> {

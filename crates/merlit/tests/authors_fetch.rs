@@ -119,7 +119,12 @@ impl Transport for Docs {
         if self.fail {
             return Err(format!("HTTP Error 403: Forbidden for {} {:?}", request.url, request.headers));
         }
-        let answer = |status: u16, reason: &str, body: &str| Response { status, reason: reason.into(), headers: vec![], body: body.as_bytes().to_vec() };
+        let answer = |status: u16, reason: &str, body: &str| Response {
+            status,
+            reason: reason.into(),
+            headers: vec![],
+            body: body.as_bytes().to_vec(),
+        };
         if self.reject_key && request.headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("crossref-api-key")) {
             return Ok(answer(401, "Unauthorized", ""));
         }
@@ -133,7 +138,17 @@ impl Transport for Docs {
 
 /// The documents of one paper (card `folder`) on both services.
 #[allow(clippy::too_many_arguments)]
-fn one_paper(root: &Path, docs: &Docs, oa_authors: Vec<Value>, cr_authors: Vec<Value>, names: &[&str], doi: &str, key: &str, year: u32, folder: &str) {
+fn one_paper(
+    root: &Path,
+    docs: &Docs,
+    oa_authors: Vec<Value>,
+    cr_authors: Vec<Value>,
+    names: &[&str],
+    doi: &str,
+    key: &str,
+    year: u32,
+    folder: &str,
+) {
     card(root, folder, key, year, doi, names);
     docs.add(format!("{OA}{doi}"), json!({ "authorships": oa_authors }).to_string());
     docs.add(format!("{CR}{doi}"), json!({ "message": { "author": cr_authors } }).to_string());
@@ -144,7 +159,14 @@ fn cui(root: &Path, docs: &Docs, oa_authors: Vec<Value>, cr_authors: Vec<Value>)
 }
 
 fn chappuis(root: &Path) -> Arc<Docs> {
-    card(root, "2024_Chappuis", "Chappuis_2024", 2024, CHAPPUIS_DOI, &["Chappuis F.", "Tran H. N.", "Jorge P. G.", "Zein S. A."]);
+    card(
+        root,
+        "2024_Chappuis",
+        "Chappuis_2024",
+        2024,
+        CHAPPUIS_DOI,
+        &["Chappuis F.", "Tran H. N.", "Jorge P. G.", "Zein S. A."],
+    );
     let docs = Docs::new();
     docs.add(format!("{OA}{CHAPPUIS_DOI}"), recorded("openalex_chappuis.json"));
     docs.add(format!("{CR}{CHAPPUIS_DOI}"), recorded("crossref_chappuis.json"));
@@ -157,7 +179,14 @@ type Warnings = Arc<Mutex<Vec<String>>>;
 fn client(docs: &Arc<Docs>, config: Access) -> (Client, Warnings) {
     let w: Warnings = Arc::default();
     let sink = w.clone();
-    let c = Client::new(Path::new("."), config, false, docs.clone(), FakeClock::new(), Box::new(move |m| sink.lock().unwrap().push(m)));
+    let c = Client::new(
+        Path::new("."),
+        config,
+        false,
+        docs.clone(),
+        FakeClock::new(),
+        Box::new(move |m| sink.lock().unwrap().push(m)),
+    );
     (c, w)
 }
 
@@ -176,7 +205,8 @@ fn polite() -> Access {
 /// fetch_details with `docs` serving OpenAlex (key `oa_key`) and, through a real client, Crossref.
 fn fetch_with(root: &Path, author: Option<&str>, docs: &Arc<Docs>, oa_key: &str, config: Access) -> Value {
     let (mut c, _) = client(docs, config);
-    let mut services = Services { openalex: docs.as_ref(), openalex_root: openalex::API_ROOT, openalex_key: oa_key, crossref: &mut c };
+    let mut services =
+        Services { openalex: docs.as_ref(), openalex_root: openalex::API_ROOT, openalex_key: oa_key, crossref: &mut c };
     let r: Fetched = authors::fetch_details(root, author, &mut services).unwrap();
     r.to_value().to_serde()
 }
@@ -186,7 +216,8 @@ fn fetch(root: &Path, docs: &Arc<Docs>) -> Value {
 }
 
 fn by_field(result: &Value, name: &str, field: &str) -> Option<Value> {
-    let found: Vec<&Value> = result["proposals"].as_array().unwrap().iter().filter(|p| p["name"] == name && p["field"] == field).collect();
+    let found: Vec<&Value> =
+        result["proposals"].as_array().unwrap().iter().filter(|p| p["name"] == name && p["field"] == field).collect();
     assert!(found.len() <= 1);
     found.first().map(|v| (*v).clone())
 }
@@ -206,10 +237,16 @@ fn recorded_documents_give_orcid_and_affiliation() {
     assert_eq!((&result["conflicts"], &result["errors"]), (&json!([]), &json!([])));
     let orcid = by_field(&result, "Chappuis F.", "orcid").unwrap();
     assert_eq!(orcid["proposed"], ORCID_B);
-    assert_eq!((&orcid["source"], &orcid["paper"], &orcid["current"]), (&json!("openalex"), &json!("Chappuis_2024"), &Value::Null));
+    assert_eq!(
+        (&orcid["source"], &orcid["paper"], &orcid["current"]),
+        (&json!("openalex"), &json!("Chappuis_2024"), &Value::Null)
+    );
     let aff = by_field(&result, "Chappuis F.", "affiliation").unwrap();
     let text = aff["proposed"].as_str().unwrap();
-    assert!(text.starts_with("Centre Hospitalier Universitaire Vaudois, CH; ") && text.matches("; ").count() >= 1, "{text}");
+    assert!(
+        text.starts_with("Centre Hospitalier Universitaire Vaudois, CH; ") && text.matches("; ").count() >= 1,
+        "{text}"
+    );
     assert_eq!(aff["source"], "openalex");
     assert_eq!(by_field(&result, "Chappuis F.", "full_name").unwrap()["proposed"], "Chappuis, Flore");
     assert!(names(&result).iter().all(|n| n == "Chappuis F."));
@@ -271,8 +308,17 @@ fn invalid_orcid_is_ignored() {
 #[test]
 fn a_field_equal_to_the_current_value_is_not_proposed() {
     let (root, docs) = (tmp("equal"), Docs::new());
-    cui(&root, &docs, vec![oa_author("Junkui Cui", Some(ORCID_A), &[("Univ X", Some("FR"))], &[])], vec![cr("Cui", "Junkui", None)]);
-    std::fs::write(root.join("authors.toml"), format!("[\"Cui J.\"]\nfull_name = \"Cui, Junkui\"\norcid = \"{ORCID_A}\"\naffiliation = \"Univ X, FR\"\n")).unwrap();
+    cui(
+        &root,
+        &docs,
+        vec![oa_author("Junkui Cui", Some(ORCID_A), &[("Univ X", Some("FR"))], &[])],
+        vec![cr("Cui", "Junkui", None)],
+    );
+    std::fs::write(
+        root.join("authors.toml"),
+        format!("[\"Cui J.\"]\nfull_name = \"Cui, Junkui\"\norcid = \"{ORCID_A}\"\naffiliation = \"Univ X, FR\"\n"),
+    )
+    .unwrap();
     assert_eq!(fetch(&root, &docs)["proposals"], json!([]));
 }
 
@@ -280,7 +326,12 @@ fn a_field_equal_to_the_current_value_is_not_proposed() {
 #[test]
 fn a_different_current_value_is_shown_as_current() {
     let (root, docs) = (tmp("current"), Docs::new());
-    cui(&root, &docs, vec![oa_author("Junkui Cui", Some(ORCID_A), &[("Univ X", Some("FR"))], &[])], vec![cr("Cui", "Junkui", None)]);
+    cui(
+        &root,
+        &docs,
+        vec![oa_author("Junkui Cui", Some(ORCID_A), &[("Univ X", Some("FR"))], &[])],
+        vec![cr("Cui", "Junkui", None)],
+    );
     std::fs::write(root.join("authors.toml"), "[\"Cui J.\"]\naffiliation = \"Old Univ\"\n").unwrap();
     let p = by_field(&fetch(&root, &docs), "Cui J.", "affiliation").unwrap();
     assert_eq!((&p["current"], &p["proposed"]), (&json!("Old Univ"), &json!("Univ X, FR")));
@@ -290,8 +341,28 @@ fn a_different_current_value_is_shown_as_current() {
 #[test]
 fn different_orcids_on_two_papers_are_a_conflict() {
     let (root, docs) = (tmp("conflict"), Docs::new());
-    one_paper(&root, &docs, vec![oa("Junkui Cui", Some(ORCID_A))], vec![cr("Cui", "Junkui", None)], &["Cui J."], "10.1/x", "Cui_2020", 2020, "a");
-    one_paper(&root, &docs, vec![oa("Junkui Cui", Some(ORCID_B))], vec![cr("Cui", "Junkui", Some(ORCID_C))], &["Cui J."], "10.1/y", "Cui_2021", 2021, "b");
+    one_paper(
+        &root,
+        &docs,
+        vec![oa("Junkui Cui", Some(ORCID_A))],
+        vec![cr("Cui", "Junkui", None)],
+        &["Cui J."],
+        "10.1/x",
+        "Cui_2020",
+        2020,
+        "a",
+    );
+    one_paper(
+        &root,
+        &docs,
+        vec![oa("Junkui Cui", Some(ORCID_B))],
+        vec![cr("Cui", "Junkui", Some(ORCID_C))],
+        &["Cui J."],
+        "10.1/y",
+        "Cui_2021",
+        2021,
+        "b",
+    );
     let result = fetch(&root, &docs);
     assert_eq!(by_field(&result, "Cui J.", "orcid"), None);
     assert_eq!(
@@ -306,8 +377,28 @@ fn different_orcids_on_two_papers_are_a_conflict() {
 #[test]
 fn the_same_orcid_on_two_papers_is_no_conflict() {
     let (root, docs) = (tmp("sameorcid"), Docs::new());
-    one_paper(&root, &docs, vec![oa("Junkui Cui", Some(ORCID_A))], vec![cr("Cui", "Junkui", None)], &["Cui J."], "10.1/x", "Cui_2020", 2020, "a");
-    one_paper(&root, &docs, vec![oa("Junkui Cui", None)], vec![cr("Cui", "Junkui", Some(ORCID_A))], &["Cui J."], "10.1/y", "Cui_2021", 2021, "b");
+    one_paper(
+        &root,
+        &docs,
+        vec![oa("Junkui Cui", Some(ORCID_A))],
+        vec![cr("Cui", "Junkui", None)],
+        &["Cui J."],
+        "10.1/x",
+        "Cui_2020",
+        2020,
+        "a",
+    );
+    one_paper(
+        &root,
+        &docs,
+        vec![oa("Junkui Cui", None)],
+        vec![cr("Cui", "Junkui", Some(ORCID_A))],
+        &["Cui J."],
+        "10.1/y",
+        "Cui_2021",
+        2021,
+        "b",
+    );
     let result = fetch(&root, &docs);
     assert_eq!(result["conflicts"], json!([]));
     assert_eq!(by_field(&result, "Cui J.", "orcid").unwrap()["source"], "crossref");
@@ -319,9 +410,29 @@ fn the_same_orcid_on_two_papers_is_no_conflict() {
 #[test]
 fn affiliation_comes_from_the_most_recent_paper() {
     let (root, docs) = (tmp("recent"), Docs::new());
-    one_paper(&root, &docs, vec![oa_author("Junkui Cui", None, &[("Old Univ", Some("CN"))], &[])], vec![], &["Cui J."], "10.1/x", "Cui_2019", 2019, "a");
+    one_paper(
+        &root,
+        &docs,
+        vec![oa_author("Junkui Cui", None, &[("Old Univ", Some("CN"))], &[])],
+        vec![],
+        &["Cui J."],
+        "10.1/x",
+        "Cui_2019",
+        2019,
+        "a",
+    );
     let insts = [("New Univ", Some("FR")), ("Lab Y", Some("FR"))];
-    one_paper(&root, &docs, vec![oa_author("Junkui Cui", None, &insts, &[])], vec![], &["Cui J."], "10.1/y", "Cui_2022", 2022, "b");
+    one_paper(
+        &root,
+        &docs,
+        vec![oa_author("Junkui Cui", None, &insts, &[])],
+        vec![],
+        &["Cui J."],
+        "10.1/y",
+        "Cui_2022",
+        2022,
+        "b",
+    );
     let p = by_field(&fetch(&root, &docs), "Cui J.", "affiliation").unwrap();
     assert_eq!((&p["proposed"], &p["paper"]), (&json!("New Univ, FR; Lab Y, FR"), &json!("Cui_2022")));
 }
@@ -329,8 +440,28 @@ fn affiliation_comes_from_the_most_recent_paper() {
 #[test]
 fn same_year_ties_break_by_key() {
     let (root, docs) = (tmp("ties"), Docs::new());
-    one_paper(&root, &docs, vec![oa_author("Junkui Cui", None, &[("Univ A", Some("CN"))], &[])], vec![], &["Cui J."], "10.1/x", "Cui_2020a", 2020, "a");
-    one_paper(&root, &docs, vec![oa_author("Junkui Cui", None, &[("Univ B", Some("CN"))], &[])], vec![], &["Cui J."], "10.1/y", "Cui_2020b", 2020, "b");
+    one_paper(
+        &root,
+        &docs,
+        vec![oa_author("Junkui Cui", None, &[("Univ A", Some("CN"))], &[])],
+        vec![],
+        &["Cui J."],
+        "10.1/x",
+        "Cui_2020a",
+        2020,
+        "a",
+    );
+    one_paper(
+        &root,
+        &docs,
+        vec![oa_author("Junkui Cui", None, &[("Univ B", Some("CN"))], &[])],
+        vec![],
+        &["Cui J."],
+        "10.1/y",
+        "Cui_2020b",
+        2020,
+        "b",
+    );
     let p = by_field(&fetch(&root, &docs), "Cui J.", "affiliation").unwrap();
     assert_eq!((&p["proposed"], &p["paper"]), (&json!("Univ B, CN"), &json!("Cui_2020b")));
 }
@@ -354,7 +485,17 @@ fn institution_without_country_and_duplicates() {
 #[test]
 fn a_paper_without_affiliation_falls_back_to_an_older_one() {
     let (root, docs) = (tmp("older"), Docs::new());
-    one_paper(&root, &docs, vec![oa_author("Junkui Cui", None, &[("Old Univ", Some("CN"))], &[])], vec![], &["Cui J."], "10.1/x", "Cui_2019", 2019, "a");
+    one_paper(
+        &root,
+        &docs,
+        vec![oa_author("Junkui Cui", None, &[("Old Univ", Some("CN"))], &[])],
+        vec![],
+        &["Cui J."],
+        "10.1/x",
+        "Cui_2019",
+        2019,
+        "a",
+    );
     one_paper(&root, &docs, vec![oa("Junkui Cui", None)], vec![], &["Cui J."], "10.1/y", "Cui_2022", 2022, "b");
     assert_eq!(by_field(&fetch(&root, &docs), "Cui J.", "affiliation").unwrap()["paper"], "Cui_2019");
 }
@@ -362,7 +503,12 @@ fn a_paper_without_affiliation_falls_back_to_an_older_one() {
 #[test]
 fn crossref_affiliation_when_openalex_has_none() {
     let (root, docs) = (tmp("craff"), Docs::new());
-    cui(&root, &docs, vec![oa("Junkui Cui", None)], vec![cr_author("Cui", "Junkui", None, &["Univ  Z", "Univ  Z", "Lab"])]);
+    cui(
+        &root,
+        &docs,
+        vec![oa("Junkui Cui", None)],
+        vec![cr_author("Cui", "Junkui", None, &["Univ  Z", "Univ  Z", "Lab"])],
+    );
     let p = by_field(&fetch(&root, &docs), "Cui J.", "affiliation").unwrap();
     assert_eq!((&p["proposed"], &p["source"]), (&json!("Univ Z; Lab"), &json!("crossref")));
 }
@@ -426,14 +572,30 @@ fn unmatched_authors_get_no_proposal() {
 #[test]
 fn errors_are_listed_and_do_not_stop_the_run() {
     let (root, docs) = (tmp("errors"), Docs::new());
-    one_paper(&root, &docs, vec![oa("Junkui Cui", Some(ORCID_A))], vec![cr("Cui", "Junkui", None)], &["Cui J."], "10.1/x", "Cui_2020", 2020, "a");
+    one_paper(
+        &root,
+        &docs,
+        vec![oa("Junkui Cui", Some(ORCID_A))],
+        vec![cr("Cui", "Junkui", None)],
+        &["Cui J."],
+        "10.1/x",
+        "Cui_2020",
+        2020,
+        "a",
+    );
     card(&root, "b", "Bad_2021", 2021, "10.9/missing", &["Bad B."]);
     let result = fetch(&root, &docs);
     assert_eq!(by_field(&result, "Cui J.", "orcid").unwrap()["proposed"], ORCID_A);
     let errors = result["errors"].as_array().unwrap();
-    assert_eq!(errors.iter().map(|e| e["doi"].clone()).collect::<Vec<_>>(), [json!("10.9/missing"), json!("10.9/missing")]);
+    assert_eq!(
+        errors.iter().map(|e| e["doi"].clone()).collect::<Vec<_>>(),
+        [json!("10.9/missing"), json!("10.9/missing")]
+    );
     assert_eq!(errors[0]["message"], "OpenAlex: HTTPError: HTTP Error 404: Not Found");
-    assert!(errors[1]["message"].as_str().unwrap().starts_with("Crossref: NotFound: not on Crossref (HTTP 404)"), "{errors:?}");
+    assert!(
+        errors[1]["message"].as_str().unwrap().starts_with("Crossref: NotFound: not on Crossref (HTTP 404)"),
+        "{errors:?}"
+    );
 }
 
 // scenario: authors/Errors are listed and the run goes on
@@ -479,7 +641,17 @@ fn a_doi_url_prefix_is_dropped() {
 fn author_filter_skips_other_cards() {
     let (root, docs) = (tmp("filter"), Docs::new());
     card(&root, "a", "Gao_2020", 2020, "10.1/g", &["Gao R."]);
-    one_paper(&root, &docs, vec![oa("Junkui Cui", Some(ORCID_A))], vec![], &["Cui J."], "10.1/x", "Cui_2020", 2020, "b");
+    one_paper(
+        &root,
+        &docs,
+        vec![oa("Junkui Cui", Some(ORCID_A))],
+        vec![],
+        &["Cui J."],
+        "10.1/x",
+        "Cui_2020",
+        2020,
+        "b",
+    );
     fetch_with(&root, Some("  Cui   J. "), &docs, "", public());
     assert_eq!(docs.urls(), [format!("{OA}10.1/x"), format!("{CR}10.1/x")]);
 }
@@ -567,19 +739,47 @@ fn fetch_text_output() {
     let docs = chappuis(&root);
     let ran = run_fetch(&root, keys(&root, None, None), &docs, None, false, false);
     assert_eq!(ran.code, 0);
-    assert!(ran.out.contains("Chappuis F.: orcid None -> '0000-0001-9926-3094' (openalex, Chappuis_2024)\n"), "{}", ran.out);
+    assert!(
+        ran.out.contains("Chappuis F.: orcid None -> '0000-0001-9926-3094' (openalex, Chappuis_2024)\n"),
+        "{}",
+        ran.out
+    );
     assert!(ran.out.ends_with(" proposal(s), 0 conflict(s), 0 error(s)\n"), "{}", ran.out);
 }
 
 #[test]
 fn fetch_text_lists_conflicts_and_errors() {
     let (root, docs) = (tmp("textconflict"), Docs::new());
-    one_paper(&root, &docs, vec![oa("Junkui Cui", Some(ORCID_A))], vec![cr("Cui", "Junkui", None)], &["Cui J."], "10.1/x", "Cui_2020", 2020, "a");
-    one_paper(&root, &docs, vec![oa("Junkui Cui", Some(ORCID_B))], vec![], &["Cui J."], "10.1/y", "Cui_2021", 2021, "b");
+    one_paper(
+        &root,
+        &docs,
+        vec![oa("Junkui Cui", Some(ORCID_A))],
+        vec![cr("Cui", "Junkui", None)],
+        &["Cui J."],
+        "10.1/x",
+        "Cui_2020",
+        2020,
+        "a",
+    );
+    one_paper(
+        &root,
+        &docs,
+        vec![oa("Junkui Cui", Some(ORCID_B))],
+        vec![],
+        &["Cui J."],
+        "10.1/y",
+        "Cui_2021",
+        2021,
+        "b",
+    );
     card(&root, "c", "Bad_2022", 2022, "10.9/missing", &["Bad B."]);
     std::fs::write(root.join("authors.toml"), "[\"Cui J.\"]\nfull_name = \"Cui, J. 'x'\"\n").unwrap();
     let ran = run_fetch(&root, keys(&root, None, None), &docs, None, false, false);
-    assert!(ran.out.contains(&format!("Cui J.: CONFLICT {ORCID_B} (openalex: Cui_2021); {ORCID_A} (openalex: Cui_2020)\n")), "{}", ran.out);
+    assert!(
+        ran.out.contains(&format!("Cui J.: CONFLICT {ORCID_B} (openalex: Cui_2021); {ORCID_A} (openalex: Cui_2020)\n")),
+        "{}",
+        ran.out
+    );
     assert!(ran.out.contains("ERROR 10.9/missing: OpenAlex: HTTPError: HTTP Error 404: Not Found\n"), "{}", ran.out);
     assert!(ran.out.ends_with("0 proposal(s), 1 conflict(s), 2 error(s)\n"), "{}", ran.out);
 }
@@ -604,7 +804,11 @@ fn validate_counts_the_authors() {
     assert_eq!(authors::run_validate(&root, &mut out), 0);
     assert!(String::from_utf8(out).unwrap().contains("1 author(s), 0 error(s)"));
     // each error on its own line, exit 1; an entry with no field still counts (authors.py load)
-    std::fs::write(root.join("authors.toml"), "[\"A B.\"]\norcid = \"0000-0002-1825-0098\"\nemail = \"x\"\n\n[\"Roe R.\"]\n").unwrap();
+    std::fs::write(
+        root.join("authors.toml"),
+        "[\"A B.\"]\norcid = \"0000-0002-1825-0098\"\nemail = \"x\"\n\n[\"Roe R.\"]\n",
+    )
+    .unwrap();
     let mut out = Vec::new();
     assert_eq!(authors::run_validate(&root, &mut out), 1);
     assert_eq!(
@@ -721,7 +925,8 @@ fn a_rejected_crossref_key_falls_back_and_the_run_goes_on() {
     let docs = Arc::new(Docs { reject_key: true, ..Docs::default() });
     *docs.docs.lock().unwrap() = recorded.docs.lock().unwrap().clone();
     let (mut c, warnings) = client(&docs, plus());
-    let mut services = Services { openalex: docs.as_ref(), openalex_root: openalex::API_ROOT, openalex_key: "", crossref: &mut c };
+    let mut services =
+        Services { openalex: docs.as_ref(), openalex_root: openalex::API_ROOT, openalex_key: "", crossref: &mut c };
     let result = authors::fetch_details(&root, None, &mut services).unwrap();
     let with_key: Vec<bool> = (1..docs.urls().len()).map(|i| docs.header(i, "crossref-api-key").is_some()).collect();
     assert_eq!(with_key, [true, false]);
@@ -737,7 +942,11 @@ fn fetch_command_public_pool_notes_a_contact_email() {
     let docs = chappuis(&root);
     let ran = run_fetch(&root, keys(&root, None, None), &docs, None, true, false);
     assert_eq!(ran.code, 0);
-    assert!(ran.err.contains("no OpenAlex API key") && ran.err.contains("Polite") && ran.err.contains("Contact e-mail"), "{}", ran.err);
+    assert!(
+        ran.err.contains("no OpenAlex API key") && ran.err.contains("Polite") && ran.err.contains("Contact e-mail"),
+        "{}",
+        ran.err
+    );
     assert_eq!(ran.err, format!("{}\n{}\n", authors::OPENALEX_WARNING, authors::CROSSREF_PUBLIC_NOTE));
     assert!(!ran.err.contains("Plus") && ran.err.matches("WARNING").count() == 1); // the OpenAlex one only
     serde_json::from_str::<Value>(&ran.out).unwrap(); // stdout stays pure JSON
@@ -809,7 +1018,12 @@ fn the_binary_fetches_from_the_mock_servers_with_the_shared_client() {
     FileVault::new(root.join("test-keyring.json")).write_own(spec("openalex").unwrap(), "fake-oa-key").unwrap();
     let openalex = serve(vec![canned(200, &[], &recorded("openalex_chappuis.json"))]);
     let crossref = serve(vec![canned(200, &[("x-api-pool", "polite")], &recorded("crossref_chappuis.json"))]);
-    let out = bin(&root, &openalex.root, &crossref.root, &["authors", "fetch", "--json", "--no-cache", "--author", "Chappuis F."]);
+    let out = bin(
+        &root,
+        &openalex.root,
+        &crossref.root,
+        &["authors", "fetch", "--json", "--no-cache", "--author", "Chappuis F."],
+    );
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(String::from_utf8(out.stderr).unwrap(), "", "polite pool and a key: nothing to say");
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
@@ -825,12 +1039,19 @@ fn the_binary_fetches_from_the_mock_servers_with_the_shared_client() {
 #[test]
 fn the_binary_dumps_and_validates() {
     let root = tmp("bindump");
-    std::fs::write(root.join("authors.toml"), "[\"B b.\"]\nemail = \"b@x.org\"\n[\"A a.\"]\norcid = \"0000-0002-1825-0097\"\n").unwrap();
+    std::fs::write(
+        root.join("authors.toml"),
+        "[\"B b.\"]\nemail = \"b@x.org\"\n[\"A a.\"]\norcid = \"0000-0002-1825-0097\"\n",
+    )
+    .unwrap();
     let out = bin(&root, "http://127.0.0.1:9", "http://127.0.0.1:9", &["authors", "validate"]);
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(String::from_utf8(out.stdout).unwrap(), "2 author(s), 0 error(s)\n");
     let out = bin(&root, "http://127.0.0.1:9", "http://127.0.0.1:9", &["authors", "dump"]);
     assert_eq!(out.status.code(), Some(0));
     let text = std::fs::read_to_string(root.join("authors.toml")).unwrap();
-    assert!(text.ends_with("\n[\"A a.\"]\norcid = \"0000-0002-1825-0097\"\n\n[\"B b.\"]\nemail = \"b@x.org\"\n"), "{text}");
+    assert!(
+        text.ends_with("\n[\"A a.\"]\norcid = \"0000-0002-1825-0097\"\n\n[\"B b.\"]\nemail = \"b@x.org\"\n"),
+        "{text}"
+    );
 }

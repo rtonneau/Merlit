@@ -6,8 +6,8 @@
 use std::cmp::Reverse;
 use std::path::Path;
 
-use merlit_cite::{Citation, CitedWork, Run, Style, Work};
 use axum::http::StatusCode;
+use merlit_cite::{Citation, CitedWork, Run, Style, Work};
 use merlit_cli::open::Target;
 use merlit_cli::references::{self as disk, Refused};
 use merlit_core::authors::fold;
@@ -48,11 +48,19 @@ struct Library {
 impl Library {
     fn read(root: &Path) -> Library {
         let (cards, mut problems) = disk::cards_and_problems(root);
-        let bib = std::fs::read(root.join("library.bib")).map(|b| bib::parse(&String::from_utf8_lossy(&b))).unwrap_or_default();
+        let bib = std::fs::read(root.join("library.bib"))
+            .map(|b| bib::parse(&String::from_utf8_lossy(&b)))
+            .unwrap_or_default();
         let mut entries = Vec::new();
         for (card, known) in cards.iter().zip(references::known_papers(&cards)) {
             match Work::from_card(card, bib.get(&card.key())) {
-                Ok(work) => entries.push(Entry { work, known, source: Source::Paper, folder: Some(card.folder.clone()), paper: None }),
+                Ok(work) => entries.push(Entry {
+                    work,
+                    known,
+                    source: Source::Paper,
+                    folder: Some(card.folder.clone()),
+                    paper: None,
+                }),
                 Err(why) => problems.push(why),
             }
         }
@@ -75,7 +83,12 @@ impl Library {
     fn find(&self, key: &str, copy: Option<&Known>) -> Option<usize> {
         let doi = copy.and_then(|c| c.doi.as_ref());
         let found = doi.and_then(|d| self.entries.iter().position(|e| e.known.doi.as_ref() == Some(d)));
-        let found = found.or_else(|| self.entries.iter().position(|e| e.work.key == key).filter(|i| copy.is_none_or(|c| same_work(&self.entries[*i].known, c))));
+        let found = found.or_else(|| {
+            self.entries
+                .iter()
+                .position(|e| e.work.key == key)
+                .filter(|i| copy.is_none_or(|c| same_work(&self.entries[*i].known, c)))
+        });
         found.map(|i| self.entries[i].paper.unwrap_or(i))
     }
 }
@@ -179,7 +192,11 @@ pub fn missing(work: &Work) -> Vec<&'static str> {
         "school" => "institution",
         name => name,
     };
-    Reference::new(&work.key, &work.kind, &fields).missing().into_iter().filter(|n| work.text(other(n)).is_none()).collect()
+    Reference::new(&work.key, &work.kind, &fields)
+        .missing()
+        .into_iter()
+        .filter(|n| work.text(other(n)).is_none())
+        .collect()
 }
 
 // ---- Formatting ----
@@ -255,16 +272,25 @@ pub fn format(root: &Path, style: &Style, citations: &[DocumentCitation]) -> Res
                     used.push(Used { work: e.work.clone(), known: e.known.clone(), base });
                     used.len() - 1
                 }),
-                (None, Some(known)) => used.iter().position(|u| u.base.is_none() && same_copy(u, key, &known)).unwrap_or_else(|| {
-                    let mut copy = copy.expect("known is made from it");
-                    let taken = |k: &str| library.entries.iter().any(|e| e.work.key == k) || used.iter().any(|u| u.work.key == k);
-                    if !disk::valid_key(key) || taken(key) {
-                        copy.key = copy.free_key(taken);
-                    }
-                    used.push(Used { work: Work::from(&copy), known, base });
-                    used.len() - 1
-                }),
-                (None, None) => return Err(format!("citation {} cites '{key}', which is not in this library, and the document has no details of it", n + 1)),
+                (None, Some(known)) => {
+                    used.iter().position(|u| u.base.is_none() && same_copy(u, key, &known)).unwrap_or_else(|| {
+                        let mut copy = copy.expect("known is made from it");
+                        let taken = |k: &str| {
+                            library.entries.iter().any(|e| e.work.key == k) || used.iter().any(|u| u.work.key == k)
+                        };
+                        if !disk::valid_key(key) || taken(key) {
+                            copy.key = copy.free_key(taken);
+                        }
+                        used.push(Used { work: Work::from(&copy), known, base });
+                        used.len() - 1
+                    })
+                }
+                (None, None) => {
+                    return Err(format!(
+                    "citation {} cites '{key}', which is not in this library, and the document has no details of it",
+                    n + 1
+                ))
+                }
             };
             items.push(CitedWork {
                 key: used[i].work.key.clone(),
@@ -306,7 +332,11 @@ pub fn add(root: &Path, key: &str, copy: &WorkDetails, accept_likely: bool) -> R
     let added = disk::update(root, None, |refs| {
         let copy = WorkDetails::to_carry(&copy.kind, &copy.fields);
         let fields = disk::fields_of(copy.fields.iter().map(|(n, v)| (n.as_str(), v.as_str()))).map_err(refused)?;
-        let r = Reference { key: key.to_string(), kind: import::listed_kind(&copy.kind.to_lowercase()).to_string(), fields };
+        let r = Reference {
+            key: key.to_string(),
+            kind: import::listed_kind(&copy.kind.to_lowercase()).to_string(),
+            fields,
+        };
         if r.field("title").is_none() {
             return Err(refused("the document has no title of this work".into()));
         }
@@ -338,7 +368,8 @@ fn same_copy(used: &Used, key: &str, known: &Known) -> bool {
         return true;
     }
     let same_title = known.title == used.known.title && known.year == used.known.year;
-    (key == used.known.key || key == used.work.key || (same_title && !known.title.is_empty())) && same_work(&used.known, known)
+    (key == used.known.key || key == used.work.key || (same_title && !known.title.is_empty()))
+        && same_work(&used.known, known)
 }
 
 #[cfg(test)]
@@ -407,7 +438,11 @@ mod tests {
         assert_eq!(base.keys("MÜLLER h2o"), ["Muller_2001"]);
         assert_eq!(base.keys("2005"), ["Roe_2005"]);
         assert_eq!(base.keys("smith_2021"), ["Smith_2021"]);
-        assert_eq!(base.keys("doe"), ["Smith_2021", "Doe_2020"], "newest first, the Listed reference of the paper hidden");
+        assert_eq!(
+            base.keys("doe"),
+            ["Smith_2021", "Doe_2020"],
+            "newest first, the Listed reference of the paper hidden"
+        );
         assert_eq!(base.keys("old details"), [""; 0]);
         assert_eq!(base.keys("radiolysis"), ["Doe_2020", "Roe_2005"]);
         assert_eq!(base.keys("doe handbook"), [""; 0], "every word");
@@ -415,14 +450,20 @@ mod tests {
         let one = search(&base.0, "radiolysis", 1);
         assert_eq!((one.hits.len(), one.total), (1, 2));
         let muller = &search(&base.0, "muller", 9).hits[0];
-        assert_eq!((muller.title.as_deref(), muller.authors.as_deref(), muller.source), (Some("Chemistry of H2O"), Some("Müller, Ann"), Source::Listed));
+        assert_eq!(
+            (muller.title.as_deref(), muller.authors.as_deref(), muller.source),
+            (Some("Chemistry of H2O"), Some("Müller, Ann"), Source::Listed)
+        );
     }
 
     // scenario: word-citations/Pane opens the paper in Merlit
     #[test]
     fn a_work_is_opened_as_its_paper_or_its_listed_reference() {
         let base = Base::new("target");
-        base.file("papers/2019_Poe_notes/card.md", "---\nkey: Poe_2019\ntitle: \"Notes\"\nauthors: [Poe E.]\nyear: 2019\n---\n");
+        base.file(
+            "papers/2019_Poe_notes/card.md",
+            "---\nkey: Poe_2019\ntitle: \"Notes\"\nauthors: [Poe E.]\nyear: 2019\n---\n",
+        );
         let opened = |key| target(&base.0, key).map(|t| t.to_string());
         assert_eq!(opened("Poe_2019").as_deref(), Some("paper:2019_Poe_notes"));
         assert_eq!(opened("Muller_2001").as_deref(), Some("reference:Muller_2001"));
@@ -448,7 +489,10 @@ mod tests {
         let base = Base::new("private");
         let (texts, answer) = base.apa(json!([cite("Muller_2001", None)]));
         let work = &answer["works"][0];
-        assert_eq!(work["fields"].as_object().unwrap().keys().collect::<Vec<_>>(), ["author", "publisher", "title", "year"]);
+        assert_eq!(
+            work["fields"].as_object().unwrap().keys().collect::<Vec<_>>(),
+            ["author", "publisher", "title", "year"]
+        );
         std::fs::remove_file(base.0.join("references.bib")).unwrap();
         let (alone, from_copy) = base.apa(json!([{ "items": [{ "key": "Muller_2001", "work": work }] }]));
         assert_eq!((texts, &answer["bibliography"]), (alone, &from_copy["bibliography"]));
@@ -483,15 +527,27 @@ mod tests {
         let base = Base::new("details");
         let old = Some(("Doe, J.", "Radiolisis of water", "2019", "10.1/WATER"));
         // the paper: by its key, by the DOI of the copy, and for its Listed reference
-        let (texts, answer) = base.apa(json!([cite("Doe_2020", None), cite("Other_1", old), cite("Doe_2020x", None), cite("Roe_2005", None)]));
+        let (texts, answer) = base.apa(json!([
+            cite("Doe_2020", None),
+            cite("Other_1", old),
+            cite("Doe_2020x", None),
+            cite("Roe_2005", None)
+        ]));
         assert_eq!(texts, ["(Doe, 2020)", "(Doe, 2020)", "(Doe, 2020)", "(Roe, 2005)"]);
         assert_eq!(answer["citations"][1]["keys"], json!(["Doe_2020"]));
         let works = answer["works"].as_array().unwrap();
-        assert_eq!(works.iter().map(|w| (w["key"].as_str().unwrap(), w["shown"]["source"].as_str().unwrap())).collect::<Vec<_>>(), [("Doe_2020", "paper"), ("Roe_2005", "listed")]);
+        assert_eq!(
+            works
+                .iter()
+                .map(|w| (w["key"].as_str().unwrap(), w["shown"]["source"].as_str().unwrap()))
+                .collect::<Vec<_>>(),
+            [("Doe_2020", "paper"), ("Roe_2005", "listed")]
+        );
         assert_eq!(works[0]["fields"]["title"], "Radiolysis of water");
         assert_eq!(answer["bibliography"].as_array().unwrap().len(), 2);
         // a Listed reference without DOI whose title was corrected
-        let (_, answer) = base.apa(json!([cite("Roe_2005", Some(("Roe, R.", "Pulse radiolysis handbok", "2005", "")))]));
+        let (_, answer) =
+            base.apa(json!([cite("Roe_2005", Some(("Roe, R.", "Pulse radiolysis handbok", "2005", "")))]));
         assert_eq!(answer["works"][0]["shown"]["source"], "listed");
     }
 
@@ -501,15 +557,30 @@ mod tests {
         let far = Some(("Far, F.", "Work from elsewhere", "1999", "10.9/far"));
         // the key of a paper, for another work: it gets a key of its own and the paper keeps its one
         let twin = Some(("Doe, Z.", "Something else entirely", "2020", "10.9/twin"));
-        let (texts, answer) = base.apa(json!([cite("Far_1999", far), cite("Doe_2020", twin), cite("Doe_2020", None), cite("Doe_2020", twin), cite("Far", far)]));
-        assert!(texts[0] == "(Far, 1999)" && texts[0] == texts[4] && texts[1] == texts[3] && texts[1] != texts[2], "{texts:?}");
+        let (texts, answer) = base.apa(json!([
+            cite("Far_1999", far),
+            cite("Doe_2020", twin),
+            cite("Doe_2020", None),
+            cite("Doe_2020", twin),
+            cite("Far", far)
+        ]));
+        assert!(
+            texts[0] == "(Far, 1999)" && texts[0] == texts[4] && texts[1] == texts[3] && texts[1] != texts[2],
+            "{texts:?}"
+        );
         let keys: Vec<&Value> = answer["citations"].as_array().unwrap().iter().map(|c| &c["keys"][0]).collect();
         assert_eq!(keys, ["Far_1999", "Doe_2020a", "Doe_2020", "Doe_2020a", "Far_1999"]);
-        assert_eq!(answer["works"].as_array().unwrap().iter().filter(|w| w["shown"]["source"] == "document").count(), 2);
+        assert_eq!(
+            answer["works"].as_array().unwrap().iter().filter(|w| w["shown"]["source"] == "document").count(),
+            2
+        );
 
         // the answer given back, as the pane keeps it, changes nothing more; also in a base without any work
         let works = answer["works"].as_array().unwrap();
-        let kept: Vec<Value> = keys.iter().map(|k| json!({ "items": [{ "key": k, "work": works.iter().find(|w| w["key"] == **k) }] })).collect();
+        let kept: Vec<Value> = keys
+            .iter()
+            .map(|k| json!({ "items": [{ "key": k, "work": works.iter().find(|w| w["key"] == **k) }] }))
+            .collect();
         assert_eq!(base.apa(json!(kept)).1, answer);
         let empty = Base(std::env::temp_dir().join(format!("merlit-word-base-empty-{}", std::process::id())));
         std::fs::create_dir_all(&empty.0).unwrap();
@@ -538,7 +609,10 @@ mod tests {
         std::fs::create_dir_all(&base.0).unwrap();
         let (alone, from_document) = base.apa(document);
         assert_eq!(alone, texts);
-        assert_eq!((&from_document["citations"], &from_document["bibliography"]), (&answer["citations"], &answer["bibliography"]));
+        assert_eq!(
+            (&from_document["citations"], &from_document["bibliography"]),
+            (&answer["citations"], &answer["bibliography"])
+        );
         assert_eq!(from_document["bibliography"].as_array().unwrap().len(), 4);
         assert!(from_document["works"].as_array().unwrap().iter().all(|w| w["shown"]["source"] == "document"));
     }
@@ -548,7 +622,9 @@ mod tests {
     #[test]
     fn corrected_details_and_then_the_paper_reach_a_document_that_cites_the_work() {
         let base = Base::new("ingested");
-        let listed = |title: &str, year: &str| format!("@article{{Late_2022,\n  author = {{Late, L.}},\n  title = {{{title}}},\n  journal = {{J}},\n  year = {{{year}}},\n  doi = {{10.1/late}},\n}}\n");
+        let listed = |title: &str, year: &str| {
+            format!("@article{{Late_2022,\n  author = {{Late, L.}},\n  title = {{{title}}},\n  journal = {{J}},\n  year = {{{year}}},\n  doi = {{10.1/late}},\n}}\n")
+        };
         base.file("references.bib", &listed("Before", "2022"));
         let (_, answer) = base.apa(json!([cite("Late_2022", None)]));
         let held = json!([{ "items": [{ "key": "Late_2022", "work": answer["works"][0] }] }]);
@@ -560,7 +636,10 @@ mod tests {
         base.card("Late_2024", "[Late L.]", "As published", "2024", "10.1/LATE");
         let (texts, answer) = base.apa(held);
         assert_eq!((texts[0].as_str(), &answer["citations"][0]["keys"][0]), ("(Late, 2024)", &json!("Late_2024")));
-        assert_eq!((&answer["works"][0]["shown"]["source"], &answer["works"][0]["fields"]["title"]), (&json!("paper"), &json!("As published")));
+        assert_eq!(
+            (&answer["works"][0]["shown"]["source"], &answer["works"][0]["fields"]["title"]),
+            (&json!("paper"), &json!("As published"))
+        );
         assert!(answer["bibliography"][0].to_string().contains("As published"));
     }
 
@@ -573,9 +652,14 @@ mod tests {
             (work["key"].as_str().unwrap().to_string(), serde_json::from_value::<WorkDetails>(work.clone()).unwrap())
         };
         // a key that a paper has, and one that is no key
-        let cited = json!([cite("Doe_2020", Some(("Doe, Z.", "Something else entirely", "2020", ""))), cite("../x {", Some(("Far, F.", "Work from {\\\"e}lsewhere", "1999", "")))]);
+        let cited = json!([
+            cite("Doe_2020", Some(("Doe, Z.", "Something else entirely", "2020", ""))),
+            cite("../x {", Some(("Far, F.", "Work from {\\\"e}lsewhere", "1999", "")))
+        ]);
         let (texts, answer) = base.apa(cited);
-        let held: Vec<Value> = (0..2).map(|i| json!({ "items": [{ "key": answer["works"][i]["key"], "work": answer["works"][i] }] })).collect();
+        let held: Vec<Value> = (0..2)
+            .map(|i| json!({ "items": [{ "key": answer["works"][i]["key"], "work": answer["works"][i] }] }))
+            .collect();
         for (i, expected) in ["Doe_2020a", "Far_1999"].into_iter().enumerate() {
             let (key, mut work) = details(&answer, i);
             assert_eq!(key, expected);
@@ -589,9 +673,15 @@ mod tests {
         let far = refs.get("Far_1999").unwrap();
         assert_eq!((far.kind.as_str(), far.field("note"), refs.list().len()), ("incollection", None, 5));
         let (after, answer) = base.apa(json!(held));
-        assert!(after == texts && answer["works"].as_array().unwrap().iter().all(|w| w["shown"]["source"] == "listed"), "{answer}");
+        assert!(
+            after == texts && answer["works"].as_array().unwrap().iter().all(|w| w["shown"]["source"] == "listed"),
+            "{answer}"
+        );
 
-        let work = |fields: &[(&str, &str)]| WorkDetails { kind: "misc".into(), fields: fields.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect() };
+        let work = |fields: &[(&str, &str)]| WorkDetails {
+            kind: "misc".into(),
+            fields: fields.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect(),
+        };
         let refused = |fields: &[(&str, &str)], accept: bool| add(&base.0, "New_1", &work(fields), accept).unwrap_err();
         let likely = refused(&[("title", "Work from {\\\"e}lsewhere"), ("year", "1999")], false);
         assert!(likely.likely && likely.why.contains("add it anyway"), "{}", likely.why);
@@ -605,7 +695,8 @@ mod tests {
     #[test]
     fn a_work_without_details_fails_the_whole_document() {
         let base = Base::new("unknown");
-        let citations: Vec<DocumentCitation> = serde_json::from_value(json!([cite("Doe_2020", None), cite("Nobody_1900", None)])).unwrap();
+        let citations: Vec<DocumentCitation> =
+            serde_json::from_value(json!([cite("Doe_2020", None), cite("Nobody_1900", None)])).unwrap();
         let style = merlit_cite::styles::load(&merlit_cli::source::DiskSource::new(&base.0), "apa").unwrap();
         let why = format(&base.0, &style, &citations).unwrap_err();
         assert!(why.contains("citation 2") && why.contains("Nobody_1900"), "{why}");

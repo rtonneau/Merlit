@@ -67,8 +67,7 @@ fn assert_matches(what: &str, i: usize, text: &str, got: &[f32], want: &[f32]) {
 #[test]
 #[ignore = "needs the model in the Hugging Face cache; run with --release -- --ignored bge"]
 fn bge_matches_the_python_reference_vectors() {
-    let fixture: serde_json::Value =
-        serde_json::from_str(include_str!("fixtures/bge_small_reference.json")).unwrap();
+    let fixture: serde_json::Value = serde_json::from_str(include_str!("fixtures/bge_small_reference.json")).unwrap();
     assert_eq!(fixture["model"], MODEL_ID);
     assert_eq!(fixture["revision"], REVISION);
     assert_eq!(fixture["query_prefix"], QUERY_PREFIX);

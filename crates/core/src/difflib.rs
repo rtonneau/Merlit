@@ -163,7 +163,13 @@ impl<'a, T: Eq + Hash> SequenceMatcher<'a, T> {
         let mut group = Vec::new();
         for mut c in codes {
             if c.tag == Tag::Equal && c.i2 - c.i1 > nn {
-                group.push(Opcode { tag: Tag::Equal, i1: c.i1, i2: c.i2.min(c.i1 + n), j1: c.j1, j2: c.j2.min(c.j1 + n) });
+                group.push(Opcode {
+                    tag: Tag::Equal,
+                    i1: c.i1,
+                    i2: c.i2.min(c.i1 + n),
+                    j1: c.j1,
+                    j2: c.j2.min(c.j1 + n),
+                });
                 groups.push(std::mem::take(&mut group));
                 c.i1 = c.i1.max(c.i2.saturating_sub(n));
                 c.j1 = c.j1.max(c.j2.saturating_sub(n));
@@ -234,7 +240,20 @@ mod tests {
         );
         assert_eq!(
             unified_diff(&a, &b, "current", "rebuilt", 1),
-            ["--- current", "+++ rebuilt", "@@ -1,3 +1,3 @@", " a", "-b", "+B", " c", "@@ -6,2 +6,3 @@", " f", "-g", "+G", "+h"]
+            [
+                "--- current",
+                "+++ rebuilt",
+                "@@ -1,3 +1,3 @@",
+                " a",
+                "-b",
+                "+B",
+                " c",
+                "@@ -6,2 +6,3 @@",
+                " f",
+                "-g",
+                "+G",
+                "+h"
+            ]
         );
         assert!(unified_diff(&a, &a, "x", "y", 0).is_empty());
         assert_eq!(unified_diff(&[], &["x"], "c", "r", 0), ["--- c", "+++ r", "@@ -0,0 +1 @@", "+x"]);
@@ -253,7 +272,8 @@ mod tests {
         }
         let a: Vec<&str> = a.iter().map(String::as_str).collect();
         let b: Vec<&str> = b.iter().map(String::as_str).collect();
-        let changed: Vec<String> = unified_diff(&a, &b, "c", "r", 0).into_iter().filter(|d| !d.starts_with("@@")).collect();
+        let changed: Vec<String> =
+            unified_diff(&a, &b, "c", "r", 0).into_iter().filter(|d| !d.starts_with("@@")).collect();
         assert_eq!(changed, ["--- c", "+++ r", "-line 7", "+LINE 7", "-line 57", "+LINE 57", "-line 107", "+LINE 107"]);
     }
 }

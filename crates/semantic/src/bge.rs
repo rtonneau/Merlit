@@ -70,13 +70,10 @@ impl Bge {
     pub fn from_files(config: &Path, tokenizer: &Path, weights: &Path) -> Result<Bge> {
         let config: Config = serde_json::from_slice(&read(config)?)
             .map_err(|e| Error::embed(format!("{MODEL_ID}: config.json: {e}")))?;
-        let mut tokenizer = Tokenizer::from_file(tokenizer)
-            .map_err(|e| Error::embed(format!("{MODEL_ID}: tokenizer.json: {e}")))?;
+        let mut tokenizer =
+            Tokenizer::from_file(tokenizer).map_err(|e| Error::embed(format!("{MODEL_ID}: tokenizer.json: {e}")))?;
         tokenizer
-            .with_truncation(Some(TruncationParams {
-                max_length: MAX_WORD_PIECES,
-                ..Default::default()
-            }))
+            .with_truncation(Some(TruncationParams { max_length: MAX_WORD_PIECES, ..Default::default() }))
             .map_err(|e| Error::embed(format!("{MODEL_ID}: truncation: {e}")))?;
         tokenizer.with_padding(Some(PaddingParams {
             strategy: PaddingStrategy::BatchLongest,
@@ -86,25 +83,20 @@ impl Bge {
         let device = Device::Cpu;
         let vb = VarBuilder::from_buffered_safetensors(read(weights)?, DType::F32, &device)
             .map_err(|e| Error::embed(format!("{MODEL_ID}: model.safetensors: {e}")))?;
-        let model = BertModel::load(vb, &config)
-            .map_err(|e| Error::embed(format!("{MODEL_ID}: loading the weights: {e}")))?;
+        let model =
+            BertModel::load(vb, &config).map_err(|e| Error::embed(format!("{MODEL_ID}: loading the weights: {e}")))?;
         Ok(Bge { model, tokenizer, device })
     }
 
     /// The number of word-pieces of `text` before the model's 512 cut (special tokens included).
     pub fn word_pieces(&self, text: &str) -> Result<usize> {
-        let e = self
-            .tokenizer
-            .encode(text, true)
-            .map_err(|e| Error::embed(format!("{MODEL_ID}: tokenizing: {e}")))?;
+        let e = self.tokenizer.encode(text, true).map_err(|e| Error::embed(format!("{MODEL_ID}: tokenizing: {e}")))?;
         Ok(e.get_ids().len() + e.get_overflowing().iter().map(|o| o.get_ids().len()).sum::<usize>())
     }
 
     fn embed_batch(&self, texts: &[&str]) -> candle_core::Result<Vec<Vec<f32>>> {
-        let encodings = self
-            .tokenizer
-            .encode_batch(texts.to_vec(), true)
-            .map_err(|e| candle_core::Error::Msg(e.to_string()))?;
+        let encodings =
+            self.tokenizer.encode_batch(texts.to_vec(), true).map_err(|e| candle_core::Error::Msg(e.to_string()))?;
         let rows = encodings.len();
         let width = encodings.iter().map(|e| e.get_ids().len()).max().unwrap_or(0);
         let mut ids = Vec::with_capacity(rows * width);
@@ -149,10 +141,7 @@ impl Bge {
     fn embed_texts(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
         let mut out = Vec::with_capacity(texts.len());
         for batch in texts.chunks(BATCH) {
-            out.extend(
-                self.embed_batch(batch)
-                    .map_err(|e| Error::embed(format!("{MODEL_ID}: {e}")))?,
-            );
+            out.extend(self.embed_batch(batch).map_err(|e| Error::embed(format!("{MODEL_ID}: {e}")))?);
         }
         Ok(out)
     }
@@ -164,16 +153,18 @@ fn read(path: &Path) -> Result<Vec<u8>> {
 
 /// The folder of a pinned snapshot in an HF cache.
 fn snapshot_dir(cache: &Cache, model_id: &str, revision: &str) -> PathBuf {
-    cache
-        .path()
-        .join(Repo::new(model_id.to_string(), RepoType::Model).folder_name())
-        .join("snapshots")
-        .join(revision)
+    cache.path().join(Repo::new(model_id.to_string(), RepoType::Model).folder_name()).join("snapshots").join(revision)
 }
 
 /// The paths of `files` in the pinned snapshot of `model_id`, downloading what the cache lacks.
 /// Shared with the cross-encoder ([`crate::rerank`]).
-pub(crate) fn locate(cache: &Cache, endpoint: Option<&str>, model_id: &str, revision: &str, files: &[&str]) -> Result<Vec<PathBuf>> {
+pub(crate) fn locate(
+    cache: &Cache,
+    endpoint: Option<&str>,
+    model_id: &str,
+    revision: &str,
+    files: &[&str],
+) -> Result<Vec<PathBuf>> {
     let dir = snapshot_dir(cache, model_id, revision);
     if files.iter().all(|f| dir.join(f).is_file()) {
         return Ok(files.iter().map(|f| dir.join(f)).collect());

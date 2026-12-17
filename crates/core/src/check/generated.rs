@@ -98,7 +98,8 @@ pub fn authors_problems(src: &dyn FileSource, paths: &Paths) -> (Vec<Failure>, V
         Ok(d) => d,
         Err(e) => return (vec![Failure::new(e, None, "authors")], Vec::new()),
     };
-    let used: BTreeSet<String> = authors::card_authors(src).into_iter().flat_map(|(_, _, row)| row.into_iter().map(|(n, _)| n)).collect();
+    let used: BTreeSet<String> =
+        authors::card_authors(src).into_iter().flat_map(|(_, _, row)| row.into_iter().map(|(n, _)| n)).collect();
     let (errors, warnings) = authors::validate(&details, &|n| used.contains(n));
     (errors.into_iter().map(|e| Failure::new(e, None, "authors")).collect(), warnings)
 }

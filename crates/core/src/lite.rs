@@ -191,7 +191,9 @@ pub fn assemble_pages(doc: &Value, conv: &mut Conversion) -> Result<String, Stri
         let mut text = text_field(page, "markdown").to_string();
         let index = match get(page, "index") {
             None => position as i64,
-            Some(v) => v.as_i64().ok_or_else(|| format!("OCR response page {position}: index {v} is not an integer"))?,
+            Some(v) => {
+                v.as_i64().ok_or_else(|| format!("OCR response page {position}: index {v} is not an integer"))?
+            }
         };
         for image in list_field(page, "images") {
             let image_id = id_field(image, "id");
@@ -204,7 +206,8 @@ pub fn assemble_pages(doc: &Value, conv: &mut Conversion) -> Result<String, Stri
             }
             seen.insert(name.clone());
             let Some(blob) = decode_image(get(image, "image_base64")) else {
-                conv.warnings.push(format!("Page {index}: image {image_id} has no usable data; its link is left as is."));
+                conv.warnings
+                    .push(format!("Page {index}: image {image_id} has no usable data; its link is left as is."));
                 continue;
             };
             match conv.images.iter_mut().find(|(n, _)| *n == name) {
@@ -214,7 +217,8 @@ pub fn assemble_pages(doc: &Value, conv: &mut Conversion) -> Result<String, Stri
             text = link_re(&image_id).replace_all(&text, NoExpand(&format!("](assets/{name})"))).into_owned();
         }
         for table in list_field(page, "tables") {
-            let (Some(Value::String(id)), Some(Value::String(content))) = (get(table, "id"), get(table, "content")) else {
+            let (Some(Value::String(id)), Some(Value::String(content))) = (get(table, "id"), get(table, "content"))
+            else {
                 continue;
             };
             if id.is_empty() {
@@ -236,7 +240,8 @@ pub fn assemble_pages(doc: &Value, conv: &mut Conversion) -> Result<String, Stri
 pub fn ref_heading() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        let words = "references(?: and notes)?|bibliography|literature cited|works cited|cited literature".replace('i', "[iıİ]");
+        let words = "references(?: and notes)?|bibliography|literature cited|works cited|cited literature"
+            .replace('i', "[iıİ]");
         py_regex(&format!(r"^(?:#+\s*)?(?:\d+\.?\s*)?\**\s*(?i:{words})\s*\**\s*:?\s*$"))
     })
 }
@@ -295,7 +300,8 @@ pub fn parse_references(lines: &[&str]) -> (Vec<(u64, String)>, bool) {
             current.push(strip(line).to_string());
         }
     }
-    let entries = items.into_iter().enumerate().filter(|(_, t)| !t.is_empty()).map(|(i, t)| (i as u64 + 1, t)).collect();
+    let entries =
+        items.into_iter().enumerate().filter(|(_, t)| !t.is_empty()).map(|(i, t)| (i as u64 + 1, t)).collect();
     (entries, false)
 }
 
@@ -315,7 +321,8 @@ pub fn split_references(markdown: &str, doc: &Value, conv: &mut Conversion) -> S
             static HASHES: OnceLock<Regex> = OnceLock::new();
             let hashes = HASHES.get_or_init(|| py_regex(r"^\s*(#+)"));
             let level = hashes.captures(lines[start]).map_or("##".to_string(), |c| c[1].to_string());
-            let mut pointer = vec![format!("{level} References"), String::new(), pointer_line(entries.len()), String::new()];
+            let mut pointer =
+                vec![format!("{level} References"), String::new(), pointer_line(entries.len()), String::new()];
             conv.references = entries;
             conv.numbered = numbered;
             let runs_into = lines[start + 1..end].iter().rfind(|ln| mdtrim::is_marker(ln));
@@ -402,7 +409,8 @@ fn link_citations_in(s: &str, known: &HashSet<u64>, count: &mut usize) -> String
         let linked = match expand_numbers(&m[1]) {
             Some(numbers) if !numbers.is_empty() && numbers.iter().all(|n| known.contains(n)) => {
                 *count += 1;
-                let inner = digits.replace_all(&m[1], |d: &regex::Captures| format!("[{0}]({REFS_LINK}#ref-{0})", &d[0]));
+                let inner =
+                    digits.replace_all(&m[1], |d: &regex::Captures| format!("[{0}]({REFS_LINK}#ref-{0})", &d[0]));
                 format!("[{inner}]")
             }
             _ => m[0].to_string(),
@@ -632,7 +640,10 @@ mod tests {
     // test_references_section_ignores_markers_and_keeps_the_page_it_runs_into
     #[test]
     fn references_section_ignores_markers_and_keeps_the_page_it_runs_into() {
-        let doc = pages(&["# Intro\n\nbody", "## References\n\n[1] Doe A. First.", "[2] Roe B. Second.\n\n## Appendix\n\nextra"], 0);
+        let doc = pages(
+            &["# Intro\n\nbody", "## References\n\n[1] Doe A. First.", "[2] Roe B. Second.\n\n## Appendix\n\nextra"],
+            0,
+        );
         let conv = convert(&doc).unwrap();
         assert_eq!(conv.references.iter().map(|(n, _)| *n).collect::<Vec<_>>(), [1, 2]);
         assert!(conv.references.iter().all(|(_, t)| !t.contains("page")));
@@ -653,8 +664,10 @@ mod tests {
     #[test]
     fn citations_are_linked_outside_math_only_to_known_references() {
         let doc = pages(
-            &["Text [1], [2-3], [1, 3] and [9]; $x[1]$ a[1] ![1] [1](u) [1]: \\[1] [3–1] $$[2]$$ [2]",
-              "## References\n\n[1] A.\n[2] B.\n[3] C."],
+            &[
+                "Text [1], [2-3], [1, 3] and [9]; $x[1]$ a[1] ![1] [1](u) [1]: \\[1] [3–1] $$[2]$$ [2]",
+                "## References\n\n[1] A.\n[2] B.\n[3] C.",
+            ],
             0,
         );
         let conv = convert(&doc).unwrap();
@@ -662,7 +675,15 @@ mod tests {
         let l = |n: u32| format!("[{n}](assets/references.md#ref-{n})");
         assert_eq!(
             first,
-            format!("Text [{}], [{}-{}], [{}, {}] and [9]; $x[1]$ a[1] ![1] [1](u) [1]: \\[1] [3–1] $$[2]$$ [{}]", l(1), l(2), l(3), l(1), l(3), l(2))
+            format!(
+                "Text [{}], [{}-{}], [{}, {}] and [9]; $x[1]$ a[1] ![1] [1](u) [1]: \\[1] [3–1] $$[2]$$ [{}]",
+                l(1),
+                l(2),
+                l(3),
+                l(1),
+                l(3),
+                l(2)
+            )
         );
         assert_eq!(conv.citations, 4);
     }
@@ -681,15 +702,32 @@ mod tests {
             conv.markdown,
             "<!-- page 1 -->\n\n![a](assets/img-0.jpeg) ![b]( img-1.jpeg ) | a |\n|---|\n\n<!-- page 2 -->\n\n![c](assets/p1-img-0.jpeg)\n"
         );
-        assert_eq!(conv.warnings, ["Page 0: image img-1.jpeg has no usable data; its link is left as is.", NO_REFERENCES]);
+        assert_eq!(
+            conv.warnings,
+            ["Page 0: image img-1.jpeg has no usable data; its link is left as is.", NO_REFERENCES]
+        );
     }
 
     #[test]
     fn strict_base64_is_pythons() {
         for (s, ok) in [
-            ("", true), ("AAAA", true), ("AAAA==", false), ("AB==", true), ("ABC=", true), ("A", false), ("AB=", false),
-            ("=", false), ("AB==\n", false), ("AB=C", false), ("ABC", false), ("AB===", false), ("ABC==", false),
-            ("Q UJD", false), ("QUI=QUI=", false), ("QUJD", true), ("é", false),
+            ("", true),
+            ("AAAA", true),
+            ("AAAA==", false),
+            ("AB==", true),
+            ("ABC=", true),
+            ("A", false),
+            ("AB=", false),
+            ("=", false),
+            ("AB==\n", false),
+            ("AB=C", false),
+            ("ABC", false),
+            ("AB===", false),
+            ("ABC==", false),
+            ("Q UJD", false),
+            ("QUI=QUI=", false),
+            ("QUJD", true),
+            ("é", false),
         ] {
             assert_eq!(strict_base64(s).is_some(), ok, "{s:?}");
         }
@@ -716,7 +754,10 @@ mod tests {
             {"index": 1, "markdown": "![b](img-0.jpeg)", "images": [{"id": "img-0.jpeg", "image_base64": "QUI="}]},
         ]});
         let conv = convert(&doc).unwrap();
-        assert_eq!(conv.images, [("img-0.jpeg".to_string(), b"hello".to_vec()), ("p1-img-0.jpeg".to_string(), b"AB".to_vec())]);
+        assert_eq!(
+            conv.images,
+            [("img-0.jpeg".to_string(), b"hello".to_vec()), ("p1-img-0.jpeg".to_string(), b"AB".to_vec())]
+        );
         assert_eq!(conv.tables, 2);
     }
 
@@ -735,8 +776,14 @@ mod tests {
 
     #[test]
     fn unnumbered_references_are_items_or_paragraphs() {
-        assert_eq!(parse_references(&["- Doe A.", "  more", "- Roe B."]), (vec![(1, "Doe A. more".into()), (2, "Roe B.".into())], false));
-        assert_eq!(parse_references(&["Doe A.", "", "Roe B.", "x"]), (vec![(1, "Doe A.".into()), (2, "Roe B. x".into())], false));
+        assert_eq!(
+            parse_references(&["- Doe A.", "  more", "- Roe B."]),
+            (vec![(1, "Doe A. more".into()), (2, "Roe B.".into())], false)
+        );
+        assert_eq!(
+            parse_references(&["Doe A.", "", "Roe B.", "x"]),
+            (vec![(1, "Doe A.".into()), (2, "Roe B. x".into())], false)
+        );
         assert_eq!(parse_references(&["1 Doe A.", "2 roe B.", "3 Poe C."]).0.len(), 2);
         assert_eq!(parse_references(&["１２. Fullwidth digits."]).0, [(12, "Fullwidth digits.".to_string())]);
     }
