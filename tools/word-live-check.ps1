@@ -171,6 +171,19 @@ function Confirm-That([string]$What, [bool]$Holds, $Seen) {
     if (-not $Holds) { $script:wrong++; Write-Host "       $($Seen | ConvertTo-Json -Depth 8 -Compress)" }
 }
 
+# Whether the ribbon of Word shows a group of this name. The pane itself is not part of the ribbon
+function Test-Ribbon([string]$Group) {
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $is = { param($property, $value) [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::$property, $value) }
+    $wanted = [Windows.Automation.AndCondition]::new((& $is 'NameProperty' $Group), (& $is 'ClassNameProperty' 'NetUIChunk'))
+    foreach ($process in Get-Word) {
+        foreach ($window in [Windows.Automation.AutomationElement]::RootElement.FindAll('Children', (& $is 'ProcessIdProperty' $process.Id))) {
+            if ($window.FindFirst('Descendants', $wanted)) { return $true }
+        }
+    }
+    $false
+}
+
 # Close our document, and Word when nothing else is open in it
 function Close-Word {
     $script:doc.Close(0)
@@ -399,10 +412,12 @@ try {
     $asked = Get-Content "$dir/requests.log"
     Confirm-That 'the guard refused nothing of Word' (-not ($asked -match '^403')) @($asked -match '^403')
     if (Get-Process LogonUI -ErrorAction SilentlyContinue) {
-        Write-Host 'not run: the ribbon icons (the screen is locked, so Word draws no ribbon)'
+        Write-Host 'not run: the button (the screen is locked, so Word draws no ribbon)'
     } else {
-        Confirm-That 'Word loaded the ribbon icons' ([bool]($asked -match '^200 GET /word/icon-')) @($asked -match 'icon')
+        Confirm-That 'the ribbon has the Merlit button while the pane is open' (Test-Ribbon 'Merlit') 'no such group on the Home tab'
     }
+    # Word asks for the icons over HTTPS only; from this service, plain HTTP, it shows a generic one
+    Write-Host 'not run: the icon of the button (look at it in an installed Merlit)'
 } finally {
     $problems = @()
     try {

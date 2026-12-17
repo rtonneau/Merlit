@@ -63,7 +63,7 @@ cargo built (`CARGO_BIN_EXE_merlit`). Scratch files and run artifacts go in `.sc
 
 `tools/word-live-check.ps1` tries the Word pane in the real Word of this computer, with made-up data and without a click (`npm run
 build` and `cargo build` first). It refuses to run while Word is open, touches only a registry value of its own and its folder in
-`.scratch/`, and checks the ribbon icons only when the screen is not locked. Run it after a change to `dashboard/web/src/word/` or
+`.scratch/`, and checks the ribbon button only when the screen is not locked. It cannot check its icon: Word loads icons over HTTPS only (ADR 0023). Run it after a change to `dashboard/web/src/word/` or
 `crates/word`. `merlit word enable` and `disable` refuse a debug build and anything cargo starts: they need an installed Merlit
 (`./dashboard/install.ps1`).
 

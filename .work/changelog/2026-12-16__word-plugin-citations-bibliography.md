@@ -9,4 +9,5 @@ floor: minor
 - EndNote documents can be converted: after a preview, a converted copy opens and the original stays unchanged.
 - New References view for the works you cite without having their paper: add them by DOI, by title, by hand, or from a BibTeX or RIS file. They are kept in `references.bib` in the Data root; when you add the paper itself, it takes over. `merlit check` reports mistakes in that file.
 - "Open in Merlit" in the pane shows a cited work in the Merlit window.
+- Because of a fault of Office since September 2026, Word forgets the Merlit button when it closes: pick Merlit under Home > Add-ins after each start of Word.
 - `merlit doctor` checks the Word pane, and updates stop and restart its service (`merlit word stop` and `start`).

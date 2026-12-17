@@ -183,8 +183,12 @@ You do not need administrator rights.
 2. Windows asks whether to install a certificate named **Merlit Word pane (localhost)**. Click **Yes**. The window can be behind
    the others, and Merlit waits two minutes for your answer. The certificate is made on your computer, is trusted for your
    Windows account only and cannot sign others; Word needs it to open the pane. If you click No, nothing stays installed.
-3. Close Word and start it again. On the **Home** tab, click **Merlit**. The pane opens at the right. It loads a part from
-   Microsoft, so you need the internet, at least the first time.
+3. Close Word and start it again. On the **Home** tab, click **Add-ins** and pick **Merlit**, if needed under **Developer Add-ins**.
+   The **Merlit** button then stands on the Home tab and opens the pane at the right. The pane loads a part from Microsoft, so
+   you need the internet, at least the first time.
+
+Word forgets the button when you close it: pick Merlit under **Add-ins** again after each start of Word. This is
+[a fault of Office](https://github.com/OfficeDev/office-js/issues/6973) since its update of September 2026, not of your install.
 
 A small program, the Word service, now starts each time you sign in to Windows. It serves the pane on this computer only, also while
 the Merlit window is closed. `merlit word status` shows whether all parts are there, and so does `merlit doctor`.
@@ -237,7 +241,7 @@ the pane offers to add those.
 | Word says that it cannot load or start the add-in, or shows an add-in error or an empty pane (the words differ between versions) | The Word service does not answer, or its certificate is not trusted. Run `merlit word enable` (or click **Repair** in Settings), then open the pane again. `merlit doctor` names the part that fails. |
 | Word could not load its add-in library from Microsoft | Check the internet connection and open the pane again. |
 | This version of Word is too old for the Merlit pane | Update Word: **File > Account > Update Options**. |
-| There is no Merlit button on the Home tab | Close all Word windows and start Word again. If it is still missing, run `merlit word enable`. |
+| There is no Merlit button on the Home tab | Choose **Home > Add-ins > Merlit**; Word needs this after each start (see [Turn the pane on](#turn-the-pane-on)). If Merlit is not in that list, close all Word windows and start Word again, then run `merlit word enable` if it is still missing. |
 | The certificate is not trusted: it was refused, or the question of Windows was not answered in time | Turn the pane on again and click **Yes**. If you want to leave it, run `merlit word disable`, which clears a question that was answered too late. |
 | Port 7879 of the Word service is used by a program | Close the program that the message names and try again. |
 | Text changed by hand | You typed over a citation. **Keep this text** leaves yours, and Merlit no longer renumbers it; **Replace it** writes Merlit's text. |
@@ -267,7 +271,7 @@ removes the certificate, the button in Word and the start at sign-in. Your docum
 
 After an install or an update you can try all of it in a few minutes, in a new document:
 
-1. **Enable**: `merlit word enable`, click **Yes**, start Word again, open the pane from the **Home** tab.
+1. **Enable**: `merlit word enable`, click **Yes**, start Word again, choose **Home > Add-ins > Merlit** and open the pane.
 2. **Insert**: insert a citation of two works, then the bibliography.
 3. **Footnote**: make a footnote and insert a citation in it.
 4. **Update**: choose a numeric style (IEEE), move a citation to another place, click **Update**; the numbers follow.
@@ -275,7 +279,7 @@ After an install or an update you can try all of it in a few minutes, in a new d
 6. **EndNote conversion**: open a copy of a document with EndNote citations, preview, convert, and Update the new document.
 7. **Open in Merlit**: click it on a paper, with the Merlit window closed and with it open.
 8. **Sign out and in**: sign in to Windows again, do not start Merlit, and open the pane in Word.
-9. **Disable**: `merlit word disable`, click **Yes**. `merlit word status` says `off`, and after a new start of Word the button is gone.
+9. **Disable**: `merlit word disable`, click **Yes**. `merlit word status` says `off`, and after a new start of Word Merlit is no longer under **Home > Add-ins**.
 
 ## Update
 

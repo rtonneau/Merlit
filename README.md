@@ -154,7 +154,7 @@ insert the bibliography. Merlit numbers the citations and updates the bibliograp
 the document. It can also convert a document with EndNote citations, in a copy. The Merlit window can be closed meanwhile.
 
 Turn the pane on in **Settings > Word pane**, or with `merlit word enable`; Windows asks you to confirm a certificate, answer
-**Yes**. Then start Word again and click **Merlit** on the **Home** tab. To remove the pane, use the same switch or
+**Yes**. Then start Word again and choose **Home > Add-ins > Merlit** (Word forgets its button at each close, a fault of Office). To remove the pane, use the same switch or
 `merlit word disable`; your documents keep their citations. Do this **before** you uninstall Merlit.
 
 If Word says that it cannot load or start the add-in, the small Merlit service behind the pane does not answer: run

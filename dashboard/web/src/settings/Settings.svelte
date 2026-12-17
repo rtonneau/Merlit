@@ -132,7 +132,7 @@
     wordDone = '';
     try {
       word = await keyCall<WordPaneView>('PUT', '/api/settings/word', { on });
-      wordDone = on ? 'Done. Restart Word if the Merlit button is not there yet.' : 'Done. Documents keep their citations.';
+      wordDone = on ? 'Done. Start Word again and choose Home > Add-ins > Merlit. Word may ask for this after each start.' : 'Done. Documents keep their citations.';
     } catch (e) {
       wordError = errorText(e);
       await loadWord().catch(() => undefined); // the reason above says more

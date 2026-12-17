@@ -1225,7 +1225,7 @@ fn run_word(data: Option<PathBuf>, action: &WordCommand) -> Result<(), String> {
 fn print_word(status: word::setup::Status) -> Result<(), String> {
     let yes = |part: bool| if part { "yes" } else { "no" };
     println!("The Word pane is {}", match (status.on(), status.present) {
-        (true, _) => "on; restart Word when the Merlit button is not there yet",
+        (true, _) => "on; after each start of Word, choose Home > Add-ins > Merlit when the Merlit button is not there",
         (_, true) => "not complete: `merlit word enable` repairs it, `merlit word disable` removes it",
         _ => "off",
     });

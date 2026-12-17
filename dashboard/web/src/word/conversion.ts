@@ -37,5 +37,5 @@ export async function convert(doc: WordDocument, { file, preview }: Previewed, m
     throw new Error(`Word did not open the copy (${errorText(e)}). ${there}`, { cause: e });
   }
   const told = added === 0 ? '' : ` ${works(added)} in the references of your library now.`;
-  return `The converted copy is open in a new window and not saved yet. This document is unchanged.${told} Go to the new window, open the Merlit pane there (Home tab), choose the style and click Update.`;
+  return `The converted copy is open in a new window and not saved yet. This document is unchanged.${told} Go to the new window, open the Merlit pane there (the Merlit button on the Home tab, or Home > Add-ins > Merlit), choose the style and click Update.`;
 }
