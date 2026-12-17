@@ -62,6 +62,7 @@ interface List<T> extends Loads {
   items: T[];
 }
 interface Body extends Loads {
+  text: string;
   getTrackedChanges: () => List<unknown>;
   type: string;
   fields: List<Field>;
@@ -222,6 +223,8 @@ async function open(context: Context): Promise<Open> {
   const inNotes = new Set(kinds.flatMap((notes) => notes.items).flatMap((n) => n.body.fields.items));
   const tracked = body.getTrackedChanges();
   tracked.load('items/type');
+  body.load('text');
+  for (const note of inNotes.size > 0 ? kinds.flatMap((notes) => notes.items) : []) note.body.load('text');
   for (const f of citations) {
     f.load('data');
     f.result.load('text');
@@ -230,11 +233,29 @@ async function open(context: Context): Promise<Open> {
   // the text without what is marked as deleted takes Word much longer, so only where there can be such a mark
   const texts = citations.map((f) => (tracked.items.length > 0 || inNotes.has(f) ? f.result.getReviewedText('Current') : { value: f.result.text }));
   await context.sync();
+  // Two citations touch when nothing but them is from the start of one to the end of the next; the marks of a field are no
+  // text. Only two of one text can: Word cannot compare the text with a note.
+  // Each such range takes Word long, so first the plain text tells which pairs can touch.
+  const bodies = [body, ...kinds.flatMap((notes) => notes.items).map((n) => n.body)].map((b) => ({ b, fields: ours(b.fields) })).filter(({ fields }) => fields.length > 1);
+  const pairs = bodies.flatMap(({ b, fields }) =>
+    fields
+      .slice(1)
+      .map((f, i) => ({ before: fields[i], f }))
+      .filter(({ before, f }) => b.text.includes(before.result.text + f.result.text))
+      .map((pair) => ({ ...pair, whole: pair.before.result.expandTo(pair.f.result) })),
+  );
+  for (const { whole } of pairs) whole.load('text');
+  await context.sync();
+  const touching = pairs
+    .filter(({ before, f, whole }) => whole.text === before.result.text + f.result.text && citations.indexOf(f) === citations.indexOf(before) + 1)
+    .map(({ f }) => citations.indexOf(f))
+    .sort((a, b) => a - b);
   // a control has marks around its text; without them it is marked as deleted
   const bibliographies = controls.items.filter((_, i) => shown[i].value !== '');
   return {
     state: {
       citations: citations.map((f, i) => ({ data: f.data, text: texts[i].value })),
+      touching,
       bibliographies: bibliographies.map((c) => c.paragraphs.items.map((p) => p.text)),
       tracked: document.changeTrackingMode !== 'Off',
       settings: readSettings(settings.isNullObject ? null : settings.value),
@@ -331,6 +352,7 @@ async function write(context: Context, seen: DocumentState, changes: Changes, st
   for (const { field, data, runs, look } of citations) {
     field.data = runs ? withUserLook(data, putRuns(field.result, runs, field.result.font, look)) : data;
   }
+  for (const i of changes.gone ?? []) now.citations[i].delete();
   // there, a control goes with the paragraph that is deleted below
   for (const { last, next } of behind) if (next.isNullObject) last.insertParagraph('', 'After').styleBuiltIn = 'Normal';
   if (added && below) {

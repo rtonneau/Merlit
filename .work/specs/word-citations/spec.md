@@ -61,7 +61,7 @@ The Word pane SHALL find papers and Listed references by author, title, year or 
 #### Scenario: Several works in one citation
 
 - WHEN the user selects several works and inserts them
-- THEN one Document citation holds them all, in the form of the document's style, with one pair of brackets in the bundled IEEE style
+- THEN one Document citation holds them all, in the form of the document's style, with one pair of brackets and ranges in the bundled IEEE style
 
 #### Scenario: Works inserted beside a citation join it
 
@@ -96,6 +96,11 @@ Merlit SHALL reformat all Document citations and the Document bibliography after
 
 - WHEN citations of a numeric style were moved or deleted and the user clicks Update
 - THEN numbers follow document order and the bibliography lists exactly the cited works
+
+#### Scenario: Citations that touch are joined
+
+- WHEN Document citations stand side by side with nothing between, none of them changed by hand, and the document is updated
+- THEN they become one citation that holds each work once
 
 #### Scenario: Automatic updating is off
 

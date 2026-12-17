@@ -13,6 +13,8 @@ export class FakeDocument implements WordDocument {
   /** Where the next citation goes: before the piece `at` of this list. */
   cursor: { pieces: Piece[]; at: number };
   tracked = false;
+  /** Tell of citations that touch. Off: most tests put theirs side by side only to be short. */
+  touches = false;
   /** Our settings, as the document holds them. */
   settings: unknown = null;
   /** The field the cursor is in. */
@@ -38,9 +40,21 @@ export class FakeDocument implements WordDocument {
     return this.body.filter((p) => typeof p !== 'string' && 'bibliography' in p);
   }
 
+  private get touching(): number[] {
+    const near = (pieces: Piece[]): FakeField[] =>
+      pieces.flatMap((p, i) => (typeof p === 'string' || 'bibliography' in p ? [] : 'note' in p ? near(p.note) : this.fields().includes(p) && this.fields().includes(pieces[i - 1] as FakeField) ? [p] : []));
+    return this.touches ? near(this.body).map((f) => this.fields().indexOf(f)) : [];
+  }
+
+  private remove(field: FakeField, pieces: Piece[] = this.body): void {
+    if (pieces.includes(field)) pieces.splice(pieces.indexOf(field), 1);
+    for (const p of pieces) if (typeof p !== 'string' && 'note' in p) this.remove(field, p.note);
+  }
+
   read(): Promise<DocumentState> {
     return Promise.resolve({
       citations: this.fields().map(({ data, text }) => ({ data, text })),
+      touching: this.touching,
       bibliographies: this.bibliographies.map((b) => [...b.bibliography]),
       tracked: this.tracked,
       settings: readSettings(this.settings),
@@ -51,7 +65,9 @@ export class FakeDocument implements WordDocument {
     if (JSON.stringify(await this.read()) !== JSON.stringify(seen)) return false;
     this.writes.push(changes);
     const { bibliography, added } = changes;
-    this.fields().forEach((field, i) => {
+    const fields = this.fields();
+    for (const i of changes.gone ?? []) this.remove(fields[i]);
+    fields.forEach((field, i) => {
       const change = changes.citations[i];
       if (!change) return;
       field.data = change.data;

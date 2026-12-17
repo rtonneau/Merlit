@@ -239,12 +239,13 @@ pub fn load(src: &dyn FileSource, id: &str) -> Result<Style, String> {
     }
 }
 
-/// The official style writes `[1], [3]`. Merlit puts the works of one citation in one pair of brackets, `[1, 3]`, as the
-/// IEEE style of EndNote does.
+/// The official style writes `[1], [3]` and `[1], [2], [3]`. Merlit puts the works of one citation in one pair of brackets,
+/// with ranges, `[1, 3]` and `[1–3]`, as EndNote does.
 fn one_bracket(csl: &mut IndependentStyle) {
     let layout = &mut csl.citation.layout;
     if let [LayoutRenderingElement::Group(each)] = layout.elements.as_mut_slice() {
         (layout.prefix, layout.suffix) = (each.prefix.take(), each.suffix.take());
+        csl.citation.collapse = Some(Collapse::CitationNumber);
     }
 }
 

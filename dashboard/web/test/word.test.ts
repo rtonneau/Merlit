@@ -104,7 +104,7 @@ test('data that is not whole is not read, and told', () => {
     data({ key: 'A', work }, '1'),
   ];
   for (const d of broken) assert.equal(readCitation(d).state, 'unreadable', d);
-  assert.match(notices({ citations: broken.map((b) => ({ data: b, text: 'x' })), bibliographies: [], tracked: false, settings: readSettings(null) })[0], /cannot read/);
+  assert.match(notices({ citations: broken.map((b) => ({ data: b, text: 'x' })), touching: [], bibliographies: [], tracked: false, settings: readSettings(null) })[0], /cannot read/);
 });
 
 test('nothing is written when formatting fails or writes nothing', async () => {
@@ -367,6 +367,38 @@ test('works inserted one after the other become one citation, each once', async 
   doc.cursor.at = 3;
   assert.equal(await insertBeside(doc, [chosen('A')]), null);
   assert.equal(doc.body.length, 4);
+});
+
+// scenario: word-citations/Citations that touch are joined
+test('an update makes one citation of those that touch, with each work once', async () => {
+  const doc = new FakeDocument([]);
+  doc.touches = true;
+  for (const key of ['A', 'B', 'C', 'A']) await insertCitation(doc, numbered(), [chosen(key)]).then(() => { doc.cursor.at = doc.body.length; });
+  doc.body.push(' ');
+  doc.cursor.at = 5;
+  await insertCitation(doc, numbered(), [chosen('B')]);
+  await updateDocument(doc, numbered());
+  assert.deepEqual([doc.body.length, readItems(doc.body[0] as FakeField).map((i) => i.key)], [3, ['A', 'B', 'C']]);
+  assert.equal((await updateDocument(doc, numbered())).changed, false);
+
+  // two pages of one work stay, and a page goes before none
+  doc.body.length = 0;
+  for (const page of ['', '3', '3', '', '5']) {
+    doc.cursor.at = doc.body.length;
+    await insertCitation(doc, numbered(), [chosen('A', { page })]);
+  }
+  await updateDocument(doc, numbered());
+  assert.deepEqual([doc.body.length, readItems(doc.body[0] as FakeField).map((i) => i.page)], [1, ['3', '5']]);
+
+  // a text by hand stays, and the ones beside it
+  doc.body.length = 0;
+  for (const key of ['A', 'B', 'C']) {
+    doc.cursor.at = doc.body.length;
+    await insertCitation(doc, numbered(), [chosen(key)]);
+  }
+  (doc.body[1] as FakeField).text = '[mine]';
+  await updateDocument(doc, numbered());
+  assert.deepEqual([doc.body.length, (doc.body[1] as FakeField).text], [3, '[mine]']);
 });
 
 test('a citation with a text by hand, or in a document that Merlit cannot update, takes no works', async () => {

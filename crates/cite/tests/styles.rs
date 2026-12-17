@@ -35,10 +35,12 @@ fn text(f: &Formatted) -> String {
     citations.chain(["\n".to_string()]).chain(entries).collect()
 }
 
-/// The citations of the official IEEE style, each with one pair of brackets around it: `[1], [3]` is `[1, 3]`.
+/// The citations of the official IEEE style, each with one pair of brackets around it, `[1], [3]` is `[1, 3]`, and with
+/// the ranges of `document.json`.
 fn one_bracket(expected: &str) -> String {
     let (citations, bibliography) = expected.split_once("\n\n").unwrap();
-    let citations: Vec<String> = citations.lines().map(|c| format!("[{}]", c.replace(['[', ']'], ""))).collect();
+    let ranges = |c: String| [("1, 2, 3]", "1–3]"), ("4, 5, 6, 7, 8]", "4–8]"), ("20, 21, 22]", "20–22]"), ("but see 5, 6, 7, 8]", "but see 5–8]")].iter().fold(c, |c, (a, b)| c.replace(a, b));
+    let citations: Vec<String> = citations.lines().map(|c| ranges(format!("[{}]", c.replace(['[', ']'], "")))).collect();
     format!("{}\n\n{bibliography}", citations.join("\n"))
 }
 
@@ -70,8 +72,8 @@ fn every_bundled_style_writes_what_the_reference_processor_writes() {
 #[test]
 fn ieee_puts_the_works_of_a_citation_in_one_pair_of_brackets() {
     let style = styles::load(&MemSource::new(), "ieee").unwrap();
-    let f = format(&style, &works(), &[cite(&["Doe_2015"]), cite(&["Poe_2017"]), cite(&["Doe_2015", "Vale_2012", "Roe_2016"])]).unwrap();
-    assert_eq!(f.citations.iter().map(|c| marked(c)).collect::<Vec<_>>(), ["[1]", "[2]", "[1, 3, 4]"]);
+    let f = format(&style, &works(), &[cite(&["Doe_2015"]), cite(&["Poe_2017"]), cite(&["Doe_2015", "Vale_2012", "Roe_2016"]), cite(&["Roe_2016", "Doe_2015", "Vale_2012", "Poe_2017"])]).unwrap();
+    assert_eq!(f.citations.iter().map(|c| marked(c)).collect::<Vec<_>>(), ["[1]", "[2]", "[1, 3, 4]", "[1–4]"]);
 }
 
 #[test]

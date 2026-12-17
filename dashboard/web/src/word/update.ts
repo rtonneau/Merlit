@@ -57,7 +57,7 @@ export async function updateDocument(doc: WordDocument, format: Format, options:
   for (let tries = 0; tries < 3; tries++) {
     const seen = await doc.read();
     const { changes, ...found } = await plan(seen, format, options);
-    const changed = [...changes.citations, changes.bibliography, changes.added, changes.settings].some((c) => c !== null);
+    const changed = (changes.gone ?? []).length > 0 || [...changes.citations, changes.bibliography, changes.added, changes.settings].some((c) => c !== null);
     if (!changed) return { changed, ...found };
     if (await doc.write(seen, changes)) {
       if (seen.tracked) found.notes.push('Track changes is on. What Merlit updated is not marked as a change.');
@@ -68,6 +68,21 @@ export async function updateDocument(doc: WordDocument, format: Format, options:
 }
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+/** The works of two citations that touch, as one: each once, unless both have something typed, and not the same. */
+function together(items: DocumentWork[], more: DocumentWork[]): DocumentWork[] {
+  const out = [...items];
+  const typed = ({ page, prefix, suffix, hide_author }: DocumentWork): unknown[] => [page ?? '', prefix ?? '', suffix ?? '', hide_author === true];
+  const bare = (item: DocumentWork): boolean => same(typed(item), ['', '', '', false]);
+  for (const item of more) {
+    const twins = out.filter((i) => i.key === item.key);
+    if (twins.length > 0 && (bare(item) || twins.some((t) => same(typed(t), typed(item))))) continue;
+    const plain = twins.find(bare);
+    if (plain) out[out.indexOf(plain)] = item;
+    else out.push(item);
+  }
+  return out;
+}
 
 /** Where the citation of `place` is now. Never a guess: another one could be changed. */
 function locate({ seen, index }: Place, now: DocumentState['citations']): number {
@@ -101,6 +116,22 @@ async function plan(seen: DocumentState, format: Format, options: Options): Prom
   });
   if (edit && !cited.has(edited)) throw new Error('the citation was deleted meanwhile.');
   if (add && cited.size === 0) throw new Error('There is no citation in this document yet.');
+  // Citations that touch become one, the first of them. One with a text by hand stays, as that text is the user's.
+  const gone: number[] = [];
+  if (!edit?.only) {
+    const ours = (i: number): boolean => i === edited || seen.citations[i].text === cited.get(i)?.text;
+    let first = -1;
+    seen.citations.forEach((_, i) => {
+      const [into, own] = [cited.get(first), cited.get(i)];
+      if (!seen.touching.includes(i) || !into || !own || !ours(first) || !ours(i)) {
+        first = i;
+        return;
+      }
+      cited.set(first, { ...into, items: together(into.items, own.items) });
+      cited.delete(i);
+      gone.push(i);
+    });
+  }
   // a new style is tried also when it has nothing to write yet
   const made = cited.size > 0 || switched ? await format(style, [...cited.values()].map(({ items }) => ({ items }))) : null;
 
@@ -129,7 +160,7 @@ async function plan(seen: DocumentState, format: Format, options: Options): Prom
     const stays = c.text === data.text && !switched && i !== edited && same(old.look ?? [], data.look ?? []);
     return stays && c.data === next ? null : { data: next, runs: stays ? null : runs, look };
   });
-  const changes: Changes = { citations, bibliography: null, added: null, settings: null };
+  const changes: Changes = { citations, gone, bibliography: null, added: null, settings: null };
   const out = { changes, notes: [...(made?.problems ?? [])], asked: [...asked.values()], unknown: made?.works.filter((w) => w.shown.source === 'document') ?? [] };
   if (edit?.only) {
     // a document that names no style gets the one this citation was written with

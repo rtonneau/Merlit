@@ -30,6 +30,8 @@ export interface DocumentState {
   /** The citations in document order: a note counts where its mark is. `text`: what is visible, empty when the user
    * deleted it with track changes on. */
   citations: { data: string; text: string }[];
+  /** The citations with nothing between them and the one before. */
+  touching: number[];
   /** The text of each paragraph of each bibliography: one bibliography, unless the user copied it. */
   bibliographies: string[][];
   /** Track changes is on. */
@@ -44,6 +46,8 @@ export interface Changes {
   /** For each citation read, what becomes of it; null: nothing. `runs` null: its visible text stays. `look`: what the
    * style made of the whole text that goes; any other formatting of the whole text is the user's and stays. */
   citations: ({ data: string; runs: Run[] | null; look: Look[] } | null)[];
+  /** The citations to take out: their works are in the one before. */
+  gone?: number[];
   /** The text of every bibliography; null: nothing changes. `looks`: the lines of now that the style formatted whole.
    * `anew`: also the lines whose text stays, for a formatting of their own. `hanging`: null: as it is. */
   bibliography: { lines: Lines; looks: Settings['lines']; anew: boolean; hanging: boolean | null } | null;

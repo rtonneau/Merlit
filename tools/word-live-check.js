@@ -731,10 +731,44 @@ async function styling() {
       await c.sync();
       return out;
     });
+    // citations that touch already, as a document may have them; the last stands alone in the next paragraph
+    const row = [];
+    const put = async (key) => {
+      const work = { kind: 'book', fields: { title: key } };
+      await doc.insert(JSON.stringify({ version: 1, text: `(${key})`, items: [{ key, hide_author: false, work }] }), [{ text: `(${key})` }]);
+    };
+    await cursorAfter('Tail');
+    for (const key of ['Roe_2005', 'Gap_2001', 'Testauthor_2099', 'Roe_2005']) await put(key);
+    await run(async (c) => {
+      (await paragraph(c, 'Tail')).insertParagraph('', 'After').getRange('Start').select();
+      await c.sync();
+    });
+    await put('Gap_2001');
+    const rows = () =>
+      run(async (c) => {
+        const p = await paragraph(c, 'Tail');
+        const next = p.getNextOrNullObject();
+        next.load('text');
+        await c.sync();
+        return [p.text, (await fieldsOfTail(c)).length, next.text];
+      });
+    row.push(await rows());
+    await press('[data-update]');
+    row.push(await rows());
+    await undo();
+    row.push(await rows());
+    await press('[data-update]');
+    row.push(await rows());
+    await run(async (c) => {
+      const p = await paragraph(c, 'Tail');
+      p.getNextOrNullObject().delete();
+      for (const f of (await fieldsOfTail(c)).slice(before[1])) f.delete();
+      await c.sync();
+    });
     await cursorAfter('Tail');
     await press('[data-update]');
     await acted(() => $('[data-automatic]').click());
-    return { before, said, texts, works, first, note };
+    return { before, said, texts, works, first, note, row };
   });
   await step('a write that fails in a note', async () => {
     // the user's italic on a citation in a note must survive the taking back
