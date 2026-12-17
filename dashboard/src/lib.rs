@@ -3451,7 +3451,7 @@ flash = \"only\"
     }
 
     fn wait_for_log(root: &std::path::Path, needle: &str) -> String {
-        let log = dash_file(&root, &format!("batch-{}.log", today()));
+        let log = dash_file(root, &format!("batch-{}.log", today()));
         for _ in 0..600 {
             if let Ok(t) = std::fs::read_to_string(&log) {
                 if t.contains(needle) {

@@ -971,8 +971,11 @@ pub fn figures_digitise_allowed(folder: &str) -> Vec<String> {
     vec![format!("{dir}/figures.yaml"), format!("{dir}/records.yaml"), format!("{dir}/{DIGITISED_GLOB}"), DB_FILES[0].to_string(), DB_FILES[1].to_string()]
 }
 
-/// The body of a digitising task: `figures` are the (image id, panel, figure name, page, kind, hint) to digitise.
-pub fn figures_digitise_body(folder: &str, key: &str, task: &str, figures: &[(String, Option<String>, String, i64, String, String)]) -> String {
+/// One figure to digitise: (image id, panel, figure name, page, kind, hint).
+pub type FigureToDigitise = (String, Option<String>, String, i64, String, String);
+
+/// The body of a digitising task, for the `figures` to digitise.
+pub fn figures_digitise_body(folder: &str, key: &str, task: &str, figures: &[FigureToDigitise]) -> String {
     let list: String = figures
         .iter()
         .map(|(id, panel, name, page, kind, hint)| {

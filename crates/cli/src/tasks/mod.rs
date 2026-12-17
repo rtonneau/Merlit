@@ -93,6 +93,7 @@ pub trait Hooks {
 
     /// Run one task's agent in the Staging copy `cwd` (`source`: the Data root it was made from):
     /// (exit code, tail of its output). `issue_day`: the date of the issues it files.
+    #[allow(clippy::too_many_arguments)]
     fn run_agent(&mut self, task: &Task, cwd: &Path, source: &Path, timeout: u64, log: &Path, budget: f64, issue_day: &str) -> Result<(i32, String), Fault> {
         let mcp = log.with_file_name(format!("{}.mcp.json", task.name));
         let command = match agent_command(task, self.claude(), budget, issue_day, self.digiplot_exe().as_deref(), &mcp) {

@@ -2827,7 +2827,7 @@ fn figures_tag_makes_one_task_per_unscreened_paper_and_never_overwrites() {
     let rules = allowed_tools(&task_of(&repo, &name));
     assert!(rules.contains(&format!("Bash(merlit figures tag {PAPER} *)")) && rules.contains(&format!("Edit({GEN_PAPER}/figures.yaml)")));
     // a rerun, and a named paper, make nothing new; an unknown name is reported
-    assert_eq!(outcomes(&cli0(&repo, &["figures-tag"]).1)["exists"], [name.clone()]);
+    assert_eq!(outcomes(&cli0(&repo, &["figures-tag"]).1)["exists"], std::slice::from_ref(&name));
     let out = cli0(&repo, &["figures-tag", "--paper", "Testauthor_2099", "--paper", "Nobody_1"]).1;
     assert!(out.contains("skipped Nobody_1") && outcomes(&out)["exists"] == [name.clone()], "{out}");
 }
@@ -2911,7 +2911,7 @@ fn figures_digitise_makes_one_task_per_paper_with_undigitised_figures_and_never_
     assert!(!rules.iter().any(|r| r.contains("figures tag")));
     assert!(!merlit_core::tasks::digitises(&first_task(&repo)));
     // a rerun, and a named paper, make nothing new; an unknown name is reported; a paper with no figures.yaml has no task
-    assert_eq!(outcomes(&cli0(&repo, &["figures-digitise"]).1)["exists"], [name.clone()]);
+    assert_eq!(outcomes(&cli0(&repo, &["figures-digitise"]).1)["exists"], std::slice::from_ref(&name));
     let out = cli0(&repo, &["figures-digitise", "--paper", "Testauthor_2099", "--paper", "Second_2099", "--paper", "Nobody_1"]).1;
     assert!(out.contains("skipped Nobody_1") && outcomes(&out)["exists"] == [name.clone()] && outcomes(&out)["created"].is_empty(), "{out}");
     // the task file is never rewritten

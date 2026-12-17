@@ -445,7 +445,7 @@ pub fn write_and_run(
         put(p, bytes).map_err(|e| restore(format!("cannot write {}: {e}.", p.display())))?;
     }
     for step in steps {
-        builder.run(root, step).map_err(&restore)?;
+        builder.run(root, step).map_err(restore)?;
     }
     Ok(())
 }

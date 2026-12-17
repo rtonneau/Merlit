@@ -489,12 +489,12 @@ mod tests {
         assert!(!crate::word::answers(&address, &ours), "a check that carries data still looks at the dates");
         assert!(!crate::word::identifies(&address, &stranger_file), "another certificate is not ours");
         assert!(crate::word::identifies(&address, &ours));
-        match holder(&address, &[stranger_file.clone(), ours.clone()], &[me.clone()]) {
+        match holder(&address, &[stranger_file.clone(), ours.clone()], std::slice::from_ref(&me)) {
             Holder::Service { pid, .. } => assert_eq!(pid, std::process::id()),
             other => panic!("{other:?}"),
         }
         // its program is still looked at
-        assert!(matches!(holder(&address, &[ours.clone()], &[dir.join("other.exe")]), Holder::Other { merlit: false, .. }));
+        assert!(matches!(holder(&address, std::slice::from_ref(&ours), &[dir.join("other.exe")]), Holder::Other { merlit: false, .. }));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

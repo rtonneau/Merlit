@@ -16,7 +16,7 @@ use std::sync::Arc;
 use axum::extract::Request;
 use axum::http::{header, StatusCode};
 use axum::middleware::Next;
-use axum::response::{Html, IntoResponse};
+use axum::response::Html;
 use axum::routing::{get, post};
 use axum::Router;
 use merlit_cli::word::{self, manifest, Address};
@@ -45,7 +45,10 @@ pub fn routes<S: Clone + Send + Sync + 'static>(dir: PathBuf, address: &Address)
         let text = std::fs::read_to_string(steps).map_err(|e| (StatusCode::NOT_FOUND, e.to_string()))?;
         Ok::<_, (StatusCode, String)>(([(header::CONTENT_TYPE, "text/javascript")], text))
     };
-    let report = move |body: String| async move { append(&dir.join("report.jsonl"), &body).into_response() };
+    let report = move |body: String| async move {
+        append(&dir.join("report.jsonl"), &body);
+        StatusCode::OK
+    };
     Ok(Router::new()
         .route(&format!("/{}", word::PAGE), get(page))
         .route("/api/check/steps.js", get(steps))
