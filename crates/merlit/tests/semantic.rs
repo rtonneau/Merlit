@@ -178,7 +178,11 @@ fn related_lists_the_nearest_papers_and_rejects_an_unknown_key() {
 fn semantic_eval_parses_beside_semantic_and_fails_on_an_unknown_key() {
     let e = env("eval");
     let good = e.base.join("good.yaml");
-    std::fs::write(&good, format!("# header\n- question: oxygen depletion normal tissue sparing\n  expected: [{OTHER}]\n")).unwrap();
+    std::fs::write(
+        &good,
+        format!("# header\n- question: oxygen depletion normal tissue sparing\n  expected: [{OTHER}]\n"),
+    )
+    .unwrap();
     let g = good.to_str().unwrap();
     for hybrid in [false, true] {
         let mut args = vec!["semantic-eval", "--file", g, "--json"];
@@ -200,7 +204,10 @@ fn semantic_eval_parses_beside_semantic_and_fails_on_an_unknown_key() {
     let plain = run(&e, &["semantic-eval", "--file", g]);
     let out = text(&plain.stdout);
     assert!(out.contains("recall@5") && out.contains("recall@10") && out.contains("MRR"), "{out}");
-    assert!(out.lines().any(|l| l.starts_with("not reranked")) && out.lines().any(|l| l.starts_with("reranked")), "{out}");
+    assert!(
+        out.lines().any(|l| l.starts_with("not reranked")) && out.lines().any(|l| l.starts_with("reranked")),
+        "{out}"
+    );
 
     // --no-rerank: the not reranked report only
     let o = run(&e, &["semantic-eval", "--file", g, "--json", "--no-rerank"]);
@@ -209,7 +216,10 @@ fn semantic_eval_parses_beside_semantic_and_fails_on_an_unknown_key() {
     assert_eq!(v["not_reranked"]["reranked"], false);
     assert!(v["reranked"].is_null(), "{v}");
     let out = text(&run(&e, &["semantic-eval", "--file", g, "--no-rerank"]).stdout);
-    assert!(out.lines().any(|l| l.starts_with("not reranked")) && !out.lines().any(|l| l.starts_with("reranked")), "{out}");
+    assert!(
+        out.lines().any(|l| l.starts_with("not reranked")) && !out.lines().any(|l| l.starts_with("reranked")),
+        "{out}"
+    );
 
     // the plain `semantic <query>` form is unchanged next to it
     let s = run(&e, &["semantic", "oxygen depletion", "--limit", "1"]);

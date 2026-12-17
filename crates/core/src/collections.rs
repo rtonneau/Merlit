@@ -21,7 +21,8 @@ use crate::source::FileSource;
 
 pub const FILE: &str = "collections.toml";
 
-const HEADER: &str = "# Collections of papers: one [[collections]] table each; those with the same parent are in this order.\n\
+const HEADER: &str =
+    "# Collections of papers: one [[collections]] table each; those with the same parent are in this order.\n\
 # Fields: id (never changes), name, parent (optional: the id of the collection it is in), and either\n\
 # papers (paper folders) or filters (tag, author, year, text; a paper must match all that are set).\n\
 # Merlit rewrites this file at every edit: comments are not kept.\n";
@@ -49,7 +50,11 @@ impl Filters {
             && self.year.is_none_or(|y| p.year == Some(y))
             && self.text.as_ref().is_none_or(|text| {
                 let needle = text.trim().to_lowercase();
-                [&p.key, &p.title, &p.folder].into_iter().chain(&p.tags).chain(&p.authors).any(|field| field.to_lowercase().contains(&needle))
+                [&p.key, &p.title, &p.folder]
+                    .into_iter()
+                    .chain(&p.tags)
+                    .chain(&p.authors)
+                    .any(|field| field.to_lowercase().contains(&needle))
             })
     }
 
@@ -192,13 +197,18 @@ fn known_fields(table: &Table, allowed: &[&str]) -> Result<(), String> {
 }
 
 fn text_field(table: &Table, field: &str) -> Result<Option<String>, String> {
-    table.get(field).map(|v| v.as_str().map(str::to_string).ok_or_else(|| format!("{field} must be a string"))).transpose()
+    table
+        .get(field)
+        .map(|v| v.as_str().map(str::to_string).ok_or_else(|| format!("{field} must be a string")))
+        .transpose()
 }
 
 fn read_collection(entry: &Value) -> Result<Collection, String> {
     let table = entry.as_table().ok_or("must be a [[collections]] table")?;
     known_fields(table, &["id", "name", "parent", "papers", "filters"])?;
-    let required = |field: &str| text_field(table, field)?.filter(|v| !v.trim().is_empty()).ok_or_else(|| format!("it has no {field}"));
+    let required = |field: &str| {
+        text_field(table, field)?.filter(|v| !v.trim().is_empty()).ok_or_else(|| format!("it has no {field}"))
+    };
     let (id, name, parent) = (required("id")?, required("name")?, text_field(table, "parent")?);
     let content = match (table.get("papers"), table.get("filters")) {
         (Some(_), Some(_)) => return Err("it has both papers and filters".into()),
@@ -219,7 +229,13 @@ fn read_filters(filters: &Value) -> Result<Filters, String> {
         None => None,
         Some(y) => Some(y.as_integer().and_then(|y| i32::try_from(y).ok()).ok_or("year must be a whole number")?),
     };
-    Filters { tag: text_field(table, "tag")?, author: text_field(table, "author")?, year, text: text_field(table, "text")? }.cleaned()
+    Filters {
+        tag: text_field(table, "tag")?,
+        author: text_field(table, "author")?,
+        year,
+        text: text_field(table, "text")?,
+    }
+    .cleaned()
 }
 
 impl Collections {
@@ -265,7 +281,9 @@ impl Collections {
             let Some(parent) = &c.parent else { continue };
             let reason = match self.get(parent) {
                 None => format!("its parent '{parent}' does not exist"),
-                Some(p) if p.is_smart() => format!("its parent '{}' is a smart collection, which contains no other collection", p.name),
+                Some(p) if p.is_smart() => {
+                    format!("its parent '{}' is a smart collection, which contains no other collection", p.name)
+                }
                 Some(_) if self.is_within(parent, &c.id) => "its parent is itself or inside it".to_string(),
                 Some(_) => continue,
             };
@@ -290,8 +308,16 @@ impl Collections {
             match &c.content {
                 Content::Papers(papers) => t.insert("papers".into(), Value::Array(papers.iter().map(text).collect())),
                 Content::Filters(f) => {
-                    let set = [("tag", f.tag.as_ref().map(text)), ("author", f.author.as_ref().map(text)), ("year", f.year.map(Value::from)), ("text", f.text.as_ref().map(text))];
-                    t.insert("filters".into(), Value::Table(set.into_iter().filter_map(|(k, v)| Some((k.to_string(), v?))).collect()))
+                    let set = [
+                        ("tag", f.tag.as_ref().map(text)),
+                        ("author", f.author.as_ref().map(text)),
+                        ("year", f.year.map(Value::from)),
+                        ("text", f.text.as_ref().map(text)),
+                    ];
+                    t.insert(
+                        "filters".into(),
+                        Value::Table(set.into_iter().filter_map(|(k, v)| Some((k.to_string(), v?))).collect()),
+                    )
                 }
             };
             Value::Table(t)
@@ -354,7 +380,13 @@ impl Collections {
         }
         let mut moved = self.list.remove(i);
         moved.parent = parent.map(str::to_string);
-        let at = self.list.iter().enumerate().filter(|(_, c)| c.parent == moved.parent).nth(position).map_or(self.list.len(), |(i, _)| i);
+        let at = self
+            .list
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.parent == moved.parent)
+            .nth(position)
+            .map_or(self.list.len(), |(i, _)| i);
         self.list.insert(at, moved);
         Ok(())
     }
@@ -374,7 +406,9 @@ impl Collections {
         let Collection { name, content, .. } = &mut self.list[i];
         match content {
             Content::Papers(p) => Ok(p),
-            Content::Filters(_) => refused(format!("'{name}' is a smart collection: its papers follow its filters and are not added or removed by hand")),
+            Content::Filters(_) => refused(format!(
+                "'{name}' is a smart collection: its papers follow its filters and are not added or removed by hand"
+            )),
         }
     }
 
@@ -390,7 +424,12 @@ impl Collections {
     pub fn remove_papers(&mut self, id: &str, folders: &[String]) -> Result<(), EditError> {
         let held = self.papers_mut(id)?.clone();
         if let Some(folder) = folders.iter().find(|f| !held.contains(f)) {
-            let holders: Vec<String> = self.inside(id).into_iter().filter(|c| c.own_papers().contains(folder)).map(|c| format!("'{}'", c.name)).collect();
+            let holders: Vec<String> = self
+                .inside(id)
+                .into_iter()
+                .filter(|c| c.own_papers().contains(folder))
+                .map(|c| format!("'{}'", c.name))
+                .collect();
             let name = &self.list[self.index(id)?].name;
             return refused(if holders.is_empty() {
                 format!("the paper '{folder}' is not in '{name}'")
@@ -416,7 +455,9 @@ impl Collections {
 
     /// The folders of a hand-picked Collection, then of every Collection inside it, once each.
     fn picked(&self, collection: &Collection) -> Vec<String> {
-        once(std::iter::once(collection).chain(self.inside(&collection.id)).flat_map(|c| c.own_papers().iter().cloned()))
+        once(
+            std::iter::once(collection).chain(self.inside(&collection.id)).flat_map(|c| c.own_papers().iter().cloned()),
+        )
     }
 
     /// The papers a Collection shows; None when no Collection has this id. A hand-picked one: its
@@ -430,8 +471,13 @@ impl Collections {
                 self.picked(c).into_iter().filter(|f| known.contains(f.as_str())).collect()
             }
             Content::Filters(filters) => {
-                let within: Option<HashSet<String>> = c.parent.as_ref().and_then(|p| self.get(p)).map(|p| self.picked(p).into_iter().collect());
-                folders(library.iter().filter(|p| filters.matches(p) && within.as_ref().is_none_or(|w| w.contains(&p.folder))))
+                let within: Option<HashSet<String>> =
+                    c.parent.as_ref().and_then(|p| self.get(p)).map(|p| self.picked(p).into_iter().collect());
+                folders(
+                    library
+                        .iter()
+                        .filter(|p| filters.matches(p) && within.as_ref().is_none_or(|w| w.contains(&p.folder))),
+                )
             }
         })
     }
@@ -475,7 +521,15 @@ mod tests {
     use crate::MemSource;
 
     fn paper(folder: &str) -> Paper {
-        Paper { folder: folder.into(), key: format!("K_{folder}"), title: "T".into(), year: Some(2020), tags: vec!["flash".into()], authors: vec![], added: None }
+        Paper {
+            folder: folder.into(),
+            key: format!("K_{folder}"),
+            title: "T".into(),
+            year: Some(2020),
+            tags: vec!["flash".into()],
+            authors: vec![],
+            added: None,
+        }
     }
 
     fn strings(v: &[&str]) -> Vec<String> {
@@ -483,11 +537,21 @@ mod tests {
     }
 
     fn picked(id: &str, parent: Option<&str>, papers: &[&str]) -> Collection {
-        Collection { id: id.into(), name: id.to_uppercase(), parent: parent.map(str::to_string), content: Content::Papers(strings(papers)) }
+        Collection {
+            id: id.into(),
+            name: id.to_uppercase(),
+            parent: parent.map(str::to_string),
+            content: Content::Papers(strings(papers)),
+        }
     }
 
     fn smart(id: &str, parent: Option<&str>, filters: Filters) -> Collection {
-        Collection { id: id.into(), name: id.to_uppercase(), parent: parent.map(str::to_string), content: Content::Filters(filters) }
+        Collection {
+            id: id.into(),
+            name: id.to_uppercase(),
+            parent: parent.map(str::to_string),
+            content: Content::Filters(filters),
+        }
     }
 
     fn year(y: i32) -> Filters {
@@ -497,7 +561,13 @@ mod tests {
     /// `a` (p1) holds `b` (p2, p1), which holds `c` (p3, gone); `s` is smart, inside `a`; `z` is empty.
     fn tree() -> Collections {
         let mut t = Collections::default();
-        for c in [picked("a", None, &["p1"]), picked("b", Some("a"), &["p2", "p1"]), picked("c", Some("b"), &["p3", "gone"]), smart("s", Some("a"), year(2020)), picked("z", None, &[])] {
+        for c in [
+            picked("a", None, &["p1"]),
+            picked("b", Some("a"), &["p2", "p1"]),
+            picked("c", Some("b"), &["p3", "gone"]),
+            smart("s", Some("a"), year(2020)),
+            picked("z", None, &[]),
+        ] {
             t.create(c).unwrap();
         }
         t
@@ -518,8 +588,22 @@ mod tests {
     #[test]
     fn a_written_file_reads_back_the_same() {
         let mut t = tree();
-        t.create(smart("all", None, Filters { tag: Some("flash".into()), author: Some("Müller K.".into()), year: Some(-5), text: Some("a \"b\" \\ '''c'''".into()) })).unwrap();
-        t.create(Collection { name: "line\r\nbreak \"\"\" \u{7f} = [x] # é".into(), ..picked("odd ]id", Some("z"), &["it's", "C:\\x"]) }).unwrap();
+        t.create(smart(
+            "all",
+            None,
+            Filters {
+                tag: Some("flash".into()),
+                author: Some("Müller K.".into()),
+                year: Some(-5),
+                text: Some("a \"b\" \\ '''c'''".into()),
+            },
+        ))
+        .unwrap();
+        t.create(Collection {
+            name: "line\r\nbreak \"\"\" \u{7f} = [x] # é".into(),
+            ..picked("odd ]id", Some("z"), &["it's", "C:\\x"])
+        })
+        .unwrap();
         let text = t.dump();
         assert!(text.starts_with("# Collections") && !text.contains('\r'), "{text}");
         assert_eq!(parse(&text).as_ref(), Ok(&t), "{text}");
@@ -546,23 +630,36 @@ mod tests {
         let one = |body: &str| parse(&format!("[[collections]]\n{body}")).unwrap_err().join("\n");
         for (body, want) in [
             ("id = \"a\"\nname = \"A\"", "collection 'A': it has neither papers nor filters"),
-            ("id = \"a\"\nname = \"A\"\npapers = []\nfilters = {year = 1}", "collection 'A': it has both papers and filters"),
+            (
+                "id = \"a\"\nname = \"A\"\npapers = []\nfilters = {year = 1}",
+                "collection 'A': it has both papers and filters",
+            ),
             ("id = \"a\"\npapers = []", "collection 'a': it has no name"),
             ("name = \"A\"\npapers = []", "collection 'A': it has no id"),
             ("papers = []", "collection 1 of the file: it has no id"),
             ("id = 3\nname = \"A\"\npapers = []", "collection 'A': id must be a string"),
             ("id = \"a\"\nname = \"A\"\npapers = [1]", "collection 'A': papers must be a list of paper folders"),
-            ("id = \"a\"\nname = \"A\"\npapers = []\ncolour = 1", "collection 'A': unknown field(s) colour (allowed: id, name, parent, papers, filters)"),
-            ("id = \"a\"\nname = \"A\"\nfilters = {tags = \"x\"}", "collection 'A': unknown field(s) tags (allowed: tag, author, year, text)"),
+            (
+                "id = \"a\"\nname = \"A\"\npapers = []\ncolour = 1",
+                "collection 'A': unknown field(s) colour (allowed: id, name, parent, papers, filters)",
+            ),
+            (
+                "id = \"a\"\nname = \"A\"\nfilters = {tags = \"x\"}",
+                "collection 'A': unknown field(s) tags (allowed: tag, author, year, text)",
+            ),
             ("id = \"a\"\nname = \"A\"\nfilters = {year = \"2020\"}", "collection 'A': year must be a whole number"),
-            ("id = \"a\"\nname = \"A\"\nfilters = {tag = \" \"}", "collection 'A': a smart collection needs at least one filter (tag, author, year or text)"),
+            (
+                "id = \"a\"\nname = \"A\"\nfilters = {tag = \" \"}",
+                "collection 'A': a smart collection needs at least one filter (tag, author, year or text)",
+            ),
         ] {
             assert_eq!(one(body), want, "{body}");
         }
         assert!(parse("[[collections]\n").unwrap_err()[0].starts_with("not valid TOML ("));
         assert!(parse("collections = 1\n").is_err() && parse("other = 1\n").is_err());
         // each one is named
-        let two = parse("[[collections]]\nid = \"a\"\nname = \"A\"\n[[collections]]\nid = \"b\"\nname = \"B\"\n").unwrap_err();
+        let two = parse("[[collections]]\nid = \"a\"\nname = \"A\"\n[[collections]]\nid = \"b\"\nname = \"B\"\n")
+            .unwrap_err();
         assert_eq!(two.len(), 2, "{two:?}");
     }
 
@@ -578,9 +675,11 @@ mod tests {
         let t = tree();
         assert!(refusal(&t, |t| t.create(picked("a", None, &[]))).contains("already that of the collection 'A'"));
         assert!(refusal(&t, |t| t.create(picked("", None, &[]))).contains("needs an id"));
-        assert!(refusal(&t, |t| t.create(Collection { name: " ".into(), ..picked("n", None, &[]) })).contains("needs a name"));
+        assert!(refusal(&t, |t| t.create(Collection { name: " ".into(), ..picked("n", None, &[]) }))
+            .contains("needs a name"));
         assert!(refusal(&t, |t| t.rename("a", "")).contains("needs a name"));
-        assert!(refusal(&t, |t| t.create(smart("n", None, Filters { text: Some(" ".into()), ..Filters::default() }))).contains("at least one filter"));
+        assert!(refusal(&t, |t| t.create(smart("n", None, Filters { text: Some(" ".into()), ..Filters::default() })))
+            .contains("at least one filter"));
         assert_eq!(t.clone().create(picked("n", Some("nope"), &[])), Err(EditError::Unknown("nope".into())));
         assert_eq!(t.clone().rename("nope", "x"), Err(EditError::Unknown("nope".into())));
     }
@@ -590,9 +689,13 @@ mod tests {
     fn a_collection_moves_with_everything_inside_it() {
         let mut t = tree();
         t.move_to("b", Some("z"), 0).unwrap();
-        assert_eq!((ids(&t, Some("z")), ids(&t, Some("b")), ids(&t, Some("a"))), (strings(&["b"]), strings(&["c"]), strings(&["s"])));
+        assert_eq!(
+            (ids(&t, Some("z")), ids(&t, Some("b")), ids(&t, Some("a"))),
+            (strings(&["b"]), strings(&["c"]), strings(&["s"]))
+        );
         // the order among siblings: the position counts the others only
-        for (position, want) in [(0, ["b", "a", "z"]), (1, ["a", "b", "z"]), (2, ["a", "z", "b"]), (9, ["a", "z", "b"])] {
+        for (position, want) in [(0, ["b", "a", "z"]), (1, ["a", "b", "z"]), (2, ["a", "z", "b"]), (9, ["a", "z", "b"])]
+        {
             t.move_to("b", None, position).unwrap();
             assert_eq!(ids(&t, None), want, "{position}");
         }
@@ -626,16 +729,21 @@ mod tests {
     #[test]
     fn a_smart_collection_takes_no_paper_and_no_collection() {
         let t = tree();
-        assert!(refusal(&t, |t| t.add_papers("s", &strings(&["p1"]))).contains("'S' is a smart collection: its papers follow its filters"));
+        assert!(refusal(&t, |t| t.add_papers("s", &strings(&["p1"])))
+            .contains("'S' is a smart collection: its papers follow its filters"));
         assert!(refusal(&t, |t| t.remove_papers("s", &strings(&["p1"]))).contains("'S' is a smart collection"));
-        assert!(refusal(&t, |t| t.create(picked("n", Some("s"), &[]))).contains("'S' is a smart collection, which contains no other"));
+        assert!(refusal(&t, |t| t.create(picked("n", Some("s"), &[])))
+            .contains("'S' is a smart collection, which contains no other"));
     }
 
     // scenario: dashboard/Paper of a child is removed in the child
     #[test]
     fn a_paper_is_removed_only_where_it_is_held() {
         let mut t = tree();
-        assert_eq!(refusal(&t, |t| t.remove_papers("a", &strings(&["p1", "p3"]))), "the paper 'p3' is in 'C', inside 'A': remove it there");
+        assert_eq!(
+            refusal(&t, |t| t.remove_papers("a", &strings(&["p1", "p3"]))),
+            "the paper 'p3' is in 'C', inside 'A': remove it there"
+        );
         assert_eq!(refusal(&t, |t| t.remove_papers("a", &strings(&["p9"]))), "the paper 'p9' is not in 'A'");
         t.remove_papers("a", &strings(&["p1"])).unwrap();
         t.remove_papers("c", &strings(&["gone"])).unwrap();
@@ -647,8 +755,12 @@ mod tests {
     #[test]
     fn filters_are_set_on_a_smart_collection_only() {
         let mut t = tree();
-        t.set_filters("s", Filters { tag: Some("".into()), text: Some(" dose ".into()), ..Filters::default() }).unwrap();
-        assert_eq!(t.get("s").unwrap().content, Content::Filters(Filters { text: Some("dose".into()), ..Filters::default() }));
+        t.set_filters("s", Filters { tag: Some("".into()), text: Some(" dose ".into()), ..Filters::default() })
+            .unwrap();
+        assert_eq!(
+            t.get("s").unwrap().content,
+            Content::Filters(Filters { text: Some("dose".into()), ..Filters::default() })
+        );
         assert!(refusal(&t, |t| t.set_filters("a", year(2020))).contains("'A' is not a smart collection"));
         assert!(refusal(&t, |t| t.set_filters("s", Filters::default())).contains("at least one filter"));
     }
@@ -687,21 +799,41 @@ mod tests {
     /// The cases the Library's own filter must pass too (dashboard/web).
     #[test]
     fn the_filters_match_as_the_shared_table_says() {
-        let table: serde_json::Value = serde_json::from_str(include_str!("../../../dashboard/web/test/fixture-extra/smart-filter-cases.json")).unwrap();
+        let table: serde_json::Value =
+            serde_json::from_str(include_str!("../../../dashboard/web/test/fixture-extra/smart-filter-cases.json"))
+                .unwrap();
         let text = |v: &serde_json::Value| v.as_str().map(str::to_string);
         let list = |v: &serde_json::Value| v.as_array().unwrap().iter().map(|s| text(s).unwrap()).collect::<Vec<_>>();
         let number = |v: &serde_json::Value| v.as_i64().map(|y| y as i32);
         let papers = table["papers"].as_array().unwrap().iter();
         let library: Vec<Paper> = papers
-            .map(|p| Paper { folder: text(&p["folder"]).unwrap(), key: text(&p["key"]).unwrap(), title: text(&p["title"]).unwrap(), year: number(&p["year"]), tags: list(&p["tags"]), authors: list(&p["authors"]), added: text(&p["added"]) })
+            .map(|p| Paper {
+                folder: text(&p["folder"]).unwrap(),
+                key: text(&p["key"]).unwrap(),
+                title: text(&p["title"]).unwrap(),
+                year: number(&p["year"]),
+                tags: list(&p["tags"]),
+                authors: list(&p["authors"]),
+                added: text(&p["added"]),
+            })
             .collect();
         let cases = table["cases"].as_array().unwrap();
         assert!(cases.len() > 10);
         for case in cases {
             let f = &case["filters"];
-            let filters = Filters { tag: text(&f["tag"]), author: text(&f["author"]), year: number(&f["year"]), text: text(&f["text"]) };
+            let filters = Filters {
+                tag: text(&f["tag"]),
+                author: text(&f["author"]),
+                year: number(&f["year"]),
+                text: text(&f["text"]),
+            };
             assert_ne!(filters, Filters::default(), "{}", case["name"]);
-            assert_eq!(folders(library.iter().filter(|p| filters.matches(p))), list(&case["folders"]), "{}", case["name"]);
+            assert_eq!(
+                folders(library.iter().filter(|p| filters.matches(p))),
+                list(&case["folders"]),
+                "{}",
+                case["name"]
+            );
         }
     }
 

@@ -60,7 +60,13 @@ fn call(b: &Bridge, tool: &str, args: V) -> V {
 }
 
 fn text(r: &V) -> String {
-    r.get("content").and_then(V::as_arr).unwrap().iter().map(|c| c.get("text").and_then(V::as_str).unwrap()).collect::<Vec<_>>().join("\n")
+    r.get("content")
+        .and_then(V::as_arr)
+        .unwrap()
+        .iter()
+        .map(|c| c.get("text").and_then(V::as_str).unwrap())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn second(r: &V) -> String {
@@ -148,7 +154,8 @@ fn smoke_against_a_real_dashboard_server() {
     let page = call(&b, "read_page", V::obj([("paper", V::str(KEY)), ("page", V::Int(1))]));
     assert_eq!(s(&body(&page), "cite_as"), Some("PDF p. 1"));
     assert!(!second(&page).trim().is_empty());
-    let si = call(&b, "read_page", V::obj([("paper", V::str(KEY)), ("page", V::Int(1)), ("supplement", V::Bool(true))]));
+    let si =
+        call(&b, "read_page", V::obj([("paper", V::str(KEY)), ("page", V::Int(1)), ("supplement", V::Bool(true))]));
     assert!(second(&si).contains("Supplementary information"));
     let whole = call(&b, "read_text", V::obj([("paper", V::str(FOLDER))]));
     assert_eq!(s(&body(&whole), "file"), Some(format!("{FOLDER}.lite.md").as_str()));
@@ -195,7 +202,9 @@ fn smoke_against_a_real_dashboard_server() {
     let listed = body(&call(&b, "list_collections", with("limit", V::Int(5))));
     assert_eq!((s(&listed, "name"), rows(&listed, "papers").as_slice()), (Some("Renamed"), &[V::str(FOLDER)][..]));
     body(&call(&b, "remove_from_collection", with("papers", V::Arr(vec![V::str(KEY)]))));
-    assert!(rows(&body(&call(&b, "list_collections", j("{}"))), "collections").iter().all(|c| rows(c, "papers").is_empty()));
+    assert!(rows(&body(&call(&b, "list_collections", j("{}"))), "collections")
+        .iter()
+        .all(|c| rows(c, "papers").is_empty()));
     let r = call(&b, "create_collection", V::obj([("name", V::str("a\u{200b}b"))]));
     assert!(is_error(&r) && text(&r).contains("U+200B"), "{}", text(&r));
     // an author name with a space and a slash reaches its route whole
@@ -218,7 +227,11 @@ fn smoke_against_a_real_dashboard_server() {
     assert!(!is_error(&call(&b, "list_tags", j("{}"))));
     assert!(!tags_file().contains("paused-tag"));
     // no Ingest run or generator was started
-    let ran: Vec<_> = std::fs::read_dir(&stubs).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "ran")).collect();
+    let ran: Vec<_> = std::fs::read_dir(&stubs)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "ran"))
+        .collect();
     assert!(ran.is_empty(), "{ran:?}");
     let _ = bed.server.kill();
 }

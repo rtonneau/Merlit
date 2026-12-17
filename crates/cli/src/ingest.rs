@@ -124,7 +124,13 @@ pub fn fmt_g(x: f64) -> String {
         return "0".into();
     }
     if !x.is_finite() {
-        return if x.is_nan() { "nan".into() } else if x > 0.0 { "inf".into() } else { "-inf".into() };
+        return if x.is_nan() {
+            "nan".into()
+        } else if x > 0.0 {
+            "inf".into()
+        } else {
+            "-inf".into()
+        };
     }
     let sci = format!("{x:.5e}");
     let (mantissa, exp) = sci.split_once('e').expect("e");
@@ -178,7 +184,8 @@ pub fn entry_for(root: &Path, pdf: &str) -> Result<Value, String> {
     let root = crate::ocr::resolve(root);
     let p = Path::new(pdf);
     let p = crate::ocr::resolve(&if p.is_absolute() { p.to_path_buf() } else { root.join(p) });
-    let rel = p.strip_prefix(&root).map_err(|_| format!("{} is not in the subpath of {}", p.display(), root.display()))?;
+    let rel =
+        p.strip_prefix(&root).map_err(|_| format!("{} is not in the subpath of {}", p.display(), root.display()))?;
     let parts: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
     if !is_pdf(&p) || parts.first().map(String::as_str) != Some(PAPERS_DIR) || !(2..=3).contains(&parts.len()) {
         return Err(format!("not a loose PDF or supplement under {PAPERS_DIR}/: {}", posix(rel)));
@@ -221,7 +228,14 @@ pub fn new_status(root: &Path, pdfs: &[String], budget: f64, stamp: Option<&str>
 }
 
 /// Set the given fields of entry `index`; the entry.
-pub fn mark(path: &Path, index: i64, state: Option<&str>, step: Option<&str>, folder: Option<&str>, error: Option<&str>) -> Result<Value, String> {
+pub fn mark(
+    path: &Path,
+    index: i64,
+    state: Option<&str>,
+    step: Option<&str>,
+    folder: Option<&str>,
+    error: Option<&str>,
+) -> Result<Value, String> {
     let mut data = read_json(path)?;
     let n = entries(&data)?.len();
     if index < 0 || index as usize >= n {
@@ -253,7 +267,9 @@ pub fn pid_alive(pid: i64) -> bool {
     #[cfg(windows)]
     {
         use windows_sys::Win32::Foundation::CloseHandle;
-        use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+        use windows_sys::Win32::System::Threading::{
+            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
         // SAFETY: plain Win32 calls on a handle this function opens and closes.
         unsafe {
             let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid as u32);
@@ -283,7 +299,11 @@ pub fn pid_alive(pid: i64) -> bool {
 pub fn kill_tree(pid: u32) {
     #[cfg(windows)]
     {
-        let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &pid.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        let _ = Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
     }
     #[cfg(unix)]
     {
@@ -391,7 +411,8 @@ pub fn agent_command(claude: &str, budget: f64) -> Vec<String> {
     let mut rules: Vec<String> = READ_TOOLS.iter().chain(BASH_RULES.iter()).map(|s| s.to_string()).collect();
     rules.extend(EDIT_GLOBS.iter().map(|g| format!("Edit({g})")));
     rules.extend(WEB_DOMAINS.iter().map(|d| format!("WebFetch(domain:{d})")));
-    let commands: Vec<&str> = rules.iter().filter_map(|r| r.strip_prefix("Bash(").and_then(|r| r.strip_suffix(')'))).collect();
+    let commands: Vec<&str> =
+        rules.iter().filter_map(|r| r.strip_prefix("Bash(").and_then(|r| r.strip_suffix(')'))).collect();
     let notes = format!(
         "You run unattended, started by the Dashboard, in the Data root. Follow AGENTS.md and {SKILL}. \
          Nobody can answer a question: never ask, decide as the Headless section says. \
@@ -403,13 +424,23 @@ pub fn agent_command(claude: &str, budget: f64) -> Vec<String> {
     );
     let notes = notes.replace('"', "'").replace('%', " ").replace(['\r', '\n'], " ");
     [
-        claude, "-p", "--restricted", "--permission-mode", "dontAsk",
-        "--tools", "Read,Glob,Grep,Edit,Write,Bash,WebFetch",
-        "--allowedTools", &rules.join(","),
-        "--disallowedTools", "Bash(git *)",
-        "--max-budget-usd", &fmt_g(budget),
-        "--strict-mcp-config", "--no-session-persistence",
-        "--append-system-prompt", &notes,
+        claude,
+        "-p",
+        "--restricted",
+        "--permission-mode",
+        "dontAsk",
+        "--tools",
+        "Read,Glob,Grep,Edit,Write,Bash,WebFetch",
+        "--allowedTools",
+        &rules.join(","),
+        "--disallowedTools",
+        "Bash(git *)",
+        "--max-budget-usd",
+        &fmt_g(budget),
+        "--strict-mcp-config",
+        "--no-session-persistence",
+        "--append-system-prompt",
+        &notes,
     ]
     .iter()
     .map(|s| s.to_string())
@@ -443,7 +474,15 @@ pub fn which(name: &str) -> Option<PathBuf> {
 /// Runs the agents and the final steps (fakes in tests).
 pub trait Agents {
     /// (exit code, output tail) of one agent, its output appended to `log`.
-    fn run_agent(&mut self, job: &Job, root: &Path, log: &Path, claude: &str, budget: f64, timeout: u64) -> (i32, String);
+    fn run_agent(
+        &mut self,
+        job: &Job,
+        root: &Path,
+        log: &Path,
+        claude: &str,
+        budget: f64,
+        timeout: u64,
+    ) -> (i32, String);
     /// `merlit build index|bib|db` and `check`: `{ok, output}`.
     fn final_steps(&mut self, root: &Path) -> Value;
     /// Whether the process holding the lock runs.
@@ -456,7 +495,15 @@ pub trait Agents {
 pub struct Claude;
 
 impl Agents for Claude {
-    fn run_agent(&mut self, job: &Job, root: &Path, log: &Path, claude: &str, budget: f64, timeout: u64) -> (i32, String) {
+    fn run_agent(
+        &mut self,
+        job: &Job,
+        root: &Path,
+        log: &Path,
+        claude: &str,
+        budget: f64,
+        timeout: u64,
+    ) -> (i32, String) {
         let exe = which(claude).or_else(|| Path::new(claude).is_file().then(|| PathBuf::from(claude)));
         let Some(exe) = exe else {
             return (127, format!("{claude} not found on PATH"));
@@ -472,7 +519,8 @@ impl Agents for Claude {
             // the agent's `merlit` is this binary
             if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
                 let path = std::env::var_os("PATH").unwrap_or_default();
-                let joined = std::env::join_paths(std::iter::once(dir).chain(std::env::split_paths(&path))).unwrap_or(path);
+                let joined =
+                    std::env::join_paths(std::iter::once(dir).chain(std::env::split_paths(&path))).unwrap_or(path);
                 cmd.env("PATH", joined);
             }
             #[cfg(windows)]
@@ -526,7 +574,10 @@ impl Agents for Claude {
         let exe = match std::env::current_exe() {
             Ok(e) => e,
             Err(e) => {
-                return Value::obj([("ok", Value::Bool(false)), ("output", Value::str(format!("$ merlit build index\n{}", io_text(&e))))]);
+                return Value::obj([
+                    ("ok", Value::Bool(false)),
+                    ("output", Value::str(format!("$ merlit build index\n{}", io_text(&e)))),
+                ]);
             }
         };
         let (mut out, mut ok) = (Vec::new(), true);
@@ -577,7 +628,15 @@ fn settle(root: &Path, entry: &mut Value, rc: i32, tail: &str) {
 }
 
 /// Run the queued entries of a status file; the exit code (1 when another run is live).
-pub fn run(root: &Path, status: &Path, budget: f64, claude: &str, timeout: u64, agents: &mut dyn Agents, out: &mut dyn Write) -> Result<u8, String> {
+pub fn run(
+    root: &Path,
+    status: &Path,
+    budget: f64,
+    claude: &str,
+    timeout: u64,
+    agents: &mut dyn Agents,
+    out: &mut dyn Write,
+) -> Result<u8, String> {
     // the Data root's cross-desktop lock, then the per-machine one below
     let data_lock = match crate::lock::take(root, "ingest") {
         Ok(g) => g,
@@ -595,7 +654,11 @@ pub fn run(root: &Path, status: &Path, budget: f64, claude: &str, timeout: u64, 
         data.set("pid", Value::Int(std::process::id() as i128));
         data.set("budget", Value::Float(budget));
         let stem = status.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let log = data.get("log").filter(|l| l.truthy()).map(|l| PathBuf::from(l.to_string())).unwrap_or_else(|| state_file(root, &format!("{stem}.log")));
+        let log = data
+            .get("log")
+            .filter(|l| l.truthy())
+            .map(|l| PathBuf::from(l.to_string()))
+            .unwrap_or_else(|| state_file(root, &format!("{stem}.log")));
         data.set("log", Value::str(log.to_string_lossy().into_owned()));
         write_json(status, &data)?;
         for i in 0..entries(&data)?.len() {
@@ -623,7 +686,10 @@ pub fn run(root: &Path, status: &Path, budget: f64, claude: &str, timeout: u64, 
         let final_ = if any_done {
             agents.final_steps(root)
         } else {
-            Value::obj([("ok", Value::Bool(false)), ("output", Value::str("no paper was ingested: index, bib, db and check not run"))])
+            Value::obj([
+                ("ok", Value::Bool(false)),
+                ("output", Value::str("no paper was ingested: index, bib, db and check not run")),
+            ])
         };
         data.set("final", final_);
         write_json(status, &data)?;
@@ -715,7 +781,9 @@ pub fn si_pdfs(root: &Path, targets: &[String], warn: &mut dyn Write) -> Vec<Pat
         return target_pdfs(root, targets, warn).into_iter().filter(|p| is_si_target(root, p)).collect();
     }
     let papers = crate::ocr::resolve(root).join(PAPERS_DIR);
-    let mut dirs: Vec<PathBuf> = std::fs::read_dir(&papers).map(|it| it.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(&papers)
+        .map(|it| it.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect())
+        .unwrap_or_default();
     dirs.sort_by_key(|p| sort_key(p));
     dirs.iter().flat_map(|d| pdfs_in(d)).collect()
 }
@@ -730,7 +798,8 @@ pub fn needs_backfill(root: &Path) -> Vec<PathBuf> {
                 .filter(|d| {
                     d.is_dir()
                         && !d.join("card.md").is_file()
-                        && std::fs::read_dir(d).is_ok_and(|mut f| f.any(|e| e.is_ok_and(|e| name_of(&e.path()).ends_with(".md"))))
+                        && std::fs::read_dir(d)
+                            .is_ok_and(|mut f| f.any(|e| e.is_ok_and(|e| name_of(&e.path()).ends_with(".md"))))
                 })
                 .collect()
         })
@@ -798,7 +867,11 @@ pub fn find_duplicates(root: &Path, pdfs: &[PathBuf]) -> (Vec<Vec<String>>, Vec<
             }
         }
     }
-    unchecked.extend(no_text.into_iter().map(|(reason, names)| format!("DOI and title not compared ({reason}): {}", names.join(", "))));
+    unchecked.extend(
+        no_text
+            .into_iter()
+            .map(|(reason, names)| format!("DOI and title not compared ({reason}): {}", names.join(", "))),
+    );
     (found, unchecked)
 }
 
@@ -820,7 +893,11 @@ fn describe(pdf: &Path) -> (Option<usize>, u64, String) {
 }
 
 fn with_duplicates(note: &str, reasons: &[String]) -> String {
-    std::iter::once(note.to_string()).chain(reasons.iter().map(|r| format!("DUPLICATE? {r}"))).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("; ")
+    std::iter::once(note.to_string())
+        .chain(reasons.iter().map(|r| format!("DUPLICATE? {r}")))
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 /// One PDF as a JSON row.
@@ -892,7 +969,11 @@ pub fn scan_json(root: &Path, targets: &[String], rate: f64, warn: &mut dyn Writ
     let root = crate::ocr::resolve(root);
     let all = target_pdfs(&root, targets, warn);
     let pdfs: Vec<PathBuf> = all.iter().filter(|p| !is_si_target(&root, p)).cloned().collect();
-    let sis: Vec<PathBuf> = if targets.is_empty() { si_pdfs(&root, &[], warn) } else { all.iter().filter(|p| is_si_target(&root, p)).cloned().collect() };
+    let sis: Vec<PathBuf> = if targets.is_empty() {
+        si_pdfs(&root, &[], warn)
+    } else {
+        all.iter().filter(|p| is_si_target(&root, p)).cloned().collect()
+    };
     let backfill = needs_backfill(&root);
     let (duplicates, unchecked) = find_duplicates(&root, &pdfs);
     Value::obj([
@@ -913,11 +994,19 @@ pub fn scan(root: &Path, targets: &[String], rate: f64, json: bool, out: &mut dy
     let root = crate::ocr::resolve(root);
     let all = target_pdfs(&root, targets, warn);
     let pdfs: Vec<PathBuf> = all.iter().filter(|p| !is_si_target(&root, p)).cloned().collect();
-    let sis: Vec<PathBuf> = if targets.is_empty() { si_pdfs(&root, &[], warn) } else { all.iter().filter(|p| is_si_target(&root, p)).cloned().collect() };
+    let sis: Vec<PathBuf> = if targets.is_empty() {
+        si_pdfs(&root, &[], warn)
+    } else {
+        all.iter().filter(|p| is_si_target(&root, p)).cloned().collect()
+    };
     let backfill = needs_backfill(&root);
     let (duplicates, unchecked) = find_duplicates(&root, &pdfs);
     if !backfill.is_empty() {
-        let _ = writeln!(out, "Needs backfill (no card.md): {}\n", backfill.iter().map(|d| name_of(d)).collect::<Vec<_>>().join(", "));
+        let _ = writeln!(
+            out,
+            "Needs backfill (no card.md): {}\n",
+            backfill.iter().map(|d| name_of(d)).collect::<Vec<_>>().join(", ")
+        );
     }
     if pdfs.is_empty() && sis.is_empty() {
         let _ = writeln!(out, "No loose PDFs found.");
@@ -933,11 +1022,13 @@ pub fn scan(root: &Path, targets: &[String], rate: f64, json: bool, out: &mut dy
         }
     }
     if !sis.is_empty() {
-        let _ = writeln!(out, "\nSupplements (SI target: the PDF sits in its paper's folder; converted into that folder)\n");
+        let _ = writeln!(
+            out,
+            "\nSupplements (SI target: the PDF sits in its paper's folder; converted into that folder)\n"
+        );
         table(&sis, rate, None, out);
     }
 }
-
 
 #[cfg(test)]
 mod tests;

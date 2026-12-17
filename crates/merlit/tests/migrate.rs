@@ -174,7 +174,11 @@ fn copy_pilots(root: &Path, edit: impl Fn(&str) -> String) -> Vec<(String, Doc)>
         .map(|folder| {
             let dir = root.join("papers").join(&folder);
             std::fs::create_dir_all(&dir).unwrap();
-            std::fs::copy(repo_root().join("tests").join("fixture").join("papers").join(&folder).join("card.md"), dir.join("card.md")).unwrap();
+            std::fs::copy(
+                repo_root().join("tests").join("fixture").join("papers").join(&folder).join("card.md"),
+                dir.join("card.md"),
+            )
+            .unwrap();
             let text = pilot_text(&folder);
             std::fs::write(dir.join("records.yaml"), edit(&text)).unwrap();
             (folder, parse(&text))
@@ -227,7 +231,10 @@ fn real_migration_upgrades_v1_copies_of_the_pilot_files() {
     assert!(records::validate(&first, None, None, None).iter().any(|e| e.contains("merlit build migrate"))); // v1 is refused
     let o = bin(&root);
     assert!(o.status.success(), "{}", out(&o));
-    assert_eq!(out(&o).lines().filter(|l| l.starts_with("migrated ") && l.ends_with("(schema 1 -> 2)")).count(), originals.len());
+    assert_eq!(
+        out(&o).lines().filter(|l| l.starts_with("migrated ") && l.ends_with("(schema 1 -> 2)")).count(),
+        originals.len()
+    );
     for (folder, before) in &originals {
         let text = read(&root.join("papers").join(folder).join("records.yaml"));
         let after = parse(&text);
@@ -258,7 +265,11 @@ fn custom_registry_migrates_copies_of_the_pilot_files() {
             assert_eq!(records::plain_get(new, "comment"), records::plain_get(old, "note"));
             assert_eq!(records::plain_get(new, "note"), None);
             let without = |rec: &Vec<(String, Value)>, drop: &str| {
-                unordered(&PlainDoc { schema_version: None, records: vec![rec.iter().filter(|(k, _)| k != drop).cloned().collect()] }).1
+                unordered(&PlainDoc {
+                    schema_version: None,
+                    records: vec![rec.iter().filter(|(k, _)| k != drop).cloned().collect()],
+                })
+                .1
             };
             assert_eq!(without(new, "comment"), without(old, "note"));
         }

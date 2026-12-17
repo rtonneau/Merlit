@@ -109,7 +109,9 @@ fn health(address: &Address, cert: &Path, ignore_dates: bool) -> bool {
             .timeout(Duration::from_secs(5));
         if address.scheme == Scheme::Https {
             if ignore_dates {
-                client = client.use_preconfigured_tls(same_certificate::config(&cert::read(&std::fs::read_to_string(cert).ok()?))?);
+                client = client.use_preconfigured_tls(same_certificate::config(&cert::read(
+                    &std::fs::read_to_string(cert).ok()?,
+                ))?);
             } else {
                 for trusted in reqwest::Certificate::from_pem_bundle(&std::fs::read(cert).ok()?).ok()? {
                     client = client.add_root_certificate(trusted);
@@ -139,7 +141,14 @@ mod same_certificate {
     }
 
     impl ServerCertVerifier for Verifier {
-        fn verify_server_cert(&self, end: &CertificateDer<'_>, _: &[CertificateDer<'_>], _: &ServerName<'_>, _: &[u8], _: UnixTime) -> Result<ServerCertVerified, Error> {
+        fn verify_server_cert(
+            &self,
+            end: &CertificateDer<'_>,
+            _: &[CertificateDer<'_>],
+            _: &ServerName<'_>,
+            _: &[u8],
+            _: UnixTime,
+        ) -> Result<ServerCertVerified, Error> {
             match self.ours.iter().any(|der| der.as_slice() == end.as_ref()) {
                 true => Ok(ServerCertVerified::assertion()),
                 false => Err(Error::General("not a certificate of Merlit".into())),
@@ -147,11 +156,21 @@ mod same_certificate {
         }
 
         // the server must still prove that it holds the key of that certificate
-        fn verify_tls12_signature(&self, message: &[u8], cert: &CertificateDer<'_>, dss: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, Error> {
+        fn verify_tls12_signature(
+            &self,
+            message: &[u8],
+            cert: &CertificateDer<'_>,
+            dss: &DigitallySignedStruct,
+        ) -> Result<HandshakeSignatureValid, Error> {
             verify_tls12_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
         }
 
-        fn verify_tls13_signature(&self, message: &[u8], cert: &CertificateDer<'_>, dss: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, Error> {
+        fn verify_tls13_signature(
+            &self,
+            message: &[u8],
+            cert: &CertificateDer<'_>,
+            dss: &DigitallySignedStruct,
+        ) -> Result<HandshakeSignatureValid, Error> {
             verify_tls13_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
         }
 
@@ -189,19 +208,31 @@ pub fn port_program(port: u16) -> Option<String> {
 #[cfg(windows)]
 fn port_holder(port: u16) -> Option<(u32, Option<PathBuf>)> {
     use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::NetworkManagement::IpHelper::{GetExtendedTcpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_LISTENER};
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        GetExtendedTcpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_LISTENER,
+    };
     use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
     use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 
     /// The listeners of one family: (on loopback, not only on any address, process) for this port.
     /// `row`: size of a row in 32-bit words; `addr`: the words of its local address (`::1` ends with 1 in the
     /// last byte of its 4 words, `0.0.0.0` and `::` are all zero); `at`: where the port and the process are.
-    fn listeners(family: u32, row: usize, addr: std::ops::Range<usize>, at: (usize, usize), loopback: &[u32], port: u16) -> Vec<(bool, u32)> {
+    fn listeners(
+        family: u32,
+        row: usize,
+        addr: std::ops::Range<usize>,
+        at: (usize, usize),
+        loopback: &[u32],
+        port: u16,
+    ) -> Vec<(bool, u32)> {
         // the table is a count, then the rows, all of 32-bit numbers
         let mut table: Vec<u32> = vec![0; 4096];
         let mut size = (table.len() * 4) as u32;
         // SAFETY: `size` is the length of `table` in bytes, as the call demands.
-        while unsafe { GetExtendedTcpTable(table.as_mut_ptr().cast(), &mut size, 0, family, TCP_TABLE_OWNER_PID_LISTENER, 0) } != 0 {
+        while unsafe {
+            GetExtendedTcpTable(table.as_mut_ptr().cast(), &mut size, 0, family, TCP_TABLE_OWNER_PID_LISTENER, 0)
+        } != 0
+        {
             // it asks for more room, else it failed
             if size as usize <= table.len() * 4 {
                 return Vec::new();
@@ -220,9 +251,23 @@ fn port_holder(port: u16) -> Option<(u32, Option<PathBuf>)> {
     }
 
     // a v4 row: state, local address, local port, remote address, remote port, process
-    let v4 = listeners(AF_INET as u32, std::mem::size_of::<MIB_TCPROW_OWNER_PID>() / 4, 1..2, (2, 5), &[u32::from_ne_bytes([127, 0, 0, 1])], port);
+    let v4 = listeners(
+        AF_INET as u32,
+        std::mem::size_of::<MIB_TCPROW_OWNER_PID>() / 4,
+        1..2,
+        (2, 5),
+        &[u32::from_ne_bytes([127, 0, 0, 1])],
+        port,
+    );
     // a v6 row: local address (4 words), scope, local port, remote address (4), scope, port, state, process
-    let v6 = listeners(AF_INET6 as u32, std::mem::size_of::<MIB_TCP6ROW_OWNER_PID>() / 4, 0..4, (5, 13), &[0, 0, 0, u32::from_ne_bytes([0, 0, 0, 1])], port);
+    let v6 = listeners(
+        AF_INET6 as u32,
+        std::mem::size_of::<MIB_TCP6ROW_OWNER_PID>() / 4,
+        0..4,
+        (5, 13),
+        &[0, 0, 0, u32::from_ne_bytes([0, 0, 0, 1])],
+        port,
+    );
     let pid = v4.into_iter().chain(v6).max_by_key(|(loopback, _)| *loopback)?.1;
 
     // SAFETY: the handle is checked before its use and closed once.
@@ -247,7 +292,9 @@ unsafe fn program_path(process: windows_sys::Win32::Foundation::HANDLE) -> Optio
     let mut path = vec![0u16; 32 * 1024]; // the longest path of Windows
     let mut len = path.len() as u32;
     // SAFETY: `len` is the length of `path`.
-    let named = unsafe { windows_sys::Win32::System::Threading::QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut len) } != 0;
+    let named = unsafe {
+        windows_sys::Win32::System::Threading::QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut len)
+    } != 0;
     named.then(|| std::ffi::OsString::from_wide(&path[..len as usize]).into())
 }
 
@@ -273,7 +320,10 @@ mod tests {
     fn the_program_that_holds_a_port_is_named() {
         let held = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let name = port_program(held.local_addr().unwrap().port()).unwrap();
-        assert!(name.starts_with("merlit_cli") && name.ends_with(&format!("(process {})", std::process::id())), "{name}");
+        assert!(
+            name.starts_with("merlit_cli") && name.ends_with(&format!("(process {})", std::process::id())),
+            "{name}"
+        );
     }
 
     #[cfg(windows)]

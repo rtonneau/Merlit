@@ -32,13 +32,25 @@ pub fn layout_errors(src: &dyn FileSource, paths: &Paths) -> Vec<Failure> {
             continue;
         }
         if LEGACY_TOPIC_DIRS.contains(&d.as_str()) {
-            out.push(Failure::new(format!("{}: legacy topic folder; papers live flat in {PAPERS_DIR}/<folder>/", paths.show(&d)), None, "layout"));
+            out.push(Failure::new(
+                format!("{}: legacy topic folder; papers live flat in {PAPERS_DIR}/<folder>/", paths.show(&d)),
+                None,
+                "layout",
+            ));
             continue;
         }
         // the first in listing order, as Path.iterdir() gave them
-        let inner = src.list_dir(&d).unwrap_or_default().into_iter().find(|c| src.is_dir(&format!("{d}/{c}")) && src.is_file(&format!("{d}/{c}/card.md")));
+        let inner = src
+            .list_dir(&d)
+            .unwrap_or_default()
+            .into_iter()
+            .find(|c| src.is_dir(&format!("{d}/{c}")) && src.is_file(&format!("{d}/{c}/card.md")));
         if let Some(first) = inner {
-            out.push(Failure::new(format!("{}: holds paper folders ({first}, ...) outside {PAPERS_DIR}/", paths.show(&d)), None, "layout"));
+            out.push(Failure::new(
+                format!("{}: holds paper folders ({first}, ...) outside {PAPERS_DIR}/", paths.show(&d)),
+                None,
+                "layout",
+            ));
         }
     }
     out
@@ -51,7 +63,12 @@ fn truthy(fm: &Frontmatter, name: &str) -> bool {
 
 /// The `*.md` files of a folder but its README (any case), each with its frontmatter and body;
 /// a file that does not read or has no frontmatter is an error of its own.
-fn documents(src: &dyn FileSource, paths: &Paths, dir: &str, errors: &mut Vec<String>) -> Vec<(String, Frontmatter, String)> {
+fn documents(
+    src: &dyn FileSource,
+    paths: &Paths,
+    dir: &str,
+    errors: &mut Vec<String>,
+) -> Vec<(String, Frontmatter, String)> {
     let mut out = Vec::new();
     for name in glob(src, paths, dir, ".md") {
         if name.to_lowercase() == "readme.md" {
@@ -167,7 +184,9 @@ fn decision_errors(f: &str, status: Option<&Value>, body: &str) -> Vec<String> {
         errors.push(format!("{f}: more than one '{DECISION_HEADING}' section"));
     }
     if matches!(status, Some(Value::Text(s)) if s == "open") {
-        errors.push(format!("{f}: '{DECISION_HEADING}' section on an open issue (the user's ruling sets status: decided)"));
+        errors.push(format!(
+            "{f}: '{DECISION_HEADING}' section on an open issue (the user's ruling sets status: decided)"
+        ));
     }
     if strip(&lines[last + 1..].join("\n")).is_empty() {
         errors.push(format!("{f}: empty '{DECISION_HEADING}' section"));
@@ -191,7 +210,11 @@ pub fn issue_errors(src: &dyn FileSource, paths: &Paths) -> Vec<Failure> {
         }
         if let Some(severity) = fm.get("severity") {
             if !matches!(severity, Value::Text(s) if ISSUE_SEVERITIES.contains(&s.as_str())) {
-                errors.push(format!("{f}: bad severity '{}' (want one of {}, or omit it for error)", severity.py_str(), ISSUE_SEVERITIES.join(", ")));
+                errors.push(format!(
+                    "{f}: bad severity '{}' (want one of {}, or omit it for error)",
+                    severity.py_str(),
+                    ISSUE_SEVERITIES.join(", ")
+                ));
             }
         }
         if strip(&body).is_empty() {
@@ -220,7 +243,11 @@ pub fn conflict_errors(src: &dyn FileSource, paths: &Paths, machines: &[String])
                     stack.push(rel);
                 }
             } else if let Some(original) = conflict_original(name, machines).filter(|o| names.contains(o)) {
-                out.push(Failure::new(format!("{}: OneDrive conflict copy of {original}", paths.show(&rel)), None, "conflict"));
+                out.push(Failure::new(
+                    format!("{}: OneDrive conflict copy of {original}", paths.show(&rel)),
+                    None,
+                    "conflict",
+                ));
             }
         }
     }

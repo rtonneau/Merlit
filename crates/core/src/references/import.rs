@@ -14,8 +14,24 @@ use crate::pytext::{collapse_space, strip, universal_newlines};
 /// The details taken from a file, in the order they are written. Others (abstract, notes, keywords,
 /// attached files) may be private or long, and no reference needs them.
 const KEPT: [&str; 18] = [
-    "title", "author", "editor", "year", "journal", "booktitle", "volume", "number", "pages", "edition", "series", "publisher", "school", "institution",
-    "address", "isbn", "doi", "url",
+    "title",
+    "author",
+    "editor",
+    "year",
+    "journal",
+    "booktitle",
+    "volume",
+    "number",
+    "pages",
+    "edition",
+    "series",
+    "publisher",
+    "school",
+    "institution",
+    "address",
+    "isbn",
+    "doi",
+    "url",
 ];
 
 /// Braces nested deeper than this are no reference.
@@ -72,8 +88,8 @@ pub fn read(bytes: &[u8]) -> Result<Import, String> {
 
 /// 0x80..=0x9F of Windows-1252; `\0` for the five bytes it does not define.
 const CP1252: [char; 32] = [
-    '€', '\0', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\0', 'Ž', '\0', '\0', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\0',
-    'ž', 'Ÿ',
+    '€', '\0', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\0', 'Ž', '\0', '\0', '‘', '’', '“', '”', '•',
+    '–', '—', '˜', '™', 'š', '›', 'œ', '\0', 'ž', 'Ÿ',
 ];
 
 /// The text of the bytes, and whether they were Windows-1252.
@@ -99,7 +115,10 @@ fn decode(bytes: &[u8]) -> Result<(String, bool), String> {
     if good > bad {
         return Err(format!("the file is UTF-8 text with damaged characters: {ADVICE}"));
     }
-    let text: String = bytes.iter().map(|&b| if (0x80..0xa0).contains(&b) { CP1252[usize::from(b - 0x80)] } else { char::from(b) }).collect();
+    let text: String = bytes
+        .iter()
+        .map(|&b| if (0x80..0xa0).contains(&b) { CP1252[usize::from(b - 0x80)] } else { char::from(b) })
+        .collect();
     if text.contains('\0') {
         return Err(format!("the file is neither UTF-8 nor Windows-1252 text: {ADVICE}"));
     }
@@ -124,7 +143,11 @@ fn finish(draft: Draft) -> Result<Reference, String> {
             fields.push(("doi".into(), doi));
         }
     }
-    Ok(Reference { key: String::new(), kind: draft.kind, fields: fields.into_iter().map(|(n, v)| (n, format!("{{{v}}}"))).collect() })
+    Ok(Reference {
+        key: String::new(),
+        kind: draft.kind,
+        fields: fields.into_iter().map(|(n, v)| (n, format!("{{{v}}}"))).collect(),
+    })
 }
 
 /// A value as `references.bib` holds it.
@@ -222,7 +245,8 @@ fn bibtex(s: &[char]) -> Drafts {
     while let Some(at) = s[pos..].iter().position(|c| *c == '@').map(|off| pos + off) {
         pos = at + 1;
         // the first character of this line, when it is an '@' or a '%'
-        let first = lines.partition_point(|l| *l <= at).checked_sub(1).map(|i| lines[i]).filter(|l| line(*l) == line(at));
+        let first =
+            lines.partition_point(|l| *l <= at).checked_sub(1).map(|i| lines[i]).filter(|l| line(*l) == line(at));
         if first.is_some_and(|l| s[l] == '%') {
             continue;
         }
@@ -281,7 +305,14 @@ const NOT_CLOSED: &str = "it is not closed: a brace is missing";
 
 /// The fields `(name, raw text)` of the entry whose body starts at `i`, and the index after it.
 /// `no_key`: an `@string`, which has none.
-fn entry(s: &[char], mut i: usize, end: usize, close: char, strings: &HashMap<String, String>, no_key: bool) -> Result<(Fields, usize), String> {
+fn entry(
+    s: &[char],
+    mut i: usize,
+    end: usize,
+    close: char,
+    strings: &HashMap<String, String>,
+    no_key: bool,
+) -> Result<(Fields, usize), String> {
     let mut label = String::new();
     if !no_key {
         let stop = (i..end).find(|&j| s[j] == ',' || s[j] == '=' || s[j] == close).unwrap_or(end);
@@ -322,7 +353,9 @@ fn entry(s: &[char], mut i: usize, end: usize, close: char, strings: &HashMap<St
                 '{' => braced(s, i + 1, end).map_err(wrong)?,
                 '"' => quoted(s, i + 1, end).map_err(wrong)?,
                 _ => {
-                    let stop = (i..end).find(|&j| matches!(s[j], ',' | '#' | '\n' | '{' | '}' | '"') || s[j] == close).unwrap_or(end);
+                    let stop = (i..end)
+                        .find(|&j| matches!(s[j], ',' | '#' | '\n' | '{' | '}' | '"') || s[j] == close)
+                        .unwrap_or(end);
                     let word = s[i..stop].iter().collect::<String>().trim().to_string();
                     (strings.get(&word.to_lowercase()).cloned().unwrap_or(word), stop)
                 }
@@ -513,8 +546,30 @@ impl Tex<'_> {
     /// A command that is no accent.
     fn word(&mut self, name: &str) -> String {
         const PLAIN: [&str; 24] = [
-            "bf", "em", "emph", "ensuremath", "enquote", "it", "mathit", "mathrm", "mbox", "path", "rm", "sc", "sl", "text", "textbf", "textit", "textnormal", "textrm",
-            "textsc", "textsl", "textsubscript", "textsuperscript", "texttt", "url",
+            "bf",
+            "em",
+            "emph",
+            "ensuremath",
+            "enquote",
+            "it",
+            "mathit",
+            "mathrm",
+            "mbox",
+            "path",
+            "rm",
+            "sc",
+            "sl",
+            "text",
+            "textbf",
+            "textit",
+            "textnormal",
+            "textrm",
+            "textsc",
+            "textsl",
+            "textsubscript",
+            "textsuperscript",
+            "texttt",
+            "url",
         ];
         if let Some(symbol) = symbol(name) {
             self.i = skip_ws(self.s, self.i);
@@ -645,11 +700,20 @@ mod tests {
         assert_eq!((i.format, i.windows_1252, i.entries.len()), ("BibTeX", false, 3));
         assert_eq!(get(&i, 0, "author"), Some("Müßig, Jörg and Çelik, Željko and {École Fictive de Physique}"));
         assert_eq!(get(&i, 0, "title"), Some("Imaginary yields of {H2O2} – a naïve “model” & more"));
-        assert_eq!((get(&i, 0, "journal"), get(&i, 0, "pages"), get(&i, 0, "year")), (Some("Journal of Invented Chemistry"), Some("123-131"), Some("2031")));
-        assert_eq!((get(&i, 0, "doi"), get(&i, 0, "url")), (Some("10.99999/made_up.1"), Some("https://example.org/a_b")));
+        assert_eq!(
+            (get(&i, 0, "journal"), get(&i, 0, "pages"), get(&i, 0, "year")),
+            (Some("Journal of Invented Chemistry"), Some("123-131"), Some("2031"))
+        );
+        assert_eq!(
+            (get(&i, 0, "doi"), get(&i, 0, "url")),
+            (Some("10.99999/made_up.1"), Some("https://example.org/a_b"))
+        );
         // what no reference needs, and may be private, is not taken
         assert!(["abstract", "file", "keywords", "note", "month"].iter().all(|n| get(&i, 0, n).is_none()));
-        assert_eq!((i.entries[1].1.kind.as_str(), get(&i, 1, "booktitle")), ("incollection", Some("Proceedings of the {Nowhere} {Meeting}")));
+        assert_eq!(
+            (i.entries[1].1.kind.as_str(), get(&i, 1, "booktitle")),
+            ("incollection", Some("Proceedings of the {Nowhere} {Meeting}"))
+        );
         assert_eq!((i.entries[2].1.kind.as_str(), get(&i, 2, "title")), ("phdthesis", Some("A Thesis")));
         assert_eq!((get(&i, 2, "school"), get(&i, 2, "year")), (Some("University of Nowhere"), Some("2029")));
         assert_eq!(i.unreadable, []);
@@ -659,11 +723,20 @@ mod tests {
     #[test]
     fn an_endnote_and_a_crossref_bibtex_export_are_read() {
         let i = read(&file("endnote.bib")).unwrap();
-        assert_eq!((i.entries.len(), get(&i, 0, "author"), get(&i, 0, "pages")), (2, Some("Doe, J. and Nuñez, A."), Some("11-19")));
-        assert_eq!((get(&i, 0, "title"), get(&i, 1, "title")), (Some("A made-up reaction of nothing with itself"), Some("An entry without a key")));
+        assert_eq!(
+            (i.entries.len(), get(&i, 0, "author"), get(&i, 0, "pages")),
+            (2, Some("Doe, J. and Nuñez, A."), Some("11-19"))
+        );
+        assert_eq!(
+            (get(&i, 0, "title"), get(&i, 1, "title")),
+            (Some("A made-up reaction of nothing with itself"), Some("An entry without a key"))
+        );
         saved(&i);
         let i = read(&file("crossref.bib")).unwrap();
-        assert_eq!((get(&i, 0, "doi"), get(&i, 0, "journal"), get(&i, 0, "author")), (Some("10.99999/cr.5"), Some("Fiction & Physics"), Some("Dupré, Zoé and Roe, Richard")));
+        assert_eq!(
+            (get(&i, 0, "doi"), get(&i, 0, "journal"), get(&i, 0, "author")),
+            (Some("10.99999/cr.5"), Some("Fiction & Physics"), Some("Dupré, Zoé and Roe, Richard"))
+        );
         assert_eq!((get(&i, 0, "year"), get(&i, 0, "pages")), (Some("2032"), Some("1-9")));
         saved(&i);
     }
@@ -671,7 +744,10 @@ mod tests {
     #[test]
     fn an_unreadable_entry_is_named_and_the_others_are_read() {
         let i = read(&file("damaged.bib")).unwrap();
-        assert_eq!(i.entries.iter().map(|(l, r)| (*l, r.field("title").unwrap())).collect::<Vec<_>>(), [(3, "First"), (16, "Third"), (28, "Last")]);
+        assert_eq!(
+            i.entries.iter().map(|(l, r)| (*l, r.field("title").unwrap())).collect::<Vec<_>>(),
+            [(3, "First"), (16, "Third"), (28, "Last")]
+        );
         assert_eq!(
             i.unreadable,
             [
@@ -733,7 +809,10 @@ mod tests {
     #[test]
     fn a_file_that_is_not_utf_8_is_windows_1252_or_refused() {
         let i = read(&file("windows-1252.ris")).unwrap();
-        assert_eq!((i.windows_1252, get(&i, 0, "author"), get(&i, 0, "title")), (true, Some("Lefèvre, Zoë"), Some("L’effet imaginaire – étude")));
+        assert_eq!(
+            (i.windows_1252, get(&i, 0, "author"), get(&i, 0, "title")),
+            (true, Some("Lefèvre, Zoë"), Some("L’effet imaginaire – étude"))
+        );
         // a byte order mark is no text
         assert_eq!(bib("\u{feff}@misc{a, title={T}}").entries.len(), 1);
         let why = |bytes: &[u8]| read(bytes).unwrap_err();

@@ -116,8 +116,7 @@ pub const NO_TAB_REASON: &str =
     "no Dashboard tab is connected; the user must open Merlit (`merlit app`) or the Dashboard in a browser";
 pub const TAB_STUCK_REASON: &str = "the Dashboard tab stopped reading its channel, which is now \
     closed; it reconnects by itself, so try again";
-pub const TAB_CLOSED_REASON: &str =
-    "the Dashboard tab closed before it answered; the command may or may not have run";
+pub const TAB_CLOSED_REASON: &str = "the Dashboard tab closed before it answered; the command may or may not have run";
 pub const PAUSED_MEANWHILE_REASON: &str = "the user paused the Dashboard link before the tab \
     answered; the command may or may not have run";
 pub const PAUSED_REASON: &str =
@@ -144,8 +143,7 @@ pub const COLLECTION_FILTERS_REASON: &str = "an agent cannot change the saved fi
     the user can do it in the Dashboard's Library (Edit filters)";
 pub const CONFIRM_BUSY_REASON: &str = "another Confirm request waits for the user's answer or \
     runs; read its outcome (GET /api/link/confirm/<id>) and ask again when it has ended";
-pub const CONFIRM_TAB_GONE_REASON: &str =
-    "the Dashboard tab that showed it closed or lost its channel; nothing ran";
+pub const CONFIRM_TAB_GONE_REASON: &str = "the Dashboard tab that showed it closed or lost its channel; nothing ran";
 pub const CONFIRM_PAUSED_REASON: &str = "the user paused the Dashboard link; nothing ran";
 pub const CONFIRM_REJECTED_REASON: &str = "the user rejected it; nothing ran";
 pub const CONFIRM_RUNNING_REASON: &str = "the user has accepted it already and it runs";
@@ -167,7 +165,8 @@ pub const TAG_RENAME_REASON: &str = needs_confirm!("a tag rename");
 pub const TAG_REMOVAL_REASON: &str = needs_confirm!("a tag removal");
 pub const AUTHOR_RENAME_REASON: &str = needs_confirm!("an author rename or merge");
 /// Listed references are the user's in this version: an agent neither looks works up nor changes them.
-pub const REFERENCES_REASON: &str = "Listed references are not open to agents in this version; the user adds and edits them in the References view";
+pub const REFERENCES_REASON: &str =
+    "Listed references are not open to agents in this version; the user adds and edits them in the References view";
 pub const COLLECTION_REMOVAL_REASON: &str = needs_confirm!("deleting a Collection");
 
 #[cfg_attr(test, derive(tsify::Tsify))]
@@ -267,7 +266,9 @@ pub struct Confirm {
     /// What the action answered, once done; null otherwise.
     #[cfg_attr(
         test,
-        tsify(type = "IngestStarted | BatchStarted | IssueWritten | TagsWritten | AuthorsWritten | CollectionSaved | null")
+        tsify(
+            type = "IngestStarted | BatchStarted | IssueWritten | TagsWritten | AuthorsWritten | CollectionSaved | null"
+        )
     )]
     pub result: Value,
     /// Ms since 1970.
@@ -438,11 +439,7 @@ impl Inner {
             paused: self.paused,
             agent_connected: left > 0,
             agent_recent_ms: left,
-            tabs: self
-                .tabs
-                .iter()
-                .map(|t| TabInfo { id: t.id.clone(), focused_at: t.focused_at })
-                .collect(),
+            tabs: self.tabs.iter().map(|t| TabInfo { id: t.id.clone(), focused_at: t.focused_at }).collect(),
             free_channels: MAX_CHANNELS.saturating_sub(self.tabs.len()),
             target: self.target().map(|t| t.id.clone()),
             activity: self.activity.iter().cloned().collect(),
@@ -531,7 +528,8 @@ impl Inner {
             ConfirmState::Failed => Outcome::Failed,
             _ => Outcome::Refused,
         };
-        let detail = if c.reason.is_empty() { state.word().to_string() } else { format!("{}: {}", state.word(), c.reason) };
+        let detail =
+            if c.reason.is_empty() { state.word().to_string() } else { format!("{}: {}", state.word(), c.reason) };
         self.list(activity(format!("confirm: {}", c.summary), outcome, detail));
         self.ended.push_front(c.clone());
         self.ended.truncate(CONFIRMS_KEPT);
@@ -564,7 +562,14 @@ impl Inner {
 
     /// Add an agent change to the state, for the tabs.
     #[allow(clippy::too_many_arguments)]
-    fn change(&mut self, what: String, views: &'static [&'static str], paper: Option<String>, papers: Vec<String>, viewers: bool) {
+    fn change(
+        &mut self,
+        what: String,
+        views: &'static [&'static str],
+        paper: Option<String>,
+        papers: Vec<String>,
+        viewers: bool,
+    ) {
         self.changed_at = epoch_ms().max(self.changed_at + 1);
         let change = Change { at: self.changed_at, what: bounded(what, DETAIL_MAX), views, paper, papers, viewers };
         self.changes.push_back(change);
@@ -877,11 +882,7 @@ impl Link {
 
     /// Send a command to the target tab. The pause check, the choice of the tab and the send are
     /// one step, so no command leaves after a pause.
-    fn dispatch(
-        &self,
-        name: &str,
-        args: &Value,
-    ) -> Result<(String, u64, oneshot::Receiver<TabReply>), CommandError> {
+    fn dispatch(&self, name: &str, args: &Value) -> Result<(String, u64, oneshot::Receiver<TabReply>), CommandError> {
         let mut inner = self.lock();
         if inner.paused {
             return Err(CommandError::refused(StatusCode::LOCKED, PAUSED_REASON));
@@ -896,10 +897,7 @@ impl Link {
         // The tab runs on this machine, so it reads the same clock: a command it reads late (its
         // page was blocked) has expired.
         let expires_at = epoch_ms() + self.timeout.as_millis() as u64;
-        let sent = event(
-            "command",
-            &json!({ "id": command, "name": name, "args": args, "expiresAt": expires_at }),
-        );
+        let sent = event("command", &json!({ "id": command, "name": name, "args": args, "expiresAt": expires_at }));
         if !inner.target().is_some_and(|t| t.send(sent)) {
             // The command is lost: end the channel, so the tab starts again.
             inner.tabs.retain(|t| t.id != tab);
@@ -941,10 +939,7 @@ impl Link {
         if inner.pending.get(&reply.command).is_none_or(|p| p.tab != id) {
             return false;
         }
-        inner
-            .pending
-            .remove(&reply.command)
-            .is_some_and(|pending| pending.reply.send(reply).is_ok())
+        inner.pending.remove(&reply.command).is_some_and(|pending| pending.reply.send(reply).is_ok())
     }
 }
 
@@ -1156,7 +1151,9 @@ fn agent_rule(method: &Method, route: Option<&str>) -> AgentRule {
             | "/api/link/confirm/{id}/reject",
         ) => OwnRules,
 
-        ("POST", "/api/papers/{folder}/figures/open" | "/api/papers/{folder}/figures/import") => Closed(FIGURE_BUTTON_REASON),
+        ("POST", "/api/papers/{folder}/figures/open" | "/api/papers/{folder}/figures/import") => {
+            Closed(FIGURE_BUTTON_REASON)
+        }
         ("POST", "/api/papers/{folder}/figures/verify") => Closed(VERIFY_REASON),
         ("POST", "/api/ingest/start") => Closed(INGEST_REASON),
         ("POST", "/api/tasks/start") => Closed(BATCH_REASON),
@@ -1307,11 +1304,7 @@ struct FocusBody {
     at: u64,
 }
 
-async fn focus(
-    State(link): State<Arc<Link>>,
-    UrlPath(id): UrlPath<String>,
-    Json(body): Json<FocusBody>,
-) -> Response {
+async fn focus(State(link): State<Arc<Link>>, UrlPath(id): UrlPath<String>, Json(body): Json<FocusBody>) -> Response {
     if link.focus(&id, body.at) {
         StatusCode::NO_CONTENT.into_response()
     } else {
@@ -1343,9 +1336,7 @@ async fn run_listed(
         }
         done
     });
-    task.await.unwrap_or_else(|e| {
-        Err(CommandError::failed(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
-    })
+    task.await.unwrap_or_else(|e| Err(CommandError::failed(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())))
 }
 
 #[derive(Deserialize)]
@@ -1356,10 +1347,7 @@ struct CommandBody {
     args: serde_json::Map<String, Value>,
 }
 
-async fn command(
-    State(link): State<Arc<Link>>,
-    body: Result<Json<CommandBody>, JsonRejection>,
-) -> Response {
+async fn command(State(link): State<Arc<Link>>, body: Result<Json<CommandBody>, JsonRejection>) -> Response {
     let Json(body) = match body {
         Ok(body) => body,
         // While paused the answer to any command is the pause.
@@ -2202,7 +2190,13 @@ pub(crate) mod tests {
             get("/api/papers", "/api/papers", Read(200)),
             get("/api/papers/{folder}", "/api/papers/2099_T_p", Read(200)),
             get("/api/papers/{folder}/meta", "/api/papers/2099_T_p/meta", Read(200)),
-            row("PUT", "/api/papers/{folder}/meta", "/api/papers/2099_T_p/meta", Some(json!({ "title": "Saved" })), Write(200)),
+            row(
+                "PUT",
+                "/api/papers/{folder}/meta",
+                "/api/papers/2099_T_p/meta",
+                Some(json!({ "title": "Saved" })),
+                Write(200),
+            ),
             get("/api/papers/{folder}/page", "/api/papers/2099_T_p/page?page=1", Read(200)),
             get("/api/papers/{folder}/text", "/api/papers/2099_T_p/text", Read(200)),
             get("/api/papers/{folder}/assets/{file}", "/api/papers/2099_T_p/assets/a.txt", Read(200)),
@@ -2210,18 +2204,48 @@ pub(crate) mod tests {
             get("/api/papers/{folder}/figures", "/api/papers/2099_T_p/figures", Read(200)),
             get("/api/papers/{folder}/digitised/{file}", "/api/papers/2099_T_p/digitised/x.overlay.png", Read(404)),
             // the Figures tab's buttons are the user's; Mark verified has no Confirm request either
-            row("POST", "/api/papers/{folder}/figures/open", "/api/papers/2099_T_p/figures/open", Some(json!({ "id": "img-0" })), Closed(FIGURE_BUTTON_REASON)),
-            row("POST", "/api/papers/{folder}/figures/import", "/api/papers/2099_T_p/figures/import", Some(json!({ "id": "img-0" })), Closed(FIGURE_BUTTON_REASON)),
-            row("POST", "/api/papers/{folder}/figures/verify", "/api/papers/2099_T_p/figures/verify", Some(json!({ "id": "img-0" })), Closed(VERIFY_REASON)),
+            row(
+                "POST",
+                "/api/papers/{folder}/figures/open",
+                "/api/papers/2099_T_p/figures/open",
+                Some(json!({ "id": "img-0" })),
+                Closed(FIGURE_BUTTON_REASON),
+            ),
+            row(
+                "POST",
+                "/api/papers/{folder}/figures/import",
+                "/api/papers/2099_T_p/figures/import",
+                Some(json!({ "id": "img-0" })),
+                Closed(FIGURE_BUTTON_REASON),
+            ),
+            row(
+                "POST",
+                "/api/papers/{folder}/figures/verify",
+                "/api/papers/2099_T_p/figures/verify",
+                Some(json!({ "id": "img-0" })),
+                Closed(VERIFY_REASON),
+            ),
             // no PdfCraft is set up, and a viewer must be a configured one: nothing is started
             row("POST", "/api/papers/{folder}/pdfcraft", "/api/papers/2099_T_p/pdfcraft", Some(json!({})), Write(503)),
-            row("POST", "/api/papers/{folder}/open", "/api/papers/2099_T_p/open", Some(json!({ "viewer": "calc.exe" })), Write(404)),
+            row(
+                "POST",
+                "/api/papers/{folder}/open",
+                "/api/papers/2099_T_p/open",
+                Some(json!({ "viewer": "calc.exe" })),
+                Write(404),
+            ),
             // opens a folder on the user's desktop: not open to agents
             row("POST", "/api/papers/{folder}/reveal", "/api/papers/2099_T_p/reveal", None, Closed(NOT_OPEN_REASON)),
             get("/api/authors", "/api/authors", Read(200)),
             row("POST", "/api/authors/fetch", "/api/authors/fetch", None, Write(200)),
             row("POST", "/api/authors/accept", "/api/authors/accept", Some(accept), Write(200)),
-            row("PUT", "/api/authors/{name}", "/api/authors/Author%20A.", Some(json!({ "email": "a@example.org" })), Write(200)),
+            row(
+                "PUT",
+                "/api/authors/{name}",
+                "/api/authors/Author%20A.",
+                Some(json!({ "email": "a@example.org" })),
+                Write(200),
+            ),
             row("DELETE", "/api/authors/{name}", "/api/authors/Gone%20G.", None, Closed(AUTHOR_REMOVAL_REASON)),
             get("/api/tags", "/api/tags", Read(200)),
             row("POST", "/api/tags", "/api/tags", Some(json!({ "name": "new-tag" })), Write(201)),
@@ -2230,18 +2254,60 @@ pub(crate) mod tests {
             get("/api/collections", "/api/collections", Read(200)),
             row("POST", "/api/collections", "/api/collections", Some(json!({ "name": "New" })), Write(201)),
             row("PUT", "/api/collections/{id}", "/api/collections/one", Some(json!({ "name": "Renamed" })), Write(200)),
-            row("POST", "/api/collections/{id}/papers/add", "/api/collections/one/papers/add", Some(json!({ "papers": ["2098_U_q"] })), Write(200)),
-            row("POST", "/api/collections/{id}/papers/remove", "/api/collections/one/papers/remove", Some(json!({ "papers": ["2099_T_p"] })), Write(200)),
+            row(
+                "POST",
+                "/api/collections/{id}/papers/add",
+                "/api/collections/one/papers/add",
+                Some(json!({ "papers": ["2098_U_q"] })),
+                Write(200),
+            ),
+            row(
+                "POST",
+                "/api/collections/{id}/papers/remove",
+                "/api/collections/one/papers/remove",
+                Some(json!({ "papers": ["2099_T_p"] })),
+                Write(200),
+            ),
             // not open to agents
             row("DELETE", "/api/collections/{id}", "/api/collections/one", None, Closed(COLLECTION_REMOVAL_REASON)),
             get("/api/references", "/api/references", Read(200)),
             get("/api/references/lookup", "/api/references/lookup?doi=10.0000%2Fx", Closed(REFERENCES_REASON)),
             get("/api/references/search", "/api/references/search?q=x", Closed(REFERENCES_REASON)),
-            row("POST", "/api/references", "/api/references", Some(json!({ "version": "", "kind": "misc", "fields": [] })), Closed(REFERENCES_REASON)),
-            row("POST", "/api/references/import/preview", "/api/references/import/preview", Some(json!({})), Closed(REFERENCES_REASON)),
-            row("POST", "/api/references/import", "/api/references/import", Some(json!({ "version": "", "entries": [] })), Closed(REFERENCES_REASON)),
-            row("PUT", "/api/references/{key}", "/api/references/Doe_2020", Some(json!({ "version": "", "kind": "misc", "fields": [] })), Closed(REFERENCES_REASON)),
-            row("DELETE", "/api/references/{key}", "/api/references/Doe_2020?version=", None, Closed(REFERENCES_REASON)),
+            row(
+                "POST",
+                "/api/references",
+                "/api/references",
+                Some(json!({ "version": "", "kind": "misc", "fields": [] })),
+                Closed(REFERENCES_REASON),
+            ),
+            row(
+                "POST",
+                "/api/references/import/preview",
+                "/api/references/import/preview",
+                Some(json!({})),
+                Closed(REFERENCES_REASON),
+            ),
+            row(
+                "POST",
+                "/api/references/import",
+                "/api/references/import",
+                Some(json!({ "version": "", "entries": [] })),
+                Closed(REFERENCES_REASON),
+            ),
+            row(
+                "PUT",
+                "/api/references/{key}",
+                "/api/references/Doe_2020",
+                Some(json!({ "version": "", "kind": "misc", "fields": [] })),
+                Closed(REFERENCES_REASON),
+            ),
+            row(
+                "DELETE",
+                "/api/references/{key}",
+                "/api/references/Doe_2020?version=",
+                None,
+                Closed(REFERENCES_REASON),
+            ),
             get("/api/viewers", "/api/viewers", Read(200)),
             get("/api/search", "/api/search?q=First", Read(200)),
             // no q / key: the 400 comes before any model load
@@ -2249,7 +2315,13 @@ pub(crate) mod tests {
             get("/api/related", "/api/related", Read(400)),
             get("/api/issues", "/api/issues", Read(200)),
             get("/api/issues/{id}", "/api/issues/open", Read(200)),
-            row("POST", "/api/issues/{id}/ruling", "/api/issues/open/ruling", Some(json!({ "text": "yes" })), Closed(RULING_REASON)),
+            row(
+                "POST",
+                "/api/issues/{id}/ruling",
+                "/api/issues/open/ruling",
+                Some(json!({ "text": "yes" })),
+                Closed(RULING_REASON),
+            ),
             row("POST", "/api/issues/{id}/task", "/api/issues/decided/task", None, Write(200)),
             row("POST", "/api/issues/{id}/done", "/api/issues/decided/done", None, Closed(MARK_DONE_REASON)),
             row("POST", "/api/tasks/from-issues", "/api/tasks/from-issues", None, Closed(BULK_TASKS_REASON)),
@@ -2259,27 +2331,79 @@ pub(crate) mod tests {
             get("/api/tasks/log", "/api/tasks/log", Read(200)),
             // the Batch review is the user's own: an agent neither reads nor settles Change sets
             get("/api/tasks/review", "/api/tasks/review", Closed(NOT_OPEN_REASON)),
-            get("/api/tasks/review/file", "/api/tasks/review/file?date=2020-01-01&task=a&path=x", Closed(NOT_OPEN_REASON)),
-            row("POST", "/api/tasks/review/accept", "/api/tasks/review/accept", Some(json!({ "date": "2020-01-01" })), Closed(NOT_OPEN_REASON)),
-            row("POST", "/api/tasks/review/reject", "/api/tasks/review/reject", Some(json!({ "date": "2020-01-01" })), Closed(NOT_OPEN_REASON)),
+            get(
+                "/api/tasks/review/file",
+                "/api/tasks/review/file?date=2020-01-01&task=a&path=x",
+                Closed(NOT_OPEN_REASON),
+            ),
+            row(
+                "POST",
+                "/api/tasks/review/accept",
+                "/api/tasks/review/accept",
+                Some(json!({ "date": "2020-01-01" })),
+                Closed(NOT_OPEN_REASON),
+            ),
+            row(
+                "POST",
+                "/api/tasks/review/reject",
+                "/api/tasks/review/reject",
+                Some(json!({ "date": "2020-01-01" })),
+                Closed(NOT_OPEN_REASON),
+            ),
             get("/api/ingest/scan", "/api/ingest/scan", Read(200)),
             row("POST", "/api/ingest/upload", "/api/ingest/upload", None, Closed(PDF_FILES_REASON)),
-            row("POST", "/api/ingest/remove", "/api/ingest/remove", Some(json!({ "pdf": "papers/loose.pdf" })), Closed(PDF_FILES_REASON)),
-            row("POST", "/api/ingest/start", "/api/ingest/start", Some(json!({ "pdfs": ["papers/loose.pdf"] })), Closed(INGEST_REASON)),
+            row(
+                "POST",
+                "/api/ingest/remove",
+                "/api/ingest/remove",
+                Some(json!({ "pdf": "papers/loose.pdf" })),
+                Closed(PDF_FILES_REASON),
+            ),
+            row(
+                "POST",
+                "/api/ingest/start",
+                "/api/ingest/start",
+                Some(json!({ "pdfs": ["papers/loose.pdf"] })),
+                Closed(INGEST_REASON),
+            ),
             get("/api/ingest/status", "/api/ingest/status", Read(200)),
             // the fixture paper has no PDF
             get("/api/pdf/{folder}", "/api/pdf/2099_T_p", Read(404)),
             get("/api/settings", "/api/settings", Closed(SETTINGS_REASON)),
             row("PUT", "/api/settings", "/api/settings", Some(json!({ "theme": "dark" })), Closed(SETTINGS_REASON)),
-            row("PUT", "/api/settings/data-root", "/api/settings/data-root", Some(json!({ "path": "x" })), Closed(SETTINGS_REASON)),
+            row(
+                "PUT",
+                "/api/settings/data-root",
+                "/api/settings/data-root",
+                Some(json!({ "path": "x" })),
+                Closed(SETTINGS_REASON),
+            ),
             // turning the Word pane on or off is the user's
             get("/api/settings/word", "/api/settings/word", Closed(SETTINGS_REASON)),
-            row("PUT", "/api/settings/word", "/api/settings/word", Some(json!({ "on": true })), Closed(SETTINGS_REASON)),
+            row(
+                "PUT",
+                "/api/settings/word",
+                "/api/settings/word",
+                Some(json!({ "on": true })),
+                Closed(SETTINGS_REASON),
+            ),
             get("/api/keys", "/api/keys", Closed(SETTINGS_REASON)),
-            row("PUT", "/api/keys/{name}", "/api/keys/openalex", Some(json!({ "value": "k" })), Closed(SETTINGS_REASON)),
+            row(
+                "PUT",
+                "/api/keys/{name}",
+                "/api/keys/openalex",
+                Some(json!({ "value": "k" })),
+                Closed(SETTINGS_REASON),
+            ),
             row("DELETE", "/api/keys/{name}", "/api/keys/crossref", None, Closed(SETTINGS_REASON)),
             get("/api/crossref", "/api/crossref", Closed(SETTINGS_REASON)),
-            row("PUT", "/api/crossref/mailto", "/api/crossref/mailto", Some(json!({ "value": "a@example.org" })), Closed(SETTINGS_REASON)),
+            row(
+                "PUT",
+                "/api/crossref/mailto",
+                "/api/crossref/mailto",
+                Some(json!({ "value": "a@example.org" })),
+                Closed(SETTINGS_REASON),
+            ),
             row("POST", "/api/crossref/test", "/api/crossref/test", None, Closed(SETTINGS_REASON)),
             row("POST", "/api/openalex/test", "/api/openalex/test", None, Closed(SETTINGS_REASON)),
             // not read by agents either: it holds the check's errors with their papers, the user's to run
@@ -2292,14 +2416,32 @@ pub(crate) mod tests {
             row("POST", "/api/link/command", "/api/link/command", Some(json!({ "command": "refresh" })), OfLink(409)),
             get("/api/link/events", "/api/link/events", TabOnly),
             row("POST", "/api/link/tabs/{id}/focus", "/api/link/tabs/x/focus", Some(json!({ "at": 1 })), TabOnly),
-            row("POST", "/api/link/tabs/{id}/result", "/api/link/tabs/x/result", Some(json!({ "command": 1, "ok": true })), TabOnly),
+            row(
+                "POST",
+                "/api/link/tabs/{id}/result",
+                "/api/link/tabs/x/result",
+                Some(json!({ "command": 1, "ok": true })),
+                TabOnly,
+            ),
             row("POST", "/api/link/pause", "/api/link/pause", None, TabOnly),
             row("POST", "/api/link/resume", "/api/link/resume", None, TabOnly),
             // with no tab, a Confirm request is refused before anything is read
             row("POST", "/api/link/confirm", "/api/link/confirm", Some(json!({ "action": "batch" })), OfLink(409)),
             get("/api/link/confirm/{id}", "/api/link/confirm/none", OfLink(404)),
-            row("POST", "/api/link/confirm/{id}/accept", "/api/link/confirm/x/accept", Some(json!({ "tab": "x" })), TabOnly),
-            row("POST", "/api/link/confirm/{id}/reject", "/api/link/confirm/x/reject", Some(json!({ "tab": "x" })), TabOnly),
+            row(
+                "POST",
+                "/api/link/confirm/{id}/accept",
+                "/api/link/confirm/x/accept",
+                Some(json!({ "tab": "x" })),
+                TabOnly,
+            ),
+            row(
+                "POST",
+                "/api/link/confirm/{id}/reject",
+                "/api/link/confirm/x/reject",
+                Some(json!({ "tab": "x" })),
+                TabOnly,
+            ),
         ]
     }
 
@@ -2451,10 +2593,25 @@ pub(crate) mod tests {
         let root = base("unmarked");
         let app = app_on(&root);
         let refusals = [
-            NOT_OPEN_REASON, SETTINGS_REASON, PDF_FILES_REASON, AUTHOR_REMOVAL_REASON, BULK_TASKS_REASON,
-            FIGURE_BUTTON_REASON, VERIFY_REASON, MAINTENANCE_REASON, INGEST_REASON, BATCH_REASON, RULING_REASON, MARK_DONE_REASON, TAG_RENAME_REASON,
-            TAG_REMOVAL_REASON, AUTHOR_RENAME_REASON, COLLECTION_MOVE_REASON, COLLECTION_FILTERS_REASON,
-            COLLECTION_REMOVAL_REASON, TAB_ONLY_REASON,
+            NOT_OPEN_REASON,
+            SETTINGS_REASON,
+            PDF_FILES_REASON,
+            AUTHOR_REMOVAL_REASON,
+            BULK_TASKS_REASON,
+            FIGURE_BUTTON_REASON,
+            VERIFY_REASON,
+            MAINTENANCE_REASON,
+            INGEST_REASON,
+            BATCH_REASON,
+            RULING_REASON,
+            MARK_DONE_REASON,
+            TAG_RENAME_REASON,
+            TAG_REMOVAL_REASON,
+            AUTHOR_RENAME_REASON,
+            COLLECTION_MOVE_REASON,
+            COLLECTION_FILTERS_REASON,
+            COLLECTION_REMOVAL_REASON,
+            TAB_ONLY_REASON,
         ];
         for r in every_route() {
             // the channel never ends, and these two wait for a tab that is not there
@@ -2488,8 +2645,14 @@ pub(crate) mod tests {
             }
         }
         for reason in [
-            INGEST_REASON, BATCH_REASON, RULING_REASON, MARK_DONE_REASON, TAG_RENAME_REASON,
-            TAG_REMOVAL_REASON, AUTHOR_RENAME_REASON, COLLECTION_REMOVAL_REASON,
+            INGEST_REASON,
+            BATCH_REASON,
+            RULING_REASON,
+            MARK_DONE_REASON,
+            TAG_RENAME_REASON,
+            TAG_REMOVAL_REASON,
+            AUTHOR_RENAME_REASON,
+            COLLECTION_REMOVAL_REASON,
         ] {
             assert!(reason.contains("Confirm request"), "{reason}");
         }
@@ -2586,8 +2749,20 @@ pub(crate) mod tests {
         for (n, (method, uri, body, action, detail)) in [
             ("POST", "/api/collections", smart, "create collection", "'Recent'"),
             ("PUT", "/api/collections/one", json!({ "name": "Two" }), "rename collection one", "'One' is now 'Two'"),
-            ("POST", "/api/collections/one/papers/add", papers("2098_U_q"), "add papers to collection one", "'Two' (2098_U_q)"),
-            ("POST", "/api/collections/one/papers/remove", papers("2099_T_p"), "remove papers from collection one", "'Two' (2099_T_p)"),
+            (
+                "POST",
+                "/api/collections/one/papers/add",
+                papers("2098_U_q"),
+                "add papers to collection one",
+                "'Two' (2098_U_q)",
+            ),
+            (
+                "POST",
+                "/api/collections/one/papers/remove",
+                papers("2099_T_p"),
+                "remove papers from collection one",
+                "'Two' (2099_T_p)",
+            ),
         ]
         .into_iter()
         .enumerate()
@@ -2602,9 +2777,15 @@ pub(crate) mod tests {
                     }
                 };
                 let entry = &state["activity"][0];
-                assert_eq!((&entry["action"], &entry["outcome"], &entry["detail"]), (&json!(action), &json!("ok"), &json!(detail)));
+                assert_eq!(
+                    (&entry["action"], &entry["outcome"], &entry["detail"]),
+                    (&json!(action), &json!("ok"), &json!(detail))
+                );
                 let change = &state["changes"][n];
-                assert_eq!((&change["what"], &change["views"]), (&json!(format!("{action}: {detail}")), &json!(["Library"])));
+                assert_eq!(
+                    (&change["what"], &change["views"]),
+                    (&json!(format!("{action}: {detail}")), &json!(["Library"]))
+                );
             }
         }
         let (_, list) = send(&app, json_("GET", "/api/collections", None, true)).await;
@@ -2636,7 +2817,11 @@ pub(crate) mod tests {
     async fn an_agent_cannot_move_a_collection_change_its_filters_or_hide_characters_in_it() {
         let root = base("collections-closed");
         let app = app_on(&root);
-        let (_, smart) = send(&app, json_("POST", "/api/collections", Some(json!({ "name": "S", "filters": { "year": 2099 } })), false)).await;
+        let (_, smart) = send(
+            &app,
+            json_("POST", "/api/collections", Some(json!({ "name": "S", "filters": { "year": 2099 } })), false),
+        )
+        .await;
         let smart = format!("/api/collections/{}", smart["id"].as_str().unwrap());
         let (one, new) = ("/api/collections/one", "/api/collections");
         let before = snapshot(&root);
@@ -2688,20 +2873,69 @@ pub(crate) mod tests {
         /// Method, URI, body; the listed action and detail; the views and paper the tabs are told.
         type Told = (&'static str, &'static str, Option<Value>, &'static str, &'static str, Value, Value);
         let writes: [Told; 7] = [
-            ("PUT", "/api/papers/2099_T_p/meta", Some(json!({ "title": "Saved" })), "save card 2099_T_p",
-             "changed title", json!(["Library", "Tags", "Authors"]), json!("2099_T_p")),
-            ("PUT", "/api/authors/Author%20A.", Some(json!({ "email": "a@example.org" })), "edit author Author A.",
-             "", json!(["Authors"]), Value::Null),
-            ("POST", "/api/authors/accept", Some(accept), "accept author proposals",
-             "affiliation of Author A.", json!(["Authors"]), Value::Null),
-            ("POST", "/api/authors/fetch", Some(json!({ "author": "Author A." })), "author fetch",
-             "Author A., nothing written", json!([]), Value::Null),
-            ("PUT", "/api/tags/pfas", Some(json!({ "description": "d" })), "edit tag pfas",
-             "", json!(["Tags"]), Value::Null),
-            ("POST", "/api/issues/decided/task", None, "make task for issue decided",
-             "t1: exists", json!(["Issues", "Tasks"]), Value::Null),
-            ("PUT", "/api/tasks/selection", Some(json!({ "tasks": ["t1"] })), "save task selection",
-             "t1", json!(["Tasks"]), Value::Null),
+            (
+                "PUT",
+                "/api/papers/2099_T_p/meta",
+                Some(json!({ "title": "Saved" })),
+                "save card 2099_T_p",
+                "changed title",
+                json!(["Library", "Tags", "Authors"]),
+                json!("2099_T_p"),
+            ),
+            (
+                "PUT",
+                "/api/authors/Author%20A.",
+                Some(json!({ "email": "a@example.org" })),
+                "edit author Author A.",
+                "",
+                json!(["Authors"]),
+                Value::Null,
+            ),
+            (
+                "POST",
+                "/api/authors/accept",
+                Some(accept),
+                "accept author proposals",
+                "affiliation of Author A.",
+                json!(["Authors"]),
+                Value::Null,
+            ),
+            (
+                "POST",
+                "/api/authors/fetch",
+                Some(json!({ "author": "Author A." })),
+                "author fetch",
+                "Author A., nothing written",
+                json!([]),
+                Value::Null,
+            ),
+            (
+                "PUT",
+                "/api/tags/pfas",
+                Some(json!({ "description": "d" })),
+                "edit tag pfas",
+                "",
+                json!(["Tags"]),
+                Value::Null,
+            ),
+            (
+                "POST",
+                "/api/issues/decided/task",
+                None,
+                "make task for issue decided",
+                "t1: exists",
+                json!(["Issues", "Tasks"]),
+                Value::Null,
+            ),
+            (
+                "PUT",
+                "/api/tasks/selection",
+                Some(json!({ "tasks": ["t1"] })),
+                "save task selection",
+                "t1",
+                json!(["Tasks"]),
+                Value::Null,
+            ),
         ];
         let mut last = first["at"].as_u64().unwrap();
         for (n, (method, uri, body, action, detail, views, paper)) in writes.into_iter().enumerate() {
@@ -2735,7 +2969,13 @@ pub(crate) mod tests {
         for (method, uri, body, action, reason) in [
             ("POST", "/api/tags", json!({ "name": "from-agent" }), "add tag", "exists already"),
             ("PUT", "/api/papers/2099_T_p/meta", json!({ "year": "x" }), "save card 2099_T_p", "not valid; year: "),
-            ("POST", "/api/papers/2099_T_p/open", json!({ "viewer": "nope" }), "open PDF 2099_T_p", "no viewer named nope"),
+            (
+                "POST",
+                "/api/papers/2099_T_p/open",
+                json!({ "viewer": "nope" }),
+                "open PDF 2099_T_p",
+                "no viewer named nope",
+            ),
             ("PUT", "/api/authors/Nobody%20N.", json!({}), "edit author Nobody N.", "no such author"),
             ("POST", "/api/issues/nope/task", json!({}), "make task for issue nope", "no such issue"),
             // the extractor's own answer is not JSON
@@ -2786,7 +3026,8 @@ pub(crate) mod tests {
         let by_path = json!({ "viewer": viewer.display().to_string(), "exe": viewer.display().to_string() });
         let (st, _) = send(&app, json_("POST", "/api/papers/2099_T_p/open", Some(by_path), true)).await;
         assert_eq!(st, StatusCode::NOT_FOUND);
-        let (st, v) = send(&app, json_("POST", "/api/papers/2099_T_p/open", Some(json!({ "viewer": "Stub" })), true)).await;
+        let (st, v) =
+            send(&app, json_("POST", "/api/papers/2099_T_p/open", Some(json!({ "viewer": "Stub" })), true)).await;
         assert_eq!(st, StatusCode::OK, "{v}");
         // the viewer start is recorded, never run
         let log = std::fs::read_to_string(crate::figures::test_launch_log()).unwrap_or_default();

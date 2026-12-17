@@ -80,7 +80,10 @@ pub fn test(key: &str, source: Option<&'static str>, transport: &dyn Transport, 
     let (mut budget_usd, mut remaining_usd, mut resets_at) = (None, None, Value::Null);
     let message: String;
     let url = if key.is_empty() {
-        format!("{api_root}/works?{}", net::urlencode(&[("per-page".into(), "1".into()), ("select".into(), "id".into())]))
+        format!(
+            "{api_root}/works?{}",
+            net::urlencode(&[("per-page".into(), "1".into()), ("select".into(), "id".into())])
+        )
     } else {
         format!("{api_root}/rate-limit?{}", net::urlencode(&[("api_key".into(), key.into())]))
     };

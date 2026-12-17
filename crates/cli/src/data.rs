@@ -30,8 +30,14 @@ pub const TEMPLATES: [(&str, &str); 8] = [
     ("tasks/README.md", include_str!("../../../templates/data-root/tasks/README.md")),
     ("issues/README.md", include_str!("../../../templates/data-root/issues/README.md")),
     ("synthesis/README.md", include_str!("../../../templates/data-root/synthesis/README.md")),
-    (".claude/skills/ingest-papers/SKILL.md", include_str!("../../../templates/data-root/.claude/skills/ingest-papers/SKILL.md")),
-    (".claude/skills/review-draft/SKILL.md", include_str!("../../../templates/data-root/.claude/skills/review-draft/SKILL.md")),
+    (
+        ".claude/skills/ingest-papers/SKILL.md",
+        include_str!("../../../templates/data-root/.claude/skills/ingest-papers/SKILL.md"),
+    ),
+    (
+        ".claude/skills/review-draft/SKILL.md",
+        include_str!("../../../templates/data-root/.claude/skills/review-draft/SKILL.md"),
+    ),
 ];
 
 /// The folders of a new Data root besides those the templates make.
@@ -98,10 +104,18 @@ pub(crate) fn marker_format(root: &Path) -> Result<i64, String> {
 pub fn init(path: &Path, out: &mut dyn Write) -> Result<(), String> {
     let root = std::path::absolute(path).map_err(|e| format!("cannot make {} absolute: {e}", path.display()))?;
     if root.join(MARKER).exists() {
-        return Err(format!("{} is already a Data root (`merlit data update` refreshes its template files)", root.display()));
+        return Err(format!(
+            "{} is already a Data root (`merlit data update` refreshes its template files)",
+            root.display()
+        ));
     }
-    if root.exists() && std::fs::read_dir(&root).map_err(|e| format!("cannot read {}: {e}", root.display()))?.next().is_some() {
-        return Err(format!("{} is not empty: `data init` makes a new Data root in a missing or empty folder", root.display()));
+    if root.exists()
+        && std::fs::read_dir(&root).map_err(|e| format!("cannot read {}: {e}", root.display()))?.next().is_some()
+    {
+        return Err(format!(
+            "{} is not empty: `data init` makes a new Data root in a missing or empty folder",
+            root.display()
+        ));
     }
     let io = |e: std::io::Error| format!("cannot write below {}: {e}", root.display());
     std::fs::create_dir_all(&root).map_err(io)?;
@@ -122,7 +136,11 @@ pub fn init(path: &Path, out: &mut dyn Write) -> Result<(), String> {
         ("records.sql and records.sqlite", build::db::run(&root, &mut sink)),
     ] {
         if code != 0 {
-            return Err(format!("cannot build {name} in {}: {}", root.display(), String::from_utf8_lossy(&sink).trim()));
+            return Err(format!(
+                "cannot build {name} in {}: {}",
+                root.display(),
+                String::from_utf8_lossy(&sink).trim()
+            ));
         }
     }
     created.extend(["INDEX.md", "library.bib", "records.sql", "records.sqlite"].map(String::from));

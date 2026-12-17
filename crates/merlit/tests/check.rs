@@ -301,7 +301,12 @@ fn missing_field() {
     let base = Base::new("missing-field");
     base.edit_card("doi: 10.0000/fixture.2099.001\n", "");
     let errors = base.errors();
-    assert!(errors.iter().any(|e| e.message.contains("card.md") && e.message.contains("missing field 'doi'") && e.kind == "card-field"), "{errors:?}");
+    assert!(
+        errors.iter().any(|e| e.message.contains("card.md")
+            && e.message.contains("missing field 'doi'")
+            && e.kind == "card-field"),
+        "{errors:?}"
+    );
 }
 
 #[test]
@@ -416,7 +421,12 @@ fn main_exit_codes() {
     base.edit_card("[flash, radiolysis, review]", "[bogus]");
     let (code, out) = base.run(&["check"]);
     assert_eq!(code, 1);
-    assert!(out.contains("card.md") && out.lines().any(|l| l.starts_with("ERROR ")) && out.ends_with("problem(s) in 1 papers\n"), "{out}");
+    assert!(
+        out.contains("card.md")
+            && out.lines().any(|l| l.starts_with("ERROR "))
+            && out.ends_with("problem(s) in 1 papers\n"),
+        "{out}"
+    );
 }
 
 // ---- test_check.py: tasks -------------------------------------------------------------
@@ -473,7 +483,10 @@ fn invalid_task_field() {
         base.write(TASK, &original);
         base.edit(TASK, old, new);
         let errors = base.errors();
-        assert!(errors.iter().any(|e| e.message.contains("example_task.md") && e.message.contains(msg) && e.kind == "task"), "{msg}: {errors:?}");
+        assert!(
+            errors.iter().any(|e| e.message.contains("example_task.md") && e.message.contains(msg) && e.kind == "task"),
+            "{msg}: {errors:?}"
+        );
     }
 }
 
@@ -538,7 +551,12 @@ fn invalid_issue_field() {
         base.write(ISSUE, &original);
         base.edit(ISSUE, old, new);
         let errors = base.errors();
-        assert!(errors.iter().any(|e| e.message.contains("example_issue.md") && e.message.contains(msg) && e.kind == "issue"), "{msg}: {errors:?}");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("example_issue.md") && e.message.contains(msg) && e.kind == "issue"),
+            "{msg}: {errors:?}"
+        );
     }
 }
 
@@ -559,7 +577,10 @@ fn issue_severities() {
     let base = Base::new("issue-severities");
     let original = base.read(ISSUE);
     for severity in ["error", "warning"] {
-        base.write(ISSUE, &original.replace("task: example_task", &format!("task: example_task\nseverity: {severity}")));
+        base.write(
+            ISSUE,
+            &original.replace("task: example_task", &format!("task: example_task\nseverity: {severity}")),
+        );
         assert!(base.messages().is_empty(), "{severity}");
     }
 }
@@ -634,7 +655,10 @@ fn issue_decided_without_decision_section_is_valid() {
 
 #[test]
 fn list_items_keep_inner_quotes() {
-    let fm = merlit_core::frontmatter::parse_check("---\ndone: [python -c \"raise SystemExit(3)\", \"quoted\", 'single']\n---\n").unwrap();
+    let fm = merlit_core::frontmatter::parse_check(
+        "---\ndone: [python -c \"raise SystemExit(3)\", \"quoted\", 'single']\n---\n",
+    )
+    .unwrap();
     let want: Vec<String> = ["python -c \"raise SystemExit(3)\"", "quoted", "single"].map(String::from).to_vec();
     assert_eq!(fm.get("done"), Some(&merlit_core::frontmatter::Value::List(want)));
 }
@@ -660,7 +684,11 @@ fn put_records(base: &Base, text: &str) {
 
 /// The records errors of the paper (check.py `records_errors(folder, key)`).
 fn record_errors(base: &Base) -> Vec<String> {
-    base.errors().into_iter().filter(|f| f.kind == "records" && f.paper.as_deref() == Some(FOLDER)).map(|f| f.message).collect()
+    base.errors()
+        .into_iter()
+        .filter(|f| f.kind == "records" && f.paper.as_deref() == Some(FOLDER))
+        .map(|f| f.message)
+        .collect()
 }
 
 #[test]
@@ -668,7 +696,12 @@ fn v1_records_are_refused_with_the_migrate_hint() {
     let base = Base::new("records-v1");
     put_records(&base, &V2_RECORD.replace("schema_version: 2", "schema_version: 1"));
     let errors = record_errors(&base);
-    assert!(errors.len() == 1 && errors[0].contains("unsupported schema_version 1") && errors[0].contains("merlit build migrate"), "{errors:?}");
+    assert!(
+        errors.len() == 1
+            && errors[0].contains("unsupported schema_version 1")
+            && errors[0].contains("merlit build migrate"),
+        "{errors:?}"
+    );
 }
 
 #[test]
@@ -676,9 +709,15 @@ fn v2_source_and_figure_fields_are_validated() {
     let base = Base::new("records-v2-fields");
     put_records(&base, V2_RECORD);
     assert_eq!(record_errors(&base), Vec::<String>::new());
-    put_records(&base, &format!("{V2_RECORD}    source: main\n    figure: {{name: \"Fig. 1\", file: \"fig-1.json\"}}\n"));
+    put_records(
+        &base,
+        &format!("{V2_RECORD}    source: main\n    figure: {{name: \"Fig. 1\", file: \"fig-1.json\"}}\n"),
+    );
     // the shape is fine; the file is missing (the digitised check of crates/core/src/digitise.rs)
-    assert_eq!(record_errors(&base).into_iter().filter(|e| !e.contains("missing file digitised/fig-1.json")).count(), 0);
+    assert_eq!(
+        record_errors(&base).into_iter().filter(|e| !e.contains("missing file digitised/fig-1.json")).count(),
+        0
+    );
     put_records(&base, &format!("{V2_RECORD}    source: appendix\n"));
     assert!(has(&record_errors(&base), &["unknown source 'appendix'"]));
     put_records(&base, &format!("{V2_RECORD}    figure: {{name: \"Fig. 1\", file: \"a/fig-1.json\"}}\n"));
@@ -693,7 +732,10 @@ fn si_records_are_checked_against_the_si_markers() {
     assert_eq!(record_errors(&base), Vec::<String>::new());
     put_records(&base, &si_record.replace("page: 2", "page: 9"));
     let errors = record_errors(&base);
-    assert!(errors.len() == 1 && errors[0].contains("page 9 has no '<!-- page 9 -->' marker in the SI text"), "{errors:?}");
+    assert!(
+        errors.len() == 1 && errors[0].contains("page 9 has no '<!-- page 9 -->' marker in the SI text"),
+        "{errors:?}"
+    );
     // a main record is judged against the main text, not the SI
     put_records(&base, &V2_RECORD.replace("page: 2", "page: 9"));
     assert!(record_errors(&base)[0].contains("marker in the .lite.md"));
@@ -828,7 +870,11 @@ fn figures_check_reports_a_schema_error_with_path_and_line() {
     base.write(FIGURES_FILE, &FIG_LIST.replace("    kind: line\n", "    kind: line\n    extra: 1\n"));
     assert!(has(&figures_errors(&base), &["unknown key 'extra'"]));
     base.edit(FIGURES_FILE, "    extra: 1\n", "");
-    base.edit(FIGURES_FILE, "  - id: \"img-0.jpeg\"", "  - id: \"img-0.jpeg\"\n    page: 1\n    name: \"x\"\n    kind: bar\n    hint: none\n  - id: \"img-0.jpeg\"");
+    base.edit(
+        FIGURES_FILE,
+        "  - id: \"img-0.jpeg\"",
+        "  - id: \"img-0.jpeg\"\n    page: 1\n    name: \"x\"\n    kind: bar\n    hint: none\n  - id: \"img-0.jpeg\"",
+    );
     assert!(has(&figures_errors(&base), &["duplicate id 'img-0.jpeg'"]));
 }
 
@@ -860,7 +906,10 @@ fn figures_check_matches_the_listed_records_with_the_export() {
     base.edit(FIGURES_FILE, "gvalue-2\"]", "gvalue-1\"]");
     base.edit(FIGURES_FILE, "export: \"fig-1.json\"", "export: \"fig-2.json\"");
     std::fs::copy(base.paper("digitised").join("fig-1.json"), base.paper("digitised").join("fig-2.json")).unwrap();
-    assert!(has(&figures_errors(&base), &["record Testauthor_2099#gvalue-1 has figure file fig-1.json, not the export fig-2.json"]));
+    assert!(has(
+        &figures_errors(&base),
+        &["record Testauthor_2099#gvalue-1 has figure file fig-1.json, not the export fig-2.json"]
+    ));
     base.remove(&format!("{PAPER}/records.yaml"));
     assert!(has(&figures_errors(&base), &["is not in records.yaml"]));
 }
@@ -998,7 +1047,10 @@ fn synthesis_frontmatter_errors() {
     assert!(has(&synthesis_messages(&base), &["does not match the file name prefix"]));
     base.write(name, "---\ntopic: flash\nquestion: q\n---\ntext\n");
     let errors = synthesis_messages(&base);
-    assert!(has(&errors, &["obsolete field 'topic'"]) && has(&errors, &["missing frontmatter field 'tag'"]), "{errors:?}");
+    assert!(
+        has(&errors, &["obsolete field 'topic'"]) && has(&errors, &["missing frontmatter field 'tag'"]),
+        "{errors:?}"
+    );
 }
 
 // scenario: base-check/Supplement citations are checked
@@ -1060,7 +1112,12 @@ fn generated_file_stale_or_missing() {
         let text = base.read(name);
         base.write(name, &format!("{text}\nhand edit\n"));
         let errors = base.errors();
-        assert!(errors.iter().any(|e| e.message.contains(name) && e.message.contains("fresh build") && e.kind == "generated"), "{errors:?}");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains(name) && e.message.contains("fresh build") && e.kind == "generated"),
+            "{errors:?}"
+        );
         base.remove(name);
         assert!(has(&base.messages(), &[name, "missing"]));
     }
@@ -1178,7 +1235,10 @@ fn records_check_requires_the_page_among_the_lite_markers() {
 #[test]
 fn records_check_requires_the_verified_page_among_the_markers() {
     let base = Base::new("records-verified-page");
-    put_records(&base, &VALID_RECORDS.replace("verified: {date: 2026-11-24, page: 2}", "verified: {date: 2026-11-24, page: 8}"));
+    put_records(
+        &base,
+        &VALID_RECORDS.replace("verified: {date: 2026-11-24, page: 2}", "verified: {date: 2026-11-24, page: 8}"),
+    );
     assert!(has(&record_errors(&base), &["verified page 8 has no"]));
 }
 
@@ -1186,7 +1246,8 @@ fn records_check_requires_the_verified_page_among_the_markers() {
 fn records_check_paper_filter_keeps_record_errors() {
     let base = Base::new("records-filter");
     put_records(&base, "records: []\n");
-    let errors: Vec<String> = base.errors().into_iter().filter(|f| f.paper.as_deref() == Some(FOLDER)).map(|f| f.message).collect();
+    let errors: Vec<String> =
+        base.errors().into_iter().filter(|f| f.paper.as_deref() == Some(FOLDER)).map(|f| f.message).collect();
     assert!(has(&errors, &["missing 'schema_version'"]), "{errors:?}");
     let (code, out) = base.run(&["check", "--paper", FOLDER]);
     assert!(code == 1 && out.contains("missing 'schema_version'"), "{out}");
@@ -1233,7 +1294,11 @@ fn fresh(name: &str) -> Base {
 
 /// check.py `records_db_errors`: the failures about records.sql and records.sqlite.
 fn db_errors(base: &Base) -> Vec<String> {
-    base.errors().into_iter().filter(|f| f.kind == "generated" && f.message.contains("records.sql")).map(|f| f.message).collect()
+    base.errors()
+        .into_iter()
+        .filter(|f| f.kind == "generated" && f.message.contains("records.sql"))
+        .map(|f| f.message)
+        .collect()
 }
 
 #[test]
@@ -1273,7 +1338,12 @@ fn db_check_fails_when_a_record_changed_after_the_build() {
     let base = fresh("record-changed");
     put_records(&base, &DB_TEXT.replace("value: 3.5", "value: 3.6"));
     let errors = db_errors(&base);
-    assert!(errors.len() == 2 && errors[0].contains("records.sql: differs") && errors[1].contains("records.sqlite: content differs"), "{errors:?}");
+    assert!(
+        errors.len() == 2
+            && errors[0].contains("records.sql: differs")
+            && errors[1].contains("records.sqlite: content differs"),
+        "{errors:?}"
+    );
 }
 
 #[test]
@@ -1485,7 +1555,11 @@ fn a_corrections_file_that_does_not_read_is_one_failure() {
     let errors: Vec<Failure> = base.errors().into_iter().filter(|f| f.paper.as_deref() == Some(FOLDER)).collect();
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert_eq!(errors[0].kind, "correction");
-    assert!(errors[0].message.contains("corrections not checked") && errors[0].message.contains("not UTF-8"), "{}", errors[0].message);
+    assert!(
+        errors[0].message.contains("corrections not checked") && errors[0].message.contains("not UTF-8"),
+        "{}",
+        errors[0].message
+    );
 }
 
 #[test]
@@ -1506,7 +1580,10 @@ fn json_output_carries_paper_and_kind() {
     let base = Base::new("json");
     let (code, out) = base.run(&["check", "--json"]);
     assert_eq!(code, 0, "{out}");
-    assert_eq!(serde_json::from_str::<serde_json::Value>(&out).unwrap(), serde_json::json!({"papers": 1, "errors": [], "warnings": []}));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&out).unwrap(),
+        serde_json::json!({"papers": 1, "errors": [], "warnings": []})
+    );
     base.edit_card("doi: 10.0000/fixture.2099.001\n", "");
     base.edit_card("[flash, radiolysis, review]", "[flash]"); // INDEX.md goes stale: an error about no paper
     base.write("authors.toml", &format!("[\"Nobody N.\"]\norcid = \"{GOOD_ORCID}\"\n"));
@@ -1514,7 +1591,12 @@ fn json_output_carries_paper_and_kind() {
     assert_eq!(code, 1);
     let got: serde_json::Value = serde_json::from_str(&out).unwrap();
     let errors = got["errors"].as_array().unwrap();
-    assert!(errors.iter().any(|e| e["kind"] == "card-field" && e["paper"] == FOLDER && e["message"].as_str().unwrap().contains("missing field 'doi'")), "{out}");
+    assert!(
+        errors.iter().any(|e| e["kind"] == "card-field"
+            && e["paper"] == FOLDER
+            && e["message"].as_str().unwrap().contains("missing field 'doi'")),
+        "{out}"
+    );
     assert!(errors.iter().any(|e| e["kind"] == "generated" && e["paper"].is_null()), "{out}");
     assert_eq!(got["warnings"].as_array().unwrap().len(), 1);
     let (code, out) = base.run(&["check", "--json", "--paper", FOLDER]);
@@ -1534,17 +1616,26 @@ fn collections_check_fails_on_an_invalid_file_and_passes_without_one() {
     base.write("collections.toml", "[[collections]]\nid = \"a\"\nname = \"To read\"\nparent = \"b\"\npapers = []\n");
     let (code, out) = base.run(&["check"]);
     assert_eq!(code, 1, "{out}");
-    assert!(out.contains("ERROR ") && out.contains("collections.toml: collection 'To read': its parent 'b' does not exist"), "{out}");
+    assert!(
+        out.contains("ERROR ") && out.contains("collections.toml: collection 'To read': its parent 'b' does not exist"),
+        "{out}"
+    );
 }
 
 // scenario: base-check/Missing paper is a warning
 #[test]
 fn collections_check_warns_about_a_missing_paper_and_still_passes() {
     let base = Base::new("collections-missing-paper");
-    base.write("collections.toml", &format!("[[collections]]\nid = \"a\"\nname = \"To read\"\npapers = [\"{FOLDER}\", \"1999_Gone\"]\n"));
+    base.write(
+        "collections.toml",
+        &format!("[[collections]]\nid = \"a\"\nname = \"To read\"\npapers = [\"{FOLDER}\", \"1999_Gone\"]\n"),
+    );
     let (code, out) = base.run(&["check"]);
     assert_eq!(code, 0, "{out}");
-    assert!(out.contains("WARNING ") && out.contains("collections.toml: collection 'To read': no paper folder '1999_Gone'"), "{out}");
+    assert!(
+        out.contains("WARNING ") && out.contains("collections.toml: collection 'To read': no paper folder '1999_Gone'"),
+        "{out}"
+    );
     assert!(!out.contains(&format!("no paper folder '{FOLDER}'")), "{out}");
 }
 
@@ -1573,5 +1664,9 @@ fn references_check_warns_about_a_reference_that_became_a_paper_and_still_passes
     base.write("references.bib", "@article{Roe_2019, title={Z}, doi={10.0000/FIXTURE.2099.001}}\n");
     let (code, out) = base.run(&["check"]);
     assert_eq!(code, 0, "{out}");
-    assert!(out.contains("WARNING ") && out.contains("references.bib: 'Roe_2019' has the DOI of the paper 'Testauthor_2099'"), "{out}");
+    assert!(
+        out.contains("WARNING ")
+            && out.contains("references.bib: 'Roe_2019' has the DOI of the paper 'Testauthor_2099'"),
+        "{out}"
+    );
 }

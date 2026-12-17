@@ -47,7 +47,8 @@ fn read_text(path: &Path) -> Result<String, String> {
 
 /// The rebuilt text of an OCR response file before corrections, and the converter's warnings.
 pub fn raw_lite(path: &Path, si: bool) -> Result<(String, Vec<String>), String> {
-    let doc: Value = serde_json::from_str(&read_text(path)?).map_err(|e| format!("{}: not valid JSON ({e})", path.display()))?;
+    let doc: Value =
+        serde_json::from_str(&read_text(path)?).map_err(|e| format!("{}: not valid JSON ({e})", path.display()))?;
     lite::lite_text(&doc, si).map_err(|e| format!("{}: {e}", path.display()))
 }
 

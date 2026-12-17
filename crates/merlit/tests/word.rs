@@ -51,7 +51,9 @@ mod serve {
             let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap().local_addr().unwrap().port();
             let sandbox = Sandbox { dir, port, service: None };
             for library in ["first", "second"] {
-                let card = format!("---\nkey: Doe_2020\ntitle: \"The {library} library\"\nauthors: [Doe J.]\nyear: 2020\n---\n");
+                let card = format!(
+                    "---\nkey: Doe_2020\ntitle: \"The {library} library\"\nauthors: [Doe J.]\nyear: 2020\n---\n"
+                );
                 sandbox.write(&format!("{library}/papers/doe/card.md"), &card);
             }
             sandbox.choose("first");
@@ -116,7 +118,8 @@ mod serve {
         /// The title of the only paper, as the pane finds it.
         fn title(&self) -> Option<String> {
             let origin = format!("https://localhost:{}", self.port);
-            let answer = self.client().get(format!("{origin}/api/search?q=doe")).header("origin", origin).send().ok()?;
+            let answer =
+                self.client().get(format!("{origin}/api/search?q=doe")).header("origin", origin).send().ok()?;
             let found: Value = serde_json::from_str(&answer.text().unwrap()).unwrap();
             Some(found["hits"][0]["title"].as_str().unwrap_or_else(|| panic!("{found}")).to_string())
         }
@@ -158,7 +161,11 @@ mod serve {
         sandbox.certificate();
         let window = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let token = "0123456789abcdef0123456789abcdef";
-        let info = format!(r#"{{"pid":{},"port":{},"token":"{token}"}}"#, std::process::id(), window.local_addr().unwrap().port());
+        let info = format!(
+            r#"{{"pid":{},"port":{},"token":"{token}"}}"#,
+            std::process::id(),
+            window.local_addr().unwrap().port()
+        );
         sandbox.write("state/app.json", &info);
         let lock = std::fs::File::create(sandbox.dir.join("state/app.lock")).unwrap();
         lock.lock().unwrap();
@@ -170,7 +177,11 @@ mod serve {
         }
         let origin = format!("https://localhost:{}", sandbox.port);
         let ask = |key: &str| {
-            let request = sandbox.client().post(format!("{origin}/api/open")).header("origin", &origin).header("content-type", "application/json");
+            let request = sandbox
+                .client()
+                .post(format!("{origin}/api/open"))
+                .header("origin", &origin)
+                .header("content-type", "application/json");
             request.body(format!(r#"{{"key":"{key}"}}"#)).send().unwrap().status().as_u16()
         };
         assert_eq!(ask("Nobody_1900"), 404);
@@ -204,7 +215,11 @@ mod serve {
         let _held = TcpListener::bind((Ipv4Addr::LOCALHOST, sandbox.port)).unwrap();
         let (code, err) = sandbox.ends();
         assert_eq!(code, Some(1), "{err}");
-        assert!(err.contains(&format!("port {}", sandbox.port)) && err.contains(&format!("(process {})", std::process::id())), "{err}");
+        assert!(
+            err.contains(&format!("port {}", sandbox.port))
+                && err.contains(&format!("(process {})", std::process::id())),
+            "{err}"
+        );
     }
 
     #[test]

@@ -155,7 +155,11 @@ fn by_similarity_desc(a: f32, b: f32) -> Ordering {
 }
 
 fn check_dimension(vectors: &Vectors, query: &[f32]) -> Result<()> {
-    let sizes = vectors.cards.iter().flat_map(|c| c.vectors.iter().map(Vec::len)).chain(vectors.passages.iter().map(|p| p.vector.len()));
+    let sizes = vectors
+        .cards
+        .iter()
+        .flat_map(|c| c.vectors.iter().map(Vec::len))
+        .chain(vectors.passages.iter().map(|p| p.vector.len()));
     for n in sizes {
         if n != query.len() {
             return Err(Error::Dimension(format!("the query has {} dimensions, a stored vector {n}", query.len())));
@@ -170,7 +174,12 @@ fn embed_query(embedder: &dyn Embedder, query: &str) -> Result<Vec<f32>> {
 }
 
 /// Papers ranked by the semantic search of `query`: RRF of the card ranking and the best-Passage ranking.
-pub fn semantic_search(vectors: &Vectors, embedder: &dyn Embedder, query: &str, limit: usize) -> Result<SemanticResult> {
+pub fn semantic_search(
+    vectors: &Vectors,
+    embedder: &dyn Embedder,
+    query: &str,
+    limit: usize,
+) -> Result<SemanticResult> {
     search(vectors, None, embedder, None, query, limit)
 }
 
@@ -235,12 +244,8 @@ fn rerank(
             break;
         }
         let card = &vectors.cards[paper];
-        let nearest = card
-            .vectors
-            .iter()
-            .zip(&card.texts)
-            .map(|(v, t)| (dot(v, q), t))
-            .max_by(|a, b| a.0.total_cmp(&b.0));
+        let nearest =
+            card.vectors.iter().zip(&card.texts).map(|(v, t)| (dot(v, q), t)).max_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((_, text)) = nearest {
             candidates.push((paper, None, text));
         }
@@ -294,7 +299,8 @@ fn search(
     query: &str,
     limit: usize,
 ) -> Result<SemanticResult> {
-    let mut result = SemanticResult { query: query.to_string(), hybrid: bm25.is_some(), reranked: false, papers: Vec::new() };
+    let mut result =
+        SemanticResult { query: query.to_string(), hybrid: bm25.is_some(), reranked: false, papers: Vec::new() };
     if query.trim().is_empty() || limit == 0 {
         return Ok(result);
     }
@@ -339,7 +345,8 @@ fn search(
         None => None,
     };
     if let Some(rr) = &reranked {
-        let (mut scored, unscored): (Vec<_>, Vec<_>) = fused.iter().copied().partition(|(p, _)| rr.paper.contains_key(p));
+        let (mut scored, unscored): (Vec<_>, Vec<_>) =
+            fused.iter().copied().partition(|(p, _)| rr.paper.contains_key(p));
         scored = blend(scored, &rr.paper);
         scored.extend(unscored);
         fused = scored;
@@ -348,7 +355,8 @@ fn search(
 
     for (paper, score) in fused.into_iter().take(limit) {
         let card = &vectors.cards[paper];
-        let mut list: Vec<(f32, usize)> = per_paper.get(&paper).map(|l| l.iter().take(PASSAGES_PER_PAPER).copied().collect()).unwrap_or_default();
+        let mut list: Vec<(f32, usize)> =
+            per_paper.get(&paper).map(|l| l.iter().take(PASSAGES_PER_PAPER).copied().collect()).unwrap_or_default();
         if let Some(rr) = &reranked {
             // the scored Passages first, best score first; the others keep their similarity order
             list.sort_by(|a, b| match (rr.passage.get(&a.1), rr.passage.get(&b.1)) {
@@ -416,7 +424,7 @@ pub fn related(vectors: &Vectors, key: &str, limit: usize) -> Result<RelatedResu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cache::{CardVector, Cache, PassageVector};
+    use crate::cache::{Cache, CardVector, PassageVector};
     use crate::fake::{FakeEmbedder, MODEL_ID, REVISION};
     use crate::rerank::fake::FakeReranker;
     use merlit_core::MemSource;
@@ -427,12 +435,21 @@ mod tests {
 
     fn corpus() -> MemSource {
         let mut m = MemSource::new();
-        m.insert("papers/a/card.md", card("A_1", "Oxygen depletion", "Oxygen depletion in irradiated water protects normal tissue"));
+        m.insert(
+            "papers/a/card.md",
+            card("A_1", "Oxygen depletion", "Oxygen depletion in irradiated water protects normal tissue"),
+        );
         m.insert("papers/a/a.lite.md", "<!-- page 1 -->\nfunding acknowledgements and authors\n<!-- page 2 -->\noxygen depletion was measured in water under ultra high dose rate\n<!-- page 3 -->\nthe oxygen level fell with dose\n");
         m.insert("papers/a/a.si.lite.md", "<!-- page 1 -->\noxygen sensor calibration details\n");
-        m.insert("papers/b/card.md", card("B_2", "Pulse structure", "Pulse length and repetition frequency of the electron beam"));
+        m.insert(
+            "papers/b/card.md",
+            card("B_2", "Pulse structure", "Pulse length and repetition frequency of the electron beam"),
+        );
         m.insert("papers/b/b.lite.md", "<!-- page 1 -->\nthe pulse length was one microsecond\n");
-        m.insert("papers/c/card.md", card("C_3", "Oxygen and pulses", "Oxygen depletion depends on the pulse structure of the beam"));
+        m.insert(
+            "papers/c/card.md",
+            card("C_3", "Oxygen and pulses", "Oxygen depletion depends on the pulse structure of the beam"),
+        );
         m.insert("papers/c/c.lite.md", "<!-- page 1 -->\ndepletion with pulse structure and oxygen\n");
         m
     }
@@ -501,7 +518,13 @@ mod tests {
     }
 
     fn handmade() -> Vectors {
-        let c = |key: &str, deg: f32| CardVector { key: key.into(), folder: key.to_lowercase(), title: key.into(), vectors: vec![angle(deg)], texts: vec![] };
+        let c = |key: &str, deg: f32| CardVector {
+            key: key.into(),
+            folder: key.to_lowercase(),
+            title: key.into(),
+            vectors: vec![angle(deg)],
+            texts: vec![],
+        };
         let p = |paper: usize, page: u32, deg: f32| PassageVector {
             paper,
             source: Source::Main,
@@ -512,7 +535,15 @@ mod tests {
         Vectors {
             // cosines with the query: A 0.0 (orthogonal), B 0.866, C 0.5, D 0.95
             cards: vec![c("A", 90.0), c("B", 30.0), c("C", 60.0), c("D", 18.2)],
-            passages: vec![p(0, 1, 90.0), p(1, 1, 45.0), p(2, 1, 0.0), p(2, 2, 10.0), p(2, 3, 20.0), p(2, 4, 40.0), p(2, 5, 89.0)],
+            passages: vec![
+                p(0, 1, 90.0),
+                p(1, 1, 45.0),
+                p(2, 1, 0.0),
+                p(2, 2, 10.0),
+                p(2, 3, 20.0),
+                p(2, 4, 40.0),
+                p(2, 5, 89.0),
+            ],
         }
     }
 
@@ -550,7 +581,13 @@ mod tests {
     #[test]
     fn a_paper_counts_by_its_head_blended_with_its_best_finding() {
         let q = [1.0, 0.0];
-        let card = |vectors: Vec<Vec<f32>>| CardVector { key: "K".into(), folder: "k".into(), title: "K".into(), vectors, texts: vec![] };
+        let card = |vectors: Vec<Vec<f32>>| CardVector {
+            key: "K".into(),
+            folder: "k".into(),
+            title: "K".into(),
+            vectors,
+            texts: vec![],
+        };
         // head at 60 degrees (cosine 0.5); findings at 90 (0.0) and 0 (1.0): the best one counts
         let c = card(vec![angle(60.0), angle(90.0), angle(0.0)]);
         assert!((card_score(&c, &q) - (0.7 * 0.5 + 0.3 * 1.0)).abs() < 1e-5);
@@ -682,7 +719,16 @@ mod tests {
     struct ByNumber;
     impl Reranker for ByNumber {
         fn score(&self, _: &str, texts: &[&str]) -> Result<Vec<f32>> {
-            Ok(texts.iter().map(|t| t.split_whitespace().skip_while(|w| *w != "score").nth(1).and_then(|n| n.parse().ok()).unwrap_or(-1.0)).collect())
+            Ok(texts
+                .iter()
+                .map(|t| {
+                    t.split_whitespace()
+                        .skip_while(|w| *w != "score")
+                        .nth(1)
+                        .and_then(|n| n.parse().ok())
+                        .unwrap_or(-1.0)
+                })
+                .collect())
         }
         fn model_id(&self) -> &str {
             "by-number"
@@ -694,11 +740,28 @@ mod tests {
 
     /// Four papers along the query, passages that say what the reranker should think of them.
     fn scored_corpus() -> Vectors {
-        let c = |key: &str, deg: f32, text: &str| CardVector { key: key.into(), folder: key.to_lowercase(), title: key.into(), vectors: vec![angle(deg)], texts: vec![text.into()] };
-        let p = |paper: usize, page: u32, deg: f32, text: &str| PassageVector { paper, source: Source::Main, page, text: text.into(), vector: angle(deg) };
+        let c = |key: &str, deg: f32, text: &str| CardVector {
+            key: key.into(),
+            folder: key.to_lowercase(),
+            title: key.into(),
+            vectors: vec![angle(deg)],
+            texts: vec![text.into()],
+        };
+        let p = |paper: usize, page: u32, deg: f32, text: &str| PassageVector {
+            paper,
+            source: Source::Main,
+            page,
+            text: text.into(),
+            vector: angle(deg),
+        };
         Vectors {
             // by similarity A > B > C > D; the reranker prefers D (score 9), then B (score 4)
-            cards: vec![c("A", 5.0, "card of a"), c("B", 10.0, "card of b score 1"), c("C", 20.0, "card of c"), c("D", 30.0, "card of d")],
+            cards: vec![
+                c("A", 5.0, "card of a"),
+                c("B", 10.0, "card of b score 1"),
+                c("C", 20.0, "card of c"),
+                c("D", 30.0, "card of d"),
+            ],
             passages: vec![
                 p(0, 1, 0.0, "a first"),
                 p(1, 1, 8.0, "b first score 4"),
@@ -713,7 +776,10 @@ mod tests {
     // scenario: search/Reranker reorders the top candidates
     #[test]
     fn the_blend_is_the_rrf_of_the_earlier_rank_and_the_rank_by_reranker_score() {
-        let (ce, rrf_of) = (|v: &[(usize, f32)]| v.iter().copied().collect::<BTreeMap<_, _>>(), |i: usize| 1.0 / (RRF_K + i as f64 + 1.0));
+        let (ce, rrf_of) = (
+            |v: &[(usize, f32)]| v.iter().copied().collect::<BTreeMap<_, _>>(),
+            |i: usize| 1.0 / (RRF_K + i as f64 + 1.0),
+        );
         let before = |ids: &[usize]| ids.iter().map(|&i| (i, 1.0 - i as f64 / 10.0)).collect::<Vec<_>>();
         let order = |v: Vec<(usize, f64)>| v.into_iter().map(|x| x.0).collect::<Vec<_>>();
         // the cross-encoder loves paper 3 (earlier rank 4) and dislikes paper 0 (earlier rank 1):
@@ -748,7 +814,10 @@ mod tests {
         // A (1, 3), B (2, 2), C (3, 4), D (4, 1); the blend gives A 1/61+1/63, B 2/62, D 1/64+1/61,
         // C 1/63+1/64: A just above B, then D, then C. The reranker alone would put D first.
         assert_eq!(r.papers.iter().map(|p| p.key.as_str()).collect::<Vec<_>>(), ["A", "B", "D", "C"]);
-        assert_eq!(r.papers.iter().map(|p| p.rerank_score).collect::<Vec<_>>(), [Some(-1.0), Some(4.0), Some(9.0), Some(-1.0)]);
+        assert_eq!(
+            r.papers.iter().map(|p| p.rerank_score).collect::<Vec<_>>(),
+            [Some(-1.0), Some(4.0), Some(9.0), Some(-1.0)]
+        );
         // the RRF score is still the pre-rerank one
         let rrf_of = |key: &str| plain.papers.iter().find(|p| p.key == key).unwrap().score;
         assert!(r.papers.iter().all(|p| p.score == rrf_of(&p.key)));
@@ -766,7 +835,10 @@ mod tests {
         let b = r.papers.iter().find(|p| p.key == "B").unwrap();
         // B's passages by similarity: page 1 (0.99), 2 (0.98), 3 (0.97); only the best
         // RERANK_PASSAGES_PER_PAPER = 2 were offered: page 1 (4.0) and page 2 (-1.0, no number)
-        assert_eq!(b.passages.iter().map(|p| (p.page, p.rerank_score)).collect::<Vec<_>>(), [(1, Some(4.0)), (2, Some(-1.0)), (3, None)]);
+        assert_eq!(
+            b.passages.iter().map(|p| (p.page, p.rerank_score)).collect::<Vec<_>>(),
+            [(1, Some(4.0)), (2, Some(-1.0)), (3, None)]
+        );
     }
 
     #[test]
@@ -779,7 +851,13 @@ mod tests {
             vectors: vec![angle(1.0 + i as f32)],
             texts: vec![format!("card score {i}")],
         };
-        let p = |i: usize| PassageVector { paper: i, source: Source::Main, page: 1, text: format!("passage score {i}"), vector: angle(1.0 + i as f32) };
+        let p = |i: usize| PassageVector {
+            paper: i,
+            source: Source::Main,
+            page: 1,
+            text: format!("passage score {i}"),
+            vector: angle(1.0 + i as f32),
+        };
         let v = Vectors { cards: (0..40).map(c).collect(), passages: (0..40).map(p).collect() };
         let fake = FakeReranker::new();
         let r = semantic_search_with(&v, &AlongX, Some(&fake), "q", 100).unwrap();

@@ -20,8 +20,19 @@ use crate::collections;
 const REQUIRED: [&str; 7] = ["title", "authors", "year", "added", "doi", "tags", "type"];
 /// Every field the editor shows, in card order. `key` is read-only and not listed.
 pub const FIELDS: [&str; 13] = [
-    "title", "authors", "year", "added", "journal", "doi", "tags", "type", "volume", "number",
-    "pages", "publisher", "url",
+    "title",
+    "authors",
+    "year",
+    "added",
+    "journal",
+    "doi",
+    "tags",
+    "type",
+    "volume",
+    "number",
+    "pages",
+    "publisher",
+    "url",
 ];
 const LISTS: [&str; 2] = ["authors", "tags"];
 /// Card field -> library.bib field, for the fields `merlit build bib --card-wins` takes.
@@ -99,16 +110,8 @@ fn meta_of(root: &Path, folder: &str, doc: &str) -> CardMeta {
         Some(Value::Text(k)) => k.clone(),
         _ => String::new(),
     };
-    let fields = FIELDS
-        .iter()
-        .map(|f| (f.to_string(), as_json(fm.get(*f), LISTS.contains(f))))
-        .collect();
-    CardMeta {
-        folder: folder.to_string(),
-        key,
-        fields,
-        tags: allowed_tags(root),
-    }
+    let fields = FIELDS.iter().map(|f| (f.to_string(), as_json(fm.get(*f), LISTS.contains(f)))).collect();
+    CardMeta { folder: folder.to_string(), key, fields, tags: allowed_tags(root) }
 }
 
 /// The editable fields of a card; None when the folder has no card.
@@ -307,7 +310,8 @@ fn key_warning(key: &str, fm: &frontmatter::Frontmatter) -> Option<String> {
             problems.push(format!("first author '{first}' does not start with the key's '{family}'"));
         }
     }
-    (!problems.is_empty()).then(|| format!("The key {key} no longer matches the card: {}. The key was not changed.", problems.join("; ")))
+    (!problems.is_empty())
+        .then(|| format!("The key {key} no longer matches the card: {}. The key was not changed.", problems.join("; ")))
 }
 
 /// The `db` step: the code of `merlit build db` (`merlit_cli::build::db::run`), which
@@ -427,7 +431,13 @@ pub fn write_and_run(
     paths.extend(["INDEX.md", "library.bib", "records.sql", "records.sqlite"].map(|n| root.join(n)));
     let before: Vec<Option<Vec<u8>>> = paths.iter().map(|p| fs::read(p).ok()).collect();
     let collections_file = root.join(merlit_core::collections::FILE);
-    let put = |p: &PathBuf, bytes: &[u8]| if *p == collections_file { collections::write(root, bytes) } else { fs::write(p, bytes) };
+    let put = |p: &PathBuf, bytes: &[u8]| {
+        if *p == collections_file {
+            collections::write(root, bytes)
+        } else {
+            fs::write(p, bytes)
+        }
+    };
     let restore = |why: String| {
         for (p, b) in paths.iter().zip(&before) {
             match b {
@@ -462,7 +472,9 @@ pub fn save(
 ) -> Result<CardSaved, MetaError> {
     let path = card_path(root, folder).ok_or(MetaError::NotFound)?;
     if ingest_live {
-        return Err(MetaError::Conflict("an Ingest run is live; it rebuilds INDEX.md and library.bib too. Save when it has ended.".into()));
+        return Err(MetaError::Conflict(
+            "an Ingest run is live; it rebuilds INDEX.md and library.bib too. Save when it has ended.".into(),
+        ));
     }
     let bytes = fs::read(&path).map_err(|e| MetaError::Failed(e.to_string()))?;
     let doc = String::from_utf8(bytes.clone()).map_err(|_| MetaError::Failed("the card is not UTF-8".into()))?;
@@ -508,7 +520,9 @@ pub fn save(
         && changes.iter().all(|(n, v)| same(new_fm.get(n), v))
         && fm.iter().all(|(n, v)| changed.contains(n) || new_fm.get(n) == Some(v));
     if !ok {
-        return Err(MetaError::Failed("internal: the rewritten card does not read back as intended; nothing saved".into()));
+        return Err(MetaError::Failed(
+            "internal: the rewritten card does not read back as intended; nothing saved".into(),
+        ));
     }
     let wins: Vec<&str> = BIB.iter().filter(|(c, _)| changed.iter().any(|n| n == c)).map(|(_, b)| *b).collect();
     let key = match fm.get("key") {
@@ -519,8 +533,14 @@ pub fn save(
     if !wins.is_empty() {
         bib_args.extend(["--card-wins".into(), key.clone(), wins.join(",")]);
     }
-    write_and_rebuild(root, builder, &[(path.clone(), new_doc.clone().into_bytes())], &bib_args, changed.iter().any(|n| n == "authors"))
-        .map_err(MetaError::Failed)?;
+    write_and_rebuild(
+        root,
+        builder,
+        &[(path.clone(), new_doc.clone().into_bytes())],
+        &bib_args,
+        changed.iter().any(|n| n == "authors"),
+    )
+    .map_err(MetaError::Failed)?;
     let warning = if changed.iter().any(|n| n == "year" || n == "authors") { key_warning(&key, &new_fm) } else { None };
     Ok(CardSaved { meta: meta_of(root, folder, &new_doc), changed, key_warning: warning })
 }

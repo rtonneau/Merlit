@@ -370,7 +370,8 @@ impl Keys {
         KEYS.iter()
             .map(|k| {
                 let (value, source) = self.lookup(k.name).unwrap_or_default();
-                let place = if value.is_empty() { "not set".to_string() } else { format!("set ({})", source.unwrap_or("")) };
+                let place =
+                    if value.is_empty() { "not set".to_string() } else { format!("set ({})", source.unwrap_or("")) };
                 format!("{:<10} {:<32} {place}\n", k.name, k.label)
             })
             .collect()
@@ -544,7 +545,9 @@ mod tests {
     #[test]
     fn store_refuses() {
         let k = keys_with(Arc::new(Memory::default()), &[]);
-        for (name, value, want) in [("nope", "x", "unknown"), ("openalex", "  ", "empty"), ("openalex", "a b", "white space")] {
+        for (name, value, want) in
+            [("nope", "x", "unknown"), ("openalex", "  ", "empty"), ("openalex", "a b", "white space")]
+        {
             let e = k.store(name, value).unwrap_err();
             assert!(e.contains(want), "{e}");
         }

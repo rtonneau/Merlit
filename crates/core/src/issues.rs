@@ -86,10 +86,7 @@ pub fn safe_name(name: &str) -> bool {
         return false;
     }
     let mut comps = Path::new(name).components();
-    matches!(
-        (comps.next(), comps.next()),
-        (Some(Component::Normal(_)), None)
-    )
+    matches!((comps.next(), comps.next()), (Some(Component::Normal(_)), None))
 }
 
 fn split_title(rest: &str) -> (Option<String>, &str) {
@@ -97,10 +94,7 @@ fn split_title(rest: &str) -> (Option<String>, &str) {
     let first_end = trimmed.find('\n').unwrap_or(trimmed.len());
     let first = trimmed[..first_end].trim_end_matches('\r');
     match first.strip_prefix("# ") {
-        Some(t) => (
-            Some(t.trim().to_string()),
-            trimmed[first_end..].trim_start_matches(['\r', '\n']),
-        ),
+        Some(t) => (Some(t.trim().to_string()), trimmed[first_end..].trim_start_matches(['\r', '\n'])),
         None => (None, trimmed),
     }
 }
@@ -174,10 +168,7 @@ pub fn list(src: &dyn FileSource) -> IssueList {
     let mut out = IssueList::default();
     for (id, path) in issue_files(src) {
         match src.read_text(&path) {
-            Err(e) => out.errors.push(IssueError {
-                id,
-                error: e.to_string(),
-            }),
+            Err(e) => out.errors.push(IssueError { id, error: e.to_string() }),
             Ok(doc) => match parse_issue(&id, &doc) {
                 Ok(mut i) => {
                     i.task = generated_task(src, &i.id);
@@ -223,7 +214,11 @@ pub fn slugify(title: &str) -> String {
     }
     let slug: String = slug.trim_matches('-').chars().take(60).collect();
     let slug = slug.trim_matches('-');
-    if slug.is_empty() { "issue".into() } else { slug.to_string() }
+    if slug.is_empty() {
+        "issue".into()
+    } else {
+        slug.to_string()
+    }
 }
 
 /// SHA-1 of `data` as 40 hex digits (the task name's hash is `hashlib.sha1`).
@@ -294,11 +289,7 @@ pub(crate) fn resolve_folder(src: &dyn FileSource, paper: &str) -> Option<String
     if safe_name(paper) && src.is_dir(&join("papers", paper)) {
         return Some(paper.to_string());
     }
-    papers::scan(src)
-        .papers
-        .into_iter()
-        .find(|p| p.key == paper)
-        .map(|p| p.folder)
+    papers::scan(src).papers.into_iter().find(|p| p.key == paper).map(|p| p.folder)
 }
 
 /// The PDF page an issue cites: the first "PDF p. N" or "PDF pp. N, ...".
@@ -313,11 +304,7 @@ pub(crate) fn cited_page(text: &str) -> Option<u32> {
         let Some(rest) = rest.strip_prefix('.') else {
             continue;
         };
-        let digits: String = rest
-            .trim_start()
-            .chars()
-            .take_while(|c| c.is_ascii_digit())
-            .collect();
+        let digits: String = rest.trim_start().chars().take_while(|c| c.is_ascii_digit()).collect();
         if let Ok(n) = digits.parse::<u32>() {
             if n > 0 {
                 return Some(n);
@@ -328,12 +315,7 @@ pub(crate) fn cited_page(text: &str) -> Option<u32> {
 }
 
 fn marker_page(line: &str) -> Option<u32> {
-    line.trim()
-        .strip_prefix("<!-- page ")?
-        .strip_suffix(" -->")?
-        .trim()
-        .parse()
-        .ok()
+    line.trim().strip_prefix("<!-- page ")?.strip_suffix(" -->")?.trim().parse().ok()
 }
 
 /// Text of every page section: (page, text from its marker to the next one).
@@ -356,10 +338,7 @@ fn sections(lite: &str) -> Vec<(u32, &str)> {
 
 /// The text from `<!-- page N -->` to the next marker.
 pub(crate) fn page_text(lite: &str, page: u32) -> Option<String> {
-    sections(lite)
-        .into_iter()
-        .find(|(p, _)| *p == page)
-        .map(|(_, t)| t.to_string())
+    sections(lite).into_iter().find(|(p, _)| *p == page).map(|(_, t)| t.to_string())
 }
 
 /// The start of the text: the first page section, or the first characters
@@ -378,23 +357,13 @@ pub fn context(src: &dyn FileSource, issue: &Issue) -> Context {
     let folder = resolve_folder(src, &issue.paper);
     let lite_path = folder.as_deref().and_then(|f| papers::lite_path(src, f));
     let lite_file = lite_path.as_deref().map(|p| crate::source::file_name(p).to_string());
-    let lite = lite_path
-        .as_deref()
-        .and_then(|p| src.read_text(p).ok())
-        .unwrap_or_default();
+    let lite = lite_path.as_deref().and_then(|p| src.read_text(p).ok()).unwrap_or_default();
     let cited = page_cited.and_then(|p| page_text(&lite, p).map(|t| (p, t)));
     let (page, passage, passage_found) = match cited {
         Some((p, t)) => (p, t, true),
         None => (1, start_text(&lite), false),
     };
-    Context {
-        folder,
-        lite_file,
-        page_cited,
-        page,
-        passage,
-        passage_found,
-    }
+    Context { folder, lite_file, page_cited, page, passage, passage_found }
 }
 
 #[cfg(test)]
@@ -421,7 +390,8 @@ mod tests {
 
     #[test]
     fn task_is_optional_and_decision_is_split() {
-        let doc = "---\nstatus: decided\npaper: p\n---\n# T\n\nBody.\n\n## Decision\n\n**Ruling (user, 2026-01-02):** ok\n";
+        let doc =
+            "---\nstatus: decided\npaper: p\n---\n# T\n\nBody.\n\n## Decision\n\n**Ruling (user, 2026-01-02):** ok\n";
         let i = parse_issue("x", doc).unwrap();
         assert_eq!(i.raised_by, None);
         assert_eq!(i.body, "Body.");
@@ -520,10 +490,7 @@ mod tests {
         );
         // a stem cut at 60 characters, then stripped of a trailing `-`
         let long = format!("2026-02-03_A very long title {}", "word ".repeat(30));
-        assert_eq!(
-            issue_task_name(&long),
-            "issue-2026-02-03-a-very-long-title-word-word-word-word-word-word-w-ad1a7a"
-        );
+        assert_eq!(issue_task_name(&long), "issue-2026-02-03-a-very-long-title-word-word-word-word-word-word-w-ad1a7a");
         // non-ASCII letters are separators; nothing left gives `issue`
         assert_eq!(issue_task_name("2026-01-01_\u{e9}_\u{fc}n\u{ef}"), "issue-2026-01-01-n-4e87b4");
         assert_eq!(issue_task_name("\u{e9}"), "issue-issue-6baf8b");

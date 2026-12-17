@@ -52,7 +52,8 @@ impl Target {
             Target::Paper(folder) => {
                 let papers = root.join("papers");
                 safe_name(folder)
-                    && std::fs::read_dir(&papers).is_ok_and(|all| all.flatten().any(|e| e.file_name() == folder.as_str()))
+                    && std::fs::read_dir(&papers)
+                        .is_ok_and(|all| all.flatten().any(|e| e.file_name() == folder.as_str()))
                     && papers.join(folder).join("card.md").is_file()
             }
             Target::Reference(key) => references::read(root).is_ok_and(|doc| doc.refs.get(key).is_some()),
@@ -81,12 +82,31 @@ mod tests {
             assert_eq!(target.to_string(), there);
             assert!(target.is_in(&root), "{there}");
         }
-        for unknown in ["paper:2021_Doe", "paper:2020_doe", "paper:2020_Doe.", "paper:no card", "reference:roe_2005", "reference:../x"] {
+        for unknown in [
+            "paper:2021_Doe",
+            "paper:2020_doe",
+            "paper:2020_Doe.",
+            "paper:no card",
+            "reference:roe_2005",
+            "reference:../x",
+        ] {
             assert!(!Target::parse(unknown).unwrap().is_in(&root), "{unknown}");
         }
         for malformed in [
-            "", "2020_Doe", "paper:", "reference:", "paper:..", "paper:../papers/2020_Doe", "paper:C:\\x", "paper:\\\\host\\x", "Paper:2020_Doe",
-            "paper:https://x.example", "https://x.example", "--data=x", "reference:a\nb", "paper:2020_Doe\0",
+            "",
+            "2020_Doe",
+            "paper:",
+            "reference:",
+            "paper:..",
+            "paper:../papers/2020_Doe",
+            "paper:C:\\x",
+            "paper:\\\\host\\x",
+            "Paper:2020_Doe",
+            "paper:https://x.example",
+            "https://x.example",
+            "--data=x",
+            "reference:a\nb",
+            "paper:2020_Doe\0",
         ] {
             assert_eq!(Target::parse(malformed), None, "{malformed:?}");
         }

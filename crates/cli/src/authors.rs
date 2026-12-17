@@ -33,7 +33,8 @@ use crate::pyjson::Value;
 
 pub const OPENALEX_WARNING: &str = "WARNING no OpenAlex API key: requests go unauthenticated (set one with \
 `merlit apikeys set openalex` or in the Dashboard Settings view)";
-pub const CROSSREF_PUBLIC_NOTE: &str = "NOTE Crossref is asked through its Public pool: set a Contact e-mail for the free Polite \
+pub const CROSSREF_PUBLIC_NOTE: &str =
+    "NOTE Crossref is asked through its Public pool: set a Contact e-mail for the free Polite \
 pool, no account needed (Dashboard Settings, External services; or `crossref_mailto` in the machine settings, or the \
 CROSSREF_MAILTO environment variable)";
 
@@ -94,7 +95,13 @@ pub fn run_dump(root: &Path, out: &mut dyn Write) -> u8 {
             return 1;
         }
     }
-    let _ = writeln!(out, "{} {} ({} author(s))", if unchanged { "unchanged" } else { "wrote" }, authors::FILE, details.len());
+    let _ = writeln!(
+        out,
+        "{} {} ({} author(s))",
+        if unchanged { "unchanged" } else { "wrote" },
+        authors::FILE,
+        details.len()
+    );
     0
 }
 
@@ -284,12 +291,18 @@ impl Services<'_> {
         if !self.openalex_key.is_empty() {
             url.push_str(&format!("?api_key={}", net::quote(self.openalex_key, "")));
         }
-        let request = Request { url, headers: vec![("User-Agent".into(), USER_AGENT.into()), ("Accept".into(), "application/json".into())] };
+        let request = Request {
+            url,
+            headers: vec![("User-Agent".into(), USER_AGENT.into()), ("Accept".into(), "application/json".into())],
+        };
         let response = self.openalex.get(&request, TIMEOUT).map_err(|e| format!("URLError: <urlopen error {e}>"))?;
         if !response.ok() {
             return Err(format!("HTTPError: HTTP Error {}: {}", response.status, response.reason));
         }
-        String::from_utf8(response.body).map_err(|e| e.to_string()).and_then(|t| Value::parse(&t)).map_err(|e| format!("JSONDecodeError: {e}"))
+        String::from_utf8(response.body)
+            .map_err(|e| e.to_string())
+            .and_then(|t| Value::parse(&t))
+            .map_err(|e| format!("JSONDecodeError: {e}"))
     }
 }
 
@@ -357,8 +370,16 @@ impl Fetched {
                 Value::obj([("name", Value::str(name)), ("orcids", Value::Arr(orcids))])
             })
             .collect();
-        let errors = self.errors.iter().map(|(doi, m)| Value::obj([("doi", Value::str(doi)), ("message", Value::str(m))])).collect();
-        Value::obj([("proposals", Value::Arr(proposals)), ("conflicts", Value::Arr(conflicts)), ("errors", Value::Arr(errors))])
+        let errors = self
+            .errors
+            .iter()
+            .map(|(doi, m)| Value::obj([("doi", Value::str(doi)), ("message", Value::str(m))]))
+            .collect();
+        Value::obj([
+            ("proposals", Value::Arr(proposals)),
+            ("conflicts", Value::Arr(conflicts)),
+            ("errors", Value::Arr(errors)),
+        ])
     }
 
     /// authors.py `fetch_text`: one line per proposal, conflict and error, then the counts.
@@ -366,16 +387,30 @@ impl Fetched {
         let repr = |v: &Option<String>| v.as_deref().map_or("None".to_string(), repr_str);
         let mut lines = vec![];
         for p in &self.proposals {
-            lines.push(format!("{}: {} {} -> {} ({}, {})", p.name, p.field, repr(&p.current), repr_str(&p.proposed), p.source, p.paper));
+            lines.push(format!(
+                "{}: {} {} -> {} ({}, {})",
+                p.name,
+                p.field,
+                repr(&p.current),
+                repr_str(&p.proposed),
+                p.source,
+                p.paper
+            ));
         }
         for (name, slots) in &self.conflicts {
-            let parts: Vec<String> = slots.iter().map(|s| format!("{} ({}: {})", s.orcid, s.source, s.papers.join(", "))).collect();
+            let parts: Vec<String> =
+                slots.iter().map(|s| format!("{} ({}: {})", s.orcid, s.source, s.papers.join(", "))).collect();
             lines.push(format!("{name}: CONFLICT {}", parts.join("; ")));
         }
         for (doi, m) in &self.errors {
             lines.push(format!("ERROR {doi}: {m}"));
         }
-        lines.push(format!("{} proposal(s), {} conflict(s), {} error(s)", self.proposals.len(), self.conflicts.len(), self.errors.len()));
+        lines.push(format!(
+            "{} proposal(s), {} conflict(s), {} error(s)",
+            self.proposals.len(),
+            self.conflicts.len(),
+            self.errors.len()
+        ));
         lines.join("\n")
     }
 }
@@ -461,7 +496,13 @@ pub fn fetch_details(root: &Path, author: Option<&str>, services: &mut Services<
             let c = cr_map[i].map(|j| cr[j].clone());
             if o.is_some() || c.is_some() {
                 let full = full_name(name, c.as_ref(), o.as_ref());
-                seen.entry(name.clone()).or_default().push(Observation { key: card.key(), year: year(fm), oa: o, cr: c, full });
+                seen.entry(name.clone()).or_default().push(Observation {
+                    key: card.key(),
+                    year: year(fm),
+                    oa: o,
+                    cr: c,
+                    full,
+                });
             }
         }
     }
@@ -474,11 +515,12 @@ pub fn fetch_details(root: &Path, author: Option<&str>, services: &mut Services<
         // ORCID: on each paper Crossref's wins; different ORCIDs on different papers are a conflict.
         let mut slots: Vec<OrcidSlot> = vec![];
         for o in &obs {
-            let (orcid, source) = match (o.cr.as_ref().and_then(|c| c.orcid.clone()), o.oa.as_ref().and_then(|a| a.orcid.clone())) {
-                (Some(c), _) => (c, "crossref"),
-                (None, Some(a)) => (a, "openalex"),
-                _ => continue,
-            };
+            let (orcid, source) =
+                match (o.cr.as_ref().and_then(|c| c.orcid.clone()), o.oa.as_ref().and_then(|a| a.orcid.clone())) {
+                    (Some(c), _) => (c, "crossref"),
+                    (None, Some(a)) => (a, "openalex"),
+                    _ => continue,
+                };
             let at = match slots.iter().position(|s| s.orcid == orcid) {
                 Some(at) => at,
                 None => {
@@ -531,7 +573,14 @@ pub fn fetch_details(root: &Path, author: Option<&str>, services: &mut Services<
                 let (text, source) = o.full.clone().expect("found");
                 let bib = bib_full.get(&name).cloned();
                 if Some(&text) != bib.as_ref() {
-                    out.proposals.push(Proposal { name: name.clone(), field: "full_name", current: bib, proposed: text, source, paper: o.key.clone() });
+                    out.proposals.push(Proposal {
+                        name: name.clone(),
+                        field: "full_name",
+                        current: bib,
+                        proposed: text,
+                        source,
+                        paper: o.key.clone(),
+                    });
                 }
             }
         }
@@ -543,7 +592,15 @@ pub fn fetch_details(root: &Path, author: Option<&str>, services: &mut Services<
 /// or 1 (`ERROR ...` on `out`) when authors.toml or a card cannot be read. `ctx` gives the keys, the
 /// network and the Crossref access (its `cache` is `--no-cache`'s opposite); `openalex_root` the
 /// OpenAlex API root.
-pub fn run_fetch(root: &Path, author: Option<&str>, json: bool, ctx: &crossref::Context, openalex_root: &str, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+pub fn run_fetch(
+    root: &Path,
+    author: Option<&str>,
+    json: bool,
+    ctx: &crossref::Context,
+    openalex_root: &str,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
     let (oa_key, _) = ctx.keys.lookup("openalex").unwrap_or_default();
     if oa_key.is_empty() {
         let _ = writeln!(err, "{OPENALEX_WARNING}");
@@ -561,7 +618,8 @@ pub fn run_fetch(root: &Path, author: Option<&str>, json: bool, ctx: &crossref::
         let _ = writeln!(err, "{CROSSREF_PUBLIC_NOTE}");
     }
     let transport = ctx.transport.clone();
-    let mut services = Services { openalex: transport.as_ref(), openalex_root, openalex_key: &oa_key, crossref: &mut client };
+    let mut services =
+        Services { openalex: transport.as_ref(), openalex_root, openalex_key: &oa_key, crossref: &mut client };
     let result = fetch_details(root, author, &mut services);
     flush(err);
     match result {
@@ -587,13 +645,19 @@ mod tests {
     // test_authors_fetch.py test_match_by_position_checked_by_folded_surname
     #[test]
     fn match_by_position_checked_by_folded_surname() {
-        assert_eq!(match_authors(&names(&["Müller K.", "da Silva G."]), &names(&["Klaus Muller", "Gabriel da Silva"])), [Some(0), Some(1)]);
+        assert_eq!(
+            match_authors(&names(&["Müller K.", "da Silva G."]), &names(&["Klaus Muller", "Gabriel da Silva"])),
+            [Some(0), Some(1)]
+        );
     }
 
     // test_unique_surname_match_when_the_order_differs
     #[test]
     fn unique_surname_match_when_the_order_differs() {
-        assert_eq!(match_authors(&names(&["Cui J.", "Gao P."]), &names(&["Pin Gao", "Junkui Cui"])), [Some(1), Some(0)]);
+        assert_eq!(
+            match_authors(&names(&["Cui J.", "Gao P."]), &names(&["Pin Gao", "Junkui Cui"])),
+            [Some(1), Some(0)]
+        );
     }
 
     // test_ambiguous_or_missing_surnames_are_skipped

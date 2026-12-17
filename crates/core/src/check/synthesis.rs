@@ -50,7 +50,8 @@ fn card_re() -> &'static Regex {
 /// `re.sub(r"^(```|~~~).*?^\1[ \t]*$", "", text, flags=re.S | re.M)`: remove each fenced block,
 /// from its opening fence to the end of its closing fence line (the line break stays).
 pub fn remove_fences(text: &str) -> String {
-    let starts: Vec<usize> = std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).filter(|&i| i <= text.len()).collect();
+    let starts: Vec<usize> =
+        std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).filter(|&i| i <= text.len()).collect();
     let mut out = String::with_capacity(text.len());
     let mut kept = 0; // text[..kept] is done
     let mut k = 0;
@@ -121,9 +122,15 @@ fn citation_error(
         return if !verified && extra != Some("unverified") {
             Some(format!("record is unverified; cite it as [@{key}#{rid}, unverified]"))
         } else if verified && extra.is_some() {
-            Some(format!("record is verified; drop ', {}' (only unverified records are marked)", extra.unwrap_or_default()))
+            Some(format!(
+                "record is verified; drop ', {}' (only unverified records are marked)",
+                extra.unwrap_or_default()
+            ))
         } else if !matches!(extra, None | Some("unverified")) {
-            Some(format!("unknown suffix '{}' (a record is cited alone or with ', unverified')", extra.unwrap_or_default()))
+            Some(format!(
+                "unknown suffix '{}' (a record is cited alone or with ', unverified')",
+                extra.unwrap_or_default()
+            ))
         } else {
             None
         };
@@ -135,7 +142,10 @@ fn citation_error(
         let lite = format!("{dir}/{folder}.lite.md");
         let page = int_of_digits(&m[1]).and_then(|p| i64::try_from(p).ok()).unwrap_or(i64::MAX);
         if src.is_file(&lite) && !file_marker_pages(src, &lite).contains(&page) {
-            return Some(format!("the .lite.md has no '<!-- page {} -->' marker", int_of_digits(&m[1]).unwrap_or_default()));
+            return Some(format!(
+                "the .lite.md has no '<!-- page {} -->' marker",
+                int_of_digits(&m[1]).unwrap_or_default()
+            ));
         }
         None
     } else if let Some(m) = si_re().captures(extra) {
@@ -150,7 +160,9 @@ fn citation_error(
             None
         }
     } else if !card_re().is_match(extra) {
-        Some(format!("bad location '{extra}' (want 'PDF p. N', 'SI p. N' or 'card', each optionally followed by ', §Section')"))
+        Some(format!(
+            "bad location '{extra}' (want 'PDF p. N', 'SI p. N' or 'card', each optionally followed by ', §Section')"
+        ))
     } else {
         None
     }
@@ -158,7 +170,12 @@ fn citation_error(
 
 /// check.py `synthesis_errors`: `cards` maps each card key to its paper folder, `tags_ok` is the
 /// tag list.
-pub fn synthesis_errors(src: &dyn FileSource, paths: &Paths, cards: &BTreeMap<String, String>, tags_ok: &BTreeSet<String>) -> Vec<Failure> {
+pub fn synthesis_errors(
+    src: &dyn FileSource,
+    paths: &Paths,
+    cards: &BTreeMap<String, String>,
+    tags_ok: &BTreeSet<String>,
+) -> Vec<Failure> {
     if !src.is_dir(SYNTHESIS_DIR) {
         return Vec::new();
     }
@@ -177,9 +194,13 @@ pub fn synthesis_errors(src: &dyn FileSource, paths: &Paths, cards: &BTreeMap<St
         let m = name_re().captures(&name);
         let prefix = m.as_ref().and_then(|m| m.get(1)).map(|g| g.as_str());
         match prefix {
-            None => errors.push(format!("{page}: bad name (want <tag>_<question-slug>.md, both lowercase with hyphens)")),
+            None => {
+                errors.push(format!("{page}: bad name (want <tag>_<question-slug>.md, both lowercase with hyphens)"))
+            }
             Some(p) if !tags_ok.contains(p) => {
-                errors.push(format!("{page}: name prefix '{p}' is not a tag of tags.toml (want <tag>_<question-slug>.md)"));
+                errors.push(format!(
+                    "{page}: name prefix '{p}' is not a tag of tags.toml (want <tag>_<question-slug>.md)"
+                ));
             }
             Some(_) => {}
         }
@@ -203,7 +224,8 @@ pub fn synthesis_errors(src: &dyn FileSource, paths: &Paths, cards: &BTreeMap<St
                 }
                 if let (Some(p), Some(tag)) = (prefix, fm.get("tag").filter(|t| t.truthy())) {
                     if !matches!(tag, Value::Text(t) if t == p) {
-                        errors.push(format!("{page}: tag '{}' does not match the file name prefix '{p}'", tag.py_str()));
+                        errors
+                            .push(format!("{page}: tag '{}' does not match the file name prefix '{p}'", tag.py_str()));
                     }
                 }
             }

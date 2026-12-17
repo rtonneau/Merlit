@@ -39,8 +39,18 @@ fn text(f: &Formatted) -> String {
 /// the ranges of `document.json`.
 fn one_bracket(expected: &str) -> String {
     let (citations, bibliography) = expected.split_once("\n\n").unwrap();
-    let ranges = |c: String| [("1, 2, 3]", "1–3]"), ("4, 5, 6, 7, 8]", "4–8]"), ("20, 21, 22]", "20–22]"), ("but see 5, 6, 7, 8]", "but see 5–8]")].iter().fold(c, |c, (a, b)| c.replace(a, b));
-    let citations: Vec<String> = citations.lines().map(|c| ranges(format!("[{}]", c.replace(['[', ']'], "")))).collect();
+    let ranges = |c: String| {
+        [
+            ("1, 2, 3]", "1–3]"),
+            ("4, 5, 6, 7, 8]", "4–8]"),
+            ("20, 21, 22]", "20–22]"),
+            ("but see 5, 6, 7, 8]", "but see 5–8]"),
+        ]
+        .iter()
+        .fold(c, |c, (a, b)| c.replace(a, b))
+    };
+    let citations: Vec<String> =
+        citations.lines().map(|c| ranges(format!("[{}]", c.replace(['[', ']'], "")))).collect();
     format!("{}\n\n{bibliography}", citations.join("\n"))
 }
 
@@ -53,11 +63,13 @@ fn every_bundled_style_writes_what_the_reference_processor_writes() {
     let document: Vec<Citation> = serde_json::from_str::<Vec<Citation>>(include_str!("document.json")).unwrap();
     let mut wrong = String::new();
     for s in styles::bundled() {
-        let expected = std::fs::read_to_string(format!("{}/tests/expected/{}.txt", env!("CARGO_MANIFEST_DIR"), s.id)).unwrap();
-        let expected = ACCEPTED.iter().filter(|a| a.0 == s.id).fold(expected.replace(" \t", "\t"), |t, (_, theirs, ours)| {
-            assert!(t.contains(theirs), "no longer needed: {theirs}");
-            t.replace(theirs, ours)
-        });
+        let expected =
+            std::fs::read_to_string(format!("{}/tests/expected/{}.txt", env!("CARGO_MANIFEST_DIR"), s.id)).unwrap();
+        let expected =
+            ACCEPTED.iter().filter(|a| a.0 == s.id).fold(expected.replace(" \t", "\t"), |t, (_, theirs, ours)| {
+                assert!(t.contains(theirs), "no longer needed: {theirs}");
+                t.replace(theirs, ours)
+            });
         let expected = if s.id == "ieee" { one_bracket(&expected) } else { expected };
         let got = text(&format(&styles::load(&MemSource::new(), &s.id).unwrap(), &works(), &document).unwrap());
         for (i, (want, got)) in expected.lines().zip(got.lines()).enumerate().filter(|(_, (a, b))| a != b) {
@@ -72,7 +84,17 @@ fn every_bundled_style_writes_what_the_reference_processor_writes() {
 #[test]
 fn ieee_puts_the_works_of_a_citation_in_one_pair_of_brackets() {
     let style = styles::load(&MemSource::new(), "ieee").unwrap();
-    let f = format(&style, &works(), &[cite(&["Doe_2015"]), cite(&["Poe_2017"]), cite(&["Doe_2015", "Vale_2012", "Roe_2016"]), cite(&["Roe_2016", "Doe_2015", "Vale_2012", "Poe_2017"])]).unwrap();
+    let f = format(
+        &style,
+        &works(),
+        &[
+            cite(&["Doe_2015"]),
+            cite(&["Poe_2017"]),
+            cite(&["Doe_2015", "Vale_2012", "Roe_2016"]),
+            cite(&["Roe_2016", "Doe_2015", "Vale_2012", "Poe_2017"]),
+        ],
+    )
+    .unwrap();
     assert_eq!(f.citations.iter().map(|c| marked(c)).collect::<Vec<_>>(), ["[1]", "[2]", "[1, 3, 4]", "[1–4]"]);
 }
 
@@ -93,13 +115,27 @@ fn the_bundled_styles_are_these_and_each_is_credited() {
     let ids: Vec<&str> = all.iter().map(|s| s.id.as_str()).collect();
     assert_eq!(
         ids,
-        ["vancouver", "ieee", "apa", "chicago-author-date", "harvard", "elsevier-numeric", "elsevier-harvard", "nature", "acs", "springer-basic"]
+        [
+            "vancouver",
+            "ieee",
+            "apa",
+            "chicago-author-date",
+            "harvard",
+            "elsevier-numeric",
+            "elsevier-harvard",
+            "nature",
+            "acs",
+            "springer-basic"
+        ]
     );
     let readme = include_str!("../../../README.md");
     for s in &all {
         assert!(s.bundled && !s.name.is_empty() && s.credit.contains("CC BY-SA 3.0"), "{s:?}");
         let authors = s.credit.split(';').next().unwrap();
-        assert!(!authors.is_empty() && readme.contains(&s.name) && readme.contains(authors), "README does not credit {s:?}");
+        assert!(
+            !authors.is_empty() && readme.contains(&s.name) && readme.contains(authors),
+            "README does not credit {s:?}"
+        );
     }
 }
 
@@ -120,10 +156,16 @@ fn cite(keys: &[&str]) -> Citation {
 #[test]
 fn the_users_styles_are_read_from_the_data_root() {
     let mut src = MemSource::new();
-    src.insert("styles/my.csl", csl(PLAIN)).insert("styles/broken.csl", "<html/>").insert("styles/notes.txt", "x").insert("secret.csl", csl(PLAIN));
+    src.insert("styles/my.csl", csl(PLAIN))
+        .insert("styles/broken.csl", "<html/>")
+        .insert("styles/notes.txt", "x")
+        .insert("secret.csl", csl(PLAIN));
     let (all, unusable) = styles::list(&src);
     let mine = all.last().unwrap();
-    assert_eq!((mine.id.as_str(), mine.name.as_str(), mine.credit.as_str(), mine.bundled), ("my.csl", "My journal", "Jane Doe", false));
+    assert_eq!(
+        (mine.id.as_str(), mine.name.as_str(), mine.credit.as_str(), mine.bundled),
+        ("my.csl", "My journal", "Jane Doe", false)
+    );
     assert_eq!(all.len(), styles::bundled().len() + 1);
     assert_eq!(unusable, [("broken.csl".to_string(), "the file is not a CSL style".to_string())]);
     let f = format(&styles::load(&src, "my.csl").unwrap(), &works(), &[cite(&["Doe_2015"])]).unwrap();
@@ -137,7 +179,11 @@ fn the_users_styles_are_read_from_the_data_root() {
 /// scenario: word-citations/Unusable style file is refused
 #[test]
 fn an_unusable_style_file_is_refused_with_the_reason() {
-    let macros = |n: usize| (0..n).map(|i| format!("<macro name=\"m{i}\"><text macro=\"m{0}\"/><text macro=\"m{0}\"/></macro>", i + 1)).collect::<String>();
+    let macros = |n: usize| {
+        (0..n)
+            .map(|i| format!("<macro name=\"m{i}\"><text macro=\"m{0}\"/><text macro=\"m{0}\"/></macro>", i + 1))
+            .collect::<String>()
+    };
     let parent = "<style xmlns=\"http://purl.org/net/xbiblio/csl\" version=\"1.0\"><info><title>T</title><id>t</id>\
                   <link href=\"http://www.zotero.org/styles/apa\" rel=\"independent-parent\"/><updated>2020-01-01T00:00:00+00:00</updated></info></style>";
     for (file, why) in [
@@ -166,7 +212,9 @@ fn an_unusable_style_file_is_refused_with_the_reason() {
 #[test]
 fn a_document_that_cannot_be_formatted_is_an_error() {
     let style = styles::load(&MemSource::new(), "apa").unwrap();
-    assert!(format(&style, &works(), &[cite(&["Doe_2015"]), cite(&["Gone_1999"])]).unwrap_err().contains("citation 2 cites 'Gone_1999'"));
+    assert!(format(&style, &works(), &[cite(&["Doe_2015"]), cite(&["Gone_1999"])])
+        .unwrap_err()
+        .contains("citation 2 cites 'Gone_1999'"));
     assert!(format(&style, &works(), &[cite(&[])]).unwrap_err().contains("no work"));
     let twice = [works(), works()].concat();
     assert!(format(&style, &twice, &[]).unwrap_err().contains("two works"));
@@ -175,8 +223,26 @@ fn a_document_that_cannot_be_formatted_is_an_error() {
 
 #[test]
 fn odd_details_never_stop_the_formatting() {
-    let odd = ["", "{", "}}}", "\\", "{{{", "-", "--", "99999999999999999999", "1-99999999999999999999", "\u{F0041}\u{E0101}", "a\tb\u{0}", "<i>", "$$$", "and", ", ,", "é\u{301}\u{202e}"];
-    let fields = ["author", "editor", "title", "journal", "year", "month", "volume", "number", "pages", "edition", "doi", "url"];
+    let odd = [
+        "",
+        "{",
+        "}}}",
+        "\\",
+        "{{{",
+        "-",
+        "--",
+        "99999999999999999999",
+        "1-99999999999999999999",
+        "\u{F0041}\u{E0101}",
+        "a\tb\u{0}",
+        "<i>",
+        "$$$",
+        "and",
+        ", ,",
+        "é\u{301}\u{202e}",
+    ];
+    let fields =
+        ["author", "editor", "title", "journal", "year", "month", "volume", "number", "pages", "edition", "doi", "url"];
     let mut all = Vec::new();
     for (i, value) in odd.iter().enumerate() {
         for kind in ["article", "book", "incollection", "misc", "nonsense"] {
@@ -190,7 +256,8 @@ fn odd_details_never_stop_the_formatting() {
         c.items[0] = CitedWork { page: odd.clone(), prefix: odd.clone(), suffix: odd, ..c.items[0].clone() };
     }
     for s in styles::bundled() {
-        let f = format(&styles::load(&MemSource::new(), &s.id).unwrap(), &all, &cites).unwrap_or_else(|e| panic!("{}: {e}", s.id));
+        let f = format(&styles::load(&MemSource::new(), &s.id).unwrap(), &all, &cites)
+            .unwrap_or_else(|e| panic!("{}: {e}", s.id));
         assert_eq!((f.citations.len(), f.bibliography.len()), (cites.len(), all.len()), "{}", s.id);
     }
 }
@@ -200,11 +267,18 @@ fn one_person_with_initials_and_with_a_full_name_is_not_told_apart() {
     let work = |key: &str, author: &str| Work {
         key: key.into(),
         kind: "article".into(),
-        fields: [("author", author), ("title", key), ("year", "2013")].map(|(n, v)| (n.to_string(), v.to_string())).into(),
+        fields: [("author", author), ("title", key), ("year", "2013")]
+            .map(|(n, v)| (n.to_string(), v.to_string()))
+            .into(),
     };
     let works = [work("A", "Champion C."), work("B", "Champion, Christophe"), work("C", "Champion, Anna")];
-    let f = format(&styles::load(&MemSource::new(), "apa").unwrap(), &works, &[cite(&["A"]), cite(&["B"]), cite(&["C"])]).unwrap();
-    assert_eq!(text(&f).lines().take(3).collect::<Vec<_>>(), ["(C. Champion, 2013a)", "(C. Champion, 2013b)", "(A. Champion, 2013)"]);
+    let f =
+        format(&styles::load(&MemSource::new(), "apa").unwrap(), &works, &[cite(&["A"]), cite(&["B"]), cite(&["C"])])
+            .unwrap();
+    assert_eq!(
+        text(&f).lines().take(3).collect::<Vec<_>>(),
+        ["(C. Champion, 2013a)", "(C. Champion, 2013b)", "(A. Champion, 2013)"]
+    );
 }
 
 #[test]
@@ -219,7 +293,16 @@ fn a_users_style_collapses_years_and_ranges() {
     assert_eq!(marked(&f.citations[0]), "Zola, de Vroe 2020a,b / Vale 2012; Doe, Roe 2015");
     let numbers = csl("<citation collapse=\"citation-number\" after-collapse-delimiter=\"; \"><layout delimiter=\",\" font-weight=\"bold\"><text variable=\"citation-number\"/></layout></citation>");
     let style = Style::parse("f.csl", numbers.as_bytes()).unwrap();
-    let f = format(&style, &works(), &[cite(&["Doe_2015", "Poe_2017", "Vale_2012"]), cite(&["Roe_2016"]), cite(&["Doe_2015", "Poe_2017", "Vale_2012", "Doe_2015"])]).unwrap();
+    let f = format(
+        &style,
+        &works(),
+        &[
+            cite(&["Doe_2015", "Poe_2017", "Vale_2012"]),
+            cite(&["Roe_2016"]),
+            cite(&["Doe_2015", "Poe_2017", "Vale_2012", "Doe_2015"]),
+        ],
+    )
+    .unwrap();
     assert_eq!(f.citations.iter().map(|c| marked(c)).collect::<Vec<_>>(), ["<b>1–3</b>", "<b>4</b>", "<b>1–3; 1</b>"]);
 }
 
@@ -228,5 +311,8 @@ fn a_document_is_exchanged_as_json() {
     let json = r#"{"items":[{"key":"k","page":"3","hide_author":true}]}"#;
     let citation: Citation = serde_json::from_str(json).unwrap();
     assert_eq!(serde_json::to_string(&citation).unwrap(), json);
-    assert_eq!(serde_json::to_string(&Run { text: "x".into(), italic: true, ..Run::default() }).unwrap(), r#"{"text":"x","italic":true}"#);
+    assert_eq!(
+        serde_json::to_string(&Run { text: "x".into(), italic: true, ..Run::default() }).unwrap(),
+        r#"{"text":"x","italic":true}"#
+    );
 }

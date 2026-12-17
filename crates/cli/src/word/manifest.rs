@@ -11,7 +11,10 @@ pub fn text(address: &Address) -> String {
     let origin = address.origin();
     let sizes = [16, 32, 80];
     let icon: String = sizes.iter().map(|n| format!("<bt:Image size=\"{n}\" resid=\"Icon.{n}\"/>")).collect();
-    let images: String = sizes.iter().map(|n| format!("<bt:Image id=\"Icon.{n}\" DefaultValue=\"{origin}/word/icon-{n}.png\"/>")).collect();
+    let images: String = sizes
+        .iter()
+        .map(|n| format!("<bt:Image id=\"Icon.{n}\" DefaultValue=\"{origin}/word/icon-{n}.png\"/>"))
+        .collect();
     format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <OfficeApp xmlns="http://schemas.microsoft.com/office/appforoffice/1.1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:bt="http://schemas.microsoft.com/office/officeappbasictypes/1.0" xsi:type="TaskPaneApp">
@@ -59,6 +62,10 @@ mod tests {
         let address = Address { port: 4321, ..Address::default() };
         let text = text(&address);
         assert!(text.contains("DefaultValue=\"https://localhost:4321/word.html\""), "{text}");
-        assert_eq!(text.matches("localhost").count(), text.matches(&format!("\"{}/", address.origin())).count(), "{text}");
+        assert_eq!(
+            text.matches("localhost").count(),
+            text.matches(&format!("\"{}/", address.origin())).count(),
+            "{text}"
+        );
     }
 }

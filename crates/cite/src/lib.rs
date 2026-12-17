@@ -14,8 +14,8 @@ use hayagriva::citationberg::json::Item;
 use hayagriva::citationberg::taxonomy::Locator;
 use hayagriva::citationberg::{FontStyle, FontVariant, FontWeight, IndependentStyle, Locale, VerticalAlign};
 use hayagriva::{
-    BibliographyDriver, BibliographyItem, BibliographyRequest, CitationItem, CitationRequest, ElemChild, ElemChildren, ElemMeta, Formatting, LocatorPayload, Rendered,
-    SpecificLocator,
+    BibliographyDriver, BibliographyItem, BibliographyRequest, CitationItem, CitationRequest, ElemChild, ElemChildren,
+    ElemMeta, Formatting, LocatorPayload, Rendered, SpecificLocator,
 };
 use serde::{Deserialize, Serialize};
 
@@ -107,7 +107,8 @@ pub fn format(style: &Style, works: &[Work], citations: &[Citation]) -> Result<F
         let (mut names, mut order) = (alike::Names::new(), Vec::new());
         if let Some(a) = &style.around.alike {
             let mut seen = HashSet::new();
-            let keys: Vec<&str> = citations.iter().flat_map(|c| &c.items).map(|c| c.key.as_str()).filter(|k| seen.insert(*k)).collect();
+            let keys: Vec<&str> =
+                citations.iter().flat_map(|c| &c.items).map(|c| c.key.as_str()).filter(|k| seen.insert(*k)).collect();
             (names, order) = alike::names(a, &mut entries, &keys);
         }
         if style.around.initials {
@@ -149,7 +150,10 @@ pub fn format(style: &Style, works: &[Work], citations: &[Citation]) -> Result<F
 
 fn item<'a>(entries: &'a HashMap<&str, Item>, cited: &'a CitedWork) -> CitationItem<'a, Item> {
     let page = cited.page.as_deref().map(str::trim).filter(|p| !p.is_empty());
-    CitationItem::with_locator(&entries[cited.key.as_str()], page.map(|p| SpecificLocator(Locator::Page, LocatorPayload::Str(p))))
+    CitationItem::with_locator(
+        &entries[cited.key.as_str()],
+        page.map(|p| SpecificLocator(Locator::Page, LocatorPayload::Str(p))),
+    )
 }
 
 fn render(csl: &IndependentStyle, citations: Vec<Vec<CitationItem<Item>>>) -> Rendered {
@@ -221,10 +225,17 @@ fn text_of(runs: &[Run]) -> String {
 /// The runs as the reader sees them: neighbours of one formatting are one run, none is empty.
 fn joined(runs: Vec<Run>) -> Vec<Run> {
     let mut out: Vec<Run> = Vec::new();
-    let read = |r: Run| Run { text: r.text.chars().filter_map(|c| if c == '\t' { Some(c) } else { adjust::shown(c) }).collect(), ..r };
+    let read = |r: Run| Run {
+        text: r.text.chars().filter_map(|c| if c == '\t' { Some(c) } else { adjust::shown(c) }).collect(),
+        ..r
+    };
     for r in runs.into_iter().map(read).filter(|r| !r.text.is_empty()) {
         match out.last_mut() {
-            Some(last) if (Run { text: String::new(), ..last.clone() }) == (Run { text: String::new(), ..r.clone() }) => last.text.push_str(&r.text),
+            Some(last)
+                if (Run { text: String::new(), ..last.clone() }) == (Run { text: String::new(), ..r.clone() }) =>
+            {
+                last.text.push_str(&r.text)
+            }
             _ => out.push(r),
         }
     }

@@ -82,10 +82,9 @@ fn command(exe: &Path, args: impl IntoIterator<Item = OsString>) -> Command {
 /// Start Merlit again. Call it once the server has ended and the instance is dropped: the new
 /// process needs the port and the instance.
 pub fn start_again(exe: &Path) -> Result<(), String> {
-    command(exe, std::env::args_os().skip(1))
-        .spawn()
-        .map(drop)
-        .map_err(|e| format!("The library folder is set, but Merlit could not start again: {e}. Start it from its icon."))
+    command(exe, std::env::args_os().skip(1)).spawn().map(drop).map_err(|e| {
+        format!("The library folder is set, but Merlit could not start again: {e}. Start it from its icon.")
+    })
 }
 
 /// The folder window, over `window`, starting in `current`; it ends with [`Message::Chosen`], or
@@ -108,7 +107,13 @@ pub fn pick_folder(window: &Window, runtime: &tokio::runtime::Handle, proxy: &Ev
 
 /// The question of the subfolder `sub` of a folder that holds other files; it ends with
 /// [`Message::Chosen`] when the user accepts it, else with [`Message::Again`]`(true)`.
-pub fn offer_subfolder(window: &Window, runtime: &tokio::runtime::Handle, proxy: &EventLoopProxy<Message>, chosen: &Path, sub: PathBuf) {
+pub fn offer_subfolder(
+    window: &Window,
+    runtime: &tokio::runtime::Handle,
+    proxy: &EventLoopProxy<Message>,
+    chosen: &Path,
+    sub: PathBuf,
+) {
     use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
     let answer = AsyncMessageDialog::new()
         .set_parent(window)
@@ -119,14 +124,29 @@ pub fn offer_subfolder(window: &Window, runtime: &tokio::runtime::Handle, proxy:
         .show();
     let proxy = proxy.clone();
     runtime.spawn(async move {
-        let _ = proxy.send_event(if answer.await == MessageDialogResult::Yes { Message::Chosen(sub, true) } else { Message::Again(true) });
+        let _ = proxy.send_event(if answer.await == MessageDialogResult::Yes {
+            Message::Chosen(sub, true)
+        } else {
+            Message::Again(true)
+        });
     });
 }
 
 /// Tell `text`; it ends with [`Message::Again`]`(again)`: true, the folder window comes back.
-pub fn tell(window: &Window, runtime: &tokio::runtime::Handle, proxy: &EventLoopProxy<Message>, text: &str, again: bool) {
+pub fn tell(
+    window: &Window,
+    runtime: &tokio::runtime::Handle,
+    proxy: &EventLoopProxy<Message>,
+    text: &str,
+    again: bool,
+) {
     use rfd::{AsyncMessageDialog, MessageLevel};
-    let shown = AsyncMessageDialog::new().set_parent(window).set_title("Merlit").set_level(MessageLevel::Error).set_description(text).show();
+    let shown = AsyncMessageDialog::new()
+        .set_parent(window)
+        .set_title("Merlit")
+        .set_level(MessageLevel::Error)
+        .set_description(text)
+        .show();
     let proxy = proxy.clone();
     runtime.spawn(async move {
         shown.await;
@@ -168,7 +188,18 @@ mod tests {
     #[test]
     fn the_new_process_is_this_executable_with_the_arguments_of_this_one() {
         let exe = Path::new("C:\\Merlit\\merlit.exe");
-        let args = ["app", "--port", "9001", "--launcher", "my-runner x", "--ingest-launcher", "ingest-it", "--generator", "gen"].map(OsString::from);
+        let args = [
+            "app",
+            "--port",
+            "9001",
+            "--launcher",
+            "my-runner x",
+            "--ingest-launcher",
+            "ingest-it",
+            "--generator",
+            "gen",
+        ]
+        .map(OsString::from);
         let new = command(exe, args.iter().cloned().chain(["--open=paper:2020_Doe".into()]));
         assert_eq!(new.get_program(), exe.as_os_str());
         assert_eq!(new.get_args().map(OsStr::to_os_string).collect::<Vec<_>>(), args);

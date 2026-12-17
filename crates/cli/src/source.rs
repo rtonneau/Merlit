@@ -74,4 +74,3 @@ impl FileSource for DiskSource<'_> {
         self.path(path).is_dir()
     }
 }
-

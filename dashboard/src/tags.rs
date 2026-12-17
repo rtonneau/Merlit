@@ -113,7 +113,9 @@ fn check_description(desc: &str) -> Result<(), TagError> {
 /// is not kebab-case or a description that is not a string is an error (a write would drop or
 /// rewrite what it cannot read). A missing file is an empty list.
 fn load_strict(root: &Path) -> Result<Vec<(String, String)>, TagError> {
-    let bad = |why: String| TagError::Invalid(format!("{FILE} is not valid ({why}); fix it by hand first, nothing was written"));
+    let bad = |why: String| {
+        TagError::Invalid(format!("{FILE} is not valid ({why}); fix it by hand first, nothing was written"))
+    };
     let text = match fs::read(root.join(FILE)) {
         Ok(b) => String::from_utf8(b).map_err(|_| bad("not UTF-8".into()))?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
@@ -280,12 +282,7 @@ pub fn preview_remove(root: &Path, live: bool, name: &str) -> Result<Planned, Ta
 }
 
 /// What `update` writes.
-fn plan_update(
-    root: &Path,
-    name: &str,
-    requested: Option<&str>,
-    description: Option<&str>,
-) -> Result<Plan, TagError> {
+fn plan_update(root: &Path, name: &str, requested: Option<&str>, description: Option<&str>) -> Result<Plan, TagError> {
     let mut tags = load_strict(root)?;
     let at = tags.iter().position(|(n, _)| n == name).ok_or(TagError::NotFound)?;
     if let Some(d) = description {

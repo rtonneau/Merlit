@@ -33,10 +33,12 @@ fn append(file: &Path, line: &str) {
 /// The routes of the check, behind the guard as all others.
 pub fn routes<S: Clone + Send + Sync + 'static>(dir: PathBuf, address: &Address) -> Result<Router<S>, String> {
     let file = dir.join("manifest.xml");
-    std::fs::write(&file, manifest::text(address).replace(manifest::ID, ID)).map_err(|e| format!("{}: {e}", file.display()))?;
+    std::fs::write(&file, manifest::text(address).replace(manifest::ID, ID))
+        .map_err(|e| format!("{}: {e}", file.display()))?;
     let page = || async {
         let page = merlit_dashboard::web_file(word::PAGE).ok_or(StatusCode::NOT_FOUND)?;
-        let page = axum::body::to_bytes(page.into_body(), usize::MAX).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let page =
+            axum::body::to_bytes(page.into_body(), usize::MAX).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         let steps = "<script type=\"module\" src=\"/api/check/steps.js\"></script></body>";
         Ok::<_, StatusCode>(Html(String::from_utf8_lossy(&page).replace("</body>", steps)))
     };
@@ -62,8 +64,19 @@ pub fn logged(router: Router, dir: &Path) -> Router {
         let file = file.clone();
         async move {
             let asked = {
-                let header = |name: &str| request.headers().get(name).map_or("-".into(), |v| String::from_utf8_lossy(v.as_bytes()).into_owned());
-                format!("{} {} site={} origin={}", request.method(), request.uri(), header("sec-fetch-site"), header("origin"))
+                let header = |name: &str| {
+                    request
+                        .headers()
+                        .get(name)
+                        .map_or("-".into(), |v| String::from_utf8_lossy(v.as_bytes()).into_owned())
+                };
+                format!(
+                    "{} {} site={} origin={}",
+                    request.method(),
+                    request.uri(),
+                    header("sec-fetch-site"),
+                    header("origin")
+                )
             };
             let answer = next.run(request).await;
             append(&file, &format!("{} {asked}", answer.status().as_u16()));

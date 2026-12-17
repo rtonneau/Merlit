@@ -104,7 +104,11 @@ pub struct Canned {
 }
 
 pub fn canned(status: u16, headers: &[(&str, &str)], body: &str) -> Canned {
-    Canned { status, headers: headers.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), body: body.to_string() }
+    Canned {
+        status,
+        headers: headers.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+        body: body.to_string(),
+    }
 }
 
 /// What the mock server received: the request line and the headers (names lower-cased).
@@ -153,7 +157,11 @@ pub fn serve(answers: Vec<Canned>) -> Server {
             for (k, v) in &answer.headers {
                 text.push_str(&format!("{k}: {v}\r\n"));
             }
-            text.push_str(&format!("Content-Length: {}\r\nConnection: close\r\n\r\n{}", answer.body.len(), answer.body));
+            text.push_str(&format!(
+                "Content-Length: {}\r\nConnection: close\r\n\r\n{}",
+                answer.body.len(),
+                answer.body
+            ));
             out.write_all(text.as_bytes()).unwrap();
             out.flush().unwrap();
         }

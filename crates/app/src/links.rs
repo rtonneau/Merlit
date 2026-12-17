@@ -34,7 +34,11 @@ pub enum Decision {
 
 /// A navigation of the window itself (a link, a redirect).
 pub fn navigation(url: &str, own: &str) -> Decision {
-    if stays_in_window(url, own) { Decision::Stay } else { Decision::Browser }
+    if stays_in_window(url, own) {
+        Decision::Stay
+    } else {
+        Decision::Browser
+    }
 }
 
 /// A request for a new window (`target="_blank"`, `window.open`): the App window shows one

@@ -54,8 +54,14 @@ fn set_status_changes_only_the_status_line() {
     assert_eq!(set_status_text(&text, "running").unwrap(), text.replacen("status: queued", "status: running", 1));
     // tasks.py's own reading: CRLF kept but on the status line, the first `status:` line of the block only
     // (values printed by tasks.py's own `set_status` regexes)
-    assert_eq!(set_status_text("---\r\nstatus: a\r\nx: 1\r\n---\r\nstatus: b\r\n", "done").unwrap(), "---\r\nstatus: done\nx: 1\r\n---\r\nstatus: b\r\n");
-    assert_eq!(set_status_text("---\r\nx: 1\r\nstatus: a\r\n---\r\n", "done").unwrap(), "---\r\nx: 1\r\nstatus: done\r\n---\r\n");
+    assert_eq!(
+        set_status_text("---\r\nstatus: a\r\nx: 1\r\n---\r\nstatus: b\r\n", "done").unwrap(),
+        "---\r\nstatus: done\nx: 1\r\n---\r\nstatus: b\r\n"
+    );
+    assert_eq!(
+        set_status_text("---\r\nx: 1\r\nstatus: a\r\n---\r\n", "done").unwrap(),
+        "---\r\nx: 1\r\nstatus: done\r\n---\r\n"
+    );
     assert_eq!(set_status_text("---\npaper: P\n---\nstatus: x\n", "done"), Err("no status field"));
     assert_eq!(set_status_text("status: x\n", "done"), Err("no frontmatter"));
     assert_eq!(set_status_text("---\nstatus: x\n", "done"), Err("no frontmatter"));
@@ -71,12 +77,20 @@ fn agent_command_scopes_tools_and_web() {
     assert_eq!(arg(&cmd, "--permission-mode"), "dontAsk");
     assert_eq!(arg(&cmd, "--tools"), "Read,Glob,Grep,Edit,Write,Bash"); // no web tool: no web key
     let rules = allowed_rules(&cmd);
-    assert!(rules.contains(&"Edit(notes/*.md)".into()) && rules.contains(&format!("Edit(papers/{PAPER}/card.md)")) && rules.contains(&"Edit(issues/*.md)".into()));
+    assert!(
+        rules.contains(&"Edit(notes/*.md)".into())
+            && rules.contains(&format!("Edit(papers/{PAPER}/card.md)"))
+            && rules.contains(&"Edit(issues/*.md)".into())
+    );
     assert!(!rules.iter().any(|r| r.starts_with("Write("))); // claude ignores Write(path) rules; Edit covers writes
     assert!(!rules.iter().any(|r| r.starts_with("WebFetch")));
     assert!(cmd.iter().all(|c| !c.contains('\n') && !c.contains('"')));
     // the fixture's example_task.md lists web: [doi.org]
-    let web = Task::parse("example_task", &std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixture/tasks/example_task.md")).unwrap());
+    let web = Task::parse(
+        "example_task",
+        &std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixture/tasks/example_task.md"))
+            .unwrap(),
+    );
     let cmd = agent_command(&web, "claude", DEFAULT_BUDGET, "2000-01-01");
     assert!(arg(&cmd, "--tools").ends_with(",WebFetch"));
     assert!(allowed_rules(&cmd).contains(&"WebFetch(domain:doi.org)".into()));
@@ -123,7 +137,13 @@ fn bash_rules_exclude_dangerous_scripts() {
 #[test]
 fn bash_rules_include_the_checks_and_ocr_only_for_ocr_tasks() {
     let task = queued(0);
-    for command in ["merlit check", &format!("merlit check --paper {PAPER}"), "merlit build index", "merlit build bib", "merlit page Chappuis_2024 3 --png"] {
+    for command in [
+        "merlit check",
+        &format!("merlit check --paper {PAPER}"),
+        "merlit build index",
+        "merlit build bib",
+        "merlit page Chappuis_2024 3 --png",
+    ] {
         assert!(matches(command, &bash_patterns(&task)), "{command}");
     }
     let ocr = queued(9);
@@ -132,7 +152,8 @@ fn bash_rules_include_the_checks_and_ocr_only_for_ocr_tasks() {
 }
 
 fn with_web(web: &str) -> Task {
-    let text = task_text(0, "queued", "Write a note.", "exit 0").replace("ocr_pages: 0\n", &format!("ocr_pages: 0\nweb: [{web}]\n"));
+    let text = task_text(0, "queued", "Write a note.", "exit 0")
+        .replace("ocr_pages: 0\n", &format!("ocr_pages: 0\nweb: [{web}]\n"));
     Task::parse("a", &text)
 }
 
@@ -143,8 +164,14 @@ fn a_crossref_web_entry_grants_the_shared_client_not_webfetch() {
     let cmd = agent_command(&task, "claude", DEFAULT_BUDGET, "2000-01-01");
     let rules = allowed_rules(&cmd);
     assert!(CROSSREF_RULES.iter().all(|r| rules.contains(&r.to_string())));
-    assert_eq!(CROSSREF_RULES, ["Bash(merlit crossref work *)", "Bash(merlit crossref search *)", "Bash(merlit crossref bibtex *)"]);
-    assert!(rules.contains(&"WebFetch(domain:doi.org)".into()) && !rules.contains(&"WebFetch(domain:api.crossref.org)".into()));
+    assert_eq!(
+        CROSSREF_RULES,
+        ["Bash(merlit crossref work *)", "Bash(merlit crossref search *)", "Bash(merlit crossref bibtex *)"]
+    );
+    assert!(
+        rules.contains(&"WebFetch(domain:doi.org)".into())
+            && !rules.contains(&"WebFetch(domain:api.crossref.org)".into())
+    );
     assert!(arg(&cmd, "--tools").ends_with(",WebFetch"));
     assert!(arg(&cmd, "--append-system-prompt").contains("merlit crossref work *"));
     assert!(matches("merlit crossref search \"Some title, with a comma\"", &bash_patterns(&task)));
@@ -212,7 +239,10 @@ fn check_paper_done_accepts_only_plain_folder_names() {
     for bad in ["Smith & Jones 2020", "x&echo hi", "a;b", "a b", "a|b", "$(x)", "a\"b", ""] {
         assert!(check_paper_done(bad).is_err(), "{bad}");
     }
-    assert_eq!(check_paper_done("a b").unwrap_err(), "the folder name 'a b' is not plain (only letters, digits, `_`, `.`, `-`)");
+    assert_eq!(
+        check_paper_done("a b").unwrap_err(),
+        "the folder name 'a b' is not plain (only letters, digits, `_`, `.`, `-`)"
+    );
     assert_eq!(check_paper_done(PAPER).unwrap(), format!("merlit check --paper {PAPER}"));
 }
 
@@ -226,7 +256,10 @@ fn list_items_keep_inner_quotes() {
 #[test]
 fn short_hashes_and_names_are_tasks_pys() {
     // values printed by tools/base/tasks.py before its removal
-    assert_eq!(short_hash(&["2026-03-01_a_b.md"]), crate::issues::issue_task_name("2026-03-01_a_b")[crate::issues::issue_task_name("2026-03-01_a_b").len() - 6..]);
+    assert_eq!(
+        short_hash(&["2026-03-01_a_b.md"]),
+        crate::issues::issue_task_name("2026-03-01_a_b")[crate::issues::issue_task_name("2026-03-01_a_b").len() - 6..]
+    );
     assert_eq!(short_hash(&["a", "b"]), &sha1_hex(b"a\0b")[..6]);
     assert_eq!(ingest_paper("Some Paper, 2024"), "Some_Paper_2024");
     assert_eq!(ingest_paper("  ,  "), "new_paper");
@@ -246,15 +279,39 @@ fn plan_skips_invalid_files_and_what_passes_the_cap() {
     // a task whose Change set waits is skipped without spending its pages: the next one still fits
     let p = plan(&[q(true, 5, Some("2026-03-01")), q(true, 6, None), q(false, 0, Some("2026-03-01"))], 8);
     assert_eq!(p, [Some(Skip::Pending { batch: "2026-03-01".into() }), None, Some(Skip::Invalid)]);
-    assert_eq!(p[0].as_ref().unwrap().note(), "skipped: its Change set of batch 2026-03-01 waits to be accepted or rejected");
+    assert_eq!(
+        p[0].as_ref().unwrap().note(),
+        "skipped: its Change set of batch 2026-03-01 waits to be accepted or rejected"
+    );
 }
 
 #[test]
 fn report_and_progress_lines() {
     let rows = [
-        Row { name: "a".into(), paper: "P".into(), status: "done".into(), ocr_pages: 0, files: Some(3), note: String::new() },
-        Row { name: "b".into(), paper: "P".into(), status: "queued".into(), ocr_pages: 4, files: None, note: "x | y\nz".into() },
-        Row { name: "c".into(), paper: "P".into(), status: "failed".into(), ocr_pages: 0, files: Some(1), note: "agent exited 1".into() },
+        Row {
+            name: "a".into(),
+            paper: "P".into(),
+            status: "done".into(),
+            ocr_pages: 0,
+            files: Some(3),
+            note: String::new(),
+        },
+        Row {
+            name: "b".into(),
+            paper: "P".into(),
+            status: "queued".into(),
+            ocr_pages: 4,
+            files: None,
+            note: "x | y\nz".into(),
+        },
+        Row {
+            name: "c".into(),
+            paper: "P".into(),
+            status: "failed".into(),
+            ocr_pages: 0,
+            files: Some(1),
+            note: "agent exited 1".into(),
+        },
     ];
     assert_eq!(
         report_text("2026-03-04", 3, 0, &rows),
@@ -271,7 +328,10 @@ fn report_and_progress_lines() {
 
 #[test]
 fn decisions_and_rulings() {
-    assert_eq!(ruling("x\n- Rename: 2099_New.paper \ny").unwrap(), ("rename".to_string(), "2099_New.paper".to_string()));
+    assert_eq!(
+        ruling("x\n- Rename: 2099_New.paper \ny").unwrap(),
+        ("rename".to_string(), "2099_New.paper".to_string())
+    );
     assert_eq!(ruling("move: pfas"), None);
     assert_eq!(decision_text("# T\n\n## Decision\n\nDo it.\n"), Some("Do it.".into()));
     assert_eq!(decision_text("# T\n```\n## Decision\n```\n"), None);
@@ -281,7 +341,10 @@ fn decisions_and_rulings() {
 #[test]
 fn task_file_text_refuses_what_the_reader_would_misread() {
     let text = task_file_text("P", &["a".into()], &["exit 0".into()], 3, "  Body.  \n", &["doi.org".into()]).unwrap();
-    assert_eq!(text, "---\nstatus: queued\npaper: P\nallowed: [a]\ndone: [exit 0]\nocr_pages: 3\nweb: [doi.org]\n---\nBody.\n");
+    assert_eq!(
+        text,
+        "---\nstatus: queued\npaper: P\nallowed: [a]\ndone: [exit 0]\nocr_pages: 3\nweb: [doi.org]\n---\nBody.\n"
+    );
     assert_eq!(task_file_text("P#x", &[], &[], 0, "b", &[]).unwrap_err(), "not a plain frontmatter value: 'P#x'");
     assert!(task_file_text("P", &["a,b".into()], &[], 0, "b", &[]).is_err());
 }
@@ -368,14 +431,20 @@ fn a_task_whose_status_cannot_be_set_is_invalid() {
     let rest = "paper: P\nallowed: [a]\ndone: [b]\nocr_pages: 0\n";
     let good = format!("---\nstatus: queued\n{rest}---\nbody\n");
     assert_eq!(task_errors("t.md", &good), Vec::<String>::new());
-    assert_eq!(status_rewrite_error(&format!("---\r\nstatus: queued\r\n{}---\r\nbody\r\n", rest.replace('\n', "\r\n"))), None);
+    assert_eq!(
+        status_rewrite_error(&format!("---\r\nstatus: queued\r\n{}---\r\nbody\r\n", rest.replace('\n', "\r\n"))),
+        None
+    );
     let lone_cr = good.replace('\n', "\r");
     assert!(crate::check::task_text_errors("t.md", &universal_newlines(&lone_cr)).is_empty());
     assert_eq!(
         task_errors("t.md", &lone_cr),
         ["t.md: the launcher cannot rewrite its status line (no frontmatter at LF or CRLF line ends)"]
     );
-    for twice in [format!("---\nstatus: done\nstatus: queued\n{rest}---\nbody\n"), format!("---\nstatus: queued\n{rest}status: queued\n---\nbody\n")] {
+    for twice in [
+        format!("---\nstatus: done\nstatus: queued\n{rest}---\nbody\n"),
+        format!("---\nstatus: queued\n{rest}status: queued\n---\nbody\n"),
+    ] {
         assert_eq!(Task::parse("t", &twice).status(), "queued");
         assert!(crate::check::task_text_errors("t.md", &twice).is_empty(), "{twice:?}");
         assert_eq!(
@@ -413,7 +482,9 @@ const AGENT_COMMANDS: &str = include_str!("agent_commands.json");
 fn agent_commands_are_tasks_pys() {
     let rows: Vec<serde_json::Value> = serde_json::from_str(AGENT_COMMANDS).unwrap();
     assert!(rows.len() >= 15);
-    let strings = |v: &serde_json::Value| -> Vec<String> { v.as_array().unwrap().iter().map(|s| s.as_str().unwrap().to_string()).collect() };
+    let strings = |v: &serde_json::Value| -> Vec<String> {
+        v.as_array().unwrap().iter().map(|s| s.as_str().unwrap().to_string()).collect()
+    };
     for row in &rows {
         let task = Task::parse(row["name"].as_str().unwrap(), row["text"].as_str().unwrap());
         assert_eq!(allowed_tools(&task), strings(&row["allowed"]), "{}", task.name);

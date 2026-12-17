@@ -20,7 +20,9 @@ pub const RE_WORD: &str = r"[\p{L}\p{N}_]";
 /// A character of Python's regex `\w` ([`RE_WORD`]).
 pub fn is_word(c: char) -> bool {
     static WORD: OnceLock<Regex> = OnceLock::new();
-    c == '_' || c.is_ascii_alphanumeric() || WORD.get_or_init(|| Regex::new(r"^[\p{L}\p{N}]$").expect("word class")).is_match(c.encode_utf8(&mut [0; 4]))
+    c == '_'
+        || c.is_ascii_alphanumeric()
+        || WORD.get_or_init(|| Regex::new(r"^[\p{L}\p{N}]$").expect("word class")).is_match(c.encode_utf8(&mut [0; 4]))
 }
 
 /// A Python regex written with `\s` and `\w` (outside character classes) as a Rust regex with the
@@ -102,7 +104,10 @@ pub fn splitlines(s: &str) -> Vec<&str> {
     let mut start = 0;
     let mut chars = s.char_indices().peekable();
     while let Some((i, c)) = chars.next() {
-        if matches!(c, '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{1c}' | '\u{1d}' | '\u{1e}' | '\u{85}' | '\u{2028}' | '\u{2029}') {
+        if matches!(
+            c,
+            '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{1c}' | '\u{1d}' | '\u{1e}' | '\u{85}' | '\u{2028}' | '\u{2029}'
+        ) {
             out.push(&s[start..i]);
             start = i + c.len_utf8();
             if c == '\r' {

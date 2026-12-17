@@ -85,7 +85,9 @@ impl Transport for Https {
     fn get(&self, request: &Request, timeout: Duration) -> Result<Response, String> {
         let client = self
             .client
-            .get_or_init(|| reqwest::blocking::Client::builder().redirect(same_host_redirects()).build().map_err(describe))
+            .get_or_init(|| {
+                reqwest::blocking::Client::builder().redirect(same_host_redirects()).build().map_err(describe)
+            })
             .as_ref()
             .map_err(Clone::clone)?;
         let mut builder = client.get(&request.url).timeout(timeout);

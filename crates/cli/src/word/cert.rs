@@ -1,7 +1,10 @@
 //! The certificate of the Word service: made on this machine, for `localhost` only, unable to sign others.
 
 use chrono::{DateTime, Datelike, Duration, Utc};
-use rcgen::{CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa, KeyPair, KeyUsagePurpose, PublicKeyData};
+use rcgen::{
+    CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa, KeyPair, KeyUsagePurpose,
+    PublicKeyData,
+};
 use x509_parser::prelude::{FromDer, X509Certificate};
 
 /// How long a new certificate is valid.

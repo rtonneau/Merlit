@@ -48,7 +48,10 @@ fn run_inner(check_only: bool, out: &mut dyn Write) -> Result<(), String> {
     if check_only {
         let needed = updater.is_update_needed_sync().map_err(describe)?;
         let msg = if needed {
-            format!("A newer merlit is available (this is {}). Run `merlit self-update` to install it.", env!("CARGO_PKG_VERSION"))
+            format!(
+                "A newer merlit is available (this is {}). Run `merlit self-update` to install it.",
+                env!("CARGO_PKG_VERSION")
+            )
         } else {
             format!("merlit {} is the newest release.", env!("CARGO_PKG_VERSION"))
         };
@@ -66,7 +69,11 @@ fn run_inner(check_only: bool, out: &mut dyn Write) -> Result<(), String> {
         false => None,
     };
     match done {
-        Some(done) => writeln!(out, "Updated merlit to {}. Run `merlit data update` to refresh the Data root templates.", done.new_version),
+        Some(done) => writeln!(
+            out,
+            "Updated merlit to {}. Run `merlit data update` to refresh the Data root templates.",
+            done.new_version
+        ),
         None => writeln!(out, "merlit {} is the newest release.", env!("CARGO_PKG_VERSION")),
     }
     .map_err(|e| e.to_string())

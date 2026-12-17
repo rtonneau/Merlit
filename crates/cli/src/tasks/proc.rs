@@ -72,7 +72,8 @@ fn batch_env(cmd: &mut Command, exe: &Path, staging: &Path, source: &Path) {
     cmd.env("MERLIT_BIN", &exe);
     if let Some(dir) = exe.parent() {
         let path = std::env::var_os("PATH").unwrap_or_default();
-        let joined = std::env::join_paths(std::iter::once(dir.to_path_buf()).chain(std::env::split_paths(&path))).unwrap_or(path);
+        let joined = std::env::join_paths(std::iter::once(dir.to_path_buf()).chain(std::env::split_paths(&path)))
+            .unwrap_or(path);
         cmd.env("PATH", joined);
     }
 }
@@ -167,7 +168,15 @@ fn tail(text: &str, n: usize) -> String {
 /// process tree is killed when `timeout` seconds pass (exit 124) and on Ctrl-C (then
 /// [`Fault::Interrupted`]). A missing claude (127) or a start failure (126) is returned as an exit
 /// code, not raised.
-pub fn run_agent(command: &[String], body: &str, cwd: &Path, source: &Path, timeout: u64, log: &Path, exe: &Path) -> Result<(i32, String), Fault> {
+pub fn run_agent(
+    command: &[String],
+    body: &str,
+    cwd: &Path,
+    source: &Path,
+    timeout: u64,
+    log: &Path,
+    exe: &Path,
+) -> Result<(i32, String), Fault> {
     let Some(claude) = which(&command[0]) else {
         return Ok((127, "claude CLI not found on PATH".into()));
     };

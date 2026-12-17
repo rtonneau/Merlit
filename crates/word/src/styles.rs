@@ -19,11 +19,16 @@ const NAME_MAX: usize = 100;
 fn file_name(given: &str) -> String {
     let last = given.rsplit(['/', '\\']).next().unwrap_or_default().trim();
     let stem = if last.to_ascii_lowercase().ends_with(".csl") { &last[..last.len() - 4] } else { last };
-    let safe: String = stem.chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '-' }).take(NAME_MAX).collect();
+    let safe: String = stem
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '-' })
+        .take(NAME_MAX)
+        .collect();
     let safe = safe.trim_matches(['.', '-']);
     // names that Windows keeps for devices, whatever follows the first point
     let device = safe.split('.').next().unwrap_or_default().to_ascii_lowercase();
-    let reserved = ["con", "prn", "aux", "nul"].contains(&device.as_str()) || device.len() == 4 && (device.starts_with("com") || device.starts_with("lpt"));
+    let reserved = ["con", "prn", "aux", "nul"].contains(&device.as_str())
+        || device.len() == 4 && (device.starts_with("com") || device.starts_with("lpt"));
     match safe {
         "" => "style.csl".into(),
         _ if reserved => format!("style-{safe}.csl"),
@@ -37,7 +42,8 @@ pub fn add(root: &Path, given: &str, bytes: &[u8]) -> Result<StyleInfo, Refusal>
     // one at a time, from the look at the folder to the file in its place
     static ADDING: Mutex<()> = Mutex::new(());
     let file = file_name(given);
-    let style = Style::parse(&file, bytes).map_err(|why| Refusal::new(StatusCode::UNPROCESSABLE_ENTITY, format!("{file} cannot be used: {why}")))?;
+    let style = Style::parse(&file, bytes)
+        .map_err(|why| Refusal::new(StatusCode::UNPROCESSABLE_ENTITY, format!("{file} cannot be used: {why}")))?;
     let _one = ADDING.lock().unwrap_or_else(|e| e.into_inner());
     let dir = root.join(DIR);
     let failed = |e: io::Error| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, format!("{file} was not saved: {e}"));
@@ -50,7 +56,10 @@ pub fn add(root: &Path, given: &str, bytes: &[u8]) -> Result<StyleInfo, Refusal>
             if fs::read(there.path()).is_ok_and(|b| b == bytes) {
                 return Ok(StyleInfo { id: name, ..style.info });
             }
-            return Err(Refusal::new(StatusCode::CONFLICT, format!("the library has another style in {DIR}/{name}. Give your file another name and add it again")));
+            return Err(Refusal::new(
+                StatusCode::CONFLICT,
+                format!("the library has another style in {DIR}/{name}. Give your file another name and add it again"),
+            ));
         }
     }
     let tmp = dir.join(format!(".{file}.tmp"));
@@ -96,7 +105,11 @@ pub mod tests {
         fs::create_dir_all(&root).unwrap();
         for bad in ["<html/>", "", "<style"] {
             let no = add(&root, "bad.csl", bad.as_bytes()).unwrap_err();
-            assert!(no.status == StatusCode::UNPROCESSABLE_ENTITY && no.why.starts_with("bad.csl cannot be used: "), "{}", no.why);
+            assert!(
+                no.status == StatusCode::UNPROCESSABLE_ENTITY && no.why.starts_with("bad.csl cannot be used: "),
+                "{}",
+                no.why
+            );
         }
         assert!(!root.join(DIR).exists(), "nothing stored");
         let info = add(&root, "..\\mine.csl", PLAIN.as_bytes()).unwrap();

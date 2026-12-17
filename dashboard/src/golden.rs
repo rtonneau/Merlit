@@ -186,10 +186,7 @@ pub(crate) fn corpus() -> PathBuf {
 }
 
 async fn respond(root: &Path, uri: &str) -> Value {
-    let res = app_with(root.to_path_buf())
-        .oneshot(Request::get(uri).body(Body::empty()).unwrap())
-        .await
-        .unwrap();
+    let res = app_with(root.to_path_buf()).oneshot(Request::get(uri).body(Body::empty()).unwrap()).await.unwrap();
     let status = res.status().as_u16();
     let bytes = res.into_body().collect().await.unwrap().to_bytes();
     let body: Value = serde_json::from_slice(&bytes).unwrap_or_else(|e| panic!("{uri}: not JSON: {e}"));

@@ -250,7 +250,10 @@ fn every_command_the_templates_name_exists() {
                 let known = subcommands(&sb, &[first]);
                 // a command with no subcommands takes the word as an argument
                 for name in second.as_str().split('|').filter(|_| !known.is_empty()) {
-                    assert!(known.iter().any(|k| k == name), "{rel}: `merlit {first} {name}` is not a command ({line})");
+                    assert!(
+                        known.iter().any(|k| k == name),
+                        "{rel}: `merlit {first} {name}` is not a command ({line})"
+                    );
                     seen += 1;
                 }
             }
@@ -271,7 +274,17 @@ fn a_paper_converted_in_a_fresh_data_root_passes_the_check() {
     let saved = repo().join("tests/fixture/papers").join(PAPER).join("assets/ocr.json");
     let pdf = root.join("papers").join(format!("{NEW}.pdf"));
     let root_arg = root.to_str().unwrap();
-    let ocr = sb.run(&["--data", root_arg, "ocr", pdf.to_str().unwrap(), "--from-json", saved.to_str().unwrap(), "--no-rename", "--no-resolve", "--no-color"]);
+    let ocr = sb.run(&[
+        "--data",
+        root_arg,
+        "ocr",
+        pdf.to_str().unwrap(),
+        "--from-json",
+        saved.to_str().unwrap(),
+        "--no-rename",
+        "--no-resolve",
+        "--no-color",
+    ]);
     ok(&ocr);
     let folder = root.join("papers").join(NEW);
     assert!(folder.join(format!("{NEW}.lite.md")).is_file() && folder.join("assets/ocr.json").is_file());

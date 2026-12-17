@@ -47,7 +47,10 @@ pub fn test_launch_log() -> std::path::PathBuf {
 #[cfg(test)]
 fn test_launch(exe: &Path, args: &[&std::ffi::OsStr]) -> std::io::Result<()> {
     use std::io::Write;
-    let line: Vec<String> = std::iter::once(exe.as_os_str()).chain(args.iter().copied()).map(|a| a.to_string_lossy().into_owned()).collect();
+    let line: Vec<String> = std::iter::once(exe.as_os_str())
+        .chain(args.iter().copied())
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
     writeln!(std::fs::OpenOptions::new().create(true).append(true).open(test_launch_log())?, "{}", line.join("\t"))
 }
 
@@ -77,7 +80,8 @@ pub fn view(list: Option<&FigureList>, ready: &BTreeSet<String>) -> FiguresView 
         .figures
         .iter()
         .map(|f| {
-            let panels: Vec<Option<&String>> = if f.panels.is_empty() { vec![None] } else { f.panels.iter().map(Some).collect() };
+            let panels: Vec<Option<&String>> =
+                if f.panels.is_empty() { vec![None] } else { f.panels.iter().map(Some).collect() };
             let parts = panels
                 .into_iter()
                 .map(|panel| {
@@ -103,7 +107,15 @@ pub fn view(list: Option<&FigureList>, ready: &BTreeSet<String>) -> FiguresView 
                     }
                 })
                 .collect();
-            FigureView { id: f.id.clone(), hint: f.hint.clone(), kind: f.kind.clone(), name: f.name.clone(), page: f.page, parts, source: f.source.clone() }
+            FigureView {
+                id: f.id.clone(),
+                hint: f.hint.clone(),
+                kind: f.kind.clone(),
+                name: f.name.clone(),
+                page: f.page,
+                parts,
+                source: f.source.clone(),
+            }
         })
         .collect();
     FiguresView { figures, screened: list.screened.clone() }
@@ -135,7 +147,8 @@ pub async fn list(State(st): State<AppState>, UrlPath(folder): UrlPath<String>) 
         return r;
     }
     let root = st.root.clone();
-    let read = move || cli::read_list(&root, &folder).map(|list| view(list.as_ref(), &cli::ready_slugs(&root, &folder)));
+    let read =
+        move || cli::read_list(&root, &folder).map(|list| view(list.as_ref(), &cli::ready_slugs(&root, &folder)));
     match tokio::task::spawn_blocking(read).await {
         Ok(Ok(v)) => dto::sorted(&v).into_response(),
         Ok(Err(e)) => refused(e),
@@ -149,7 +162,8 @@ pub async fn digitised(State(st): State<AppState>, UrlPath((folder, file)): UrlP
         return error(StatusCode::NOT_FOUND, "no such file");
     };
     match tokio::fs::read(&path).await {
-        Ok(data) => ([(header::CONTENT_TYPE, mime_guess::from_path(&path).first_or_octet_stream().to_string())], data).into_response(),
+        Ok(data) => ([(header::CONTENT_TYPE, mime_guess::from_path(&path).first_or_octet_stream().to_string())], data)
+            .into_response(),
         Err(e) => error(StatusCode::NOT_FOUND, format!("cannot read the file: {e}")),
     }
 }
@@ -162,7 +176,11 @@ pub struct OpenBody {
 }
 
 /// `POST /api/papers/<folder>/figures/open`: prepare the Working project and start digiplot on it.
-pub async fn open(State(st): State<AppState>, UrlPath(folder): UrlPath<String>, body: Option<Json<OpenBody>>) -> Response {
+pub async fn open(
+    State(st): State<AppState>,
+    UrlPath(folder): UrlPath<String>,
+    body: Option<Json<OpenBody>>,
+) -> Response {
     if let Err(r) = paper(&st, &folder) {
         return r;
     }
@@ -188,12 +206,23 @@ pub struct FigureBody {
 
 /// `POST /api/papers/<folder>/figures/import`: the Working project's Figure becomes the paper's
 /// Digitisation (method manual, by the user); a guarded re-import is refused with its reasons.
-pub async fn import(State(st): State<AppState>, UrlPath(folder): UrlPath<String>, Json(b): Json<FigureBody>) -> Response {
+pub async fn import(
+    State(st): State<AppState>,
+    UrlPath(folder): UrlPath<String>,
+    Json(b): Json<FigureBody>,
+) -> Response {
     if let Err(r) = paper(&st, &folder) {
         return r;
     }
     locked(st, move |st| {
-        let args = cli::ImportArgs { paper: folder, id: b.id, panel: b.panel, method: "manual".into(), by: Some("user".into()), ..Default::default() };
+        let args = cli::ImportArgs {
+            paper: folder,
+            id: b.id,
+            panel: b.panel,
+            method: "manual".into(),
+            by: Some("user".into()),
+            ..Default::default()
+        };
         match cli::import(&st.root, &args) {
             Ok(imported) => done(imported.report()),
             Err(e) => refused(e),
@@ -204,7 +233,11 @@ pub async fn import(State(st): State<AppState>, UrlPath(folder): UrlPath<String>
 
 /// `POST /api/papers/<folder>/figures/verify`: Mark verified. Only the user's click gets here (the
 /// agent gate closes the route).
-pub async fn verify(State(st): State<AppState>, UrlPath(folder): UrlPath<String>, Json(b): Json<FigureBody>) -> Response {
+pub async fn verify(
+    State(st): State<AppState>,
+    UrlPath(folder): UrlPath<String>,
+    Json(b): Json<FigureBody>,
+) -> Response {
     if let Err(r) = paper(&st, &folder) {
         return r;
     }
@@ -249,7 +282,8 @@ mod tests {
         let paper = root.join("papers").join(FOLDER);
         std::fs::write(paper.join("figures.yaml"), LIST).unwrap();
         for id in ["img-0.jpeg", "img-1.jpeg"] {
-            std::fs::write(paper.join("assets").join(id), hayro::vello_cpu::Pixmap::new(120, 80).into_png().unwrap()).unwrap();
+            std::fs::write(paper.join("assets").join(id), hayro::vello_cpu::Pixmap::new(120, 80).into_png().unwrap())
+                .unwrap();
         }
         cli::prepare(&root, KEY, &[]).unwrap();
         root
@@ -259,7 +293,9 @@ mod tests {
     fn digitise(root: &Path, slug: &str) {
         let (mut file, mut p) = ProjectFile::open(&cli::working_dir(root).join(format!("{FOLDER}.digiplot"))).unwrap();
         let f = p.figures.iter_mut().find(|f| f.slug == slug).unwrap();
-        for (slot, px, py, value) in [(X1, 10.0, 70.0, 0.0), (X2, 110.0, 70.0, 10.0), (Y1, 10.0, 70.0, 0.0), (Y2, 10.0, 10.0, 6.0)] {
+        for (slot, px, py, value) in
+            [(X1, 10.0, 70.0, 0.0), (X2, 110.0, 70.0, 10.0), (Y1, 10.0, 70.0, 0.0), (Y2, 10.0, 10.0, 6.0)]
+        {
             f.calibration.set_point(slot, CalibrationPoint { px, py, value }).unwrap();
         }
         f.metadata.x_condition = Some(XCondition::Dose);
@@ -302,10 +338,19 @@ mod tests {
         let mut list = merlit_core::figures::load(LIST, Some(KEY)).unwrap();
         let ready: BTreeSet<String> = ["img-0-b".to_string()].into();
         let v = view(Some(&list), &ready);
-        let states = |v: &FiguresView| v.figures.iter().flat_map(|f| f.parts.iter().map(|p| (p.panel.clone(), p.status, p.ready))).collect::<Vec<_>>();
+        let states = |v: &FiguresView| {
+            v.figures
+                .iter()
+                .flat_map(|f| f.parts.iter().map(|p| (p.panel.clone(), p.status, p.ready)))
+                .collect::<Vec<_>>()
+        };
         assert_eq!(
             states(&v),
-            [(Some("a".into()), FigureStatus::Tagged, false), (Some("b".into()), FigureStatus::Ready, true), (None, FigureStatus::Tagged, false)]
+            [
+                (Some("a".into()), FigureStatus::Tagged, false),
+                (Some("b".into()), FigureStatus::Ready, true),
+                (None, FigureStatus::Tagged, false)
+            ]
         );
         assert_eq!(v.screened.as_deref(), Some("2026-12-10"));
         // a stored block makes a part digitised, a verified one verified, ready or not
@@ -330,7 +375,10 @@ mod tests {
         let v = view(Some(&list), &ready);
         assert_eq!(states(&v)[0], (Some("a".into()), FigureStatus::Digitised, false));
         let shown = v.figures[0].parts[0].digitisation.as_ref().unwrap();
-        assert_eq!((shown.x.as_str(), shown.y.as_str(), shown.overlay.as_str()), ("dose (Gy)", "g", "fig-1-a.overlay.png"));
+        assert_eq!(
+            (shown.x.as_str(), shown.y.as_str(), shown.overlay.as_str()),
+            ("dose (Gy)", "g", "fig-1-a.overlay.png")
+        );
         list.figures[0].digitised[0].verified = Some("2026-12-12".into());
         assert_eq!(states(&view(Some(&list), &ready))[0].1, FigureStatus::Verified);
         // no list: nothing screened, nothing listed
@@ -347,12 +395,20 @@ mod tests {
         assert_eq!(st, StatusCode::OK, "{v}");
         assert_eq!(v["screened"], "2026-12-10");
         assert_eq!(v["figures"][0]["id"], "img-0.jpeg");
-        let parts: Vec<(Value, Value)> = v["figures"][0]["parts"].as_array().unwrap().iter().map(|p| (p["panel"].clone(), p["status"].clone())).collect();
+        let parts: Vec<(Value, Value)> = v["figures"][0]["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| (p["panel"].clone(), p["status"].clone()))
+            .collect();
         assert_eq!(parts, [(json!("a"), json!("tagged")), (json!("b"), json!("tagged"))]);
         // the Working project has a Calibration and points for panel a
         digitise(&root, "img-0-a");
         let (_, v) = json_of(&root, "GET", &url("figures"), None).await;
-        assert_eq!((&v["figures"][0]["parts"][0]["status"], &v["figures"][0]["parts"][0]["ready"]), (&json!("ready"), &json!(true)));
+        assert_eq!(
+            (&v["figures"][0]["parts"][0]["status"], &v["figures"][0]["parts"][0]["ready"]),
+            (&json!("ready"), &json!(true))
+        );
         assert_eq!(v["figures"][0]["parts"][1]["status"], "tagged");
         // no figures.yaml: not screened
         std::fs::remove_file(root.join("papers").join(FOLDER).join("figures.yaml")).unwrap();
@@ -397,7 +453,11 @@ mod tests {
         assert_eq!(st, StatusCode::OK);
         assert!(bytes.starts_with(b"\x89PNG"));
         for bad in ["card.md", "..%2fcard.md", "..", "nope.png"] {
-            assert_eq!(send(&root, "GET", &url(&format!("digitised/{bad}")), None).await.0, StatusCode::NOT_FOUND, "{bad}");
+            assert_eq!(
+                send(&root, "GET", &url(&format!("digitised/{bad}")), None).await.0,
+                StatusCode::NOT_FOUND,
+                "{bad}"
+            );
         }
 
         // Mark verified: the block and its three records, then the check agrees
@@ -425,15 +485,22 @@ mod tests {
         let root = repo("refuse");
         let before = texts(&root);
         // no Calibration yet
-        let (st, v) = json_of(&root, "POST", &url("figures/import"), Some(json!({ "id": "img-0.jpeg", "panel": "a" }))).await;
+        let (st, v) =
+            json_of(&root, "POST", &url("figures/import"), Some(json!({ "id": "img-0.jpeg", "panel": "a" }))).await;
         assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
         assert!(v["error"].as_str().unwrap().contains("has no Calibration"), "{v}");
         // a Figure with panels needs one
         let (st, v) = json_of(&root, "POST", &url("figures/import"), Some(json!({ "id": "img-0.jpeg" }))).await;
         assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
         assert!(v["error"].as_str().unwrap().contains("name one with --panel"), "{v}");
-        assert_eq!(send(&root, "POST", &url("figures/import"), Some(json!({}))).await.0, StatusCode::UNPROCESSABLE_ENTITY);
-        assert_eq!(send(&root, "POST", "/api/papers/nope/figures/import", Some(json!({ "id": "img-1" }))).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(
+            send(&root, "POST", &url("figures/import"), Some(json!({}))).await.0,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+        assert_eq!(
+            send(&root, "POST", "/api/papers/nope/figures/import", Some(json!({ "id": "img-1" }))).await.0,
+            StatusCode::NOT_FOUND
+        );
         assert_eq!(texts(&root), before);
         assert!(!root.join("papers").join(FOLDER).join("digitised").exists());
         let _ = std::fs::remove_dir_all(&root);
@@ -452,12 +519,16 @@ mod tests {
 
         let exe = root.join("fake-digiplot.exe");
         std::fs::write(&exe, b"").unwrap();
-        let settings = crate::settings::Settings { digiplot_exe: Some(exe.display().to_string()), ..Default::default() };
+        let settings =
+            crate::settings::Settings { digiplot_exe: Some(exe.display().to_string()), ..Default::default() };
         crate::settings::save(&root, crate::TEST_MACHINE, &settings).unwrap();
         let (st, v) = json_of(&root, "POST", &url("figures/open"), Some(json!({ "id": "img-1" }))).await;
         assert_eq!(st, StatusCode::OK, "{v}");
         let message = v["message"].as_str().unwrap();
-        assert!(message.contains("opened in digiplot") && message.contains("pick the Figure \"Fig. 2\" (img-1)"), "{message}");
+        assert!(
+            message.contains("opened in digiplot") && message.contains("pick the Figure \"Fig. 2\" (img-1)"),
+            "{message}"
+        );
         let launched = std::fs::read_to_string(&log).unwrap();
         let cols: Vec<&str> = launched.lines().last().unwrap().split('\t').collect();
         assert_eq!(cols[1..3], ["--control", "7994"], "{launched}");

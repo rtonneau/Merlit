@@ -72,7 +72,12 @@ pub fn page_answer(from: &str, own: &str, message: &str) -> Option<Option<String
 
 /// `GET path` of the server on `port` and what `read` makes of the answer, on a thread: the server
 /// may never end its answer.
-fn fetch<T: Send + 'static>(port: u16, patience: Duration, path: &'static str, read: fn(&Value) -> Option<T>) -> mpsc::Receiver<Option<T>> {
+fn fetch<T: Send + 'static>(
+    port: u16,
+    patience: Duration,
+    path: &'static str,
+    read: fn(&Value) -> Option<T>,
+) -> mpsc::Receiver<Option<T>> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let stream = TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)), patience).ok()?;
@@ -84,10 +89,17 @@ fn fetch<T: Send + 'static>(port: u16, patience: Duration, path: &'static str, r
 /// The question to ask before `purpose`, None to go on at once. `page` gets the page's answer.
 /// `own_server`: the server of this process, whose Maintenance commands end with it; a window that
 /// joined another process's server says nothing about them, they go on.
-pub fn question(port: u16, page: &mpsc::Receiver<Option<String>>, patience: Duration, purpose: Purpose, own_server: bool) -> Option<String> {
+pub fn question(
+    port: u16,
+    page: &mpsc::Receiver<Option<String>>,
+    patience: Duration,
+    purpose: Purpose,
+    own_server: bool,
+) -> Option<String> {
     let end = Instant::now() + patience;
     let server = fetch(port, patience, "/api/ingest/status", |status| Some(active(status)));
-    let maintenance = own_server.then(|| fetch(port, patience, "/api/maintenance", |state| Some(maintenance_running(state))));
+    let maintenance =
+        own_server.then(|| fetch(port, patience, "/api/maintenance", |state| Some(maintenance_running(state))));
     // an answer already there is taken even when no time is left
     let unsaved = page.recv_timeout(end.saturating_duration_since(Instant::now())).ok().flatten();
     let run = server.recv_timeout(end.saturating_duration_since(Instant::now())).ok().flatten().flatten();
@@ -137,7 +149,11 @@ fn text(run: Option<&str>, stops: bool, unsaved: Option<&str>, purpose: Purpose)
 /// Show `question` in a system dialog that belongs to `window`, without waiting. The answer: true to go on.
 /// shortcut: on Windows the buttons are OK and Cancel; other labels need the version 6 common
 /// controls (a manifest entry and rfd's `common-controls-v6`).
-pub fn ask(window: &tao::window::Window, question: &str, purpose: Purpose) -> impl Future<Output = bool> + Send + 'static {
+pub fn ask(
+    window: &tao::window::Window,
+    question: &str,
+    purpose: Purpose,
+) -> impl Future<Output = bool> + Send + 'static {
     use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
     let answer = AsyncMessageDialog::new()
         .set_parent(window)
@@ -203,7 +219,16 @@ mod tests {
     #[test]
     fn nothing_running_and_nothing_unsaved_asks_nothing() {
         let start = Instant::now();
-        assert_eq!(question(server(json!({ "run": null, "lock": null })), &page(None), Duration::from_secs(20), Purpose::Close, false), None);
+        assert_eq!(
+            question(
+                server(json!({ "run": null, "lock": null })),
+                &page(None),
+                Duration::from_secs(20),
+                Purpose::Close,
+                false
+            ),
+            None
+        );
         assert!(start.elapsed() < Duration::from_secs(10), "it waited for the limit");
     }
 
@@ -223,14 +248,23 @@ mod tests {
         // and with the other things in one question
         let both = routes(batch(), commands(Some("check")));
         let q = question(both, &page(Some("the ruling box")), patience, Purpose::Close, true).unwrap();
-        assert!(q.contains("A Batch") && q.contains("Maintenance command") && q.contains("the ruling box") && q.matches('?').count() == 1, "{q}");
+        assert!(
+            q.contains("A Batch")
+                && q.contains("Maintenance command")
+                && q.contains("the ruling box")
+                && q.matches('?').count() == 1,
+            "{q}"
+        );
     }
 
     #[test]
     fn the_question_of_a_reopen_names_the_restart_not_the_close() {
         let patience = Duration::from_secs(20);
         let q = question(server(batch()), &page(Some("typed")), patience, Purpose::Reopen, false).unwrap();
-        assert!(q.contains("A Batch is active. It continues in the current library.") && q.contains("will be lost: typed."), "{q}");
+        assert!(
+            q.contains("A Batch is active. It continues in the current library.") && q.contains("will be lost: typed."),
+            "{q}"
+        );
         assert!(q.ends_with("Restart Merlit on the other library?") && !q.contains("Close"), "{q}");
         assert_eq!((Purpose::Reopen.go(), Purpose::Close.go()), ("Restart", "Close"));
         assert_eq!(question(server(json!({ "lock": null })), &page(None), patience, Purpose::Reopen, false), None);
@@ -243,7 +277,9 @@ mod tests {
         let patience = Duration::from_secs(20);
         let q = question(server(batch()), &page(None), patience, Purpose::Close, false).unwrap();
         assert!(q.contains("A Batch is active. It continues without the window.") && !q.contains("typed"), "{q}");
-        let q = question(server(json!({ "lock": null })), &page(Some("the ruling box")), patience, Purpose::Close, false).unwrap();
+        let q =
+            question(server(json!({ "lock": null })), &page(Some("the ruling box")), patience, Purpose::Close, false)
+                .unwrap();
         assert!(q.contains("will be lost: the ruling box.") && !q.contains("continues"), "{q}");
         let q = question(server(batch()), &page(Some("the ruling box")), patience, Purpose::Close, false).unwrap();
         assert!(q.contains("A Batch") && q.contains("the ruling box") && q.matches('?').count() == 1, "{q}");
@@ -268,7 +304,8 @@ mod tests {
     #[test]
     fn only_a_live_run_of_this_machine_is_active() {
         let me = std::process::id();
-        let lock = |machine: &str, kind: &str, pid: i64| json!({ "lock": { "machine": machine, "kind": kind, "pid": pid } });
+        let lock =
+            |machine: &str, kind: &str, pid: i64| json!({ "lock": { "machine": machine, "kind": kind, "pid": pid } });
         assert_eq!(active(&lock(&machine_name(), "ingest", me.into())), Some("An Ingest run"));
         assert_eq!(active(&lock(&machine_name(), "batch", 0)), None, "left by a dead run");
         assert_eq!(active(&lock("another desktop", "batch", me.into())), None);

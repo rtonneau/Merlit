@@ -28,8 +28,9 @@ use merlit_core::references::{self as model, import as files, Found, Known, Refe
 use serde::Deserialize;
 
 use crate::dto::{
-    self, ReferenceCandidate, ReferenceCandidates, ReferenceDuplicate, ReferenceField, ReferenceImport, ReferenceImportEntry, ReferenceList,
-    ReferenceLookup, ReferenceMatch, ReferenceSaved, ReferenceStale, ReferenceTwin, ReferenceUnreadable, ReferenceView, ReferencesImported,
+    self, ReferenceCandidate, ReferenceCandidates, ReferenceDuplicate, ReferenceField, ReferenceImport,
+    ReferenceImportEntry, ReferenceList, ReferenceLookup, ReferenceMatch, ReferenceSaved, ReferenceStale,
+    ReferenceTwin, ReferenceUnreadable, ReferenceView, ReferencesImported,
 };
 use crate::{error, link, locked, AppState};
 
@@ -53,13 +54,20 @@ fn view(r: &Reference, paper: Option<String>) -> ReferenceView {
         paper,
         key: r.key.clone(),
         kind: r.kind.clone(),
-        fields: r.fields.iter().map(|(n, v)| ReferenceField { name: n.clone(), value: merlit_core::bib::strip_delimiters(v).to_string() }).collect(),
+        fields: r
+            .fields
+            .iter()
+            .map(|(n, v)| ReferenceField { name: n.clone(), value: merlit_core::bib::strip_delimiters(v).to_string() })
+            .collect(),
         missing: r.missing().into_iter().map(str::to_string).collect(),
     }
 }
 
 fn list_of(doc: &Doc, cards: &[merlit_core::index::Card]) -> ReferenceList {
-    ReferenceList { version: doc.version.clone(), references: doc.refs.list().iter().map(|r| view(r, taken_by(cards, r))).collect() }
+    ReferenceList {
+        version: doc.version.clone(),
+        references: doc.refs.list().iter().map(|r| view(r, taken_by(cards, r))).collect(),
+    }
 }
 
 fn unusable_why(why: Vec<String>) -> String {
@@ -87,14 +95,19 @@ fn refusal(r: Refused<No>, cards: &[merlit_core::index::Card]) -> Response {
         Refused::Stale(now) => dto::status(
             StatusCode::CONFLICT,
             &ReferenceStale {
-                error: format!("{} changed since it was read: its current content is given, nothing was saved", model::FILE),
+                error: format!(
+                    "{} changed since it was read: its current content is given, nothing was saved",
+                    model::FILE
+                ),
                 current: list_of(&now, cards),
             },
         ),
         Refused::Unreadable(why) => unusable(why),
         Refused::Failed(why) => error(StatusCode::INTERNAL_SERVER_ERROR, why),
         Refused::Change(No::Plain(status, why)) => error(status, why),
-        Refused::Change(No::Duplicate(duplicate, why)) => dto::status(StatusCode::UNPROCESSABLE_ENTITY, &ReferenceDuplicate { error: why, duplicate }),
+        Refused::Change(No::Duplicate(duplicate, why)) => {
+            dto::status(StatusCode::UNPROCESSABLE_ENTITY, &ReferenceDuplicate { error: why, duplicate })
+        }
     }
 }
 
@@ -164,7 +177,13 @@ pub async fn search(State(st): State<AppState>, Query(p): Query<SearchParams>) -
         Ok(Ok(found)) => {
             let candidates = found
                 .into_iter()
-                .map(|c| ReferenceCandidate { doi: c.doi, title: c.title, year: c.year, first_author: c.first_author, container: c.container })
+                .map(|c| ReferenceCandidate {
+                    doi: c.doi,
+                    title: c.title,
+                    year: c.year,
+                    first_author: c.first_author,
+                    container: c.container,
+                })
                 .collect();
             dto::sorted(&ReferenceCandidates { candidates }).into_response()
         }
@@ -214,17 +233,27 @@ pub async fn add(State(st): State<AppState>, Json(body): Json<SaveBody>) -> Resp
         let added = disk::update(&st.root, Some(&body.version), |refs| {
             let mut r = reference_of(body.key.as_deref().unwrap_or_default().trim(), &body)?;
             if model::type_of(&r.kind).is_none() {
-                return Err(No::refused(format!("'{}' is none of the types of a reference: {}", r.kind, model::TYPES.map(|t| t.name).join(", "))));
+                return Err(No::refused(format!(
+                    "'{}' is none of the types of a reference: {}",
+                    r.kind,
+                    model::TYPES.map(|t| t.name).join(", ")
+                )));
             }
             let missing = r.missing();
             if !missing.is_empty() {
-                return Err(No::refused(format!("details missing for the type {}: {}", model::type_of(&r.kind).map_or("", |t| t.name), missing.join(", "))));
+                return Err(No::refused(format!(
+                    "details missing for the type {}: {}",
+                    model::type_of(&r.kind).map_or("", |t| t.name),
+                    missing.join(", ")
+                )));
             }
             if let Some((found, why)) = disk::refused_duplicate(&cards, refs, &r, body.accept_likely) {
                 return Err(No::Duplicate(found.into(), why));
             }
             if r.key.is_empty() {
-                r.key = r.suggest_key(|k| disk::used_by_card(&cards, k) || refs.get(k).is_some()).ok_or_else(|| No::refused("no free key: give one"))?;
+                r.key = r
+                    .suggest_key(|k| disk::used_by_card(&cards, k) || refs.get(k).is_some())
+                    .ok_or_else(|| No::refused("no free key: give one"))?;
             } else if !disk::valid_key(&r.key) {
                 return Err(No::refused(format!("'{}' is no key: use letters, digits and _ - : . +", r.key)));
             } else if disk::used_by_card(&cards, &r.key) {
@@ -234,7 +263,14 @@ pub async fn add(State(st): State<AppState>, Json(body): Json<SaveBody>) -> Resp
             Ok(r)
         });
         match added {
-            Ok((r, doc)) => link::noted((StatusCode::CREATED, dto::sorted(&ReferenceSaved { key: r.key.clone(), list: list_of(&doc, &disk::cards(&st.root)) })).into_response(), shown(&r)),
+            Ok((r, doc)) => link::noted(
+                (
+                    StatusCode::CREATED,
+                    dto::sorted(&ReferenceSaved { key: r.key.clone(), list: list_of(&doc, &disk::cards(&st.root)) }),
+                )
+                    .into_response(),
+                shown(&r),
+            ),
             Err(r) => refusal(r, &disk::cards(&st.root)),
         }
     })
@@ -249,16 +285,31 @@ pub async fn edit(State(st): State<AppState>, UrlPath(key): UrlPath<String>, Jso
     }
     locked(st, move |st| {
         let changed = disk::update(&st.root, Some(&body.version), |refs| {
-            let old = refs.get(&key).ok_or_else(|| No::Plain(StatusCode::NOT_FOUND, format!("no Listed reference has the key '{key}'")))?.kind.clone();
+            let old = refs
+                .get(&key)
+                .ok_or_else(|| No::Plain(StatusCode::NOT_FOUND, format!("no Listed reference has the key '{key}'")))?
+                .kind
+                .clone();
             let new = reference_of(&key, &body)?;
             if new.kind != old && model::type_of(&new.kind).is_none() {
-                return Err(No::refused(format!("'{}' is none of the types of a reference: {}", new.kind, model::TYPES.map(|t| t.name).join(", "))));
+                return Err(No::refused(format!(
+                    "'{}' is none of the types of a reference: {}",
+                    new.kind,
+                    model::TYPES.map(|t| t.name).join(", ")
+                )));
             }
             refs.replace(new.clone()).map_err(No::refused)?;
             Ok(new)
         });
         match changed {
-            Ok((r, doc)) => link::noted((StatusCode::OK, dto::sorted(&ReferenceSaved { key: r.key.clone(), list: list_of(&doc, &disk::cards(&st.root)) })).into_response(), shown(&r)),
+            Ok((r, doc)) => link::noted(
+                (
+                    StatusCode::OK,
+                    dto::sorted(&ReferenceSaved { key: r.key.clone(), list: list_of(&doc, &disk::cards(&st.root)) }),
+                )
+                    .into_response(),
+                shown(&r),
+            ),
             Err(r) => refusal(r, &disk::cards(&st.root)),
         }
     })
@@ -272,7 +323,10 @@ pub async fn import_preview(State(st): State<AppState>, body: Result<Bytes, Byte
     let body = match body {
         Ok(b) => b,
         Err(e) if e.status() == StatusCode::PAYLOAD_TOO_LARGE => {
-            return error(e.status(), format!("the file is larger than {} MB: export it in parts", IMPORT_FILE_MAX / (1024 * 1024)));
+            return error(
+                e.status(),
+                format!("the file is larger than {} MB: export it in parts", IMPORT_FILE_MAX / (1024 * 1024)),
+            );
         }
         Err(e) => return error(e.status(), e.body_text()),
     };
@@ -302,7 +356,12 @@ pub async fn import_preview(State(st): State<AppState>, body: Result<Bytes, Byte
             entries.push(ReferenceImportEntry { duplicate, line, reference: view(&r, None), twin });
         }
         let unreadable = file.unreadable.into_iter().map(|(line, error)| ReferenceUnreadable { error, line }).collect();
-        Ok::<_, String>(ReferenceImport { entries, format: file.format.into(), unreadable, windows_1252: file.windows_1252 })
+        Ok::<_, String>(ReferenceImport {
+            entries,
+            format: file.format.into(),
+            unreadable,
+            windows_1252: file.windows_1252,
+        })
     })
     .await;
     match res {
@@ -349,12 +408,18 @@ pub async fn import(State(st): State<AppState>, Json(body): Json<ImportBody>) ->
                 let mut r = Reference { key: String::new(), kind: e.kind.clone(), fields: fields_of(&e.fields)? };
                 let title = r.field("title").unwrap_or_default().to_string();
                 if title.is_empty() || model::type_of(&r.kind).is_none() {
-                    return Err(No::refused(format!("nothing was imported: an entry has no title or an unknown type ('{}')", r.kind)));
+                    return Err(No::refused(format!(
+                        "nothing was imported: an entry has no title or an unknown type ('{}')",
+                        r.kind
+                    )));
                 }
                 if let Some(found) = disk::find(&known, &r).map(|f| disk::Duplicate::of(&cards, f)) {
                     if found.same_doi || !e.accept_likely {
                         let what = if found.same_doi { "DOI" } else { "title and year" };
-                        let why = format!("nothing was imported: '{title}' has the {what} of {}", found.paper.as_ref().unwrap_or(&found.key));
+                        let why = format!(
+                            "nothing was imported: '{title}' has the {what} of {}",
+                            found.paper.as_ref().unwrap_or(&found.key)
+                        );
                         return Err(No::Duplicate(found.into(), why));
                     }
                 }
@@ -368,8 +433,13 @@ pub async fn import(State(st): State<AppState>, Json(body): Json<ImportBody>) ->
         });
         match added {
             Ok((keys, doc)) => {
-                let note = format!("{} added: {}", keys.len(), keys.iter().take(10).cloned().collect::<Vec<_>>().join(", "));
-                link::noted((StatusCode::CREATED, dto::sorted(&ReferencesImported { keys, list: list_of(&doc, &cards) })).into_response(), note)
+                let note =
+                    format!("{} added: {}", keys.len(), keys.iter().take(10).cloned().collect::<Vec<_>>().join(", "));
+                link::noted(
+                    (StatusCode::CREATED, dto::sorted(&ReferencesImported { keys, list: list_of(&doc, &cards) }))
+                        .into_response(),
+                    note,
+                )
             }
             Err(r) => refusal(r, &cards),
         }
@@ -384,13 +454,24 @@ pub struct VersionParams {
 
 /// `DELETE /api/references/{key}?version=`: remove a Listed reference (the view asked first; documents
 /// that cite it keep their own copy).
-pub async fn remove(State(st): State<AppState>, UrlPath(key): UrlPath<String>, Query(p): Query<VersionParams>) -> Response {
+pub async fn remove(
+    State(st): State<AppState>,
+    UrlPath(key): UrlPath<String>,
+    Query(p): Query<VersionParams>,
+) -> Response {
     locked(st, move |st| {
         let removed = disk::update(&st.root, Some(&p.version), |refs| {
             refs.remove(&key).map_err(|why| No::Plain(StatusCode::NOT_FOUND, why))
         });
         match removed {
-            Ok((r, doc)) => link::noted((StatusCode::OK, dto::sorted(&ReferenceSaved { key: r.key.clone(), list: list_of(&doc, &disk::cards(&st.root)) })).into_response(), shown(&r)),
+            Ok((r, doc)) => link::noted(
+                (
+                    StatusCode::OK,
+                    dto::sorted(&ReferenceSaved { key: r.key.clone(), list: list_of(&doc, &disk::cards(&st.root)) }),
+                )
+                    .into_response(),
+                shown(&r),
+            ),
             Err(r) => refusal(r, &disk::cards(&st.root)),
         }
     })
@@ -426,7 +507,8 @@ mod tests {
     }
 
     async fn add(app: &Router, version: &str, kind: &str, pairs: &[(&str, &str)]) -> (StatusCode, Value) {
-        ask(app, "POST", "/api/references", Some(json!({ "version": version, "kind": kind, "fields": fields(pairs) }))).await
+        ask(app, "POST", "/api/references", Some(json!({ "version": version, "kind": kind, "fields": fields(pairs) })))
+            .await
     }
 
     fn text(root: &Path) -> String {
@@ -441,30 +523,47 @@ mod tests {
     #[tokio::test]
     async fn a_doi_is_looked_up_shown_and_saved_on_confirmation() {
         let (root, app) = bed("doi");
-        let (st, found) = send(&app, get_("/api/references/lookup?doi=https%3A%2F%2Fdoi.org%2F10.1234%2Flisted.2020")).await;
+        let (st, found) =
+            send(&app, get_("/api/references/lookup?doi=https%3A%2F%2Fdoi.org%2F10.1234%2Flisted.2020")).await;
         assert_eq!(st, StatusCode::OK, "{found}");
         // the lookup shows and saves nothing; the given names are kept in full
         assert!(!root.join("references.bib").exists());
         let r = &found["reference"];
         assert_eq!((r["key"].as_str(), r["kind"].as_str()), (Some("Listed_2020"), Some("article")));
         assert_eq!(r["missing"], json!([]));
-        assert!(r["fields"].as_array().unwrap().contains(&json!({ "name": "author", "value": "Listed, Jane Quinn" })), "{r}");
+        assert!(
+            r["fields"].as_array().unwrap().contains(&json!({ "name": "author", "value": "Listed, Jane Quinn" })),
+            "{r}"
+        );
         assert_eq!(found["duplicate"], Value::Null);
         // confirmed: the fields as shown are saved
-        let shown: Vec<(String, String)> = r["fields"].as_array().unwrap().iter().map(|f| (f["name"].as_str().unwrap().into(), f["value"].as_str().unwrap().into())).collect();
+        let shown: Vec<(String, String)> = r["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| (f["name"].as_str().unwrap().into(), f["value"].as_str().unwrap().into()))
+            .collect();
         let pairs: Vec<(&str, &str)> = shown.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
         let (st, saved) = add(&app, &version(&app).await, "article", &pairs).await;
         assert_eq!(st, StatusCode::CREATED, "{saved}");
         assert_eq!(saved["key"], "Listed_2020");
         assert_eq!(saved["list"]["references"][0]["key"], "Listed_2020");
         assert_eq!(saved["list"]["version"], version(&app).await);
-        assert!(text(&root).contains("@article{Listed_2020,") && text(&root).contains("author = {Listed, Jane Quinn}"), "{}", text(&root));
+        assert!(
+            text(&root).contains("@article{Listed_2020,") && text(&root).contains("author = {Listed, Jane Quinn}"),
+            "{}",
+            text(&root)
+        );
         assert!(!root.join(".references.bib.tmp").exists());
         // it is a Listed reference now: the same DOI is shown as such and is not added again
         let (_, again) = send(&app, get_("/api/references/lookup?doi=10.1234/listed.2020")).await;
         assert_eq!(again["duplicate"]["key"], "Listed_2020");
         let (st, no) = add(&app, &version(&app).await, "article", &pairs).await;
-        assert_eq!((st, no["duplicate"]["same_doi"].as_bool(), no["duplicate"]["paper"].clone()), (StatusCode::UNPROCESSABLE_ENTITY, Some(true), Value::Null), "{no}");
+        assert_eq!(
+            (st, no["duplicate"]["same_doi"].as_bool(), no["duplicate"]["paper"].clone()),
+            (StatusCode::UNPROCESSABLE_ENTITY, Some(true), Value::Null),
+            "{no}"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -475,7 +574,10 @@ mod tests {
         let (st, found) = send(&app, get_("/api/references/search?q=a+listed+work&rows=3")).await;
         assert_eq!(st, StatusCode::OK, "{found}");
         // the work without a DOI cannot be listed from here
-        assert_eq!(found["candidates"], json!([{ "container": "J. Listed", "doi": "10.1234/listed.2020", "first_author": "Listed", "title": "A listed work", "year": "2020" }]));
+        assert_eq!(
+            found["candidates"],
+            json!([{ "container": "J. Listed", "doi": "10.1234/listed.2020", "first_author": "Listed", "title": "A listed work", "year": "2020" }])
+        );
         assert_eq!(send(&app, get_("/api/references/search?q=%20")).await.0, StatusCode::BAD_REQUEST);
         let (_, one) = send(&app, get_("/api/references/lookup?doi=10.1234/listed.2020")).await;
         assert_eq!(one["reference"]["fields"][0], json!({ "name": "title", "value": "A listed work" }));
@@ -491,24 +593,38 @@ mod tests {
         assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(no["error"], "details missing for the type book: publisher");
         assert!(!root.join("references.bib").exists());
-        let all = [("title", "A  book"), ("author", "Doe, Jane and Roe, R."), ("year", "1999"), ("publisher", "P"), ("note", "")];
+        let all = [
+            ("title", "A  book"),
+            ("author", "Doe, Jane and Roe, R."),
+            ("year", "1999"),
+            ("publisher", "P"),
+            ("note", ""),
+        ];
         let (st, saved) = add(&app, &v, "BOOK", &all).await;
         assert_eq!(st, StatusCode::CREATED, "{saved}");
         assert_eq!(saved["key"], "Doe_1999");
         // the type and the fields are saved as given, white space collapsed, the empty field left out
         let r = &saved["list"]["references"][0];
-        assert_eq!((r["kind"].as_str(), r["fields"][0].clone()), (Some("book"), json!({ "name": "title", "value": "A book" })));
+        assert_eq!(
+            (r["kind"].as_str(), r["fields"][0].clone()),
+            (Some("book"), json!({ "name": "title", "value": "A book" }))
+        );
         assert_eq!(r["fields"].as_array().unwrap().len(), 4);
         // a key a paper has is not given, and a text that would break the file is refused
         let v = version(&app).await;
         let (st, no) = ask(&app, "POST", "/api/references", Some(json!({ "version": v, "kind": "misc", "key": "T_2099", "fields": fields(&[("title", "T"), ("url", "u"), ("year", "2000")]) }))).await;
-        assert_eq!((st, no["error"].as_str().unwrap().contains("key of a paper")), (StatusCode::UNPROCESSABLE_ENTITY, true), "{no}");
+        assert_eq!(
+            (st, no["error"].as_str().unwrap().contains("key of a paper")),
+            (StatusCode::UNPROCESSABLE_ENTITY, true),
+            "{no}"
+        );
         let (st, _) = add(&app, &v, "misc", &[("title", "T {x"), ("url", "u"), ("year", "2000")]).await;
         assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
         let (st, _) = add(&app, &v, "misc", &[("title", "T"), ("url", "u")]).await;
         assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
         // the key of a paper is passed over for the suggested one
-        let (st, saved) = add(&app, &v, "misc", &[("title", "Web"), ("author", "T"), ("url", "u"), ("year", "2099")]).await;
+        let (st, saved) =
+            add(&app, &v, "misc", &[("title", "Web"), ("author", "T"), ("url", "u"), ("year", "2099")]).await;
         assert_eq!((st, saved["key"].as_str()), (StatusCode::CREATED, Some("T_2099a")), "{saved}");
         assert_eq!(text(&root).matches('@').count(), 2);
         let _ = fs::remove_dir_all(&root);
@@ -523,12 +639,25 @@ mod tests {
         assert_eq!(st, StatusCode::BAD_GATEWAY);
         assert!(no["error"].as_str().unwrap().contains("unreachable"), "{no}");
         let (st, no) = send(&app, get_("/api/references/lookup?doi=10.9999/unknown")).await;
-        assert_eq!((st, no["error"].as_str().unwrap().contains("not on Crossref")), (StatusCode::NOT_FOUND, true), "{no}");
+        assert_eq!(
+            (st, no["error"].as_str().unwrap().contains("not on Crossref")),
+            (StatusCode::NOT_FOUND, true),
+            "{no}"
+        );
         assert_eq!(snapshot(&root), before);
-        let (st, _) = add(&app, &version(&app).await, "article", &[("title", "T"), ("author", "Doe, J."), ("journal", "J"), ("year", "2001")]).await;
+        let (st, _) = add(
+            &app,
+            &version(&app).await,
+            "article",
+            &[("title", "T"), ("author", "Doe, J."), ("journal", "J"), ("year", "2001")],
+        )
+        .await;
         assert_eq!(st, StatusCode::CREATED);
         // the failure is in the Log as an error, with its reason
-        assert!(log_of(&app).await.iter().any(|e| e["kind"] == "error" && e["reason"].as_str().is_some_and(|r| r.contains("502"))));
+        assert!(log_of(&app)
+            .await
+            .iter()
+            .any(|e| e["kind"] == "error" && e["reason"].as_str().is_some_and(|r| r.contains("502"))));
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -537,7 +666,19 @@ mod tests {
     async fn a_work_of_the_base_is_not_listed_and_the_paper_is_named() {
         let (root, app) = bed("paper");
         let v = version(&app).await;
-        let (st, no) = add(&app, &v, "article", &[("title", "Other"), ("author", "Doe, J."), ("journal", "J"), ("year", "2001"), ("doi", "https://doi.org/10.0000/T_2099")]).await;
+        let (st, no) = add(
+            &app,
+            &v,
+            "article",
+            &[
+                ("title", "Other"),
+                ("author", "Doe, J."),
+                ("journal", "J"),
+                ("year", "2001"),
+                ("doi", "https://doi.org/10.0000/T_2099"),
+            ],
+        )
+        .await;
         assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{no}");
         assert_eq!(no["duplicate"], json!({ "key": "T_2099", "paper": "2099_T_p", "same_doi": true }));
         // the same title and year only warns: it is added when the user insists
@@ -558,7 +699,11 @@ mod tests {
         fs::write(root.join("references.bib"), entry).unwrap();
         let (st, list) = ask(&app, "GET", "/api/references", None).await;
         assert_eq!(st, StatusCode::OK, "{list}");
-        assert_eq!((list["references"][0]["paper"].clone(), list["references"][1]["paper"].clone()), (json!("2099_T_p"), Value::Null), "{list}");
+        assert_eq!(
+            (list["references"][0]["paper"].clone(), list["references"][1]["paper"].clone()),
+            (json!("2099_T_p"), Value::Null),
+            "{list}"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -572,20 +717,38 @@ mod tests {
         // the user types a comment, with an e-mail address, in the file
         let by_hand = format!("% mail me@example.org\n{}", text(&root));
         fs::write(root.join("references.bib"), &by_hand).unwrap();
-        let (st, no) = add(&app, &read, "article", &[("title", "Two"), ("author", "Roe, R."), ("journal", "J"), ("year", "2002")]).await;
+        let (st, no) =
+            add(&app, &read, "article", &[("title", "Two"), ("author", "Roe, R."), ("journal", "J"), ("year", "2002")])
+                .await;
         assert_eq!(st, StatusCode::CONFLICT, "{no}");
         assert_eq!(text(&root), by_hand, "nothing was saved");
         assert_ne!(no["current"]["version"], read.as_str());
         assert_eq!(no["current"]["references"][0]["key"], saved["key"]);
         // the edit and the removal are refused the same way
         let edit = json!({ "version": read, "kind": "article", "fields": fields(&first) });
-        assert_eq!(ask(&app, "PUT", &format!("/api/references/{}", saved["key"].as_str().unwrap()), Some(edit)).await.0, StatusCode::CONFLICT);
-        assert_eq!(ask(&app, "DELETE", &format!("/api/references/Doe_2001?version={read}"), None).await.0, StatusCode::CONFLICT);
+        assert_eq!(
+            ask(&app, "PUT", &format!("/api/references/{}", saved["key"].as_str().unwrap()), Some(edit)).await.0,
+            StatusCode::CONFLICT
+        );
+        assert_eq!(
+            ask(&app, "DELETE", &format!("/api/references/Doe_2001?version={read}"), None).await.0,
+            StatusCode::CONFLICT
+        );
         // from the version it returned the save goes through, and the user's comment is still there
         let current = no["current"]["version"].as_str().unwrap();
-        let (st, _) = add(&app, current, "article", &[("title", "Two"), ("author", "Roe, R."), ("journal", "J"), ("year", "2002")]).await;
+        let (st, _) = add(
+            &app,
+            current,
+            "article",
+            &[("title", "Two"), ("author", "Roe, R."), ("journal", "J"), ("year", "2002")],
+        )
+        .await;
         assert_eq!(st, StatusCode::CREATED);
-        assert!(text(&root).starts_with("% mail me@example.org\n") && text(&root).contains("Roe_2002"), "{}", text(&root));
+        assert!(
+            text(&root).starts_with("% mail me@example.org\n") && text(&root).contains("Roe_2002"),
+            "{}",
+            text(&root)
+        );
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -601,8 +764,24 @@ mod tests {
         let now = text(&root);
         assert!(now.starts_with("% mine, a@b.org\n@misc{x_1, title = {X}, note = {kept as typed}}\n\n% about y\n@misc{y_2,\n  title = {Y2}"), "{now}");
         // no such reference; a key that changes
-        assert_eq!(ask(&app, "PUT", "/api/references/none", Some(json!({ "version": saved["list"]["version"], "kind": "misc", "fields": [] }))).await.0, StatusCode::NOT_FOUND);
-        let (st, _) = ask(&app, "PUT", "/api/references/y_2", Some(json!({ "version": saved["list"]["version"], "kind": "misc", "key": "z", "fields": [] }))).await;
+        assert_eq!(
+            ask(
+                &app,
+                "PUT",
+                "/api/references/none",
+                Some(json!({ "version": saved["list"]["version"], "kind": "misc", "fields": [] }))
+            )
+            .await
+            .0,
+            StatusCode::NOT_FOUND
+        );
+        let (st, _) = ask(
+            &app,
+            "PUT",
+            "/api/references/y_2",
+            Some(json!({ "version": saved["list"]["version"], "kind": "misc", "key": "z", "fields": [] })),
+        )
+        .await;
         assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
         let v = saved["list"]["version"].as_str().unwrap();
         let (st, gone) = ask(&app, "DELETE", &format!("/api/references/x_1?version={v}"), None).await;
@@ -610,7 +789,17 @@ mod tests {
         let now = text(&root);
         assert!(now.contains("% mine, a@b.org") && now.contains("% about y") && !now.contains("x_1"), "{now}");
         assert_eq!(gone["list"]["references"].as_array().unwrap().len(), 1);
-        assert_eq!(ask(&app, "DELETE", &format!("/api/references/x_1?version={}", gone["list"]["version"].as_str().unwrap()), None).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(
+            ask(
+                &app,
+                "DELETE",
+                &format!("/api/references/x_1?version={}", gone["list"]["version"].as_str().unwrap()),
+                None
+            )
+            .await
+            .0,
+            StatusCode::NOT_FOUND
+        );
         // a file that cannot be read is neither shown nor written
         fs::write(root.join("references.bib"), "@misc{k, title={x}").unwrap();
         assert_eq!(send(&app, get_("/api/references")).await.0, StatusCode::UNPROCESSABLE_ENTITY);
@@ -633,7 +822,13 @@ mod tests {
     #[tokio::test]
     async fn a_file_is_shown_first_and_only_the_confirmed_entries_are_saved() {
         let (root, app) = bed("import");
-        let listed = [("title", "Listed work"), ("author", "Doe, J."), ("journal", "J"), ("year", "2001"), ("doi", "10.1/listed")];
+        let listed = [
+            ("title", "Listed work"),
+            ("author", "Doe, J."),
+            ("journal", "J"),
+            ("year", "2001"),
+            ("doi", "10.1/listed"),
+        ];
         add(&app, &version(&app).await, "article", &listed).await;
         let before = snapshot(&root);
         let file = "@article{a, title={New {DNA} one}, author={M{\\\"u}ller, J. and Roe, R.}, year=2001, pages={1--9}, doi={10.1/new}, file={C:/private.pdf}}
@@ -660,30 +855,54 @@ mod tests {
                 json!([7, null, { "line": 1, "same_doi": false }]),
             ]
         );
-        assert_eq!(seen["unreadable"], json!([{ "error": "entry 'f': it is not closed: a brace is missing", "line": 6 }]));
+        assert_eq!(
+            seen["unreadable"],
+            json!([{ "error": "entry 'f': it is not closed: a brace is missing", "line": 6 }])
+        );
         assert_eq!(snapshot(&root), before, "the preview saves nothing");
         // a refused entry: none is added
         let send_all = |v: String, entries: Value| json!({ "version": v, "entries": entries });
-        for (one, why) in [(confirmed(&e[1], true), "DOI"), (confirmed(&e[4], true), "DOI"), (confirmed(&e[5], false), "title and year")] {
+        for (one, why) in [
+            (confirmed(&e[1], true), "DOI"),
+            (confirmed(&e[4], true), "DOI"),
+            (confirmed(&e[5], false), "title and year"),
+        ] {
             let body = send_all(version(&app).await, json!([confirmed(&e[0], false), one]));
             let (st, no) = ask(&app, "POST", "/api/references/import", Some(body)).await;
-            assert_eq!((st, no["error"].as_str().unwrap().contains(why)), (StatusCode::UNPROCESSABLE_ENTITY, true), "{no}");
+            assert_eq!(
+                (st, no["error"].as_str().unwrap().contains(why)),
+                (StatusCode::UNPROCESSABLE_ENTITY, true),
+                "{no}"
+            );
         }
         let (st, _) = ask(&app, "POST", "/api/references/import", Some(send_all(version(&app).await, json!([])))).await;
         assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
-        let (st, _) = ask(&app, "POST", "/api/references/import", Some(send_all("old".into(), json!([confirmed(&e[0], false)])))).await;
+        let (st, _) =
+            ask(&app, "POST", "/api/references/import", Some(send_all("old".into(), json!([confirmed(&e[0], false)]))))
+                .await;
         assert_eq!(st, StatusCode::CONFLICT);
         assert_eq!(snapshot(&root), before);
         // the new one, and the one the user ticked although it looks like it
         let body = send_all(version(&app).await, json!([confirmed(&e[0], false), confirmed(&e[5], true)]));
         let (st, saved) = ask(&app, "POST", "/api/references/import", Some(body)).await;
         assert_eq!(st, StatusCode::CREATED, "{saved}");
-        assert_eq!((saved["keys"].clone(), saved["list"]["references"].as_array().unwrap().len()), (json!(["Muller_2001", "Muller_2001a"]), 3));
+        assert_eq!(
+            (saved["keys"].clone(), saved["list"]["references"].as_array().unwrap().len()),
+            (json!(["Muller_2001", "Muller_2001a"]), 3)
+        );
         assert_eq!(saved["list"]["version"], version(&app).await);
         let now = text(&root);
-        assert!(now.contains("  title = {New {DNA} one},\n  author = {Müller, J. and Roe, R.},") && now.contains("pages = {1-9}") && !now.contains("private"), "{now}");
+        assert!(
+            now.contains("  title = {New {DNA} one},\n  author = {Müller, J. and Roe, R.},")
+                && now.contains("pages = {1-9}")
+                && !now.contains("private"),
+            "{now}"
+        );
         let log = log_of(&app).await;
-        assert_eq!((log[0]["name"].as_str(), log[0]["outcome"].as_str()), (Some("Import Listed references"), Some("done")));
+        assert_eq!(
+            (log[0]["name"].as_str(), log[0]["outcome"].as_str()),
+            (Some("Import Listed references"), Some("done"))
+        );
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -691,11 +910,21 @@ mod tests {
     async fn a_file_that_cannot_be_imported_is_refused_with_the_reason() {
         let (root, app) = bed("import-no");
         let (st, no) = preview(&app, "just text").await;
-        assert_eq!((st, no["error"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("no BibTeX or RIS entry was found in the file")));
+        assert_eq!(
+            (st, no["error"].as_str()),
+            (StatusCode::UNPROCESSABLE_ENTITY, Some("no BibTeX or RIS entry was found in the file"))
+        );
         let (st, no) = preview(&app, vec![b' '; IMPORT_FILE_MAX + 1]).await;
-        assert_eq!((st, no["error"].as_str()), (StatusCode::PAYLOAD_TOO_LARGE, Some("the file is larger than 5 MB: export it in parts")));
+        assert_eq!(
+            (st, no["error"].as_str()),
+            (StatusCode::PAYLOAD_TOO_LARGE, Some("the file is larger than 5 MB: export it in parts"))
+        );
         let (st, v) = preview(&app, b"TY  - JOUR\nAU  - Lef\xe8vre, Z.\nTI  - T\nER  - \n".to_vec()).await;
-        assert_eq!((st, v["windows_1252"].as_bool(), v["format"].as_str()), (StatusCode::OK, Some(true), Some("RIS")), "{v}");
+        assert_eq!(
+            (st, v["windows_1252"].as_bool(), v["format"].as_str()),
+            (StatusCode::OK, Some(true), Some("RIS")),
+            "{v}"
+        );
         assert_eq!(v["entries"][0]["reference"]["fields"][1]["value"], "Lefèvre, Z.");
         let _ = fs::remove_dir_all(&root);
     }
@@ -713,7 +942,11 @@ mod tests {
             ("GET", "/api/references/lookup?doi=10.1234/listed.2020", None),
         ] {
             let (st, v) = send(&app, json_(method, uri, body, true)).await;
-            assert_eq!((st, v["error"].as_str()), (StatusCode::FORBIDDEN, Some(link::REFERENCES_REASON)), "{method} {uri}");
+            assert_eq!(
+                (st, v["error"].as_str()),
+                (StatusCode::FORBIDDEN, Some(link::REFERENCES_REASON)),
+                "{method} {uri}"
+            );
         }
         assert_eq!(snapshot(&root), before);
         let _ = fs::remove_dir_all(&root);
@@ -733,8 +966,17 @@ mod tests {
         // a refused one is listed too
         add(&app, "old", "article", &pairs).await;
         let all = log_of(&app).await;
-        let seen: Vec<(&str, &str)> = all.iter().map(|e| (e["name"].as_str().unwrap(), e["outcome"].as_str().unwrap())).collect();
-        assert_eq!(seen, [("Add Listed reference", "refused"), ("Remove Listed reference Doe_2001", "done"), ("Edit Listed reference Doe_2001", "done"), ("Add Listed reference", "done")]);
+        let seen: Vec<(&str, &str)> =
+            all.iter().map(|e| (e["name"].as_str().unwrap(), e["outcome"].as_str().unwrap())).collect();
+        assert_eq!(
+            seen,
+            [
+                ("Add Listed reference", "refused"),
+                ("Remove Listed reference Doe_2001", "done"),
+                ("Edit Listed reference Doe_2001", "done"),
+                ("Add Listed reference", "done")
+            ]
+        );
         assert!(all[3]["reason"].as_str().unwrap().contains("Doe_2001") && all[3]["source"] == "user", "{}", all[3]);
         let _ = fs::remove_dir_all(&root);
     }

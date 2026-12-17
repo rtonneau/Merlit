@@ -108,7 +108,10 @@ fn a_file_that_is_not_utf8_is_an_error_not_a_stop() {
     src.insert("papers/2020_Doe_x/card.md", b"---\nkey: \xff\n---\n".to_vec());
     src.insert("tasks/t.md", b"\xfe".to_vec());
     let errors = messages(&src);
-    assert!(errors.iter().any(|e| e.starts_with("/base/papers/2020_Doe_x/card.md: ") && e.contains("not UTF-8")), "{errors:?}");
+    assert!(
+        errors.iter().any(|e| e.starts_with("/base/papers/2020_Doe_x/card.md: ") && e.contains("not UTF-8")),
+        "{errors:?}"
+    );
     assert!(errors.iter().any(|e| e.starts_with("/base/tasks/t.md: ") && e.contains("not UTF-8")), "{errors:?}");
 }
 
@@ -133,9 +136,18 @@ fn onedrive_conflict_copies_are_errors_but_hyphenated_names_are_not() {
         .insert("notes/d-LAB-21-19-2.md", "x")
         .insert("papers/2020_Doe_x/digitised/fig.json", "{}")
         .insert("papers/2020_Doe_x/digitised/fig-35.json", "{}");
-    let errors: Vec<String> = check(&src, &NoEnv, &paths()).errors.into_iter().filter(|f| f.kind == "conflict").map(|f| f.message).collect();
-    assert_eq!(errors, ["/base/notes/a-PC1.md: OneDrive conflict copy of a.md", "/base/notes/a-lab2-3.md: OneDrive conflict copy of a.md",
-            "/base/notes/d-LAB-21-19-2.md: OneDrive conflict copy of d.md", "/base/notes/d-LAB-21-19.md: OneDrive conflict copy of d.md"], "{errors:?}");
+    let errors: Vec<String> =
+        check(&src, &NoEnv, &paths()).errors.into_iter().filter(|f| f.kind == "conflict").map(|f| f.message).collect();
+    assert_eq!(
+        errors,
+        [
+            "/base/notes/a-PC1.md: OneDrive conflict copy of a.md",
+            "/base/notes/a-lab2-3.md: OneDrive conflict copy of a.md",
+            "/base/notes/d-LAB-21-19-2.md: OneDrive conflict copy of d.md",
+            "/base/notes/d-LAB-21-19.md: OneDrive conflict copy of d.md"
+        ],
+        "{errors:?}"
+    );
 }
 
 #[test]
@@ -149,7 +161,10 @@ fn paper_by_key_finds_a_folder_or_a_card_key() {
 #[test]
 fn json_of_a_failure_names_message_paper_and_kind() {
     let f = Failure::new("m", Some("p"), KIND_CORRECTION);
-    assert_eq!(serde_json::to_value(&f).unwrap(), serde_json::json!({"message": "m", "paper": "p", "kind": "correction"}));
+    assert_eq!(
+        serde_json::to_value(&f).unwrap(),
+        serde_json::json!({"message": "m", "paper": "p", "kind": "correction"})
+    );
     assert_eq!(f.to_string(), "m");
 }
 
@@ -182,10 +197,16 @@ fn an_invalid_collections_file_names_the_collection_and_the_reason() {
     let b = "[[collections]]\nid = \"b\"\nname = \"B\"\nparent = \"a\"\npapers = []\n";
     for (text, want) in [
         ("[[collections]\n".to_string(), vec!["not valid TOML"]),
-        (format!("{a}papers = []\n{}papers = []\n", a.replace("\"A\"", "\"Other\"")), vec!["'A' and 'Other' share the id 'a'"]),
+        (
+            format!("{a}papers = []\n{}papers = []\n", a.replace("\"A\"", "\"Other\"")),
+            vec!["'A' and 'Other' share the id 'a'"],
+        ),
         (b.to_string(), vec!["'B': its parent 'a' does not exist"]),
         (format!("{a}filters = {{tag = \"flash\"}}\n{b}"), vec!["'B': its parent 'A' is a smart collection"]),
-        (format!("{a}parent = \"b\"\npapers = []\n{b}"), vec!["'A': its parent is itself or inside it", "'B': its parent is itself or inside it"]),
+        (
+            format!("{a}parent = \"b\"\npapers = []\n{b}"),
+            vec!["'A': its parent is itself or inside it", "'B': its parent is itself or inside it"],
+        ),
         (format!("{a}parent = \"a\"\npapers = []\n"), vec!["'A': its parent is itself or inside it"]),
         (format!("{a}papers = []\nfilters = {{tag = \"flash\"}}\n"), vec!["'A': it has both papers and filters"]),
     ] {
@@ -200,7 +221,8 @@ fn an_invalid_collections_file_names_the_collection_and_the_reason() {
 // scenario: base-check/Missing paper is a warning
 #[test]
 fn a_missing_paper_of_a_collection_is_a_warning() {
-    let (errors, warnings) = collections_found("[[collections]]\nid = \"a\"\nname = \"A\"\npapers = [\"2020_Doe_x\", \"1999_Gone\"]\n");
+    let (errors, warnings) =
+        collections_found("[[collections]]\nid = \"a\"\nname = \"A\"\npapers = [\"2020_Doe_x\", \"1999_Gone\"]\n");
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(warnings, ["/base/collections.toml: collection 'A': no paper folder '1999_Gone'"]);
 }
@@ -217,7 +239,10 @@ fn references_found(text: &str) -> (Vec<String>, Vec<String>) {
 #[test]
 fn an_invalid_references_file_names_the_key_or_the_line() {
     for (text, want) in [
-        ("@misc{Roe_2019, title={Z}}\n@misc{Roe_2019, title={Y}}\n", "line 2: the key 'Roe_2019' is used twice (first at line 1)"),
+        (
+            "@misc{Roe_2019, title={Z}}\n@misc{Roe_2019, title={Y}}\n",
+            "line 2: the key 'Roe_2019' is used twice (first at line 1)",
+        ),
         ("@misc{Roe_2019, title={Z}}\nstray @ text\n", "line 2: an '@' that opens no entry"),
         ("@misc{Roe_2019, title={Z}\n", "line 1: entry 'Roe_2019' is not closed"),
         ("@misc{Doe_2020, title={Z}}\n", "the key 'Doe_2020' is also the key of the card in 2020_Doe_x"),
@@ -232,7 +257,9 @@ fn an_invalid_references_file_names_the_key_or_the_line() {
 // scenario: base-check/Reference that became a paper is a warning
 #[test]
 fn a_listed_reference_with_the_doi_of_a_paper_is_a_warning() {
-    let (errors, warnings) = references_found("@misc{Roe_2019, title={Z}, doi={https://doi.org/10.1/X}}\n@misc{Poe_2018, doi={10.9/other}}\n");
+    let (errors, warnings) = references_found(
+        "@misc{Roe_2019, title={Z}, doi={https://doi.org/10.1/X}}\n@misc{Poe_2018, doi={10.9/other}}\n",
+    );
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(warnings, ["/base/references.bib: 'Roe_2019' has the DOI of the paper 'Doe_2020': the paper is cited in its place, remove the Listed reference"]);
 }

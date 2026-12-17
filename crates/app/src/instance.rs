@@ -61,7 +61,11 @@ impl Drop for Instance {
 /// forward and got `open`. `forward` does that for later starts, from another thread: with None it
 /// brings the window forward (false when the window is gone, and the later start then waits for this
 /// process to end and takes over), then, when the later start has an [`Open`], it is called with that.
-pub fn claim(dir: &Path, open: Option<&Open>, forward: impl Fn(Option<Open>) -> bool + Send + 'static) -> Result<Option<Instance>, String> {
+pub fn claim(
+    dir: &Path,
+    open: Option<&Open>,
+    forward: impl Fn(Option<Open>) -> bool + Send + 'static,
+) -> Result<Option<Instance>, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     let path = dir.join(LOCK_FILE);
     let failed = |e: std::io::Error| format!("cannot lock {}: {e}", path.display());
@@ -77,7 +81,9 @@ pub fn claim(dir: &Path, open: Option<&Open>, forward: impl Fn(Option<Open>) -> 
             return Ok(None);
         }
         if Instant::now() > deadline {
-            return Err("Merlit is already running but does not answer. End its `merlit` process, then start it again.".into());
+            return Err(
+                "Merlit is already running but does not answer. End its `merlit` process, then start it again.".into(),
+            );
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -86,11 +92,14 @@ pub fn claim(dir: &Path, open: Option<&Open>, forward: impl Fn(Option<Open>) -> 
 fn own(dir: &Path, lock: File, forward: impl Fn(Option<Open>) -> bool + Send + 'static) -> Result<Instance, String> {
     let info = dir.join(INFO_FILE);
     let failed = |e: std::io::Error| format!("cannot write {}: {e}", info.display());
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|e| format!("cannot listen on 127.0.0.1: {e}"))?;
+    let listener =
+        TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|e| format!("cannot listen on 127.0.0.1: {e}"))?;
     let port = listener.local_addr().map_err(|e| format!("cannot listen on 127.0.0.1: {e}"))?.port();
     // each hasher is keyed at random; all that the token allows is to bring the window forward and show a paper
-    let token = [RandomState::new(), RandomState::new()].map(|s| format!("{:016x}", s.build_hasher().finish())).concat();
-    let text = serde_json::to_string(&Info { pid: std::process::id(), port, token: token.clone() }).expect("plain data");
+    let token =
+        [RandomState::new(), RandomState::new()].map(|s| format!("{:016x}", s.build_hasher().finish())).concat();
+    let text =
+        serde_json::to_string(&Info { pid: std::process::id(), port, token: token.clone() }).expect("plain data");
     // renamed into place: a later start never reads half of it
     let tmp = dir.join(format!("{INFO_FILE}.tmp"));
     std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, &info)).map_err(failed)?;
@@ -128,7 +137,8 @@ fn call_forward(dir: &Path, open: Option<&Open>) -> Option<()> {
     unsafe {
         windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(info.pid);
     }
-    let mut stream = TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, info.port)), Duration::from_secs(1)).ok()?;
+    let mut stream =
+        TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, info.port)), Duration::from_secs(1)).ok()?;
     stream.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
     stream.write_all(info.token.as_bytes()).ok()?;
     let mut reply = [0; DONE.len()];

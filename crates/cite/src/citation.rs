@@ -49,7 +49,12 @@ pub(crate) fn runs(style: &Style, names: &Names, rendered: &ElemChildren, citati
     // the year of the last work, and whether the works before were shortened to a range or a group
     let (mut year, mut short) = (None, false);
     while i < cites.len() {
-        let joins = |a: &Cite, b: &Cite| a.suffix.is_none() && b.prefix.is_none() && b.suffix.is_none() && a.number.is_some_and(|n| Some(n + 1) == b.number);
+        let joins = |a: &Cite, b: &Cite| {
+            a.suffix.is_none()
+                && b.prefix.is_none()
+                && b.suffix.is_none()
+                && a.number.is_some_and(|n| Some(n + 1) == b.number)
+        };
         let mut end = i;
         while end + 1 < cites.len() && joins(&cites[end], &cites[end + 1]) {
             end += 1;
@@ -137,7 +142,8 @@ fn cite(style: &Style, names: &Names, children: &ElemChildren, item: &crate::Cit
 fn year_and_letter(text: &str) -> Option<(String, String)> {
     let digits = text.bytes().take_while(u8::is_ascii_digit).count();
     let (year, letter) = text.split_at(digits);
-    (digits == 4 && !letter.is_empty() && letter.bytes().all(|b| b.is_ascii_lowercase())).then(|| (year.into(), letter.into()))
+    (digits == 4 && !letter.is_empty() && letter.bytes().all(|b| b.is_ascii_lowercase()))
+        .then(|| (year.into(), letter.into()))
 }
 
 /// Drop what joined the names to the rest.

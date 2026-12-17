@@ -41,9 +41,11 @@ pub struct ApiError {
 /// mistral-ocr.py `api_error`: the message of a failed call, from its HTTP status alone.
 pub fn api_error(err: ApiError, what: &str) -> String {
     match err.status {
-        Some(401) => "Mistral rejected the API key (HTTP 401). Store a valid key with python -m keyring set mistral api_key, \
+        Some(401) => {
+            "Mistral rejected the API key (HTTP 401). Store a valid key with python -m keyring set mistral api_key, \
                       or check MISTRAL_API_KEY, which wins when set."
-            .to_string(),
+                .to_string()
+        }
         Some(status) => format!("{what} failed (HTTP {status})."),
         None => format!("{what} failed. Check connectivity."),
     }
@@ -78,7 +80,9 @@ pub fn ocr_request(file_id: &str, model: &str, pages: Option<&Pages>) -> Value {
     ]);
     match pages {
         Some(Pages::Spec(s)) if !s.is_empty() => body.set("pages", Value::str(s.as_str())),
-        Some(Pages::List(l)) if !l.is_empty() => body.set("pages", Value::Arr(l.iter().map(|n| Value::Int(*n as i128)).collect())),
+        Some(Pages::List(l)) if !l.is_empty() => {
+            body.set("pages", Value::Arr(l.iter().map(|n| Value::Int(*n as i128)).collect()))
+        }
         _ => {}
     }
     body
@@ -206,7 +210,9 @@ fn replace_in(text: &str, names: &[(String, String)]) -> String {
     'outer: while i < text.len() {
         if prev.is_none_or(|c| !(is_word(c) || c == '-')) {
             for (old, new) in names {
-                if text[i..].starts_with(old.as_str()) && text[i + old.len()..].chars().next().is_none_or(|c| !is_word(c)) {
+                if text[i..].starts_with(old.as_str())
+                    && text[i + old.len()..].chars().next().is_none_or(|c| !is_word(c))
+                {
                     out.push_str(new);
                     i += old.len();
                     prev = old.chars().next_back();
@@ -283,7 +289,10 @@ pub fn merge_responses(first: &Value, rest: &Value) -> Value {
             _ => Value::Int(0),
         };
         let more = rest.get("usage_info");
-        let sum = match (processed(usage.and_then(|u| u.get("pages_processed"))), processed(more.and_then(|m| m.get("pages_processed")))) {
+        let sum = match (
+            processed(usage.and_then(|u| u.get("pages_processed"))),
+            processed(more.and_then(|m| m.get("pages_processed"))),
+        ) {
             (Value::Int(a), Value::Int(b)) => Value::Int(a + b),
             (a, b) => {
                 let f = |v: Value| match v {
@@ -331,7 +340,10 @@ pub(crate) mod tests {
         Value::obj([
             ("pages", Value::Arr(pages)),
             ("model", Value::str("m")),
-            ("usage_info", Value::obj([("pages_processed", Value::Int(count as i128)), ("doc_size_bytes", Value::Int(9))])),
+            (
+                "usage_info",
+                Value::obj([("pages_processed", Value::Int(count as i128)), ("doc_size_bytes", Value::Int(9))]),
+            ),
         ])
     }
 
@@ -343,7 +355,9 @@ pub(crate) mod tests {
         let pages = merged.get("pages").and_then(Value::as_arr).unwrap();
         let ids: Vec<String> = pages
             .iter()
-            .flat_map(|p| p.get("images").and_then(Value::as_arr).unwrap().iter().map(|i| i.get("id").unwrap().to_string()))
+            .flat_map(|p| {
+                p.get("images").and_then(Value::as_arr).unwrap().iter().map(|i| i.get("id").unwrap().to_string())
+            })
             .collect();
         assert_eq!(ids, (0..6).map(|n| format!("img-{n}.jpeg")).collect::<Vec<_>>());
         let md = pages[1].get("markdown").unwrap().to_string();
@@ -352,17 +366,21 @@ pub(crate) mod tests {
         let index: Vec<String> = pages.iter().map(|p| p.get("index").unwrap().to_string()).collect();
         assert_eq!(index, ["0", "1", "2"]);
         // the inputs are untouched
-        let rest_id = rest.get("pages").and_then(Value::as_arr).unwrap()[0].get("images").and_then(Value::as_arr).unwrap()[0]
-            .get("id")
-            .unwrap()
-            .to_string();
+        let rest_id =
+            rest.get("pages").and_then(Value::as_arr).unwrap()[0].get("images").and_then(Value::as_arr).unwrap()[0]
+                .get("id")
+                .unwrap()
+                .to_string();
         assert_eq!(rest_id, "img-0.jpeg");
     }
 
     #[test]
     fn an_id_is_replaced_only_as_a_whole_word() {
         let names = [("img-0.jpeg".to_string(), "img-4.jpeg".to_string())];
-        assert_eq!(replace_in("![a](img-0.jpeg) ximg-0.jpeg -img-0.jpeg img-0.jpegs (img-0.jpeg)", &names), "![a](img-4.jpeg) ximg-0.jpeg -img-0.jpeg img-0.jpegs (img-4.jpeg)");
+        assert_eq!(
+            replace_in("![a](img-0.jpeg) ximg-0.jpeg -img-0.jpeg img-0.jpegs (img-0.jpeg)", &names),
+            "![a](img-4.jpeg) ximg-0.jpeg -img-0.jpeg img-0.jpegs (img-4.jpeg)"
+        );
     }
 
     #[test]
@@ -379,7 +397,13 @@ pub(crate) mod tests {
     #[test]
     fn errors_name_the_status_only() {
         assert!(api_error(ApiError { status: Some(401) }, "x").contains("HTTP 401"));
-        assert_eq!(api_error(ApiError { status: Some(500) }, "Upload to Mistral"), "Upload to Mistral failed (HTTP 500).");
-        assert_eq!(api_error(ApiError { status: None }, "Upload to Mistral"), "Upload to Mistral failed. Check connectivity.");
+        assert_eq!(
+            api_error(ApiError { status: Some(500) }, "Upload to Mistral"),
+            "Upload to Mistral failed (HTTP 500)."
+        );
+        assert_eq!(
+            api_error(ApiError { status: None }, "Upload to Mistral"),
+            "Upload to Mistral failed. Check connectivity."
+        );
     }
 }

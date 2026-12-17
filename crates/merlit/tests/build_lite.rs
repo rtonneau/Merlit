@@ -65,11 +65,13 @@ use merlit_core::lite::Status;
 use merlit_core::mdtrim::strip_markers;
 
 const FOLDER: &str = "2099_Testauthor_synthetic_paper";
-const CORRECTED: &str = "<!-- page 1 -->\n\n# Synthetic paper\n\n<!-- page 2 -->\n\nBody text of the synthetic fixture paper.\n";
+const CORRECTED: &str =
+    "<!-- page 1 -->\n\n# Synthetic paper\n\n<!-- page 2 -->\n\nBody text of the synthetic fixture paper.\n";
 const YAML: &str = "- wrong: \"Body tcxt of\"\n  right: \"Body text of\"\n  page: 2\n";
 const SI_CORRECTED: &str =
     "<!-- page 1 -->\n\n# Supplementary information\n\n<!-- page 2 -->\n\nSupplementary text of the synthetic fixture paper.\n";
-const SI_ENTRY: &str = "- wrong: \"Supplementary tcxt of\"\n  right: \"Supplementary text of\"\n  page: 2\n  source: si\n";
+const SI_ENTRY: &str =
+    "- wrong: \"Supplementary tcxt of\"\n  right: \"Supplementary text of\"\n  page: 2\n  source: si\n";
 /// The machine name the command runs as in these tests (its settings file is env/LITETEST/).
 const MACHINE: &str = "LITETEST";
 
@@ -168,7 +170,10 @@ fn corrected(root: &Path, si: bool) -> Vec<String> {
 /// The corrections errors of the paper as `merlit check` reports them: (kind, message).
 fn check(root: &Path) -> Vec<(&'static str, String)> {
     let root = resolved_root(root);
-    correction_errors(&DiskSource::new(&root), &paths_of(&root), FOLDER).into_iter().map(|f| (f.kind, f.message)).collect()
+    correction_errors(&DiskSource::new(&root), &paths_of(&root), FOLDER)
+        .into_iter()
+        .map(|f| (f.kind, f.message))
+        .collect()
 }
 
 fn messages(root: &Path) -> Vec<String> {
@@ -176,7 +181,13 @@ fn messages(root: &Path) -> Vec<String> {
 }
 
 fn run(root: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_merlit")).env("COMPUTERNAME", MACHINE).arg("--root").arg(root).args(args).output().unwrap()
+    Command::new(env!("CARGO_BIN_EXE_merlit"))
+        .env("COMPUTERNAME", MACHINE)
+        .arg("--root")
+        .arg(root)
+        .args(args)
+        .output()
+        .unwrap()
 }
 
 /// The exit code and the standard output of `merlit --root <root> build lite <args>`.
@@ -292,7 +303,10 @@ fn lite_command_rebuilds_the_si_on_its_own_line() {
     write(&si_path(&root), &strip_markers(SI_CORRECTED));
     let (code, out) = lite_command(&root, &["--all"]);
     assert_eq!(code, 0, "{out}");
-    assert!(out.contains(&format!("written   {FOLDER} (SI)")) && out.contains(&format!("unchanged {FOLDER}\n")), "{out}");
+    assert!(
+        out.contains(&format!("written   {FOLDER} (SI)")) && out.contains(&format!("unchanged {FOLDER}\n")),
+        "{out}"
+    );
     assert_eq!(read(&si_path(&root)), SI_CORRECTED);
 }
 
@@ -440,7 +454,9 @@ fn check_fails_when_the_lite_text_lacks_the_corrections() {
     write(&lite_path(&root), &raw());
     let found = check(&root);
     assert!(
-        found.iter().any(|(k, e)| *k == KIND_CORRECTION_STALE && e.contains("differs from a rebuild") && e.contains(&format!("`merlit build lite {FOLDER}`"))),
+        found.iter().any(|(k, e)| *k == KIND_CORRECTION_STALE
+            && e.contains("differs from a rebuild")
+            && e.contains(&format!("`merlit build lite {FOLDER}`"))),
         "{found:?}"
     );
 }
@@ -598,7 +614,8 @@ fn an_si_correction_is_applied_on_rebuild() {
     assert_eq!(read(&si_path(&root)), SI_CORRECTED);
     assert_eq!(rebuild_si(&root), Status::Unchanged);
     assert!(check(&root).is_empty());
-    assert!(read(&paper(&root).join("assets").join("ocr.si.json")).contains("Supplementary tcxt")); // raw OCR untouched
+    assert!(read(&paper(&root).join("assets").join("ocr.si.json")).contains("Supplementary tcxt"));
+    // raw OCR untouched
 }
 
 #[test]
@@ -607,7 +624,9 @@ fn an_unmatched_si_correction_blocks_the_si_rebuild_only() {
     set_yaml(&root, &format!("{YAML}{}", SI_ENTRY.replace("Supplementary tcxt of", "Supplementary zzzz of")));
     let (status, details) = rebuild_with(&root, true, false);
     assert!(
-        status == Status::Corrections && details[0].contains("SI page 2") && details[0].contains("not found on the page"),
+        status == Status::Corrections
+            && details[0].contains("SI page 2")
+            && details[0].contains("not found on the page"),
         "{details:?}"
     );
     assert_eq!(rebuild(&root), Status::Unchanged);
@@ -727,11 +746,21 @@ fn build_lite_in_a_staging_copy_reads_the_ocr_response_from_the_source_data_root
     let ocr_before = std::fs::read(paper(&source).join("assets").join("ocr.json")).unwrap();
     // alone, the copy has no OCR response to rebuild from
     let o = run_from(&copy, None, &["build", "lite", FOLDER]);
-    assert!(String::from_utf8_lossy(&o.stdout).contains("no assets/ocr.json"), "{}", String::from_utf8_lossy(&o.stdout));
+    assert!(
+        String::from_utf8_lossy(&o.stdout).contains("no assets/ocr.json"),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
     assert_eq!(read(&lite_path(&copy)), strip_markers(CORRECTED));
     // with the source, it rebuilds the text in the copy, and writes nothing in the source or an OCR response in the copy
     let o = run_from(&copy, Some(&source), &["build", "lite", FOLDER]);
-    assert_eq!(o.status.code(), Some(0), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
     assert_eq!(read(&lite_path(&copy)), CORRECTED);
     assert!(!paper(&copy).join("assets").join("ocr.json").exists());
     assert_eq!(std::fs::read(paper(&source).join("assets").join("ocr.json")).unwrap(), ocr_before);
@@ -743,13 +772,16 @@ fn check_in_a_staging_copy_reads_the_ocr_response_from_the_source_data_root() {
     let source = base("stage-check");
     let copy = staging_copy(&source);
     write(&lite_path(&copy), &raw()); // the correction is not applied
-    let said = |source: Option<&Path>| String::from_utf8_lossy(&run_from(&copy, source, &["check", "--paper", FOLDER]).stdout).into_owned();
+    let said = |source: Option<&Path>| {
+        String::from_utf8_lossy(&run_from(&copy, source, &["check", "--paper", FOLDER]).stdout).into_owned()
+    };
     // alone: the heuristic on the committed text
     let alone = said(None);
     assert!(alone.contains("not applied") && !alone.contains("differs from a rebuild"), "{alone}");
     // with the source: the rebuild decides, as it does in the Data root itself
     let with = said(Some(&source));
     assert!(with.contains("differs from a rebuild") && !with.contains("not applied"), "{with}");
-    let in_source = String::from_utf8_lossy(&run_from(&source, None, &["check", "--paper", FOLDER]).stdout).into_owned();
+    let in_source =
+        String::from_utf8_lossy(&run_from(&source, None, &["check", "--paper", FOLDER]).stdout).into_owned();
     assert!(in_source.starts_with("OK"), "{in_source}");
 }

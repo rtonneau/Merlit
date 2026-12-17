@@ -128,7 +128,11 @@ mod starts {
         lock.lock().unwrap();
         let (listener, port) = listen();
         let token = "0123456789abcdef0123456789abcdef";
-        std::fs::write(state.join("app.json"), format!(r#"{{"pid":{},"port":{port},"token":"{token}"}}"#, std::process::id())).unwrap();
+        std::fs::write(
+            state.join("app.json"),
+            format!(r#"{{"pid":{},"port":{port},"token":"{token}"}}"#, std::process::id()),
+        )
+        .unwrap();
         let first = std::thread::spawn(move || {
             let (mut c, _) = listener.accept().unwrap();
             let mut sent = [0; 32];
@@ -151,7 +155,11 @@ mod starts {
         let lock = std::fs::File::create(state.join("app.lock")).unwrap();
         lock.lock().unwrap();
         let (listener, port) = listen();
-        std::fs::write(state.join("app.json"), format!(r#"{{"pid":{},"port":{port},"token":"{}"}}"#, std::process::id(), "0".repeat(32))).unwrap();
+        std::fs::write(
+            state.join("app.json"),
+            format!(r#"{{"pid":{},"port":{port},"token":"{}"}}"#, std::process::id(), "0".repeat(32)),
+        )
+        .unwrap();
         let first = std::thread::spawn(move || {
             for _ in 0..4 {
                 let (mut c, _) = listener.accept().unwrap();
@@ -183,7 +191,12 @@ mod starts {
         let s = Sandbox::new("other");
         let (listener, port) = listen();
         drop(listener);
-        let mut dashboard = s.command("dashboard", "another library", port).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        let mut dashboard = s
+            .command("dashboard", "another library", port)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
         let deadline = Instant::now() + Duration::from_secs(30);
         while TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(50));
@@ -211,7 +224,12 @@ mod starts {
         let (_held, port) = listen();
         let empty = s.0.join("no webview");
         std::fs::create_dir_all(&empty).unwrap();
-        let out = ends(s.command("app", "library", port).env("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", &empty).spawn().unwrap());
-        refused(&out, 1, &["WebView2", "https://developer.microsoft.com/microsoft-edge/webview2/", "`merlit dashboard`"]);
+        let out =
+            ends(s.command("app", "library", port).env("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", &empty).spawn().unwrap());
+        refused(
+            &out,
+            1,
+            &["WebView2", "https://developer.microsoft.com/microsoft-edge/webview2/", "`merlit dashboard`"],
+        );
     }
 }

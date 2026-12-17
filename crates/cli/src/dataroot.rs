@@ -32,9 +32,7 @@ pub fn missing_hint() -> String {
 }
 
 fn var(name: &str) -> Option<PathBuf> {
-    std::env::var_os(name)
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
+    std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
 /// `<dir>/merlit` of the first set variable of `names`, else `$HOME/<fallback>/merlit`.
@@ -42,17 +40,8 @@ fn base_dir(names: &[&str], fallback: &str) -> Result<PathBuf, String> {
     let dir = names
         .iter()
         .find_map(|n| var(n))
-        .or_else(|| {
-            var("HOME")
-                .or_else(|| var("USERPROFILE"))
-                .map(|h| h.join(fallback))
-        })
-        .ok_or_else(|| {
-            format!(
-                "cannot place the {APP_DIR} folder: none of {} nor HOME is set",
-                names.join(", ")
-            )
-        })?;
+        .or_else(|| var("HOME").or_else(|| var("USERPROFILE")).map(|h| h.join(fallback)))
+        .ok_or_else(|| format!("cannot place the {APP_DIR} folder: none of {} nor HOME is set", names.join(", ")))?;
     Ok(dir.join(APP_DIR))
 }
 
@@ -76,15 +65,8 @@ pub fn config_data_root() -> Result<Option<PathBuf>, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("cannot read {}: {e}", p.display())),
     };
-    let table: toml::Table = text
-        .parse()
-        .map_err(|e| format!("cannot read {}: {e}", p.display()))?;
-    Ok(table
-        .get("data_root")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from))
+    let table: toml::Table = text.parse().map_err(|e| format!("cannot read {}: {e}", p.display()))?;
+    Ok(table.get("data_root").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(PathBuf::from))
 }
 
 /// The Data root, as an absolute path: `flag` (`--data`), else `MERLIT_DATA`, else the User config.
@@ -97,27 +79,20 @@ pub fn resolve(flag: Option<&Path>) -> Result<PathBuf, String> {
         },
     };
     // absolute, so a child started in another working directory finds the same root
-    std::path::absolute(&found)
-        .map_err(|e| format!("cannot make {} absolute: {e}", found.display()))
+    std::path::absolute(&found).map_err(|e| format!("cannot make {} absolute: {e}", found.display()))
 }
 
 /// Write `data_root` to the User config (other keys are kept); the absolute path written.
 pub fn set_data_root(path: &Path) -> Result<PathBuf, String> {
-    let abs = std::path::absolute(path)
-        .map_err(|e| format!("cannot make {} absolute: {e}", path.display()))?;
+    let abs = std::path::absolute(path).map_err(|e| format!("cannot make {} absolute: {e}", path.display()))?;
     let abs = abs.components().collect::<PathBuf>();
     let p = config_path()?;
     let mut table = match std::fs::read_to_string(&p) {
-        Ok(t) => t
-            .parse::<toml::Table>()
-            .map_err(|e| format!("cannot read {}: {e}", p.display()))?,
+        Ok(t) => t.parse::<toml::Table>().map_err(|e| format!("cannot read {}: {e}", p.display()))?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => toml::Table::new(),
         Err(e) => return Err(format!("cannot read {}: {e}", p.display())),
     };
-    table.insert(
-        "data_root".into(),
-        toml::Value::String(abs.to_string_lossy().into_owned()),
-    );
+    table.insert("data_root".into(), toml::Value::String(abs.to_string_lossy().into_owned()));
     let dir = p.parent().expect("config path has a parent");
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     let tmp = dir.join(format!(".{CONFIG_FILE}.tmp"));
@@ -140,10 +115,7 @@ pub fn state_dir() -> Result<PathBuf, String> {
 /// Give a child process (which may change directory) this process's absolute Data root variable
 /// and state dir, so a relative `MERLIT_STATE_DIR` means the same folder to it.
 pub fn pin_data_and_state(cmd: &mut std::process::Command, root: &Path) {
-    cmd.env(
-        DATA_ENV,
-        std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf()),
-    );
+    cmd.env(DATA_ENV, std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf()));
     if let Ok(state) = state_dir() {
         cmd.env(STATE_DIR_ENV, state);
     }
@@ -176,28 +148,14 @@ pub fn state_root(root: &Path) -> Result<PathBuf, String> {
     use sha2::{Digest, Sha256};
     let path = canonical(root);
     let text = path.to_string_lossy();
-    let text = if cfg!(windows) {
-        text.to_lowercase()
-    } else {
-        text.into_owned()
-    };
-    let hash: String = Sha256::digest(text.as_bytes())
-        .iter()
-        .take(4)
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    let text = if cfg!(windows) { text.to_lowercase() } else { text.into_owned() };
+    let hash: String = Sha256::digest(text.as_bytes()).iter().take(4).map(|b| format!("{b:02x}")).collect();
     let name: String = path
         .file_name()
         .map(|n| {
             n.to_string_lossy()
                 .chars()
-                .map(|c| {
-                    if c.is_alphanumeric() || c == '-' || c == '_' {
-                        c
-                    } else {
-                        '_'
-                    }
-                })
+                .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
                 .collect()
         })
         .unwrap_or_else(|| "root".into());
@@ -209,8 +167,7 @@ pub fn state_root(root: &Path) -> Result<PathBuf, String> {
 pub fn state_path(root: &Path, rel: &str) -> PathBuf {
     // shortcut: with no state dir (no HOME, no variable) the state falls back to the temp dir,
     // since a caller that cannot return an error needs a place; upgrade when a caller can report it.
-    let base =
-        state_root(root).unwrap_or_else(|_| std::env::temp_dir().join(APP_DIR).join("state"));
+    let base = state_root(root).unwrap_or_else(|_| std::env::temp_dir().join(APP_DIR).join("state"));
     rel.split('/').fold(base, |p, part| p.join(part))
 }
 
@@ -231,10 +188,7 @@ mod tests {
         std::env::remove_var(DATA_ENV);
 
         let err = resolve(None).unwrap_err();
-        assert!(
-            err.contains("--data") && err.contains(DATA_ENV) && err.contains("settings set-data"),
-            "{err}"
-        );
+        assert!(err.contains("--data") && err.contains(DATA_ENV) && err.contains("settings set-data"), "{err}");
 
         // config, then env, then flag
         let written = set_data_root(&tmp.join("from-config")).unwrap();
@@ -242,37 +196,23 @@ mod tests {
         assert_eq!(resolve(None).unwrap(), written);
         std::env::set_var(DATA_ENV, tmp.join("from-env"));
         assert_eq!(resolve(None).unwrap(), tmp.join("from-env"));
-        assert_eq!(
-            resolve(Some(&tmp.join("from-flag"))).unwrap(),
-            tmp.join("from-flag")
-        );
+        assert_eq!(resolve(Some(&tmp.join("from-flag"))).unwrap(), tmp.join("from-flag"));
         // a relative --data (or variable) becomes absolute, for children that change directory
         assert!(resolve(Some(Path::new("rel/root"))).unwrap().is_absolute());
-        assert!(resolve(Some(Path::new("rel/root")))
-            .unwrap()
-            .ends_with("rel/root"));
+        assert!(resolve(Some(Path::new("rel/root"))).unwrap().ends_with("rel/root"));
         std::env::remove_var(DATA_ENV);
 
         // set-data keeps the other keys
         std::fs::write(cfg.join(CONFIG_FILE), "other = 1\ndata_root = 'x'\n").unwrap();
         set_data_root(&tmp.join("b")).unwrap();
         let text = std::fs::read_to_string(cfg.join(CONFIG_FILE)).unwrap();
-        assert!(
-            text.contains("other = 1") && text.contains("data_root"),
-            "{text}"
-        );
+        assert!(text.contains("other = 1") && text.contains("data_root"), "{text}");
         let _ = std::fs::remove_dir_all(&tmp);
 
         // one state folder per Data root, under the state dir
         let state = state_dir().unwrap();
-        let (a, b) = (
-            state_path(&tmp.join("a"), "cache/x"),
-            state_path(&tmp.join("b"), "cache/x"),
-        );
-        assert!(
-            a.starts_with(&state) && b.starts_with(&state) && a != b && a.ends_with("cache/x"),
-            "{a:?} {b:?}"
-        );
+        let (a, b) = (state_path(&tmp.join("a"), "cache/x"), state_path(&tmp.join("b"), "cache/x"));
+        assert!(a.starts_with(&state) && b.starts_with(&state) && a != b && a.ends_with("cache/x"), "{a:?} {b:?}");
         assert_eq!(a, state_path(&tmp.join("a"), "cache/x"));
     }
 }

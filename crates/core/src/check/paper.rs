@@ -34,7 +34,9 @@ pub fn valid_date(value: &str) -> bool {
     if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
         return false;
     }
-    let num = |r: std::ops::Range<usize>| -> Option<u32> { value.get(r).filter(|s| s.bytes().all(|c| c.is_ascii_digit())).and_then(|s| s.parse().ok()) };
+    let num = |r: std::ops::Range<usize>| -> Option<u32> {
+        value.get(r).filter(|s| s.bytes().all(|c| c.is_ascii_digit())).and_then(|s| s.parse().ok())
+    };
     let (Some(y), Some(m), Some(d)) = (num(0..4), num(5..7), num(8..10)) else { return false };
     let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
     let days = match m {
@@ -80,14 +82,17 @@ pub fn marker_errors(src: &dyn FileSource, paths: &Paths, rel: &str) -> Vec<Stri
             continue;
         }
         let Some(page) = marker_number(line) else {
-            errors.push(format!("{shown}:{number}: malformed page marker '{}' (want '<!-- page N -->')", head(line, 40)));
+            errors
+                .push(format!("{shown}:{number}: malformed page marker '{}' (want '<!-- page N -->')", head(line, 40)));
             continue;
         };
         found += 1;
         if page < 1 {
             errors.push(format!("{shown}:{number}: page marker {page} (PDF page indexes start at 1)"));
         } else if page <= previous {
-            errors.push(format!("{shown}:{number}: page marker {page} does not follow page {previous} (must be strictly increasing)"));
+            errors.push(format!(
+                "{shown}:{number}: page marker {page} does not follow page {previous} (must be strictly increasing)"
+            ));
         }
         previous = previous.max(page);
     }
@@ -104,16 +109,29 @@ fn tagged<'a>(errors: Vec<String>, folder: &'a str, kind: &'static str) -> impl 
 /// check.py `nested_hint`: the extra text for a `papers/` child that holds paper folders instead
 /// of a card (the first one in listing order).
 fn nested_hint(src: &dyn FileSource, dir: &str, folder: &str) -> String {
-    let inner = src.list_dir(dir).unwrap_or_default().into_iter().find(|c| src.is_dir(&format!("{dir}/{c}")) && src.is_file(&format!("{dir}/{c}/card.md")));
+    let inner = src
+        .list_dir(dir)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|c| src.is_dir(&format!("{dir}/{c}")) && src.is_file(&format!("{dir}/{c}/card.md")));
     match inner {
-        Some(first) => format!(" ('{folder}' holds paper folders ({first}, ...): the layout is flat, papers/<folder>/)"),
+        Some(first) => {
+            format!(" ('{folder}' holds paper folders ({first}, ...): the layout is flat, papers/<folder>/)")
+        }
         None => String::new(),
     }
 }
 
 /// The card checks: frontmatter, required fields, key shape and uniqueness, year, added date,
 /// the obsolete `topic`, the tags.
-fn card_errors(card_shown: &str, folder: &str, fm: &Frontmatter, tags_ok: &BTreeSet<String>, keys: &mut BTreeMap<String, String>, paths: &Paths) -> Vec<Failure> {
+fn card_errors(
+    card_shown: &str,
+    folder: &str,
+    fm: &Frontmatter,
+    tags_ok: &BTreeSet<String>,
+    keys: &mut BTreeMap<String, String>,
+    paths: &Paths,
+) -> Vec<Failure> {
     let mut out = Vec::new();
     let mut push = |message: String, kind: &'static str| out.push(Failure::new(message, Some(folder), kind));
     for f in REQUIRED {
@@ -126,7 +144,13 @@ fn card_errors(card_shown: &str, folder: &str, fm: &Frontmatter, tags_ok: &BTree
             push(format!("{card_shown}: bad key shape '{key}' (want FirstAuthor_Year[a-z])"), "card");
         }
         match keys.get(&key) {
-            Some(other) => push(format!("{card_shown}: duplicate key '{key}' (also in {})", paths.show(&format!("{PAPERS_DIR}/{other}/card.md"))), "card"),
+            Some(other) => push(
+                format!(
+                    "{card_shown}: duplicate key '{key}' (also in {})",
+                    paths.show(&format!("{PAPERS_DIR}/{other}/card.md"))
+                ),
+                "card",
+            ),
             None => {
                 keys.insert(key, folder.to_string());
             }
@@ -172,9 +196,15 @@ fn records_errors(src: &dyn FileSource, paths: &Paths, folder: &str, key: Option
         return Vec::new();
     }
     let shown = paths.show(&rel);
-    let prefixed = |errors: Vec<String>| errors.into_iter().map(|e| Failure::new(format!("{shown}: {e}"), Some(folder), "records")).collect::<Vec<_>>();
+    let prefixed = |errors: Vec<String>| {
+        errors.into_iter().map(|e| Failure::new(format!("{shown}: {e}"), Some(folder), "records")).collect::<Vec<_>>()
+    };
     // records.py read the file as UTF-8 bytes, line breaks untouched
-    let text = match src.read(&rel).map_err(|e| format!("cannot read it ({e})")).and_then(|b| String::from_utf8(b).map_err(|_| "not UTF-8 text".to_string())) {
+    let text = match src
+        .read(&rel)
+        .map_err(|e| format!("cannot read it ({e})"))
+        .and_then(|b| String::from_utf8(b).map_err(|_| "not UTF-8 text".to_string()))
+    {
         Ok(t) => t,
         Err(e) => return prefixed(vec![e]),
     };
@@ -203,8 +233,14 @@ fn figures_errors(src: &dyn FileSource, paths: &Paths, folder: &str, key: Option
         return Vec::new();
     }
     let shown = paths.show(&rel);
-    let prefixed = |errors: Vec<String>| errors.into_iter().map(|e| Failure::new(format!("{shown}: {e}"), Some(folder), "figures")).collect::<Vec<_>>();
-    let text = match src.read(&rel).map_err(|e| format!("cannot read it ({e})")).and_then(|b| String::from_utf8(b).map_err(|_| "not UTF-8 text".to_string())) {
+    let prefixed = |errors: Vec<String>| {
+        errors.into_iter().map(|e| Failure::new(format!("{shown}: {e}"), Some(folder), "figures")).collect::<Vec<_>>()
+    };
+    let text = match src
+        .read(&rel)
+        .map_err(|e| format!("cannot read it ({e})"))
+        .and_then(|b| String::from_utf8(b).map_err(|_| "not UTF-8 text".to_string()))
+    {
         Ok(t) => t,
         Err(e) => return prefixed(vec![e]),
     };
@@ -219,7 +255,10 @@ fn figures_errors(src: &dyn FileSource, paths: &Paths, folder: &str, key: Option
     // records.yaml: none is an empty list; one that does not parse is reported by its own check
     let records_rel = format!("{dir}/{}", records::RECORDS_NAME);
     let doc = if src.is_file(&records_rel) {
-        src.read_utf8(&records_rel).map(|t| records::parse(&t)).filter(|(_, errors)| errors.is_empty()).map(|(doc, _)| doc)
+        src.read_utf8(&records_rel)
+            .map(|t| records::parse(&t))
+            .filter(|(_, errors)| errors.is_empty())
+            .map(|(doc, _)| doc)
     } else {
         Some(records::Doc::default())
     };
@@ -228,14 +267,24 @@ fn figures_errors(src: &dyn FileSource, paths: &Paths, folder: &str, key: Option
 
 /// Every check of the paper folder `papers/<folder>`; `keys` collects the card keys (key ->
 /// folder) for the duplicate check and the synthesis pages.
-pub fn paper_errors(src: &dyn FileSource, paths: &Paths, folder: &str, tags_ok: &BTreeSet<String>, keys: &mut BTreeMap<String, String>) -> Vec<Failure> {
+pub fn paper_errors(
+    src: &dyn FileSource,
+    paths: &Paths,
+    folder: &str,
+    tags_ok: &BTreeSet<String>,
+    keys: &mut BTreeMap<String, String>,
+) -> Vec<Failure> {
     let dir = format!("{PAPERS_DIR}/{folder}");
     let card = format!("{dir}/card.md");
     let card_shown = paths.show(&card);
     let mut out = Vec::new();
     let mut fm = None;
     if !src.is_file(&card) {
-        out.push(Failure::new(format!("{card_shown}: missing card.md{}", nested_hint(src, &dir, folder)), Some(folder), "card"));
+        out.push(Failure::new(
+            format!("{card_shown}: missing card.md{}", nested_hint(src, &dir, folder)),
+            Some(folder),
+            "card",
+        ));
     } else {
         match read_py(src, &card) {
             Err(e) => out.push(Failure::new(format!("{card_shown}: {e}"), Some(folder), "card")),
@@ -252,10 +301,15 @@ pub fn paper_errors(src: &dyn FileSource, paths: &Paths, folder: &str, tags_ok: 
     }
     let lite = format!("{dir}/{folder}.lite.md");
     if !src.is_file(&lite) {
-        let mut found: Vec<String> = glob(src, paths, &dir, ".lite.md").into_iter().filter(|n| !n.ends_with(".si.lite.md")).collect();
+        let mut found: Vec<String> =
+            glob(src, paths, &dir, ".lite.md").into_iter().filter(|n| !n.ends_with(".si.lite.md")).collect();
         found.sort();
         let extra = if found.is_empty() { String::new() } else { format!(" (found {})", found.join(", ")) };
-        out.push(Failure::new(format!("{}: missing .lite.md named after the folder{extra}", paths.show(&lite)), Some(folder), "lite"));
+        out.push(Failure::new(
+            format!("{}: missing .lite.md named after the folder{extra}", paths.show(&lite)),
+            Some(folder),
+            "lite",
+        ));
     } else {
         out.extend(tagged(marker_errors(src, paths, &lite), folder, "markers"));
     }
@@ -263,7 +317,11 @@ pub fn paper_errors(src: &dyn FileSource, paths: &Paths, folder: &str, tags_ok: 
     for si in glob(src, paths, &dir, ".si.lite.md") {
         let rel = format!("{dir}/{si}");
         if si != expected {
-            out.push(Failure::new(format!("{}: the SI text must be named {expected}", paths.show(&rel)), Some(folder), "lite"));
+            out.push(Failure::new(
+                format!("{}: the SI text must be named {expected}", paths.show(&rel)),
+                Some(folder),
+                "lite",
+            ));
         } else {
             out.extend(tagged(marker_errors(src, paths, &rel), folder, "markers"));
         }
@@ -274,7 +332,11 @@ pub fn paper_errors(src: &dyn FileSource, paths: &Paths, folder: &str, tags_ok: 
     out.extend(records_errors(src, paths, folder, key.as_deref()));
     out.extend(figures_errors(src, paths, folder, key.as_deref()));
     if !src.is_dir(&format!("{dir}/assets")) {
-        out.push(Failure::new(format!("{}: missing assets/ directory", paths.show(&format!("{dir}/assets"))), Some(folder), "assets"));
+        out.push(Failure::new(
+            format!("{}: missing assets/ directory", paths.show(&format!("{dir}/assets"))),
+            Some(folder),
+            "assets",
+        ));
     }
     out
 }

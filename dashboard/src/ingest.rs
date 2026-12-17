@@ -18,9 +18,9 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use merlit_cli::ingest::{state_dir, state_file};
 use crate::issues::safe_name;
 use crate::tasks::{self, BatchSlot, Launcher};
+use merlit_cli::ingest::{state_dir, state_file};
 
 const LOCK_NAME: &str = "ingest.lock";
 /// Most bytes of the run log the Library receives.
@@ -169,7 +169,12 @@ pub struct IngestStarted {
 
 /// What `start` refuses before it writes anything (nothing chosen, a run or a Batch live, the lock
 /// file, a path that is not a Loose PDF), else the queued entry of each chosen PDF.
-pub fn check_start(root: &Path, pdfs: &[String], ingest: &BatchSlot, batch: &BatchSlot) -> Result<Vec<Value>, IngestError> {
+pub fn check_start(
+    root: &Path,
+    pdfs: &[String],
+    ingest: &BatchSlot,
+    batch: &BatchSlot,
+) -> Result<Vec<Value>, IngestError> {
     if pdfs.is_empty() {
         return Err(IngestError::Invalid("no PDF is selected".into()));
     }
@@ -314,9 +319,9 @@ fn uploads_path(root: &Path) -> PathBuf {
 /// The Upload record; a missing file is empty, an unreadable one an error (never overwritten then).
 fn load_uploads(root: &Path) -> Result<Vec<Upload>, IngestError> {
     match fs::read(uploads_path(root)) {
-        Ok(b) => serde_json::from_slice::<UploadRecord>(&b)
-            .map(|r| r.uploads)
-            .map_err(|e| IngestError::Io(format!("the Upload record {UPLOADS_NAME} is malformed ({e}); fix or delete it"))),
+        Ok(b) => serde_json::from_slice::<UploadRecord>(&b).map(|r| r.uploads).map_err(|e| {
+            IngestError::Io(format!("the Upload record {UPLOADS_NAME} is malformed ({e}); fix or delete it"))
+        }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => Err(IngestError::Io(format!("cannot read the Upload record {UPLOADS_NAME}: {e}"))),
     }
@@ -455,7 +460,8 @@ mod tests {
 
     fn stub(root: &Path) -> Launcher {
         let script = root.join("stub.py");
-        fs::write(&script, "import sys, time\nprint('stub', ' '.join(sys.argv[1:]), flush=True)\ntime.sleep(3)\n").unwrap();
+        fs::write(&script, "import sys, time\nprint('stub', ' '.join(sys.argv[1:]), flush=True)\ntime.sleep(3)\n")
+            .unwrap();
         Launcher { program: "python".into(), args: vec![script.display().to_string()] }
     }
 
@@ -553,7 +559,7 @@ mod tests {
         record_upload(&root, "papers/2020_Old_paper/si.pdf", at("2026-10-01T10:00:00")).unwrap();
         record_upload(&root, "papers/new.pdf", at("2026-11-20T10:00:00")).unwrap();
         record_upload(&root, "papers/gone.pdf", at("2026-10-01T10:00:00")).unwrap(); // converted since
-        // 29 days 23 h after the oldest upload: nothing is due yet, the gone entry is dropped
+                                                                                     // 29 days 23 h after the oldest upload: nothing is due yet, the gone entry is dropped
         let e = expire_uploads(&root, at("2026-10-31T09:00:00"), &HashSet::new(), test_bin).unwrap();
         assert_eq!(e, Expired::default());
         assert_eq!(record(&root).len(), 3);
@@ -576,7 +582,10 @@ mod tests {
         assert_eq!(record(&root).len(), 1);
         // a malformed record is an error and is never overwritten
         fs::write(uploads_path(&root), b"{not json").unwrap();
-        assert!(matches!(expire_uploads(&root, at("2027-01-01T00:00:00"), &HashSet::new(), test_bin), Err(IngestError::Io(_))));
+        assert!(matches!(
+            expire_uploads(&root, at("2027-01-01T00:00:00"), &HashSet::new(), test_bin),
+            Err(IngestError::Io(_))
+        ));
         assert!(matches!(record_upload(&root, "papers/x.pdf", at("2027-01-01T00:00:00")), Err(IngestError::Io(_))));
         assert_eq!(fs::read(uploads_path(&root)).unwrap(), b"{not json");
     }
@@ -591,9 +600,16 @@ mod tests {
         fs::write(root.join("papers/2020_Old_paper/notes.txt"), b"x").unwrap();
         record_upload(&root, "papers/a.pdf", at("2026-11-26T10:00:00")).unwrap();
         let none = HashSet::new();
-        for bad in ["papers/../x.pdf", "../papers/a.pdf", "papers/2020_Old_paper/card.md", "papers/2020_Old_paper/notes.txt",
-            "C:/x/a.pdf", "papers/missing.pdf", "papers/a/b/c.pdf", "papers\\a.pdf"]
-        {
+        for bad in [
+            "papers/../x.pdf",
+            "../papers/a.pdf",
+            "papers/2020_Old_paper/card.md",
+            "papers/2020_Old_paper/notes.txt",
+            "C:/x/a.pdf",
+            "papers/missing.pdf",
+            "papers/a/b/c.pdf",
+            "papers\\a.pdf",
+        ] {
             assert!(matches!(remove_loose(&root, bad, &none, test_bin), Err(IngestError::Invalid(_))), "{bad}");
         }
         let busy: HashSet<String> = ["papers/b.pdf".to_string()].into();

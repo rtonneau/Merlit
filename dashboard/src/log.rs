@@ -191,7 +191,8 @@ impl Inner {
         self.next = self.next.max(entry.id + 1);
         self.entries.push_back(entry);
         for (detail, max) in [(false, ACTIONS_MAX), (true, DETAILS_MAX)] {
-            let mut over = self.entries.iter().filter(|e| (e.kind == LogKind::Detail) == detail).count().saturating_sub(max);
+            let mut over =
+                self.entries.iter().filter(|e| (e.kind == LogKind::Detail) == detail).count().saturating_sub(max);
             self.entries.retain(|e| {
                 let drop = over > 0 && (e.kind == LogKind::Detail) == detail;
                 over -= usize::from(drop);
@@ -255,7 +256,8 @@ impl Log {
                 }
                 None => {
                     let id = inner.next.max(1); // from 1: 0 is "nothing seen yet" to the page
-                    let entry = LogEntry { id, time: time.clone(), kind, name, source, outcome, reason, count: 1, last: time };
+                    let entry =
+                        LogEntry { id, time: time.clone(), kind, name, source, outcome, reason, count: 1, last: time };
                     inner.push(entry.clone());
                     entry
                 }
@@ -314,7 +316,13 @@ fn read(path: &Path) -> (Inner, usize, bool) {
 
 /// The thread that writes: appends each entry, and rewrites the file with what is kept when it holds
 /// about twice the limits. A write that fails is lost and the next one tries again.
-fn write_loop(path: &Path, shared: &Mutex<Inner>, rx: &mpsc::Receiver<Message>, mut lines: usize, mut unterminated: bool) {
+fn write_loop(
+    path: &Path,
+    shared: &Mutex<Inner>,
+    rx: &mpsc::Receiver<Message>,
+    mut lines: usize,
+    mut unterminated: bool,
+) {
     let mut file: Option<fs::File> = None;
     for message in rx {
         // Without the test-only `Flush`, `Append` is all there is.
@@ -344,7 +352,8 @@ fn write_loop(path: &Path, shared: &Mutex<Inner>, rx: &mpsc::Receiver<Message>, 
         lines += 1;
         if lines > 2 * (ACTIONS_MAX + DETAILS_MAX) {
             file = None;
-            let kept: Vec<LogEntry> = shared.lock().unwrap_or_else(|e| e.into_inner()).entries.iter().cloned().collect();
+            let kept: Vec<LogEntry> =
+                shared.lock().unwrap_or_else(|e| e.into_inner()).entries.iter().cloned().collect();
             let text: String = kept.iter().filter_map(|e| serde_json::to_string(e).ok()).map(|l| l + "\n").collect();
             let tmp = path.with_extension("jsonl.tmp");
             if fs::write(&tmp, text).and_then(|()| fs::rename(&tmp, path)).is_ok() {
@@ -510,7 +519,8 @@ fn fallback_name(asked: &Asked) -> String {
 async fn finish(log: &Log, asked: Asked, res: Response) -> Response {
     let status = res.status();
     let note = res.extensions().get::<Note>().cloned().unwrap_or_default();
-    let refused_agent = asked.source == LogSource::Agent && matches!(status, StatusCode::FORBIDDEN | StatusCode::LOCKED);
+    let refused_agent =
+        asked.source == LogSource::Agent && matches!(status, StatusCode::FORBIDDEN | StatusCode::LOCKED);
     let read = matches!(asked.method, Method::GET | Method::HEAD);
     // A read that works, and a page asset that is not there, leave nothing.
     let silent = if read {
@@ -608,7 +618,10 @@ pub fn ingest_ended(log: Arc<Log>, source: LogSource, status: PathBuf) -> tasks:
                 reason.push_str("; the final steps were done");
             } else {
                 outcome = LogOutcome::Failed;
-                reason.push_str(&format!("; the final steps failed: {}", result["output"].as_str().unwrap_or_default().trim()));
+                reason.push_str(&format!(
+                    "; the final steps failed: {}",
+                    result["output"].as_str().unwrap_or_default().trim()
+                ));
             }
         }
         log.action("Ingest run ended", source, outcome, reason);
@@ -665,7 +678,8 @@ mod tests {
         let app = app_on(&root, &log);
         let (st, _) = send(&app, json_("POST", "/api/collections", Some(json!({ "name": "Mine" })), false)).await;
         assert_eq!(st, StatusCode::CREATED);
-        let (st, _) = send(&app, json_("PUT", "/api/papers/2099_T_p/meta", Some(json!({ "title": "Saved" })), false)).await;
+        let (st, _) =
+            send(&app, json_("PUT", "/api/papers/2099_T_p/meta", Some(json!({ "title": "Saved" })), false)).await;
         assert_eq!(st, StatusCode::OK);
         // refused (4xx) and failed (5xx)
         let (st, _) = send(&app, json_("PUT", "/api/collections/none", Some(json!({ "name": "X" })), false)).await;
@@ -675,7 +689,10 @@ mod tests {
         let all = entries(&app).await;
         let created = named_entry(&all, "Create collection");
         assert_eq!(created["id"], 1, "the page takes 0 for nothing seen yet");
-        assert_eq!((field(&created, "kind"), field(&created, "source"), field(&created, "outcome")), ("action", "user", "done"));
+        assert_eq!(
+            (field(&created, "kind"), field(&created, "source"), field(&created, "outcome")),
+            ("action", "user", "done")
+        );
         assert!(field(&created, "reason").contains("Mine"), "it says which one: {created}");
         let saved = named_entry(&all, "Save card 2099_T_p");
         assert_eq!(field(&saved, "outcome"), "done");
@@ -686,7 +703,8 @@ mod tests {
         assert_eq!(all.len(), 3, "{all:#?}");
         assert_eq!(field(&all[0], "name"), "Edit collection none");
         // an agent's write is the agent's
-        let (st, _) = send(&app, json_("PUT", "/api/papers/2099_T_p/meta", Some(json!({ "title": "By agent" })), true)).await;
+        let (st, _) =
+            send(&app, json_("PUT", "/api/papers/2099_T_p/meta", Some(json!({ "title": "By agent" })), true)).await;
         assert_eq!(st, StatusCode::OK);
         let all = entries(&app).await;
         assert_eq!((field(&all[0], "name"), field(&all[0], "source")), ("Save card 2099_T_p", "agent"));
@@ -740,11 +758,19 @@ mod tests {
                 continue;
             }
             let named = NAMES.iter().any(|n| n.method == method && n.route == route);
-            assert!(named || BOOKKEEPING.contains(&route.as_str()), "{method} {route} has no name in log.rs: add it to NAMES, or to BOOKKEEPING");
+            assert!(
+                named || BOOKKEEPING.contains(&route.as_str()),
+                "{method} {route} has no name in log.rs: add it to NAMES, or to BOOKKEEPING"
+            );
         }
         // no name for a route that is gone, and no `{}` where the route has no parameter
         for n in NAMES {
-            assert!(registered.contains(&(n.method.to_string(), n.route.to_string())), "{} {} is not a route", n.method, n.route);
+            assert!(
+                registered.contains(&(n.method.to_string(), n.route.to_string())),
+                "{} {} is not a route",
+                n.method,
+                n.route
+            );
             assert!(!n.name.contains("{}") || n.route.contains('{'), "{} {}", n.method, n.route);
         }
         for route in BOOKKEEPING {
@@ -773,7 +799,9 @@ mod tests {
         let (st, asked) = send(&app, json_("POST", "/api/link/confirm", Some(ask), true)).await;
         assert_eq!(st, StatusCode::OK, "{asked}");
         let id = asked["id"].as_str().unwrap();
-        let (st, ended) = send(&app, json_("POST", &format!("/api/link/confirm/{id}/accept"), Some(json!({ "tab": tab.id })), false)).await;
+        let (st, ended) =
+            send(&app, json_("POST", &format!("/api/link/confirm/{id}/accept"), Some(json!({ "tab": tab.id })), false))
+                .await;
         assert_eq!((st, &ended["state"]), (StatusCode::OK, &json!("done")), "{ended}");
         let all = entries(&app).await;
         let asked = named_entry(&all, "Ask for a Confirm request");
@@ -788,7 +816,9 @@ mod tests {
         send(&app, json_("POST", &format!("/api/link/tabs/{}/focus", tab.id), Some(json!({ "at": 5 })), false)).await;
         assert_eq!(entries(&app).await.len(), before);
         // the issue is done now: a second request is refused
-        let (st, asked) = send(&app, json_("POST", "/api/link/confirm", Some(json!({ "action": "done", "issue": "decided" })), true)).await;
+        let (st, asked) =
+            send(&app, json_("POST", "/api/link/confirm", Some(json!({ "action": "done", "issue": "decided" })), true))
+                .await;
         assert_eq!(st, StatusCode::CONFLICT, "{asked}");
         assert_eq!(field(&entries(&app).await[0], "outcome"), "refused");
         let _ = fs::remove_dir_all(&root);
@@ -869,7 +899,8 @@ mod tests {
         let link = Arc::new(link::Link::new());
         let ingest = launcher(&root, "ingest", 3, r#"{'ok': False, 'output': 'build broke'}"#);
         let batch = launcher(&root, "batch", 0, "None");
-        let app = crate::app_with_log(root.clone(), batch, ingest, tasks::Launcher::default_generator(), link, log.clone());
+        let app =
+            crate::app_with_log(root.clone(), batch, ingest, tasks::Launcher::default_generator(), link, log.clone());
         // a Batch whose launcher exits 0
         let (st, v) = send(&app, json_("POST", "/api/tasks/start", Some(json!({ "ocr_cap": 0 })), false)).await;
         assert_eq!(st, StatusCode::OK, "{v}");
@@ -879,7 +910,8 @@ mod tests {
         assert_eq!((field(&ended, "outcome"), field(&ended, "source")), ("done", "user"));
         assert_eq!(field(&ended, "reason"), "the launcher exited with code 0");
         // an Ingest run whose launcher fails and writes a failed final result
-        let (st, v) = send(&app, json_("POST", "/api/ingest/start", Some(json!({ "pdfs": ["papers/loose.pdf"] })), false)).await;
+        let (st, v) =
+            send(&app, json_("POST", "/api/ingest/start", Some(json!({ "pdfs": ["papers/loose.pdf"] })), false)).await;
         assert_eq!(st, StatusCode::OK, "{v}");
         assert_eq!(field(&entry_named(&app, "Start an Ingest run").await, "outcome"), "done");
         let ended = entry_named(&app, "Ingest run ended").await;
@@ -982,7 +1014,10 @@ mod tests {
         log.flush();
         let kept = log.entries();
         let count = |entries: &[LogEntry], kind: LogKind| entries.iter().filter(|e| e.kind == kind).count();
-        assert_eq!((count(&kept, LogKind::Action) + count(&kept, LogKind::Error), count(&kept, LogKind::Detail)), (ACTIONS_MAX, DETAILS_MAX));
+        assert_eq!(
+            (count(&kept, LogKind::Action) + count(&kept, LogKind::Error), count(&kept, LogKind::Detail)),
+            (ACTIONS_MAX, DETAILS_MAX)
+        );
         drop(log);
         // a broken line, and a last line cut short
         let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();

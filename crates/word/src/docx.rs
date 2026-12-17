@@ -91,7 +91,10 @@ impl<'a> Package<'a> {
         }
         spans.sort_unstable();
         let packed = spans.iter().try_fold(0u64, |sum, (a, b)| sum.checked_add(b - a));
-        if packed.is_none_or(|p| p > file.len() as u64) || spans.windows(2).any(|w| w[1].0 < w[0].1) || spans.last().is_some_and(|s| s.1 > file.len() as u64) {
+        if packed.is_none_or(|p| p > file.len() as u64)
+            || spans.windows(2).any(|w| w[1].0 < w[0].1)
+            || spans.last().is_some_and(|s| s.1 > file.len() as u64)
+        {
             return Err("the file is damaged: its parts overlap".into());
         }
         let mut left = XML_MAX;
@@ -108,7 +111,9 @@ impl<'a> Package<'a> {
             file = zip.by_index(entry).map_err(|e| format!("{name} cannot be read ({e})"))?;
             let mut bytes = Vec::new();
             file.by_ref().take(left + 1).read_to_end(&mut bytes).map_err(|e| format!("{name} cannot be read ({e})"))?;
-            left = left.checked_sub(bytes.len() as u64).ok_or_else(|| format!("the text of the file is larger than {} MB", XML_MAX >> 20))?;
+            left = left
+                .checked_sub(bytes.len() as u64)
+                .ok_or_else(|| format!("the text of the file is larger than {} MB", XML_MAX >> 20))?;
             if bytes.windows(9).any(|w| w == b"<!DOCTYPE") {
                 return Err(format!("{name} has a document type declaration, which Word never writes"));
             }
@@ -267,7 +272,10 @@ impl<'a> Xml<'a> {
                     mine.push(prefix.to_string());
                     in_force += 1;
                     if in_force > NAMESPACES_MAX {
-                        return Err(damaged(start, format!("more than {NAMESPACES_MAX} namespaces are declared at once")));
+                        return Err(damaged(
+                            start,
+                            format!("more than {NAMESPACES_MAX} namespaces are declared at once"),
+                        ));
                     }
                 }
             }
@@ -276,12 +284,17 @@ impl<'a> Xml<'a> {
             let word = match bound.get(prefix).and_then(|n| n.last()) {
                 Some(n) if n == W => Some(W),
                 Some(n) if n == W_STRICT => Some(W_STRICT),
-                None if !prefix.is_empty() && prefix != "xml" => return Err(damaged(start, format!("the prefix {prefix} is not declared"))),
+                None if !prefix.is_empty() && prefix != "xml" => {
+                    return Err(damaged(start, format!("the prefix {prefix} is not declared")))
+                }
                 _ => None,
             };
             let end = base + reader.buffer_position() as usize;
             // the name as it stands in the text, so that it lives as long as the text
-            let at = text.get(start + 1..start + 1 + full.len()).filter(|n| *n == full).ok_or_else(|| damaged(start, "a tag has no name".into()))?;
+            let at = text
+                .get(start + 1..start + 1 + full.len())
+                .filter(|n| *n == full)
+                .ok_or_else(|| damaged(start, "a tag has no name".into()))?;
             let at = &at[full.len() - local.len()..];
             nodes.push(Node { name: at, word, parent: open.last().copied(), start, inner: end, inner_end: end, end });
             if empty {
@@ -313,7 +326,8 @@ impl<'a> Xml<'a> {
     /// The attribute of this name, whatever its prefix.
     pub fn attr(&self, i: usize, name: &str) -> Option<String> {
         let tag = self.tag(i);
-        let found = tag.attributes().with_checks(false).flatten().find(|a| a.key.local_name().as_ref() == name.as_bytes())?;
+        let found =
+            tag.attributes().with_checks(false).flatten().find(|a| a.key.local_name().as_ref() == name.as_bytes())?;
         found.unescape_value().ok().map(|v| v.into_owned())
     }
 
@@ -518,7 +532,10 @@ impl Fields {
                             stories[now].1.pop();
                         }
                         // of a code that a tracked change replaced, the new one counts
-                        (What::Content, Some(f)) if out.fields[f].separate.is_none() && (!item.deleted || out.items[out.fields[f].begin].deleted) => {
+                        (What::Content, Some(f))
+                            if out.fields[f].separate.is_none()
+                                && (!item.deleted || out.items[out.fields[f].begin].deleted) =>
+                        {
                             out.fields[f].code.push_str(&written(xml, i)?);
                         }
                         _ => {}
@@ -538,7 +555,14 @@ impl Fields {
             return Err(format!("it holds more than {FIELD_DEPTH_MAX} fields inside one another"));
         }
         let begin = self.items.len();
-        self.fields.push(Field { begin, separate: None, end: None, code: String::new(), within: open.last().copied(), in_box: *in_box });
+        self.fields.push(Field {
+            begin,
+            separate: None,
+            end: None,
+            code: String::new(),
+            within: open.last().copied(),
+            in_box: *in_box,
+        });
         open.push(self.fields.len() - 1);
         self.items.push(item);
         Ok(())
@@ -570,7 +594,10 @@ impl Fields {
     /// The fields that begin between two items, in the story of `f`.
     pub fn fields_in(&self, f: usize, range: Range<usize>) -> impl Iterator<Item = &Field> + '_ {
         let story = self.items[self.fields[f].begin].story;
-        self.fields[f + 1..].iter().take_while(move |g| g.begin < range.end).filter(move |g| g.begin >= range.start && self.items[g.begin].story == story)
+        self.fields[f + 1..]
+            .iter()
+            .take_while(move |g| g.begin < range.end)
+            .filter(move |g| g.begin >= range.start && self.items[g.begin].story == story)
     }
 
     /// The change that deletes the data of a `fldSimple`.

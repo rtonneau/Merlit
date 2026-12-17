@@ -56,11 +56,8 @@ pub const OCR_RULE: &str = "Bash(merlit ocr *)";
 /// [`CROSSREF_RULES`] instead.
 pub const CROSSREF_DOMAINS: [&str; 2] = ["api.crossref.org", "crossref.org"];
 pub const CROSSREF_CLI: &str = "merlit crossref";
-pub const CROSSREF_RULES: [&str; 3] = [
-    "Bash(merlit crossref work *)",
-    "Bash(merlit crossref search *)",
-    "Bash(merlit crossref bibtex *)",
-];
+pub const CROSSREF_RULES: [&str; 3] =
+    ["Bash(merlit crossref work *)", "Bash(merlit crossref search *)", "Bash(merlit crossref bibtex *)"];
 /// Generated from the records.yaml files (`merlit build db`).
 pub const DB_FILES: [&str; 2] = ["records.sql", "records.sqlite"];
 /// Generated from the cards.
@@ -71,11 +68,13 @@ pub fn new_done(date: &str) -> String {
 }
 pub const INGEST_SKILL: &str = ".claude/skills/ingest-papers/SKILL.md";
 /// The check failure kinds an agent can repair from the base itself.
-pub const MECHANICAL: [&str; 3] = [crate::check::KIND_CARD_FIELD, crate::check::KIND_STALE_TAG, crate::check::KIND_CORRECTION_STALE];
+pub const MECHANICAL: [&str; 3] =
+    [crate::check::KIND_CARD_FIELD, crate::check::KIND_STALE_TAG, crate::check::KIND_CORRECTION_STALE];
 /// INDEX.md / library.bib out of date: every task and `accept` regenerates them.
 pub const SKIPPED_KINDS: [&str; 1] = ["generated"];
 /// What the install step is, in the messages of a `merlit` that cannot run.
-pub const INSTALL_HINT: &str = "run dashboard/install.ps1 (it runs `cargo install --path crates/merlit`), or set MERLIT_BIN";
+pub const INSTALL_HINT: &str =
+    "run dashboard/install.ps1 (it runs `cargo install --path crates/merlit`), or set MERLIT_BIN";
 
 // ---- a task file ---------------------------------------------------------------
 
@@ -444,7 +443,8 @@ pub fn first_five(items: &[String]) -> String {
 pub fn valid_date(date: &str) -> bool {
     let d = date.strip_suffix('\n').unwrap_or(date);
     let chars: Vec<char> = d.chars().collect();
-    chars.len() == 10 && chars.iter().enumerate().all(|(i, c)| if i == 4 || i == 7 { *c == '-' } else { digit_value(*c).is_some() })
+    chars.len() == 10
+        && chars.iter().enumerate().all(|(i, c)| if i == 4 || i == 7 { *c == '-' } else { digit_value(*c).is_some() })
 }
 
 /// Why `run` skips a queued task: its file is invalid (it spends nothing), its Change set of an
@@ -462,8 +462,12 @@ impl Skip {
     pub fn note(&self) -> String {
         match self {
             Skip::Invalid => "skipped: invalid task file (run merlit check)".into(),
-            Skip::Pending { batch } => format!("skipped: its Change set of batch {batch} waits to be accepted or rejected"),
-            Skip::Cap { spent, pages, cap } => format!("skipped: {spent} + {pages} OCR pages would pass the cap of {cap}"),
+            Skip::Pending { batch } => {
+                format!("skipped: its Change set of batch {batch} waits to be accepted or rejected")
+            }
+            Skip::Cap { spent, pages, cap } => {
+                format!("skipped: {spent} + {pages} OCR pages would pass the cap of {cap}")
+            }
         }
     }
 }
@@ -581,7 +585,10 @@ pub fn short_hash(parts: &[&str]) -> String {
 /// command goes through the shell, so a folder name is accepted only when it is plain; Err is why.
 pub fn check_paper_done(folder: &str) -> Result<String, String> {
     if !plain_folder(folder) {
-        return Err(format!("the folder name {} is not plain (only letters, digits, `_`, `.`, `-`)", pytext::repr_str(folder)));
+        return Err(format!(
+            "the folder name {} is not plain (only letters, digits, `_`, `.`, `-`)",
+            pytext::repr_str(folder)
+        ));
     }
     Ok(format!("merlit check --paper {folder}"))
 }
@@ -593,8 +600,19 @@ fn plain_value(value: &str) -> bool {
 
 /// The text of a new queued task file. Err: a value the frontmatter cannot hold (`not a plain
 /// frontmatter value: '<v>'`).
-pub fn task_file_text(paper: &str, allowed: &[String], done: &[String], ocr_pages: u64, body: &str, web: &[String]) -> Result<String, String> {
-    for value in std::iter::once(paper).chain(allowed.iter().map(String::as_str)).chain(done.iter().map(String::as_str)).chain(web.iter().map(String::as_str)) {
+pub fn task_file_text(
+    paper: &str,
+    allowed: &[String],
+    done: &[String],
+    ocr_pages: u64,
+    body: &str,
+    web: &[String],
+) -> Result<String, String> {
+    for value in std::iter::once(paper)
+        .chain(allowed.iter().map(String::as_str))
+        .chain(done.iter().map(String::as_str))
+        .chain(web.iter().map(String::as_str))
+    {
         if !plain_value(value) {
             return Err(format!("not a plain frontmatter value: {}", pytext::repr_str(value)));
         }
@@ -619,7 +637,8 @@ pub fn task_file_text(paper: &str, allowed: &[String], done: &[String], ocr_page
 pub fn ruling(text: &str) -> Option<(String, String)> {
     static RE: OnceLock<Regex> = OnceLock::new();
     let re = RE.get_or_init(|| {
-        Regex::new(r"(?im)^[ \t]*(?:[-*][ \t]+)?(primary|rename)[ \t]*:[ \t]*([\p{L}\p{N}_.\-]+)[ \t]*$").expect("ruling")
+        Regex::new(r"(?im)^[ \t]*(?:[-*][ \t]+)?(primary|rename)[ \t]*:[ \t]*([\p{L}\p{N}_.\-]+)[ \t]*$")
+            .expect("ruling")
     });
     re.captures(text).map(|c| (c[1].to_lowercase(), c[2].to_string()))
 }
@@ -659,7 +678,11 @@ pub fn ingest_paper(stem: &str) -> String {
         }
     }
     let p = pytext::head(out.trim_matches('_'), 80);
-    if p.is_empty() { "new_paper".into() } else { p }
+    if p.is_empty() {
+        "new_paper".into()
+    } else {
+        p
+    }
 }
 
 /// A PDF name a task cannot carry (a quote, `%` or line break would break the agent's command line).
@@ -780,7 +803,11 @@ fn fix_step(kind: &str, card: &str, lite: &str, folder: &str, tags: &str) -> Str
 /// A fix task for the mechanical failures of one paper: (name, allowed, done, body). `kinds` maps a
 /// kind to its messages; `tags` is the tag list as (name, description), sorted by name. Err: the
 /// folder name is not plain.
-pub fn fix_task(paper: &str, kinds: &BTreeMap<String, Vec<String>>, tags: &[(String, String)]) -> Result<(String, Vec<String>, Vec<String>, String), String> {
+pub fn fix_task(
+    paper: &str,
+    kinds: &BTreeMap<String, Vec<String>>,
+    tags: &[(String, String)],
+) -> Result<(String, Vec<String>, Vec<String>, String), String> {
     let mut messages: Vec<&str> = kinds.values().flatten().map(String::as_str).collect();
     messages.sort_unstable();
     let mut parts = vec![paper];
@@ -799,7 +826,11 @@ pub fn fix_task(paper: &str, kinds: &BTreeMap<String, Vec<String>>, tags: &[(Str
         // build lite rewrites both
         allowed.extend([lite.clone(), format!("{folder}/{paper}.si.lite.md")]);
     }
-    let tag_list = tags.iter().map(|(n, d)| if d.is_empty() { n.clone() } else { format!("{n} ({d})") }).collect::<Vec<_>>().join(", ");
+    let tag_list = tags
+        .iter()
+        .map(|(n, d)| if d.is_empty() { n.clone() } else { format!("{n} ({d})") })
+        .collect::<Vec<_>>()
+        .join(", ");
     let steps = MECHANICAL
         .iter()
         .filter(|k| has(k))
@@ -820,7 +851,11 @@ pub fn fix_task(paper: &str, kinds: &BTreeMap<String, Vec<String>>, tags: &[(Str
 pub fn check_issue(paper: Option<&str>, kind: &str, messages: &[String], note: &str) -> (String, String) {
     let mut parts = vec![kind];
     parts.extend(messages.iter().map(String::as_str));
-    let title = format!("Check failure: {kind}{} ({})", paper.map(|p| format!(" in {p}")).unwrap_or_default(), short_hash(&parts));
+    let title = format!(
+        "Check failure: {kind}{} ({})",
+        paper.map(|p| format!(" in {p}")).unwrap_or_default(),
+        short_hash(&parts)
+    );
     let listing = messages.iter().map(|m| format!("- {m}")).collect::<Vec<_>>().join("\n");
     let note = if note.is_empty() { String::new() } else { format!("\n\n{note}") };
     let body = format!("`merlit check` reports a failure ({kind}) that no agent can repair from the base alone:\n\n{listing}{note}\n\nThe user rules on it.");
@@ -840,7 +875,8 @@ pub fn unsafe_folder_issue(source: &str, reason: &str) -> (String, String) {
 }
 
 /// The note of the issues of a paper whose failures are not all mechanical.
-pub const MIXED_NOTE: &str = "No fix task was made for this paper: it also has failures that need your judgement, and a \
+pub const MIXED_NOTE: &str =
+    "No fix task was made for this paper: it also has failures that need your judgement, and a \
                               fix task could not make its own check pass while they stand.";
 
 /// A check message with the checkout's path (`root`, resolved) taken off and `\` made `/`, so it
@@ -916,7 +952,11 @@ pub fn records_done(folder: &str) -> Result<Vec<String>, String> {
 
 /// The body of a records task: `page` is the synthesis page the question comes from ("" for none).
 pub fn records_body(folder: &str, key: &str, question: &str, page: &str, done: &str) -> String {
-    let where_ = if page.is_empty() { String::new() } else { format!("The question comes from the synthesis page `{page}`.\n\n") };
+    let where_ = if page.is_empty() {
+        String::new()
+    } else {
+        format!("The question comes from the synthesis page `{page}`.\n\n")
+    };
     format!(
         "Extract the records of one paper, `{PAPERS_DIR}/{folder}/` (key `{key}`), which has no `records.yaml` yet. \
          A synthesis question needs its numbers:\n\n> {question}\n\n{where_}\
@@ -968,7 +1008,13 @@ pub fn figures_digitise_task_name(folder: &str) -> String {
 /// The files a digitising task writes: `figures import` rebuilds the records database itself.
 pub fn figures_digitise_allowed(folder: &str) -> Vec<String> {
     let dir = format!("{PAPERS_DIR}/{folder}");
-    vec![format!("{dir}/figures.yaml"), format!("{dir}/records.yaml"), format!("{dir}/{DIGITISED_GLOB}"), DB_FILES[0].to_string(), DB_FILES[1].to_string()]
+    vec![
+        format!("{dir}/figures.yaml"),
+        format!("{dir}/records.yaml"),
+        format!("{dir}/{DIGITISED_GLOB}"),
+        DB_FILES[0].to_string(),
+        DB_FILES[1].to_string(),
+    ]
 }
 
 /// One figure to digitise: (image id, panel, figure name, page, kind, hint).
@@ -1040,7 +1086,9 @@ pub fn generated_text(results: &[Generated]) -> String {
 
 /// The title of an issue: its first `# ` heading line, white space collapsed.
 pub fn issue_title(text: &str) -> Option<String> {
-    text.split('\n').find_map(|line| line.strip_prefix("# ").filter(|t| !t.is_empty()).map(|t| pytext::split(t).collect::<Vec<_>>().join(" ")))
+    text.split('\n').find_map(|line| {
+        line.strip_prefix("# ").filter(|t| !t.is_empty()).map(|t| pytext::split(t).collect::<Vec<_>>().join(" "))
+    })
 }
 
 #[cfg(test)]

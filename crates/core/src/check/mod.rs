@@ -180,21 +180,32 @@ pub(crate) fn read_py(src: &dyn FileSource, rel: &str) -> Result<String, String>
 
 /// The sorted names of the entries of the folder `rel` that match the glob `*<suffix>`.
 pub(crate) fn glob(src: &dyn FileSource, paths: &Paths, rel: &str, suffix: &str) -> Vec<String> {
-    let mut names: Vec<String> = src.list_dir(rel).unwrap_or_default().into_iter().filter(|n| paths.glob(n, suffix)).collect();
+    let mut names: Vec<String> =
+        src.list_dir(rel).unwrap_or_default().into_iter().filter(|n| paths.glob(n, suffix)).collect();
     paths.sort(&mut names);
     names
 }
 
 /// The paper folders: every sub-folder of `papers/`, sorted.
 pub fn paper_folders(src: &dyn FileSource, paths: &Paths) -> Vec<String> {
-    let mut folders: Vec<String> = src.list_dir(PAPERS_DIR).unwrap_or_default().into_iter().filter(|d| src.is_dir(&format!("{PAPERS_DIR}/{d}"))).collect();
+    let mut folders: Vec<String> = src
+        .list_dir(PAPERS_DIR)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|d| src.is_dir(&format!("{PAPERS_DIR}/{d}")))
+        .collect();
     paths.sort(&mut folders);
     folders
 }
 
 /// The paper folders holding a `card.md`, sorted as Python sorted the `papers/*/card.md` paths.
 pub fn card_folders(src: &dyn FileSource, paths: &Paths) -> Vec<String> {
-    let mut folders: Vec<String> = src.list_dir(PAPERS_DIR).unwrap_or_default().into_iter().filter(|d| src.is_file(&format!("{PAPERS_DIR}/{d}/card.md"))).collect();
+    let mut folders: Vec<String> = src
+        .list_dir(PAPERS_DIR)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|d| src.is_file(&format!("{PAPERS_DIR}/{d}/card.md")))
+        .collect();
     paths.sort(&mut folders);
     folders
 }

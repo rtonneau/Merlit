@@ -74,7 +74,9 @@ fn plain_name(name: &str) -> bool {
 pub fn load_doc(root: &Path, folder: &str) -> Result<PlainDoc, String> {
     match load_records(root, folder) {
         None => Ok(PlainDoc { schema_version: Some(records::SCHEMA_VERSION), records: Vec::new() }),
-        Some((_, errors)) if !errors.is_empty() => Err(format!("records.yaml does not parse:\n  {}", errors.join("\n  "))),
+        Some((_, errors)) if !errors.is_empty() => {
+            Err(format!("records.yaml does not parse:\n  {}", errors.join("\n  ")))
+        }
         Some((parsed, _)) => match parsed.schema_version {
             Some(v) if v == records::SCHEMA_VERSION => Ok(parsed.plain()),
             other => {
@@ -142,14 +144,20 @@ pub fn run(root: &Path, a: &Args) -> Result<(usize, usize), Error> {
         let shown = src.display();
         let raw = fs::read(src).map_err(|e| Error::Failed(format!("{shown}: {e}")))?;
         let name = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let content = String::from_utf8(raw.clone()).map_err(|_| Error::Failed(format!("{shown}: not valid UTF-8 text")))?;
-        let mut points: Points = core::read_points(&name, &content).map_err(|e| Error::Failed(format!("{shown}: {e}")))?;
+        let content =
+            String::from_utf8(raw.clone()).map_err(|_| Error::Failed(format!("{shown}: not valid UTF-8 text")))?;
+        let mut points: Points =
+            core::read_points(&name, &content).map_err(|e| Error::Failed(format!("{shown}: {e}")))?;
         if !a.datasets.is_empty() {
-            let missing: Vec<&str> = a.datasets.iter().filter(|d| !points.iter().any(|(n, _)| n == *d)).map(String::as_str).collect();
+            let missing: Vec<&str> =
+                a.datasets.iter().filter(|d| !points.iter().any(|(n, _)| n == *d)).map(String::as_str).collect();
             if !missing.is_empty() {
                 let found: Vec<&str> = points.iter().map(|(n, _)| n.as_str()).collect();
                 let found = if found.is_empty() { "none".to_string() } else { found.join(", ") };
-                return failed(format!("{shown}: no dataset with points named {} (found: {found})", missing.join(", ")));
+                return failed(format!(
+                    "{shown}: no dataset with points named {} (found: {found})",
+                    missing.join(", ")
+                ));
             }
             points.retain(|(n, _)| a.datasets.contains(n));
         }
@@ -157,7 +165,9 @@ pub fn run(root: &Path, a: &Args) -> Result<(usize, usize), Error> {
             return failed(format!("{shown}: no dataset holds a point"));
         }
         if !plain_name(&name) {
-            return failed(format!("{shown}: the file name must be a plain name ending in .json or .csv, without spaces"));
+            return failed(format!(
+                "{shown}: the file name must be a plain name ending in .json or .csv, without spaces"
+            ));
         }
         let target = paper_file(root, &folder, core::DIGITISED_DIR).join(&name);
         let existing = if target.is_file() { fs::read(&target).ok() } else { None };
@@ -182,7 +192,8 @@ pub fn run(root: &Path, a: &Args) -> Result<(usize, usize), Error> {
             snap_x: &a.snap_x,
             retired: &retired,
         };
-        let (n_added, n_skipped) = core::append_points(&mut doc, &name, a.figure.as_deref().unwrap_or(&stem), &points, &import);
+        let (n_added, n_skipped) =
+            core::append_points(&mut doc, &name, a.figure.as_deref().unwrap_or(&stem), &points, &import);
         added += n_added;
         skipped += n_skipped;
     }
@@ -205,4 +216,3 @@ pub fn summary(added: usize, skipped: usize) -> String {
         "added {added} record(s), skipped {skipped} already present; none is verified (set `verified` by hand after checking the calibration overlay against the PDF figure)"
     )
 }
-

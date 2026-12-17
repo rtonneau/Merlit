@@ -50,7 +50,11 @@ fn report(stats: &RefreshStats, err: &mut dyn Write) {
         stats.cards_unchanged + stats.passages_unchanged,
         stats.cards_unchanged,
         stats.passages_unchanged,
-        if stats.papers_removed > 0 { format!("; {} removed papers dropped", stats.papers_removed) } else { String::new() }
+        if stats.papers_removed > 0 {
+            format!("; {} removed papers dropped", stats.papers_removed)
+        } else {
+            String::new()
+        }
     );
 }
 
@@ -171,7 +175,14 @@ pub fn search(
 }
 
 /// `merlit related <Key> [--limit N] [--json]`.
-pub fn related(root: &Path, key: &str, limit: usize, json: bool, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), String> {
+pub fn related(
+    root: &Path,
+    key: &str,
+    limit: usize,
+    json: bool,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<(), String> {
     let (cache, embedder) = refreshed(root, false, err, None)?;
     let vectors = cache.load(embedder.model_id(), embedder.revision()).map_err(|e| e.to_string())?;
     let result = rank::related(&vectors, key, limit).map_err(|e| e.to_string())?;
@@ -191,7 +202,15 @@ pub fn related(root: &Path, key: &str, limit: usize, json: bool, out: &mut dyn W
 /// MRR and the mean time of a search, for the question set, without and then with reranking (just
 /// without under `--no-rerank`), with each question's rank. Fails when an expected Key is not in
 /// the base.
-pub fn eval(root: &Path, file: &Path, hybrid: bool, rerank: bool, json: bool, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), String> {
+pub fn eval(
+    root: &Path,
+    file: &Path,
+    hybrid: bool,
+    rerank: bool,
+    json: bool,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<(), String> {
     let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let questions = merlit_semantic::eval::parse_questions(&text).map_err(|e| format!("{}: {e}", file.display()))?;
     let (cache, embedder) = refreshed(root, false, err, None)?;
@@ -222,7 +241,11 @@ fn print_eval(plain: &EvalReport, reranked: Option<&EvalReport>, out: &mut dyn W
     writeln!(out, "{} search, {} questions", if plain.hybrid { "hybrid" } else { "semantic" }, plain.questions)?;
     writeln!(out, "                recall@5  recall@10  MRR    ms/query")?;
     for (name, r) in std::iter::once(("not reranked", plain)).chain(reranked.map(|r| ("reranked", r))) {
-        writeln!(out, "{name:<14}  {:<8.3}  {:<9.3}  {:<5.3}  {:.0}", r.recall_at_5, r.recall_at_10, r.mrr, r.mean_query_ms)?;
+        writeln!(
+            out,
+            "{name:<14}  {:<8.3}  {:<9.3}  {:<5.3}  {:.0}",
+            r.recall_at_5, r.recall_at_10, r.mrr, r.mean_query_ms
+        )?;
     }
     let rank_of = |q: &merlit_semantic::eval::QuestionResult| q.rank.map_or("-".to_string(), |x| x.to_string());
     for (i, q) in plain.results.iter().enumerate() {

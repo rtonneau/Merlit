@@ -87,7 +87,11 @@ fn name(text: &str) -> String {
 
 fn draft(lines: &[(&str, String)]) -> Draft {
     // the first tag of the list that has a text
-    let first = |tags: &[&str]| tags.iter().find_map(|t| lines.iter().find(|(tag, v)| tag == t && !v.trim().is_empty())).map(|(_, v)| v.trim().to_string());
+    let first = |tags: &[&str]| {
+        tags.iter()
+            .find_map(|t| lines.iter().find(|(tag, v)| tag == t && !v.trim().is_empty()))
+            .map(|(_, v)| v.trim().to_string())
+    };
     let names = |tags: &[&str]| {
         let mut all: Vec<String> = Vec::new();
         for n in lines.iter().filter(|(tag, _)| tags.contains(tag)).map(|(_, v)| name(v)) {
@@ -114,7 +118,11 @@ fn draft(lines: &[(&str, String)]) -> Draft {
         ("number", first(&["IS"])),
         ("edition", first(&["ET"])),
         ("address", first(&["CY", "PP"])),
-        ("doi", first(&["DO"]).or_else(|| [first(&["L3"]), first(&["M3"])].into_iter().flatten().find(|v| v.starts_with("10.")))),
+        (
+            "doi",
+            first(&["DO"])
+                .or_else(|| [first(&["L3"]), first(&["M3"])].into_iter().flatten().find(|v| v.starts_with("10."))),
+        ),
         ("url", first(&["UR"])),
     ];
     let pages = match (first(&["SP"]), first(&["EP"])) {
@@ -123,7 +131,11 @@ fn draft(lines: &[(&str, String)]) -> Draft {
     };
     let publisher = first(&["PB"]);
     match kind {
-        "article" => fields.extend([("journal", first(&["JF", "T2", "JO", "JA", "J2", "J1"])), ("pages", pages), ("publisher", publisher)]),
+        "article" => fields.extend([
+            ("journal", first(&["JF", "T2", "JO", "JA", "J2", "J1"])),
+            ("pages", pages),
+            ("publisher", publisher),
+        ]),
         "incollection" => fields.extend([
             ("booktitle", first(&["T2", "BT", "C3", "JF", "JO"])),
             ("editor", names(&["A2", "ED"])),
@@ -144,7 +156,10 @@ fn draft(lines: &[(&str, String)]) -> Draft {
         "techreport" => fields.extend([("institution", publisher), ("pages", pages)]),
         _ => fields.push(("publisher", publisher)),
     }
-    Draft { kind: kind.to_string(), fields: fields.into_iter().filter_map(|(n, v)| Some((n.to_string(), v?))).collect() }
+    Draft {
+        kind: kind.to_string(),
+        fields: fields.into_iter().filter_map(|(n, v)| Some((n.to_string(), v?))).collect(),
+    }
 }
 
 #[cfg(test)]
@@ -164,12 +179,24 @@ mod tests {
         let text = file("endnote.ris").replace("\r\n", "\n");
         let i = read(text.as_bytes()).unwrap();
         assert_eq!((i.format, i.entries.len(), i.unreadable.len()), ("RIS", 3, 0));
-        assert_eq!(get(&i, 0, "author"), Some("Müller, Jane Q. and Doe, Jr., John and {Nowhere Institute of Physics and Chemistry}"));
+        assert_eq!(
+            get(&i, 0, "author"),
+            Some("Müller, Jane Q. and Doe, Jr., John and {Nowhere Institute of Physics and Chemistry}")
+        );
         // a title over two lines, and an abstract line that looks like an end
         assert_eq!(get(&i, 0, "title"), Some("A title that goes on over the next line"));
-        assert_eq!((get(&i, 0, "journal"), get(&i, 0, "pages"), get(&i, 0, "year")), (Some("Journal of Invented Chemistry"), Some("101-109"), Some("2030")));
-        assert_eq!((i.entries[1].1.kind.as_str(), get(&i, 1, "booktitle"), get(&i, 1, "editor")), ("incollection", Some("The Big Book of Nothing"), Some("Roe, R.")));
-        assert_eq!((i.entries[2].1.kind.as_str(), get(&i, 2, "school")), ("mastersthesis", Some("University of Nowhere")));
+        assert_eq!(
+            (get(&i, 0, "journal"), get(&i, 0, "pages"), get(&i, 0, "year")),
+            (Some("Journal of Invented Chemistry"), Some("101-109"), Some("2030"))
+        );
+        assert_eq!(
+            (i.entries[1].1.kind.as_str(), get(&i, 1, "booktitle"), get(&i, 1, "editor")),
+            ("incollection", Some("The Big Book of Nothing"), Some("Roe, R."))
+        );
+        assert_eq!(
+            (i.entries[2].1.kind.as_str(), get(&i, 2, "school")),
+            ("mastersthesis", Some("University of Nowhere"))
+        );
         let crlf = format!("\u{feff}{}", text.replace('\n', "\r\n"));
         assert_eq!(read(crlf.as_bytes()).unwrap(), i);
     }
@@ -179,7 +206,10 @@ mod tests {
         let i = read(file("zotero.ris").as_bytes()).unwrap();
         assert_eq!(i.entries.len(), 2);
         // a range given whole in SP; the DOI as a link
-        assert_eq!((get(&i, 0, "pages"), get(&i, 0, "doi"), get(&i, 0, "number")), (Some("5-17"), Some("10.99999/zot.7"), Some("2")));
+        assert_eq!(
+            (get(&i, 0, "pages"), get(&i, 0, "doi"), get(&i, 0, "number")),
+            (Some("5-17"), Some("10.99999/zot.7"), Some("2"))
+        );
         assert_eq!((i.entries[1].1.kind.as_str(), i.entries[1].1.missing().is_empty()), ("misc", true));
         assert_eq!(get(&i, 1, "doi"), Some("10.99999/from.url"));
     }

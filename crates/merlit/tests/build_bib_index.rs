@@ -59,7 +59,10 @@ fn run(root: &Path, args: &[&str]) -> Output {
 fn build(root: &Path, kind: &str) {
     let out = run(root, &["build", kind]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    assert_eq!(String::from_utf8(out.stdout).unwrap(), format!("wrote {}\n", if kind == "index" { "INDEX.md" } else { "library.bib" }));
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        format!("wrote {}\n", if kind == "index" { "INDEX.md" } else { "library.bib" })
+    );
 }
 
 fn read(root: &Path, name: &str) -> String {
@@ -94,7 +97,11 @@ fn bib_entries(root: &Path, wins: Option<(&str, &str)>) -> (Vec<String>, Entries
         None => build(root, "bib"),
     }
     let text = read(root, "library.bib");
-    let order = text.lines().filter_map(|l| l.strip_prefix('@')).map(|l| l.split_once('{').unwrap().1.trim_end_matches(',').to_string()).collect();
+    let order = text
+        .lines()
+        .filter_map(|l| l.strip_prefix('@'))
+        .map(|l| l.split_once('{').unwrap().1.trim_end_matches(',').to_string())
+        .collect();
     (order, bib::parse(&text).into_iter().map(|(k, (_, f))| (k, f)).collect())
 }
 
@@ -171,7 +178,13 @@ journal={Journal of Fixtures}, year={2099}, month=Nov, pages={1--9} }\n@article{
 fn card_wins_overrides_only_the_named_fields() {
     let root = base("winsnamed");
     std::fs::write(root.join("library.bib"), BIB_WITH_FULL_NAMES).unwrap();
-    edit_card(&root, &[("journal: \"Journal of Fixtures\"", "journal: \"J. Fixt.\""), ("type: article\n", "type: article\nvolume: 8\npages: \"2--3\"\n")]);
+    edit_card(
+        &root,
+        &[
+            ("journal: \"Journal of Fixtures\"", "journal: \"J. Fixt.\""),
+            ("type: article\n", "type: article\nvolume: 8\npages: \"2--3\"\n"),
+        ],
+    );
     let (_, plain) = bib_entries(&root, None);
     let f = &plain["Testauthor_2099"];
     assert_eq!((field(f, "journal"), field(f, "volume")), (Some("{Journal of Fixtures}"), Some("{7}"))); // bib kept
@@ -208,7 +221,9 @@ fn card_wins_without_option_is_unchanged() {
 fn card_wins_refuses_bad_key_or_field() {
     let root = base("winsbad");
     let cards = merlit_cli::build::load_cards(&root).unwrap();
-    for (key, names) in [("Nobody_2000", vec!["journal"]), ("Testauthor_2099", vec!["month"]), ("Testauthor_2099", vec![])] {
+    for (key, names) in
+        [("Nobody_2000", vec!["journal"]), ("Testauthor_2099", vec!["month"]), ("Testauthor_2099", vec![])]
+    {
         let names: Vec<String> = names.into_iter().map(String::from).collect();
         let e = bib::bib_text(&cards, None, Some((key, &names))).unwrap_err();
         assert!(e.starts_with("--card-wins: "), "{e}");
@@ -231,7 +246,10 @@ fn card_wins_cli() {
         "--card-wins: unknown field(s) month (want title, author, journal, year, doi, volume, number, pages, publisher, url)\n"
     );
     let out = run(&root, &["build", "bib", "--card-wins", "Nobody_2000", "title"]);
-    assert_eq!((out.status.code(), String::from_utf8(out.stderr).unwrap()), (Some(2), "--card-wins: no card with key 'Nobody_2000'\n".to_string()));
+    assert_eq!(
+        (out.status.code(), String::from_utf8(out.stderr).unwrap()),
+        (Some(2), "--card-wins: no card with key 'Nobody_2000'\n".to_string())
+    );
     assert_eq!(run(&root, &["build", "bib", "--card-wins", "Testauthor_2099"]).status.code(), Some(2)); // one value: usage error
     assert_eq!(std::fs::read(root.join("library.bib")).unwrap(), before);
 }
@@ -241,7 +259,9 @@ fn new_entry_takes_optional_card_fields() {
     let root = base("optional");
     add_paper(&root, "2098_Other_second", "Other_2098", 2098, "Second paper");
     let card = root.join("papers/2098_Other_second/card.md");
-    let text = std::fs::read_to_string(&card).unwrap().replace("type: article\n", "type: article\nvolume: 14\npages: \"1--12\"\nurl:   # none\n");
+    let text = std::fs::read_to_string(&card)
+        .unwrap()
+        .replace("type: article\n", "type: article\nvolume: 14\npages: \"1--12\"\nurl:   # none\n");
     std::fs::write(&card, text).unwrap();
     let (_, entries) = bib_entries(&root, None);
     let f = &entries["Other_2098"];
@@ -257,7 +277,11 @@ fn new_entry_takes_optional_card_fields() {
 #[test]
 fn card_wins_for_title_year_doi() {
     let root = base("titleyeardoi");
-    std::fs::write(root.join("library.bib"), "@article{Testauthor_2099, title={Old title}, doi={10.9/old}, year={2000}, volume={7}}\n").unwrap();
+    std::fs::write(
+        root.join("library.bib"),
+        "@article{Testauthor_2099, title={Old title}, doi={10.9/old}, year={2000}, volume={7}}\n",
+    )
+    .unwrap();
     let (_, entries) = bib_entries(&root, None);
     let f = &entries["Testauthor_2099"];
     assert_eq!(field(f, "title"), Some("{A synthetic paper for testing the base check}"));
@@ -272,7 +296,8 @@ fn rebuild_is_stable() {
     std::fs::write(root.join("library.bib"), "@article{Testauthor_2099, volume={7}, title={x}}\n").unwrap();
     build(&root, "index");
     build(&root, "bib");
-    let (index, bib_first) = (std::fs::read(root.join("INDEX.md")).unwrap(), std::fs::read(root.join("library.bib")).unwrap());
+    let (index, bib_first) =
+        (std::fs::read(root.join("INDEX.md")).unwrap(), std::fs::read(root.join("library.bib")).unwrap());
     build(&root, "index");
     build(&root, "bib");
     assert_eq!(std::fs::read(root.join("INDEX.md")).unwrap(), index);

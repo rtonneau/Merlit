@@ -44,7 +44,11 @@ fn env(name: &str) -> Env {
     let _ = std::fs::remove_dir_all(&base);
     let repo = base.join("repo");
     std::fs::create_dir_all(repo.join("papers").join(FOLDER)).unwrap();
-    std::fs::write(repo.join("papers").join(FOLDER).join("card.md"), format!("---\nkey: {KEY}\nyear: 2099\ntitle: Synthetic\n---\n")).unwrap();
+    std::fs::write(
+        repo.join("papers").join(FOLDER).join("card.md"),
+        format!("---\nkey: {KEY}\nyear: 2099\ntitle: Synthetic\n---\n"),
+    )
+    .unwrap();
     let store = repo.clone();
     let dir = store.join("papers").join(FOLDER).join("not_to_use");
     std::fs::create_dir_all(&dir).unwrap();
@@ -77,7 +81,8 @@ fn err(o: &Output) -> String {
 }
 
 fn add_si_pdf(e: &Env, pages: usize) {
-    std::fs::write(e.store.join("papers").join(FOLDER).join("not_to_use").join("synthetic.si.pdf"), pdf(pages)).unwrap();
+    std::fs::write(e.store.join("papers").join(FOLDER).join("not_to_use").join("synthetic.si.pdf"), pdf(pages))
+        .unwrap();
 }
 
 fn png_line(o: &Output) -> PathBuf {
@@ -158,7 +163,10 @@ fn si_flag_resolves_the_supplement_pdf() {
     let o = page(&e, &[KEY, "3"]);
     assert!(o.status.success(), "{}", err(&o));
     let text = out(&o);
-    assert!(text.contains("synthetic.pdf") && !text.contains("synthetic.si.pdf") && text.contains("PDF p. 3 of 3"), "{text}");
+    assert!(
+        text.contains("synthetic.pdf") && !text.contains("synthetic.si.pdf") && text.contains("PDF p. 3 of 3"),
+        "{text}"
+    );
     done(e);
 }
 
@@ -195,10 +203,19 @@ fn a_staging_copy_without_the_pdf_reads_the_source_data_root() {
     let e = env("source");
     let copy = e.base.join("copy");
     std::fs::create_dir_all(copy.join("papers").join(FOLDER)).unwrap();
-    std::fs::copy(e.repo.join("papers").join(FOLDER).join("card.md"), copy.join("papers").join(FOLDER).join("card.md")).unwrap();
+    std::fs::copy(e.repo.join("papers").join(FOLDER).join("card.md"), copy.join("papers").join(FOLDER).join("card.md"))
+        .unwrap();
     let run = |source: Option<&PathBuf>, args: &[&str]| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_merlit"));
-        cmd.arg("--root").arg(&copy).arg("page").args(args).env("COMPUTERNAME", MACHINE).env("TMP", &e.tmp).env("TEMP", &e.tmp).env("TMPDIR", &e.tmp).env_remove("MERLIT_SOURCE_DATA");
+        cmd.arg("--root")
+            .arg(&copy)
+            .arg("page")
+            .args(args)
+            .env("COMPUTERNAME", MACHINE)
+            .env("TMP", &e.tmp)
+            .env("TEMP", &e.tmp)
+            .env("TMPDIR", &e.tmp)
+            .env_remove("MERLIT_SOURCE_DATA");
         if let Some(s) = source {
             cmd.env("MERLIT_SOURCE_DATA", s);
         }
@@ -208,7 +225,8 @@ fn a_staging_copy_without_the_pdf_reads_the_source_data_root() {
     assert!(!o.status.success() && err(&o).contains("no PDF for"), "{}{}", out(&o), err(&o));
     let o = run(Some(&e.repo), &[KEY, "2", "--png"]);
     assert!(o.status.success(), "{}", err(&o));
-    let pdf_path = std::fs::canonicalize(e.repo.join("papers").join(FOLDER).join("not_to_use").join("synthetic.pdf")).unwrap();
+    let pdf_path =
+        std::fs::canonicalize(e.repo.join("papers").join(FOLDER).join("not_to_use").join("synthetic.pdf")).unwrap();
     let shown = out(&o).lines().next().unwrap().trim_start_matches("PDF: ").to_string();
     assert_eq!(std::fs::canonicalize(&shown).unwrap(), pdf_path, "{shown}");
     assert!(out(&o).contains("PDF p. 2 of 3") && png_line(&o).is_file());

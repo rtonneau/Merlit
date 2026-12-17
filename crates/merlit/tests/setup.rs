@@ -433,7 +433,10 @@ fn enter_never_makes_a_library_in_place_of_one_not_found() {
     let out = sb.setup(&[], "\n\n");
     assert!(out.status.success(), "{}", text(&out.stderr));
     let shown = stdout(&out);
-    assert!(shown.contains("holds no library") && shown.contains(&format!("Library folder [{}]", gone.display())), "{shown}");
+    assert!(
+        shown.contains("holds no library") && shown.contains(&format!("Library folder [{}]", gone.display())),
+        "{shown}"
+    );
     assert!(!gone.exists());
     assert_eq!(std::fs::read(sb.config_file()).unwrap(), config);
 }

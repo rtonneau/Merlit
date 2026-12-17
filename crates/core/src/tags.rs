@@ -103,13 +103,18 @@ mod tests {
     #[test]
     fn what_tags_toml_may_hold_as_the_toml_crate_reads_it() {
         assert_eq!(load_text("\u{feff}[tags]\na = \"x\"\n"), pairs(&[("a", "x")])); // a BOM is skipped
-        // TOML 1.1: an inline table over several lines with a trailing comma, and the new escapes
+                                                                                    // TOML 1.1: an inline table over several lines with a trailing comma, and the new escapes
         assert_eq!(load_text("tags = {\n  a = \"x\", # c\n  b = 'y',\n}\n"), pairs(&[("a", "x"), ("b", "y")]));
         assert_eq!(load_text("[tags]\na = \"\\e\\x41 \\u00e9\"\n"), pairs(&[("a", "\x1bA é")]));
-        assert_eq!(load_text("[tags]\na = \"\"\"\\
+        assert_eq!(
+            load_text(
+                "[tags]\na = \"\"\"\\
    x \\
 
-  y\"\"\"\n"), pairs(&[("a", "x y")]));
+  y\"\"\"\n"
+            ),
+            pairs(&[("a", "x y")])
+        );
         // a value that is not a string is an empty description
         assert_eq!(
             load_text("[tags]\na = [1, \"x\"]\nb = 2024-02-29\nc = 23:59\nd = \"ok\"\n"),
@@ -117,14 +122,14 @@ mod tests {
         );
         assert_eq!(load_text("[tags]\nb = \"1\"\nBad_Name = \"x\"\na = \"2\"\n"), pairs(&[("b", "1"), ("a", "2")])); // file order
         for bad in [
-            "[tags]\na = \"x\"\na = \"y\"\n",       // duplicate key
-            "[tags]\na = \"x\"\n[tags]\n",          // table defined twice
-            "[[tags]]\na = \"x\"\n",                // an array of tables is no table
-            "tags = { a = \"x\" }\n[tags.b]\n",     // an inline table is closed
-            "a.b = 1\n[a]\n[tags]\nx = \"y\"\n",    // a dotted-key table defined again
+            "[tags]\na = \"x\"\na = \"y\"\n",    // duplicate key
+            "[tags]\na = \"x\"\n[tags]\n",       // table defined twice
+            "[[tags]]\na = \"x\"\n",             // an array of tables is no table
+            "tags = { a = \"x\" }\n[tags.b]\n",  // an inline table is closed
+            "a.b = 1\n[a]\n[tags]\nx = \"y\"\n", // a dotted-key table defined again
             "[tags]\na = \"bad \\q\"\n",
-            "[tags]\na = 2023-02-29\n",             // no such day
-            "[tags]\na = 9223372036854775808\n",    // out of the i64 range
+            "[tags]\na = 2023-02-29\n",          // no such day
+            "[tags]\na = 9223372036854775808\n", // out of the i64 range
             "[tags]\na = \"x\" # bad \u{1} comment\n",
             "[tags]\n\u{3b1} = \"x\"\n",
             "tags = \"not a table\"\n",
@@ -154,7 +159,8 @@ mod tests {
         .into_iter()
         .collect();
         let l = list(&src);
-        let row = |i: usize| (l[i].name.as_str(), l[i].count, l[i].cards.iter().map(|c| c.key.as_str()).collect::<Vec<_>>());
+        let row =
+            |i: usize| (l[i].name.as_str(), l[i].count, l[i].cards.iter().map(|c| c.key.as_str()).collect::<Vec<_>>());
         assert_eq!(row(0), ("flash", 2, vec!["A_1", "B_2"]));
         assert_eq!(row(1), ("pfas", 1, vec!["A_1"]));
         assert_eq!(row(2), ("unused", 0, vec![]));

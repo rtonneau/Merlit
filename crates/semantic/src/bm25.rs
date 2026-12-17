@@ -57,7 +57,8 @@ impl Bm25Index {
             }
             out.push(Doc { key: key.into(), len: words.len(), tf });
         }
-        let avg_len = if out.is_empty() { 0.0 } else { out.iter().map(|d| d.len).sum::<usize>() as f64 / out.len() as f64 };
+        let avg_len =
+            if out.is_empty() { 0.0 } else { out.iter().map(|d| d.len).sum::<usize>() as f64 / out.len() as f64 };
         Bm25Index { docs: out, df, avg_len }
     }
 

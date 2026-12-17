@@ -106,7 +106,9 @@ impl FileSource for MemSource {
     fn read(&self, path: &str) -> io::Result<Vec<u8>> {
         match self.files.get(path) {
             Some(b) => Ok(b.clone()),
-            None if self.is_dir(path) => Err(io::Error::new(io::ErrorKind::IsADirectory, format!("{path} is a folder"))),
+            None if self.is_dir(path) => {
+                Err(io::Error::new(io::ErrorKind::IsADirectory, format!("{path} is a folder")))
+            }
             None => Err(io::Error::new(io::ErrorKind::NotFound, format!("{path} not found"))),
         }
     }

@@ -94,12 +94,23 @@ pub struct BuiltFile {
 #[cfg_attr(test, derive(tsify::Tsify))]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum CommandResult {
-    Check { papers: usize, errors: Vec<CheckError>, warnings: Vec<String> },
-    Rebuild { files: Vec<BuiltFile> },
+    Check {
+        papers: usize,
+        errors: Vec<CheckError>,
+        warnings: Vec<String>,
+    },
+    Rebuild {
+        files: Vec<BuiltFile>,
+    },
     /// Texts embedded out of the texts to embed.
-    Vectors { embedded: usize, total: usize },
+    Vectors {
+        embedded: usize,
+        total: usize,
+    },
     /// The template files it created or rewrote, as `merlit data update` lists them.
-    Templates { lines: Vec<String> },
+    Templates {
+        lines: Vec<String>,
+    },
 }
 
 /// A command's state, when it ended and its result.
@@ -213,7 +224,10 @@ pub async fn start(State(st): State<AppState>, UrlPath(name): UrlPath<String>) -
     let status = match st.maintenance.begin(c) {
         Ok(status) => status,
         Err(running) => {
-            return error(StatusCode::CONFLICT, format!("the Maintenance command {} is running; wait for it to end", running.name()))
+            return error(
+                StatusCode::CONFLICT,
+                format!("the Maintenance command {} is running; wait for it to end", running.name()),
+            )
         }
     };
     // The task is not awaited: the command goes on when the user leaves the view.
@@ -224,7 +238,8 @@ pub async fn start(State(st): State<AppState>, UrlPath(name): UrlPath<String>) -
 /// Run `c` and record how it ended. A panic is a failure too, so the command never stays running.
 fn run(st: &AppState, c: Command) {
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(st, c)));
-    let (result, failure) = ran.unwrap_or_else(|_| (None, Some("internal error: the command stopped unexpectedly".into())));
+    let (result, failure) =
+        ran.unwrap_or_else(|_| (None, Some("internal error: the command stopped unexpectedly".into())));
     let (outcome, reason) = match &failure {
         Some(why) => (crate::log::LogOutcome::Failed, why.clone()),
         None => (crate::log::LogOutcome::Done, String::new()),
@@ -281,7 +296,13 @@ fn rebuild(st: &AppState) -> Ended {
             (builder.build)(&st.root, &[step.to_string()], &mut out)
         };
         let printed = String::from_utf8_lossy(&out).trim().to_string();
-        let error = (code != 0).then(|| if printed.is_empty() { format!("merlit build {step} exited with code {code}") } else { printed });
+        let error = (code != 0).then(|| {
+            if printed.is_empty() {
+                format!("merlit build {step} exited with code {code}")
+            } else {
+                printed
+            }
+        });
         files.push(BuiltFile { file: file.to_string(), error });
     }
     let failed: Vec<&str> = files.iter().filter(|f| f.error.is_some()).map(|f| f.file.as_str()).collect();
@@ -334,7 +355,13 @@ mod tests {
     /// The app on `root` (a base of `link::tests`), whose Batch and Ingest launchers start nothing.
     fn app_on(root: &Path) -> Router {
         let none = tasks::Launcher { program: "no-such-launcher".into(), args: vec![] };
-        crate::app_with_link(root.to_path_buf(), none.clone(), none.clone(), none, std::sync::Arc::new(crate::link::Link::new()))
+        crate::app_with_link(
+            root.to_path_buf(),
+            none.clone(),
+            none.clone(),
+            none,
+            std::sync::Arc::new(crate::link::Link::new()),
+        )
     }
 
     async fn state(app: &Router) -> Value {
@@ -384,7 +411,10 @@ mod tests {
         assert_eq!(r["papers"], 2);
         let errors = r["errors"].as_array().unwrap();
         assert!(!errors.is_empty(), "the test base is not a clean base");
-        assert!(errors.iter().all(|e| e["message"].is_string() && e["kind"].is_string() && e.get("paper").is_some()), "{errors:?}");
+        assert!(
+            errors.iter().all(|e| e["message"].is_string() && e["kind"].is_string() && e.get("paper").is_some()),
+            "{errors:?}"
+        );
         // authors.toml names an author no card lists
         assert!(r["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("Gone G.")), "{r}");
         let _ = std::fs::remove_dir_all(&root);
@@ -398,9 +428,16 @@ mod tests {
         let (st, _) = send(&app, post_("/api/maintenance/rebuild")).await;
         assert_eq!(st, StatusCode::ACCEPTED);
         let done = ended(&app, "rebuild").await;
-        let files: Vec<(&str, &Value)> =
-            done["result"]["files"].as_array().unwrap().iter().map(|f| (f["file"].as_str().unwrap(), &f["error"])).collect();
-        assert_eq!(files.iter().map(|f| f.0).collect::<Vec<_>>(), ["INDEX.md", "library.bib", "records.sql and records.sqlite"]);
+        let files: Vec<(&str, &Value)> = done["result"]["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| (f["file"].as_str().unwrap(), &f["error"]))
+            .collect();
+        assert_eq!(
+            files.iter().map(|f| f.0).collect::<Vec<_>>(),
+            ["INDEX.md", "library.bib", "records.sql and records.sqlite"]
+        );
         assert_eq!(done["state"], "done", "{done}");
         assert!(files.iter().all(|f| f.1.is_null()), "{files:?}");
 
@@ -414,7 +451,10 @@ mod tests {
         assert_eq!(failed["state"], "failed", "{failed}");
         assert_eq!(failed["error"], "not built: INDEX.md, library.bib");
         let files = failed["result"]["files"].as_array().unwrap();
-        assert_eq!((&files[0]["error"], &files[1]["error"]), (&json!("cannot write index"), &json!("cannot write bib")));
+        assert_eq!(
+            (&files[0]["error"], &files[1]["error"]),
+            (&json!("cannot write index"), &json!("cannot write bib"))
+        );
         assert_eq!(files[2]["error"], Value::Null);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -475,7 +515,8 @@ mod tests {
         let (st, v) = send(&app, json_("POST", "/api/tasks/start", Some(json!({ "ocr_cap": 0 })), false)).await;
         assert_eq!(st, StatusCode::CONFLICT, "{v}");
         assert!(v["error"].as_str().unwrap().contains("rebuild is running"), "{v}");
-        let (st, v) = send(&app, json_("POST", "/api/ingest/start", Some(json!({ "pdfs": ["papers/loose.pdf"] })), false)).await;
+        let (st, v) =
+            send(&app, json_("POST", "/api/ingest/start", Some(json!({ "pdfs": ["papers/loose.pdf"] })), false)).await;
         assert_eq!(st, StatusCode::CONFLICT, "{v}");
         assert!(v["error"].as_str().unwrap().contains("rebuild is running"), "{v}");
         assert_eq!(snapshot(&root), before, "a refused start wrote something");
@@ -495,7 +536,10 @@ mod tests {
         assert_eq!(v["error"], crate::link::MAINTENANCE_REASON);
         let listed = status_of(&app).await["activity"][0].clone();
         assert_eq!(listed["action"], "POST /api/maintenance/rebuild");
-        assert_eq!((&listed["outcome"], &listed["detail"]), (&json!("refused"), &json!(crate::link::MAINTENANCE_REASON)));
+        assert_eq!(
+            (&listed["outcome"], &listed["detail"]),
+            (&json!("refused"), &json!(crate::link::MAINTENANCE_REASON))
+        );
         assert_eq!(state(&app).await["rebuild"]["state"], "idle");
         assert_eq!(snapshot(&root), before);
         let _ = std::fs::remove_dir_all(&root);
@@ -510,7 +554,8 @@ mod tests {
         assert_eq!(failed["state"], "failed", "{failed}");
         assert!(failed["error"].as_str().unwrap().contains("is not a Data root"), "{failed}");
 
-        std::fs::write(root.join(merlit_cli::data::MARKER), format!("format = {}\n", merlit_cli::data::FORMAT)).unwrap();
+        std::fs::write(root.join(merlit_cli::data::MARKER), format!("format = {}\n", merlit_cli::data::FORMAT))
+            .unwrap();
         send(&app, post_("/api/maintenance/templates")).await;
         let done = ended(&app, "templates").await;
         assert_eq!(done["state"], "done", "{done}");

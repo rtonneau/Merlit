@@ -68,7 +68,11 @@ fn the_cross_encoder_matches_the_python_reference_scores() {
         let got = model.score(&query, &[text.as_str()]).unwrap();
         assert_eq!(got.len(), 1);
         println!("pair {i}: rust {:.5} python {want:.5} ({} word-pieces)", got[0], p["word_pieces"]);
-        assert!((got[0] - want).abs() <= 1e-3 + 1e-4 * want.abs(), "pair {i}: {} against the Python score {want}", got[0]);
+        assert!(
+            (got[0] - want).abs() <= 1e-3 + 1e-4 * want.abs(),
+            "pair {i}: {} against the Python score {want}",
+            got[0]
+        );
         longest = longest.max(p["word_pieces"].as_u64().unwrap());
     }
     assert!(longest > 256, "the fixture must hold a pair past the 256 cut");

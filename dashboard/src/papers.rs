@@ -38,18 +38,11 @@ mod tests {
     use std::fs;
 
     fn fixture_root() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .join("tests/fixture")
+        Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("tests/fixture")
     }
 
     fn card_count(root: &Path) -> usize {
-        fs::read_dir(root.join("papers"))
-            .unwrap()
-            .flatten()
-            .filter(|e| e.path().join("card.md").is_file())
-            .count()
+        fs::read_dir(root.join("papers")).unwrap().flatten().filter(|e| e.path().join("card.md").is_file()).count()
     }
 
     #[test]
@@ -92,7 +85,10 @@ mod tests {
         fs::create_dir_all(d.join("digitised")).unwrap();
         fs::write(d.join("digitised/fig-1.overlay.png"), b"png").unwrap();
         assert!(digitised_path(&root, "2099_T_p", "fig-1.overlay.png").is_some());
-        assert!(digitised_path(&root, "2099_T_p", "img-0.jpeg").is_none() && asset_path(&root, "2099_T_p", "fig-1.overlay.png").is_none());
+        assert!(
+            digitised_path(&root, "2099_T_p", "img-0.jpeg").is_none()
+                && asset_path(&root, "2099_T_p", "fig-1.overlay.png").is_none()
+        );
         for bad in ["..", "../card.md", r"..\card.md", ""] {
             assert!(digitised_path(&root, "2099_T_p", bad).is_none(), "{bad}");
         }

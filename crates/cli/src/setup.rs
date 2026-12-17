@@ -73,7 +73,11 @@ fn inspect(path: &Path) -> Result<Folder, String> {
 /// `path` (missing or empty) may become a Data root unless it is inside one.
 fn new_library(path: &Path) -> Result<Folder, String> {
     if let Some(outer) = path.ancestors().skip(1).find(|a| a.join(MARKER).is_file()) {
-        return Err(format!("{} is inside the library {}: choose a folder outside it", path.display(), outer.display()));
+        return Err(format!(
+            "{} is inside the library {}: choose a folder outside it",
+            path.display(),
+            outer.display()
+        ));
     }
     Ok(Folder::Make)
 }
@@ -90,7 +94,10 @@ fn unmark_incomplete(path: &Path, error: String) -> String {
     // shortcut: a disk that fills while that one file is written leaves it cut, `merlit build db` remakes it;
     // upgrade when `data::init` can say which step failed
     if !path.join("records.sqlite").is_file() && std::fs::remove_file(path.join(MARKER)).is_ok() {
-        return format!("{error}\nThe library in {} is incomplete and is not used: delete what is in it, or choose another folder", path.display());
+        return format!(
+            "{error}\nThe library in {} is incomplete and is not used: delete what is in it, or choose another folder",
+            path.display()
+        );
     }
     error
 }
@@ -261,8 +268,12 @@ impl<R: BufRead> Ask for Typed<R> {
         let kept = current.filter(|c| c.join(MARKER).is_file());
         loop {
             let _ = match (current, kept) {
-                (Some(c), Some(_)) => write!(out, "Library folder [{}] (Enter keeps it; end of input cancels): ", c.display()),
-                (Some(c), None) => write!(out, "Library folder [{}] (type a path; end of input cancels): ", c.display()),
+                (Some(c), Some(_)) => {
+                    write!(out, "Library folder [{}] (Enter keeps it; end of input cancels): ", c.display())
+                }
+                (Some(c), None) => {
+                    write!(out, "Library folder [{}] (type a path; end of input cancels): ", c.display())
+                }
                 _ => write!(out, "Library folder (end of input cancels): "),
             };
             let _ = out.flush();
@@ -358,7 +369,9 @@ mod window {
     /// Can a window open? rfd returns nothing both for a cancel and for a failure, so look first.
     #[cfg(windows)]
     pub fn available() -> bool {
-        use windows_sys::Win32::System::StationsAndDesktops::{GetProcessWindowStation, GetUserObjectInformationW, UOI_FLAGS, USEROBJECTFLAGS};
+        use windows_sys::Win32::System::StationsAndDesktops::{
+            GetProcessWindowStation, GetUserObjectInformationW, UOI_FLAGS, USEROBJECTFLAGS,
+        };
         // WSF_VISIBLE, which windows-sys keeps in a feature this crate does not use
         const WSF_VISIBLE: u32 = 1;
         // SAFETY: the station handle is the process's own (not to be closed); `flags` is the size told.
@@ -368,7 +381,13 @@ mod window {
             let mut needed = 0u32;
             // only the interactive window station (WinSta0) is visible: not a service, not an SSH session
             !station.is_null()
-                && GetUserObjectInformationW(station, UOI_FLAGS, (&mut flags as *mut USEROBJECTFLAGS).cast(), std::mem::size_of::<USEROBJECTFLAGS>() as u32, &mut needed) != 0
+                && GetUserObjectInformationW(
+                    station,
+                    UOI_FLAGS,
+                    (&mut flags as *mut USEROBJECTFLAGS).cast(),
+                    std::mem::size_of::<USEROBJECTFLAGS>() as u32,
+                    &mut needed,
+                ) != 0
                 && flags.dwFlags & WSF_VISIBLE != 0
         }
     }
@@ -380,7 +399,8 @@ mod window {
     #[cfg(windows)]
     pub fn leave_own_console() -> bool {
         use windows_sys::Win32::System::Console::{
-            FreeConsole, GetConsoleMode, GetConsoleProcessList, GetStdHandle, SetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+            FreeConsole, GetConsoleMode, GetConsoleProcessList, GetStdHandle, SetStdHandle, STD_ERROR_HANDLE,
+            STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
         };
         let mut processes = [0u32; 2];
         // SAFETY: the list is as long as told; the handles are this process's own.
@@ -415,7 +435,9 @@ mod window {
         unsafe {
             let handle = GetStdHandle(STD_ERROR_HANDLE);
             // a character device that is no console: the null device
-            handle.is_null() || handle == INVALID_HANDLE_VALUE || (GetFileType(handle) == FILE_TYPE_CHAR && GetConsoleMode(handle, &mut mode) == 0)
+            handle.is_null()
+                || handle == INVALID_HANDLE_VALUE
+                || (GetFileType(handle) == FILE_TYPE_CHAR && GetConsoleMode(handle, &mut mode) == 0)
         }
     }
 
@@ -520,7 +542,10 @@ mod tests {
         let mut ask = Fake { folders: vec![newer, busy], told: vec![] };
         interactive(&mut ask, &mut std::io::sink()).unwrap();
         let told = ask.told.join("\n");
-        assert!(told.contains("format 99") && told.contains("holds other files") && told.contains("Cancelled"), "{told}");
+        assert!(
+            told.contains("format 99") && told.contains("holds other files") && told.contains("Cancelled"),
+            "{told}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -529,7 +554,8 @@ mod tests {
     #[test]
     fn the_check_of_a_folder_makes_and_writes_nothing_and_follows_the_rules_of_setup() {
         let dir = tmp("check");
-        let (missing, empty, busy, library) = (dir.join("missing"), dir.join("empty"), dir.join("busy"), dir.join("library"));
+        let (missing, empty, busy, library) =
+            (dir.join("missing"), dir.join("empty"), dir.join("busy"), dir.join("library"));
         for d in [&empty, &busy, &library] {
             std::fs::create_dir_all(d).unwrap();
         }

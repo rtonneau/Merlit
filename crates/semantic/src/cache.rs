@@ -306,7 +306,16 @@ impl Cache {
                 }
             }
         }
-        Ok(Some(Plan { card, card_hashes, card_changed, stored_texts, stored_folder, passages_unchanged, changed, removed_pages }))
+        Ok(Some(Plan {
+            card,
+            card_hashes,
+            card_changed,
+            stored_texts,
+            stored_folder,
+            passages_unchanged,
+            changed,
+            removed_pages,
+        }))
     }
 
     fn sync(
@@ -336,8 +345,16 @@ impl Cache {
             let Some(plan) = self.plan(src, model, rev, &paper, &mut seen)? else {
                 continue;
             };
-            let Plan { card, card_hashes, card_changed, stored_texts, stored_folder, passages_unchanged, changed, removed_pages } =
-                plan;
+            let Plan {
+                card,
+                card_hashes,
+                card_changed,
+                stored_texts,
+                stored_folder,
+                passages_unchanged,
+                changed,
+                removed_pages,
+            } = plan;
             stats.passages_unchanged += passages_unchanged;
 
             let mut texts: Vec<&str> = Vec::new();
@@ -351,7 +368,10 @@ impl Cache {
 
             let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if card_changed {
-                tx.execute("DELETE FROM cards WHERE model = ?1 AND revision = ?2 AND key = ?3", params![model, rev, paper.key])?;
+                tx.execute(
+                    "DELETE FROM cards WHERE model = ?1 AND revision = ?2 AND key = ?3",
+                    params![model, rev, paper.key],
+                )?;
                 for (idx, hash) in card_hashes.iter().enumerate() {
                     let v = vectors.next().expect("one vector per text");
                     tx.execute(
@@ -409,12 +429,14 @@ impl Cache {
 
     /// The hashes and the texts of one paper's stored card texts, in order, and its stored folder.
     fn stored_card(&self, model: &str, rev: &str, key: &str) -> Result<(Vec<String>, Vec<String>, Option<String>)> {
-        let mut q = self
-            .conn
-            .prepare("SELECT hash, text, folder FROM cards WHERE model = ?1 AND revision = ?2 AND key = ?3 ORDER BY idx")?;
+        let mut q = self.conn.prepare(
+            "SELECT hash, text, folder FROM cards WHERE model = ?1 AND revision = ?2 AND key = ?3 ORDER BY idx",
+        )?;
         let (mut hashes, mut texts) = (Vec::new(), Vec::new());
         let mut folder = None;
-        for row in q.query_map(params![model, rev, key], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))? {
+        for row in q.query_map(params![model, rev, key], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+        })? {
             let (h, t, f) = row?;
             hashes.push(h);
             texts.push(t);
@@ -429,7 +451,9 @@ impl Cache {
         let mut q = self.conn.prepare(
             "SELECT source, page, COUNT(*) FROM passages WHERE model = ?1 AND revision = ?2 AND key = ?3 GROUP BY source, page",
         )?;
-        for row in q.query_map(params![model, rev, key], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?, r.get::<_, i64>(2)?)))? {
+        for row in q.query_map(params![model, rev, key], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?, r.get::<_, i64>(2)?))
+        })? {
             let (s, p, n) = row?;
             counts.insert((s, p), n as usize);
         }
@@ -437,7 +461,9 @@ impl Cache {
         let mut q = self
             .conn
             .prepare("SELECT source, page, hash FROM pages WHERE model = ?1 AND revision = ?2 AND key = ?3")?;
-        for row in q.query_map(params![model, rev, key], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?, r.get::<_, String>(2)?)))? {
+        for row in q.query_map(params![model, rev, key], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?, r.get::<_, String>(2)?))
+        })? {
             let (s, p, hash) = row?;
             if let Some(source) = Source::parse(&s) {
                 let n = counts.get(&(s, p)).copied().unwrap_or(0);
@@ -451,7 +477,8 @@ impl Cache {
     fn drop_papers_not_in(&mut self, model: &str, rev: &str, keep: &BTreeSet<String>) -> Result<usize> {
         let mut stored: BTreeSet<String> = BTreeSet::new();
         for table in ["cards", "pages", "passages"] {
-            let mut q = self.conn.prepare(&format!("SELECT DISTINCT key FROM {table} WHERE model = ?1 AND revision = ?2"))?;
+            let mut q =
+                self.conn.prepare(&format!("SELECT DISTINCT key FROM {table} WHERE model = ?1 AND revision = ?2"))?;
             for key in q.query_map(params![model, rev], |r| r.get::<_, String>(0))? {
                 stored.insert(key?);
             }
@@ -463,7 +490,10 @@ impl Cache {
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         for key in &gone {
             for table in ["cards", "pages", "passages"] {
-                tx.execute(&format!("DELETE FROM {table} WHERE model = ?1 AND revision = ?2 AND key = ?3"), params![model, rev, key])?;
+                tx.execute(
+                    &format!("DELETE FROM {table} WHERE model = ?1 AND revision = ?2 AND key = ?3"),
+                    params![model, rev, key],
+                )?;
             }
         }
         tx.commit()?;
@@ -479,7 +509,13 @@ impl Cache {
             "SELECT key, folder, title, vec, text FROM cards WHERE model = ?1 AND revision = ?2 ORDER BY key, idx",
         )?;
         for row in q.query_map(params![model, revision], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Vec<u8>>(3)?, r.get::<_, String>(4)?))
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Vec<u8>>(3)?,
+                r.get::<_, String>(4)?,
+            ))
         })? {
             let (key, folder, title, blob, text) = row?;
             let vector = decode_vector(&blob).ok_or_else(corrupt)?;
@@ -498,13 +534,25 @@ impl Cache {
             "SELECT key, source, page, text, vec FROM passages WHERE model = ?1 AND revision = ?2 ORDER BY key, source, page, idx",
         )?;
         for row in q.query_map(params![model, revision], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, u32>(2)?, r.get::<_, String>(3)?, r.get::<_, Vec<u8>>(4)?))
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, u32>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, Vec<u8>>(4)?,
+            ))
         })? {
             let (key, source, page, text, blob) = row?;
             let (Some(&paper), Some(source)) = (index.get(&key), Source::parse(&source)) else {
                 continue;
             };
-            out.passages.push(PassageVector { paper, source, page, text, vector: decode_vector(&blob).ok_or_else(corrupt)? });
+            out.passages.push(PassageVector {
+                paper,
+                source,
+                page,
+                text,
+                vector: decode_vector(&blob).ok_or_else(corrupt)?,
+            });
         }
         Ok(out)
     }
@@ -513,7 +561,9 @@ impl Cache {
 fn delete_page(tx: &Transaction, model: &str, rev: &str, key: &str, source: Source, page: u32) -> Result<()> {
     for table in ["passages", "pages"] {
         tx.execute(
-            &format!("DELETE FROM {table} WHERE model = ?1 AND revision = ?2 AND key = ?3 AND source = ?4 AND page = ?5"),
+            &format!(
+                "DELETE FROM {table} WHERE model = ?1 AND revision = ?2 AND key = ?3 AND source = ?4 AND page = ?5"
+            ),
             params![model, rev, key, source.as_str(), page],
         )?;
     }
@@ -557,7 +607,10 @@ mod tests {
     fn base() -> MemSource {
         let mut m = MemSource::new();
         m.insert("papers/a/card.md", card("A_1", "Oxygen depletion"));
-        m.insert("papers/a/a.lite.md", "<!-- page 1 -->\nfirst page of a about oxygen\n<!-- page 2 -->\nsecond page of a about dose rate\n");
+        m.insert(
+            "papers/a/a.lite.md",
+            "<!-- page 1 -->\nfirst page of a about oxygen\n<!-- page 2 -->\nsecond page of a about dose rate\n",
+        );
         m.insert("papers/a/a.si.lite.md", "<!-- page 1 -->\nsupplement of a\n");
         m.insert("papers/b/card.md", card("B_2", "Pulse structure"));
         m.insert("papers/b/b.lite.md", "<!-- page 1 -->\npulse length and frequency\n");
@@ -634,7 +687,9 @@ Summary of Pulse structure.
         let v = cache.load(MODEL_ID, REVISION).unwrap();
         assert_eq!(v.cards[1].vectors.len(), 3);
         // a card cut down to its head text (no Key findings) keeps one vector
-        src.insert("papers/b/card.md", "---
+        src.insert(
+            "papers/b/card.md",
+            "---
 key: B_2
 title: \"Pulse structure\"
 tags: [flash]
@@ -642,7 +697,8 @@ tags: [flash]
 
 ## One-line summary
 S.
-");
+",
+        );
         cache.refresh(&src, &e).unwrap();
         assert_eq!(cache.load(MODEL_ID, REVISION).unwrap().cards[1].vectors.len(), 1);
     }
@@ -679,9 +735,16 @@ S.
         let v = cache.load(MODEL_ID, REVISION).unwrap();
         let a = &v.cards[0];
         assert_eq!(a.texts.len(), a.vectors.len());
-        assert!(a.texts[0].starts_with("Oxygen depletion") && a.texts[0].contains("Summary of Oxygen depletion."), "{:?}", a.texts[0]);
-        assert_eq!(a.texts[1], "Oxygen depletion
-Finding.");
+        assert!(
+            a.texts[0].starts_with("Oxygen depletion") && a.texts[0].contains("Summary of Oxygen depletion."),
+            "{:?}",
+            a.texts[0]
+        );
+        assert_eq!(
+            a.texts[1],
+            "Oxygen depletion
+Finding."
+        );
     }
 
     #[test]
@@ -706,7 +769,10 @@ Finding.");
         assert_eq!(stats.embedded(), 0, "filling the texts embeds nothing");
         let after = again.load(MODEL_ID, REVISION).unwrap();
         assert!(after.cards.iter().all(|c| c.texts.len() == 2 && c.texts.iter().all(|t| !t.is_empty())));
-        assert_eq!(after.cards.iter().map(|c| &c.vectors).collect::<Vec<_>>(), before.cards.iter().map(|c| &c.vectors).collect::<Vec<_>>());
+        assert_eq!(
+            after.cards.iter().map(|c| &c.vectors).collect::<Vec<_>>(),
+            before.cards.iter().map(|c| &c.vectors).collect::<Vec<_>>()
+        );
         drop(again);
         let _ = fs::remove_dir_all(&root);
     }
@@ -717,7 +783,10 @@ Finding.");
         let (mut src, e) = (base(), FakeEmbedder::new());
         let mut cache = Cache::open_in_memory().unwrap();
         cache.refresh(&src, &e).unwrap();
-        src.insert("papers/a/a.lite.md", "<!-- page 1 -->\nfirst page of a about oxygen\n<!-- page 2 -->\nsecond page EDITED\n");
+        src.insert(
+            "papers/a/a.lite.md",
+            "<!-- page 1 -->\nfirst page of a about oxygen\n<!-- page 2 -->\nsecond page EDITED\n",
+        );
         let s = cache.refresh(&src, &e).unwrap();
         assert_eq!((s.cards_embedded, s.passages_embedded), (0, 1));
         assert_eq!(s.passages_unchanged, 3);

@@ -73,17 +73,38 @@ pub const ACTIONS: [&str; 8] =
 #[derive(Clone, Debug, PartialEq)]
 pub enum Request {
     /// `budget`: per PDF, from the settings when it is asked.
-    Ingest { pdfs: Vec<String>, budget: Option<f64> },
+    Ingest {
+        pdfs: Vec<String>,
+        budget: Option<f64>,
+    },
     /// `ocr_cap`: the agent's, else the settings' default when it is asked.
-    Batch { ocr_cap: Option<u32> },
+    Batch {
+        ocr_cap: Option<u32>,
+    },
     /// `draft`: the agent's text, which the dialog starts from.
-    Ruling { issue: String, draft: String },
-    Done { issue: String },
-    TagRename { tag: String, name: String },
-    TagRemove { tag: String },
-    AuthorRename { author: String, name: String, merge: bool },
+    Ruling {
+        issue: String,
+        draft: String,
+    },
+    Done {
+        issue: String,
+    },
+    TagRename {
+        tag: String,
+        name: String,
+    },
+    TagRemove {
+        tag: String,
+    },
+    AuthorRename {
+        author: String,
+        name: String,
+        merge: bool,
+    },
     /// `collection`: its id.
-    CollectionRemove { collection: String },
+    CollectionRemove {
+        collection: String,
+    },
 }
 
 #[derive(Deserialize)]
@@ -322,7 +343,11 @@ impl Request {
                 let tasks = preview["tasks"].as_array().map_or(&[][..], Vec::as_slice);
                 let before = tasks.iter().filter(|t| t["selected"] == false).count();
                 let queued = if before > 0 { format!(" ({before} queued already)") } else { String::new() };
-                format!("start a Batch of {}{queued}, OCR page cap {}", count(tasks.len(), "task"), ocr_cap.unwrap_or(0))
+                format!(
+                    "start a Batch of {}{queued}, OCR page cap {}",
+                    count(tasks.len(), "task"),
+                    ocr_cap.unwrap_or(0)
+                )
             }
             Request::Ruling { issue, .. } => format!("a Ruling on issue {issue}"),
             Request::Done { issue } => format!("Mark done issue {issue}"),
@@ -352,7 +377,8 @@ impl Request {
     fn fix(&mut self, st: &AppState) -> Result<(), Refusal> {
         match self {
             Request::Ingest { budget, .. } => {
-                let s = settings::load(&st.root, &st.machine).map_err(|e| no(error(StatusCode::INTERNAL_SERVER_ERROR, e)))?;
+                let s = settings::load(&st.root, &st.machine)
+                    .map_err(|e| no(error(StatusCode::INTERNAL_SERVER_ERROR, e)))?;
                 *budget = Some(s.ingest_budget());
             }
             Request::Batch { ocr_cap } if ocr_cap.is_none() => {
@@ -506,7 +532,8 @@ fn read_issue(st: &AppState, id: &str, unreadable: StatusCode) -> Result<(String
     };
     let bytes = std::fs::read(&path).map_err(|e| no(error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())))?;
     let doc = String::from_utf8(bytes).map_err(|_| no(error(unreadable, "the issue file is not UTF-8")))?;
-    let issue = issues::parse_issue(id, &doc).map_err(|m| no(error(unreadable, format!("the issue cannot be read: {m}"))))?;
+    let issue =
+        issues::parse_issue(id, &doc).map_err(|m| no(error(unreadable, format!("the issue cannot be read: {m}"))))?;
     let shown = dto::IssuePreview {
         body: issue.body,
         decision: issue.decision,
@@ -530,7 +557,8 @@ fn prepare(st: &AppState, request: &Request, today: &str) -> Result<Prepared, Re
             if let Some(busy) = st.maintenance.blocks("the Ingest run") {
                 return Err(no(busy));
             }
-            let entries = ingest::check_start(root, pdfs, &st.ingest, &st.batch).map_err(|e| no(crate::ingest_error(e)))?;
+            let entries =
+                ingest::check_start(root, pdfs, &st.ingest, &st.batch).map_err(|e| no(crate::ingest_error(e)))?;
             d.num(budget.to_bits());
             let mut rows = vec![];
             for (pdf, entry) in pdfs.iter().zip(&entries) {
@@ -580,7 +608,8 @@ fn prepare(st: &AppState, request: &Request, today: &str) -> Result<Prepared, Re
         Request::Ruling { issue, draft } => {
             let (doc, shown) = read_issue(st, issue, StatusCode::UNPROCESSABLE_ENTITY)?;
             // The checks of a ruling, on the draft (the text the user leaves is checked again).
-            issues::apply_ruling(&doc, draft, "0000-00-00").map_err(|m| no(error(StatusCode::UNPROCESSABLE_ENTITY, m)))?;
+            issues::apply_ruling(&doc, draft, "0000-00-00")
+                .map_err(|m| no(error(StatusCode::UNPROCESSABLE_ENTITY, m)))?;
             d.text(issue);
             d.text(&doc);
             dto::to_value(&dto::RulingPreview { draft: draft.clone(), issue: shown })
@@ -596,7 +625,11 @@ fn prepare(st: &AppState, request: &Request, today: &str) -> Result<Prepared, Re
             let live = ingest::is_live(root, &st.ingest);
             let planned = tags::preview_rename(root, live, tag, name).map_err(|e| no(crate::tag_error(e)))?;
             d.files(&planned.files);
-            dto::to_value(&dto::TagRenamePreview { cards: planned.cards, name: name.trim().to_string(), tag: tag.clone() })
+            dto::to_value(&dto::TagRenamePreview {
+                cards: planned.cards,
+                name: name.trim().to_string(),
+                tag: tag.clone(),
+            })
         }
         Request::TagRemove { tag } => {
             let live = ingest::is_live(root, &st.ingest);
@@ -606,7 +639,8 @@ fn prepare(st: &AppState, request: &Request, today: &str) -> Result<Prepared, Re
         }
         Request::AuthorRename { author, name, merge } => {
             let live = ingest::is_live(root, &st.ingest);
-            let planned = authors::preview_rename(root, live, author, name, *merge).map_err(|e| no(crate::author_error(e)))?;
+            let planned =
+                authors::preview_rename(root, live, author, name, *merge).map_err(|e| no(crate::author_error(e)))?;
             d.files(&planned.files);
             dto::to_value(&dto::AuthorRenamePreview {
                 author: authors::normalise(author),
@@ -628,18 +662,20 @@ fn prepare(st: &AppState, request: &Request, today: &str) -> Result<Prepared, Re
 /// Run what `request` asks for, as the Dashboard's button does; with the write lock held.
 fn execute(st: &AppState, request: &Request, text: Option<&str>, today: &str, stamp: &str) -> Response {
     match request {
-        Request::Ingest { pdfs, budget } => {
-            crate::ingest_start_locked(st, pdfs, budget.unwrap_or(settings::DEFAULT_INGEST_BUDGET), stamp, LogSource::Agent)
-        }
+        Request::Ingest { pdfs, budget } => crate::ingest_start_locked(
+            st,
+            pdfs,
+            budget.unwrap_or(settings::DEFAULT_INGEST_BUDGET),
+            stamp,
+            LogSource::Agent,
+        ),
         Request::Batch { ocr_cap } => crate::start_tasks_locked(st, ocr_cap.unwrap_or(0), today, LogSource::Agent),
         // The text the user left in the dialog; `accept` makes sure there is one.
         Request::Ruling { issue, .. } => crate::ruling_locked(st, issue, text.unwrap_or_default(), today),
         Request::Done { issue } => crate::done_locked(st, issue),
-        Request::TagRename { tag, name } => crate::tag_locked(
-            st,
-            |root, b, live| tags::update(root, b, live, tag, Some(name), None),
-            StatusCode::OK,
-        ),
+        Request::TagRename { tag, name } => {
+            crate::tag_locked(st, |root, b, live| tags::update(root, b, live, tag, Some(name), None), StatusCode::OK)
+        }
         Request::TagRemove { tag } => {
             crate::tag_locked(st, |root, b, live| tags::remove(root, b, live, tag), StatusCode::OK)
         }
@@ -730,7 +766,8 @@ async fn ask(State(cx): State<Ctx>, body: Result<Json<Map<String, Value>>, JsonR
     let summary = request.summary(&prepared.preview);
     // Shown whole, in the panel and in the activity list.
     if summary.chars().count() > link::SUMMARY_MAX {
-        let why = format!("what it does is longer than {} characters, too long to show whole: {summary}", link::SUMMARY_MAX);
+        let why =
+            format!("what it does is longer than {} characters, too long to show whole: {summary}", link::SUMMARY_MAX);
         return refused(&cx.link, &label, StatusCode::UNPROCESSABLE_ENTITY, why);
     }
     let action = request.action();
@@ -907,9 +944,14 @@ async fn run(link: Arc<Link>, app: AppState, confirm: Confirm, text: Option<Stri
             format!("{what} changed since it was asked; nothing ran. Ask again to show the user the new state"),
             Value::Null,
         ),
-        Err(e) => (ConfirmState::Failed, format!("the check or the action stopped: {e}; it may or may not have run"), Value::Null),
+        Err(e) => (
+            ConfirmState::Failed,
+            format!("the check or the action stopped: {e}; it may or may not have run"),
+            Value::Null,
+        ),
     };
-    let changed = (state == ConfirmState::Done).then(|| confirm.plan.request.changed(&confirm.summary, &confirm.preview));
+    let changed =
+        (state == ConfirmState::Done).then(|| confirm.plan.request.changed(&confirm.summary, &confirm.preview));
     unfinished.armed = false;
     link.finish_confirm(&confirm.id, state, reason, result, changed).unwrap_or(confirm)
 }
@@ -931,10 +973,10 @@ pub fn routes(app: AppState, link: Arc<Link>) -> Router {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
     use crate::link::tests::{base, json_, open_tab, post_, raw_, send, snapshot, soon, status_of, waiting, Channel};
     use axum::body::Body;
     use axum::http::Request as HttpRequest;
+    use serde_json::json;
     use std::fs;
     use std::time::{Duration, Instant};
 
@@ -969,7 +1011,8 @@ mod tests {
         let file = root.join(".stubs").join(format!("{name}.ran"));
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
-            let lines: Vec<String> = fs::read_to_string(&file).unwrap_or_default().lines().map(str::to_string).collect();
+            let lines: Vec<String> =
+                fs::read_to_string(&file).unwrap_or_default().lines().map(str::to_string).collect();
             if lines.len() >= n || Instant::now() > deadline {
                 return lines;
             }
@@ -1065,7 +1108,10 @@ mod tests {
         let (st, v) = send(&bed.app, ask_(done.clone())).await;
         assert_eq!((st, &v["error"]), (StatusCode::CONFLICT, &json!(link::NO_TAB_REASON)));
         let entry = status_of(&bed.app).await["activity"][0].clone();
-        assert_eq!((&entry["action"], &entry["outcome"]), (&json!("confirm: Mark done issue decided"), &json!("refused")));
+        assert_eq!(
+            (&entry["action"], &entry["outcome"]),
+            (&json!("confirm: Mark done issue decided"), &json!("refused"))
+        );
 
         let mut other = open_tab(&bed.app, 1).await;
         let mut target = open_tab(&bed.app, 2).await;
@@ -1191,7 +1237,8 @@ mod tests {
             let bed = bed("expired", Duration::from_millis(300));
             let mut tab = open_tab(&bed.app, 1).await;
             let before = file(&bed, issue);
-            let id = ask_ok(&bed, json!({ "action": "done", "issue": "decided" })).await["id"].as_str().unwrap().to_string();
+            let id =
+                ask_ok(&bed, json!({ "action": "done", "issue": "decided" })).await["id"].as_str().unwrap().to_string();
             until_confirm(&mut tab, |c| c["id"] == id.as_str(), false).await;
             // the tab is told when it expires
             until_confirm(&mut tab, Value::is_null, false).await;
@@ -1212,7 +1259,8 @@ mod tests {
         let before = file(&bed, issue);
         let tab = open_tab(&bed.app, 1).await;
         // rejected
-        let id = ask_ok(&bed, json!({ "action": "done", "issue": "decided" })).await["id"].as_str().unwrap().to_string();
+        let id =
+            ask_ok(&bed, json!({ "action": "done", "issue": "decided" })).await["id"].as_str().unwrap().to_string();
         let (st, v) = send(&bed.app, answer_(&id, "reject", json!({ "tab": tab.id, "text": "x" }))).await;
         assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
         let (st, v) = send(&bed.app, answer_(&id, "reject", json!({ "tab": tab.id }))).await;
@@ -1223,7 +1271,8 @@ mod tests {
         assert_eq!(status_of(&bed.app).await["activity"][0]["outcome"], "refused");
 
         // its tab closed
-        let id = ask_ok(&bed, json!({ "action": "done", "issue": "decided" })).await["id"].as_str().unwrap().to_string();
+        let id =
+            ask_ok(&bed, json!({ "action": "done", "issue": "decided" })).await["id"].as_str().unwrap().to_string();
         let tab_id = tab.id.clone();
         drop(tab);
         let v = until_state(&bed, &id, "cancelled").await;
@@ -1233,7 +1282,8 @@ mod tests {
 
         // its tab lost its channel to newer tabs
         let shown_in = open_tab(&bed.app, 1).await;
-        let id = ask_ok(&bed, json!({ "action": "done", "issue": "decided" })).await["id"].as_str().unwrap().to_string();
+        let id =
+            ask_ok(&bed, json!({ "action": "done", "issue": "decided" })).await["id"].as_str().unwrap().to_string();
         assert_eq!(read_(&bed, &id).await["tab"], shown_in.id.as_str());
         let mut newer = vec![];
         for at in 10..10 + link::MAX_CHANNELS as u64 {
@@ -1266,7 +1316,11 @@ mod tests {
         assert!(file(&bed, "issues/open.md").contains("status: open"));
         // ... or can no longer take one
         let asked = ask_ok(&bed, json!({ "action": "ruling", "issue": "open", "text": "draft" })).await;
-        fs::write(bed.root.join("issues/open.md"), file(&bed, "issues/open.md").replace("status: open", "status: done")).unwrap();
+        fs::write(
+            bed.root.join("issues/open.md"),
+            file(&bed, "issues/open.md").replace("status: open", "status: done"),
+        )
+        .unwrap();
         let (_, v) = send(&bed.app, mine(&asked["id"])).await;
         stale(&v, "it can no longer run as it was shown: the issue is `done`, not `open`");
 
@@ -1274,7 +1328,8 @@ mod tests {
         let asked = ask_ok(&bed, json!({ "action": "tag_rename", "tag": "pfas", "name": "pfoa" })).await;
         assert_eq!(asked["preview"]["cards"], json!([{ "key": "T_2099", "folder": "2099_T_p" }]));
         let other = bed.root.join("papers/2098_U_q/card.md");
-        fs::write(&other, file(&bed, "papers/2098_U_q/card.md").replace("tags: [flash]", "tags: [flash, pfas]")).unwrap();
+        fs::write(&other, file(&bed, "papers/2098_U_q/card.md").replace("tags: [flash]", "tags: [flash, pfas]"))
+            .unwrap();
         let tags_before = file(&bed, "tags.toml");
         let (_, v) = send(&bed.app, accept(&asked["id"])).await;
         stale(&v, "its cards changed");
@@ -1317,7 +1372,11 @@ mod tests {
         // each ended as stale is listed so
         let s = status_of(&bed.app).await;
         assert!(s["activity"][0]["detail"].as_str().unwrap().starts_with("stale: "), "{}", s["activity"][0]);
-        assert!(s["changes"].as_array().unwrap().iter().all(|c| !c["what"].as_str().unwrap().starts_with("the user confirmed")));
+        assert!(s["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| !c["what"].as_str().unwrap().starts_with("the user confirmed")));
     }
 
     // scenario: agent-link/Changed base ends the request
@@ -1327,13 +1386,21 @@ mod tests {
         let tab = open_tab(&bed.app, 1).await;
         let accept = |id: &Value| answer_(id.as_str().unwrap(), "accept", json!({ "tab": tab.id }));
         let picked = file(&bed, "collections.toml");
-        let smart = |filter: &str| format!("{picked}\n[[collections]]\nid = \"s\"\nname = \"S\"\nfilters = {{ {filter} }}\n");
+        let smart =
+            |filter: &str| format!("{picked}\n[[collections]]\nid = \"s\"\nname = \"S\"\nfilters = {{ {filter} }}\n");
         fs::create_dir_all(bed.root.join("papers/2097_V_r")).unwrap();
-        fs::write(bed.root.join("papers/2097_V_r/card.md"), file(&bed, "papers/2098_U_q/card.md").replace("U_2098", "V_2097").replace("Author A.", "Third C.")).unwrap();
+        fs::write(
+            bed.root.join("papers/2097_V_r/card.md"),
+            file(&bed, "papers/2098_U_q/card.md").replace("U_2098", "V_2097").replace("Author A.", "Third C."),
+        )
+        .unwrap();
         for (request, filter) in [
             (json!({ "action": "tag_rename", "tag": "pfas", "name": "pfoa" }), "tag = \"pfas\""),
             (json!({ "action": "author_rename", "author": "Other B.", "name": "New N." }), "author = \"Other B.\""),
-            (json!({ "action": "author_rename", "author": "Third C.", "name": "Author A.", "merge": true }), "author = \"Third C.\""),
+            (
+                json!({ "action": "author_rename", "author": "Third C.", "name": "Author A.", "merge": true }),
+                "author = \"Third C.\"",
+            ),
         ] {
             // asked with a filter that uses the name, or before there is one: the file changes since
             for (shown, now) in [(smart(filter), smart(filter) + "# more\n"), (picked.clone(), smart(filter))] {
@@ -1426,7 +1493,8 @@ mod tests {
         fs::create_dir_all(bed.root.join("papers/2097_V_r")).unwrap();
         let third = "---\nkey: V_2097\ntitle: A paper\nauthors: [Third C.]\nyear: 2097\nadded: 2026-11-20\ndoi: 10.0000/V\ntags: [flash]\ntype: article\n---\n\nBody.\n";
         fs::write(bed.root.join("papers/2097_V_r/card.md"), third).unwrap();
-        let (st, v) = send(&bed.app, ask_(json!({ "action": "author_rename", "author": "Third C.", "name": "Author A." }))).await;
+        let (st, v) =
+            send(&bed.app, ask_(json!({ "action": "author_rename", "author": "Third C.", "name": "Author A." }))).await;
         assert_eq!(st, StatusCode::CONFLICT, "{v}");
         assert_eq!(v["merge"]["into"], "Author A.");
         let merge = json!({ "action": "author_rename", "author": "Third C.", "name": "Author A.", "merge": true });
@@ -1501,7 +1569,8 @@ filters = { tag = "flash" }
         assert_eq!(read_(&bed, id).await["state"], "pending");
         assert_eq!(snapshot(&bed.root), before, "nothing ran");
 
-        let accepts: Vec<_> = (0..4).map(|_| waiting(&bed.app, answer_(id, "accept", json!({ "tab": tab.id })))).collect();
+        let accepts: Vec<_> =
+            (0..4).map(|_| waiting(&bed.app, answer_(id, "accept", json!({ "tab": tab.id })))).collect();
         let mut ran = 0;
         for a in accepts {
             let (st, v) = soon(a).await;
@@ -1513,7 +1582,11 @@ filters = { tag = "flash" }
         assert_eq!((&v["state"], &v["result"]), (&json!("done"), &json!({ "id": "one" })));
         // the Collections that were shown are gone; nothing else changed, the papers included
         let after = snapshot(&bed.root);
-        let changed: Vec<_> = before.iter().filter(|(path, bytes)| after.get(*path) != Some(bytes)).map(|(path, _)| path.clone()).collect();
+        let changed: Vec<_> = before
+            .iter()
+            .filter(|(path, bytes)| after.get(*path) != Some(bytes))
+            .map(|(path, _)| path.clone())
+            .collect();
         assert_eq!((changed, after.len()), (vec![bed.root.join("collections.toml")], before.len()));
         let (_, list) = send(&bed.app, json_("GET", "/api/collections", None, true)).await;
         assert_eq!(list["collections"].as_array().unwrap().iter().map(|c| &c["id"]).collect::<Vec<_>>(), ["two"]);
@@ -1575,7 +1648,10 @@ filters = { tag = "flash" }
         assert!(v["error"].as_str().unwrap().contains("U+202E"), "{v}");
         let long = "n".repeat(300);
         for (name, shown) in [
-            ("a\u{202E}b\u{200B}\u{7}", "a\u{27E6}U+202E\u{27E7}b\u{27E6}U+200B\u{27E7}\u{27E6}U+0007\u{27E7}".to_string()),
+            (
+                "a\u{202E}b\u{200B}\u{7}",
+                "a\u{27E6}U+202E\u{27E7}b\u{27E6}U+200B\u{27E7}\u{27E6}U+0007\u{27E7}".to_string(),
+            ),
             // cut in the summary only
             (long.as_str(), format!("{}...", "n".repeat(NAME_MAX - 3))),
         ] {
@@ -1583,7 +1659,10 @@ filters = { tag = "flash" }
             let asked = ask_ok(&bed, remove_("one")).await;
             assert_eq!(asked["summary"], format!("delete collection '{shown}' and the 2 collections inside it"));
             // the panel shows it whole, its hidden characters as codes (confirm.ts `visible`)
-            assert_eq!((&asked["preview"]["collections"][0]["name"], &asked["preview"]["collections"][1]["parent"]), (&json!(name), &json!(name)));
+            assert_eq!(
+                (&asked["preview"]["collections"][0]["name"], &asked["preview"]["collections"][1]["parent"]),
+                (&json!(name), &json!(name))
+            );
             send(&bed.app, answer_(asked["id"].as_str().unwrap(), "reject", json!({ "tab": tab.id }))).await;
         }
     }
@@ -1649,7 +1728,10 @@ filters = { tag = "flash" }
     async fn a_ruling_is_saved_with_a_text_and_only_a_ruling_takes_one() {
         let bed = bed("text", LONG);
         let tab = open_tab(&bed.app, 1).await;
-        let id = ask_ok(&bed, json!({ "action": "ruling", "issue": "open", "text": "draft" })).await["id"].as_str().unwrap().to_string();
+        let id = ask_ok(&bed, json!({ "action": "ruling", "issue": "open", "text": "draft" })).await["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
         for body in [
             json!({ "tab": tab.id }),
             json!({ "tab": tab.id, "text": " \n " }),
@@ -1663,7 +1745,8 @@ filters = { tag = "flash" }
             assert_eq!(read_(&bed, &id).await["state"], "pending");
         }
         send(&bed.app, answer_(&id, "reject", json!({ "tab": tab.id }))).await;
-        let id = ask_ok(&bed, json!({ "action": "done", "issue": "decided" })).await["id"].as_str().unwrap().to_string();
+        let id =
+            ask_ok(&bed, json!({ "action": "done", "issue": "decided" })).await["id"].as_str().unwrap().to_string();
         let (st, _) = send(&bed.app, answer_(&id, "accept", json!({ "tab": tab.id, "text": "x" }))).await;
         assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(read_(&bed, &id).await["state"], "pending");
@@ -1753,7 +1836,13 @@ filters = { tag = "flash" }
             .map(|t| {
                 let name = t["name"].as_str().unwrap().to_string();
                 let status = t["status"].as_str().unwrap().to_string();
-                (name, t["selected"].as_bool().unwrap(), t["runs"].as_bool().unwrap(), t["ocr_pages"].as_u64().unwrap(), status)
+                (
+                    name,
+                    t["selected"].as_bool().unwrap(),
+                    t["runs"].as_bool().unwrap(),
+                    t["ocr_pages"].as_u64().unwrap(),
+                    status,
+                )
             })
             .collect();
         // in the launcher's order; the OCR cap counted as it counts it
@@ -1824,7 +1913,8 @@ filters = { tag = "flash" }
         assert_eq!(asked["preview"]["issue"]["id"], id.as_str());
         assert_eq!(asked["summary"], format!("Mark done issue {id}"));
         send(&bed.app, answer_(asked["id"].as_str().unwrap(), "reject", json!({ "tab": tab.id }))).await;
-        let ruling = json!({ "action": "ruling", "issue": format!("{id}{}", "b".repeat(ISSUE_MAX - id.len())), "text": "x" });
+        let ruling =
+            json!({ "action": "ruling", "issue": format!("{id}{}", "b".repeat(ISSUE_MAX - id.len())), "text": "x" });
         assert_eq!(send(&bed.app, ask_(ruling)).await.0, StatusCode::NOT_FOUND, "an id of 100 characters is read");
     }
 
@@ -1848,7 +1938,8 @@ filters = { tag = "flash" }
         refused_with("tasks/t1.md would not read as queued", StatusCode::UNPROCESSABLE_ENTITY).await;
         fs::write(bed.root.join("tasks/t1.md"), &t1).unwrap();
         // the batch of today was started already: its Staging copy is there
-        let staging = merlit_cli::tasks::changes::staging_dir(&bed.root, &chrono::Local::now().format("%Y-%m-%d").to_string());
+        let staging =
+            merlit_cli::tasks::changes::staging_dir(&bed.root, &chrono::Local::now().format("%Y-%m-%d").to_string());
         fs::create_dir_all(&staging).unwrap();
         refused_with("already exists", StatusCode::CONFLICT).await;
         fs::remove_dir_all(&staging).unwrap();
@@ -1862,8 +1953,14 @@ filters = { tag = "flash" }
         let tab = open_tab(&bed.app, 1).await;
         let ruling = |text: &str| json!({ "action": "ruling", "issue": "open", "text": text });
         for (body, part) in [
-            (json!({ "action": "tag_rename", "tag": "pfas", "name": "a".repeat(NAME_MAX + 1) }), "longer than 60 characters"),
-            (json!({ "action": "author_rename", "author": "Other B.", "name": "N".repeat(NAME_MAX + 1) }), "longer than 60"),
+            (
+                json!({ "action": "tag_rename", "tag": "pfas", "name": "a".repeat(NAME_MAX + 1) }),
+                "longer than 60 characters",
+            ),
+            (
+                json!({ "action": "author_rename", "author": "Other B.", "name": "N".repeat(NAME_MAX + 1) }),
+                "longer than 60",
+            ),
             (json!({ "action": "done", "issue": "i".repeat(ISSUE_MAX + 1) }), "longer than 100"),
             (ruling("fine\u{202E}exe.txt"), "U+202E"),
             (ruling("a\u{200B}b"), "U+200B"),
@@ -1896,7 +1993,8 @@ filters = { tag = "flash" }
             assert!(v["error"].as_str().unwrap().contains("U+"), "{v}");
             assert_eq!(read_(&bed, id).await["state"], "pending");
         }
-        let (_, v) = send(&bed.app, answer_(id, "accept", json!({ "tab": tab.id, "text": "the user's\r\n\n\ttext" }))).await;
+        let (_, v) =
+            send(&bed.app, answer_(id, "accept", json!({ "tab": tab.id, "text": "the user's\r\n\n\ttext" }))).await;
         assert_eq!(v["state"], "done", "{v}");
         assert!(file(&bed, "issues/open.md").contains(":** the user's\n\n\ttext\n"));
         // the longest names are shown whole, in what it shows and in its summary
@@ -1911,14 +2009,41 @@ filters = { tag = "flash" }
         assert_eq!((&asked["preview"]["author"], &asked["preview"]["name"]), (&json!("Other B."), &json!(long_author)));
         assert!(asked["summary"].as_str().unwrap().contains(&long_author));
         let s = status_of(&bed.app).await;
-        assert_eq!(s["activity"][0]["action"], format!("confirm: {}", asked["summary"].as_str().unwrap()), "listed whole");
+        assert_eq!(
+            s["activity"][0]["action"],
+            format!("confirm: {}", asked["summary"].as_str().unwrap()),
+            "listed whole"
+        );
     }
 
     #[test]
     fn hidden_characters_are_those_the_panel_shows_as_codes() {
-        for c in ['\u{AD}', '\u{34F}', '\u{61C}', '\u{180E}', '\u{200B}', '\u{200D}', '\u{200F}', '\u{2028}', '\u{202A}', '\u{202E}',
-                  '\u{2060}', '\u{2066}', '\u{2069}', '\u{3164}', '\u{FE0F}', '\u{FEFF}', '\u{E000}', '\u{FFFE}', '\u{E0001}', '\u{E0041}',
-                  '\u{E0100}', '\u{10FFFD}', '\u{1D173}', '\u{115F}'] {
+        for c in [
+            '\u{AD}',
+            '\u{34F}',
+            '\u{61C}',
+            '\u{180E}',
+            '\u{200B}',
+            '\u{200D}',
+            '\u{200F}',
+            '\u{2028}',
+            '\u{202A}',
+            '\u{202E}',
+            '\u{2060}',
+            '\u{2066}',
+            '\u{2069}',
+            '\u{3164}',
+            '\u{FE0F}',
+            '\u{FEFF}',
+            '\u{E000}',
+            '\u{FFFE}',
+            '\u{E0001}',
+            '\u{E0041}',
+            '\u{E0100}',
+            '\u{10FFFD}',
+            '\u{1D173}',
+            '\u{115F}',
+        ] {
             assert!(hidden(c), "U+{:04X}", c as u32);
         }
         // every Mongolian free variation selector, and the whole of U+E0000..U+E0FFF
@@ -1926,7 +2051,21 @@ filters = { tag = "flash" }
             let c = char::from_u32(code).unwrap();
             assert!(hidden(c), "U+{code:04X}");
         }
-        for c in ['a', ' ', '\u{E9}', '\u{3B1}', '\u{5D0}', '\u{627}', '\u{4E2D}', '\u{1F600}', '\u{2013}', '\u{A0}', '\u{2192}', '\u{1810}', '\u{E1000}'] {
+        for c in [
+            'a',
+            ' ',
+            '\u{E9}',
+            '\u{3B1}',
+            '\u{5D0}',
+            '\u{627}',
+            '\u{4E2D}',
+            '\u{1F600}',
+            '\u{2013}',
+            '\u{A0}',
+            '\u{2192}',
+            '\u{1810}',
+            '\u{E1000}',
+        ] {
             assert!(!hidden(c), "U+{:04X}", c as u32);
         }
     }

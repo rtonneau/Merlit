@@ -104,11 +104,16 @@ pub fn card_texts(folder: &str, doc: &str) -> Result<(Paper, Vec<String>), Strin
     if !paper.tags.is_empty() {
         head.push(format!("Tags: {}", paper.tags.join(", ")));
     }
-    let mut texts = vec![head.join("
-")];
+    let mut texts = vec![head.join(
+        "
+",
+    )];
     for finding in section_items(body, "Key findings") {
-        texts.push(format!("{}
-{}", paper.title, finding));
+        texts.push(format!(
+            "{}
+{}",
+            paper.title, finding
+        ));
     }
     Ok((paper, texts))
 }
@@ -236,7 +241,10 @@ mod tests {
         assert_eq!(ps.len(), 3);
         assert_eq!(ps[0].text.split(' ').count(), WINDOW_WORDS);
         assert!(ps[1].text.starts_with(&format!("w{step} ")));
-        assert!(ps[2].text.starts_with(&format!("w{} ", 2 * step)) && ps[2].text.ends_with(&format!("w{}", WINDOW_WORDS + step)));
+        assert!(
+            ps[2].text.starts_with(&format!("w{} ", 2 * step))
+                && ps[2].text.ends_with(&format!("w{}", WINDOW_WORDS + step))
+        );
         let tail: Vec<&str> = ps[0].text.split(' ').skip(step).collect();
         let head: Vec<&str> = ps[1].text.split(' ').take(OVERLAP_WORDS).collect();
         assert_eq!(tail, head);
@@ -341,15 +349,22 @@ tags: [a]
 ## One-line summary
 S.
 ";
-        assert_eq!(card_texts("f", nofind).unwrap().1, ["T
+        assert_eq!(
+            card_texts("f", nofind).unwrap().1,
+            ["T
 S.
-Tags: a"]);
+Tags: a"]
+        );
         // sections missing: title only
-        let (_, bare) = card_texts("f", "---
+        let (_, bare) = card_texts(
+            "f",
+            "---
 key: K
 title: T
 ---
-body").unwrap();
+body",
+        )
+        .unwrap();
         assert_eq!(bare, ["T"]);
         // an empty Key findings section adds nothing
         let empty = "---

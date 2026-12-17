@@ -66,7 +66,11 @@ pub fn cards(root: &Path) -> Vec<Card> {
 pub fn cards_and_problems(root: &Path) -> (Vec<Card>, Vec<String>) {
     let src = DiskSource::new(root);
     let scanned = papers::scan(&src);
-    let problems = scanned.errors.iter().map(|e| format!("papers/{}/card.md cannot be read ({}): the paper is left out", e.folder, e.error)).collect();
+    let problems = scanned
+        .errors
+        .iter()
+        .map(|e| format!("papers/{}/card.md cannot be read ({}): the paper is left out", e.folder, e.error))
+        .collect();
     let folders: Vec<String> = scanned.papers.into_iter().map(|p| p.folder).collect();
     (index::load_cards(&src, &folders).unwrap_or_default(), problems)
 }
@@ -86,13 +90,22 @@ pub enum Refused<E> {
 
 /// Change the Listed references with `change`, as the module says. `base` is the version the caller read, if
 /// it cares. Gives what `change` gave and the file as it is now.
-pub fn update<T, E>(root: &Path, base: Option<&str>, change: impl FnOnce(&mut References) -> Result<T, E>) -> Result<(T, Doc), Refused<E>> {
+pub fn update<T, E>(
+    root: &Path,
+    base: Option<&str>,
+    change: impl FnOnce(&mut References) -> Result<T, E>,
+) -> Result<(T, Doc), Refused<E>> {
     let failed = |what: &str, e: io::Error| Refused::Failed(format!("cannot {what} ({e}); {FILE} stays as it was"));
     let lock_path = crate::dataroot::state_path(root, "references.lock");
     if let Some(dir) = lock_path.parent() {
         fs::create_dir_all(dir).map_err(|e| failed("create the state folder", e))?;
     }
-    let lock = File::options().create(true).truncate(false).write(true).open(&lock_path).map_err(|e| failed("open the lock", e))?;
+    let lock = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&lock_path)
+        .map_err(|e| failed("open the lock", e))?;
     lock.lock().map_err(|e| failed("take the lock", e))?;
     // the lock is released when `lock` is dropped, also on an early return
     let before = bytes(root).map_err(|e| failed(&format!("read {FILE}"), e))?;
@@ -161,7 +174,12 @@ pub fn duplicate_of(cards: &[Card], refs: &References, r: &Reference) -> Option<
 
 /// Why a work that the base already has is not added: one with the same DOI never, one with the same title and
 /// year not before the user accepts it.
-pub fn refused_duplicate(cards: &[Card], refs: &References, r: &Reference, accept_likely: bool) -> Option<(Duplicate, String)> {
+pub fn refused_duplicate(
+    cards: &[Card],
+    refs: &References,
+    r: &Reference,
+    accept_likely: bool,
+) -> Option<(Duplicate, String)> {
     let found = duplicate_of(cards, refs, r).filter(|d| d.same_doi || !accept_likely)?;
     let owner = match &found.paper {
         Some(folder) => format!("the paper {folder}"),
@@ -313,7 +331,8 @@ pub struct Candidate {
 /// At most `rows` works Crossref finds for `query`, best first; those without a DOI are left out.
 pub fn search(ctx: &crossref::Context, query: &str, rows: u32) -> Result<Vec<Candidate>, LookupError> {
     let mut client = ctx.client(Box::new(|_| {}));
-    let items = client.search(query, rows, Some(crossref::SEARCH_SELECT), ctx.cache).map_err(|e| lookup_error(&client, e))?;
+    let items =
+        client.search(query, rows, Some(crossref::SEARCH_SELECT), ctx.cache).map_err(|e| lookup_error(&client, e))?;
     Ok(items
         .iter()
         .map(crossref::trim_candidate)
@@ -357,7 +376,9 @@ mod tests {
         let by_hand = format!("{}% typed by hand\n", fs::read_to_string(root.join(FILE)).unwrap());
         fs::write(root.join(FILE), &by_hand).unwrap();
         match add(&root, Some(&one.version), "b_2") {
-            Err(Refused::Stale(now)) => assert_eq!((now.version, now.refs.list().len()), (version_of(by_hand.as_bytes()), 1)),
+            Err(Refused::Stale(now)) => {
+                assert_eq!((now.version, now.refs.list().len()), (version_of(by_hand.as_bytes()), 1))
+            }
             other => panic!("{other:?}"),
         }
         assert_eq!(fs::read_to_string(root.join(FILE)).unwrap(), by_hand);
@@ -396,10 +417,17 @@ mod tests {
         assert_eq!(r.kind, "article");
         let field = |n: &str| r.field(n).map(str::to_string);
         assert_eq!(field("author").as_deref(), Some("Doe, Jane Q. and {The Consortium}"));
-        assert_eq!((field("title").as_deref(), field("journal").as_deref(), field("year").as_deref()), (Some("A title"), Some("J. Test"), Some("2020")));
-        assert_eq!((field("number").as_deref(), field("pages").as_deref(), field("doi").as_deref()), (Some("2"), Some("1-9"), Some("10.1/x")));
+        assert_eq!(
+            (field("title").as_deref(), field("journal").as_deref(), field("year").as_deref()),
+            (Some("A title"), Some("J. Test"), Some("2020"))
+        );
+        assert_eq!(
+            (field("number").as_deref(), field("pages").as_deref(), field("doi").as_deref()),
+            (Some("2"), Some("1-9"), Some("10.1/x"))
+        );
         assert!(r.missing().is_empty());
-        let thesis = from_crossref(&Value::parse(r#"{"type": "dissertation", "title": ["T"], "publisher": "U"}"#).unwrap());
+        let thesis =
+            from_crossref(&Value::parse(r#"{"type": "dissertation", "title": ["T"], "publisher": "U"}"#).unwrap());
         assert_eq!((thesis.kind.as_str(), thesis.field("school")), ("phdthesis", Some("U")));
         assert_eq!(thesis.missing(), ["author", "year"]);
     }

@@ -49,7 +49,9 @@ pub fn zoomed(current: f64, by: Zoom) -> f64 {
     const EPS: f64 = 1e-6;
     match by {
         Zoom::Reset => 1.0,
-        Zoom::In => ZOOM_LEVELS.iter().copied().find(|l| *l > current + EPS).unwrap_or(ZOOM_LEVELS[ZOOM_LEVELS.len() - 1]),
+        Zoom::In => {
+            ZOOM_LEVELS.iter().copied().find(|l| *l > current + EPS).unwrap_or(ZOOM_LEVELS[ZOOM_LEVELS.len() - 1])
+        }
         Zoom::Out => ZOOM_LEVELS.iter().rev().copied().find(|l| *l < current - EPS).unwrap_or(ZOOM_LEVELS[0]),
     }
 }
@@ -303,7 +305,12 @@ mod tests {
         kept.see(seen(true, false, screen));
         assert_eq!(kept, Kept { rect: Some(before), maximized: true });
         // minimised: nothing changes
-        kept.see(Seen { minimized: true, fullscreen: false, maximized: false, rect: Some(Rect { x: -32000, y: -32000, ..before }) });
+        kept.see(Seen {
+            minimized: true,
+            fullscreen: false,
+            maximized: false,
+            rect: Some(Rect { x: -32000, y: -32000, ..before }),
+        });
         assert_eq!(kept, Kept { rect: Some(before), maximized: true });
     }
 }

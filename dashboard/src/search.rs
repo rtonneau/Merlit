@@ -71,12 +71,7 @@ impl SearchIndex {
                 p.strip_prefix(r).ok().map(Path::to_path_buf)
             })
         })?;
-        Some(
-            rel.components()
-                .map(|c| c.as_os_str().to_string_lossy().into_owned())
-                .collect::<Vec<_>>()
-                .join("/"),
-        )
+        Some(rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/"))
     }
 
     /// Apply a file-system event for `path`: a file, or a whole folder created,
@@ -142,10 +137,7 @@ pub fn watch(index: Arc<SearchIndex>) -> notify::Result<Watch> {
                 let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
                 if (name == "papers" || name == "notes") && p.is_dir() && index.rel(&p).as_deref() == Some(name) {
                     if let Some(w) = weak.upgrade() {
-                        let _ = w
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .watch(&p, RecursiveMode::Recursive);
+                        let _ = w.lock().unwrap_or_else(|e| e.into_inner()).watch(&p, RecursiveMode::Recursive);
                     }
                 }
                 index.update_path(&p);
@@ -181,11 +173,7 @@ mod tests {
             "papers/2099_A_x/2099_A_x.lite.md",
             "<!-- page 1 -->\n\nIntro text.\n\n<!-- page 2 -->\n\nA layer of 2 \\( \\mu \\) m of Mylar.\n",
         );
-        write(
-            &root,
-            "papers/2099_A_x/2099_A_x.si.lite.md",
-            "<!-- page 3 -->\n\nSupplement says **Mylar** again.\n",
-        );
+        write(&root, "papers/2099_A_x/2099_A_x.si.lite.md", "<!-- page 3 -->\n\nSupplement says **Mylar** again.\n");
         write(&root, "papers/2099_A_x/card.md", "---\nkey: A_2099\n---\nThe card mentions mylar.\n");
         write(&root, "papers/2099_A_x/not_to_use/full.md", "mylar in a file that is not indexed");
         write(&root, "papers/2099_A_x/records.yaml", "mylar: no");

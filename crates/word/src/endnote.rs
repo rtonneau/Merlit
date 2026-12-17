@@ -77,7 +77,17 @@ pub fn convert(file: &[u8], cards: &[Card], refs: &References) -> Result<Convers
     let package = Package::read(file)?;
     let base = disk::known_works(cards, refs);
     let keys = base.iter().map(|k| k.key.clone()).collect();
-    let mut works = Works { cards, base, matched: Vec::new(), to_add: Vec::new(), added: Vec::new(), by_title: HashMap::new(), by_doi: HashMap::new(), keys, seen: HashSet::new() };
+    let mut works = Works {
+        cards,
+        base,
+        matched: Vec::new(),
+        to_add: Vec::new(),
+        added: Vec::new(),
+        by_title: HashMap::new(),
+        by_doi: HashMap::new(),
+        keys,
+        seen: HashSet::new(),
+    };
     let (mut converted, mut left, mut asks, mut list_kept) = (0, Vec::new(), Vec::new(), None);
     let mut new = BTreeMap::new();
     let mut text = None;
@@ -94,7 +104,8 @@ pub fn convert(file: &[u8], cards: &[Card], refs: &References) -> Result<Convers
         };
         let mut edits = Edits::new();
         for (f, field) in fields.fields.iter().enumerate() {
-            let around = || std::iter::successors(field.within, |w| fields.fields[*w].within).map(|w| &fields.fields[w]);
+            let around =
+                || std::iter::successors(field.within, |w| fields.fields[*w].within).map(|w| &fields.fields[w]);
             let cites = |g: &Field| g.is_addin(CITE) || g.is_addin(DATA);
             let en = |g: &Field| g.addin().is_some_and(|(n, _)| n.len() > 3 && n[..3].eq_ignore_ascii_case("EN."));
             let known = |g: &Field| cites(g) || g.is_addin(LIST) || g.is_addin(SECTIONS);
@@ -145,13 +156,18 @@ pub fn convert(file: &[u8], cards: &[Card], refs: &References) -> Result<Convers
     }
     // the list comes last: it stays when any citation does. Merlit has one bibliography for the document: the first list
     // becomes it, and any other list stays, as one for each section does
-    let lists = fields.fields.iter().enumerate().filter(|(_, f)| (f.is_addin(LIST) || f.is_addin(SECTIONS)) && !f.in_box && !fields.items[f.begin].deleted);
+    let lists = fields
+        .fields
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| (f.is_addin(LIST) || f.is_addin(SECTIONS)) && !f.in_box && !fields.items[f.begin].deleted);
     for (n, (f, field)) in lists.enumerate() {
         let of = Of { xml: &xml, fields: &fields, f };
         let list = if n > 0 {
             Err("the document has more than one list of works, and Merlit has one bibliography".into())
         } else if field.is_addin(SECTIONS) {
-            Err("EndNote's list of works is made for each section, and Merlit has one bibliography for the document".into())
+            Err("EndNote's list of works is made for each section, and Merlit has one bibliography for the document"
+                .into())
         } else if !left.is_empty() {
             Err("some EndNote citations were not converted".into())
         } else {
@@ -208,7 +224,8 @@ impl Works<'_> {
             (Some(a), Some(b)) => a == b,
             _ => a.title == new.title && a.year == new.year && added.field("author") == r.field("author"),
         };
-        let mut near: Vec<usize> = self.by_title.get(&(new.title.clone(), new.year.clone())).into_iter().flatten().copied().collect();
+        let mut near: Vec<usize> =
+            self.by_title.get(&(new.title.clone(), new.year.clone())).into_iter().flatten().copied().collect();
         near.extend(new.doi.as_ref().and_then(|d| self.by_doi.get(d)).into_iter().flatten().copied());
         near.sort_unstable();
         if let Some(at) = near.into_iter().find(|at| same(&self.added[*at], &self.to_add[*at])) {
@@ -232,8 +249,13 @@ impl Works<'_> {
         let even = |t: &str| collapse_space(t).trim().to_string();
         // Merlit asks before it writes over a text that is not the one it knows: one that the user changed, and one in
         // a form that Merlit has not. A citation not yet formatted, `{Doe, 2020 #1}`, is nobody's text.
-        let by_hand = shown.filter(|s| !even(s).is_empty() && even(s) != even(visible) && !visible.trim_start().starts_with('{'));
-        let text = if cites.iter().any(|c| c.other_form) { String::new() } else { by_hand.unwrap_or_else(|| visible.to_string()) };
+        let by_hand =
+            shown.filter(|s| !even(s).is_empty() && even(s) != even(visible) && !visible.trim_start().starts_with('{'));
+        let text = if cites.iter().any(|c| c.other_form) {
+            String::new()
+        } else {
+            by_hand.unwrap_or_else(|| visible.to_string())
+        };
         let items = cites.into_iter().map(|c| {
             let work = Work::from(&c.record);
             DocumentWork {
@@ -338,7 +360,8 @@ fn reference(xml: &Xml, record: usize) -> Result<Reference, String> {
         let texts = at.into_iter().map(|i| xml.text_of(i).map(|t| plain(&t))).collect::<Result<Vec<_>, _>>()?;
         Ok(texts.into_iter().filter(|t| !t.is_empty()).collect())
     };
-    let kind = xml.children(record, "ref-type").next().and_then(|i| xml.attr(i, "name")).unwrap_or_default().to_lowercase();
+    let kind =
+        xml.children(record, "ref-type").next().and_then(|i| xml.attr(i, "name")).unwrap_or_default().to_lowercase();
     let kind = match kind.as_str() {
         "journal article" | "electronic article" => "JOUR",
         "magazine article" | "newspaper article" => "MGZN",
@@ -385,13 +408,18 @@ fn reference(xml: &Xml, record: usize) -> Result<Reference, String> {
     let read = import::read(ris.as_bytes())?;
     match (read.entries.into_iter().next(), read.unreadable.into_iter().next()) {
         (Some((_, r)), None) => Ok(r),
-        (_, why) => Err(format!("the details of a work cannot be used: {}", why.map_or_else(|| "there are none".into(), |(_, why)| why))),
+        (_, why) => Err(format!(
+            "the details of a work cannot be used: {}",
+            why.map_or_else(|| "there are none".into(), |(_, why)| why)
+        )),
     }
 }
 
 /// The bytes of a field's data. EndNote does not always write the padding.
 fn decoded(data: &str) -> Vec<u8> {
-    const LENIENT: GeneralPurposeConfig = GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent).with_decode_allow_trailing_bits(true);
+    const LENIENT: GeneralPurposeConfig = GeneralPurposeConfig::new()
+        .with_decode_padding_mode(DecodePaddingMode::Indifferent)
+        .with_decode_allow_trailing_bits(true);
     let text: String = data.split_whitespace().collect();
     GeneralPurpose::new(&STANDARD, LENIENT).decode(text).unwrap_or_default()
 }
@@ -406,7 +434,8 @@ fn endnote_xml(bytes: &[u8]) -> Result<String, String> {
         // what is not text can only be the padding: else the end is missing
         bytes[at..].utf8_chunks().next().map(|c| c.valid().to_string()).unwrap_or_default()
     } else {
-        let units: Vec<u16> = bytes[find(&utf16).ok_or(CUT)?..].as_chunks().0.iter().map(|b| u16::from_le_bytes(*b)).collect();
+        let units: Vec<u16> =
+            bytes[find(&utf16).ok_or(CUT)?..].as_chunks().0.iter().map(|b| u16::from_le_bytes(*b)).collect();
         String::from_utf16_lossy(&units)
     };
     let end = text.rfind(END).ok_or(CUT)? + END.len();
@@ -442,7 +471,10 @@ impl Of<'_> {
             code[g.begin - from..end.max(g.begin) - from].fill(true);
         }
         let deleted = self.fields.items[field.begin].deleted;
-        let shown = self.fields.items_of(field, from..to).filter(|(at, i)| i.what == What::Content && (deleted || !i.deleted) && !code[at - from]);
+        let shown = self
+            .fields
+            .items_of(field, from..to)
+            .filter(|(at, i)| i.what == What::Content && (deleted || !i.deleted) && !code[at - from]);
         shown.map(|(_, i)| written(self.xml, i.node).unwrap_or_default()).collect()
     }
 
@@ -462,11 +494,30 @@ impl Of<'_> {
 
     /// Err: the visible part of the citation holds something that is no text, which the next update would remove.
     fn only_text(&self, separate: usize, end: usize) -> Result<(), String> {
-        const TEXT: [&str; 15] =
-            ["r", "p", "t", "delText", "tab", "br", "cr", "noBreakHyphen", "softHyphen", "lastRenderedPageBreak", "fldChar", "fldData", "instrText", "delInstrText", "proofErr"];
+        const TEXT: [&str; 15] = [
+            "r",
+            "p",
+            "t",
+            "delText",
+            "tab",
+            "br",
+            "cr",
+            "noBreakHyphen",
+            "softHyphen",
+            "lastRenderedPageBreak",
+            "fldChar",
+            "fldData",
+            "instrText",
+            "delInstrText",
+            "proofErr",
+        ];
         const WRAP: [&str; 4] = ["ins", "del", "moveFrom", "moveTo"];
         let (xml, items) = (self.xml, &self.fields.items);
-        let range = if items[separate].simple { xml.inside(items[separate].node) } else { items[separate].node + 1..items[end].node };
+        let range = if items[separate].simple {
+            xml.inside(items[separate].node)
+        } else {
+            items[separate].node + 1..items[end].node
+        };
         let mut format = 0;
         for i in range {
             let n = &xml.nodes[i];
@@ -480,7 +531,9 @@ impl Of<'_> {
             }
             let link = n.is("hyperlink") && xml.attr(i, "anchor").is_some_and(|a| a.starts_with("_ENREF"));
             if !(n.is_word() && (TEXT.contains(&n.name) || WRAP.contains(&n.name) || link)) {
-                return Err("its visible part holds more than text, such as a picture, a note mark or an equation".into());
+                return Err(
+                    "its visible part holds more than text, such as a picture, a note mark or an equation".into()
+                );
             }
         }
         Ok(())
@@ -488,8 +541,21 @@ impl Of<'_> {
 
     /// Delete the code between two marks. Err: there is more than code, which would be lost.
     fn delete_code(&self, begin: usize, separate: usize, edits: &mut Edits) -> Result<(), String> {
-        const CODE: [&str; 13] =
-            ["instrText", "delInstrText", "fldChar", "fldSimple", "t", "delText", "tab", "br", "cr", "noBreakHyphen", "softHyphen", "sym", "lastRenderedPageBreak"];
+        const CODE: [&str; 13] = [
+            "instrText",
+            "delInstrText",
+            "fldChar",
+            "fldSimple",
+            "t",
+            "delText",
+            "tab",
+            "br",
+            "cr",
+            "noBreakHyphen",
+            "softHyphen",
+            "sym",
+            "lastRenderedPageBreak",
+        ];
         for (at, item) in self.fields.items_of(self.field(), begin + 1..separate) {
             if !CODE.contains(&self.xml.nodes[item.node].name) {
                 return Err(UNUSUAL.into());
@@ -530,7 +596,9 @@ impl Of<'_> {
         let to = if from == last { xml.inside(from).end } else { last };
         for i in from + 1..to {
             let n = &xml.nodes[i];
-            let link = n.is("hyperlink") && n.inner < n.inner_end && xml.attr(i, "anchor").is_some_and(|a| a.starts_with("_ENREF"));
+            let link = n.is("hyperlink")
+                && n.inner < n.inner_end
+                && xml.attr(i, "anchor").is_some_and(|a| a.starts_with("_ENREF"));
             if link && n.end <= xml.nodes[last].inner_end && !xml.declares(i) {
                 edits.extend([(n.start..n.inner, String::new()), (n.inner_end..n.end, String::new())]);
             }
@@ -558,9 +626,13 @@ impl Of<'_> {
         // as Word writes the data of a field: UTF-16, in lines, the last one closed too, else Word cuts the data
         let bytes: Vec<u8> = json.encode_utf16().flat_map(u16::to_le_bytes).collect();
         let text = base64::engine::general_purpose::STANDARD.encode(bytes);
-        let lines: String = (0..text.len()).step_by(76).map(|at| format!("{}\n", &text[at..text.len().min(at + 76)])).collect();
+        let lines: String =
+            (0..text.len()).step_by(76).map(|at| format!("{}\n", &text[at..text.len().min(at + 76)])).collect();
         // `delInstrText` in a citation marked as deleted
-        let code = (begin + 1..separate).map(|at| self.xml.nodes[items[at].node].name).find(|n| n.ends_with("nstrText")).unwrap_or("instrText");
+        let code = (begin + 1..separate)
+            .map(|at| self.xml.nodes[items[at].node].name)
+            .find(|n| n.ends_with("nstrText"))
+            .unwrap_or("instrText");
         let code = if items[begin].deleted { code } else { "instrText" };
         let node = &self.xml.nodes[items[begin].node];
         let (p, ns) = self.xml.prefix(items[begin].node);
@@ -608,18 +680,30 @@ impl Of<'_> {
         let (begin, separate, end) = self.marks().map_err(|_| FORM)?;
         let (xml, fields, field) = (self.xml, self.fields, self.field());
         let node = |at: usize| fields.items[at].node;
-        let (Some(first), Some(last)) = (xml.paragraph(node(begin)), xml.paragraph(node(end))) else { return Err(FORM.into()) };
+        let (Some(first), Some(last)) = (xml.paragraph(node(begin)), xml.paragraph(node(end))) else {
+            return Err(FORM.into());
+        };
         let (one, two) = (&xml.nodes[first], &xml.nodes[last]);
-        if one.parent != two.parent || field.within.is_some() || fields.items[begin].simple || xml.declares(first) || xml.declares(last) {
+        if one.parent != two.parent
+            || field.within.is_some()
+            || fields.items[begin].simple
+            || xml.declares(first)
+            || xml.declares(last)
+        {
             return Err(FORM.into());
         }
         // what stands beside the list in its first and last paragraph stays outside the control: runs are told apart below,
         // but an equation or a content control is no run, and in the control the next update would rewrite it
-        const PLAIN: [&str; 9] = ["pPr", "r", "ins", "del", "moveFrom", "moveTo", "proofErr", "bookmarkStart", "bookmarkEnd"];
+        const PLAIN: [&str; 9] =
+            ["pPr", "r", "ins", "del", "moveFrom", "moveTo", "proofErr", "bookmarkStart", "bookmarkEnd"];
         let (at_begin, at_end) = (&xml.nodes[node(begin)], &xml.nodes[node(end)]);
         for (paragraph, outside) in [(first, 0..at_begin.start), (last, at_end.end..usize::MAX)] {
-            let other = xml.inside(paragraph).filter(|c| xml.nodes[*c].parent == Some(paragraph)).map(|c| &xml.nodes[c]);
-            if other.filter(|c| outside.contains(&c.start) && c.end <= outside.end).any(|c| !(c.is_word() && PLAIN.contains(&c.name))) {
+            let other =
+                xml.inside(paragraph).filter(|c| xml.nodes[*c].parent == Some(paragraph)).map(|c| &xml.nodes[c]);
+            if other
+                .filter(|c| outside.contains(&c.start) && c.end <= outside.end)
+                .any(|c| !(c.is_word() && PLAIN.contains(&c.name)))
+            {
                 return Err("EndNote's list of works has more than text beside it, such as an equation".into());
             }
         }
@@ -632,10 +716,16 @@ impl Of<'_> {
         // what a paragraph holds in the list and beside it
         let shows = |at: &usize| {
             let n = &xml.nodes[node(*at)];
-            n.name != "lastRenderedPageBreak" && !(matches!(n.name, "t" | "delText") && xml.text[n.inner..n.inner_end].trim().is_empty())
+            n.name != "lastRenderedPageBreak"
+                && !(matches!(n.name, "t" | "delText") && xml.text[n.inner..n.inner_end].trim().is_empty())
         };
         let holding = |paragraph: usize, range: Range<usize>| -> Vec<usize> {
-            fields.items_of(field, range).map(|(at, _)| at).filter(|at| xml.paragraph(node(*at)) == Some(paragraph)).filter(shows).collect()
+            fields
+                .items_of(field, range)
+                .map(|(at, _)| at)
+                .filter(|at| xml.paragraph(node(*at)) == Some(paragraph))
+                .filter(shows)
+                .collect()
         };
         let before = holding(first, 0..begin);
         let after = holding(last, end + 1..fields.items.len());
@@ -699,7 +789,9 @@ impl Of<'_> {
             let (end, again) = cut(last);
             edits.push((at..at, end + &close + &again));
         } else {
-            let next = xml.nodes[last..].iter().find(|n| n.start >= two.end && n.parent == two.parent && matches!(n.name, "p" | "tbl" | "sdt" | "sectPr"));
+            let next = xml.nodes[last..].iter().find(|n| {
+                n.start >= two.end && n.parent == two.parent && matches!(n.name, "p" | "tbl" | "sdt" | "sectPr")
+            });
             if let Some(s) = section(last) {
                 let s = xml.nodes[s].range();
                 close.push_str(&format!("<{p}:p{ns}><{p}:pPr>{}</{p}:pPr></{p}:p>", &xml.text[s.clone()]));

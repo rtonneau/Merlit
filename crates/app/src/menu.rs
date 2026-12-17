@@ -202,7 +202,15 @@ use Entry::{Item, Separator, Submenu as Sub, System};
 const MENUS: &[(&str, &[Entry])] = &[
     (
         "&File",
-        &[Item("file.add_papers"), Item(OPEN_LIBRARY), Item(SHOW_LIBRARY), Separator, Item("file.settings"), Separator, Item(EXIT)],
+        &[
+            Item("file.add_papers"),
+            Item(OPEN_LIBRARY),
+            Item(SHOW_LIBRARY),
+            Separator,
+            Item("file.settings"),
+            Separator,
+            Item(EXIT),
+        ],
     ),
     (
         "&Edit",
@@ -341,7 +349,11 @@ pub fn install(proxy: EventLoopProxy<Message>, window: &tao::window::Window) -> 
         // the Settings shortcut shows here, as on a Mac it always does, and not in File
         attach(&settings, shortcut("file.settings").expect("Settings has a shortcut"))?;
         let about = MenuItem::with_id(ABOUT, label(ABOUT), true, None);
-        menu.append(&Submenu::with_items("Merlit", true, &[&about, &PredefinedMenuItem::separator(), &settings, &PredefinedMenuItem::separator(), &quit])?)?;
+        menu.append(&Submenu::with_items(
+            "Merlit",
+            true,
+            &[&about, &PredefinedMenuItem::separator(), &settings, &PredefinedMenuItem::separator(), &quit],
+        )?)?;
     }
     for (title, entries) in MENUS {
         let submenu = Submenu::new(*title, true);
@@ -429,8 +441,8 @@ mod keys {
 
     use tao::event_loop::EventLoopProxy;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        GetKeyState, MapVirtualKeyW, MAPVK_VK_TO_CHAR, VIRTUAL_KEY, VK_ADD, VK_CONTROL, VK_DECIMAL, VK_F11, VK_F5, VK_MENU, VK_NUMPAD0,
-        VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PLUS, VK_SHIFT, VK_SUBTRACT,
+        GetKeyState, MapVirtualKeyW, MAPVK_VK_TO_CHAR, VIRTUAL_KEY, VK_ADD, VK_CONTROL, VK_DECIMAL, VK_F11, VK_F5,
+        VK_MENU, VK_NUMPAD0, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PLUS, VK_SHIFT, VK_SUBTRACT,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{MSG, WM_KEYDOWN};
 
@@ -461,7 +473,9 @@ mod keys {
                 "+" => key == VK_ADD,
                 "-" => key == VK_SUBTRACT,
                 "," => key == VK_DECIMAL && decimal == ',',
-                d if d.len() == 1 && d.as_bytes()[0].is_ascii_digit() => key == VK_NUMPAD0 + VIRTUAL_KEY::from(d.as_bytes()[0] - b'0'),
+                d if d.len() == 1 && d.as_bytes()[0].is_ascii_digit() => {
+                    key == VK_NUMPAD0 + VIRTUAL_KEY::from(d.as_bytes()[0] - b'0')
+                }
                 _ => false,
             }
     }
@@ -493,8 +507,11 @@ mod keys {
             return false;
         }
         // SAFETY: a plain query of the layout of this thread.
-        let decimal = char::from_u32(unsafe { MapVirtualKeyW(VK_DECIMAL.into(), MAPVK_VK_TO_CHAR) } & 0x7fff_ffff).unwrap_or(' ');
-        let Some(id) = shortcut_for(msg.wParam as VIRTUAL_KEY, pressed(VK_CONTROL), pressed(VK_MENU), pressed(VK_SHIFT), decimal) else {
+        let decimal =
+            char::from_u32(unsafe { MapVirtualKeyW(VK_DECIMAL.into(), MAPVK_VK_TO_CHAR) } & 0x7fff_ffff).unwrap_or(' ');
+        let Some(id) =
+            shortcut_for(msg.wParam as VIRTUAL_KEY, pressed(VK_CONTROL), pressed(VK_MENU), pressed(VK_SHIFT), decimal)
+        else {
             return false;
         };
         // bit 30 of lParam: the key was already down; a held key runs nothing more
@@ -604,7 +621,11 @@ mod tests {
     #[test]
     fn the_page_knows_every_page_command_and_no_other() {
         let source = include_str!("../../../dashboard/web/src/menuCommands.ts");
-        let list = source.split("PAGE_COMMANDS = [").nth(1).and_then(|s| s.split(']').next()).expect("PAGE_COMMANDS in menuCommands.ts");
+        let list = source
+            .split("PAGE_COMMANDS = [")
+            .nth(1)
+            .and_then(|s| s.split(']').next())
+            .expect("PAGE_COMMANDS in menuCommands.ts");
         let known: HashSet<_> = list.split('\'').skip(1).step_by(2).collect();
         let page: HashSet<_> = COMMANDS.iter().filter(|c| c.handler == Handler::Page).map(|c| c.id).collect();
         assert_eq!(known, page);
@@ -627,10 +648,14 @@ mod tests {
             assert!(accel(s).is_ok(), "{} has no accelerator", s.id);
         }
         // the design: Ctrl+O, Ctrl+comma, Ctrl+F, Ctrl+1 to 7, F5, F11, Ctrl with plus, minus and 0
-        let keys: Vec<_> = SHORTCUTS.iter().map(|s| format!("{}{}", if s.ctrl { "Ctrl+" } else { "" }, s.key)).collect();
+        let keys: Vec<_> =
+            SHORTCUTS.iter().map(|s| format!("{}{}", if s.ctrl { "Ctrl+" } else { "" }, s.key)).collect();
         assert_eq!(
             keys,
-            ["Ctrl+o", "Ctrl+,", "Ctrl+f", "Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6", "Ctrl+7", "F5", "Ctrl++", "Ctrl+-", "Ctrl+0", "F11"]
+            [
+                "Ctrl+o", "Ctrl+,", "Ctrl+f", "Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6", "Ctrl+7",
+                "F5", "Ctrl++", "Ctrl+-", "Ctrl+0", "F11"
+            ]
         );
     }
 
@@ -638,7 +663,8 @@ mod tests {
     #[test]
     fn the_page_gets_the_table_and_may_ask_only_for_a_command_with_a_shortcut() {
         let script = shortcuts_script();
-        let json = script.strip_prefix("window.merlitShortcuts = ").and_then(|s| s.strip_suffix(';')).expect("an assignment");
+        let json =
+            script.strip_prefix("window.merlitShortcuts = ").and_then(|s| s.strip_suffix(';')).expect("an assignment");
         let value: Value = serde_json::from_str(json).unwrap();
         assert_eq!(value["forward"], cfg!(windows));
         assert_eq!(value["list"].as_array().map(Vec::len), Some(SHORTCUTS.len()));
@@ -648,7 +674,13 @@ mod tests {
         assert_eq!(page_command(from, own, r#"{"command":"view.tags"}"#), Some("view.tags"));
         assert_eq!(page_command(from, own, r#"{"command":"view.zoom_in"}"#), Some("view.zoom_in"));
         // not one without a shortcut (Exit, a Tools command), not a bad message, not another site
-        for message in [r#"{"command":"file.exit"}"#, r#"{"command":"tools.check"}"#, r#"{"command":1}"#, r#"{"state":null}"#, "no"] {
+        for message in [
+            r#"{"command":"file.exit"}"#,
+            r#"{"command":"tools.check"}"#,
+            r#"{"command":1}"#,
+            r#"{"state":null}"#,
+            "no",
+        ] {
             assert_eq!(page_command(from, own, message), None, "{message}");
         }
         assert_eq!(page_command("https://evil.example/", own, r#"{"command":"view.tags"}"#), None);

@@ -1,0 +1,3 @@
+# Compact style, close to how the code was written before its first `cargo fmt`.
+max_width = 120
+use_small_heuristics = "Max"

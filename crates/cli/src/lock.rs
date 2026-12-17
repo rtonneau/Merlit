@@ -74,7 +74,13 @@ pub fn is_stale(h: &Holder, machine: &str, alive: &dyn Fn(i64) -> bool) -> bool 
 
 /// Take the lock of `root` for a run of `kind`, as `machine` (`alive` says whether a pid runs).
 /// Err: the refusal naming the holder. A stale lock of this machine is reclaimed, said on `warn`.
-pub fn take_as(root: &Path, kind: &str, machine: &str, alive: &dyn Fn(i64) -> bool, warn: &mut dyn Write) -> Result<Guard, String> {
+pub fn take_as(
+    root: &Path,
+    kind: &str,
+    machine: &str,
+    alive: &dyn Fn(i64) -> bool,
+    warn: &mut dyn Write,
+) -> Result<Guard, String> {
     let holder = Holder {
         machine: machine.into(),
         kind: kind.into(),
@@ -102,7 +108,8 @@ pub fn take_as(root: &Path, kind: &str, machine: &str, alive: &dyn Fn(i64) -> bo
             match linked {
                 Ok(()) => return Ok(Guard { path: p.clone(), holder: holder.clone() }),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    let held = read(root).map_err(|e| format!("{e}; if no run is live, run `merlit tasks unlock --force`"))?;
+                    let held =
+                        read(root).map_err(|e| format!("{e}; if no run is live, run `merlit tasks unlock --force`"))?;
                     let Some(held) = held else { continue };
                     if is_stale(&held, machine, alive) {
                         let _ = writeln!(warn, "warning: reclaiming the stale lock of {}", held.describe());
@@ -131,7 +138,13 @@ pub fn take(root: &Path, kind: &str) -> Result<Guard, String> {
 
 /// `tasks unlock [--force]`: print the lock, then remove it when it is stale on this machine, or
 /// when `force` (also an unreadable one, shown as its raw text). The exit code (1: refused).
-pub fn unlock_as(root: &Path, force: bool, machine: &str, alive: &dyn Fn(i64) -> bool, out: &mut dyn Write) -> Result<u8, String> {
+pub fn unlock_as(
+    root: &Path,
+    force: bool,
+    machine: &str,
+    alive: &dyn Fn(i64) -> bool,
+    out: &mut dyn Write,
+) -> Result<u8, String> {
     let p = path(root);
     let raw = match std::fs::read_to_string(&p) {
         Ok(t) => t,
@@ -147,7 +160,8 @@ pub fn unlock_as(root: &Path, force: bool, machine: &str, alive: &dyn Fn(i64) ->
             let _ = writeln!(out, "lock held by {}", h.describe());
         }
         None => {
-            let shown = if raw.trim().is_empty() { "unreadable".to_string() } else { format!("unreadable: {}", raw.trim()) };
+            let shown =
+                if raw.trim().is_empty() { "unreadable".to_string() } else { format!("unreadable: {}", raw.trim()) };
             let _ = writeln!(out, "lock file is {shown}");
         }
     }

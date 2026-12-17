@@ -77,7 +77,9 @@ fn is_msi_copy(exe: &Path, folder: &Path) -> bool {
 #[cfg(windows)]
 fn make(dir: &Path, exe: &Path) -> Result<PathBuf, String> {
     use windows::core::{w, Interface, HSTRING};
-    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
+    };
     use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 
     let link_path = dir.join(format!("{NAME}.lnk"));
@@ -109,7 +111,8 @@ fn make(dir: &Path, exe: &Path) -> Result<PathBuf, String> {
     if app.exists() {
         std::fs::remove_dir_all(&app).map_err(|e| format!("cannot replace {}: {e}", app.display()))?;
     }
-    write_entries(&app, &bundle(exe, env!("CARGO_PKG_VERSION"))).map_err(|e| format!("cannot write {}: {e}", app.display()))?;
+    write_entries(&app, &bundle(exe, env!("CARGO_PKG_VERSION")))
+        .map_err(|e| format!("cannot write {}: {e}", app.display()))?;
     Ok(app)
 }
 
@@ -152,7 +155,11 @@ fn bundle(exe: &Path, version: &str) -> Vec<Entry> {
         Entry::File { path: "Contents/Info.plist", data: plist.into_bytes(), executable: false },
         Entry::File { path: "Contents/MacOS/Merlit", data: LAUNCHER.as_bytes().to_vec(), executable: true },
         Entry::Link { path: BINARY_LINK, target: exe.to_path_buf() },
-        Entry::File { path: "Contents/Resources/merlit.icns", data: include_bytes!("../../app/assets/merlit.icns").to_vec(), executable: false },
+        Entry::File {
+            path: "Contents/Resources/merlit.icns",
+            data: include_bytes!("../../app/assets/merlit.icns").to_vec(),
+            executable: false,
+        },
     ]
 }
 
@@ -199,7 +206,10 @@ mod tests {
     fn the_bundle_starts_the_copy_whatever_its_path_holds() {
         let exe = PathBuf::from("/Users/a b/it's \"here\"/merlit");
         let entries = bundle(&exe, "1.2.3");
-        assert!(entries.contains(&Entry::Link { path: BINARY_LINK, target: exe }), "the binary is a link, not text in a script");
+        assert!(
+            entries.contains(&Entry::Link { path: BINARY_LINK, target: exe }),
+            "the binary is a link, not text in a script"
+        );
         let text = |p: &str| {
             entries.iter().find_map(|e| match e {
                 Entry::File { path, data, .. } if *path == p => Some(String::from_utf8(data.clone()).unwrap()),
@@ -207,9 +217,16 @@ mod tests {
             })
         };
         let plist = text("Contents/Info.plist").unwrap();
-        assert!(plist.contains("<string>Merlit</string>") && plist.contains("1.2.3") && plist.contains("merlit</string>"));
+        assert!(
+            plist.contains("<string>Merlit</string>") && plist.contains("1.2.3") && plist.contains("merlit</string>")
+        );
         let script = text("Contents/MacOS/Merlit").unwrap();
-        assert!(script.starts_with("#!/bin/sh\n") && script.contains("exec ") && script.contains("-l -c") && script.contains("/dev/null"));
+        assert!(
+            script.starts_with("#!/bin/sh\n")
+                && script.contains("exec ")
+                && script.contains("-l -c")
+                && script.contains("/dev/null")
+        );
         assert!(!script.contains("a b"), "no path in the script");
     }
 
@@ -220,7 +237,10 @@ mod tests {
         assert!(msi(r"c:\my tools\MERLIT\bin\merlit.exe", r"C:\My Tools\merlit\"));
         assert!(msi(r"C:\My Tools\merlit\bin\merlit.exe", r"C:\My Tools\merlit"));
         assert!(!msi(r"C:\My Tools\merlit 2\bin\merlit.exe", r"C:\My Tools\merlit\"));
-        assert!(!msi(r"C:\Users\x\.cargo\bin\merlit.exe", r"C:\"), "a copy of another install below the folder of the MSI");
+        assert!(
+            !msi(r"C:\Users\x\.cargo\bin\merlit.exe", r"C:\"),
+            "a copy of another install below the folder of the MSI"
+        );
         assert!(!msi(r"C:\Users\x\.cargo\bin\merlit.exe", ""));
     }
 

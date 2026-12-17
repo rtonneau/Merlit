@@ -155,7 +155,9 @@ fn rows_columns_and_child_tables() {
     assert!(g[6] == t("•OH") && g[9] == Sql::Null);
     assert_eq!(by_id("Testauthor_2099#beam-1")[7], t("electron"));
     assert_eq!(by_id("Testauthor_2099#finding-1")[8], t("Oxygen is depleted within the pulse."));
-    let child = |table: &str, id: &str| rows(&conn, &format!("SELECT name, value, unit FROM {table} WHERE record_id = '{id}' ORDER BY name"));
+    let child = |table: &str, id: &str| {
+        rows(&conn, &format!("SELECT name, value, unit FROM {table} WHERE record_id = '{id}' ORDER BY name"))
+    };
     assert_eq!(child("quantities", "Testauthor_2099#rate-1"), [vec![t("k"), Sql::Real(1.9e10), t("M-1 s-1")]]);
     assert_eq!(
         child("conditions", "Testauthor_2099#rate-1"),
@@ -186,7 +188,9 @@ fn source_and_figure_columns() {
     assert_eq!(by_id("Testauthor_2099#gvalue-2"), [t("si"), t("Fig. 35"), t("fig-35.json")]);
     assert_eq!(by_id("Testauthor_2099#rate-1"), [t("main"), Sql::Null, Sql::Null]);
     assert_eq!(db::sqlite_dump(&sqlite), Ok(sql.clone()));
-    assert!(sql.contains("source TEXT NOT NULL") && sql.contains("figure_name TEXT") && sql.contains("figure_file TEXT"));
+    assert!(
+        sql.contains("source TEXT NOT NULL") && sql.contains("figure_name TEXT") && sql.contains("figure_file TEXT")
+    );
     let e = conn.execute("UPDATE records SET source = 'appendix'", []).unwrap_err();
     assert!(e.to_string().contains("CHECK constraint failed"), "{e}");
     let _ = std::fs::remove_dir_all(&root);
@@ -268,7 +272,10 @@ fn two_runs_of_the_command_give_identical_files() {
         }
         let o = bin(&root);
         assert!(o.status.success(), "{}", out(&o));
-        outs.push((std::fs::read(root.join("records.sql")).unwrap(), std::fs::read(root.join("records.sqlite")).unwrap()));
+        outs.push((
+            std::fs::read(root.join("records.sql")).unwrap(),
+            std::fs::read(root.join("records.sqlite")).unwrap(),
+        ));
     }
     assert_eq!(outs[0], outs[1]);
     let _ = std::fs::remove_dir_all(&root);
@@ -398,9 +405,39 @@ fn figures_and_digitisations_tables() {
     assert_eq!(
         rows(&conn, "SELECT paper, id, source, page, name, kind, panels, hint, screened FROM figures"),
         [
-            vec![t("Another_2098"), t("img-0.jpeg"), t("main"), i(1), t("Fig. 1"), t("scatter"), t(""), t("rate"), n.clone()],
-            vec![t("Testauthor_2099"), t("img-3.jpeg"), t("main"), i(5), t("Fig. 3"), t("line"), t("a, b"), t("gvalue"), t("2026-12-10")],
-            vec![t("Testauthor_2099"), t("si-img-0.jpeg"), t("si"), i(2), t("Fig. S1"), t("bar"), t(""), t("none"), t("2026-12-10")],
+            vec![
+                t("Another_2098"),
+                t("img-0.jpeg"),
+                t("main"),
+                i(1),
+                t("Fig. 1"),
+                t("scatter"),
+                t(""),
+                t("rate"),
+                n.clone()
+            ],
+            vec![
+                t("Testauthor_2099"),
+                t("img-3.jpeg"),
+                t("main"),
+                i(5),
+                t("Fig. 3"),
+                t("line"),
+                t("a, b"),
+                t("gvalue"),
+                t("2026-12-10")
+            ],
+            vec![
+                t("Testauthor_2099"),
+                t("si-img-0.jpeg"),
+                t("si"),
+                i(2),
+                t("Fig. S1"),
+                t("bar"),
+                t(""),
+                t("none"),
+                t("2026-12-10")
+            ],
         ]
     );
     assert_eq!(
@@ -434,7 +471,11 @@ fn figures_and_digitisations_tables() {
 #[test]
 fn authors_tables_from_cards_and_bib() {
     let root = root("authors");
-    replace_in(&root.join(PAPER).join("card.md"), "authors: [Testauthor A., Example B.]", "authors: [Testauthor  A.,   da Silva G., Müller K.]");
+    replace_in(
+        &root.join(PAPER).join("card.md"),
+        "authors: [Testauthor A., Example B.]",
+        "authors: [Testauthor  A.,   da Silva G., Müller K.]",
+    );
     replace_in(
         &root.join("library.bib"),
         "author = {Testauthor A. and Example B.}",
@@ -445,8 +486,8 @@ fn authors_tables_from_cards_and_bib() {
     assert_eq!(
         rows(&conn, "SELECT name, full_name FROM authors ORDER BY name"),
         [
-            vec![t("Müller K."), Sql::Null],                       // surname differs (ue vs ü): no match, no guess
-            vec![t("Testauthor A."), t("Testauthor, Alice")],      // whitespace collapsed; full name from the bib
+            vec![t("Müller K."), Sql::Null], // surname differs (ue vs ü): no match, no guess
+            vec![t("Testauthor A."), t("Testauthor, Alice")], // whitespace collapsed; full name from the bib
             vec![t("da Silva G."), t("da Silva, Gabriel")],
         ]
     );
@@ -472,7 +513,11 @@ fn authors_toml_adds_columns_and_overrides_the_full_name() {
          affiliation = \"Univ. of Fixtures\"\nemail = \"a@example.org\"\n\n[\"Nobody N.\"]\norcid = \"0000-0002-1825-0097\"\n",
     )
     .unwrap();
-    replace_in(&root.join("library.bib"), "author = {Testauthor A. and Example B.}", "author = {Testauthor, Alice and Example, Bob}");
+    replace_in(
+        &root.join("library.bib"),
+        "author = {Testauthor A. and Example B.}",
+        "author = {Testauthor, Alice and Example, Bob}",
+    );
     let first = built(&root);
     let conn = connect(&first.sql);
     let columns: Vec<Sql> = rows(&conn, "PRAGMA table_info(authors)").into_iter().map(|r| r[1].clone()).collect();
@@ -482,7 +527,13 @@ fn authors_toml_adds_columns_and_overrides_the_full_name() {
         rows(&conn, "SELECT name, full_name, orcid, affiliation, email FROM authors ORDER BY name"),
         [
             vec![t("Example B."), t("Example, Bob"), Sql::Null, Sql::Null, Sql::Null],
-            vec![t("Testauthor A."), t("Testauthor, Alice B."), t("0000-0002-1825-0097"), t("Univ. of Fixtures"), t("a@example.org")],
+            vec![
+                t("Testauthor A."),
+                t("Testauthor, Alice B."),
+                t("0000-0002-1825-0097"),
+                t("Univ. of Fixtures"),
+                t("a@example.org")
+            ],
         ]
     );
     assert_eq!(db::sqlite_dump(&first.sqlite), Ok(first.sql.clone()));

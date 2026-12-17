@@ -7,7 +7,9 @@
 use std::collections::{BTreeMap, HashMap};
 
 use hayagriva::archive::ArchivedStyle;
-use hayagriva::citationberg::{self, Collapse, DisambiguationRule, IndependentStyle, LayoutRenderingElement, StyleClass};
+use hayagriva::citationberg::{
+    self, Collapse, DisambiguationRule, IndependentStyle, LayoutRenderingElement, StyleClass,
+};
 use hayagriva::CitationItem;
 use merlit_core::source::FileSource;
 use quick_xml::events::Event;
@@ -112,7 +114,11 @@ impl Style {
     /// Runs in [`guarded`].
     fn new(info: StyleInfo, mut csl: IndependentStyle) -> Style {
         let layout = &mut csl.citation.layout;
-        let mut around = Around { prefix: layout.prefix.take().unwrap_or_default(), suffix: layout.suffix.take().unwrap_or_default(), ..Around::default() };
+        let mut around = Around {
+            prefix: layout.prefix.take().unwrap_or_default(),
+            suffix: layout.suffix.take().unwrap_or_default(),
+            ..Around::default()
+        };
         let c = &mut csl.citation;
         around.after = c.after_collapse_delimiter.take();
         let (collapse, delimiter) = (c.collapse.take(), c.cite_group_delimiter.take());
@@ -150,12 +156,24 @@ impl Style {
 
     /// How the bibliography writes given names, found by trying: never in full, and without a point after an initial.
     fn given_names(&self) -> (bool, bool) {
-        let fields = [("author", "Qq, Ŵxyz and Zz, Ŵxyz"), ("editor", "Qq, Ŵxyz"), ("title", "t"), ("journal", "t"), ("booktitle", "t"), ("year", "2020"), ("url", "t")];
+        let fields = [
+            ("author", "Qq, Ŵxyz and Zz, Ŵxyz"),
+            ("editor", "Qq, Ŵxyz"),
+            ("title", "t"),
+            ("journal", "t"),
+            ("booktitle", "t"),
+            ("year", "2020"),
+            ("url", "t"),
+        ];
         let fields: BTreeMap<String, String> = fields.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect();
         let kinds = ["article", "book", "incollection", "phdthesis", "techreport", "misc"];
-        let items: Vec<_> = kinds.iter().map(|k| Work { key: k.to_string(), kind: k.to_string(), fields: fields.clone() }.csl(false)).collect();
+        let items: Vec<_> = kinds
+            .iter()
+            .map(|k| Work { key: k.to_string(), kind: k.to_string(), fields: fields.clone() }.csl(false))
+            .collect();
         let rendered = render(&self.csl, vec![items.iter().map(CitationItem::with_entry).collect()]);
-        let text: String = rendered.bibliography.iter().flat_map(|b| &b.items).map(|i| format!("{:#} ", i.content)).collect();
+        let text: String =
+            rendered.bibliography.iter().flat_map(|b| &b.items).map(|i| format!("{:#} ", i.content)).collect();
         let initials = text.contains('Ŵ') && !text.contains("Ŵxyz");
         // the last name of a list may be followed by the point of the style
         (initials, initials && text.split('Ŵ').skip(1).any(|after| !after.starts_with('.')))
@@ -173,19 +191,40 @@ impl Style {
         let text = std::str::from_utf8(bytes).map_err(|_| "the file is not UTF-8 text".to_string())?;
         let text = text.trim_start_matches('\u{feff}');
         scan(text)?;
-        let csl = match citationberg::Style::from_xml(text).map_err(|e| format!("the file is not a valid CSL style: {e}"))? {
-            citationberg::Style::Independent(csl) => csl,
-            citationberg::Style::Dependent(_) => return Err("the style only refers to another one".into()),
-        };
+        let csl =
+            match citationberg::Style::from_xml(text).map_err(|e| format!("the file is not a valid CSL style: {e}"))? {
+                citationberg::Style::Independent(csl) => csl,
+                citationberg::Style::Dependent(_) => return Err("the style only refers to another one".into()),
+            };
         let name = Some(csl.info.title.value.trim()).filter(|n| !n.is_empty()).unwrap_or(file).to_string();
         let authors: Vec<&str> = csl.info.authors.iter().map(|a| a.name.trim()).collect();
         let rights = csl.info.rights.as_ref().map(|r| r.license.as_deref().unwrap_or(&r.name).trim().to_string());
-        let credit = [Some(authors.join(", ")), rights].into_iter().flatten().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("; ");
+        let credit = [Some(authors.join(", ")), rights]
+            .into_iter()
+            .flatten()
+            .filter(|p| !p.is_empty())
+            .collect::<Vec<_>>()
+            .join("; ");
         let style = Style::new(StyleInfo { id: file.to_string(), name, credit, bundled: false }, csl);
-        let fields = [("author", "Doe, Jane"), ("title", "A title"), ("journal", "A journal"), ("year", "2020"), ("volume", "1"), ("pages", "1--9")];
-        let work = |key: &str| Work { key: key.into(), kind: "article".into(), fields: fields.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect() };
+        let fields = [
+            ("author", "Doe, Jane"),
+            ("title", "A title"),
+            ("journal", "A journal"),
+            ("year", "2020"),
+            ("volume", "1"),
+            ("pages", "1--9"),
+        ];
+        let work = |key: &str| Work {
+            key: key.into(),
+            kind: "article".into(),
+            fields: fields.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect(),
+        };
         let item = |key: &str| CitedWork { key: key.into(), page: Some("3".into()), ..CitedWork::default() };
-        let tried = format(&style, &[work("a"), work("b")], &[Citation { items: vec![item("a"), item("b")] }, Citation { items: vec![item("a")] }])?;
+        let tried = format(
+            &style,
+            &[work("a"), work("b")],
+            &[Citation { items: vec![item("a"), item("b")] }, Citation { items: vec![item("a")] }],
+        )?;
         if tried.citations.iter().any(|c| c.iter().all(|r| r.text.trim().is_empty())) {
             return Err("the style writes no citation".into());
         }
@@ -200,7 +239,10 @@ pub fn bundled() -> Vec<StyleInfo> {
         .map(|(id, name, csl, authors)| StyleInfo {
             id: id.to_string(),
             name: name.to_string(),
-            credit: format!("{authors}; {}; CC BY-SA 3.0, https://creativecommons.org/licenses/by-sa/3.0/", csl.csl_id()),
+            credit: format!(
+                "{authors}; {}; CC BY-SA 3.0, https://creativecommons.org/licenses/by-sa/3.0/",
+                csl.csl_id()
+            ),
             bundled: true,
         })
         .collect()
@@ -265,7 +307,11 @@ fn read(src: &dyn FileSource, file: &str) -> Result<Style, String> {
 pub(crate) fn guarded<T: Send>(f: impl FnOnce() -> Result<T, String> + Send) -> Result<T, String> {
     const STACK: usize = 64 << 20;
     std::thread::scope(|s| {
-        let run = std::thread::Builder::new().name("merlit-cite".into()).stack_size(STACK).spawn_scoped(s, f).map_err(|e| format!("cannot start ({e})"))?;
+        let run = std::thread::Builder::new()
+            .name("merlit-cite".into())
+            .stack_size(STACK)
+            .spawn_scoped(s, f)
+            .map_err(|e| format!("cannot start ({e})"))?;
         run.join().unwrap_or_else(|_| Err("the CSL processor failed on this style or on the details of a work".into()))
     })
 }
@@ -383,7 +429,9 @@ fn weigh<'a>(
             return Err(format!("the macro '{name}' of the style calls itself"));
         }
         if !known.contains_key(name.as_str()) {
-            let called = macros.get(name).ok_or_else(|| format!("the style calls the macro '{name}', which it does not have"))?;
+            let called = macros
+                .get(name)
+                .ok_or_else(|| format!("the style calls the macro '{name}', which it does not have"))?;
             path.push(name);
             let w = weigh(called, macros, known, level + 1, path)?;
             path.pop();

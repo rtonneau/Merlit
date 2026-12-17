@@ -40,9 +40,13 @@ impl CitationRef {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Suffix {
     /// `PDF p. N` or `PDF p. N, §Section`
-    Pdf { page: u64 },
+    Pdf {
+        page: u64,
+    },
     /// `SI p. N` or `SI p. N, §Section`
-    Si { page: u64 },
+    Si {
+        page: u64,
+    },
     /// `card` or `card, §Section`
     Card,
     Unverified,
@@ -240,7 +244,11 @@ pub fn extract(text: &str) -> Vec<Found> {
 /// The IDs (`Key#type-N`) of the records that the citations of `text` name, outside code, whatever
 /// their suffix. A malformed citation names none.
 pub fn cited_records(text: &str) -> BTreeSet<String> {
-    extract(text).into_iter().filter_map(|f| f.parsed).filter_map(|c| c.record.map(|r| format!("{}#{r}", c.key))).collect()
+    extract(text)
+        .into_iter()
+        .filter_map(|f| f.parsed)
+        .filter_map(|c| c.record.map(|r| format!("{}#{r}", c.key)))
+        .collect()
 }
 
 /// The page of a marker line `<!-- page N -->`.
@@ -302,7 +310,8 @@ mod tests {
 
     #[test]
     fn rejects_malformed() {
-        for raw in ["[@A_1 broken.", "[@]", "[@A_1 x]", "[@A_1#]", "[@A_1#, card]", "[@#a]", "[@A_1] x]", "[@A_1#a b]"] {
+        for raw in ["[@A_1 broken.", "[@]", "[@A_1 x]", "[@A_1#]", "[@A_1#, card]", "[@#a]", "[@A_1] x]", "[@A_1#a b]"]
+        {
             assert_eq!(parse(raw), None, "{raw}");
         }
     }
@@ -361,7 +370,8 @@ mod tests {
 
     #[test]
     fn cited_records_names_the_records_outside_code() {
-        let text = "a [@A_1#gvalue-1, unverified] and [@A_1#gvalue-2] b [@B_2, PDF p. 3] c `[@A_1#gvalue-3]` [@A_1#bad one]\n";
+        let text =
+            "a [@A_1#gvalue-1, unverified] and [@A_1#gvalue-2] b [@B_2, PDF p. 3] c `[@A_1#gvalue-3]` [@A_1#bad one]\n";
         let cited: Vec<String> = cited_records(text).into_iter().collect();
         assert_eq!(cited, ["A_1#gvalue-1", "A_1#gvalue-2"]);
     }

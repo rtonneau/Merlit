@@ -25,7 +25,8 @@ pub const TITLE_MIN: usize = 25;
 pub const TITLE_RATIO: f64 = 0.92;
 
 /// `\s` of Python also holds U+001C..U+001F, which the regex crate's `\s` does not.
-const DOI_PATTERN: &str = r#"\b10\.\d{4,9}/[^\s\x1c-\x1f\]\[<>"'{}()]+(?:\([^\s\x1c-\x1f()]*\)[^\s\x1c-\x1f\]\[<>"'{}()]*)*"#;
+const DOI_PATTERN: &str =
+    r#"\b10\.\d{4,9}/[^\s\x1c-\x1f\]\[<>"'{}()]+(?:\([^\s\x1c-\x1f()]*\)[^\s\x1c-\x1f\]\[<>"'{}()]*)*"#;
 
 /// One card of the base. `key` is None for a folder with no card yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,7 +103,11 @@ pub fn match_text<S: AsRef<str>>(pages: &[S], records: &[Record]) -> Vec<(Record
 }
 
 /// The Records for a paper's own DOI and the titles read from its first pages.
-pub fn match_identity<S: AsRef<str>>(doi: Option<&str>, titles: &[S], records: &[Record]) -> Vec<(Record, &'static str)> {
+pub fn match_identity<S: AsRef<str>>(
+    doi: Option<&str>,
+    titles: &[S],
+    records: &[Record],
+) -> Vec<(Record, &'static str)> {
     let doi = doi.map(clean_doi).filter(|d| !d.is_empty());
     let wanted: Vec<Vec<char>> = titles
         .iter()
@@ -211,7 +216,8 @@ mod tests {
     fn records() -> Vec<Record> {
         vec![
             card_record(&card("Gao_2020", TITLE, ""), FOLDER).unwrap(),
-            card_record(&card("Velten_2023", OTHER, "10.1016/j.radphyschem.2023.111194"), "2023_Velten_Spatial").unwrap(),
+            card_record(&card("Velten_2023", OTHER, "10.1016/j.radphyschem.2023.111194"), "2023_Velten_Spatial")
+                .unwrap(),
         ]
     }
 
@@ -275,7 +281,10 @@ mod tests {
         let r = &records()[0];
         assert_eq!(describe(r, "same title"), format!("likely Gao_2020 ({FOLDER}): same title"));
         let bare = Record { key: None, folder: "2024_New_paper".into(), title: String::new(), doi: None };
-        assert_eq!(describe(&bare, "same text on its first pages"), "likely folder 2024_New_paper, no card yet: same text on its first pages");
+        assert_eq!(
+            describe(&bare, "same text on its first pages"),
+            "likely folder 2024_New_paper, no card yet: same text on its first pages"
+        );
     }
 
     #[test]

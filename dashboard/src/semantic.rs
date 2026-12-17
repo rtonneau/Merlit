@@ -57,7 +57,11 @@ impl Semantic {
     /// The stale flag is shared with the search index, whose watcher raises it.
     #[cfg(not(test))]
     pub fn new(stale: Arc<AtomicBool>) -> Semantic {
-        Semantic::with_factory(stale, Box::new(merlit_cli::semantic::embedder), Box::new(merlit_cli::semantic::reranker))
+        Semantic::with_factory(
+            stale,
+            Box::new(merlit_cli::semantic::embedder),
+            Box::new(merlit_cli::semantic::reranker),
+        )
     }
 
     pub fn with_factory(stale: Arc<AtomicBool>, factory: Factory, reranker_factory: RerankFactory) -> Semantic {
@@ -114,14 +118,23 @@ impl Semantic {
 
     /// Semantic search, or Hybrid search (BM25 fused in) when `hybrid`.
     /// The top candidates are reranked by the cross-encoder when `rerank`, which loads it on first use.
-    pub fn search(&self, root: &Path, query: &str, hybrid: bool, limit: usize, rerank: bool) -> Result<SemanticResult, Failure> {
+    pub fn search(
+        &self,
+        root: &Path,
+        query: &str,
+        hybrid: bool,
+        limit: usize,
+        rerank: bool,
+    ) -> Result<SemanticResult, Failure> {
         if query.trim().is_empty() {
             return Err(Failure::BadRequest("q is required".into()));
         }
         let mut slot = self.reranker.lock().unwrap_or_else(|e| e.into_inner());
         if rerank && slot.is_none() {
             let loaded = (self.reranker_factory)().map_err(|e| {
-                Failure::Unavailable(format!("cannot load the reranking model: {e}. Retry, or search without reranking."))
+                Failure::Unavailable(format!(
+                    "cannot load the reranking model: {e}. Retry, or search without reranking."
+                ))
             })?;
             *slot = Some(loaded);
         }
@@ -160,15 +173,37 @@ mod tests {
     fn paper(root: &Path, folder: &str, key: &str, title: &str, text: &str) {
         let dir = root.join("papers").join(folder);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("card.md"), format!("---\nkey: {key}\ntitle: {title}\ntags: [flash]\n---\n\n{title}\n")).unwrap();
+        std::fs::write(
+            dir.join("card.md"),
+            format!("---\nkey: {key}\ntitle: {title}\ntags: [flash]\n---\n\n{title}\n"),
+        )
+        .unwrap();
         std::fs::write(dir.join(format!("{folder}.lite.md")), format!("<!-- page 1 -->\n\n{text}\n")).unwrap();
     }
 
     fn fixture(name: &str) -> std::path::PathBuf {
         let root = tmp(name);
-        paper(&root, "2099_A_oxygen", "A_2099", "Oxygen depletion in water", "Oxygen depletion in irradiated water protects tissue.");
-        paper(&root, "2099_B_oxygen", "B_2099", "Oxygen depletion in tissue", "Oxygen depletion in irradiated tissue under flash.");
-        paper(&root, "2099_C_pfas", "C_2099", "Fluorinated compounds", "Defluorination of perfluorinated chains by hydrated electrons.");
+        paper(
+            &root,
+            "2099_A_oxygen",
+            "A_2099",
+            "Oxygen depletion in water",
+            "Oxygen depletion in irradiated water protects tissue.",
+        );
+        paper(
+            &root,
+            "2099_B_oxygen",
+            "B_2099",
+            "Oxygen depletion in tissue",
+            "Oxygen depletion in irradiated tissue under flash.",
+        );
+        paper(
+            &root,
+            "2099_C_pfas",
+            "C_2099",
+            "Fluorinated compounds",
+            "Defluorination of perfluorinated chains by hydrated electrons.",
+        );
         root
     }
 

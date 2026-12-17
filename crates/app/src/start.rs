@@ -33,7 +33,9 @@ pub fn run(data: Option<PathBuf>, args: &Args, open: Option<&str>) -> Result<(),
     // a malformed target, or one of a library that is not set, is left out: the start is then a plain one
     let target = open.and_then(Target::parse);
     let asked = target.as_ref().and_then(|t| dataroot::resolve(data.as_deref()).ok().map(|root| open_in(&root, t)));
-    let forward = move |open: Option<Open>| proxy.send_event(open.map_or(window::Message::Forward, window::Message::Open)).is_ok();
+    let forward = move |open: Option<Open>| {
+        proxy.send_event(open.map_or(window::Message::Forward, window::Message::Open)).is_ok()
+    };
     let Some(instance) = instance::claim(&state, asked.as_ref(), forward).map_err(fail)? else {
         println!("Merlit is already open: its window comes to the front");
         return Ok(());
@@ -58,8 +60,12 @@ pub fn run(data: Option<PathBuf>, args: &Args, open: Option<&str>) -> Result<(),
         Err(e) => return Err(e),
     };
     let env = std::env::var_os(dataroot::DATA_ENV).filter(|v| !v.is_empty());
-    let library = window::Library { own_server: server.is_some(), fixed: reopen::fixed_library(data.as_deref(), env.as_deref(), server.is_none()) };
-    let shown = window::show(event_loop, args.port, &root, runtime.handle(), library, target.map(|t| open_in(&root, &t)));
+    let library = window::Library {
+        own_server: server.is_some(),
+        fixed: reopen::fixed_library(data.as_deref(), env.as_deref(), server.is_none()),
+    };
+    let shown =
+        window::show(event_loop, args.port, &root, runtime.handle(), library, target.map(|t| open_in(&root, &t)));
     // Free the port before the instance: the next start may be waiting for it. A joined server goes on.
     if let Some(server) = server {
         server.abort();
@@ -139,7 +145,8 @@ enum Holder {
 }
 
 fn holder(port: u16, patience: Duration) -> Holder {
-    let Ok(stream) = TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)), Duration::from_secs(2)) else {
+    let Ok(stream) = TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)), Duration::from_secs(2))
+    else {
         return Holder::Nobody;
     };
     // on a thread: one time limit for the whole answer, whatever the program sends
@@ -162,7 +169,9 @@ fn health(stream: TcpStream, port: u16) -> Option<PathBuf> {
 
 /// The JSON answer of a Dashboard to `GET path`; None for anything else.
 pub fn get(mut stream: TcpStream, port: u16, path: &str) -> Option<serde_json::Value> {
-    stream.write_all(format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").as_bytes()).ok()?;
+    stream
+        .write_all(format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").as_bytes())
+        .ok()?;
     let mut answer = String::new();
     stream.take(4 * 1024 * 1024).read_to_string(&mut answer).ok()?;
     let (head, body) = answer.split_once("\r\n\r\n")?;
@@ -214,9 +223,14 @@ mod tests {
 
         let other = root.join("another library");
         let e = join(dashboard(&other), &root, error()).unwrap_err();
-        assert!(e.message.contains("another library") && e.message.contains(&other.display().to_string()) && e.code == 1, "{e:?}");
+        assert!(
+            e.message.contains("another library") && e.message.contains(&other.display().to_string()) && e.code == 1,
+            "{e:?}"
+        );
 
-        for reply in ["", "220 mail ready\r\n", "HTTP/1.1 200 OK\r\n\r\n<html>", "HTTP/1.1 200 OK\r\n\r\n{\"status\":\"ok\"}"] {
+        for reply in
+            ["", "220 mail ready\r\n", "HTTP/1.1 200 OK\r\n\r\n<html>", "HTTP/1.1 200 OK\r\n\r\n{\"status\":\"ok\"}"]
+        {
             let e = join(program(reply.into()), &root, error()).unwrap_err();
             assert!(e.message.contains("another program") && e.code == 1, "{reply:?}: {e:?}");
         }
@@ -276,7 +290,10 @@ mod tests {
         // named another way by the later start, it is the same library
         let open = open_in(&fixture, &paper);
         assert_eq!(target_here(&open, &root), Some(paper));
-        assert_eq!(target_here(&Open { root: std::env::temp_dir().display().to_string(), ..open.clone() }, &root), None);
+        assert_eq!(
+            target_here(&Open { root: std::env::temp_dir().display().to_string(), ..open.clone() }, &root),
+            None
+        );
         for target in ["paper:2098_Nobody", "paper:../papers", "reference:Nobody_1900", "", "https://x.example"] {
             assert_eq!(target_here(&Open { target: target.into(), ..open.clone() }, &root), None, "{target}");
         }
@@ -287,6 +304,9 @@ mod tests {
     #[test]
     fn the_missing_webview_message_says_how_to_install_it_and_names_the_browser_command() {
         let m = webview_missing();
-        assert!(m.contains("https://developer.microsoft.com/microsoft-edge/webview2/") && m.contains("`merlit dashboard`"), "{m}");
+        assert!(
+            m.contains("https://developer.microsoft.com/microsoft-edge/webview2/") && m.contains("`merlit dashboard`"),
+            "{m}"
+        );
     }
 }

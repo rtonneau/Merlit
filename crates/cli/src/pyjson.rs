@@ -212,7 +212,9 @@ impl Value {
                 .map(serde_json::Value::from)
                 .or_else(|_| u64::try_from(*i).map(serde_json::Value::from))
                 .unwrap_or_else(|_| serde_json::Value::from(*i as f64)),
-            Value::Float(f) => serde_json::Number::from_f64(*f).map_or(serde_json::Value::Null, serde_json::Value::Number),
+            Value::Float(f) => {
+                serde_json::Number::from_f64(*f).map_or(serde_json::Value::Null, serde_json::Value::Number)
+            }
             Value::Str(s) => serde_json::Value::String(s.clone()),
             Value::Arr(a) => serde_json::Value::Array(a.iter().map(Value::to_serde).collect()),
             Value::Obj(o) => serde_json::Value::Object(o.iter().map(|(k, v)| (k.clone(), v.to_serde())).collect()),
@@ -329,7 +331,8 @@ mod tests {
 
     #[test]
     fn round_trip_keeps_key_order_and_pythons_layout() {
-        let v = Value::parse(r#"{"b": 1, "a": [1.0, 2.5e-5, "é\u0001", null, true], "c": {}, "d": [], "b": 2}"#).unwrap();
+        let v =
+            Value::parse(r#"{"b": 1, "a": [1.0, 2.5e-5, "é\u0001", null, true], "c": {}, "d": [], "b": 2}"#).unwrap();
         assert_eq!(v.dumps(), r#"{"b": 2, "a": [1.0, 2.5e-05, "é\u0001", null, true], "c": {}, "d": []}"#);
         assert_eq!(
             v.dumps_indent(),
@@ -342,9 +345,16 @@ mod tests {
 
     #[test]
     fn truthiness_and_display_are_pythons() {
-        for (text, truthy) in
-            [("0", false), ("0.0", false), ("\"\"", false), ("[]", false), ("{}", false), ("null", false), ("2", true), ("[0]", true)]
-        {
+        for (text, truthy) in [
+            ("0", false),
+            ("0.0", false),
+            ("\"\"", false),
+            ("[]", false),
+            ("{}", false),
+            ("null", false),
+            ("2", true),
+            ("[0]", true),
+        ] {
             assert_eq!(Value::parse(text).unwrap().truthy(), truthy, "{text}");
         }
         assert_eq!(Value::str("x").to_string(), "x");
