@@ -14,7 +14,8 @@ mod self_update;
 
 use clap::{Args, Parser, Subcommand};
 use merlit_cli::apikeys::{self, Keys};
-use merlit_cli::{authors, build, check, crossref, data, dataroot, dedup, digitise, doctor, figures, ingest, issue, mcp, net, ocr, openalex, page, records, review, semantic, settings, setup};
+use merlit_cli::{authors, build, check, crossref, data, dataroot, dedup, digitise, doctor, figures, ingest, issue, mcp, net, ocr, openalex, page, records, review, semantic, settings, setup, word};
+use merlit_cli::word::setup::Action;
 
 #[derive(Parser)]
 #[command(name = "merlit", version = merlit_cli::VERSION, about = "The Merlit knowledge-base tool")]
@@ -209,7 +210,34 @@ enum Command {
     /// Serve the Dashboard on http://127.0.0.1:<port> over the Data root (--data, MERLIT_DATA or the User config)
     Dashboard(merlit_dashboard::Args),
     /// Show the Dashboard in a window of its own (Windows and macOS), over the Data root (--data, MERLIT_DATA or the User config); ends when the window closes
-    App(merlit_dashboard::Args),
+    App {
+        #[command(flatten)]
+        args: merlit_dashboard::Args,
+        /// Open on this work, also in a window that is open already: `paper:<folder>`, or `reference:<key>` for a Listed reference. One that this library does not have is ignored
+        #[arg(long, value_name = "WORK", require_equals = true)]
+        open: Option<std::ffi::OsString>,
+    },
+    /// The Word pane (Windows): citations and the bibliography of Word documents from this library
+    Word {
+        #[command(subcommand)]
+        action: WordCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum WordCommand {
+    /// Turn the Word pane on for this account, or repair it: make and trust its certificate (Windows asks you to confirm), register the add-in, start its service now and at each sign-in
+    Enable,
+    /// Turn the Word pane off and remove all that `enable` added (Windows asks you to confirm the removal of the certificate); documents keep their citations
+    Disable,
+    /// Print whether the Word pane is on, and each of its parts
+    Status,
+    /// Stop the Word service until `start` or the next sign-in, so that its program file can be replaced (the install scripts do it)
+    Stop,
+    /// Start the Word service again when the Word pane is on and it does not run
+    Start,
+    /// Serve the Word pane on this computer until the process ends; ends at once when it is served already
+    Serve(merlit_word::Args),
 }
 
 #[derive(Subcommand)]
@@ -1151,9 +1179,69 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         | Command::Doctor
         | Command::SelfUpdate { .. }
         | Command::Dashboard(_)
-        | Command::App(_) => {
+        | Command::App { .. }
+        | Command::Word { .. } => {
             unreachable!("handled in main")
         }
+    }
+    Ok(())
+}
+
+fn run_word(data: Option<PathBuf>, action: &WordCommand) -> Result<(), String> {
+    if !cfg!(windows) {
+        return Err(word::WINDOWS_ONLY.into());
+    }
+    match action {
+        WordCommand::Enable => {
+            println!("Windows may ask whether to install a certificate, \"Merlit Word pane (localhost)\": answer Yes. It is made on this computer and only serves the pane.");
+            print_word(word::setup::run(Action::Enable)?)
+        }
+        WordCommand::Disable => {
+            println!("Windows may ask whether to delete the certificate \"Merlit Word pane (localhost)\": answer Yes.");
+            print_word(word::setup::run(Action::Disable)?)
+        }
+        WordCommand::Status => print_word(word::setup::run(Action::Status)?),
+        WordCommand::Stop => {
+            if word::setup::stop_service()? {
+                println!("The Word service is stopped");
+            }
+            Ok(())
+        }
+        WordCommand::Start => {
+            if word::setup::start_service()? {
+                println!("The Word service runs again");
+            }
+            Ok(())
+        }
+        WordCommand::Serve(args) => {
+            // Windows without `consoleAllocationPolicy` (before 11 24H2) opens a console for the start at sign-in: close it.
+            #[cfg(windows)]
+            setup::leave_own_console();
+            merlit_word::run(data, args)
+        }
+    }
+}
+
+fn print_word(status: word::setup::Status) -> Result<(), String> {
+    let yes = |part: bool| if part { "yes" } else { "no" };
+    println!("The Word pane is {}", match (status.on(), status.present) {
+        (true, _) => "on; after each start of Word, choose Home > Add-ins > Merlit when the Merlit button is not there",
+        (_, true) => "not complete: `merlit word enable` repairs it, `merlit word disable` removes it",
+        _ => "off",
+    });
+    if status.present {
+        let until = status.expires.map(|end| format!(" (until {})", end.format("%Y-%m-%d"))).unwrap_or_default();
+        if status.ends_soon {
+            println!("  certificate:         close to its end or past it{until}: `merlit word enable` renews it");
+        } else {
+            println!("  certificate trusted: {}{until}", yes(status.certificate));
+        }
+        println!("  add-in registered:   {}", yes(status.registered));
+        println!("  starts at sign-in:   {}", yes(status.sign_in));
+        println!("  service running:     {}", yes(status.running));
+    }
+    for note in status.notes {
+        println!("note: {note}");
     }
     Ok(())
 }
@@ -1223,7 +1311,8 @@ fn main() -> ExitCode {
             merlit_dashboard::run(cli.data.clone(), a);
             Some(Ok(0))
         }
-        Command::App(a) => Some(merlit_app::run(cli.data.clone(), a).map(|()| 0).map_err(|e| Failure { message: e.message, code: e.code as u8 })),
+        Command::App { args, open } => Some(merlit_app::run(cli.data.clone(), args, open.as_ref().and_then(|o| o.to_str())).map(|()| 0).map_err(|e| Failure { message: e.message, code: e.code as u8 })),
+        Command::Word { action } => Some(run_word(cli.data.clone(), action).map(|()| 0).map_err(Failure::from)),
         Command::Crossref { action } => Some(run_crossref(&cli, action)),
         Command::Openalex { action: OpenalexCommand::Test { json } } => {
             let root = net::api_root(openalex::API_ENV, openalex::API_ROOT);

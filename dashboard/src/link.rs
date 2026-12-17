@@ -166,6 +166,8 @@ pub const MARK_DONE_REASON: &str = needs_confirm!("Mark done");
 pub const TAG_RENAME_REASON: &str = needs_confirm!("a tag rename");
 pub const TAG_REMOVAL_REASON: &str = needs_confirm!("a tag removal");
 pub const AUTHOR_RENAME_REASON: &str = needs_confirm!("an author rename or merge");
+/// Listed references are the user's in this version: an agent neither looks works up nor changes them.
+pub const REFERENCES_REASON: &str = "Listed references are not open to agents in this version; the user adds and edits them in the References view";
 pub const COLLECTION_REMOVAL_REASON: &str = needs_confirm!("deleting a Collection");
 
 #[cfg_attr(test, derive(tsify::Tsify))]
@@ -1114,6 +1116,7 @@ fn agent_rule(method: &Method, route: Option<&str>) -> AgentRule {
             | "/api/authors"
             | "/api/tags"
             | "/api/collections"
+            | "/api/references"
             | "/api/viewers"
             | "/api/issues"
             | "/api/issues/{id}"
@@ -1162,6 +1165,9 @@ fn agent_rule(method: &Method, route: Option<&str>) -> AgentRule {
         ("DELETE", "/api/tags/{name}") => Closed(TAG_REMOVAL_REASON),
         ("DELETE", "/api/authors/{name}") => Closed(AUTHOR_REMOVAL_REASON),
         ("DELETE", "/api/collections/{id}") => Closed(COLLECTION_REMOVAL_REASON),
+        ("GET", "/api/references/lookup" | "/api/references/search")
+        | ("POST", "/api/references" | "/api/references/import" | "/api/references/import/preview")
+        | ("PUT" | "DELETE", "/api/references/{key}") => Closed(REFERENCES_REASON),
         ("POST", "/api/tasks/from-issues") => Closed(BULK_TASKS_REASON),
         ("POST", "/api/ingest/upload" | "/api/ingest/remove") => Closed(PDF_FILES_REASON),
         ("POST", "/api/maintenance/{command}") => Closed(MAINTENANCE_REASON),
@@ -2228,6 +2234,14 @@ pub(crate) mod tests {
             row("POST", "/api/collections/{id}/papers/remove", "/api/collections/one/papers/remove", Some(json!({ "papers": ["2099_T_p"] })), Write(200)),
             // not open to agents
             row("DELETE", "/api/collections/{id}", "/api/collections/one", None, Closed(COLLECTION_REMOVAL_REASON)),
+            get("/api/references", "/api/references", Read(200)),
+            get("/api/references/lookup", "/api/references/lookup?doi=10.0000%2Fx", Closed(REFERENCES_REASON)),
+            get("/api/references/search", "/api/references/search?q=x", Closed(REFERENCES_REASON)),
+            row("POST", "/api/references", "/api/references", Some(json!({ "version": "", "kind": "misc", "fields": [] })), Closed(REFERENCES_REASON)),
+            row("POST", "/api/references/import/preview", "/api/references/import/preview", Some(json!({})), Closed(REFERENCES_REASON)),
+            row("POST", "/api/references/import", "/api/references/import", Some(json!({ "version": "", "entries": [] })), Closed(REFERENCES_REASON)),
+            row("PUT", "/api/references/{key}", "/api/references/Doe_2020", Some(json!({ "version": "", "kind": "misc", "fields": [] })), Closed(REFERENCES_REASON)),
+            row("DELETE", "/api/references/{key}", "/api/references/Doe_2020?version=", None, Closed(REFERENCES_REASON)),
             get("/api/viewers", "/api/viewers", Read(200)),
             get("/api/search", "/api/search?q=First", Read(200)),
             // no q / key: the 400 comes before any model load
@@ -2258,6 +2272,9 @@ pub(crate) mod tests {
             get("/api/settings", "/api/settings", Closed(SETTINGS_REASON)),
             row("PUT", "/api/settings", "/api/settings", Some(json!({ "theme": "dark" })), Closed(SETTINGS_REASON)),
             row("PUT", "/api/settings/data-root", "/api/settings/data-root", Some(json!({ "path": "x" })), Closed(SETTINGS_REASON)),
+            // turning the Word pane on or off is the user's
+            get("/api/settings/word", "/api/settings/word", Closed(SETTINGS_REASON)),
+            row("PUT", "/api/settings/word", "/api/settings/word", Some(json!({ "on": true })), Closed(SETTINGS_REASON)),
             get("/api/keys", "/api/keys", Closed(SETTINGS_REASON)),
             row("PUT", "/api/keys/{name}", "/api/keys/openalex", Some(json!({ "value": "k" })), Closed(SETTINGS_REASON)),
             row("DELETE", "/api/keys/{name}", "/api/keys/crossref", None, Closed(SETTINGS_REASON)),

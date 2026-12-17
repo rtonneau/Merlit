@@ -204,3 +204,35 @@ fn a_missing_paper_of_a_collection_is_a_warning() {
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(warnings, ["/base/collections.toml: collection 'A': no paper folder '1999_Gone'"]);
 }
+
+/// The messages of the `references` errors, and the warnings, of the base with this references.bib.
+fn references_found(text: &str) -> (Vec<String>, Vec<String>) {
+    let mut src = base();
+    src.insert("references.bib", text);
+    let report = check(&src, &NoEnv, &paths());
+    (report.errors.into_iter().filter(|f| f.kind == "references").map(|f| f.message).collect(), report.warnings)
+}
+
+// scenario: base-check/Invalid references file is an error
+#[test]
+fn an_invalid_references_file_names_the_key_or_the_line() {
+    for (text, want) in [
+        ("@misc{Roe_2019, title={Z}}\n@misc{Roe_2019, title={Y}}\n", "line 2: the key 'Roe_2019' is used twice (first at line 1)"),
+        ("@misc{Roe_2019, title={Z}}\nstray @ text\n", "line 2: an '@' that opens no entry"),
+        ("@misc{Roe_2019, title={Z}\n", "line 1: entry 'Roe_2019' is not closed"),
+        ("@misc{Doe_2020, title={Z}}\n", "the key 'Doe_2020' is also the key of the card in 2020_Doe_x"),
+    ] {
+        let (errors, warnings) = references_found(text);
+        assert!(errors.len() == 1 && warnings.is_empty(), "{text}: {errors:?} {warnings:?}");
+        assert_eq!(errors[0], format!("/base/references.bib: {want}"));
+    }
+    assert_eq!(references_found("@misc{Roe_2019, title={Z}}\n"), (vec![], vec![]));
+}
+
+// scenario: base-check/Reference that became a paper is a warning
+#[test]
+fn a_listed_reference_with_the_doi_of_a_paper_is_a_warning() {
+    let (errors, warnings) = references_found("@misc{Roe_2019, title={Z}, doi={https://doi.org/10.1/X}}\n@misc{Poe_2018, doi={10.9/other}}\n");
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(warnings, ["/base/references.bib: 'Roe_2019' has the DOI of the paper 'Doe_2020': the paper is cited in its place, remove the Listed reference"]);
+}

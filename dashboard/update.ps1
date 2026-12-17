@@ -3,7 +3,8 @@
   Update an installed Merlit after `git pull`: rebuild, reinstall `merlit`, refresh the Data root templates.
 
 .DESCRIPTION
-  1. Checks that no `merlit` process is running (the Dashboard is one): Windows locks a running .exe, so
+  1. Stops the Word service, when it runs, and starts it again at the end, also after a failure. Then
+     checks that no other `merlit` process is running (the Dashboard is one): Windows locks a running .exe, so
      `cargo install` would fail half-way. With -StopRunning they are stopped instead (this also ends
      `merlit mcp` servers started by coding agents; restart those sessions afterwards).
   2. (optional, -Pull) git pull --ff-only.
@@ -31,6 +32,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
+. (Join-Path $PSScriptRoot 'word-service.ps1')
 
 function Get-MerlitBuild {
     $cmd = Get-Command merlit -ErrorAction SilentlyContinue
@@ -38,27 +40,30 @@ function Get-MerlitBuild {
     (& $cmd.Source --version) -join ' '
 }
 
-# 1. A running merlit.exe (the Dashboard, `merlit mcp`) blocks the overwrite.
-$running = @(Get-Process -Name 'merlit' -ErrorAction SilentlyContinue)
-if ($running) {
-    $list = ($running | ForEach-Object { "  $($_.ProcessName) (pid $($_.Id))" }) -join "`n"
-    if (-not $StopRunning) {
-        throw "Merlit is running; Windows will not let cargo replace it:`n$list`nClose it (Dashboard, agent sessions using ``merlit mcp``) or rerun with -StopRunning."
+try {
+    # 1. A running merlit.exe (the Word service, the Dashboard, `merlit mcp`) blocks the overwrite.
+    Invoke-WordService stop
+    $running = @(Get-Process -Name 'merlit' -ErrorAction SilentlyContinue)
+    if ($running) {
+        $list = ($running | ForEach-Object { "  $($_.ProcessName) (pid $($_.Id))" }) -join "`n"
+        if (-not $StopRunning) {
+            throw "Merlit is running; Windows will not let cargo replace it:`n$list`nClose it (Dashboard, agent sessions using ``merlit mcp``) or rerun with -StopRunning."
+        }
+        Write-Host "==> Stopping running Merlit processes`n$list" -ForegroundColor Yellow
+        $running | Stop-Process -Force
+        $running | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue
     }
-    Write-Host "==> Stopping running Merlit processes`n$list" -ForegroundColor Yellow
-    $running | Stop-Process -Force
-    $running | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue
-}
 
-$before = Get-MerlitBuild
+    $before = Get-MerlitBuild
 
-# 2-3. Pull (optional) and rebuild through the install script.
-# install.ps1 asks for the library folder (-Data skips the question, -SkipData leaves it out).
-$installArgs = @{ Pull = $Pull; SkipSetup = $SkipData }
-if ($Data) { $installArgs.Data = $Data }
-& (Join-Path $PSScriptRoot 'install.ps1') @installArgs
+    # 2-3. Pull (optional) and rebuild through the install script.
+    # install.ps1 asks for the library folder (-Data skips the question, -SkipData leaves it out).
+    $installArgs = @{ Pull = $Pull; SkipSetup = $SkipData }
+    if ($Data) { $installArgs.Data = $Data }
+    & (Join-Path $PSScriptRoot 'install.ps1') @installArgs
 
-$after = Get-MerlitBuild
+    $after = Get-MerlitBuild
+} finally { Invoke-WordService start } # install.ps1 started it already, unless it was not reached
 
 # 4. Refresh the Data root's template files with the new binary.
 if ($SkipData) {

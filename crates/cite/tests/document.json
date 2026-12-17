@@ -1,0 +1,21 @@
+[
+  { "items": [{ "key": "Zola_2020" }] },
+  { "items": [{ "key": "Zola_2020" }, { "key": "Zola_2020a" }, { "key": "Tran_2018" }] },
+  { "items": [{ "key": "Tran_2018", "page": "12" }] },
+  { "items": [{ "key": "Zola_2020a", "page": "3-5", "prefix": "see", "suffix": "and elsewhere" }, { "key": "Doe_2015" }] },
+  { "items": [{ "key": "Zola_2020a", "page": "4", "hide_author": true }] },
+  { "items": [{ "key": "Crowd_2021" }, { "key": "Doe_2015" }, { "key": "Poe_2017" }, { "key": "Vale_2012" }, { "key": "Agency_2010" }] },
+  { "items": [{ "key": "Toolkit_2023" }, { "key": "Smith_2019" }] },
+  { "items": [{ "key": "Smith_2019a" }] },
+  { "items": [{ "key": "Roe_2016" }, { "key": "Zola_2020" }] },
+  { "items": [{ "key": "Zola_2020" }, { "key": "Zola_2020a" }, { "key": "Tran_2018", "page": "7" }, { "key": "Doe_2015" }, { "key": "Crowd_2021", "prefix": "but see" }, { "key": "Poe_2017" }, { "key": "Vale_2012" }, { "key": "Agency_2010" }] },
+  { "items": [{ "key": "Roe_2016" }, { "key": "Smith_2019", "suffix": ", a reply" }] },
+  { "items": [{ "key": "Levy_2022" }, { "key": "Anon_nd" }] },
+  { "items": [{ "key": "Zola_2020" }, { "key": "Zola_2020a", "prefix": "see also" }, { "key": "Levy_2022", "page": "5(2)" }] },
+  { "items": [{ "key": "Zola_2020", "hide_author": true }, { "key": "Smith_2019" }] },
+  { "items": [{ "key": "Tran_2018" }, { "key": "Tran_2018a" }] },
+  { "items": [{ "key": "Tran_2018a", "page": "78" }, { "key": "Zola_2020b", "page": "10-12" }, { "key": "Zola_2020a" }, { "key": "Zola_2020", "page": "252" }] },
+  { "items": [{ "key": "deVroe_2014" }, { "key": "King_2001", "prefix": "as in" }, { "key": "Poe_2011" }, { "key": "Poe_2017", "suffix": "for a review" }] },
+  { "items": [{ "key": "Poe_2011", "hide_author": true }, { "key": "Zola_2020" }, { "key": "Zola_2020b" }] },
+  { "items": [{ "key": "Vroom_2005" }, { "key": "Vroom_2006" }, { "key": "King_2007" }] }
+]

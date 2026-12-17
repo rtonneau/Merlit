@@ -5,6 +5,7 @@
   import { Tasks } from './tasks/index.js';
   import { Settings } from './settings/index.js';
   import { Tags } from './tags/index.js';
+  import { References } from './references/index.js';
   import { Authors } from './authors/index.js';
   import { Semantic } from './semantic/index.js';
   import { Maintenance } from './maintenance/index.js';
@@ -14,9 +15,9 @@
   import { applyTheme, watchTheme } from './theme.js';
   import { oneUse } from './oneUse.js';
   import { errorText } from './shared/errors.js';
-  import { answerClose, forwardShortcuts, receiveCommands, sendState } from './appWindow.js';
+  import { answerClose, forwardShortcuts, receiveCommands, receiveOpen, sendState } from './appWindow.js';
   import { NavBar, Notices, StatusBar, layoutOf } from './shell/index.js';
-  import { createMenuCommands, openEntry, saveTheme, viewCommand, type MenuApp } from './menuCommands.js';
+  import { createMenuCommands, openEntry, openTarget, saveTheme, viewCommand, type MenuApp } from './menuCommands.js';
   import { ConfirmDialog, type FilterRequest, type LibraryFilter, type OpenRequest } from './shared/index.js';
   import type { ConfirmRequest } from './confirm/index.js';
   import { INITIAL, startLink, type Link, type LinkChange, type LinkState } from './link/index.js';
@@ -50,6 +51,7 @@
   let hidden = $state.raw<string[]>([]); // the fixed entries of the side bar that Settings hides
   let filterRequest = $state<FilterRequest | null>(null); // { tag } or { author }, plus a counter n: the Library shows that filter only
   let openRequest = $state<OpenRequest | null>(null); // { folder } plus a counter n: the Library opens that paper
+  let referenceRequest = $state<{ key: string; n: number } | null>(null); // the References view shows that one only
   let filterCount = 0;
   let linkState = $state.raw<LinkState>(INITIAL); // the Dashboard link (src/link)
   // Set when the App mounts, before any control that uses it shows.
@@ -111,6 +113,9 @@
   // The App window (`merlit app`) asks before it closes; nothing in a browser.
   $effect(() => answerClose(() => screen.unsaved() ?? confirmDialog?.unsaved() ?? null));
 
+  // The Word pane asks the App window to show a work.
+  $effect(() => receiveOpen((target) => void openTarget(menuApp, target)));
+
   // The App window's menu: its commands, and what it shows of the page (the theme in force, the link).
   let theme = $state('system');
   $effect(() => watchTheme((t) => (theme = t)));
@@ -125,6 +130,11 @@
     show,
     panel: () => panel,
     closePanel: () => { panel = false; },
+    openPaper: (folder) => { showLibraryPaper(folder); },
+    openReference(key) {
+      show('References');
+      referenceRequest = { key, n: ++filterCount };
+    },
     flush: tick,
     unsaved: () => screen.unsaved(),
     unsavedAll: () => screen.unsaved() ?? confirmDialog?.unsaved() ?? null,
@@ -277,6 +287,7 @@
     }
     filterRequest = null;
     openRequest = null;
+    referenceRequest = null;
     switchTo(view);
     void refreshCounts();
   }
@@ -286,6 +297,7 @@
   function show(view: ViewName) {
     filterRequest = null;
     openRequest = null;
+    referenceRequest = null;
     switchTo(view);
     void refreshCounts();
   }
@@ -326,6 +338,8 @@
         <Tasks onchange={refreshCounts} {views} />
       {:else if current === 'Tags'}
         <Tags {views} />
+      {:else if current === 'References'}
+        <References request={referenceRequest} onopen={(folder: string) => { showLibraryPaper(folder); }} {views} />
       {:else if current === 'Authors'}
         <Authors onfilter={(f: LibraryFilter) => void showLibraryFiltered(f)} onopen={showLibraryPaper} {views} />
       {:else if current === 'Semantic'}

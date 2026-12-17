@@ -142,6 +142,12 @@ pub struct CollectionRemovePreview {
     pub collections: Vec<CollectionGone>,
 }
 
+/// An answer with a status of its own, sorted as [`sorted`].
+pub fn status<T: Serialize>(status: axum::http::StatusCode, answer: &T) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    (status, sorted(answer)).into_response()
+}
+
 /// The `Value` of a preview, as `json!` made it (keys sorted).
 pub fn to_value<T: Serialize>(preview: &T) -> Value {
     serde_json::to_value(preview).expect("a DTO serialises to JSON")
@@ -202,6 +208,151 @@ pub struct CollectionList {
 #[cfg_attr(test, derive(tsify::Tsify))]
 pub struct CollectionSaved {
     pub id: String,
+}
+
+/// One field of a Listed reference: its name (lower case) and its BibTeX text without the outer braces.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct ReferenceField {
+    pub name: String,
+    pub value: String,
+}
+
+/// A Listed reference (`references.bib`).
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct ReferenceView {
+    /// Its fields in file order.
+    pub fields: Vec<ReferenceField>,
+    pub key: String,
+    /// The BibTeX type, lower case.
+    pub kind: String,
+    /// The details its type needs and it lacks.
+    pub missing: Vec<String>,
+    /// The folder of the paper that has its DOI (it took the reference over); null when none.
+    pub paper: Option<String>,
+}
+
+/// `GET /api/references`: the Listed references in file order, and the version of the file that a
+/// change must send back.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct ReferenceList {
+    pub references: Vec<ReferenceView>,
+    pub version: String,
+}
+
+/// The work of the base that a reference is: a paper (its folder) or a Listed reference.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct ReferenceMatch {
+    pub key: String,
+    /// The folder of the paper; null for a Listed reference.
+    pub paper: Option<String>,
+    /// The same DOI; else the same title and year.
+    pub same_doi: bool,
+}
+
+/// `GET /api/references/lookup`: what Crossref has of a DOI, with the key it would get.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct ReferenceLookup {
+    /// The work of the base it already is, if any.
+    pub duplicate: Option<ReferenceMatch>,
+    pub reference: ReferenceView,
+}
+
+/// A work Crossref found for a search.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct ReferenceCandidate {
+    pub container: Option<String>,
+    pub doi: String,
+    pub first_author: Option<String>,
+    pub title: Option<String>,
+    pub year: Option<String>,
+}
+
+/// `GET /api/references/search`.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct ReferenceCandidates {
+    pub candidates: Vec<ReferenceCandidate>,
+}
+
+/// The answer to an add, an edit or a removal: the reference it was about, and the list now.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct ReferenceSaved {
+    pub key: String,
+    pub list: ReferenceList,
+}
+
+/// 409: the file changed since the version sent; nothing was saved.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct ReferenceStale {
+    /// The list as it is now.
+    pub current: ReferenceList,
+    pub error: String,
+}
+
+/// 422: the work is already in the base.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct ReferenceDuplicate {
+    pub duplicate: ReferenceMatch,
+    pub error: String,
+}
+
+/// An entry of a file to import that an earlier entry of the same file already is.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct ReferenceTwin {
+    /// The line of the earlier entry.
+    pub line: usize,
+    /// The same DOI; else the same title and year.
+    pub same_doi: bool,
+}
+
+/// An entry of a BibTeX or RIS file that can be read. It is new when it has neither `duplicate` nor `twin`.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct ReferenceImportEntry {
+    /// The work of the base it already is, if any.
+    pub duplicate: Option<ReferenceMatch>,
+    pub line: usize,
+    /// Its key is empty: the import gives one.
+    pub reference: ReferenceView,
+    pub twin: Option<ReferenceTwin>,
+}
+
+/// An entry that cannot be read.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct ReferenceUnreadable {
+    pub error: String,
+    pub line: usize,
+}
+
+/// `POST /api/references/import/preview`: what a BibTeX or RIS file holds, in file order.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct ReferenceImport {
+    pub entries: Vec<ReferenceImportEntry>,
+    /// `BibTeX` or `RIS`.
+    pub format: String,
+    pub unreadable: Vec<ReferenceUnreadable>,
+    /// The file was not UTF-8 and was read as Windows-1252.
+    pub windows_1252: bool,
+}
+
+/// The answer to an import: the keys of the references it added, and the list now.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct ReferencesImported {
+    pub keys: Vec<String>,
+    pub list: ReferenceList,
 }
 
 /// A PDF of an upload that was refused, or saved but not recorded.
@@ -403,6 +554,30 @@ pub struct SettingsView {
     pub settings: Settings,
 }
 
+/// `GET` and `PUT /api/settings/word`: the Word pane on this account (`merlit word status`).
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(tsify::Tsify))]
+pub struct WordPaneView {
+    /// False on another system than Windows: there is nothing to turn on.
+    pub available: bool,
+    /// It is being turned on or off; the rest is then not looked at.
+    pub busy: bool,
+    /// The user turned it on, be every part in place or not.
+    pub turned_on: bool,
+    /// Every part is in place.
+    pub complete: bool,
+    /// The certificate is trusted and not close to its end.
+    pub certificate: bool,
+    pub registered: bool,
+    pub sign_in: bool,
+    pub running: bool,
+    /// The certificate is close to its end, or past it: turning on again renews it.
+    pub ends_soon: bool,
+    /// The last day of the certificate (YYYY-MM-DD).
+    pub expires: Option<String>,
+    pub notes: Vec<String>,
+}
+
 /// A refused card or author write (400 or 422): one problem per field.
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(tsify::Tsify))]
@@ -436,7 +611,7 @@ mod typegen {
 
     /// Every exported type, in the order of the file: the Core crate's, then the server's.
     fn declarations() -> Vec<&'static str> {
-        use merlit_core::{api, authors, citations, collections, issues, papers, search, tags};
+        use merlit_core::{api, authors, citations, collections, document_citation, issues, papers, search, tags};
         vec![
             // read side (crates/core)
             <papers::Paper as Tsify>::DECL,
@@ -465,6 +640,12 @@ mod typegen {
             <api::PageText as Tsify>::DECL,
             <api::FullText as Tsify>::DECL,
             <api::ApiError as Tsify>::DECL,
+            // what the Word pane keeps in a document
+            <document_citation::DocumentField as Tsify>::DECL,
+            <document_citation::DocumentCitation as Tsify>::DECL,
+            <document_citation::Look as Tsify>::DECL,
+            <document_citation::DocumentWork as Tsify>::DECL,
+            <document_citation::WorkDetails as Tsify>::DECL,
             // semantic search (crates/semantic)
             <merlit_semantic::Source as Tsify>::DECL,
             <merlit_semantic::PassageHit as Tsify>::DECL,
@@ -531,6 +712,21 @@ mod typegen {
             <super::CollectionView as Tsify>::DECL,
             <super::CollectionList as Tsify>::DECL,
             <super::CollectionSaved as Tsify>::DECL,
+            <super::ReferenceField as Tsify>::DECL,
+            <super::ReferenceView as Tsify>::DECL,
+            <super::ReferenceList as Tsify>::DECL,
+            <super::ReferenceMatch as Tsify>::DECL,
+            <super::ReferenceLookup as Tsify>::DECL,
+            <super::ReferenceCandidate as Tsify>::DECL,
+            <super::ReferenceCandidates as Tsify>::DECL,
+            <super::ReferenceSaved as Tsify>::DECL,
+            <super::ReferenceStale as Tsify>::DECL,
+            <super::ReferenceDuplicate as Tsify>::DECL,
+            <super::ReferenceTwin as Tsify>::DECL,
+            <super::ReferenceImportEntry as Tsify>::DECL,
+            <super::ReferenceUnreadable as Tsify>::DECL,
+            <super::ReferenceImport as Tsify>::DECL,
+            <super::ReferencesImported as Tsify>::DECL,
             <super::UploadError as Tsify>::DECL,
             <super::UploadAnswer as Tsify>::DECL,
             <super::PdfRemoved as Tsify>::DECL,
@@ -552,6 +748,7 @@ mod typegen {
             <super::ReviewSettled as Tsify>::DECL,
             <super::IssueWritten as Tsify>::DECL,
             <super::SettingsView as Tsify>::DECL,
+            <super::WordPaneView as Tsify>::DECL,
             <super::FieldProblems as Tsify>::DECL,
             <super::MergeRefused as Tsify>::DECL,
         ]
@@ -584,6 +781,13 @@ mod typegen {
             committed == fresh,
             "{FILE} is stale: regenerate it with `GENERATE_API_TYPES=1 cargo test -p merlit-dashboard generated_api_types` and commit it"
         );
+    }
+
+    /// The pane compares the version of a document's data with this literal type.
+    #[test]
+    fn the_version_of_a_document_citation_is_the_one_in_rust() {
+        let decl = <merlit_core::document_citation::DocumentCitation as Tsify>::DECL;
+        assert!(decl.contains(&format!("version: {};", merlit_core::document_citation::VERSION)), "{decl}");
     }
 
     /// Two types with one name would be one declaration in the file (and a TypeScript error).

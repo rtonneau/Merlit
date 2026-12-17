@@ -34,6 +34,7 @@
   const plain: { view: ViewName; title: string }[] = [
     { view: 'Library', title: '' },
     { view: 'Tags', title: 'the tag list: describe, add, rename, remove' },
+    { view: 'References', title: 'the works you cite that have no paper in the base: add, edit, remove' },
     { view: 'Authors', title: 'the authors of the base, with their papers' },
     { view: 'Semantic', title: 'search the base by meaning, and find related papers' },
     { view: 'Maintenance', title: 'check, rebuild, update the Vector cache and the template files' },

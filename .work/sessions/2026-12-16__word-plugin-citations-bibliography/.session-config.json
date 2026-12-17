@@ -1,0 +1,518 @@
+{
+  "session_id": "2026-12-16__word-plugin-citations-bibliography",
+  "feature_name": "word-plugin-citations-bibliography",
+  "scratch_dir": ".scratch/tests/2026-12-16__word-plugin-citations-bibliography",
+  "created_at": "2026-12-16T13:16:56.110Z",
+  "template_version": 2,
+  "history": [
+    {
+      "at": "2026-12-16T13:16:56.110Z",
+      "event": "session_started",
+      "phase": "grill",
+      "files": [
+        "01-grill/resume.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T13:40:19.922Z",
+      "event": "grill_written",
+      "phase": "plan-not-started",
+      "files": [
+        "01-grill/resume.md",
+        "01-grill/spec/word-citations.md",
+        "01-grill/spec/reference-list.md",
+        "01-grill/spec/base-check.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T13:40:25.651Z",
+      "event": "plan_started",
+      "phase": "plan",
+      "files": [
+        "02-plan/plan.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T13:44:39.595Z",
+      "event": "branch_created",
+      "phase": "plan",
+      "detail": {
+        "branch": "feat/word-citations",
+        "base": "main"
+      }
+    },
+    {
+      "at": "2026-12-16T13:44:39.681Z",
+      "event": "plan_written",
+      "phase": "ship",
+      "files": [
+        "02-plan/plan.md",
+        "02-plan/tickets/01-references-core.md",
+        "02-plan/tickets/02-references-server.md",
+        "02-plan/tickets/03-references-view.md",
+        "02-plan/tickets/04-references-import.md",
+        "02-plan/tickets/05-citation-styles.md",
+        "02-plan/tickets/06-word-service.md",
+        "02-plan/tickets/07-word-enable.md",
+        "02-plan/tickets/08-word-insert.md",
+        "02-plan/tickets/09-word-update.md",
+        "02-plan/tickets/10-word-edit-styles.md",
+        "02-plan/tickets/11-open-in-merlit.md",
+        "02-plan/tickets/12-endnote-conversion.md",
+        "02-plan/tickets/13-docs-and-live-check.md"
+      ],
+      "detail": {
+        "tickets": 13
+      }
+    },
+    {
+      "at": "2026-12-16T13:48:28.589Z",
+      "event": "auto_started",
+      "phase": "ship",
+      "detail": {
+        "target": "finish",
+        "steps": "ship → finish",
+        "shipMode": "delegate"
+      }
+    },
+    {
+      "at": "2026-12-16T13:54:40.514Z",
+      "event": "auto_started",
+      "phase": "ship",
+      "detail": {
+        "target": "finish",
+        "steps": "ship → finish",
+        "shipMode": "delegate"
+      }
+    },
+    {
+      "at": "2026-12-16T13:54:41.095Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/01-references-core.md",
+        "03-implement/01-references-core/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "01-references-core"
+      }
+    },
+    {
+      "at": "2026-12-16T14:01:55.905Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/01-references-core/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "01-references-core",
+        "commit": "d0e58e0"
+      }
+    },
+    {
+      "at": "2026-12-16T14:01:56.809Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/02-references-server.md",
+        "03-implement/02-references-server/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "02-references-server"
+      }
+    },
+    {
+      "at": "2026-12-16T14:17:37.740Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/02-references-server/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "02-references-server",
+        "commit": "caa7cb0"
+      }
+    },
+    {
+      "at": "2026-12-16T14:17:38.570Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/03-references-view.md",
+        "03-implement/03-references-view/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "03-references-view"
+      }
+    },
+    {
+      "at": "2026-12-16T14:27:13.224Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/03-references-view/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "03-references-view",
+        "commit": "7bedc4b"
+      }
+    },
+    {
+      "at": "2026-12-16T14:27:14.036Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/04-references-import.md",
+        "03-implement/04-references-import/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "04-references-import"
+      }
+    },
+    {
+      "at": "2026-12-16T14:51:42.148Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/04-references-import/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "04-references-import",
+        "commit": "0a77768"
+      }
+    },
+    {
+      "at": "2026-12-16T14:51:43.056Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/05-citation-styles.md",
+        "03-implement/05-citation-styles/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "05-citation-styles"
+      }
+    },
+    {
+      "at": "2026-12-16T15:48:44.779Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/05-citation-styles/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "05-citation-styles",
+        "commit": "5bf2073"
+      }
+    },
+    {
+      "at": "2026-12-16T15:48:45.506Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/06-word-service.md",
+        "03-implement/06-word-service/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "06-word-service"
+      }
+    },
+    {
+      "at": "2026-12-16T16:23:45.321Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/06-word-service/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "06-word-service",
+        "commit": "86083b6"
+      }
+    },
+    {
+      "at": "2026-12-16T16:23:46.150Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/07-word-setup.md",
+        "03-implement/07-word-setup/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "07-word-setup"
+      }
+    },
+    {
+      "at": "2026-12-16T17:05:55.554Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/07-word-setup/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "07-word-setup",
+        "commit": "5f8c9bc"
+      }
+    },
+    {
+      "at": "2026-12-16T17:05:58.592Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/08-word-setup-surfaces.md",
+        "03-implement/08-word-setup-surfaces/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "08-word-setup-surfaces"
+      }
+    },
+    {
+      "at": "2026-12-16T17:33:34.002Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/08-word-setup-surfaces/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "08-word-setup-surfaces",
+        "commit": "67e4055"
+      }
+    },
+    {
+      "at": "2026-12-16T17:33:37.553Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/09-word-insert.md",
+        "03-implement/09-word-insert/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "09-word-insert"
+      }
+    },
+    {
+      "at": "2026-12-16T18:07:12.015Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/09-word-insert/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "09-word-insert",
+        "commit": "f4b6e3c"
+      }
+    },
+    {
+      "at": "2026-12-16T18:07:15.676Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/10-word-update.md",
+        "03-implement/10-word-update/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "10-word-update"
+      }
+    },
+    {
+      "at": "2026-12-16T19:37:49.928Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/10-word-update/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "10-word-update",
+        "commit": "e04eb76"
+      }
+    },
+    {
+      "at": "2026-12-16T19:37:54.390Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/11-word-edit-styles.md",
+        "03-implement/11-word-edit-styles/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "11-word-edit-styles"
+      }
+    },
+    {
+      "at": "2026-12-16T21:12:28.809Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/11-word-edit-styles/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "11-word-edit-styles",
+        "commit": "268a5be"
+      }
+    },
+    {
+      "at": "2026-12-16T21:12:36.093Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/12-open-in-merlit.md",
+        "03-implement/12-open-in-merlit/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "12-open-in-merlit"
+      }
+    },
+    {
+      "at": "2026-12-16T21:28:12.980Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/12-open-in-merlit/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "12-open-in-merlit",
+        "commit": "9bae841"
+      }
+    },
+    {
+      "at": "2026-12-16T21:28:17.500Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/13-endnote-converter.md",
+        "03-implement/13-endnote-converter/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "13-endnote-converter"
+      }
+    },
+    {
+      "at": "2026-12-16T22:15:43.650Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/13-endnote-converter/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "13-endnote-converter",
+        "commit": "c9d1454"
+      }
+    },
+    {
+      "at": "2026-12-16T22:15:47.642Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/14-endnote-pane.md",
+        "03-implement/14-endnote-pane/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "14-endnote-pane"
+      }
+    },
+    {
+      "at": "2026-12-16T22:49:42.711Z",
+      "event": "ticket_done",
+      "phase": "ship",
+      "files": [
+        "03-implement/14-endnote-pane/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "14-endnote-pane",
+        "commit": "43a2a86"
+      }
+    },
+    {
+      "at": "2026-12-16T22:49:47.040Z",
+      "event": "ticket_started",
+      "phase": "ship",
+      "files": [
+        "02-plan/tickets/15-docs-and-checks.md",
+        "03-implement/15-docs-and-checks/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "15-docs-and-checks"
+      }
+    },
+    {
+      "at": "2026-12-16T23:04:42.824Z",
+      "event": "ticket_done",
+      "phase": "finish-pending",
+      "files": [
+        "03-implement/15-docs-and-checks/commit-log.md"
+      ],
+      "detail": {
+        "ticket": "15-docs-and-checks",
+        "commit": "67b48d5"
+      }
+    },
+    {
+      "at": "2026-12-16T23:04:57.649Z",
+      "event": "changelog_written",
+      "phase": "finish-pending",
+      "detail": {
+        "bump": "minor"
+      }
+    },
+    {
+      "at": "2026-12-16T23:05:09.985Z",
+      "event": "pr_opened",
+      "phase": "finish-pending",
+      "detail": {
+        "url": "https://github.com/rtonneau/Merlit/pull/9"
+      }
+    },
+    {
+      "at": "2026-12-16T23:05:10.073Z",
+      "event": "spec_merged",
+      "phase": "finish-pending",
+      "detail": {
+        "capabilities": [
+          "base-check",
+          "reference-list",
+          "word-citations"
+        ]
+      }
+    },
+    {
+      "at": "2026-12-16T23:05:00.967Z",
+      "event": "session_finished",
+      "phase": "finished",
+      "files": [
+        "INDEX.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T23:05:15.901Z",
+      "event": "scratch_cleaned",
+      "phase": "finished",
+      "detail": {
+        "policy": "build-artifacts",
+        "removed": [
+          ".scratch/tests/2026-12-16__word-plugin-citations-bibliography/09/__pycache__",
+          ".scratch/tests/2026-12-16__word-plugin-citations-bibliography/13-review/target",
+          ".scratch/tests/2026-12-16__word-plugin-citations-bibliography/csl/node/node_modules",
+          ".scratch/tests/2026-12-16__word-plugin-citations-bibliography/pw/node_modules"
+        ],
+        "freedBytes": 4166188658
+      }
+    }
+  ],
+  "start_commit": "3fb5c5e83c2522756b8d09450bcf1c45bbf329c7",
+  "current_phase": "finished",
+  "git": {
+    "branch": "feat/word-citations",
+    "base_branch": "main",
+    "branch_created_at": "2026-12-16T13:44:39.595Z",
+    "pr_url": "https://github.com/rtonneau/Merlit/pull/9"
+  },
+  "ship_mode": "delegate",
+  "changelog": {
+    "bump": "minor",
+    "floor": "minor",
+    "reason": null,
+    "bullets": 8,
+    "path": ".work/changelog/2026-12-16__word-plugin-citations-bibliography.md",
+    "written_at": "2026-12-16T23:04:57.626Z"
+  },
+  "finished_at": "2026-12-16T23:05:00.967Z"
+}

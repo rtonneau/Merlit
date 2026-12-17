@@ -119,3 +119,17 @@ fn no_claude_and_no_state_folder_warn_and_exit_zero() {
         assert!(lines.next().is_some_and(|l| l.trim().starts_with("fix: ")), "{name}{s}");
     }
 }
+
+// The account itself is out of reach of a test (the lines on a Word pane that is on are tested in doctor.rs of
+// the library): here only that a pane is looked for, and that nothing is said without one.
+// scenario: word-citations/Doctor reports the Word pane
+#[test]
+fn the_word_pane_is_named_only_when_it_is_there() {
+    let dir = tmp("word");
+    let lines = || text(&merlit(&dir, &["doctor"]).stdout);
+    assert!(!lines().contains("Word"), "{}", lines());
+    std::fs::create_dir_all(dir.join("state/word")).unwrap();
+    std::fs::write(dir.join("state/word/cert.pem"), "").unwrap();
+    let s = lines();
+    assert_eq!(s.lines().any(|l| l.starts_with("warn  Word pane: ")), cfg!(windows), "{s}");
+}

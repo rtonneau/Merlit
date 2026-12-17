@@ -1,7 +1,7 @@
 <script lang="ts">
   import { applyTheme } from '../theme.js';
   import { errorText } from '../shared/errors.js';
-  import type { SettingsView, Viewer } from '../generated/api.js';
+  import type { SettingsView, Viewer, WordPaneView } from '../generated/api.js';
   import type { Check, SettingsControls, Views } from '../screen/index.js';
   import { FIXED } from '../collections/collections.js';
   // This desktop's machine settings, env/<MACHINE>/settings.toml (ADR 0002).
@@ -91,6 +91,54 @@
     };
     filled = JSON.stringify(form);
     onsettings?.([...form.side_bar_hidden]);
+  }
+
+  // The Word pane (`merlit word enable|disable|status`); Windows only. Turning it on waits for the user's answer to a
+  // window of Windows, for two minutes at most.
+  let word = $state<WordPaneView | null>(null);
+  let wordChange = $state<'' | 'on' | 'off'>(''); // the change this page waits for
+  let wordError = $state('');
+  let wordDone = $state('');
+  const wordBusy = $derived(!!wordChange || !!word?.busy);
+  const wordMissing = $derived(
+    !word?.turned_on ? [] : [
+      !word.certificate && !word.ends_soon && 'its certificate is not trusted',
+      !word.registered && 'Word does not know it',
+      !word.sign_in && 'it does not start at sign-in',
+      !word.running && 'its service does not run',
+    ].filter((x) => x !== false),
+  );
+
+  async function loadWord() {
+    word = await keyCall<WordPaneView>('GET', '/api/settings/word');
+  }
+
+  $effect(() => {
+    loadWord().catch((e: unknown) => (wordError = errorText(e)));
+  });
+
+  // A change that another page started, or this one before a reload: look until it ends.
+  $effect(() => {
+    if (!word?.busy || wordChange) return;
+    const timer = setInterval(() => {
+      loadWord().catch((e: unknown) => (wordError = errorText(e)));
+    }, 2000);
+    return () => { clearInterval(timer); };
+  });
+
+  async function changeWord(on: boolean) {
+    wordChange = on ? 'on' : 'off';
+    wordError = '';
+    wordDone = '';
+    try {
+      word = await keyCall<WordPaneView>('PUT', '/api/settings/word', { on });
+      wordDone = on ? 'Done. Start Word again and choose Home > Add-ins > Merlit. Word may ask for this after each start.' : 'Done. Documents keep their citations.';
+    } catch (e) {
+      wordError = errorText(e);
+      await loadWord().catch(() => undefined); // the reason above says more
+    } finally {
+      wordChange = '';
+    }
   }
 
   let firstLoad: Promise<unknown> | undefined;
@@ -282,6 +330,7 @@
       mailtoBusy ||
       !!keyBusy ||
       dataRootBusy ||
+      wordBusy ||
       dataRootInput.trim() !== (view.config_data_root ?? '') ||
       JSON.stringify(form) !== filled ||
       Object.values(keyInput).some((v) => (v ?? '').trim()) ||
@@ -319,6 +368,7 @@
       failure = '';
       if (k.status === 'fulfilled') keys = k.value;
       if (c.status === 'fulfilled') showCrossref(c.value);
+      await loadWord().catch((e: unknown) => (wordError = errorText(e)));
     },
   };
   $effect(() => views?.register('settings', controls));
@@ -425,6 +475,62 @@
       {#if saveError}<p class="err">Not saved: {saveError}</p>{/if}
     </div>
   </div>
+
+  {#if word ? word.available : wordError}
+    <div class="card mt-6 max-w-3xl p-6">
+      <h2 class="m-0 mb-2">Word pane</h2>
+      <p class="mb-5 text-slate-600 dark:text-slate-300">
+        Cite the papers of this library in Word, from a pane beside the document. A small service on this computer serves
+        it, also while Merlit is closed. Agents cannot change this setting.
+      </p>
+      <div class="flex flex-col gap-3">
+        {#if word}
+          <label class="flex items-center gap-2">
+            <input
+              type="checkbox"
+              role="switch"
+              checked={word.turned_on}
+              disabled={wordBusy}
+              onchange={(e) => {
+                const box = e.currentTarget;
+                // a change that fails leaves the switch as the pane is
+                void changeWord(box.checked).then(() => (box.checked = !!word?.turned_on));
+              }} />
+            Word pane for this Windows account
+            {#if wordBusy}<span class="text-slate-500">changing</span>
+            {:else if word.complete || (word.ends_soon && !wordMissing.length)}<span class="ok">on</span>
+            {:else if word.turned_on}<span class="warn">on, but not complete</span>
+            {:else}<span class="text-slate-500">off</span>{/if}
+          </label>
+          <small>
+            Windows asks you to confirm the certificate "Merlit Word pane (localhost)", when it is added and when it is removed:
+            answer Yes. It is made on this computer and serves only the pane.
+          </small>
+          {#if !wordBusy && word.turned_on && word.ends_soon}
+            <div class="flex items-center gap-3">
+              <span class="warn">Renew the certificate: after {word.expires} Word no longer shows the pane.</span>
+              <button class="btn shrink-0" onclick={() => { void changeWord(true); }}>Renew</button>
+            </div>
+          {:else if !wordBusy && wordMissing.length}
+            <div class="flex items-center gap-3">
+              <span class="warn">Not complete: {wordMissing.join('; ')}.</span>
+              <button class="btn shrink-0" onclick={() => { void changeWord(true); }}>Repair</button>
+            </div>
+          {/if}
+          {#if !wordBusy}{#each word.notes as note, i (i)}<p class="warn m-0">{note}</p>{/each}{/if}
+        {/if}
+        <div role="status">
+          {#if wordBusy}
+            <p class="warn m-0">
+              {wordChange === 'on' ? 'Turning the Word pane on.' : wordChange === 'off' ? 'Turning the Word pane off.' : 'The Word pane is being changed.'}
+              Answer the window of Windows; it can be behind this one. Merlit waits two minutes for it.
+            </p>
+          {:else if wordDone}<p class="ok m-0">{wordDone}</p>{/if}
+        </div>
+        {#if wordError}<p class="err m-0" role="alert">{wordError}</p>{/if}
+      </div>
+    </div>
+  {/if}
 
   {#snippet keyField(name: string, label?: string)}
     {@const k = (keys as KeyMap)[name] as KeyInfo}

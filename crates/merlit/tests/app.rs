@@ -13,7 +13,7 @@ fn app_help_lists_the_dashboard_options() {
     let out = bin().args(["app", "--help"]).output().unwrap();
     assert!(out.status.success());
     let help = String::from_utf8_lossy(&out.stdout);
-    for option in ["--port", "--data", "--launcher"] {
+    for option in ["--port", "--data", "--launcher", "--open="] {
         assert!(help.contains(option), "{option} missing from:\n{help}");
     }
     let top = String::from_utf8_lossy(&bin().arg("--help").output().unwrap().stdout).into_owned();
@@ -140,6 +140,32 @@ mod starts {
         let out = s.app("another library", taken);
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         assert_eq!(first.join().unwrap(), token.as_bytes());
+    }
+
+    // This test stands for a first start of a version that reads the token only and then closes: a target,
+    // known or malformed, makes no difference to it.
+    #[test]
+    fn an_older_open_window_still_comes_forward_for_a_start_with_a_target() {
+        let s = Sandbox::new("older");
+        let state = s.0.join("state");
+        let lock = std::fs::File::create(state.join("app.lock")).unwrap();
+        lock.lock().unwrap();
+        let (listener, port) = listen();
+        std::fs::write(state.join("app.json"), format!(r#"{{"pid":{},"port":{port},"token":"{}"}}"#, std::process::id(), "0".repeat(32))).unwrap();
+        let first = std::thread::spawn(move || {
+            for _ in 0..4 {
+                let (mut c, _) = listener.accept().unwrap();
+                c.read_exact(&mut [0; 32]).unwrap();
+                c.write_all(b"ok").unwrap();
+            }
+            listener.set_nonblocking(true).unwrap();
+            listener.accept().is_err()
+        });
+        for open in ["--open=paper:2020_Doe", "--open=reference:Roe_2005", "--open=../--data", "--open="] {
+            let out = ends(s.command("app", "library", port).arg(open).spawn().unwrap());
+            assert!(out.status.success(), "{open}: {}", String::from_utf8_lossy(&out.stderr));
+        }
+        assert!(first.join().unwrap(), "one call for each start");
     }
 
     // scenario: desktop-app/Port in use is explained

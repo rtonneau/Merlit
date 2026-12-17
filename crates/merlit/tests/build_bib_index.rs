@@ -292,3 +292,13 @@ fn a_card_or_bib_that_is_not_utf8_is_refused_without_writing() {
     assert_ne!(run(&root, &["build", "index"]).status.code(), Some(0));
     assert_eq!(read(&root, "INDEX.md"), before);
 }
+
+#[test]
+fn build_bib_leaves_references_bib_alone_and_takes_no_entry_from_it() {
+    let root = base("references");
+    let refs = "@misc{Roe_2019,\n  title = {Z},\n  year = {2019},\n}\n";
+    std::fs::write(root.join("references.bib"), refs).unwrap();
+    build(&root, "bib");
+    assert_eq!(read(&root, "references.bib"), refs);
+    assert!(!read(&root, "library.bib").contains("Roe_2019"));
+}

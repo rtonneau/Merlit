@@ -1547,3 +1547,31 @@ fn collections_check_warns_about_a_missing_paper_and_still_passes() {
     assert!(out.contains("WARNING ") && out.contains("collections.toml: collection 'To read': no paper folder '1999_Gone'"), "{out}");
     assert!(!out.contains(&format!("no paper folder '{FOLDER}'")), "{out}");
 }
+
+// ---- references.bib -----------------------------------------------------------------------
+
+// scenario: base-check/Invalid references file is an error
+#[test]
+fn references_check_fails_on_an_invalid_file_and_passes_without_one() {
+    let base = Base::new("references-invalid");
+    assert!(!base.path("references.bib").exists());
+    assert_eq!(base.run(&["check"]).0, 0);
+    base.write("references.bib", "@misc{Roe_2019, title={Z}}\n@misc{Roe_2019, title={Y}}\n");
+    let (code, out) = base.run(&["check"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("references.bib: line 2: the key 'Roe_2019' is used twice (first at line 1)"), "{out}");
+    base.write("references.bib", "@misc{Testauthor_2099, title={X}}\n");
+    let (code, out) = base.run(&["check"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("references.bib: the key 'Testauthor_2099' is also the key of the card in"), "{out}");
+}
+
+// scenario: base-check/Reference that became a paper is a warning
+#[test]
+fn references_check_warns_about_a_reference_that_became_a_paper_and_still_passes() {
+    let base = Base::new("references-paper");
+    base.write("references.bib", "@article{Roe_2019, title={Z}, doi={10.0000/FIXTURE.2099.001}}\n");
+    let (code, out) = base.run(&["check"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("WARNING ") && out.contains("references.bib: 'Roe_2019' has the DOI of the paper 'Testauthor_2099'"), "{out}");
+}

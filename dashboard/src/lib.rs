@@ -17,6 +17,7 @@ mod link;
 mod log;
 mod maintenance;
 mod papers;
+mod references;
 mod search;
 mod semantic;
 mod settings;
@@ -30,7 +31,7 @@ use std::sync::{Arc, Mutex};
 
 use axum::{
     body::Body,
-    extract::{DefaultBodyLimit, Multipart, Path as UrlPath, State},
+    extract::{DefaultBodyLimit, FromRef, Multipart, Path as UrlPath, State},
     http::{header, HeaderMap, StatusCode, Uri},
     response::{IntoResponse, Response},
     routing::{get, post, put},
@@ -110,6 +111,14 @@ struct AppState {
     keys: merlit_cli::apikeys::Keys,
     /// The network of the Settings view's tests (canned answers in tests).
     net: settings::NetFactory,
+    /// The Word pane of this account (nothing in tests).
+    word: Arc<settings::WordPane>,
+}
+
+impl FromRef<AppState> for Arc<settings::WordPane> {
+    fn from_ref(st: &AppState) -> Self {
+        st.word.clone()
+    }
 }
 
 fn error(status: StatusCode, msg: impl Into<String>) -> Response {
@@ -1286,14 +1295,19 @@ async fn get_pdf(
     res
 }
 
+/// An embedded file of the front end (`web/dist`) with its content type; None when there is none at this path.
+/// The Word service (crates/word) serves the page of the Word pane from here.
+pub fn web_file(path: &str) -> Option<Response> {
+    let file = Assets::get(path)?;
+    let mime = mime_guess::from_path(path).first_or_octet_stream();
+    Some(([(header::CONTENT_TYPE, mime.to_string())], file.data).into_response())
+}
+
 async fn static_handler(uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
     let path = if path.is_empty() { "index.html" } else { path };
-    match Assets::get(path) {
-        Some(file) => {
-            let mime = mime_guess::from_path(path).first_or_octet_stream();
-            ([(header::CONTENT_TYPE, mime.to_string())], file.data).into_response()
-        }
+    match web_file(path) {
+        Some(file) => file,
         None if path.starts_with("api/") || path.contains('.') => {
             StatusCode::NOT_FOUND.into_response()
         }
@@ -1526,6 +1540,7 @@ fn router(
         remover: ingest::REMOVER,
         keys,
         net: settings::NET,
+        word: Arc::default(),
     };
     Router::new()
         .route("/api/health", get(health))
@@ -1553,6 +1568,15 @@ fn router(
         .route("/api/collections/{id}", put(collections::change).delete(collections::delete))
         .route("/api/collections/{id}/papers/add", post(collections::add_papers))
         .route("/api/collections/{id}/papers/remove", post(collections::remove_papers))
+        .route("/api/references", get(references::list).post(references::add))
+        .route("/api/references/lookup", get(references::lookup))
+        .route("/api/references/search", get(references::search))
+        .route(
+            "/api/references/import/preview",
+            post(references::import_preview).layer(DefaultBodyLimit::max(references::IMPORT_FILE_MAX)),
+        )
+        .route("/api/references/import", post(references::import).layer(DefaultBodyLimit::max(references::IMPORT_BODY_MAX)))
+        .route("/api/references/{key}", put(references::edit).delete(references::remove))
         .route("/api/viewers", get(list_viewers))
         .route("/api/search", get(search))
         .route("/api/semantic", get(semantic_search))
@@ -1582,6 +1606,7 @@ fn router(
         .route("/api/pdf/{folder}", get(get_pdf))
         .route("/api/settings", get(get_settings).put(save_settings))
         .route("/api/settings/data-root", put(save_data_root))
+        .route("/api/settings/word", get(settings::word_pane).put(settings::set_word_pane))
         .route("/api/keys", get(list_keys))
         .route("/api/keys/{name}", put(set_key).delete(clear_key))
         .route("/api/crossref", get(crossref_status))

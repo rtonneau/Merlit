@@ -292,6 +292,79 @@ export interface ApiError {
 }
 
 /**
+ * The fields Merlit puts in a document, by the first word of their code after `ADDIN`.
+ */
+export type DocumentField = "MERLIT.CITE";
+
+/**
+ * The data of one citation.
+ */
+export interface DocumentCitation {
+    /**
+     * [`VERSION`] of the Merlit that wrote it.
+     */
+    version: 1;
+    /**
+     * The visible text as Merlit wrote it: another text in the document was changed by hand.
+     */
+    text: string;
+    /**
+     * What the style made of the whole text, such as superscript. Any other formatting of the whole text is the
+     * user's and stays when the citation is written again.
+     */
+    look?: Look[];
+    /**
+     * What of `look` the text had from the user already: it stays when the style no longer asks for it.
+     */
+    user_look?: Look[];
+    /**
+     * The text changed by hand that the user chose to keep: it is not asked about again and not written over.
+     */
+    kept?: string;
+    /**
+     * At least one.
+     */
+    items: DocumentWork[];
+}
+
+/**
+ * A formatting of text that a style asks for.
+ */
+export type Look = "italic" | "bold" | "superscript" | "small_caps";
+
+/**
+ * A work inside a citation.
+ */
+export interface DocumentWork {
+    key: string;
+    /**
+     * The page or pages, without `p.`
+     */
+    page?: string;
+    prefix?: string;
+    suffix?: string;
+    hide_author?: boolean;
+    /**
+     * The copy of its details. Always there in a document; only a work just chosen in the pane has none yet.
+     */
+    work?: WorkDetails;
+}
+
+/**
+ * The details of a work that a document carries.
+ */
+export interface WorkDetails {
+    /**
+     * Its BibTeX type, lower case.
+     */
+    kind: string;
+    /**
+     * BibTeX text without the outer braces.
+     */
+    fields: Record<string, string>;
+}
+
+/**
  * Which text of a paper a Passage comes from.
  */
 export type Source = "main" | "si";
@@ -1176,6 +1249,179 @@ export interface CollectionSaved {
 }
 
 /**
+ * One field of a Listed reference: its name (lower case) and its BibTeX text without the outer braces.
+ */
+export interface ReferenceField {
+    name: string;
+    value: string;
+}
+
+/**
+ * A Listed reference (`references.bib`).
+ */
+export interface ReferenceView {
+    /**
+     * Its fields in file order.
+     */
+    fields: ReferenceField[];
+    key: string;
+    /**
+     * The BibTeX type, lower case.
+     */
+    kind: string;
+    /**
+     * The details its type needs and it lacks.
+     */
+    missing: string[];
+    /**
+     * The folder of the paper that has its DOI (it took the reference over); null when none.
+     */
+    paper: string | null;
+}
+
+/**
+ * `GET /api/references`: the Listed references in file order, and the version of the file that a
+ * change must send back.
+ */
+export interface ReferenceList {
+    references: ReferenceView[];
+    version: string;
+}
+
+/**
+ * The work of the base that a reference is: a paper (its folder) or a Listed reference.
+ */
+export interface ReferenceMatch {
+    key: string;
+    /**
+     * The folder of the paper; null for a Listed reference.
+     */
+    paper: string | null;
+    /**
+     * The same DOI; else the same title and year.
+     */
+    same_doi: boolean;
+}
+
+/**
+ * `GET /api/references/lookup`: what Crossref has of a DOI, with the key it would get.
+ */
+export interface ReferenceLookup {
+    /**
+     * The work of the base it already is, if any.
+     */
+    duplicate: ReferenceMatch | null;
+    reference: ReferenceView;
+}
+
+/**
+ * A work Crossref found for a search.
+ */
+export interface ReferenceCandidate {
+    container: string | null;
+    doi: string;
+    first_author: string | null;
+    title: string | null;
+    year: string | null;
+}
+
+/**
+ * `GET /api/references/search`.
+ */
+export interface ReferenceCandidates {
+    candidates: ReferenceCandidate[];
+}
+
+/**
+ * The answer to an add, an edit or a removal: the reference it was about, and the list now.
+ */
+export interface ReferenceSaved {
+    key: string;
+    list: ReferenceList;
+}
+
+/**
+ * 409: the file changed since the version sent; nothing was saved.
+ */
+export interface ReferenceStale {
+    /**
+     * The list as it is now.
+     */
+    current: ReferenceList;
+    error: string;
+}
+
+/**
+ * 422: the work is already in the base.
+ */
+export interface ReferenceDuplicate {
+    duplicate: ReferenceMatch;
+    error: string;
+}
+
+/**
+ * An entry of a file to import that an earlier entry of the same file already is.
+ */
+export interface ReferenceTwin {
+    /**
+     * The line of the earlier entry.
+     */
+    line: number;
+    /**
+     * The same DOI; else the same title and year.
+     */
+    same_doi: boolean;
+}
+
+/**
+ * An entry of a BibTeX or RIS file that can be read. It is new when it has neither `duplicate` nor `twin`.
+ */
+export interface ReferenceImportEntry {
+    /**
+     * The work of the base it already is, if any.
+     */
+    duplicate: ReferenceMatch | null;
+    line: number;
+    /**
+     * Its key is empty: the import gives one.
+     */
+    reference: ReferenceView;
+    twin: ReferenceTwin | null;
+}
+
+/**
+ * An entry that cannot be read.
+ */
+export interface ReferenceUnreadable {
+    error: string;
+    line: number;
+}
+
+/**
+ * `POST /api/references/import/preview`: what a BibTeX or RIS file holds, in file order.
+ */
+export interface ReferenceImport {
+    entries: ReferenceImportEntry[];
+    /**
+     * `BibTeX` or `RIS`.
+     */
+    format: string;
+    unreadable: ReferenceUnreadable[];
+    /**
+     * The file was not UTF-8 and was read as Windows-1252.
+     */
+    windows_1252: boolean;
+}
+
+/**
+ * The answer to an import: the keys of the references it added, and the list now.
+ */
+export interface ReferencesImported {
+    keys: string[];
+    list: ReferenceList;
+}
+
+/**
  * A PDF of an upload that was refused, or saved but not recorded.
  */
 export interface UploadError {
@@ -1406,6 +1652,44 @@ export interface SettingsView {
      */
     problems: Record<string, string>;
     settings: Settings;
+}
+
+/**
+ * `GET` and `PUT /api/settings/word`: the Word pane on this account (`merlit word status`).
+ */
+export interface WordPaneView {
+    /**
+     * False on another system than Windows: there is nothing to turn on.
+     */
+    available: boolean;
+    /**
+     * It is being turned on or off; the rest is then not looked at.
+     */
+    busy: boolean;
+    /**
+     * The user turned it on, be every part in place or not.
+     */
+    turned_on: boolean;
+    /**
+     * Every part is in place.
+     */
+    complete: boolean;
+    /**
+     * The certificate is trusted and not close to its end.
+     */
+    certificate: boolean;
+    registered: boolean;
+    sign_in: boolean;
+    running: boolean;
+    /**
+     * The certificate is close to its end, or past it: turning on again renews it.
+     */
+    ends_soon: boolean;
+    /**
+     * The last day of the certificate (YYYY-MM-DD).
+     */
+    expires: string | null;
+    notes: string[];
 }
 
 /**

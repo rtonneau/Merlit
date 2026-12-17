@@ -6,7 +6,7 @@
   1. (optional, -Pull) git pull --ff-only in the repository.
   2. npm install + npm run build in dashboard/web (writes web/dist).
   3. cargo install --path crates/merlit (the `merlit` command, the Dashboard embedding web/dist
-     included, on PATH via ~/.cargo/bin).
+     included, on PATH via ~/.cargo/bin). The Word service, when it runs, is stopped before and started after.
   4. `merlit setup`: asks for the library folder (the Data root). With -Data <path> it asks nothing
      and saves that folder; with an unusable folder the script fails after the install (merlit stays
      installed). Cancelling the question does not fail. -SkipSetup leaves this step out.
@@ -33,6 +33,7 @@ $ErrorActionPreference = 'Stop'
 $dashboard = $PSScriptRoot
 $repo = Split-Path $dashboard -Parent
 $web = Join-Path $dashboard 'web'
+. (Join-Path $dashboard 'word-service.ps1')
 
 function Invoke-Step([string]$Label, [scriptblock]$Body) {
     Write-Host "==> $Label" -ForegroundColor Cyan
@@ -56,7 +57,10 @@ try {
         Invoke-Step 'npm run build' { npm run build }
     } finally { Pop-Location }
 
-    Invoke-Step 'cargo install merlit' { cargo install --path crates/merlit --locked --force }
+    try {
+        Invoke-WordService stop
+        Invoke-Step 'cargo install merlit' { cargo install --path crates/merlit --locked --force }
+    } finally { Invoke-WordService start }
 
     $exe = (Get-Command merlit -ErrorAction SilentlyContinue).Source
     if ($exe) {

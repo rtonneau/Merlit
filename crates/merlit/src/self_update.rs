@@ -5,11 +5,12 @@
 //! newest version and reruns the release's installer. Without a receipt (the MSI, `cargo install`, a
 //! build from source) there is nothing to update in place, so the command says how to update and
 //! exits 0. The receipt folder is `AXOUPDATER_CONFIG_PATH` when set (the tests use it), else the
-//! user's config dir.
+//! user's config dir. The Word service runs the program that is replaced: it is stopped for the time of the update.
 
 use std::io::Write;
 
 use axoupdater::{AxoUpdater, AxoupdateError};
+use merlit_cli::word::setup::during_update;
 
 const RELEASES_URL: &str = "https://github.com/rtonneau/Merlit/releases";
 
@@ -54,7 +55,17 @@ fn run_inner(check_only: bool, out: &mut dyn Write) -> Result<(), String> {
         writeln!(out, "{msg}").map_err(|e| e.to_string())?;
         return Ok(());
     }
-    match updater.run_sync().map_err(describe)? {
+    let done = match updater.is_update_needed_sync().map_err(describe)? {
+        true => {
+            let (done, not_started) = during_update(|| updater.run_sync().map_err(describe))?;
+            if let Some(why) = not_started {
+                eprintln!("merlit self-update: {why}");
+            }
+            done?
+        }
+        false => None,
+    };
+    match done {
         Some(done) => writeln!(out, "Updated merlit to {}. Run `merlit data update` to refresh the Data root templates.", done.new_version),
         None => writeln!(out, "merlit {} is the newest release.", env!("CARGO_PKG_VERSION")),
     }

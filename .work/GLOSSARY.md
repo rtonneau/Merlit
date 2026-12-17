@@ -254,3 +254,27 @@ _Avoid_: preview, verification image
 **Working project**:
 The gitignored digiplot Project of one paper under `.scratch/digiplot/`, prepared by Merlit (high-resolution crops, pre-filled metadata) and edited by digiplot; only an import copies its results into the paper folder.
 _Avoid_: draft project, scratch project
+
+**Listed reference**:
+A work the user cites that has no paper in the base: bibliographic details only, kept in `references.bib` of the Data root. When a paper with the same DOI enters the base, the paper is cited in its place.
+_Avoid_: reference (ambiguous with a paper's own bibliography), card without PDF, external paper
+
+**Document citation**:
+A citation Merlit placed in a Word document: one or more works, each with its optional page, prefix, suffix and hidden author, and a copy of their bibliographic details, so the document stays complete without Merlit.
+_Avoid_: Base citation (a link between two papers of the base), in-text reference, field
+
+**Document bibliography**:
+The list of the works cited in a Word document, made by Merlit in the document's Citation style.
+_Avoid_: reference list, library.bib
+
+**Citation style**:
+The CSL file that sets how the Document citations and the Document bibliography of one Word document look; bundled with Merlit or added by the user to the Data root.
+_Avoid_: format, template, output style
+
+**Word pane**:
+Merlit's side pane in Word, where the user inserts and edits Document citations.
+_Avoid_: Word plugin (in the docs' titles only), add-in, macro
+
+**Word service**:
+The light background process, started at sign-in once the user turns the Word pane on, that serves the Word pane without the Dashboard.
+_Avoid_: daemon, helper, Dashboard server

@@ -32,14 +32,15 @@ pub fn no_window_message() -> String {
 /// Show the Dashboard of the Data root (`data`: the `--data` given, else MERLIT_DATA, else the User
 /// config) in a window, and return when the window closes. At once when the window is already open:
 /// that one comes to the front. An error is also shown in a message box when nobody reads the
-/// standard error the command prints it on, as after a start from the icon.
-pub fn run(data: Option<PathBuf>, args: &Args) -> Result<(), StartError> {
+/// standard error the command prints it on, as after a start from the icon. `open`: what the window
+/// is to show ([`merlit_cli::open::Target`]); one that is malformed or not in its library changes nothing.
+pub fn run(data: Option<PathBuf>, args: &Args, open: Option<&str>) -> Result<(), StartError> {
     #[cfg(any(windows, target_os = "macos"))]
     {
         // Windows without `consoleAllocationPolicy` (before 11 24H2) opens a console for an icon start: close it.
         #[cfg(windows)]
         merlit_cli::setup::leave_own_console();
-        start::run(data, args).inspect_err(|e| {
+        start::run(data, args, open).inspect_err(|e| {
             if merlit_cli::setup::errors_unread() {
                 merlit_cli::setup::message(&e.message);
             }
@@ -47,7 +48,7 @@ pub fn run(data: Option<PathBuf>, args: &Args) -> Result<(), StartError> {
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
-        let _ = (data, args);
+        let _ = (data, args, open);
         Err(StartError { message: no_window_message(), code: 1 })
     }
 }

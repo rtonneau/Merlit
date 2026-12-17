@@ -2,11 +2,12 @@
 //! every line that is not `ok` the command or link that fixes it. The checks are a pure function
 //! ([`checks`]) over the facts [`gather`] reads (version, Data root, state dir, `claude`, keys), so
 //! they are tested without the real keyring. Only a failure blocks use (no Data root); a missing
-//! key or CLI is a warning. No line holds a key value.
+//! key or CLI is a warning. No line holds a key value. The Word pane is checked only when it is there.
 
 use std::path::{Path, PathBuf};
 
 use crate::apikeys::{Keys, KEYS};
+use crate::word::{self, setup::{Action, Status}};
 use crate::{data, dataroot};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +42,8 @@ pub struct Facts {
     pub mistral: bool,
     pub openalex: bool,
     pub crossref: bool,
+    /// The Word pane, or why it cannot be looked at; None when nothing of it is on this account.
+    pub word: Option<Result<Status, String>>,
 }
 
 fn line(level: Level, name: &'static str, detail: impl Into<String>, fix: Option<&str>) -> Check {
@@ -93,7 +96,47 @@ pub fn checks(f: &Facts) -> Vec<Check> {
     let (oa, cr) = (other("openalex"), other("crossref"));
     v.push(key(f.openalex, "OpenAlex key", oa.label, oa.env, "merlit apikeys set openalex, or set OPENALEX_API_KEY"));
     v.push(key(f.crossref, "Crossref token", cr.label, cr.env, "merlit apikeys set crossref, or set CROSSREF_PLUS_TOKEN"));
+    v.extend(f.word.iter().flat_map(word_checks));
     v
+}
+
+/// The certificate, the registration and the service of the Word pane, then what else is wrong with it.
+fn word_checks(word: &Result<Status, String>) -> Vec<Check> {
+    const ENABLE: &str = "merlit word enable";
+    let s = match word {
+        Ok(s) => s,
+        Err(why) => return vec![line(Level::Warn, "Word pane", format!("cannot be checked: {why}"), Some("merlit word status"))],
+    };
+    let check = |ok: bool, name, detail: String| line(if ok { Level::Ok } else { Level::Warn }, name, detail, (!ok).then_some(ENABLE));
+    let mut v = Vec::new();
+    if s.turned_on() {
+        let end = s.expires.map(|end| end.format("%Y-%m-%d").to_string()).unwrap_or_default();
+        v.push(check(s.certificate, "Word certificate", match (s.certificate, s.ends_soon) {
+            (true, _) => format!("trusted until {end}"),
+            (_, true) => format!("close to its end or past it ({end}); enabling again renews it"),
+            _ => "missing, without its key, or not trusted by Windows".into(),
+        }));
+        v.push(check(s.registered, "Word add-in", if s.registered { "registered" } else { "not registered for Word" }.into()));
+        v.push(check(s.running && s.sign_in, "Word service", match (s.running, s.sign_in) {
+            (true, true) => "runs, and starts at sign-in",
+            (true, false) => "runs, but this program does not start it at sign-in",
+            (false, _) => "does not answer",
+        }.into()));
+    }
+    let fix = if s.turned_on() { ENABLE } else { "merlit word disable" };
+    v.extend(s.notes.iter().map(|note| line(Level::Warn, "Word pane", note.clone(), Some(fix))));
+    v
+}
+
+/// Look at the Word pane. One that cannot be looked at is worth a line only when its certificate is here.
+fn word_pane() -> Option<Result<Status, String>> {
+    if !cfg!(windows) {
+        return None;
+    }
+    match word::setup::run(Action::Status) {
+        Ok(status) => status.present.then_some(Ok(status)),
+        Err(why) => word::cert_files().is_ok_and(|f| f.cert.exists()).then_some(Err(why)),
+    }
 }
 
 /// `claude --version`'s first line; None when it cannot be run.
@@ -132,6 +175,7 @@ pub fn gather(data_flag: Option<&Path>, keys: &Keys) -> Facts {
         mistral: !keys.mistral().is_empty(),
         openalex: !keys.get("openalex").is_empty(),
         crossref: !keys.get("crossref").is_empty(),
+        word: word_pane(),
     }
 }
 
@@ -174,7 +218,53 @@ mod tests {
             mistral: true,
             openalex: true,
             crossref: true,
+            word: None,
         }
+    }
+
+    fn pane(certificate: bool, ends_soon: bool, registered: bool, running: bool) -> Status {
+        Status { certificate, expires: Some(chrono::DateTime::UNIX_EPOCH), ends_soon, registered, sign_in: true, running, present: true, notes: vec![] }
+    }
+
+    /// The lines about the Word pane, which come after the others.
+    fn word_lines(word: Option<Result<Status, String>>) -> Vec<Check> {
+        let all = checks(&Facts { word, ..facts() });
+        assert_eq!(all[..7], checks(&facts()));
+        all[7..].to_vec()
+    }
+
+    // scenario: word-citations/Doctor reports the Word pane
+    #[test]
+    fn the_word_pane_is_checked_part_by_part_only_when_it_is_there() {
+        assert_eq!(word_lines(None), []);
+        let names = ["Word certificate", "Word add-in", "Word service"];
+        let on = word_lines(Some(Ok(pane(true, false, true, true))));
+        assert_eq!(on.iter().map(|c| c.name).collect::<Vec<_>>(), names);
+        assert!(on.iter().all(|c| c.level == Level::Ok && c.fix.is_none()));
+        for (broken, pane) in [pane(false, false, true, true), pane(true, false, false, true), pane(true, false, true, false)].into_iter().enumerate() {
+            let found = word_lines(Some(Ok(pane)));
+            for (i, c) in found.iter().enumerate() {
+                let expected = if i == broken { (Level::Warn, Some("merlit word enable")) } else { (Level::Ok, None) };
+                assert_eq!((c.name, (c.level, c.fix.as_deref())), (names[i], expected));
+            }
+        }
+    }
+
+    // scenario: word-citations/Expiring certificate is renewed
+    #[test]
+    fn a_certificate_close_to_its_end_is_said_with_its_date() {
+        let c = &word_lines(Some(Ok(pane(false, true, true, true))))[0];
+        assert!(c.level == Level::Warn && c.detail.contains("1970-01-01") && c.detail.contains("renews"), "{c:?}");
+    }
+
+    #[test]
+    fn what_is_left_of_a_word_pane_that_is_off_is_only_its_note() {
+        let mut left = Status { sign_in: false, ..pane(false, false, false, false) };
+        assert_eq!(word_lines(Some(Ok(left.clone()))), []);
+        left.notes = vec!["a certificate is still trusted".into()];
+        let found = word_lines(Some(Ok(left)));
+        assert_eq!((found.len(), found[0].fix.as_deref()), (1, Some("merlit word disable")));
+        assert_eq!(word_lines(Some(Err("no".into())))[0].level, Level::Warn);
     }
 
     #[test]

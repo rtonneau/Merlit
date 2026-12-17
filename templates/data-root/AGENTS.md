@@ -75,6 +75,8 @@ env/<MACHINE>/settings.toml   the machine settings of each desktop (see The `mer
 tags.toml                     the tag list (see Tags)
 library.bib                   BibTeX of the papers in this base, one entry per paper
 authors.toml                  author details: full name, ORCID, affiliation, e-mail (see Authors)
+references.bib                optional: the works the user cites that have no paper here (see Listed references)
+styles/                       optional: the citation styles (CSL files) the user added for Word documents (see Listed references)
 collections.toml              optional: the user's collections of papers (see Collections)
 records.sqlite                all records.yaml as a SQLite database (generated, binary)
 records.sql                   the same database as sorted SQL text (generated)
@@ -548,6 +550,18 @@ filters = { tag = "flash", year = 2025 }   # smart: every paper that matches all
 - `merlit check` fails on a file that does not parse, a field it does not know, an id used twice, a
   parent that is missing, smart or inside its own child, and a collection with both `papers` and `filters` or
   neither. A paper folder that does not exist is only a warning.
+
+## Listed references
+
+`references.bib` at the root of the Data root holds the user's **Listed references**: the works they cite in Word documents
+that have no paper in this base. `styles/` holds the citation styles (`.csl` files) they added. Both are made in the
+Dashboard or in Merlit's pane in Word, and neither is there until the first one is added.
+
+- Both are the user's: read them when it helps, never edit them. If an entry is wrong, tell the user.
+- A Listed reference is no source: there is no text of it here. Never cite one as `[@Key]`, and never copy
+  one into `library.bib`. This file is not the `assets/references.bib` of a paper, which is that paper's own bibliography.
+- `merlit check` fails when the file cannot be read, or a key is used twice or is also the key of a card. A Listed
+  reference with the DOI of a paper is only a warning: the paper is cited in its place, and the user can remove the entry.
 
 ## Authors
 

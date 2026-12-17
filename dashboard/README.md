@@ -125,6 +125,50 @@ the `% [N]` block of `references.bib`, against the card's `doi:`; lowercase, `ht
 A paper matching itself is dropped. When OCR merged several references into one entry (e.g. a whole bibliography under
 `ref-1`), every match inside it is reported with that one entry number.
 
+## References view
+
+The **References** tab (`web/src/references/`, server `src/references.rs`) keeps the Listed references: the works the user cites that
+have no paper in the base. They live in `references.bib` of the Data root (ADR 0024) and never enter `library.bib` or the
+Library. Four ways to add one: **Add by DOI** and **Find by title** (both ask Crossref), **Type by hand** and **Import a file** (BibTeX or
+RIS, 5 MB at most, with a preview of the new, duplicate and unreadable entries). Nothing is saved before the user confirms.
+A work whose DOI a paper or another entry has is refused and the work it repeats is shown; the same title and year asks first. When a paper with the DOI
+of an entry enters the base, the view offers to remove the entry. Removing asks first: documents keep their own copy.
+
+The file can be edited by hand: a change made by Merlit touches only its own entry and keeps comments. Each write needs the `version` of the list the
+view read; when the file changed meanwhile the answer is 409 with the new list, and the typed input stays. An agent may read the
+list; every other route is closed to it (403).
+
+- `GET /api/references`: the list, its `version`, what each entry lacks (`missing`) and the paper that took it over (`paper`).
+- `GET /api/references/lookup?doi=` and `GET /api/references/search?q=&rows=`: Crossref; save nothing (502 when it cannot be reached).
+- `POST /api/references`, `PUT /api/references/{key}` (the key stays), `DELETE /api/references/{key}?version=`.
+- `POST /api/references/import/preview` with the file as its body, then `POST /api/references/import` with the confirmed entries:
+  all or none.
+
+## Word pane
+
+The pane in Word (Windows) is another page of this front end (`web/word.html`, `web/src/word/`), but this server does not serve it:
+the Word service does (`merlit word serve`, `crates/word`, `https://localhost:7879`), so it works with the Dashboard closed
+(ADR 0023). [docs/INSTALL.md](../docs/INSTALL.md#8-cite-in-word-windows) is the guide for users: turning it on and off, citing, the EndNote conversion, the
+messages and the limits.
+
+The **Word pane** card of the Settings view (hidden on other systems) turns it on and off, with the code behind `merlit word enable` and `disable`
+(`merlit_cli::word::setup`). Enabling makes a certificate for `localhost`, which Windows asks the user to trust, registers the add-in for this Windows
+account and starts the service now and at each sign-in; a step that fails undoes the others. Disabling removes all of it. Run it before Merlit is
+uninstalled. The card shows **Renew** when the certificate is close to its end and **Repair** when a part is missing; `merlit doctor` checks
+the same parts.
+
+When Word says that it cannot load or start the add-in, the service does not answer or its certificate is not trusted: `merlit word status` shows
+which, `merlit word enable` repairs it. `install.ps1`, `update.ps1` and `merlit self-update` stop the service while they replace the program and start
+it again (`merlit word stop`, `merlit word start`).
+
+- `GET /api/settings/word`: the state of each part; `busy` while a change runs.
+- `PUT /api/settings/word` with `{"on": true | false}`: waits for the answer to Windows, two minutes at most; 409 while another change runs.
+  Both are closed to agents.
+
+The pane has an API of its own on the Word service (`crates/word/src/service.rs`), refused to any other origin: `/api/health`, `/api/search`,
+`/api/styles`, `/api/format`, `/api/references`, `/api/open`, `/api/convert/preview` and `/api/convert`. What it stores in a document is
+`crates/core/src/document_citation.rs`. `tools/word-live-check.ps1` tries the pane in the real Word.
+
 ## Authors view
 
 The **Authors** button lists every author of the base: name (the card's form), full name when known, ORCID (a link to
@@ -556,7 +600,7 @@ DNS-rebinding name or a cross-site request.
 ## Page frame: nav bar and status bar
 
 Every page has the nav bar at the top: the Merlit logo (a button: the full Library, with no paper and no filter),
-the tabs (Library, Issues, Tasks, Tags, Authors, Semantic, Maintenance, Log), Add papers and Settings; the open view's tab
+the tabs (Library, Issues, Tasks, Tags, References, Authors, Semantic, Maintenance, Log), Add papers and Settings; the open view's tab
 is marked. The logo and the tabs go through the menu commands (`web/src/menuCommands.ts`), so a view or paper with
 unsaved input asks first. The Log tab carries a red count of the errors logged since the Log view was last opened, in the App window too. A browser tab also shows in its nav bar the counts (open Issues, red when one is an error,
 and queued Tasks), the agent link and the Data root. The App window (`merlit app`, known by `window.ipc`) keeps those
@@ -703,7 +747,8 @@ This runs the server's tests and the Core crate's (`crates/core`).
 
 The read side of the base lives in `crates/core` (`merlit-core`), a library with no file-system,
 network or async code of its own. Its modules: `frontmatter`, `strip`,
-`papers` (Library, paper view, pages and texts), `citations`, `issues` (list, issue, cited passage, task
+`papers` (Library, paper view, pages and texts), `citations`, `references` (the Listed references, their types and the
+import of BibTeX and RIS), `document_citation` (the data of a citation in a Word document), `issues` (list, issue, cited passage, task
 name), `tags` and `authors` (read and parse), `records` (the `records.yaml` reader, validator, canonical writer
 and migrations) and `records_db` (the rows and SQL text of the records database), and `search` (the index,
 without a watcher). Each takes a

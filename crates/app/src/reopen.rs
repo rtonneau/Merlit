@@ -71,10 +71,11 @@ pub fn next(path: &Path, subfolder: bool, root: &Path) -> Next {
 }
 
 /// The new Merlit: this executable with the arguments of this one, so the port and the launchers
-/// stay. `--data` is never among them: a window started with it cannot change the library.
+/// stay; not `--open`, which names a work of the library that was open. `--data` is never among them: a
+/// window started with it cannot change the library.
 fn command(exe: &Path, args: impl IntoIterator<Item = OsString>) -> Command {
     let mut command = Command::new(exe);
-    command.args(args);
+    command.args(args.into_iter().filter(|a| !a.to_string_lossy().starts_with(merlit_cli::open::OPTION)));
     command
 }
 
@@ -168,7 +169,7 @@ mod tests {
     fn the_new_process_is_this_executable_with_the_arguments_of_this_one() {
         let exe = Path::new("C:\\Merlit\\merlit.exe");
         let args = ["app", "--port", "9001", "--launcher", "my-runner x", "--ingest-launcher", "ingest-it", "--generator", "gen"].map(OsString::from);
-        let new = command(exe, args.clone());
+        let new = command(exe, args.iter().cloned().chain(["--open=paper:2020_Doe".into()]));
         assert_eq!(new.get_program(), exe.as_os_str());
         assert_eq!(new.get_args().map(OsStr::to_os_string).collect::<Vec<_>>(), args);
     }
