@@ -1,3 +1,8 @@
+# Leave CPUs free for other work while cargo builds. The workflows override both limits.
+[build]
+# Negative: all logical CPUs minus this many, never below 1. All cores for one build: `cargo build -j default`.
+jobs = -4
+
 # Tests and `cargo run` keep the User config and the state dir in the gitignored scratch folder, never in
 # the user's real ones (ADR 0016); the same for the app icon (`merlit setup` makes it: Start menu, ~/Applications).
 # A variable already set in the shell wins (`force` is false).
@@ -5,3 +10,5 @@
 MERLIT_CONFIG_DIR = { value = ".scratch/dev-env/config", relative = true }
 MERLIT_STATE_DIR = { value = ".scratch/dev-env/state", relative = true }
 MERLIT_ICON_DIR = { value = ".scratch/dev-env/icons", relative = true }
+# `jobs` does not limit running tests. A fixed number only: 20 logical CPUs minus 4.
+RUST_TEST_THREADS = "16"

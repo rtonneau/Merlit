@@ -9,6 +9,15 @@ edition = "2021"
 license = "MIT"
 repository = "https://github.com/rtonneau/Merlit"
 
+# Smaller target/: panics and backtraces keep file and line, debuggers lose variables.
+# Full debug info for one session: CARGO_PROFILE_DEV_DEBUG=full.
+[profile.dev]
+debug = "line-tables-only"
+
+# Every dependency, no workspace member: nobody steps through them.
+[profile.dev.package."*"]
+debug = false
+
 # The profile that 'dist' will build with
 [profile.dist]
 inherits = "release"

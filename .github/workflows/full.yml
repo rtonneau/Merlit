@@ -1,4 +1,4 @@
-# The full check: the steps of ci.yml on Windows and macOS, and the MSI, built and installed.
+# The full check: the web and Rust tests of ci.yml on Windows and macOS, clippy, and the MSI, built and installed.
 # Nightly, by hand, and on a `v*` tag.
 name: Full
 
@@ -13,8 +13,14 @@ concurrency:
   group: full-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
+  # Use every core here: both override the limits .cargo/config.toml sets for workstations.
+  CARGO_BUILD_JOBS: default
+  RUST_TEST_THREADS: 4
   # No model download: the semantic commands use the deterministic fakes (crates/cli/src/semantic.rs,
   # the `fake` feature of merlit-semantic). The model tests are #[ignore]d.
   MERLIT_SEMANTIC_FAKE: "1"
@@ -44,6 +50,8 @@ jobs:
         shell: bash
         run: npm ci && npm run build && npm test
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - uses: Swatinem/rust-cache@v2
       - name: Rust tests
         # Temp folders on the checkout's drive (Windows: D:\a\_temp, not C:): the tests' Data roots
@@ -53,6 +61,10 @@ jobs:
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
         run: cargo test --workspace --locked --no-fail-fast
+      # On both systems: each one compiles code the other does not.
+      - name: Clippy
+        if: ${{ !cancelled() }}
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   # The MSI, built by dist as release.yml does (which pull requests do not), then installed silently.
   # The wizard is checked by hand, with the MSI of the `msi` artifact.

@@ -136,6 +136,9 @@ jobs:
       - name: "Web front end"
         run: "cd dashboard/web && npm ci && npm run build"
         shell: "bash"
+      - name: "Use every core"
+        run: "echo \"CARGO_BUILD_JOBS=default\" >> \"$GITHUB_ENV\""
+        shell: "bash"
       - name: Install dist
         run: ${{ matrix.install_dist.run }}
       # Get the dist-manifest
