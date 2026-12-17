@@ -58,6 +58,12 @@ export interface Place {
   index: number;
 }
 
+/** The citation that the cursor touches. */
+export interface Beside extends Place {
+  /** The cursor is right before it, not in it or behind it. */
+  before: boolean;
+}
+
 /** The open document. Every change is whole: when one fails, the document is as before. */
 export interface WordDocument {
   read: () => Promise<DocumentState>;
@@ -70,6 +76,8 @@ export interface WordDocument {
   configure: (change: Partial<Settings>) => Promise<void>;
   /** The citation that the cursor is in. */
   atCursor: () => Promise<Place | null>;
+  /** The citation that a new one would touch: the cursor is in it, or there is nothing between them. */
+  beside: () => Promise<Beside | null>;
   /** Call `moved` each time the cursor moved. */
   watch: (moved: () => void) => void;
   /** The document as Word would save it now, as a Word file. */
@@ -184,6 +192,30 @@ export function chosenFrom({ items }: DocumentCitation, shown: (Hit | undefined)
 export function itemOf(c: Chosen): DocumentWork {
   const typed = (name: 'page' | 'prefix' | 'suffix'): Partial<DocumentWork> => (c[name].trim() ? { [name]: c[name].trim() } : {});
   return { key: c.hit.key, ...c.held, ...typed('page'), ...typed('prefix'), ...typed('suffix'), hide_author: c.hideAuthor };
+}
+
+/** The works of the citation beside the cursor with the chosen ones, each once: what the user typed for one that is
+ * there already goes to it. `added`: something is new. Null: that citation stays as it is, and the works need one of
+ * their own. */
+export function joined({ seen, index, before }: Beside, chosen: Chosen[]): { items: DocumentWork[]; added: boolean } | null {
+  const held = seen[index];
+  const read = readCitation(held.data);
+  // a text changed by hand is the user's
+  if (read.state !== 'read' || read.citation.text !== held.text) return null;
+  // beside one that cannot be read no citation can be changed, only inserted
+  if (seen.some((c) => c.text !== '' && readCitation(c.data).state !== 'read')) return null;
+  const items = [...read.citation.items];
+  const more: DocumentWork[] = [];
+  let added = false;
+  for (const work of chosen) {
+    const item = itemOf(work);
+    const at = items.findIndex((i) => i.key === item.key);
+    if (at < 0) more.push(item);
+    else if (item.page || item.prefix || item.suffix || item.hide_author) items[at] = { ...items[at], ...item, hide_author: item.hide_author || items[at].hide_author };
+    else continue;
+    added = true;
+  }
+  return { items: before ? [...more, ...items] : [...items, ...more], added };
 }
 
 export type Format = (style: string, citations: { items: DocumentWork[] }[]) => Promise<Formatted>;

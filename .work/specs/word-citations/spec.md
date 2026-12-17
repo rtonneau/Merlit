@@ -61,7 +61,17 @@ The Word pane SHALL find papers and Listed references by author, title, year or 
 #### Scenario: Several works in one citation
 
 - WHEN the user selects several works and inserts them
-- THEN one Document citation holds them all, in the form of the document's style
+- THEN one Document citation holds them all, in the form of the document's style, with one pair of brackets in the bundled IEEE style
+
+#### Scenario: Works inserted beside a citation join it
+
+- WHEN the cursor is in or touches a Document citation whose text was not changed by hand, and the user inserts works
+- THEN they go into that citation, and a work that it holds already is not added twice
+
+#### Scenario: Work is inserted from the search results
+
+- WHEN the user clicks Insert beside a work found
+- THEN it is inserted at the cursor, with the works chosen already
 
 #### Scenario: Existing citation is edited
 

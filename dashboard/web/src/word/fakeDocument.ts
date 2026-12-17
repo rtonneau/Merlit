@@ -1,5 +1,5 @@
 // A document in memory, for the tests: text, fields, notes and bibliographies in order, and a cursor.
-import { CITATION, isCitation, readSettings, textOf, type Changes, type DocumentState, type Place, type Settings, type WordDocument } from './document.js';
+import { CITATION, isCitation, readSettings, textOf, type Beside, type Changes, type DocumentState, type Place, type Settings, type WordDocument } from './document.js';
 import type { Run } from './service.js';
 
 export interface FakeField {
@@ -76,6 +76,17 @@ export class FakeDocument implements WordDocument {
   async atCursor(): Promise<Place | null> {
     const index = this.fields().findIndex((f) => f === this.inside);
     return index < 0 ? null : { seen: (await this.read()).citations, index };
+  }
+
+  async beside(): Promise<Beside | null> {
+    const { pieces, at } = this.cursor;
+    const { citations } = await this.read();
+    const all = this.fields();
+    for (const [piece, before] of [[this.inside, false], [pieces[at - 1], false], [pieces[at], true]] as const) {
+      const index = all.findIndex((f) => f === piece);
+      if (index >= 0) return { seen: citations, index, before };
+    }
+    return null;
   }
 
   watch(): void {

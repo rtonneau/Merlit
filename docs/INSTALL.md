@@ -200,6 +200,10 @@ The certificate lasts two years. In its last month Settings and `merlit doctor` 
 - **Insert a citation.** Put the cursor where the citation goes, in the text or in a footnote. Type an author, a title, a year or
   a key under **Find a work** and click the work. Click more works to cite them together. Fill in **Page**, or a text
   **Before** and **After**, or tick **Leave the author out** if you need to. Click **Insert at the cursor**.
+  For a work that needs none of this, click **Insert** beside it.
+- **Cite more works at the same place.** Insert them one after the other: with the cursor right behind or before a citation, the
+  works go into it (`[1, 3, 4]`, not `[1][3][4]`), and a work that is there already is not added again. With a space between,
+  they become a citation of their own.
 - **Change a citation.** Put the cursor in it. The pane shows its works; change them and click **Save changes**. To remove a
   citation, delete it in the text as any other text.
 - **Insert the bibliography.** Put the cursor in the paragraph before its place and click **Insert bibliography**. Do not type
@@ -255,7 +259,8 @@ the pane offers to add those.
 
 - Citations work in the text, footnotes and endnotes, not in headers, footers or text boxes.
 - Names show as initials (J. Doe) when your library has only initials, also in styles that write full first names.
-- With Track Changes on, what an update rewrites is not marked as a change. A citation you insert is marked.
+- With Track Changes on, what an update rewrites is not marked as a change, nor are works added to a citation. A new citation is marked.
+- Two citations that already stand next to each other stay two: delete one and insert its works beside the other.
 - **Ctrl+Z** right after an update takes it back in one step, but Word does not always put back the citations in footnotes. Click
   **Update** to set them right. After a failed update, Word's list of earlier steps is empty.
 - A document with hundreds of citations takes several seconds to update, and longer when all numbers change.

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { errorText } from '../shared/errors.js';
-  import { chosenFrom, DEFAULT_STYLE, insertCitation, itemOf, notices, readCitation, type Chosen, type Place, type Settings, type WordDocument } from './document.js';
+  import { chosenFrom, DEFAULT_STYLE, insertCitation, itemOf, joined, notices, readCitation, type Chosen, type Place, type Settings, type WordDocument } from './document.js';
   import { updateDocument, type Answer, type HandEdit, type Options, type Updated } from './update.js';
   import { addWork, format, health, openWork, Refused, search, styles, type Hit, type Hits, type Styles } from './service.js';
   import CitationForm from './CitationForm.svelte';
@@ -161,6 +161,7 @@
     }
   }
 
+  const isChosen = (hit: Hit): boolean => chosen.some((c) => c.hit.key === hit.key);
   function choose(hit: Hit): void {
     chosen.push({ hit, page: '', prefix: '', suffix: '', hideAuthor: false });
     failed = done = '';
@@ -192,11 +193,23 @@
 
   const LATER = 'Click Update to bring the numbers and the bibliography up to date.';
 
+  const ADDED = 'Added to the citation at the cursor.';
+
   const insert = (): Promise<void> =>
     act('insert', 'The citation was not inserted', async (open) => {
       const automatic = settings?.automatic !== false;
+      const works = $state.snapshot(chosen);
+      // right beside a citation the works go into it: never two in a row
+      const at = await open.beside();
+      const into = at && joined(at, works);
+      if (into) {
+        if (into.added) await update(open, { edit: { ...at, items: into.items, only: !automatic } });
+        clear();
+        if (!into.added) return works.length === 1 ? 'This work is already in the citation at the cursor.' : 'These works are already in the citation at the cursor.';
+        return automatic ? ADDED : `${ADDED} ${LATER}`;
+      }
       if (!automatic && settings?.style == null) await open.configure({ style });
-      await insertCitation(open, format, $state.snapshot(chosen), style);
+      await insertCitation(open, format, works, style);
       clear();
       if (!automatic) return `Citation inserted. ${LATER}`;
       try {
@@ -219,6 +232,12 @@
       clear();
       return only ? `Citation changed. ${LATER}` : 'Citation changed.';
     });
+
+  /** What the button at the bottom does, for a work found and what is chosen already. */
+  function quick(hit: Hit): void {
+    if (!isChosen(hit)) choose(hit);
+    void (editing ? save() : insert());
+  }
 
   const NOT_UPDATED = 'The document was not updated';
   const updateAll = (): Promise<void> => act('update', NOT_UPDATED, async (open) => ((await update(open)) ? 'Document updated.' : 'The document is up to date.'));
@@ -300,14 +319,17 @@
             <button
               type="button"
               class="min-w-0 grow px-3 py-2 text-left hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-slate-800"
-              disabled={busy !== null || chosen.some((c) => c.hit.key === hit.key)}
+              disabled={busy !== null || isChosen(hit)}
               data-key={hit.key}
               onclick={() => { choose(hit); }}
             >
               <span class="block font-medium">{name(hit)}</span>
               <small>{line(hit)}{hit.source === 'listed' ? ' · without a paper' : ''}</small>
             </button>
-            <button type="button" class="btn m-2 shrink-0" disabled={busy !== null || showing} aria-label={`Open ${name(hit)} in Merlit`} title="Open in Merlit" data-open={hit.key} onclick={() => void openInMerlit(hit)}>Open</button>
+            <div class="m-2 flex shrink-0 flex-col gap-1">
+              <button type="button" class="btn justify-center" disabled={busy !== null || showing} aria-label={`Open ${name(hit)} in Merlit`} title="Open in Merlit" data-open={hit.key} onclick={() => void openInMerlit(hit)}>Open</button>
+              <button type="button" class="btn justify-center" disabled={blocked || (editing !== null && isChosen(hit))} aria-label={`Insert ${name(hit)} at the cursor`} title="Insert at the cursor" data-quick={hit.key} onclick={() => { quick(hit); }}>Insert</button>
+            </div>
           </li>
         {/each}
       </ul>

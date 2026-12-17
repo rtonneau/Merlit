@@ -3,7 +3,7 @@
 //! `works.bib` and `document.json` are made up. `expected/<style>.txt` was written by citeproc-js 2.5.0, the
 //! reference CSL processor, with the CSL file of the same version, from the same works as CSL-JSON written by
 //! hand: never write it from this crate's own output. Accepted differences are
-//! in `ACCEPTED`, besides the space before the tab after a number. It holds a line per citation, then a line `key: entry` per
+//! in `ACCEPTED`, besides the space before the tab after a number and the brackets of IEEE (`one_bracket`). It holds a line per citation, then a line `key: entry` per
 //! bibliography entry.
 
 use merlit_cite::{format, styles, Citation, CitedWork, Formatted, Run, Style, Work};
@@ -35,6 +35,13 @@ fn text(f: &Formatted) -> String {
     citations.chain(["\n".to_string()]).chain(entries).collect()
 }
 
+/// The citations of the official IEEE style, each with one pair of brackets around it: `[1], [3]` is `[1, 3]`.
+fn one_bracket(expected: &str) -> String {
+    let (citations, bibliography) = expected.split_once("\n\n").unwrap();
+    let citations: Vec<String> = citations.lines().map(|c| format!("[{}]", c.replace(['[', ']'], ""))).collect();
+    format!("{}\n\n{bibliography}", citations.join("\n"))
+}
+
 fn works() -> Vec<Work> {
     merlit_core::references::parse(include_str!("works.bib")).unwrap().list().iter().map(Work::from).collect()
 }
@@ -49,6 +56,7 @@ fn every_bundled_style_writes_what_the_reference_processor_writes() {
             assert!(t.contains(theirs), "no longer needed: {theirs}");
             t.replace(theirs, ours)
         });
+        let expected = if s.id == "ieee" { one_bracket(&expected) } else { expected };
         let got = text(&format(&styles::load(&MemSource::new(), &s.id).unwrap(), &works(), &document).unwrap());
         for (i, (want, got)) in expected.lines().zip(got.lines()).enumerate().filter(|(_, (a, b))| a != b) {
             wrong += &format!("{} line {}\n  want {want}\n  got  {got}\n", s.id, i + 1);
@@ -56,6 +64,14 @@ fn every_bundled_style_writes_what_the_reference_processor_writes() {
         assert_eq!(expected.lines().count(), got.lines().count(), "{}", s.id);
     }
     assert!(wrong.is_empty(), "{wrong}");
+}
+
+/// scenario: word-citations/Several works in one citation
+#[test]
+fn ieee_puts_the_works_of_a_citation_in_one_pair_of_brackets() {
+    let style = styles::load(&MemSource::new(), "ieee").unwrap();
+    let f = format(&style, &works(), &[cite(&["Doe_2015"]), cite(&["Poe_2017"]), cite(&["Doe_2015", "Vale_2012", "Roe_2016"])]).unwrap();
+    assert_eq!(f.citations.iter().map(|c| marked(c)).collect::<Vec<_>>(), ["[1]", "[2]", "[1, 3, 4]"]);
 }
 
 #[test]

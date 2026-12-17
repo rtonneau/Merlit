@@ -659,6 +659,83 @@ async function styling() {
     await press('[data-update]');
     return { before, said, one, all: await look() };
   });
+  await step('beside a citation', async () => {
+    await acted(() => $('[data-automatic]').click());
+    const fieldsOfTail = async (c) => {
+      const { fields } = (await paragraph(c, 'Tail')).getRange();
+      fields.load('items/code');
+      await c.sync();
+      return fields.items;
+    };
+    const tail = () =>
+      run(async (c) => {
+        const p = await paragraph(c, 'Tail');
+        return [p.text, (await fieldsOfTail(c)).length];
+      });
+    const quick = async (query, key) => {
+      type($('input[type=search]'), query);
+      return press(`[data-quick="${key}"]`);
+    };
+    // what is there goes at the end
+    const before = await tail();
+    await run(async (c) => {
+      (await paragraph(c, 'Tail')).getRange('End').insertText(' beside ', 'End');
+      await c.sync();
+    });
+    await cursorAfter('Tail');
+    const said = [];
+    const texts = [];
+    // the cursor is never moved: it has to stay behind the citation
+    for (const [query, key] of [['handbook', 'Roe_2005'], ['gap', 'Gap_2001'], ['handbook', 'Roe_2005'], ['testauthor synthetic', 'Testauthor_2099']]) {
+      said.push(await quick(query, key));
+      texts.push(await tail());
+      await pause(1500); // the form follows the cursor meanwhile
+      texts.at(-1).push(editing() !== null);
+    }
+    const works = (await citations()).find((c) => c.works?.length === 3)?.works.map((w) => w.key);
+    // right before the citation, and with a space between
+    await run(async (c) => {
+      (await fieldsOfTail(c)).at(-1).select('Start');
+      await c.sync();
+    });
+    said.push(await quick('from elsewhere', 'Far_1999'));
+    texts.push(await tail());
+    const first = (await citations()).find((c) => c.works?.length === 4)?.works.map((w) => w.key);
+    await run(async (c) => {
+      (await paragraph(c, 'Tail')).getRange('End').insertText(' ', 'End');
+      await c.sync();
+    });
+    await cursorAfter('Tail');
+    said.push(await quick('gap', 'Gap_2001'));
+    texts.push(await tail());
+    // a note
+    await run(async (c) => {
+      const note = (await paragraph(c, 'Update')).getRange('End').insertFootnote(' Beside ');
+      await c.sync();
+      note.body.getRange('End').select();
+      await c.sync();
+    });
+    said.push(await quick('gap', 'Gap_2001'), await quick('handbook', 'Roe_2005'));
+    const note = await run(async (c) => {
+      const { footnotes } = c.document.body;
+      footnotes.load('items');
+      await c.sync();
+      const { body } = footnotes.items[0];
+      body.load('text');
+      body.fields.load('items');
+      await c.sync();
+      const out = [body.text, body.fields.items.length];
+      // as before this step
+      footnotes.items[0].delete();
+      for (const f of (await fieldsOfTail(c)).slice(before[1])) f.delete();
+      await c.sync();
+      return out;
+    });
+    await cursorAfter('Tail');
+    await press('[data-update]');
+    await acted(() => $('[data-automatic]').click());
+    return { before, said, texts, works, first, note };
+  });
   await step('a write that fails in a note', async () => {
     // the user's italic on a citation in a note must survive the taking back
     const italic = (on) =>

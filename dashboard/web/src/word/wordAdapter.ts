@@ -1,5 +1,5 @@
 // The document in Word. Every call of Office.js is here (Word API 1.5 and Desktop API 1.4).
-import { BIBLIOGRAPHY, CITATION, isCitation, LOOKS, merged, readCitation, readSettings, SETTINGS, withUserLook, type Changes, type DocumentState, type Place, type WordDocument } from './document.js';
+import { BIBLIOGRAPHY, CITATION, isCitation, LOOKS, merged, readCitation, readSettings, SETTINGS, withUserLook, type Beside, type Changes, type DocumentState, type Place, type WordDocument } from './document.js';
 import { newBibliography, rewritten } from './bibliography.js';
 import type { Look } from '../generated/api.js';
 import { DOCUMENT_MAX, type Run } from './service.js';
@@ -22,6 +22,7 @@ interface Range extends Loads {
   paragraphs: { getFirst: () => Paragraph };
   fields: List<Field>;
   compareLocationWith: (other: Range) => { value: string };
+  expandTo: (other: Range) => Range;
   getOoxml: () => { value: string };
   getRange: (place: 'End') => Range;
   /** The text without what is marked as deleted. */
@@ -139,6 +140,7 @@ export async function openDocument(): Promise<WordDocument> {
         await context.sync();
       }),
     atCursor: () => run(atCursor),
+    beside: () => run(beside),
     watch: (moved) => {
       office.context.document.addHandlerAsync('documentSelectionChanged', moved);
     },
@@ -262,6 +264,32 @@ async function atCursor(context: Context): Promise<Place | null> {
   const now = await open(context);
   const found = await inside(now.citations);
   return found ? { seen: now.state.citations, index: now.citations.indexOf(found) } : null;
+}
+
+/** The citation that the cursor is in or that has nothing between it and the cursor; of two, the one before it. */
+async function beside(context: Context): Promise<Beside | null> {
+  // where `insert` puts one
+  const at = context.document.getSelection().getRange('End');
+  const near = at.paragraphs.getFirst().getRange('Whole').fields;
+  near.load('items/code');
+  await context.sync();
+  const ours = near.items
+    .filter((f) => isCitation(f.code))
+    .map((field) => ({ field, place: at.compareLocationWith(field.result), whole: at.expandTo(field.result) }));
+  for (const { field, whole } of ours) {
+    field.result.load('text');
+    whole.load('text');
+  }
+  await context.sync();
+  // the marks of a field are no text: from the cursor to the far end there is only the citation
+  const touching = ours.filter(({ field, whole }) => whole.text === field.result.text).map((o) => ({ ...o, before: /Before$|^InsideStart$/.test(o.place.value) }));
+  const found = touching.find((o) => !o.before) ?? touching.at(0);
+  if (!found) return null;
+  const now = await open(context);
+  const places = now.citations.map((f) => found.field.result.compareLocationWith(f.result));
+  await context.sync();
+  const index = places.findIndex((p) => p.value === 'Equal');
+  return index < 0 ? null : { seen: now.state.citations, index, before: found.before };
 }
 
 /** Write; when that fails after the first change was queued, take it back. Before that nothing was written, and the

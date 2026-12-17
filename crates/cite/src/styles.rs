@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use hayagriva::archive::ArchivedStyle;
-use hayagriva::citationberg::{self, Collapse, DisambiguationRule, IndependentStyle, StyleClass};
+use hayagriva::citationberg::{self, Collapse, DisambiguationRule, IndependentStyle, LayoutRenderingElement, StyleClass};
 use hayagriva::CitationItem;
 use merlit_core::source::FileSource;
 use quick_xml::events::Event;
@@ -223,7 +223,12 @@ pub fn list(src: &dyn FileSource) -> (Vec<StyleInfo>, Vec<(String, String)>) {
 pub fn load(src: &dyn FileSource, id: &str) -> Result<Style, String> {
     if let Some(i) = BUNDLED.iter().position(|s| s.0 == id) {
         return guarded(|| match BUNDLED[i].2.get() {
-            citationberg::Style::Independent(csl) => Ok(Style::new(bundled().swap_remove(i), csl)),
+            citationberg::Style::Independent(mut csl) => {
+                if id == "ieee" {
+                    one_bracket(&mut csl);
+                }
+                Ok(Style::new(bundled().swap_remove(i), csl))
+            }
             citationberg::Style::Dependent(_) => Err(format!("the style '{id}' only refers to another one")),
         });
     }
@@ -231,6 +236,15 @@ pub fn load(src: &dyn FileSource, id: &str) -> Result<Style, String> {
     match user_files(src).iter().find(|f| *f == id) {
         Some(file) => read(src, file),
         None => Err(format!("the style '{id}' is not on this computer")),
+    }
+}
+
+/// The official style writes `[1], [3]`. Merlit puts the works of one citation in one pair of brackets, `[1, 3]`, as the
+/// IEEE style of EndNote does.
+fn one_bracket(csl: &mut IndependentStyle) {
+    let layout = &mut csl.citation.layout;
+    if let [LayoutRenderingElement::Group(each)] = layout.elements.as_mut_slice() {
+        (layout.prefix, layout.suffix) = (each.prefix.take(), each.suffix.take());
     }
 }
 

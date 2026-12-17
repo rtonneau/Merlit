@@ -3,6 +3,7 @@ bump: minor
 floor: minor
 ---
 - Cite in Word (Windows, Microsoft 365): a Merlit pane in Word finds your papers and references, inserts citations in the text and in footnotes, and writes the bibliography. Turn it on in Settings or with `merlit word enable`; `merlit word disable` removes everything. See "Cite in Word" in `docs/INSTALL.md`.
+- Insert beside a work found cites it in one click. Works inserted right beside a citation go into it, each once, and the IEEE style writes them in one pair of brackets: `[1, 3, 4]`.
 - Update renumbers the citations and rewrites the bibliography after you moved or deleted text. A citation you changed by hand is never overwritten without asking.
 - Ten citation styles come with Merlit (Vancouver, IEEE, APA, Chicago, Harvard, two of Elsevier, Nature, ACS, Springer), and you can add your own CSL files. Each document keeps its style.
 - Documents carry the details of the works they cite: co-authors without Merlit read and print them as they are.

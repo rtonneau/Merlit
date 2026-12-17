@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
-import { chosenFrom, CITATION, insertCitation, isCitation, itemOf, lookOf, merged, missingText, notices, readCitation, readSettings, VERSION, withUserLook, type Chosen } from '../src/word/document.js';
+import { chosenFrom, CITATION, insertCitation, isCitation, itemOf, joined, lookOf, merged, missingText, notices, readCitation, readSettings, VERSION, withUserLook, type Chosen } from '../src/word/document.js';
 import { paragraphsFor, renumbered } from '../src/word/bibliography.js';
 import { updateDocument, type Options } from '../src/word/update.js';
 import { convert, previewOf } from '../src/word/conversion.js';
@@ -330,6 +330,58 @@ test('a citation that moved is found again, and one that cannot be told from ano
   assert.ok(twin);
   await assert.rejects(updateDocument(doc, numbered(), { edit: { ...change, ...twin } }), /changed, moved or deleted/);
   assert.deepEqual(doc.body, before);
+});
+
+/** Insert at the cursor as the pane does. Gives whether a citation took the works, and whether one was new to it. */
+async function insertBeside(doc: FakeDocument, works: Chosen[]): Promise<boolean | null> {
+  const at = await doc.beside();
+  const into = at && joined(at, works);
+  if (!into) await insertCitation(doc, numbered(), works);
+  else if (into.added) await updateDocument(doc, numbered(), { edit: { ...at, items: into.items, only: false } });
+  return into && into.added;
+}
+
+// scenario: word-citations/Works inserted beside a citation join it
+test('works inserted one after the other become one citation, each once', async () => {
+  const doc = new FakeDocument(['See ']);
+  const keys = (): string[] => readItems(doc.body[1] as FakeField).map((i) => i.key);
+  assert.equal(await insertBeside(doc, [chosen('A')]), null);
+  doc.cursor.at = 2;
+  assert.equal(await insertBeside(doc, [chosen('B')]), true);
+  assert.equal(await insertBeside(doc, [chosen('C')]), true);
+  assert.equal(await insertBeside(doc, [chosen('A')]), false, 'nothing is new');
+  assert.equal(await insertBeside(doc, [chosen('B'), chosen('D')]), true);
+  assert.deepEqual([doc.body.length, keys()], [2, ['A', 'B', 'C', 'D']]);
+  // what is typed for a work that is there goes to it
+  assert.equal(await insertBeside(doc, [chosen('B', { page: '7' })]), true);
+  assert.deepEqual(readItems(doc.body[1] as FakeField).map((i) => i.page), [undefined, '7', undefined, undefined]);
+  // right before it, and in it
+  doc.cursor.at = 1;
+  await insertBeside(doc, [chosen('E')]);
+  doc.inside = doc.body[1] as FakeField;
+  await insertBeside(doc, [chosen('F')]);
+  assert.deepEqual(keys(), ['E', 'A', 'B', 'C', 'D', 'F']);
+  // text between them: a citation of its own
+  doc.inside = null;
+  doc.body.push(' and ');
+  doc.cursor.at = 3;
+  assert.equal(await insertBeside(doc, [chosen('A')]), null);
+  assert.equal(doc.body.length, 4);
+});
+
+test('a citation with a text by hand, or in a document that Merlit cannot update, takes no works', async () => {
+  const doc = new FakeDocument([]);
+  await insertBeside(doc, [chosen('A')]);
+  const a = doc.body[0] as FakeField;
+  doc.cursor.at = 1;
+  const { text } = a;
+  a.text = '[mine]';
+  assert.equal(await insertBeside(doc, [chosen('B')]), null);
+  assert.deepEqual([a.text, doc.body.length], ['[mine]', 2]);
+  a.text = text;
+  doc.body.splice(1, 1, ' ', newer);
+  assert.equal(await insertBeside(doc, [chosen('B')]), null);
+  assert.equal(doc.body.length, 4);
 });
 
 // scenario: word-citations/Automatic updating is off
