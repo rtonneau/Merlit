@@ -36,6 +36,10 @@ impl Work {
         let text = bib::entry_text(&card.fm, entry, &[]);
         let read = references::parse(&text).map_err(|e| format!("card '{}': {}", card.key(), e.join("; ")))?;
         let mut work = Work::from(read.list().first().ok_or_else(|| format!("card '{}' has no key", card.key()))?);
+        // what a card says of a paper without a DOI
+        if work.text("doi").is_some_and(|d| d.eq_ignore_ascii_case("none")) {
+            work.fields.remove("doi");
+        }
         // `library.bib` writes every thesis as a master's
         if work.kind == "mastersthesis" {
             work.fields.entry("type".into()).or_insert_with(|| "Thesis".into());
@@ -324,8 +328,9 @@ mod tests {
     #[test]
     fn a_card_gives_its_work() {
         let card = |text: &str| Card { fm: merlit_core::frontmatter::parse_check(text).unwrap(), folder: "x".into() };
-        let c = card("---\nkey: Doe_2020\ntitle: \"T & U\"\nauthors: [Doe J., Invented Dose Collaboration]\nyear: 2020\ntype: thesis\n---\n");
+        let c = card("---\nkey: Doe_2020\ntitle: \"T & U\"\nauthors: [Doe J., Invented Dose Collaboration]\nyear: 2020\ndoi: none\ntype: thesis\n---\n");
         let work = Work::from_card(&c, None).unwrap();
+        assert!(!work.fields.contains_key("doi"), "no DOI is not a DOI");
         assert_eq!(work.fields["author"], "Doe J. and {Invented Dose Collaboration}");
         assert_eq!(work.csl(false).0["genre"], Value::String("Thesis".into()));
         assert_eq!(work.csl(false).0["title"], Value::String("T & U".into()));
